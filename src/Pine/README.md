@@ -1,0 +1,185 @@
+# Pine Script on QuantroLean
+
+TradingView Pine Script strategies compiled to C# and run as Lean algorithms: backtests on the chart data TradingView
+exports, parameter optimization with the QuantroLean optimizer and walk-forward optimization through WfoCore (the
+shared walk-forward orchestrator of our cTrader and NinjaTrader tools). A sub-project of QuantroLean, MIT licensed,
+written from scratch: it takes ideas from the open Pine implementations named below, but no code.
+
+## Requirements
+
+1. MIT license - everything in this folder, and nothing copied from a GPL/AGPL or source-available project.
+2. It runs on top of QuantroLean: Lean does the portfolio, the orders, the data and the results; the Pine engine sits on
+   it the way the NinjaShim host (`src/NinjaHost`) sits on it for NinjaScript strategies.
+3. Our optimizer and our walk-forward optimizer drive it: every `input.*()` of a script is a parameter the optimizer can
+   sweep, and the engine is a WfoCore host (`backtest` / `optimize` children with `--report-json`).
+4. It runs on data exported from TradingView: the chart's bars (TradingView help article 43000537255, "Export chart
+   data", a CSV of what the chart shows, indicator plots included) and the strategy tester's trade list (help article
+   43000613680, "Download" on the "List of Trades" tab).
+5. Roslyn is the back end: the compiler emits C#, Roslyn compiles it in memory, no hand-written IL.
+
+## What TradingView-exact means here
+
+A Pine strategy on this engine must produce the same trades as TradingView's strategy tester on the same bars, trade for
+trade (time, price, quantity, signal), and the same per-bar values for every plotted series. Where TradingView's own
+numbers are available (its exports) they are the reference; the engine is wrong until it matches them, and a construct
+the engine cannot execute faithfully is refused at compile time with the file, line and column, never emitted as a
+silent approximation. The rules TradingView follows are documented in its Pine manual (broker emulator, execution model,
+type system); the open implementations below have measured many of them against TradingView logs, and their published
+findings tell us where to look.
+
+## Ideas taken from the open implementations (no code)
+
+| Project | License | What it is | What we take |
+|---|---|---|---|
+| PineTS (LuxAlgo) | AGPL-3.0 / commercial | Pine to JavaScript transpiler + runtime, 0.13.x | Hand-written lexer with INDENT/DEDENT and TradingView's 4-column wrap rule; contextual keywords (`type`, `method`, `enum` are keywords only in declaration position); `if`/`switch`/loops as expressions lowered to functions; one state object per stateful call site; a `Series` that reads `na` before the first bar |
+| pineforge (engine Apache-2.0, codegen source-available, corpus Apache-2.0) | see left | Pine v6 to C++ against a generic backtest kernel; 312 public probes with TradingView trade lists (431,607 trades) | Pipeline lexer -> parser -> support check -> analyzer (type inference, scopes, per-call-site TA bookkeeping) -> codegen; located diagnostics that refuse unsupported Pine before emitting; an inputs manifest for optimizers; per-call-site TA instances, user functions instantiated per call path when they hold state; `na` preserved at every int/float boundary; parity graded by diffing TradingView's `tv_trades.csv`; the corpus itself as a test set |
+| OpenPineScript | GPL-3.0 | ANTLR grammars per Pine version (v1-v6), emitters per version, one shared runtime, broker emulator as a class | The grammar as a reference of the language's shape (statement vs expression, `while` is a statement, `switch` an expression, `once` and triple-quoted strings in v6); golden harnesses whose per-bar values are captured through TradingView's Pine Logs; the list of broker rules they verified against logs (FIFO closes, `process_orders_on_close`, exits re-armed per entry, v6 margin) |
+| PyneCore / pyne papers | Apache-2.0 / AGPL-3.0 | Pine runtime in Python, ANTLR grammar, ASDL AST schema, six papers | The AST as a small ASDL-like schema; `var` lowered to a guarded initializer; history reads as `na`-safe indexing; incremental TA kernels (sliding sum, Wilder RMA, monotonic deques for highest/lowest) |
+
+## Pipeline
+
+```
+ script.pine
+    |  Lexer      words, numbers, strings, colors, operators; NewLine / Indent / Dedent from the indentation
+    v
+ tokens
+    |  Parser     recursive descent, precedence climbing; every node keeps its line and column
+    v
+ syntax tree (QuantroLean.Pine.Syntax)
+    |  Binder     scopes and declarations, types and qualifiers (const/input/simple/series), user functions and
+    |             methods, UDTs and enums, the inputs manifest, one state slot per stateful call site
+    v
+ bound tree
+    |  CodeGen    one C# class per script: fields for var/varip state and call-site state, OnBar(), user functions
+    v             as methods with explicit state records, drawings and plots as data
+ C# source  (kept next to the results when asked, for reading)
+    |  Roslyn     CSharpCompilation in memory -> collectible AssemblyLoadContext; cached by SHA-256 of source + compiler
+    v
+ IPineStrategy instance
+    |  Host       Lean algorithm (PineScriptAlgorithm) feeds bars, runs the broker emulator, mirrors fills to Lean
+    v
+ Lean results + trades CSV + report JSON (WfoCore schema)
+```
+
+### Front end: lexer and parser (`PineCompiler/Syntax`)
+
+Hand-written in C#, no parser generator: no Java in the build, MIT-clean, and Pine's indentation and line-wrapping rules
+live better in code than in a grammar file. The lexer applies TradingView's line rules: a tab is four columns; a line
+whose indentation is not a multiple of four continues the line above; inside `( )` and `[ ]` a line break is white
+space; a line that starts with an operator that cannot start a statement (`?`, `:`, `and`, `or`, comparisons, `*`, `/`,
+`%`) or that follows a line ending in an operator, `=`, `:=`, `,` or `.` continues the line above. Blank and comment-only
+lines carry no structure; `//@version=N` is read; other `//@...` lines are kept as annotations of the next statement.
+
+The parser accepts the whole language surface of Pine v6 and the older versions whose syntax is a subset of it:
+
+- declarations `[var|varip] [const|simple|series|input] [type] name = expr`, tuples `[a, b] = expr`, reassignment `:=`
+  and the compound assignments, user functions (single-line and block bodies), `method`, `type` with fields, `enum`,
+  `import user/library/version as alias`, `export`;
+- control structures as expressions: `if / else if / else`, `for ... to ... by`, `for ... in` (with `[index, value]`),
+  `while`, `switch` with and without a subject, `once`, `break`, `continue`;
+- expressions with Pine's precedence (`[]` history, unary `+ - not`, `* / %`, `+ -`, comparisons, `== !=`, `and`,
+  `or`, `?:`), calls with positional and named arguments, type arguments (`array.new<float>(0)`,
+  `map.new<string, int>()`), member access, tuples in argument and return position, literals (int, float, string with
+  escapes and the deprecated wrapped literal, triple-quoted strings, `#RRGGBB[AA]` colors, `true`/`false`).
+
+Contextual words (`to`, `by`, `in`, `as`, `type`, `method`, `enum`, `once`, the qualifiers and the type names) are
+identifiers everywhere except in the position that gives them a meaning, as on TradingView (`syminfo.type`,
+`string method = "x"`, `color.new`).
+
+### Binder (next)
+
+Resolves names to declarations (globals, function locals, loop counters, UDT fields, enum members, imported library
+members), infers Pine's type (`int`, `float`, `bool`, `string`, `color`, UDTs, `array<T>`, `matrix<T>`, `map<K, V>`,
+drawing types) and qualifier (`const` < `input` < `simple` < `series`) of every expression, checks the built-in
+signatures against the Pine v6 reference (948 entries), numbers the stateful call sites (every `ta.*`, every history
+read `x[n]` with its longest lookback, every `var`/`varip`, every user function that holds state is instantiated once per
+call path), and builds the inputs manifest: every `input.*()` with its title, type, default, `minval`, `maxval`, `step`
+and `options`. A construct outside the supported surface stops the compile with its location.
+
+### Code generation and Roslyn (next)
+
+One C# class per script. Pine `int` is `long?` (TradingView's `time` values do not fit 32 bits; a null is `na`), Pine
+`float` is `double` with `NaN` as `na`, `bool` is `bool` (never `na` in v6), `string`/`color`/objects are references with
+`null` as `na`. Operators go through small static helpers so that `na` propagates the way TradingView propagates it
+(`na == na` is not true). Series values are ring buffers sized by the binder's lookback; `var` is a guarded initializer;
+`if`/`switch`/loops in expression position become local functions; every stateful built-in call site is a field holding
+its own kernel object. The C# text goes to Roslyn (`CSharpCompilation`, in memory) and the assembly into a collectible
+`AssemblyLoadContext`; the compiled assembly is cached by the SHA-256 of the source and the compiler version, so an
+optimizer running hundreds of passes compiles once.
+
+### Runtime library (`PineRuntime`, next)
+
+`Series<T>`, `na` arithmetic, the `ta.*` kernels (incremental: sliding sums, Wilder RMA, monotonic deques for
+`highest`/`lowest`, `sar`, `vwap` per session), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
+`matrix.*`, `map.*`, `color.*`, time and session functions on the exchange time zone, drawings (`line`, `label`, `box`,
+`table`, `polyline`, `linefill`) kept as data, `log.*`, `runtime.error`, and the strategy namespace: the broker emulator.
+
+The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
+(at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on
+the placing bar), gaps fill at the open, prices round to `syminfo.mintick`, slippage in ticks, commission per order /
+per contract / percent, `default_qty_type` fixed / cash / percent of equity, `pyramiding`, OCA groups, `strategy.exit`
+once per entry with its own quantity and trail, FIFO closes, margin checks, `calc_on_every_tick` and `calc_on_order_fills`
+when the host feeds intrabar data. `strategy.equity`, `strategy.netprofit`, `strategy.closedtrades.*` and the rest
+are read from the emulator's ledgers.
+
+### Lean host (`PineHost`, next)
+
+`PineScriptAlgorithm : QCAlgorithm`, configured like the NinjaShim host through Lean's `parameters` (script file,
+inputs, data, symbol, time zone, start, end, cash): it compiles the script, subscribes the data, calls the strategy once
+per bar (and per tick when the script asks for it), and mirrors every fill of the emulator to Lean as a market order
+filled by a custom fill model at the emulator's price and time, so Lean's portfolio, cash, equity curve and statistics
+are the emulator's. The equity drawdown is measured tick-exact by the host, as the NinjaShim host does, and the trades
+are written next to Lean's results as `<script>-<symbol>-trades.csv`. A position that differs between emulator and
+Lean stops the run.
+
+### TradingView data
+
+The chart export (`time, open, high, low, close, Volume` and one column per plotted series) becomes a Lean custom data
+type read bar by bar, values untouched (no scaling, no rounding), with the chart's time zone given on the command line
+or in a sidecar JSON; the extra plot columns are not data for the strategy but the reference for the per-bar
+verification. The trade list export is the reference for the trade-by-trade verification. Lean's own data (Dukascopy
+ticks, the sample data, our downloaders) can feed the same engine, with the per-bar values then unverified against
+TradingView.
+
+### Optimizer and walk-forward (`tools/PineLeanHost`, next)
+
+A console host, `PineLeanHost.exe backtest|optimize|wfo --script=<file.pine> --data=<chart.csv> [--tz=<zone>]
+--<input title>=<value> ... --start=DD/MM/YYYY --end=DD/MM/YYYY --report-json=<file>`, implementing WfoCore's `IWfoHost`
+(identity keys `script` and `data`, base parameters from the inputs manifest) and writing the report in the shared
+schema WfoCore reads (`main.startingCapital/endingBalance`, `tradeStatistics`, `equity`, `history.items[]`,
+`parameters[]`), so `wfo` runs the same walk-forward as `ctrader-cli wfo` and `Nt8Cli wfo`. Each backtest is one
+process running Lean in-process, as the optimizer expects.
+
+## Verification
+
+1. Parser: every `.pine` file of the pineforge corpus (320 files) and of TradingView's documentation examples parses
+   (`tests/PineCompiler.ParseTest`); a parse error names file, line and column.
+2. Per-bar values: a script's plots against the plot columns of TradingView's chart export, bar by bar, with an absolute
+   and a relative tolerance, failing when fewer bars were compared than the chart has.
+3. Trades: the trade list against TradingView's "List of Trades" export, trade by trade (number, type, time, signal,
+   price, quantity, net P&L, commission).
+4. Regression: the pineforge corpus probes (strategy, inputs, TradingView trade list on the corpus feed) as a batch.
+5. Indicators: golden per-bar logs of the `ta.*` functions captured through TradingView's Pine Logs.
+
+Every statistic the host reports carries Calmar, Sharpe and Sortino on the equity including open positions.
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `src/Pine/README.md` | this document |
+| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree (now); binder, code generator, Roslyn driver (next) |
+| `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: series, built-ins, broker emulator (next) |
+| `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
+| `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
+| `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
+
+## Status
+
+- Front end: lexer, parser and syntax tree are in; the parse test runs over the corpora named above.
+- Everything from the binder on is design only (this document).
+
+## License
+
+MIT, Copyright (c) 2025 Quantrosoft Pte. Ltd. Test inputs that are not ours (the pineforge corpus, Apache-2.0;
+TradingView's documentation examples, copyright TradingView) stay outside the repository and are referenced by path.
