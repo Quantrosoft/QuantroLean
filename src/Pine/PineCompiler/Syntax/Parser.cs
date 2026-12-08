@@ -31,7 +31,10 @@ namespace QuantroLean.Pine.Syntax
     /// stops at the first error with file, line and column. Precedence (lowest first): `?:`, `or`, `and`, `== !=`,
     /// `&lt; &lt;= &gt; &gt;=`, `+ -`, `* / %`, unary `+ - not`, `[]` history, then member access, calls and type
     /// arguments. Keywords are recognised by position, so `type`, `method`, `enum`, `import`, `export`, `once`, the
-    /// qualifiers and the type names stay usable as names elsewhere, as on TradingView.
+    /// qualifiers and the type names stay usable as names elsewhere, as on TradingView; `switch` is a name where no
+    /// subject or line end follows it (scripts from before the structure existed declare `switch = input(...)`).
+    /// Statements may share a line separated by commas, also in one-line bodies, with a trailing comma tolerated; a
+    /// `for` loop variable may carry a type (`for int i = 0 to 9`).
     /// </summary>
     public sealed class Parser
     {
@@ -121,6 +124,32 @@ namespace QuantroLean.Pine.Syntax
 
         private static bool IsName(Token token) => token.Kind == TokenKind.Identifier && !HardKeywords.Contains(token.Text);
 
+        /// <summary>The current token can be declared as a name: a plain name, or `switch` where it is not the keyword
+        /// (scripts from before the switch structure use it as a variable name: `switch = input(false, ...)`).</summary>
+        private bool IsNameHere() => IsName(Current) || (Current.IsWord("switch") && !IsSwitchStart());
+
+        /// <summary>`switch` is the keyword when a subject or the end of the line follows; followed by `=`, `:=`, `?`, an
+        /// operator or a closing bracket it is a plain name, as in scripts written before the structure existed.</summary>
+        private bool IsSwitchStart()
+        {
+            var next = Peek(1);
+            switch (next.Kind)
+            {
+                case TokenKind.NewLine:
+                case TokenKind.IntLiteral:
+                case TokenKind.FloatLiteral:
+                case TokenKind.StringLiteral:
+                case TokenKind.ColorLiteral:
+                case TokenKind.LParen:
+                    return true;
+                case TokenKind.Identifier:
+                    return !(next.IsWord("and") || next.IsWord("or") || next.IsWord("to") || next.IsWord("by") || next.IsWord("in")
+                             || next.IsWord("else"));
+                default:
+                    return false;
+            }
+        }
+
         private static TypeQualifier ParseQualifierWord(string word) => word switch
         {
             "const" => TypeQualifier.Const,
@@ -154,13 +183,16 @@ namespace QuantroLean.Pine.Syntax
         }
 
         /// <summary>One statement, or several on one line separated by commas, as Pine allows
-        /// (`fast = 12, slow = 26`; `printTable(txt) => var table t = table.new(...), table.cell(t, 0, 0, txt)`).</summary>
+        /// (`fast = 12, slow = 26`; `printTable(txt) => var table t = table.new(...), table.cell(t, 0, 0, txt)`). A
+        /// trailing comma before the line break is accepted, as TradingView accepts it (seen in published scripts).</summary>
         private void ParseStatementsOnLine(List<Statement> into)
         {
             into.Add(ParseStatement());
             while (Current.Kind == TokenKind.Comma)
             {
                 Advance();
+                if (Current.Kind == TokenKind.NewLine || Current.Kind == TokenKind.EndOfFile || Current.Kind == TokenKind.Dedent)
+                    break;
                 into.Add(ParseStatement());
             }
         }
@@ -310,7 +342,7 @@ namespace QuantroLean.Pine.Syntax
             }
             int afterQualifier = _i;
             var type = TryParseTypeReference();
-            if (type != null && IsName(Current) && Peek(1).Kind == TokenKind.Assign)
+            if (type != null && IsNameHere() && Peek(1).Kind == TokenKind.Assign)
             {
                 var name = Advance().Text;
                 Advance();
@@ -322,7 +354,7 @@ namespace QuantroLean.Pine.Syntax
                 return declaration;
             }
             _i = afterQualifier;
-            if (IsName(Current) && Peek(1).Kind == TokenKind.Assign)
+            if (IsNameHere() && Peek(1).Kind == TokenKind.Assign)
             {
                 var name = Advance().Text;
                 Advance();
@@ -440,6 +472,13 @@ namespace QuantroLean.Pine.Syntax
                 _i = mark;
                 type = null;
                 name = Expect(TokenKind.Identifier, "a parameter name").Text;
+                // A dotted name (`is_newbar(timeframe.period) =>`): a published script (corpus PineScripts-Permissive)
+                // declares one; the binder decides what it names.
+                while (Current.Kind == TokenKind.Dot && Peek(1).Kind == TokenKind.Identifier)
+                {
+                    Advance();
+                    name += "." + Advance().Text;
+                }
             }
             Expression? defaultValue = null;
             if (Match(TokenKind.Assign))
@@ -626,11 +665,11 @@ namespace QuantroLean.Pine.Syntax
             return block;
         }
 
-        /// <summary>The one statement of a one-line body (`f(x) => x * 2`, `1 => "one"`).</summary>
+        /// <summary>The statements of a one-line body (`f(x) => x * 2`, `1 => "one"`, `2 => a := 1, b := 2`).</summary>
         private Block SingleStatementBlock()
         {
             var block = new Block { Line = Current.Line, Column = Current.Column };
-            block.Statements.Add(ParseStatement());
+            ParseStatementsOnLine(block.Statements);
             return block;
         }
 
@@ -647,7 +686,7 @@ namespace QuantroLean.Pine.Syntax
                     case "if": return ParseIf();
                     case "for": return ParseFor();
                     case "while": return ParseWhile();
-                    case "switch": return ParseSwitch();
+                    case "switch" when IsSwitchStart(): return ParseSwitch();
                     case "once" when IsOnceStart(): return ParseOnce();
                 }
             }
@@ -882,7 +921,7 @@ namespace QuantroLean.Pine.Syntax
                         Advance();
                         return new LiteralExpression { Kind = LiteralKind.Bool, Text = t.Text, Line = t.Line, Column = t.Column };
                     }
-                    if (HardKeywords.Contains(t.Text))
+                    if (HardKeywords.Contains(t.Text) && !(t.Text == "switch" && !IsSwitchStart()))
                         throw Error(t, $"unexpected keyword '{t.Text}'");
                     Advance();
                     return new NameExpression { Name = t.Text, Line = t.Line, Column = t.Column };
@@ -957,12 +996,21 @@ namespace QuantroLean.Pine.Syntax
                 loop.Targets.AddRange(targets);
                 return loop;
             }
+            // `for var j = a to b`: a published script (corpus PineScripts-Permissive) writes the counter with `var`.
+            var counterMode = DeclarationMode.None;
+            if ((Current.IsWord("var") || Current.IsWord("varip")) && Peek(1).Kind == TokenKind.Identifier)
+                counterMode = Advance().Text == "var" ? DeclarationMode.Var : DeclarationMode.Varip;
+            var counterType = TryParseLoopVariableType();
             var counter = Expect(TokenKind.Identifier, "the loop variable");
             if (Current.IsWord("in"))
             {
                 Advance();
                 var iterable = ParseTernary();
-                var loop = new ForInExpression { Iterable = iterable, Body = ParseBlock(), Line = start.Line, Column = start.Column };
+                var loop = new ForInExpression
+                {
+                    CounterMode = counterMode, CounterType = counterType, Iterable = iterable, Body = ParseBlock(),
+                    Line = start.Line, Column = start.Column,
+                };
                 loop.Targets.Add(counter.Text);
                 return loop;
             }
@@ -974,7 +1022,24 @@ namespace QuantroLean.Pine.Syntax
             if (MatchWord("by"))
                 step = ParseTernary();
             var body = ParseBlock();
-            return new ForToExpression { Counter = counter.Text, From = from, To = to, Step = step, Body = body, Line = start.Line, Column = start.Column };
+            return new ForToExpression
+            {
+                CounterMode = counterMode, CounterType = counterType, Counter = counter.Text, From = from, To = to, Step = step,
+                Body = body,
+                Line = start.Line, Column = start.Column,
+            };
+        }
+
+        /// <summary>An optional type before the loop variable (`for int i = 0 to 9`, `for float v in values`), which
+        /// TradingView accepts; null, with the position restored, when the loop variable follows `for` directly.</summary>
+        private TypeReference? TryParseLoopVariableType()
+        {
+            int mark = _i;
+            var type = TryParseTypeReference();
+            if (type != null && Current.Kind == TokenKind.Identifier && (Peek(1).Kind == TokenKind.Assign || Peek(1).IsWord("in")))
+                return type;
+            _i = mark;
+            return null;
         }
 
         private WhileExpression ParseWhile()

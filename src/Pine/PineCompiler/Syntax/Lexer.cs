@@ -48,7 +48,7 @@ namespace QuantroLean.Pine.Syntax
     /// <item>a local block is indented by four spaces or a tab; a tab advances to the next multiple of four columns;</item>
     /// <item>a line whose indentation is not a multiple of four continues the line above (line wrapping);</item>
     /// <item>inside parentheses and square brackets a line break is white space;</item>
-    /// <item>a line that follows a line ending in an operator, `=`, `:=`, `,`, `.`, `?`, `:`, `and`, `or` or `not`, or
+    /// <item>a line that follows a line ending in an operator, `=`, `:=`, `.`, `?`, `:`, `and`, `or` or `not`, or
     /// that itself starts with an operator that cannot start a statement (`?`, `:`, `and`, `or`, a comparison, `*`, `/`,
     /// `%`, `.member`), also continues the line above. TradingView accepts such wraps only with an indentation that is
     /// not a multiple of four; accepting them here as well parses a superset of the valid scripts and never changes the
@@ -204,7 +204,8 @@ namespace QuantroLean.Pine.Syntax
                 return false;
             switch (last.Kind)
             {
-                case TokenKind.Comma:
+                // not Comma: outside brackets a comma ends a statement of a comma-separated list, and TradingView accepts
+                // a trailing one before a line break (seen in published scripts); inside brackets _depth > 0 continues
                 case TokenKind.Dot:
                 case TokenKind.LParen:
                 case TokenKind.LBracket:
@@ -439,18 +440,37 @@ namespace QuantroLean.Pine.Syntax
                     // when that line is indented by one or more spaces. The Pine manual (Concepts / Strings, notice on
                     // line wrapping) specifies the value: the break and the indentation of a wrapped line become one
                     // space, no line terminator is added, and the construct is deprecated. Implemented to that text.
+                    // Empty and white-space-only lines inside the literal are skipped until the indented line that
+                    // continues it: TradingView's own published scripts have them in wrapped tooltip texts (corpus
+                    // PineScripts-Permissive, "Multi-Time Period Charts"), so TradingView accepts them. The manual
+                    // does not say what they add to the value; here they fold into the single space of the wrap.
                     int q = _pos + 1;
-                    int indent = 0;
-                    while (q < _text.Length && (_text[q] == ' ' || _text[q] == '\t'))
+                    int lastLineStart = q;
+                    int linesAdded = 1;
+                    int indent;
+                    while (true)
                     {
-                        q++;
-                        indent++;
+                        indent = 0;
+                        while (q < _text.Length && (_text[q] == ' ' || _text[q] == '\t' || _text[q] == '\r'))
+                        {
+                            if (_text[q] != '\r')
+                                indent++;
+                            q++;
+                        }
+                        if (q < _text.Length && _text[q] == '\n')
+                        {
+                            q++;
+                            linesAdded++;
+                            lastLineStart = q;
+                            continue;
+                        }
+                        break;
                     }
-                    if (indent == 0 || q >= _text.Length || _text[q] == '\n' || _text[q] == '\r')
+                    if (indent == 0 || q >= _text.Length)
                         throw new PineSyntaxException(_file, line, column, "unterminated string literal");
                     sb.Append(' ');
-                    _line++;
-                    _lineStart = _pos + 1;
+                    _line += linesAdded;
+                    _lineStart = lastLineStart;
                     _pos = q;
                     continue;
                 }

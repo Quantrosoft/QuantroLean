@@ -180,7 +180,7 @@ namespace QuantroLean.Pine.Syntax
                     }
                     break;
                 case ForToExpression f:
-                    Line(sb, depth, $"ForTo {f.Counter}", f);
+                    Line(sb, depth, $"ForTo{Mode(f.CounterMode)} {(f.CounterType != null ? f.CounterType + " " : "")}{f.Counter}", f);
                     PrintExpression(sb, f.From, depth + 1);
                     PrintExpression(sb, f.To, depth + 1);
                     if (f.Step != null)
@@ -189,7 +189,7 @@ namespace QuantroLean.Pine.Syntax
                     PrintBlock(sb, f.Body, depth + 2);
                     break;
                 case ForInExpression f:
-                    Line(sb, depth, $"ForIn [{string.Join(", ", f.Targets)}]", f);
+                    Line(sb, depth, $"ForIn{Mode(f.CounterMode)} {(f.CounterType != null ? f.CounterType + " " : "")}[{string.Join(", ", f.Targets)}]", f);
                     PrintExpression(sb, f.Iterable, depth + 1);
                     Line(sb, depth + 1, "Body", f.Body);
                     PrintBlock(sb, f.Body, depth + 2);

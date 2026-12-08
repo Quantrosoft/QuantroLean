@@ -68,20 +68,26 @@ Hand-written in C#, no parser generator: no Java in the build, MIT-clean, and Pi
 live better in code than in a grammar file. The lexer applies TradingView's line rules: a tab is four columns; a line
 whose indentation is not a multiple of four continues the line above; inside `( )` and `[ ]` a line break is white
 space; a line that starts with an operator that cannot start a statement (`?`, `:`, `and`, `or`, comparisons, `*`, `/`,
-`%`) or that follows a line ending in an operator, `=`, `:=`, `,` or `.` continues the line above. Blank and comment-only
+`%`) or that follows a line ending in an operator, `=`, `:=` or `.` continues the line above. Blank and comment-only
 lines carry no structure; `//@version=N` is read; other `//@...` lines are kept as annotations of the next statement.
 A single-line string literal wraps the same way (deprecated on TradingView): the break and the indentation of the
 wrapped line become one space and no line terminator is added, as the Pine manual specifies (Concepts / Strings).
+Empty and white-space-only lines inside such a literal are accepted, as TradingView accepts them (its own published
+scripts have them in wrapped tooltip texts); the manual does not say what they add to the value, and here they fold into
+the wrap's single space - to be measured on TradingView before the runtime uses such a value in script logic.
 Several statements may share one line, separated by commas (`fast = 12, slow = 26`), as TradingView's documentation
-examples do.
+examples do - also as the one-line body of a function or switch case (`1 => a := 1, b := 2`), and a trailing comma
+before the line break is tolerated, as TradingView tolerates it (published scripts have it).
 
 The parser accepts the whole language surface of Pine v6 and the older versions whose syntax is a subset of it:
 
 - declarations `[var|varip] [const|simple|series|input] [type] name = expr`, tuples `[a, b] = expr`, reassignment `:=`
-  and the compound assignments, user functions (single-line and block bodies), `method`, `type` with fields, `enum`,
+  and the compound assignments, user functions (single-line and block bodies; a parameter name may be dotted,
+  `is_newbar(timeframe.period) =>`, as a published script declares one), `method`, `type` with fields, `enum`,
   `import user/library/version as alias`, `export`;
-- control structures as expressions: `if / else if / else`, `for ... to ... by`, `for ... in` (with `[index, value]`),
-  `while`, `switch` with and without a subject, `once`, `break`, `continue`;
+- control structures as expressions: `if / else if / else`, `for ... to ... by`, `for ... in` (with `[index, value]`;
+  the loop variable may carry a type, `for int i = 0 to 9`, or `var`, `for var j = a to b`, as a published script
+  writes it), `while`, `switch` with and without a subject, `once`, `break`, `continue`;
 - expressions with Pine's precedence (`[]` history, unary `+ - not`, `* / %`, `+ -`, comparisons, `== !=`, `and`,
   `or`, `?:`), calls with positional and named arguments, type arguments (`array.new<float>(0)`,
   `map.new<string, int>()`), member access, tuples in argument and return position, literals (int, float, string with
@@ -89,7 +95,8 @@ The parser accepts the whole language surface of Pine v6 and the older versions 
 
 Contextual words (`to`, `by`, `in`, `as`, `type`, `method`, `enum`, `once`, the qualifiers and the type names) are
 identifiers everywhere except in the position that gives them a meaning, as on TradingView (`syminfo.type`,
-`string method = "x"`, `color.new`).
+`string method = "x"`, `color.new`); `switch` is a name where neither a subject nor the end of the line follows it
+(`switch = input(false)` in scripts written before the structure existed).
 
 ### Binder (next)
 
@@ -161,7 +168,9 @@ process running Lean in-process, as the optimizer expects.
 
 1. Parser: every `.pine` file of the pineforge corpus (320 files) and every TradingView documentation example that is
    Pine code (761 of the 768 collected by OpenPineScript) parses (`tests/PineCompiler.ParseTest`); a parse error names
-   file, line and column.
+   file, line and column. On top, every script `tools/PineCorpus` collects (published TradingView scripts, Hugging Face
+   datasets, public GitHub repositories) is parsed and reported per source; a failure in a published script is a parser
+   gap and gets fixed.
 2. Per-bar values: a script's plots against the plot columns of TradingView's chart export, bar by bar, with an absolute
    and a relative tolerance, failing when fewer bars were compared than the chart has.
 3. Trades: the trade list against TradingView's "List of Trades" export, trade by trade (number, type, time, signal,
@@ -181,6 +190,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
 | `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
 | `tools/TradingViewBarDump` | a chart's bars out of the Pine logs on any TradingView plan: indicator, panel collector, CSV converter |
+| `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub, Hugging Face) into a working folder, de-duplicates it and reports the parse test per source |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 
 ## Status
@@ -189,6 +199,11 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   pineforge corpus and 761 of the 768 TradingView documentation examples collected by OpenPineScript; the 7 remaining
   files are documentation extracts that are not complete Pine code and are skipped by name (command, names and expected
   output in `docs/TESTING.md`, step 10).
+- Corpus (08.12.2026, `tools/PineCorpus`): 13,624 unique scripts from five Hugging Face datasets and the two corpora
+  above, 13,602 parse; all 7,013 published TradingView scripts of `mrmegatelo/PineScripts-Permissive` parse. The 22
+  others are not valid Pine: 19 synthetic training scripts (among them prose, `class`, `import` of file paths, template
+  variables, `a = B = expr`), one documentation text and two v1 scripts whose line breaks were lost in the scrape
+  (OpenPineScript records TradingView refusing one of them). The public GitHub repositories are being added.
 - First chart data set in hand: 8522 daily SPY bars (1993-01-29 to 2026-12-07, dividend-adjusted) taken out of the
   Pine logs with `tools/TradingViewBarDump` on 08.12.2026, with the strategy's own trades and daily equity captured the
   same way; kept outside the repository (test data is never committed).

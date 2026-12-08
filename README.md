@@ -47,6 +47,7 @@ example algorithms, a data folder and extensions.
 | `tools/MonteCarlo` | Monte Carlo analysis of a strategy's closed-trade profits (resampling) |
 | `tools/MonteCarloSpp` | Monte Carlo on synthetic price paths (re-runs the backtest on resampled price series) |
 | `tools/TradingViewBarDump` | a TradingView chart's bars out of the Pine logs on any plan (indicator, panel collector, CSV converter): the chart data the Pine engine runs on, without the paid chart export |
+| `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
 | `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic |
 | `tests/Nt8GatewayContractTest` | test of the NinjaTrader 8 gateway wire protocol (needs the gateway companion) |

@@ -264,9 +264,13 @@ namespace QuantroLean.Pine.Syntax
         public Block? Else { get; init; }
     }
 
-    /// <summary>`for counter = from to to [by step]` block.</summary>
+    /// <summary>`for [var] [type] counter = from to to [by step]` block.</summary>
     public sealed class ForToExpression : Expression
     {
+        /// <summary>`var` or `varip` written before the counter (`for var j = ...`), else None.</summary>
+        public DeclarationMode CounterMode { get; init; }
+        /// <summary>The declared type of the counter (`for int i = ...`), or null.</summary>
+        public TypeReference? CounterType { get; init; }
         public required string Counter { get; init; }
         public required Expression From { get; init; }
         public required Expression To { get; init; }
@@ -274,9 +278,13 @@ namespace QuantroLean.Pine.Syntax
         public required Block Body { get; init; }
     }
 
-    /// <summary>`for item in collection` or `for [index, item] in collection` block.</summary>
+    /// <summary>`for [var] [type] item in collection` or `for [index, item] in collection` block.</summary>
     public sealed class ForInExpression : Expression
     {
+        /// <summary>`var` or `varip` written before the single target, else None.</summary>
+        public DeclarationMode CounterMode { get; init; }
+        /// <summary>The declared type of the single target (`for float v in values`), or null.</summary>
+        public TypeReference? CounterType { get; init; }
         public List<string> Targets { get; } = new List<string>();
         public required Expression Iterable { get; init; }
         public required Block Body { get; init; }

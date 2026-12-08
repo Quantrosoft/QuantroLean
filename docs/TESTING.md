@@ -123,6 +123,28 @@ The seven skipped files are documentation extracts that are not complete Pine co
 is printed as `file(line,column): error: detail` and counted in a summary by detail. Without `--quiet` the test prints
 one `ok` line per file with the script version and the statement count; `--dump` prints the syntax tree instead.
 
+The large corpus (network, Python with `pandas` and `pyarrow`, and for the GitHub part the GitHub CLI): collect the
+Hugging Face datasets and the two clones above into a working folder `<dir>` outside the repository (with the clones
+moved or cloned to `<dir>/github/pineforge-4pass__pineforge-corpus` and `<dir>/github/be-thomas__OpenPineScript`),
+index, parse and report, as `tools/PineCorpus/README.md` describes:
+
+    python -I tools/PineCorpus/hf.py --out <dir> mrmegatelo/PineScripts-Permissive anthonym21/pinescript-v5-instructions themastermindpt/pinescript-financial-training suneetk/tradingview_indicators suneetk/tradingview-indicators-instruct
+    python -I tools/PineCorpus/index.py --out <dir> --exclude-file tools/PineCorpus/exclude.txt <dir>/github <dir>/huggingface
+    tests/PineCompiler.ParseTest/bin/Debug/PineCompiler.ParseTest --quiet <dir>/flat > <dir>/parse.log
+    python -I tools/PineCorpus/report.py --out <dir> <dir>/parse.log
+
+Result on 08.12.2026 (the datasets change over time; each `manifest.json` records the files' SHA-256):
+- `[INDEX][END] files=13648 pine=13634 unique=13624 ...`
+- `[PARSETEST][END] files=13624 parsed=13602 failed=22 ...` (exit code 1)
+
+All 7,013 published TradingView scripts (`mrmegatelo/PineScripts-Permissive`), all 4,819 scripts of
+`anthonym21/pinescript-v5-instructions` and both clones (minus the two damaged v1 scrapes) parse. The 22 failures are
+input that is not valid Pine, listed with their reason in `<dir>/parse_report.md`: 19 synthetic scripts of
+`themastermindpt/pinescript-financial-training`, one documentation text, and the OpenPineScript v1 corpus files
+`squeeze_indicator.pine` and `lbr_paintbars.pine`, whose line breaks were lost in the scrape (several statements on one
+line; OpenPineScript records TradingView refusing the first). `discover.py` and `fetch.py` add the public GitHub
+repositories; a failure in a published script is a parser gap and gets fixed.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

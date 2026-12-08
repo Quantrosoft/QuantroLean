@@ -35,7 +35,8 @@ See the feature table in `README.md`. In short:
   and a runtime, to be driven by the optimizer and the WfoCore walk-forward and verified against TradingView's chart
   and trade-list exports. Today: lexer, parser and syntax tree with a parse test; design in `src/Pine/README.md`.
   `tools/TradingViewBarDump` takes a chart's bars out of the Pine logs on any TradingView plan (the chart export is
-  paid): indicator, browser-console collector and CSV converter.
+  paid): indicator, browser-console collector and CSV converter. `tools/PineCorpus` collects every freely obtainable
+  Pine script (GitHub, Hugging Face) into a working folder outside the repository and reports the parse test per source.
 
 ## Build
 

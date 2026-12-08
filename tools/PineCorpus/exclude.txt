@@ -1,0 +1,19 @@
+# Path fragments (relative to the source folder, forward slashes) that index.py leaves out of the corpus:
+# files that are not meant to parse. One fragment per line; a # starts a comment.
+
+# OpenPineScript (be-thomas): the conformance set's intentional parse errors
+be-thomas__OpenPineScript/conformance/v5/parity/parse_errors/
+
+# OpenPineScript: documentation extracts that are not complete Pine code (the parse test's --skip list in
+# docs/TESTING.md, step 10)
+tradingview-docs/v5-release-notes-07.pine
+tradingview-docs/v5-release-notes-16.pine
+tradingview-docs/v5-release-notes-17.pine
+tradingview-docs/v5-release-notes-19.pine
+tradingview-docs/v5-concepts-libraries-00.pine
+tradingview-docs/v5-writing-limitations-06.pine
+tradingview-docs/v5-error-messages-06.pine
+
+# OpenPineScript: lexer fixtures and the deliberately broken site example
+be-thomas__OpenPineScript/tests/
+be-thomas__OpenPineScript/site/examples/broken.pine
