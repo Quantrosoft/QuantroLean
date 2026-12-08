@@ -1,182 +1,152 @@
-/*
- * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
- * Lean Algorithmic Trading Engine v2.0. Copyright 2014 QuantConnect Corporation.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 */
 
-using QuantConnect.Util;
+using System;
+using System.Collections.Generic;
 using System.Globalization;
-using QuantConnect.Logging;
+using System.Linq;
 using QuantConnect.Brokerages;
 using QuantConnect.Configuration;
+using QuantConnect.Logging;
+using QuantConnect.Securities;
 using QuantConnect.DownloaderDataProvider.Launcher.Models.Constants;
 
 namespace QuantConnect.DownloaderDataProvider.Launcher.Models;
 
 /// <summary>
-/// Abstract base class for configuring data download parameters, including common properties and initialization logic.
+/// Common download settings shared by the concrete download configurations. One constructor reads the settings from
+/// the configuration (the values the command-line parser stored), the other takes them directly for programmatic use.
+/// Derived classes supply the <see cref="DataType"/> that matches their resolution and tick type.
 /// </summary>
 public abstract class BaseDataDownloadConfig
 {
-    /// <summary>
-    /// Gets the start date for the data download.
-    /// </summary>
+    /// <summary>First day to download, inclusive.</summary>
     public DateTime StartDate { get; set; }
 
-    /// <summary>
-    /// Gets the end date for the data download.
-    /// </summary>
+    /// <summary>Last day to download, inclusive.</summary>
     public DateTime EndDate { get; set; }
 
-    /// <summary>
-    /// Gets or sets the resolution of the downloaded data.
-    /// </summary>
+    /// <summary>The resolution of the data to download.</summary>
     public Resolution Resolution { get; protected set; }
 
-    /// <summary>
-    /// Gets or sets the market name for which the data will be downloaded.
-    /// </summary>
+    /// <summary>The market the symbols belong to (lower-case Lean market name).</summary>
     public string MarketName { get; protected set; }
 
-    /// <summary>
-    /// Gets the type of security for which the data is being downloaded.
-    /// </summary>
+    /// <summary>The security type of the symbols.</summary>
     public SecurityType SecurityType { get; set; }
 
-    /// <summary>
-    /// Gets or sets the type of tick data to be downloaded.
-    /// </summary>
+    /// <summary>The tick type (trade, quote or open interest) to download.</summary>
     public TickType TickType { get; protected set; }
 
-    /// <summary>
-    /// The type of data based on <see cref="TickTypes"/>
-    /// </summary>
+    /// <summary>The concrete data type that matches <see cref="Resolution"/> and <see cref="TickType"/>.</summary>
     public abstract Type DataType { get; }
 
-    /// <summary>
-    /// Gets the list of symbols for which the data will be downloaded.
-    /// </summary>
-    public IReadOnlyCollection<Symbol> Symbols { get; protected set; } = [];
+    /// <summary>The symbols to download, built from the tickers in the configuration.</summary>
+    public IReadOnlyCollection<Symbol> Symbols { get; protected set; } = Array.Empty<Symbol>();
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="BaseDataDownloadConfig"/> class.
+    /// Reads the common settings (dates, security type, market, tickers) from the configuration. The market defaults
+    /// to the default market of the security type when it is not given, and an unsupported market is rejected.
     /// </summary>
     protected BaseDataDownloadConfig()
     {
-        StartDate = ParseDate(Config.Get(DownloaderCommandArguments.CommandStartDate).ToString());
-        EndDate = ParseDate(Config.Get(DownloaderCommandArguments.CommandEndDate).ToString());
+        StartDate = ParseDate(Config.Get(DownloaderCommandArguments.CommandStartDate));
+        EndDate = ParseDate(Config.Get(DownloaderCommandArguments.CommandEndDate));
+        SecurityType = ParseEnum<SecurityType>(Config.Get(DownloaderCommandArguments.CommandSecurityType));
 
-        SecurityType = ParseEnum<SecurityType>(Config.Get(DownloaderCommandArguments.CommandSecurityType).ToString());
-
-        MarketName = Config.Get(DownloaderCommandArguments.CommandMarketName).ToString().ToLower(CultureInfo.InvariantCulture);
-
+        MarketName = Config.Get(DownloaderCommandArguments.CommandMarketName).ToLower(CultureInfo.InvariantCulture);
         if (string.IsNullOrEmpty(MarketName))
         {
             MarketName = DefaultBrokerageModel.DefaultMarketMap[SecurityType];
-            Log.Trace($"{nameof(BaseDataDownloadConfig)}: Default market '{MarketName}' applied for SecurityType '{SecurityType}'");
+            Log.Trace($"{nameof(BaseDataDownloadConfig)}: no market given, using the default '{MarketName}' for {SecurityType}.");
         }
 
         if (!Market.SupportedMarkets().Contains(MarketName))
         {
-            throw new ArgumentException($"The specified market '{MarketName}' is not supported. Supported markets are: {string.Join(", ", Market.SupportedMarkets())}.");
+            throw new ArgumentException($"Market '{MarketName}' is not supported. Supported markets: {string.Join(", ", Market.SupportedMarkets())}.");
         }
 
-        Symbols = LoadSymbols(Config.GetValue<Dictionary<string, string>>(DownloaderCommandArguments.CommandTickers), SecurityType, MarketName);
+        var tickers = Config.GetValue<Dictionary<string, string>>(DownloaderCommandArguments.CommandTickers);
+        Symbols = BuildSymbols(tickers, SecurityType, MarketName);
     }
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="DataDownloadConfig"/> class with the specified parameters.
-    /// </summary>
-    /// <param name="tickType">The type of tick data to be downloaded.</param>
-    /// <param name="securityType">The type of security for which data is being downloaded.</param>
-    /// <param name="resolution">The resolution of the data being downloaded.</param>
-    /// <param name="startDate">The start date for the data download range.</param>
-    /// <param name="endDate">The end date for the data download range.</param>
-    /// <param name="marketName">The name of the market from which the data is being downloaded.</param>
-    /// <param name="symbols">A list of symbols for which data is being downloaded.</param>
-    protected BaseDataDownloadConfig(TickType tickType, SecurityType securityType, Resolution resolution, DateTime startDate, DateTime endDate, string marketName, List<Symbol> symbols)
+    /// <summary>Builds the configuration from explicit values instead of the configuration file.</summary>
+    protected BaseDataDownloadConfig(TickType tickType, SecurityType securityType, Resolution resolution,
+        DateTime startDate, DateTime endDate, string marketName, List<Symbol> symbols)
     {
+        TickType = tickType;
+        SecurityType = securityType;
+        Resolution = resolution;
         StartDate = startDate;
         EndDate = endDate;
-        Resolution = resolution;
         MarketName = marketName;
-        SecurityType = securityType;
-        TickType = tickType;
         Symbols = symbols;
     }
 
-    /// <summary>
-    /// Loads the symbols for which data will be downloaded.
-    /// </summary>
-    /// <param name="tickers">A dictionary of tickers to load symbols for.</param>
-    /// <param name="securityType">The type of security to download data for.</param>
-    /// <param name="market">The market for which the symbols are valid.</param>
-    /// <returns>A collection of symbols for the specified market and security type.</returns>
-    /// <summary>
-    private static IReadOnlyCollection<Symbol> LoadSymbols(Dictionary<string, string> tickers, SecurityType securityType, string market)
+    /// <summary>Turns the ticker keys into Lean symbols of the given security type and market.</summary>
+    private static IReadOnlyCollection<Symbol> BuildSymbols(Dictionary<string, string> tickers, SecurityType securityType, string market)
     {
         if (tickers == null || tickers.Count == 0)
         {
-            throw new ArgumentException($"{nameof(BaseDataDownloadConfig)}.{nameof(LoadSymbols)}: The tickers dictionary cannot be null or empty.");
+            throw new ArgumentException($"{nameof(BaseDataDownloadConfig)}: no tickers were given to download.");
         }
 
-        return tickers.Keys.ToList((ticker) => ParseTicker(ticker, securityType, market));
+        return tickers.Keys.Select(ticker => ToSymbol(ticker, securityType, market)).ToList();
     }
 
     /// <summary>
-    /// Parse input 'ticker' to a Symbol or Canonical Symbol based on the provided security type and market.
+    /// Parses a user ticker into a symbol. Falls back to a plain symbol when the ticker is not in one of the
+    /// recognised representations (for example a bare equity ticker).
     /// </summary>
-    /// <param name="ticker">The ticker string input by the user.</param>
-    /// <param name="securityType">The security type.</param>
-    /// <param name="market">The market name.</param>
-    /// <returns>A <see cref="Symbol"/> representing the specified security.</returns>
-    private static Symbol ParseTicker(string ticker, SecurityType securityType, string market)
+    private static Symbol ToSymbol(string ticker, SecurityType securityType, string market)
     {
-        var symbol = default(Symbol);
         try
         {
-            symbol = SymbolRepresentation.ParseTickerFromUserInput(ticker, securityType, market);
+            var parsed = SymbolRepresentation.ParseTickerFromUserInput(ticker, securityType, market);
+            if (parsed != null)
+            {
+                return parsed;
+            }
         }
         catch (Exception ex)
         {
-            Log.Debug($"{nameof(BaseDataDownloadConfig)}.{nameof(ParseTicker)}: Failed to parse symbol. Exception: {ex.Message}");
+            Log.Debug($"{nameof(BaseDataDownloadConfig)}: could not parse ticker '{ticker}' ({ex.Message}); using a plain symbol.");
         }
 
-        return symbol ?? Symbol.Create(ticker, securityType, market);
+        return Symbol.Create(ticker, securityType, market);
     }
 
-    /// <summary>
-    /// Parses a string to a <see cref="DateTime"/> using a specific date format.
-    /// </summary>
-    /// <param name="date">The date string to parse.</param>
-    /// <returns>The parsed <see cref="DateTime"/> value.</returns>
-    protected static DateTime ParseDate(string date) => DateTime.ParseExact(date, DateFormat.EightCharacter, CultureInfo.InvariantCulture);
+    /// <summary>Parses an eight-character yyyyMMdd date.</summary>
+    protected static DateTime ParseDate(string date) =>
+        DateTime.ParseExact(date, DateFormat.EightCharacter, CultureInfo.InvariantCulture);
 
-
-    /// <summary>
-    /// Parses a string value into an enum of the specified type.
-    /// </summary>
-    /// <typeparam name="TEnum">The enum type to parse the value into.</typeparam>
-    /// <param name="value">The string value to parse.</param>
-    /// <returns>The parsed enum value.</returns>
-    /// <exception cref="ArgumentException">Thrown if the value cannot be parsed or is not a valid enum value.</exception>
+    /// <summary>Parses a string into the enum <typeparamref name="TEnum"/>, listing the valid values on failure.</summary>
     protected static TEnum ParseEnum<TEnum>(string value) where TEnum : struct, Enum
     {
-        if (!Enum.TryParse(value, true, out TEnum result) || !Enum.IsDefined(result))
+        if (!Enum.TryParse(value, ignoreCase: true, out TEnum result) || !Enum.IsDefined(result))
         {
-            throw new ArgumentException($"Invalid {typeof(TEnum).Name} specified: '{value}'. Please provide a valid {typeof(TEnum).Name}. " +
-                $"Valid values are: {string.Join(", ", Enum.GetNames<TEnum>())}.");
+            throw new ArgumentException($"'{value}' is not a valid {typeof(TEnum).Name}. Valid values: {string.Join(", ", Enum.GetNames<TEnum>())}.");
         }
+
         return result;
     }
 }

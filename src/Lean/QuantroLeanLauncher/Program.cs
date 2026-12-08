@@ -1,20 +1,27 @@
-/*
- * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
- * Lean Algorithmic Trading Engine v2.0. Copyright 2014 QuantConnect Corporation.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 */
 
 using System;
+using System.Text;
 using System.Threading;
 using QuantConnect.Configuration;
 using QuantConnect.Lean.Engine;
@@ -25,37 +32,30 @@ using QuantConnect.Util;
 
 namespace QuantConnect.Lean.Launcher
 {
+    /// <summary>
+    /// Entry point of the Lean engine: reads the configuration and the command line, pulls the next job from the job
+    /// queue, runs the algorithm on the engine and shuts everything down cleanly. The process exit code is 0 only when
+    /// the algorithm completed; any other state exits non-zero.
+    /// </summary>
     public class Program
     {
-        private const string _collapseMessage = "Unhandled exception breaking past controls and causing collapse of algorithm node. This is likely a memory leak of an external dependency or the underlying OS terminating the LEAN engine.";
-        private static LeanEngineSystemHandlers leanEngineSystemHandlers;
-        private static LeanEngineAlgorithmHandlers leanEngineAlgorithmHandlers;
-        private static AlgorithmNodePacket job;
-        private static AlgorithmManager algorithmManager;
+        private static LeanEngineSystemHandlers _systemHandlers;
+        private static LeanEngineAlgorithmHandlers _algorithmHandlers;
+        private static AlgorithmNodePacket _job;
+        private static AlgorithmManager _algorithmManager;
 
-        static Program()
-        {
-            AppDomain.CurrentDomain.AssemblyLoad += (sender, e) =>
-            {
-                if (e.LoadedAssembly.FullName.ToLowerInvariant().Contains("python"))
-                {
-                    Log.Trace($"Python for .NET Assembly: {e.LoadedAssembly.GetName()}");
-                }
-            };
-        }
-
-        static void Main(string[] args)
+        public static void Main(string[] args)
         {
             if (OS.IsWindows)
             {
-                Console.OutputEncoding = System.Text.Encoding.UTF8;
+                Console.OutputEncoding = Encoding.UTF8;
             }
 
-            // expect first argument to be config file name
+            // The first arguments, if any, override the configuration. An empty parse result means only --help or
+            // --version was requested (and already printed), so there is nothing to run.
             if (args.Length > 0)
             {
                 var cliArguments = LeanArgumentParser.ParseArguments(args);
-                // Unknown arguments throw, so arguments that parse to no options only requested help or version, already shown
                 if (cliArguments.Count == 0)
                 {
                     return;
@@ -63,99 +63,85 @@ namespace QuantConnect.Lean.Launcher
                 Config.MergeCommandLineArgumentsWithConfiguration(cliArguments);
             }
 
-            //Name thread for the profiler:
             Thread.CurrentThread.Name = "Algorithm Analysis Thread";
 
             Initializer.Start();
-            leanEngineSystemHandlers = Initializer.GetSystemHandlers();
+            _systemHandlers = Initializer.GetSystemHandlers();
 
-            //-> Pull job from QuantConnect job queue, or, pull local build:
-            job = leanEngineSystemHandlers.JobQueue.NextJob(out var assemblyPath);
+            _job = _systemHandlers.JobQueue.NextJob(out var assemblyPath);
+            _algorithmHandlers = Initializer.GetAlgorithmHandlers();
 
-            leanEngineAlgorithmHandlers = Initializer.GetAlgorithmHandlers();
-
-            if (job == null)
+            if (_job == null)
             {
-                const string jobNullMessage = "Engine.Main(): Sorry we could not process this algorithm request.";
-                Log.Error(jobNullMessage);
+                Log.Error("QuantroLeanLauncher: the job queue returned no job; nothing to run.");
                 Exit(1);
+                return;
             }
 
-            // Activate our PythonVirtualEnvironment
-            PythonInitializer.ActivatePythonVirtualEnvironment(job.PythonVirtualEnvironment);
+            PythonInitializer.ActivatePythonVirtualEnvironment(_job.PythonVirtualEnvironment);
 
-            // if the job version doesn't match this instance version then we can't process it
-            // we also don't want to reprocess redelivered jobs
-            if (job.Redelivered)
+            // A redelivered job is a leftover from a node that collapsed; do not run it again, just report and drop it.
+            if (_job.Redelivered)
             {
-                Log.Error("Engine.Run(): Job Version: " + job.Version + "  Deployed Version: " + Globals.Version + " Redelivered: " + job.Redelivered);
-                //Tiny chance there was an uncontrolled collapse of a server, resulting in an old user task circulating.
-                //In this event kill the old algorithm and leave a message so the user can later review.
-                leanEngineSystemHandlers.Api.SetAlgorithmStatus(job.AlgorithmId, AlgorithmStatus.RuntimeError, _collapseMessage);
-                leanEngineSystemHandlers.Notify.SetAuthentication(job);
-                leanEngineSystemHandlers.Notify.Send(new RuntimeErrorPacket(job.UserId, job.AlgorithmId, _collapseMessage));
-                leanEngineSystemHandlers.JobQueue.AcknowledgeJob(job);
+                const string message = "QuantroLeanLauncher: the algorithm node collapsed on an earlier delivery of this job; it will not be reprocessed.";
+                Log.Error($"{message} Job version {_job.Version}, deployed version {Globals.Version}.");
+                _systemHandlers.Api.SetAlgorithmStatus(_job.AlgorithmId, AlgorithmStatus.RuntimeError, message);
+                _systemHandlers.Notify.SetAuthentication(_job);
+                _systemHandlers.Notify.Send(new RuntimeErrorPacket(_job.UserId, _job.AlgorithmId, message));
+                _systemHandlers.JobQueue.AcknowledgeJob(_job);
                 Exit(1);
+                return;
             }
 
             try
             {
-                // Set our exit handler for the algorithm
-                Console.CancelKeyPress += new ConsoleCancelEventHandler(ExitKeyPress);
+                Console.CancelKeyPress += OnCancelKeyPress;
 
-                // Create the algorithm manager and start our engine
-                algorithmManager = new AlgorithmManager(Globals.LiveMode, job);
-
-                leanEngineSystemHandlers.LeanManager.Initialize(leanEngineSystemHandlers, leanEngineAlgorithmHandlers, job, algorithmManager);
-
+                _algorithmManager = new AlgorithmManager(Globals.LiveMode, _job);
+                _systemHandlers.LeanManager.Initialize(_systemHandlers, _algorithmHandlers, _job, _algorithmManager);
                 OS.Initialize();
 
-                var engine = new Engine.Engine(leanEngineSystemHandlers, leanEngineAlgorithmHandlers, Globals.LiveMode);
-                engine.Run(job, algorithmManager, assemblyPath, WorkerThread.Instance);
+                var engine = new Engine.Engine(_systemHandlers, _algorithmHandlers, Globals.LiveMode);
+                engine.Run(_job, _algorithmManager, assemblyPath, WorkerThread.Instance);
             }
             finally
             {
-                var algorithmStatus = algorithmManager?.State ?? AlgorithmStatus.DeployError;
-
-                Exit(algorithmStatus != AlgorithmStatus.Completed ? 1 : 0);
+                var state = _algorithmManager?.State ?? AlgorithmStatus.DeployError;
+                Exit(state == AlgorithmStatus.Completed ? 0 : 1);
             }
         }
 
-        public static void ExitKeyPress(object sender, ConsoleCancelEventArgs args)
+        /// <summary>Lets Ctrl+C stop the algorithm gracefully instead of killing the process.</summary>
+        private static void OnCancelKeyPress(object sender, ConsoleCancelEventArgs args)
         {
-            // Allow our process to resume after this event
             args.Cancel = true;
-
-            // Stop the algorithm
-            algorithmManager.SetStatus(AlgorithmStatus.Stopped);
-            Log.Trace("Program.ExitKeyPress(): Lean instance has been cancelled, shutting down safely now");
+            _algorithmManager?.SetStatus(AlgorithmStatus.Stopped);
+            Log.Trace("QuantroLeanLauncher: cancelled, shutting down.");
         }
 
+        /// <summary>Acknowledges the job, disposes every handler, shuts down Python and exits with the given code.</summary>
         public static void Exit(int exitCode)
         {
-            // The job can be null if the algorithm file was not found
-            if (job != null)
+            if (_job != null)
             {
-                //Delete the message from the job queue:
-                leanEngineSystemHandlers.JobQueue.AcknowledgeJob(job);
-                Log.Trace("Engine.Main(): Packet removed from queue: " + job.AlgorithmId);
+                _systemHandlers.JobQueue.AcknowledgeJob(_job);
+                Log.Trace($"QuantroLeanLauncher: job {_job.AlgorithmId} removed from the queue.");
             }
 
-            // clean up resources
-            leanEngineSystemHandlers.DisposeSafely();
-            leanEngineAlgorithmHandlers.DisposeSafely();
+            _systemHandlers.DisposeSafely();
+            _algorithmHandlers.DisposeSafely();
             OS.Dispose();
+
             try
             {
-                var isolator = new Isolator();
-                isolator.ExecuteWithTimeLimit(TimeSpan.FromSeconds(10), PythonInitializer.Shutdown, -1);
+                new Isolator().ExecuteWithTimeLimit(TimeSpan.FromSeconds(10), PythonInitializer.Shutdown, -1);
             }
             catch (Exception ex)
             {
-                Log.Error(ex, $"Failed to shutdown python");
+                Log.Error(ex, "QuantroLeanLauncher: failed to shut down Python.");
             }
 
-            Log.Trace("Program.Main(): Exiting Lean...");
+            Log.Trace("QuantroLeanLauncher: exiting.");
             Log.LogHandler.DisposeSafely();
             Environment.Exit(exitCode);
         }

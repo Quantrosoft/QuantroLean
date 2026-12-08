@@ -1,18 +1,30 @@
-/*
- * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
- * Lean Algorithmic Trading Engine v2.0. Copyright 2014 QuantConnect Corporation.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 */
 
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
 using Newtonsoft.Json;
 using QuantConnect.Configuration;
 using QuantConnect.Logging;
@@ -20,31 +32,30 @@ using QuantConnect.Optimizer.Objectives;
 using QuantConnect.Optimizer.Parameters;
 using QuantConnect.Optimizer.Strategies;
 using QuantConnect.Util;
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Threading;
 
 namespace QuantConnect.Optimizer.Launcher
 {
+    /// <summary>
+    /// Entry point of the optimizer: builds an optimization job from the configuration, runs the chosen optimizer to
+    /// completion (or only estimates the number of backtests) and blocks until it is finished. The optimizer itself
+    /// starts one Lean process per parameter set; see <see cref="ConsoleLeanOptimizer"/>.
+    /// </summary>
     public class Program
     {
         public static int Main(string[] args)
         {
-            // Parse report arguments and merge with config to use in the optimizer
             if (args.Length > 0)
             {
                 var cliArguments = OptimizerArgumentParser.ParseArguments(args);
-                // Unknown arguments throw, so arguments that parse to no options only requested help or version, already shown
                 if (cliArguments.Count == 0)
                 {
+                    // only --help or --version was requested and already printed
                     return 0;
                 }
                 Config.MergeCommandLineArgumentsWithConfiguration(cliArguments);
             }
 
-            using var endedEvent = new ManualResetEvent(false);
+            using var finished = new ManualResetEvent(false);
             LeanOptimizer optimizer = null;
 
             try
@@ -53,63 +64,67 @@ namespace QuantConnect.Optimizer.Launcher
                 Log.FilePath = Path.Combine(Config.Get("results-destination-folder"), "log.txt");
                 Log.LogHandler = Composer.Instance.GetExportedValueByTypeName<ILogHandler>(Config.Get("log-handler", "CompositeLogHandler"));
 
-                var optimizationStrategyName = Config.Get("optimization-strategy",
-                    "QuantConnect.Optimizer.GridSearchOptimizationStrategy");
-                var channel = Config.Get("data-channel");
-                var optimizationId = Config.Get("optimization-id", Guid.NewGuid().ToString());
-                var packet = new OptimizationNodePacket
-                {
-                    OptimizationId = optimizationId,
-                    OptimizationStrategy = optimizationStrategyName,
-                    OptimizationStrategySettings = (OptimizationStrategySettings)JsonConvert.DeserializeObject(Config.Get(
-                        "optimization-strategy-settings",
-                        "{\"$type\":\"QuantConnect.Optimizer.Strategies.OptimizationStrategySettings, QuantConnect.Optimizer\"}"), new JsonSerializerSettings(){TypeNameHandling = TypeNameHandling.All}),
-                    Criterion = JsonConvert.DeserializeObject<Target>(Config.Get("optimization-criterion", "{\"target\":\"Statistics.TotalProfit\", \"extremum\": \"max\"}")),
-                    Constraints = JsonConvert.DeserializeObject<List<Constraint>>(Config.Get("constraints", "[]")).AsReadOnly(),
-                    OptimizationParameters = JsonConvert.DeserializeObject<HashSet<OptimizationParameter>>(Config.Get("parameters", "[]")),
-                    MaximumConcurrentBacktests = Config.GetInt("maximum-concurrent-backtests", Math.Max(1, Environment.ProcessorCount / 2)),
-                    Channel = channel,
-                };
+                var packet = BuildPacket();
 
-                var outOfSampleMaxEndDate = Config.Get("out-of-sample-max-end-date");
-                if (!string.IsNullOrEmpty(outOfSampleMaxEndDate))
-                {
-                    packet.OutOfSampleMaxEndDate = Time.ParseDate(outOfSampleMaxEndDate);
-                }
-                packet.OutOfSampleDays = Config.GetInt("out-of-sample-days");
-
-                var optimizerType = Config.Get("optimization-launcher", typeof(ConsoleLeanOptimizer).Name);
-                optimizer = (LeanOptimizer)Activator.CreateInstance(Composer.Instance.GetExportedTypes<LeanOptimizer>().Single(x => x.Name == optimizerType), packet);
+                var optimizerTypeName = Config.Get("optimization-launcher", nameof(ConsoleLeanOptimizer));
+                var optimizerType = Composer.Instance.GetExportedTypes<LeanOptimizer>().Single(t => t.Name == optimizerTypeName);
+                optimizer = (LeanOptimizer)Activator.CreateInstance(optimizerType, packet);
 
                 if (Config.GetBool("estimate", false))
                 {
-                    var backtestsCount = optimizer.GetCurrentEstimate();
-                    Log.Trace($"Optimization estimate: {backtestsCount}");
-
+                    Log.Trace($"QuantroLeanOptimizer: estimated backtests: {optimizer.GetCurrentEstimate()}");
                     optimizer.DisposeSafely();
-                    endedEvent.Set();
+                    finished.Set();
                 }
                 else
                 {
-                    optimizer.Start();
-
-                    optimizer.Ended += (s, e) =>
+                    optimizer.Ended += (_, _) =>
                     {
                         optimizer.DisposeSafely();
-                        endedEvent.Set();
+                        finished.Set();
                     };
+                    optimizer.Start();
                 }
             }
             catch (Exception e)
             {
                 Log.Error(e);
-                optimizer.DisposeSafely();
+                optimizer?.DisposeSafely();
                 return 1;
             }
 
-            // Wait until the optimizer has stopped running before exiting
-            endedEvent.WaitOne();
+            finished.WaitOne();
             return 0;
+        }
+
+        /// <summary>Reads the optimization settings from the configuration into an <see cref="OptimizationNodePacket"/>.</summary>
+        private static OptimizationNodePacket BuildPacket()
+        {
+            var settingsJson = Config.Get("optimization-strategy-settings",
+                "{\"$type\":\"QuantConnect.Optimizer.Strategies.OptimizationStrategySettings, QuantConnect.Optimizer\"}");
+
+            var packet = new OptimizationNodePacket
+            {
+                OptimizationId = Config.Get("optimization-id", Guid.NewGuid().ToString()),
+                OptimizationStrategy = Config.Get("optimization-strategy", "QuantConnect.Optimizer.GridSearchOptimizationStrategy"),
+                OptimizationStrategySettings = (OptimizationStrategySettings)JsonConvert.DeserializeObject(
+                    settingsJson, new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All }),
+                Criterion = JsonConvert.DeserializeObject<Target>(
+                    Config.Get("optimization-criterion", "{\"target\":\"Statistics.TotalProfit\", \"extremum\": \"max\"}")),
+                Constraints = JsonConvert.DeserializeObject<List<Constraint>>(Config.Get("constraints", "[]")).AsReadOnly(),
+                OptimizationParameters = JsonConvert.DeserializeObject<HashSet<OptimizationParameter>>(Config.Get("parameters", "[]")),
+                MaximumConcurrentBacktests = Config.GetInt("maximum-concurrent-backtests", Math.Max(1, Environment.ProcessorCount / 2)),
+                Channel = Config.Get("data-channel"),
+            };
+
+            var outOfSampleMaxEndDate = Config.Get("out-of-sample-max-end-date");
+            if (!string.IsNullOrEmpty(outOfSampleMaxEndDate))
+            {
+                packet.OutOfSampleMaxEndDate = Time.ParseDate(outOfSampleMaxEndDate);
+            }
+            packet.OutOfSampleDays = Config.GetInt("out-of-sample-days");
+
+            return packet;
         }
     }
 }

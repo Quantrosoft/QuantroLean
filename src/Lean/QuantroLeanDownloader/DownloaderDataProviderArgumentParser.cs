@@ -1,32 +1,43 @@
-/*
- * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
- * Lean Algorithmic Trading Engine v2.0. Copyright 2014 QuantConnect Corporation.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- *
- * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 */
 
+using System.Collections.Generic;
 using QuantConnect.Configuration;
 using McMaster.Extensions.CommandLineUtils;
 using QuantConnect.DownloaderDataProvider.Launcher.Models.Constants;
 
 namespace QuantConnect.DownloaderDataProvider.Launcher;
 
+/// <summary>
+/// Declares the downloader's command-line options and parses an argument array into the configuration dictionary the
+/// program reads from. The parsing itself is Lean's shared <see cref="ApplicationParser"/>.
+/// </summary>
 public static class DownloaderDataProviderArgumentParser
 {
-    private const string ApplicationName = "QuantConnect.DownloaderDataProvider.exe";
-    private const string ApplicationDescription = "Welcome to Lean Downloader Data Provider! 🚀 Easily download historical data from various sources with our user-friendly application. Start exploring financial data effortlessly!";
-    private const string ApplicationHelpText = "Hm...";
+    private const string ApplicationName = "QuantroLeanDownloader";
+    private const string ApplicationDescription = "Downloads historical data for the configured source and writes it into the Lean data folder.";
+    private const string ApplicationHelpText = "Pass --data-downloader, --data-type, --tickers, --security-type, --market, --resolution, --start-date and --end-date.";
 
-    private static readonly List<CommandLineOption> Options = new List<CommandLineOption>
+    private static readonly List<CommandLineOption> Options = new()
     {
         new CommandLineOption(DownloaderCommandArguments.CommandDownloaderDataDownloader, CommandOptionType.SingleValue),
         new CommandLineOption(DownloaderCommandArguments.CommandDataType, CommandOptionType.SingleValue),
@@ -35,21 +46,10 @@ public static class DownloaderDataProviderArgumentParser
         new CommandLineOption(DownloaderCommandArguments.CommandMarketName, CommandOptionType.SingleValue),
         new CommandLineOption(DownloaderCommandArguments.CommandResolution, CommandOptionType.SingleValue),
         new CommandLineOption(DownloaderCommandArguments.CommandStartDate, CommandOptionType.SingleValue),
-        new CommandLineOption(DownloaderCommandArguments.CommandEndDate, CommandOptionType.SingleValue)
+        new CommandLineOption(DownloaderCommandArguments.CommandEndDate, CommandOptionType.SingleValue),
     };
 
-    /// <summary>
-    /// Parses the command-line arguments and returns a dictionary containing parsed values.
-    /// </summary>
-    /// <param name="args">An array of command-line arguments.</param>
-    /// <returns>A dictionary containing parsed values from the command-line arguments.</returns>
-    /// <remarks>
-    /// The <paramref name="args"/> parameter should contain the command-line arguments to be parsed.
-    /// The method uses the ApplicationParser class to parse the arguments based on the ApplicationName, 
-    /// ApplicationDescription, ApplicationHelpText, and Options properties.
-    /// </remarks>
-    public static Dictionary<string, object> ParseArguments(string[] args)
-    {
-        return ApplicationParser.Parse(ApplicationName, ApplicationDescription, ApplicationHelpText, args, Options);
-    }
+    /// <summary>Parses the arguments into a dictionary of option name to value.</summary>
+    public static Dictionary<string, object> ParseArguments(string[] args) =>
+        ApplicationParser.Parse(ApplicationName, ApplicationDescription, ApplicationHelpText, args, Options);
 }

@@ -29,4 +29,9 @@
     <RootNamespace>QuantroLean.Tools.SampleData</RootNamespace>
     <Nullable>disable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- QuantroLean's own Dukascopy rows (MIT), merged over Lean's base databases at setup; copied next to the
+         binary so the tool finds them regardless of the working directory -->
+    <Content Include="..\..\data-overlay\**\*.*" Link="data-overlay\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -87,7 +87,16 @@ namespace QuantroLean.Tests.NinjaHostSmokeTest
             if (p.ExitCode != 0) return Fail($"launcher exit code {p.ExitCode} (log {results}\\launcher.log)");
          }
 
-         var errors = lines.Where(l => l.Contains(" ERROR::") || l.Contains("Exception")).ToList();
+         // Lean logs an ERROR when the optional reference data the examples do not use is absent: the equity
+         // map-files directory and the interest-rate curve. README and CLAUDE.md document both as expected and
+         // harmless - the examples use neither equity symbol mapping nor an interest-rate curve, so the results
+         // are unaffected - hence they are not committed and tools/SampleData does not fetch them. The run still
+         // ends with exit code 0 and identical bars, trades and fills; only this strict log scan would trip.
+         static bool IsHarmlessMissingReferenceData(string l)
+            => (l.Contains("GetMapFileResolver") && l.Contains("map_files"))
+               || (l.Contains("interest-rate") && l.Contains("does not exist"));
+         var errors = lines.Where(l => (l.Contains(" ERROR::") || l.Contains("Exception"))
+                                       && !IsHarmlessMissingReferenceData(l)).ToList();
          if (errors.Count > 0) return Fail("errors in the log: " + errors[0]);
          var end = lines.LastOrDefault(l => l.Contains("[NINJAHOST][END]"));
          if (end == null) return Fail("no [NINJAHOST][END] line - the host did not finish");
