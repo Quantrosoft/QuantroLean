@@ -98,7 +98,7 @@ identifiers everywhere except in the position that gives them a meaning, as on T
 `string method = "x"`, `color.new`); `switch` is a name where neither a subject nor the end of the line follows it
 (`switch = input(false)` in scripts written before the structure existed).
 
-### Binder (`PineCompiler/Binding`, first part in)
+### Binder (`PineCompiler/Binding`, in)
 
 Resolves every name to its declaration (globals, function locals and parameters, loop counters, UDT fields and
 methods, enum members, built-ins), gives every expression its Pine type (`int`, `float`, `bool`, `string`, `color`,
@@ -130,9 +130,19 @@ Rules the corpora forced, each with its evidence in the code comment:
 - `request.*()` calls are dynamic in v6 unless the declaration says `dynamic_requests = false`, and in v5 when it says
   `dynamic_requests = true`; dynamic calls take series symbols, timeframes and the other parameters the reference lists.
 
-Next, the binder's second part: number the stateful call sites (every `ta.*`, every history read `x[n]` with its longest
-lookback, every `var` / `varip`, every user function that holds state instantiated once per call path) and build the
-inputs manifest (every `input.*()` with its title, type, default, `minval`, `maxval`, `step` and `options`).
+The binder's second part (`StateAnalyzer`) numbers the state every body keeps across bars, one layout for the global
+code and one per user function instance: a slot for every call of a stateful built-in (every `ta.*()` function,
+`math.sum`, `fixnan`, `timeframe.change`, every `request.*()` call), for every call of a user function instance that
+holds state (the call site owns one record of the instance's layout, so a function reached through two call paths
+keeps two), for every variable declared `var` / `varip` or read with the history operator (with the longest constant
+offset, or dynamic when an offset is not constant; `max_bars_back()` raises it), for every history read of another
+expression (`(a + b)[1]`), for every built-in series read with the history operator (one per name, global) and for
+every `once` block. The `expression` argument of a `request.*()` call runs in the requested context, so its slots are
+nested in the request's slot. It also builds the inputs manifest: every `input*()` call in source order with a unique
+key (title, else the variable it is assigned to, else `input<N>`), its type, the default, `minval`, `maxval`, `step`,
+`options`, `group`, `inline`, `tooltip` and `confirm`, folded from the constant arguments by `ConstantFolder` (literals,
+operators, `?:`, constants never reassigned, `math.sqrt/abs/pow/max/min`); a default it cannot fold keeps its source
+text (colors made by `color.new()` and dates made by `timestamp()` are evaluated by the generated code).
 
 ### Code generation and Roslyn (next)
 
@@ -215,7 +225,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | Path | Content |
 |---|---|
 | `src/Pine/README.md` | this document |
-| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder (now); call-site state and inputs manifest, code generator, Roslyn driver (next) |
+| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder with state layouts and inputs manifest (now); code generator, Roslyn driver (next) |
 | `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: series, built-ins, broker emulator (next) |
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
 | `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
@@ -246,7 +256,11 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   549 of the 558 v5/v6 documentation examples without a library import; the other 9 are the examples TradingView's
   documentation shows as compilation errors, and the binder rejects them (commands and expected output in
   `docs/TESTING.md`, step 11).
-- Everything after the binder's first part is design only (this document).
+- Binder, second part (08.12.2026): state layouts and inputs manifest. Over the same three corpora the bind test finds
+  72,943 / 674 / 348 inputs, of which 3 published ones have a default the folder cannot reduce (`math.round(20, 0)`
+  twice, `string("COINBASE:BTCUSD")`; colors and `input.time` not counted), and 127,909 / 1,336 / 1,168 state slots
+  (`--state` prints them per script).
+- Everything after the binder is design only (this document).
 
 ## License
 

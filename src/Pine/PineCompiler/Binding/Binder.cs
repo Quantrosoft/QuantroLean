@@ -109,16 +109,25 @@ namespace QuantroLean.Pine.Binding
             }
         }
 
-        private BoundScript Result() => new BoundScript
+        /// <summary>The result of the last pass, with the state layouts and the inputs manifest
+        /// (<see cref="StateAnalyzer"/>) of a script in a supported version.</summary>
+        private BoundScript Result()
         {
-            Syntax = _script,
-            Version = _version,
-            Diagnostics = _diagnostics,
-            Global = _globalTable,
-            Instances = _instances,
-            Types = _types,
-            Enums = _enums,
-        };
+            bool supported = _version is >= 5 and <= 6;
+            var analysis = supported ? StateAnalyzer.Analyze(_script, _globalTable, _instances) : null;
+            return new BoundScript
+            {
+                Syntax = _script,
+                Version = _version,
+                Diagnostics = _diagnostics,
+                Global = _globalTable,
+                Instances = _instances,
+                Types = _types,
+                Enums = _enums,
+                GlobalState = analysis?.Global ?? StateLayout.Empty,
+                Inputs = analysis?.Inputs ?? Array.Empty<PineInput>(),
+            };
+        }
 
         /// <summary>True when the script's request.*() calls are dynamic: in v6 unless the declaration says
         /// `dynamic_requests = false`, in v5 only when it says `dynamic_requests = true` (reference: the
@@ -240,7 +249,7 @@ namespace QuantroLean.Pine.Binding
                 return;
             }
             bool isGlobal = ReferenceEquals(_scope, _global);
-            _scope.Symbols[name] = new VariableSymbol
+            var symbol = _scope.Symbols[name] = new VariableSymbol
             {
                 Name = name,
                 Kind = kind,
@@ -252,6 +261,7 @@ namespace QuantroLean.Pine.Binding
                 DeclarationOrder = isGlobal ? ++_globalOrder : 0,
                 Declaration = declaration,
             };
+            _table.Declare(declaration, symbol);
         }
 
         private ExpressionInfo BindDeclaration(VariableDeclaration d)

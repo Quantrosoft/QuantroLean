@@ -107,6 +107,20 @@ namespace QuantroLean.Pine.Binding
         public int Count => _infos.Count;
 
         public int AnyCount => _infos.Values.Count(i => i.Type.Kind == TypeKind.Any);
+
+        private readonly Dictionary<SyntaxNode, List<VariableSymbol>> _declared = new Dictionary<SyntaxNode, List<VariableSymbol>>(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The symbols a declaration (a <see cref="VariableDeclaration"/>, a <see cref="Parameter"/>, a loop)
+        /// declared in this body.</summary>
+        public IReadOnlyList<VariableSymbol> Declared(SyntaxNode declaration) =>
+            _declared.TryGetValue(declaration, out var list) ? list : Array.Empty<VariableSymbol>();
+
+        internal void Declare(SyntaxNode declaration, VariableSymbol symbol)
+        {
+            if (!_declared.TryGetValue(declaration, out var list))
+                _declared[declaration] = list = new List<VariableSymbol>();
+            list.Add(symbol);
+        }
     }
 
     /// <summary>A user function or method (`f(x) =>`, `method m(T self) =>`).</summary>
@@ -135,6 +149,10 @@ namespace QuantroLean.Pine.Binding
         public required IReadOnlyList<QualifiedType> Parameters { get; init; }
         public QualifiedType Result { get; internal set; } = new QualifiedType(Qualifier.Series, PineType.Any);
         public BindingTable Table { get; } = new BindingTable();
+        /// <summary>The state one call site of this instance owns (empty: the instance holds no state, and its calls
+        /// own none).</summary>
+        public StateLayout State { get; internal set; } = StateLayout.Empty;
+        public bool HoldsState => !State.IsEmpty;
         internal bool IsBinding { get; set; }
         internal string Key => string.Join(",", Parameters);
     }
@@ -178,6 +196,12 @@ namespace QuantroLean.Pine.Binding
         public required IReadOnlyList<FunctionInstance> Instances { get; init; }
         public required IReadOnlyDictionary<string, UserType> Types { get; init; }
         public required IReadOnlyDictionary<string, EnumType> Enums { get; init; }
+        /// <summary>The state of the global code (with the history of every global variable and built-in series
+        /// read with the history operator); each user function instance has its own (<see
+        /// cref="FunctionInstance.State"/>).</summary>
+        public StateLayout GlobalState { get; init; } = StateLayout.Empty;
+        /// <summary>The script's inputs in source order: the parameters of a run.</summary>
+        public IReadOnlyList<PineInput> Inputs { get; init; } = Array.Empty<PineInput>();
 
         public bool HasErrors => Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
         public bool IsSupported => Diagnostics.All(d => d.Severity != DiagnosticSeverity.Unsupported);
@@ -187,5 +211,8 @@ namespace QuantroLean.Pine.Binding
 
         /// <summary>Bound expressions whose type is `any` (the catalog or an import could not say more).</summary>
         public int AnyCount => Global.AnyCount + Instances.Sum(i => i.Table.AnyCount);
+
+        /// <summary>State slots of the global code and every instance, nested ones included.</summary>
+        public int StateSlotCount => GlobalState.TotalCount + Instances.Sum(i => i.State.TotalCount);
     }
 }

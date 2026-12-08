@@ -158,9 +158,9 @@ step 10 puts them into `<dir>/huggingface/mrmegatelo__PineScripts-Permissive`), 
 
 Expected on 08.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
 machine):
-- `[BINDTEST][END] files=7019 ok=5020 error=0 expected_error=0 missed_expected=0 unsupported=1999 parse_failed=0 internal=0 skipped=0 ...`
-- `[BINDTEST][END] files=320 ok=320 error=0 expected_error=0 missed_expected=0 unsupported=0 parse_failed=0 internal=0 skipped=0 ...`
-- `[BINDTEST][END] files=761 ok=549 error=0 expected_error=9 missed_expected=0 unsupported=203 parse_failed=0 internal=0 skipped=7 ...`
+- `[BINDTEST][END] files=7019 ok=5020 error=0 expected_error=0 missed_expected=0 unsupported=1999 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=72943 inputs_unfolded=3 state_slots=127909 stateful_instances=6188 ms=...`
+- `[BINDTEST][END] files=320 ok=320 error=0 expected_error=0 missed_expected=0 unsupported=0 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=674 inputs_unfolded=0 state_slots=1336 stateful_instances=11 ms=...`
+- `[BINDTEST][END] files=761 ok=549 error=0 expected_error=9 missed_expected=0 unsupported=203 parse_failed=0 internal=0 skipped=7 expressions=... any_pct=... inputs=348 inputs_unfolded=0 state_slots=1168 stateful_instances=63 ms=...`
 
 `unsupported` counts the Pine v1-v4 scripts and the scripts that import a library (published: 1,216 and 783;
 documentation: 193 and 10). The nine `--expect-error` files are documentation examples that TradingView shows as
@@ -169,7 +169,11 @@ value, an `OscType2` passed as `OscType`, a float length, a series length where 
 in `indicator()`); the binder must reject them, and one it accepts is counted in `missed_expected` and fails the run. The first line names the
 catalog's size (`[BINDTEST] catalog: 460 functions, 486 overloads, 390 variables and constants`); the report groups the
 first error of every script by its message with the names masked and prints examples (`--examples N`). Without
-`--quiet` it prints one line per script, `--all` every finding of every script.
+`--quiet` it prints one line per script, `--all` every finding of every script. `inputs` counts the entries of the
+inputs manifests, `inputs_unfolded` those whose default the constant folder cannot reduce to a value (listed by
+function with examples; colors and `input.time` are not counted, the generated code evaluates their defaults),
+`state_slots` the state slots of all layouts and `stateful_instances` the user function instances that hold state;
+`--state` prints every script's layouts and inputs.
 
 ## Reporting
 

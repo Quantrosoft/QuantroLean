@@ -40,12 +40,17 @@ namespace QuantroLean.Tests.PineCompilerBindTest
     /// compiled there, so every error on one of them is a gap of this compiler (catalog or binder), not of the script.
     /// The report groups the first error of every script by its message with the names masked, most frequent first.
     /// The last line is <c>[BINDTEST][END] files=N ok=N error=N expected_error=N missed_expected=N unsupported=N
-    /// parse_failed=N internal=N skipped=N expressions=N any_pct=X ms=N</c>; exit code 0 when no script has an
+    /// parse_failed=N internal=N skipped=N expressions=N any_pct=X inputs=N inputs_unfolded=N state_slots=N
+    /// stateful_instances=N ms=N</c>; exit code 0 when no script has an
     /// unexpected error or an internal failure, every expected error occurred, and there was a script.
     /// Options: <c>--quiet</c> prints the summary only, <c>--all</c> prints every diagnostic of every script,
     /// <c>--skip &lt;file name&gt;</c> leaves a file out, <c>--expect-error &lt;file name&gt;</c> names a script that
     /// must be rejected (TradingView's documentation shows some examples as compilation errors), <c>--examples N</c>
-    /// examples per message (default 3).
+    /// examples per message (default 3), <c>--state</c> prints every script's state layouts (global code and
+    /// each function instance) and inputs manifest. Inputs whose default the constant folder cannot reduce are
+    /// listed by function with examples (`inputs_unfolded`; colors and `input.time` are left out: their defaults are
+    /// calls such as `color.new()` and `timestamp()` the generated code evaluates, and an optimizer does not vary
+    /// them).
     /// Test inputs that are not ours are passed by path and never copied into the repository.
     /// </summary>
     internal static class Program
@@ -54,6 +59,7 @@ namespace QuantroLean.Tests.PineCompilerBindTest
         {
             bool quiet = false;
             bool all = false;
+            bool state = false;
             int examples = 3;
             var paths = new List<string>();
             var skipNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -65,6 +71,8 @@ namespace QuantroLean.Tests.PineCompilerBindTest
                     quiet = true;
                 else if (arg == "--all")
                     all = true;
+                else if (arg == "--state")
+                    state = true;
                 else if (arg == "--skip" && i + 1 < args.Length)
                     skipNames.Add(args[++i]);
                 else if (arg == "--expect-error" && i + 1 < args.Length)
@@ -76,7 +84,7 @@ namespace QuantroLean.Tests.PineCompilerBindTest
             }
             if (paths.Count == 0)
             {
-                Console.Error.WriteLine("usage: PineCompiler.BindTest [--quiet] [--all] [--examples N] [--skip <file name>]... [--expect-error <file name>]... <file-or-directory>...");
+                Console.Error.WriteLine("usage: PineCompiler.BindTest [--quiet] [--all] [--state] [--examples N] [--skip <file name>]... [--expect-error <file name>]... <file-or-directory>...");
                 return 2;
             }
 
@@ -100,7 +108,8 @@ namespace QuantroLean.Tests.PineCompilerBindTest
             Console.WriteLine($"[BINDTEST] catalog: {catalog.FunctionCount} functions, {catalog.OverloadCount} overloads, {catalog.VariableCount} variables and constants");
             int ok = 0, errors = 0, expectedErrors = 0, unsupported = 0, parseFailed = 0, internalFailures = 0;
             var missedExpected = files.Where(f => expectErrorNames.Contains(Path.GetFileName(f))).ToHashSet(StringComparer.Ordinal);
-            long expressions = 0, anyExpressions = 0;
+            long expressions = 0, anyExpressions = 0, inputCount = 0, stateSlots = 0, statefulInstances = 0;
+            var unfolded = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             var byPattern = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             var unsupportedBy = new Dictionary<string, int>(StringComparer.Ordinal);
             var stopwatch = Stopwatch.StartNew();
@@ -130,6 +139,18 @@ namespace QuantroLean.Tests.PineCompilerBindTest
                 }
                 expressions += bound.ExpressionCount;
                 anyExpressions += bound.AnyCount;
+                inputCount += bound.Inputs.Count;
+                stateSlots += bound.StateSlotCount;
+                statefulInstances += bound.Instances.Count(i => i.HoldsState);
+                foreach (var input in bound.Inputs)
+                    if (input.Default is null && input.DefaultText != "na" && input.Type.Kind != TypeKind.Color && input.Function != "input.time")
+                    {
+                        if (!unfolded.TryGetValue(input.Function, out var list))
+                            unfolded[input.Function] = list = new List<string>();
+                        list.Add($"{file}({input.Call.Line},{input.Call.Column}): {input.Key} = {input.DefaultText}");
+                    }
+                if (state)
+                    PrintState(file, bound);
                 var firstError = bound.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
                 var firstUnsupported = bound.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Unsupported);
                 bool versionUnsupported = firstUnsupported is not null && firstUnsupported.Message.StartsWith("Pine v", StringComparison.Ordinal);
@@ -182,13 +203,47 @@ namespace QuantroLean.Tests.PineCompilerBindTest
                         Console.WriteLine($"            {example}");
                 }
             }
+            if (unfolded.Count > 0)
+            {
+                Console.WriteLine("inputs whose default is not folded, by function:");
+                foreach (var pair in unfolded.OrderByDescending(p => p.Value.Count).ThenBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    Console.WriteLine($"  {pair.Value.Count,6}  {pair.Key}");
+                    foreach (var example in pair.Value.Take(examples))
+                        Console.WriteLine($"            {example}");
+                }
+            }
             foreach (var file in missedExpected.OrderBy(f => f, StringComparer.Ordinal))
                 Console.WriteLine($"{file}: MISSED EXPECTED ERROR (the binder accepts a script that must be rejected)");
             double anyPercent = expressions == 0 ? 0 : 100.0 * anyExpressions / expressions;
             Console.WriteLine($"[BINDTEST][END] files={files.Count} ok={ok} error={errors} expected_error={expectedErrors} " +
                 $"missed_expected={missedExpected.Count} unsupported={unsupported} parse_failed={parseFailed} internal={internalFailures} " +
-                $"skipped={skipped} expressions={expressions} any_pct={anyPercent:F2} ms={stopwatch.ElapsedMilliseconds}");
+                $"skipped={skipped} expressions={expressions} any_pct={anyPercent:F2} inputs={inputCount} " +
+                $"inputs_unfolded={unfolded.Values.Sum(l => l.Count)} state_slots={stateSlots} stateful_instances={statefulInstances} " +
+                $"ms={stopwatch.ElapsedMilliseconds}");
             return errors == 0 && internalFailures == 0 && missedExpected.Count == 0 && files.Count > 0 ? 0 : 1;
+        }
+
+        /// <summary>Prints the state layouts and the inputs manifest of one script.</summary>
+        private static void PrintState(string file, BoundScript bound)
+        {
+            Console.WriteLine($"state {file}");
+            PrintLayout("  global", bound.GlobalState, "    ");
+            foreach (var instance in bound.Instances.Where(i => i.HoldsState))
+                PrintLayout($"  {instance.Function.Name}({string.Join(", ", instance.Parameters)})", instance.State, "    ");
+            foreach (var input in bound.Inputs)
+                Console.WriteLine($"  input {input}");
+        }
+
+        private static void PrintLayout(string title, StateLayout layout, string indent)
+        {
+            Console.WriteLine($"{title}: {layout.Slots.Count} slot(s)");
+            foreach (var slot in layout.Slots)
+            {
+                Console.WriteLine(indent + slot);
+                if (slot.Nested is not null)
+                    PrintLayout(indent + "  requested", slot.Nested, indent + "    ");
+            }
         }
 
         private static readonly Regex s_quoted = new Regex("'[^']*'", RegexOptions.Compiled);
