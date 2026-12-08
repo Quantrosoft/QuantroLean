@@ -1,0 +1,17 @@
+// MIT License - Copyright (c) 2025 Quantrosoft Pte. Ltd.
+//
+// Bar dump - writes every bar of the chart (time in seconds UTC, open, high, low, close, volume) to the Pine logs in
+// chunks of at most ~3800 characters, so that the chart's own data can be read out of the Pine logs panel on any
+// TradingView plan (the "Download chart data" export needs a paid plan). pinelogs_bars_to_csv.py next to this file
+// turns the panel's text into a CSV; README.md describes the steps and the limits.
+//@version=6
+indicator("Bar dump", overlay = true)
+var string buf = ""
+var int chunk = 0
+buf := buf + str.tostring(time / 1000, "#") + "," + str.tostring(open, "#.########") + "," + str.tostring(high, "#.########") + "," + str.tostring(low, "#.########") + "," + str.tostring(close, "#.########") + "," + str.tostring(volume, "#") + ";"
+if str.length(buf) > 3800 or barstate.islast
+    chunk += 1
+    log.info("bars " + str.tostring(chunk) + " " + buf)
+    buf := ""
+if barstate.islast
+    log.info("bars-end chunks=" + str.tostring(chunk) + " bars=" + str.tostring(bar_index + 1))

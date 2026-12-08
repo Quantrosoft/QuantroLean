@@ -14,7 +14,8 @@ written from scratch: it takes ideas from the open Pine implementations named be
    sweep, and the engine is a WfoCore host (`backtest` / `optimize` children with `--report-json`).
 4. It runs on data exported from TradingView: the chart's bars (TradingView help article 43000537255, "Export chart
    data", a CSV of what the chart shows, indicator plots included) and the strategy tester's trade list (help article
-   43000613680, "Download" on the "List of Trades" tab).
+   43000613680, "Download" on the "List of Trades" tab). Both exports need a paid plan; on any plan the chart's bars
+   come out of the Pine logs with `tools/TradingViewBarDump` (same bars, same header, no plot columns).
 5. Roslyn is the back end: the compiler emits C#, Roslyn compiles it in memory, no hand-written IL.
 
 ## What TradingView-exact means here
@@ -143,7 +144,9 @@ type read bar by bar, values untouched (no scaling, no rounding), with the chart
 or in a sidecar JSON; the extra plot columns are not data for the strategy but the reference for the per-bar
 verification. The trade list export is the reference for the trade-by-trade verification. Lean's own data (Dukascopy
 ticks, the sample data, our downloaders) can feed the same engine, with the per-bar values then unverified against
-TradingView.
+TradingView. Without the paid export, `tools/TradingViewBarDump` delivers the same bars through the Pine logs (`time`
+as UNIX seconds UTC; the reader accepts the ISO-8601 form of the export as well), and the per-bar reference comes from
+golden Pine-logs captures of the script's own values instead of the export's plot columns.
 
 ### Optimizer and walk-forward (`tools/PineLeanHost`, next)
 
@@ -177,6 +180,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: series, built-ins, broker emulator (next) |
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
 | `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
+| `tools/TradingViewBarDump` | a chart's bars out of the Pine logs on any TradingView plan: indicator, panel collector, CSV converter |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 
 ## Status
@@ -185,6 +189,9 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   pineforge corpus and 761 of the 768 TradingView documentation examples collected by OpenPineScript; the 7 remaining
   files are documentation extracts that are not complete Pine code and are skipped by name (command, names and expected
   output in `docs/TESTING.md`, step 10).
+- First chart data set in hand: 8522 daily SPY bars (1993-01-29 to 2026-12-07, dividend-adjusted) taken out of the
+  Pine logs with `tools/TradingViewBarDump` on 08.12.2026, with the strategy's own trades and daily equity captured the
+  same way; kept outside the repository (test data is never committed).
 - Everything from the binder on is design only (this document).
 
 ## License
