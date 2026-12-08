@@ -1,0 +1,213 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace QuantroLean.Pine.Runtime
+{
+    // How Pine values are represented in the generated C#:
+    //   int, float      -> double (na = NaN). Pine's int is a whole number; the generated code truncates where Pine
+    //                      produces an int (int(), math.floor, integer division), so one numeric type carries both and
+    //                      int + float needs no conversion.
+    //   bool            -> bool (na bool is false, as in Pine v6)
+    //   string          -> string (na = null)
+    //   color           -> PineColor (default = na)
+    //   line, label, box, table, linefill, polyline, chart.point -> the drawing classes (na = null)
+    //   other built-in named types (plot_style, shape, location, size, xloc, ...) -> string: the constant's name
+    //   array<T>, matrix<T>, map<K,V> -> PineArray<T>, PineMatrix<T>, PineMap<K,V> (na = null)
+    //   tuples          -> ValueTuple
+    //   user types      -> generated classes (na = null); enums -> generated classes, one instance per member
+
+    /// <summary>A Pine color: red, green, blue 0-255 and transparency 0-100; the default value is na.</summary>
+    public readonly struct PineColor : IEquatable<PineColor>
+    {
+        private readonly bool _valid;
+        public readonly double R, G, B, T;
+
+        public PineColor(double r, double g, double b, double t)
+        {
+            R = Clamp(r, 255);
+            G = Clamp(g, 255);
+            B = Clamp(b, 255);
+            T = Clamp(t, 100);
+            _valid = !(double.IsNaN(r) || double.IsNaN(g) || double.IsNaN(b));
+        }
+
+        private static double Clamp(double v, double max) => double.IsNaN(v) ? 0 : v < 0 ? 0 : v > max ? max : v;
+
+        public bool IsNa => !_valid;
+        public static readonly PineColor Na = default;
+
+        /// <summary>A color literal: #RRGGBB or #RRGGBBAA, where AA is the opacity (FF = opaque).</summary>
+        public static PineColor FromHex(string hex)
+        {
+            if (hex.StartsWith("#", StringComparison.Ordinal))
+                hex = hex.Substring(1);
+            int r = Convert.ToInt32(hex.Substring(0, 2), 16);
+            int g = Convert.ToInt32(hex.Substring(2, 2), 16);
+            int b = Convert.ToInt32(hex.Substring(4, 2), 16);
+            double t = 0;
+            if (hex.Length >= 8)
+                t = (255 - Convert.ToInt32(hex.Substring(6, 2), 16)) / 255.0 * 100.0;
+            return new PineColor(r, g, b, t);
+        }
+
+        public bool Equals(PineColor other) =>
+            _valid == other._valid && (!_valid || R == other.R && G == other.G && B == other.B && T == other.T);
+        public override bool Equals(object? obj) => obj is PineColor c && Equals(c);
+        public override int GetHashCode() => _valid ? HashCode.Combine(R, G, B, T) : 0;
+        public static bool operator ==(PineColor a, PineColor b) => a.Equals(b);
+        public static bool operator !=(PineColor a, PineColor b) => !a.Equals(b);
+
+        public override string ToString()
+        {
+            if (!_valid)
+                return "NaN";
+            int a = (int)Math.Round((100 - T) / 100 * 255);
+            string rgb = $"#{(int)Math.Round(R):X2}{(int)Math.Round(G):X2}{(int)Math.Round(B):X2}";
+            return a == 255 ? rgb : rgb + a.ToString("X2", CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>The na value of each represented type.</summary>
+    public static class Na<T>
+    {
+        public static readonly T Value = Make();
+
+        private static T Make()
+        {
+            if (typeof(T) == typeof(double))
+                return (T)(object)double.NaN;
+            if (typeof(T) == typeof(object))
+                return (T)(object)double.NaN;
+            return default!;
+        }
+    }
+
+    /// <summary>na tests and replacements for every represented type.</summary>
+    public static class Na
+    {
+        public static bool Is(double x) => double.IsNaN(x);
+        public static bool Is(bool x) => false;
+        public static bool Is(string? x) => x is null;
+        public static bool Is(PineColor x) => x.IsNa;
+        public static bool Is(object? x) => x switch
+        {
+            null => true,
+            double d => double.IsNaN(d),
+            PineColor c => c.IsNa,
+            _ => false,
+        };
+
+        public static double Nz(double x) => double.IsNaN(x) ? 0 : x;
+        public static double Nz(double x, double replacement) => double.IsNaN(x) ? replacement : x;
+        public static bool Nz(bool x) => x;
+        public static bool Nz(bool x, bool replacement) => x;
+        public static string Nz(string? x) => x ?? "";
+        public static string? Nz(string? x, string? replacement) => x ?? replacement;
+        public static PineColor Nz(PineColor x) => x.IsNa ? new PineColor(0, 0, 0, 0) : x;
+        public static PineColor Nz(PineColor x, PineColor replacement) => x.IsNa ? replacement : x;
+        public static T? Nz<T>(T? x, T? replacement) where T : class => x ?? replacement;
+        public static T? Nz<T>(T? x) where T : class => x;
+    }
+
+    /// <summary>
+    /// The history of one value: an entry per bar on which the code that sets it ran. A second set on the same bar
+    /// overwrites (a loop, a reassignment after the declaration); the first set on a new bar appends. Offset 0 is the
+    /// newest entry, an offset past the oldest gives na.
+    /// </summary>
+    public sealed class Series<T>
+    {
+        private T[] _values = new T[64];
+        private int _count;
+        private int _bar = int.MinValue;
+
+        public int Count => _count;
+        public int LastBar => _bar;
+
+        public void Set(int bar, T value)
+        {
+            if (bar == _bar && _count > 0)
+            {
+                _values[_count - 1] = value;
+                return;
+            }
+            if (_count == _values.Length)
+                Array.Resize(ref _values, _values.Length * 2);
+            _values[_count++] = value;
+            _bar = bar;
+        }
+
+        /// <summary>Sets and returns the value (for an assignment used as an expression).</summary>
+        public T Put(int bar, T value)
+        {
+            Set(bar, value);
+            return value;
+        }
+
+        public T this[int offset] => offset < 0 || offset >= _count ? Na<T>.Value : _values[_count - 1 - offset];
+
+        /// <summary>The value <paramref name="offset"/> entries back; a non-whole or na offset gives na.</summary>
+        public T Get(double offset)
+        {
+            if (double.IsNaN(offset))
+                return Na<T>.Value;
+            return this[(int)offset];
+        }
+
+        public T Current => _count == 0 ? Na<T>.Value : _values[_count - 1];
+
+        /// <summary>For a value recorded at the end of every bar (a built-in variable's history): during bar n the
+        /// entries are those of bars 0 .. n-1, so offset k (k >= 1) is the entry k-1 back.</summary>
+        public T Before(double offset)
+        {
+            if (double.IsNaN(offset) || offset < 1)
+                return Na<T>.Value;
+            return this[(int)offset - 1];
+        }
+    }
+
+    /// <summary>The state one call site of a stateful built-in (ta.*, request.*, math.sum, ...) owns.</summary>
+    public sealed class CallState
+    {
+        public object? State;
+
+        public TState Get<TState>() where TState : class, new() => State as TState ?? (TState)(State = new TState());
+    }
+
+    /// <summary>A Pine runtime error (runtime.error(), an index out of range, ...): it stops the script, as on
+    /// TradingView.</summary>
+    public sealed class PineRuntimeException : Exception
+    {
+        public PineRuntimeException(string message) : base(message) { }
+    }
+
+    /// <summary>A built-in the runtime cannot execute as TradingView does: it stops the run loudly instead of
+    /// approximating.</summary>
+    public sealed class PineNotSupportedException : Exception
+    {
+        public PineNotSupportedException(string message) : base(message) { }
+    }
+}

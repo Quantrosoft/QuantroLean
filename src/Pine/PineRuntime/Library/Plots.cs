@@ -1,0 +1,315 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Linq;
+
+namespace QuantroLean.Pine.Runtime
+{
+    // The declaration statements (indicator, strategy, library), the plotting calls and the strategy.* functions.
+    // Plots are recorded per call site (one value per bar) so a run can be compared with TradingView's chart export;
+    // styling is not interpreted. Every strategy.* call goes to the broker emulator (Core/Strategy.cs).
+    public static partial class P
+    {
+        // ---- declarations ----
+
+        public static void indicator(PineContext C, string title, string shorttitle = null!, bool overlay = false, string format = "inherit",
+            double precision = double.NaN, string scale = "right", double max_bars_back = 0, string timeframe = "", bool timeframe_gaps = true,
+            bool explicit_plot_zorder = false, double max_lines_count = 50, double max_labels_count = 50, double max_boxes_count = 50,
+            double max_polylines_count = 50)
+        {
+            // indicator(timeframe=...) re-runs the whole script on another timeframe; not built yet, so refused.
+            if (!string.IsNullOrEmpty(timeframe) && timeframe != C.timeframe_period)
+                throw new PineNotSupportedException("indicator(timeframe=...) on a timeframe other than the chart's");
+            Declare(C, "indicator", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
+        }
+
+        // Pine v1-v4 name of indicator().
+        public static void study(PineContext C, string title, string shorttitle = null!, bool overlay = false, string format = "inherit",
+            double precision = double.NaN, string scale = "right", double max_bars_back = 0, string resolution = "", bool resolution_gaps = true,
+            double max_lines_count = 50, double max_labels_count = 50, double max_boxes_count = 50) =>
+            indicator(C, title, shorttitle, overlay, format, precision, scale, max_bars_back, resolution, resolution_gaps, false,
+                max_lines_count, max_labels_count, max_boxes_count);
+
+        public static void library(PineContext C, string title, bool overlay = false) => Declare(C, "library", title, overlay, 0, 50, 50, 50, 50);
+
+        static void Declare(PineContext C, string kind, string title, bool overlay, double maxBarsBack, double lines, double labels, double boxes, double polylines)
+        {
+            var d = C.Declaration;
+            d.Kind = kind;
+            d.Title = title ?? "";
+            d.Overlay = overlay;
+            d.MaxBarsBack = double.IsNaN(maxBarsBack) ? 0 : (int)maxBarsBack;
+            d.MaxLinesCount = double.IsNaN(lines) ? 50 : (int)lines;
+            d.MaxLabelsCount = double.IsNaN(labels) ? 50 : (int)labels;
+            d.MaxBoxesCount = double.IsNaN(boxes) ? 50 : (int)boxes;
+            d.MaxPolylinesCount = double.IsNaN(polylines) ? 50 : (int)polylines;
+        }
+
+        // Defaults as documented for strategy(); margin_long / margin_short default to 100 in v6 and 0 in v5 (the v5
+        // and v6 reference manuals). Margin calls are not emulated yet: a run whose margin would be called is not
+        // detected (see src/Pine/README.md, open points).
+        public static void strategy(PineContext C, string title, string shorttitle = null!, bool overlay = false, string format = "inherit",
+            double precision = double.NaN, string scale = "right", double pyramiding = 0, bool calc_on_order_fills = false,
+            bool calc_on_every_tick = false, double max_bars_back = 0, double backtest_fill_limits_assumption = 0, string default_qty_type = "fixed",
+            double default_qty_value = 1, double initial_capital = 1000000, string currency = "NONE", double slippage = 0,
+            string commission_type = "percent", double commission_value = 0, bool process_orders_on_close = false, string close_entries_rule = "FIFO",
+            double margin_long = double.NaN, double margin_short = double.NaN, bool explicit_plot_zorder = false, double max_lines_count = 50,
+            double max_labels_count = 50, double max_boxes_count = 50, double max_polylines_count = 50, double risk_free_rate = 2,
+            bool use_bar_magnifier = false, bool fill_orders_on_standard_ohlc = false)
+        {
+            if (calc_on_order_fills)
+                throw new PineNotSupportedException("strategy(calc_on_order_fills=true)");
+            if (use_bar_magnifier)
+                throw new PineNotSupportedException("strategy(use_bar_magnifier=true)");
+            Declare(C, "strategy", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
+            var e = new StrategyEngine();
+            var s = e.Settings;
+            s.Pyramiding = double.IsNaN(pyramiding) ? 1 : Math.Max(1, (int)pyramiding);
+            s.BacktestFillLimitsAssumption = double.IsNaN(backtest_fill_limits_assumption) ? 0 : backtest_fill_limits_assumption;
+            s.DefaultQtyType = default_qty_type ?? "fixed";
+            s.DefaultQtyValue = default_qty_value;
+            s.InitialCapital = initial_capital;
+            s.Currency = string.IsNullOrEmpty(currency) ? "NONE" : currency;
+            s.SlippageTicks = double.IsNaN(slippage) ? 0 : slippage;
+            s.CommissionType = commission_type ?? "percent";
+            s.CommissionValue = double.IsNaN(commission_value) ? 0 : commission_value;
+            s.ProcessOrdersOnClose = process_orders_on_close;
+            s.CloseEntriesRule = close_entries_rule ?? "FIFO";
+            double defaultMargin = C.Version >= 6 ? 100 : 0;
+            s.MarginLong = double.IsNaN(margin_long) ? defaultMargin : margin_long;
+            s.MarginShort = double.IsNaN(margin_short) ? defaultMargin : margin_short;
+            if (s.CloseEntriesRule != "FIFO" && s.CloseEntriesRule != "ANY")
+                throw new PineRuntimeException($"strategy(close_entries_rule=\"{s.CloseEntriesRule}\") is not FIFO or ANY.");
+            C.Strategy = e;
+            e.Attach(C);
+        }
+
+        // ---- plots ----
+
+        public static PinePlot plot(PineContext C, double series, string title = null!, PineColor color = default, double linewidth = 1,
+            string style = "line", bool trackprice = false, double histbase = 0, double offset = 0, bool join = false, bool editable = true,
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plot", title, series, C.Bar);
+
+        public static PinePlot plot(PineContext C, bool series, string title = null!, PineColor color = default, double linewidth = 1,
+            string style = "line", bool trackprice = false, double histbase = 0, double offset = 0, bool join = false, bool editable = true,
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plot", title, series ? 1 : 0, C.Bar);
+
+        public static void plotshape(PineContext C, bool series, string title = null!, string style = "xcross", string location = "abovebar",
+            PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotshape", title, series ? 1 : double.NaN, C.Bar);
+
+        public static void plotshape(PineContext C, double series, string title = null!, string style = "xcross", string location = "abovebar",
+            PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotshape", title, series != 0 && !double.IsNaN(series) ? series : double.NaN, C.Bar);
+
+        public static void plotchar(PineContext C, bool series, string title = null!, string @char = "★", string location = "abovebar",
+            PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotchar", title, series ? 1 : double.NaN, C.Bar);
+
+        public static void plotchar(PineContext C, double series, string title = null!, string @char = "★", string location = "abovebar",
+            PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotchar", title, series != 0 && !double.IsNaN(series) ? series : double.NaN, C.Bar);
+
+        public static void plotarrow(PineContext C, double series, string title = null!, PineColor colorup = default, PineColor colordown = default,
+            double offset = 0, double minheight = 5, double maxheight = 100, bool editable = true, double show_last = double.NaN, double display = 31,
+            string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotarrow", title, series, C.Bar);
+
+        public static void plotcandle(PineContext C, double open, double high, double low, double close, string title = null!,
+            PineColor color = default, PineColor wickcolor = default, bool editable = true, double show_last = double.NaN, PineColor bordercolor = default,
+            double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotcandle", title, close, C.Bar);
+
+        public static void plotbar(PineContext C, double open, double high, double low, double close, string title = null!,
+            PineColor color = default, bool editable = true, double show_last = double.NaN, double display = 31, string format = null!,
+            double precision = double.NaN, bool force_overlay = false) =>
+            C.Out.Plot("plotbar", title, close, C.Bar);
+
+        // hline is constant; its handle only serves fill().
+        public static PinePlot hline(PineContext C, double price, string title = null!, PineColor color = default, string linestyle = "solid",
+            double linewidth = 1, bool editable = true, double display = 31) =>
+            new PinePlot { Title = title ?? "hline", Index = -1 };
+
+        public static void fill(PineContext C, PinePlot plot1, PinePlot plot2, PineColor color = default, string title = null!, bool editable = true,
+            bool fillgaps = false, double display = 31) { }
+
+        public static void fill(PineContext C, PinePlot plot1, PinePlot plot2, double top_value, double bottom_value, PineColor top_color,
+            PineColor bottom_color, string title = null!, double display = 31, bool fillgaps = false, bool editable = true) { }
+
+        public static void bgcolor(PineContext C, PineColor color, double offset = 0, bool editable = true, double show_last = double.NaN,
+            string title = null!, double display = 31, bool force_overlay = false) { }
+
+        public static void barcolor(PineContext C, PineColor color, double offset = 0, bool editable = true, double show_last = double.NaN,
+            string title = null!, double display = 31) { }
+
+        // ---- strategy orders ----
+
+        static StrategyEngine S(PineContext C, string fn) =>
+            C.Strategy ?? throw new PineRuntimeException($"'{fn}' can only be used in a strategy.");
+
+        public static void strategy_entry(PineContext C, string id, string direction, double qty = double.NaN, double limit = double.NaN,
+            double stop = double.NaN, string oca_name = null!, string oca_type = "none", string comment = null!, string alert_message = null!,
+            bool disable_alert = false) =>
+            S(C, "strategy.entry").Entry(id, direction, qty, limit, stop, oca_name, oca_type, comment);
+
+        public static void strategy_order(PineContext C, string id, string direction, double qty = double.NaN, double limit = double.NaN,
+            double stop = double.NaN, string oca_name = null!, string oca_type = "none", string comment = null!, string alert_message = null!,
+            bool disable_alert = false) =>
+            S(C, "strategy.order").Order(id, direction, qty, limit, stop, oca_name, oca_type, comment);
+
+        public static void strategy_close(PineContext C, string id, string comment = null!, double qty = double.NaN, double qty_percent = double.NaN,
+            string alert_message = null!, bool immediately = false, bool disable_alert = false) =>
+            S(C, "strategy.close").Close(id, comment, qty, qty_percent, immediately);
+
+        public static void strategy_close_all(PineContext C, string comment = null!, string alert_message = null!, bool immediately = false,
+            bool disable_alert = false) =>
+            S(C, "strategy.close_all").Close("", comment, double.NaN, 100, immediately, closeAll: true);
+
+        public static void strategy_exit(PineContext C, string id, string from_entry = "", double qty = double.NaN, double qty_percent = double.NaN,
+            double profit = double.NaN, double limit = double.NaN, double loss = double.NaN, double stop = double.NaN, double trail_price = double.NaN,
+            double trail_points = double.NaN, double trail_offset = double.NaN, string oca_name = null!, string comment = null!,
+            string comment_profit = null!, string comment_loss = null!, string comment_trailing = null!, string alert_message = null!,
+            string alert_profit = null!, string alert_loss = null!, string alert_trailing = null!, bool disable_alert = false) =>
+            S(C, "strategy.exit").Exit(id, from_entry, qty, qty_percent, profit, limit, loss, stop, trail_price, trail_points, trail_offset,
+                comment, comment_profit, comment_loss, comment_trailing);
+
+        public static void strategy_cancel(PineContext C, string id) => S(C, "strategy.cancel").Cancel(id);
+        public static void strategy_cancel_all(PineContext C) => S(C, "strategy.cancel_all").CancelAll();
+
+        public static void strategy_risk_allow_entry_in(PineContext C, string value) =>
+            S(C, "strategy.risk.allow_entry_in").AllowEntryIn = value == "all" ? null : value;
+
+        public static void strategy_risk_max_position_size(PineContext C, double contracts) =>
+            S(C, "strategy.risk.max_position_size").MaxPositionSize = contracts;
+
+        // The remaining risk rules stop trading on conditions the emulator does not evaluate yet; refused rather than
+        // ignored, because ignoring them changes the trades.
+        public static void strategy_risk_max_drawdown(PineContext C, double value, string type, string alert_message = null!) =>
+            throw new PineNotSupportedException("strategy.risk.max_drawdown");
+        public static void strategy_risk_max_intraday_loss(PineContext C, double value, string type, string alert_message = null!) =>
+            throw new PineNotSupportedException("strategy.risk.max_intraday_loss");
+        public static void strategy_risk_max_cons_loss_days(PineContext C, double count, string alert_message = null!) =>
+            throw new PineNotSupportedException("strategy.risk.max_cons_loss_days");
+        public static void strategy_risk_max_intraday_filled_orders(PineContext C, double count, string alert_message = null!) =>
+            throw new PineNotSupportedException("strategy.risk.max_intraday_filled_orders");
+
+        // Account and symbol currency are the same unless strategy(currency=...) names another one; conversion rates
+        // are not available offline, so a different currency is refused.
+        public static double strategy_convert_to_account(PineContext C, double value) => SameCurrency(C, "strategy.convert_to_account") ? value : double.NaN;
+        public static double strategy_convert_to_symbol(PineContext C, double value) => SameCurrency(C, "strategy.convert_to_symbol") ? value : double.NaN;
+
+        static bool SameCurrency(PineContext C, string fn)
+        {
+            var e = S(C, fn);
+            if (e.AccountCurrency != C.Symbol.Currency)
+                throw new PineNotSupportedException($"{fn} between {C.Symbol.Currency} and {e.AccountCurrency}");
+            return true;
+        }
+
+        public static double strategy_default_entry_qty(PineContext C, double fill_price) => S(C, "strategy.default_entry_qty").DefaultQty(fill_price);
+
+        // ---- trade accessors ----
+
+        static StrategyTrade? Trade(PineContext C, double trade_num, bool open, string fn)
+        {
+            var list = open ? S(C, fn).OpenTrades : S(C, fn).ClosedTrades;
+            int i = double.IsNaN(trade_num) ? -1 : (int)trade_num;
+            return i >= 0 && i < list.Count ? list[i] : null;
+        }
+
+        public static double strategy_opentrades_entry_price(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.entry_price")?.EntryPrice ?? double.NaN;
+        public static double strategy_opentrades_entry_time(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.entry_time")?.EntryTime ?? double.NaN;
+        public static double strategy_opentrades_entry_bar_index(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.entry_bar_index")?.EntryBar ?? double.NaN;
+        public static string strategy_opentrades_entry_id(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.entry_id")?.EntryId!;
+        public static string strategy_opentrades_entry_comment(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.entry_comment")?.EntryComment!;
+        public static double strategy_opentrades_size(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.size")?.Size ?? double.NaN;
+        public static double strategy_opentrades_commission(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.commission")?.Commission ?? double.NaN;
+        public static double strategy_opentrades_max_runup(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.max_runup")?.MaxRunup ?? double.NaN;
+        public static double strategy_opentrades_max_drawdown(PineContext C, double trade_num) => Trade(C, trade_num, true, "strategy.opentrades.max_drawdown")?.MaxDrawdown ?? double.NaN;
+
+        public static double strategy_opentrades_profit(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, true, "strategy.opentrades.profit");
+            return t is null ? double.NaN : (C.close - t.EntryPrice) * t.Size * C.Symbol.PointValue - t.EntryCommission;
+        }
+
+        public static double strategy_opentrades_profit_percent(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, true, "strategy.opentrades.profit_percent");
+            return t is null ? double.NaN : strategy_opentrades_profit(C, trade_num) / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+        }
+
+        public static double strategy_opentrades_max_runup_percent(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, true, "strategy.opentrades.max_runup_percent");
+            return t is null ? double.NaN : t.MaxRunup / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+        }
+
+        public static double strategy_opentrades_max_drawdown_percent(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, true, "strategy.opentrades.max_drawdown_percent");
+            return t is null ? double.NaN : t.MaxDrawdown / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+        }
+
+        public static double strategy_closedtrades_entry_price(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.entry_price")?.EntryPrice ?? double.NaN;
+        public static double strategy_closedtrades_entry_time(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.entry_time")?.EntryTime ?? double.NaN;
+        public static double strategy_closedtrades_entry_bar_index(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.entry_bar_index")?.EntryBar ?? double.NaN;
+        public static string strategy_closedtrades_entry_id(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.entry_id")?.EntryId!;
+        public static string strategy_closedtrades_entry_comment(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.entry_comment")?.EntryComment!;
+        public static double strategy_closedtrades_exit_price(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.exit_price")?.ExitPrice ?? double.NaN;
+        public static double strategy_closedtrades_exit_time(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.exit_time")?.ExitTime ?? double.NaN;
+        public static double strategy_closedtrades_exit_bar_index(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.exit_bar_index")?.ExitBar ?? double.NaN;
+        public static string strategy_closedtrades_exit_id(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.exit_id")?.ExitId!;
+        public static string strategy_closedtrades_exit_comment(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.exit_comment")?.ExitComment!;
+        public static double strategy_closedtrades_size(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.size")?.Size ?? double.NaN;
+        public static double strategy_closedtrades_profit(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.profit")?.Profit ?? double.NaN;
+        public static double strategy_closedtrades_commission(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.commission")?.Commission ?? double.NaN;
+        public static double strategy_closedtrades_max_runup(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.max_runup")?.MaxRunup ?? double.NaN;
+        public static double strategy_closedtrades_max_drawdown(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.max_drawdown")?.MaxDrawdown ?? double.NaN;
+
+        public static double strategy_closedtrades_profit_percent(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, false, "strategy.closedtrades.profit_percent");
+            return t is null ? double.NaN : C.Strategy!.ProfitPercent(t);
+        }
+
+        public static double strategy_closedtrades_max_runup_percent(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, false, "strategy.closedtrades.max_runup_percent");
+            return t is null ? double.NaN : t.MaxRunup / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+        }
+
+        public static double strategy_closedtrades_max_drawdown_percent(PineContext C, double trade_num)
+        {
+            var t = Trade(C, trade_num, false, "strategy.closedtrades.max_drawdown_percent");
+            return t is null ? double.NaN : t.MaxDrawdown / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+        }
+    }
+}

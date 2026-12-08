@@ -1,0 +1,1137 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace QuantroLean.Pine.Runtime
+{
+    // The ta.* functions. Every call site owns its state (CallState): the history of its inputs as it saw them -
+    // one entry per bar on which the call ran, so a call inside an `if` sees only the bars where it ran, as on
+    // TradingView - and, for the recursive averages, the value committed at the end of the previous bar, so a second
+    // call on the same bar (in a loop) recomputes instead of advancing twice.
+    //
+    // Float order: TradingView's results are reproduced bit for bit only in its order of operations. The orders used
+    // here are those OpenPineScript (tests/common/ta_bit_exact_tv.test.ts) records as matching TradingView's exported
+    // values: rma = (prev * (length - 1) + src) / length, ema = prev + alpha * (src - prev), both seeded with the sma of
+    // the first `length` finite values and skipping na and infinite samples; sma = compensated window sum / length;
+    // variance = compensated sum of squares / n - (compensated mean)^2; percentrank = 100 * count / length.
+
+    internal static class TaMath
+    {
+        /// <summary>The last n finite values of s, oldest first, into buf; false if there are fewer.</summary>
+        public static bool LastFinite(Series<double> s, int n, double[] buf)
+        {
+            int found = 0;
+            for (int k = 0; k < s.Count && found < n; k++)
+            {
+                double v = s[k];
+                if (double.IsFinite(v))
+                    buf[n - 1 - found++] = v;
+            }
+            return found == n;
+        }
+
+        /// <summary>Neumaier's compensated sum, in the order given.</summary>
+        public static double CompSum(double[] xs, int n)
+        {
+            double t = 0, c = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double x = xs[i];
+                double u = t + x;
+                c += Math.Abs(t) >= Math.Abs(x) ? t - u + x : x - u + t;
+                t = u;
+            }
+            return t + c;
+        }
+
+        public static int Len(double length) => double.IsNaN(length) ? 0 : (int)length;
+    }
+
+    /// <summary>A window of the last finite values of one input.</summary>
+    internal sealed class Window
+    {
+        public readonly Series<double> S = new Series<double>();
+        private double[] _buf = new double[16];
+
+        public double[]? Last(int bar, double x, int n)
+        {
+            S.Set(bar, x);
+            return Peek(n);
+        }
+
+        public double[]? Peek(int n)
+        {
+            if (n <= 0)
+                return null;
+            if (_buf.Length < n)
+                _buf = new double[Math.Max(n, _buf.Length * 2)];
+            return TaMath.LastFinite(S, n, _buf) ? _buf : null;
+        }
+    }
+
+    /// <summary>The recursive averages ema and rma, with the commit at bar boundaries.</summary>
+    internal sealed class Smoother
+    {
+        private readonly Window _w = new Window();
+        private int _bar = int.MinValue;
+        private double _prev = double.NaN, _prevC = double.NaN;
+        private int _n, _nC;
+
+        public double Update(int bar, double x, int length, bool wilder)
+        {
+            if (bar != _bar)
+            {
+                _prevC = _prev;
+                _nC = _n;
+                _bar = bar;
+            }
+            _w.S.Set(bar, x);
+            if (length <= 0)
+                return double.NaN;
+            if (!double.IsFinite(x))
+            {
+                _prev = _prevC;
+                _n = _nC;
+                return _nC >= length ? _prevC : double.NaN;
+            }
+            _n = _nC + 1;
+            if (_n < length)
+            {
+                _prev = double.NaN;
+                return double.NaN;
+            }
+            if (_n == length || double.IsNaN(_prevC))
+            {
+                var buf = _w.Peek(length);
+                _prev = buf is null ? double.NaN : TaMath.CompSum(buf, length) / length;
+                return _prev;
+            }
+            _prev = wilder ? (_prevC * (length - 1) + x) / length : _prevC + 2.0 / (length + 1) * (x - _prevC);
+            return _prev;
+        }
+    }
+
+    public static partial class P
+    {
+        private sealed class W1 { public readonly Window A = new Window(); }
+        private sealed class W2 { public readonly Window A = new Window(); public readonly Window B = new Window(); }
+        private sealed class S1 { public readonly Smoother A = new Smoother(); }
+        private sealed class H1 { public readonly Series<double> A = new Series<double>(); }
+        private sealed class H2 { public readonly Series<double> A = new Series<double>(); public readonly Series<double> B = new Series<double>(); }
+        private sealed class HB { public readonly Series<bool> A = new Series<bool>(); }
+
+        // --- moving averages --------------------------------------------------------------------------------------
+
+        public static double ta_sma(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            return buf is null ? double.NaN : TaMath.CompSum(buf, n) / n;
+        }
+
+        public static double ta_ema(PineContext C, CallState cs, double source, double length) =>
+            cs.Get<S1>().A.Update(C.Bar, source, TaMath.Len(length), wilder: false);
+
+        public static double ta_rma(PineContext C, CallState cs, double source, double length) =>
+            cs.Get<S1>().A.Update(C.Bar, source, TaMath.Len(length), wilder: true);
+
+        public static double ta_wma(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            double num = 0, den = 0;
+            for (int i = 0; i < n; i++)
+            {
+                num += buf[i] * (i + 1);
+                den += i + 1;
+            }
+            return num / den;
+        }
+
+        private sealed class HmaState
+        {
+            public readonly Window Half = new Window(), Full = new Window(), Out = new Window();
+        }
+
+        /// <summary>ta.hma: wma(2 * wma(src, length / 2) - wma(src, length), floor(sqrt(length))).</summary>
+        public static double ta_hma(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var s = cs.Get<HmaState>();
+            double a = Wma(s.Half.Last(C.Bar, source, n / 2), n / 2);
+            double b = Wma(s.Full.Last(C.Bar, source, n), n);
+            int m = (int)Math.Floor(Math.Sqrt(n));
+            return Wma(s.Out.Last(C.Bar, 2 * a - b, m), m);
+        }
+
+        private static double Wma(double[]? buf, int n)
+        {
+            if (buf is null || n <= 0)
+                return double.NaN;
+            double num = 0, den = 0;
+            for (int i = 0; i < n; i++)
+            {
+                num += buf[i] * (i + 1);
+                den += i + 1;
+            }
+            return num / den;
+        }
+
+        public static double ta_vwma(PineContext C, CallState cs, double source, double length)
+        {
+            var s = cs.Get<W2>();
+            int n = TaMath.Len(length);
+            var a = s.A.Last(C.Bar, source * C.volume, n);
+            double sa = a is null ? double.NaN : TaMath.CompSum(a, n) / n;
+            var b = s.B.Last(C.Bar, C.volume, n);
+            double sb = b is null ? double.NaN : TaMath.CompSum(b, n) / n;
+            return sa / sb;
+        }
+
+        public static double ta_swma(PineContext C, CallState cs, double source)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            return h[3] * (1.0 / 6) + h[2] * (2.0 / 6) + h[1] * (2.0 / 6) + h[0] * (1.0 / 6);
+        }
+
+        public static double ta_alma(PineContext C, CallState cs, double series, double length, double offset, double sigma, bool floor = false)
+        {
+            int n = TaMath.Len(length);
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, series);
+            if (n <= 0 || h.Count < n)
+                return double.NaN;
+            double m = floor ? Math.Floor(offset * (n - 1)) : offset * (n - 1);
+            double s = n / sigma;
+            double norm = 0, sum = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double w = Math.Exp(-(i - m) * (i - m) / (2 * s * s));
+                norm += w;
+                sum += h[n - 1 - i] * w;
+            }
+            return sum / norm;
+        }
+
+        // --- sums, changes, extremes ---------------------------------------------------------------------------------
+
+        public static double math_sum(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            if (n <= 0 || h.Count < n)
+                return double.NaN;
+            double s = 0;
+            for (int k = n - 1; k >= 0; k--)
+                s += h[k];
+            return s;
+        }
+
+        private sealed class CumState
+        {
+            public int Bar = int.MinValue;
+            public double Sum, SumC;
+        }
+
+        public static double ta_cum(PineContext C, CallState cs, double source)
+        {
+            var s = cs.Get<CumState>();
+            if (s.Bar != C.Bar)
+            {
+                s.SumC = s.Sum;
+                s.Bar = C.Bar;
+            }
+            s.Sum = s.SumC + (double.IsFinite(source) ? source : 0);
+            return s.Sum;
+        }
+
+        public static double ta_change(PineContext C, CallState cs, double source, double length = 1)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            return source - h.Get(length);
+        }
+
+        public static bool ta_change(PineContext C, CallState cs, bool source, double length = 1)
+        {
+            var h = cs.Get<HB>().A;
+            h.Set(C.Bar, source);
+            int k = TaMath.Len(length);
+            return k < h.Count && source != h[k];
+        }
+
+        public static double ta_mom(PineContext C, CallState cs, double source, double length) => ta_change(C, cs, source, length);
+
+        public static double ta_roc(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            double past = h.Get(length);
+            return 100 * (source - past) / past;
+        }
+
+        public static bool ta_crossover(PineContext C, CallState cs, double source1, double source2)
+        {
+            var s = cs.Get<H2>();
+            s.A.Set(C.Bar, source1);
+            s.B.Set(C.Bar, source2);
+            return source1 > source2 && s.A[1] <= s.B[1];
+        }
+
+        public static bool ta_crossunder(PineContext C, CallState cs, double source1, double source2)
+        {
+            var s = cs.Get<H2>();
+            s.A.Set(C.Bar, source1);
+            s.B.Set(C.Bar, source2);
+            return source1 < source2 && s.A[1] >= s.B[1];
+        }
+
+        public static bool ta_cross(PineContext C, CallState cs, double source1, double source2)
+        {
+            var s = cs.Get<H2>();
+            s.A.Set(C.Bar, source1);
+            s.B.Set(C.Bar, source2);
+            return source1 > source2 && s.A[1] <= s.B[1] || source1 < source2 && s.A[1] >= s.B[1];
+        }
+
+        public static bool ta_rising(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            if (h.Count <= n)
+                return false;
+            for (int k = 1; k <= n; k++)
+                if (!(source > h[k]))
+                    return false;
+            return true;
+        }
+
+        public static bool ta_falling(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            if (h.Count <= n)
+                return false;
+            for (int k = 1; k <= n; k++)
+                if (!(source < h[k]))
+                    return false;
+            return true;
+        }
+
+        /// <summary>The extreme of the last `length` values (na values ignored), and its offset (0 = this bar,
+        /// negative into the past, as ta.highestbars returns it).</summary>
+        private static (double Value, int Offset) Extreme(Series<double> h, int n, bool highest)
+        {
+            if (n <= 0 || h.Count < n)
+                return (double.NaN, 0);
+            double best = double.NaN;
+            int at = 0;
+            for (int k = 0; k < n; k++)
+            {
+                double v = h[k];
+                if (double.IsNaN(v))
+                    continue;
+                if (double.IsNaN(best) || (highest ? v > best : v < best))
+                {
+                    best = v;
+                    at = k;
+                }
+            }
+            return (best, double.IsNaN(best) ? 0 : -at);
+        }
+
+        public static double ta_highest(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            return Extreme(h, TaMath.Len(length), true).Value;
+        }
+
+        public static double ta_highest(PineContext C, CallState cs, double length) => ta_highest(C, cs, C.high, length);
+
+        public static double ta_lowest(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            return Extreme(h, TaMath.Len(length), false).Value;
+        }
+
+        public static double ta_lowest(PineContext C, CallState cs, double length) => ta_lowest(C, cs, C.low, length);
+
+        public static double ta_highestbars(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            var e = Extreme(h, TaMath.Len(length), true);
+            return double.IsNaN(e.Value) ? double.NaN : e.Offset;
+        }
+
+        public static double ta_highestbars(PineContext C, CallState cs, double length) => ta_highestbars(C, cs, C.high, length);
+
+        public static double ta_lowestbars(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            var e = Extreme(h, TaMath.Len(length), false);
+            return double.IsNaN(e.Value) ? double.NaN : e.Offset;
+        }
+
+        public static double ta_lowestbars(PineContext C, CallState cs, double length) => ta_lowestbars(C, cs, C.low, length);
+
+        public static double ta_range(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            return Extreme(h, n, true).Value - Extreme(h, n, false).Value;
+        }
+
+        private sealed class AllTime
+        {
+            public int Bar = int.MinValue;
+            public double V = double.NaN, VC = double.NaN;
+        }
+
+        public static double ta_max(PineContext C, CallState cs, double source)
+        {
+            var s = cs.Get<AllTime>();
+            if (s.Bar != C.Bar)
+            {
+                s.VC = s.V;
+                s.Bar = C.Bar;
+            }
+            s.V = double.IsNaN(source) ? s.VC : double.IsNaN(s.VC) ? source : Math.Max(s.VC, source);
+            return s.V;
+        }
+
+        public static double ta_min(PineContext C, CallState cs, double source)
+        {
+            var s = cs.Get<AllTime>();
+            if (s.Bar != C.Bar)
+            {
+                s.VC = s.V;
+                s.Bar = C.Bar;
+            }
+            s.V = double.IsNaN(source) ? s.VC : double.IsNaN(s.VC) ? source : Math.Min(s.VC, source);
+            return s.V;
+        }
+
+        // --- conditions over time ---------------------------------------------------------------------------------
+
+        private sealed class SinceState
+        {
+            public int Bar = int.MinValue;
+            public int Last = -1, LastC = -1;
+            public int Runs, RunsC;
+        }
+
+        /// <summary>ta.barssince(): bars since the condition was last true (0 on a true bar), na before the first
+        /// true.</summary>
+        public static double ta_barssince(PineContext C, CallState cs, bool condition)
+        {
+            var s = cs.Get<SinceState>();
+            if (s.Bar != C.Bar)
+            {
+                s.LastC = s.Last;
+                s.RunsC = s.Runs;
+                s.Bar = C.Bar;
+            }
+            s.Runs = s.RunsC + 1;
+            s.Last = condition ? s.Runs : s.LastC;
+            return s.Last < 0 ? double.NaN : s.Runs - s.Last;
+        }
+
+        private sealed class WhenState<T>
+        {
+            public readonly List<(int Bar, T Value)> Hits = new List<(int, T)>();
+        }
+
+        /// <summary>ta.valuewhen(): the source's value on the occurrence-th most recent bar where the condition was
+        /// true (0 = the most recent).</summary>
+        public static T ta_valuewhen<T>(PineContext C, CallState cs, bool condition, T source, double occurrence)
+        {
+            var s = cs.Get<WhenState<T>>();
+            if (s.Hits.Count > 0 && s.Hits[^1].Bar == C.Bar)
+                s.Hits.RemoveAt(s.Hits.Count - 1);
+            if (condition)
+                s.Hits.Add((C.Bar, source));
+            int k = TaMath.Len(occurrence);
+            return k < 0 || k >= s.Hits.Count ? Na<T>.Value : s.Hits[s.Hits.Count - 1 - k].Value;
+        }
+
+        // --- dispersion ---------------------------------------------------------------------------------------------
+
+        private static double Variance(double[] buf, int n, bool biased)
+        {
+            double mean = TaMath.CompSum(buf, n) / n;
+            var sq = new double[n];
+            for (int i = 0; i < n; i++)
+                sq[i] = buf[i] * buf[i];
+            double v = TaMath.CompSum(sq, n) / n - mean * mean;
+            return biased ? v : v * n / (n - 1);
+        }
+
+        public static double ta_variance(PineContext C, CallState cs, double source, double length, bool biased = true)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            return buf is null ? double.NaN : Variance(buf, n, biased);
+        }
+
+        public static double ta_stdev(PineContext C, CallState cs, double source, double length, bool biased = true)
+        {
+            double v = ta_variance(C, cs, source, length, biased);
+            return double.IsNaN(v) ? double.NaN : Math.Sqrt(Math.Max(0, v));
+        }
+
+        public static double ta_dev(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            double mean = TaMath.CompSum(buf, n) / n, s = 0;
+            for (int i = 0; i < n; i++)
+                s += Math.Abs(buf[i] - mean);
+            return s / n;
+        }
+
+        public static double ta_correlation(PineContext C, CallState cs, double source1, double source2, double length)
+        {
+            var s = cs.Get<H2>();
+            s.A.Set(C.Bar, source1);
+            s.B.Set(C.Bar, source2);
+            int n = TaMath.Len(length);
+            if (n <= 1 || s.A.Count < n)
+                return double.NaN;
+            double ma = 0, mb = 0;
+            for (int k = 0; k < n; k++)
+            {
+                ma += s.A[k];
+                mb += s.B[k];
+            }
+            ma /= n;
+            mb /= n;
+            double cov = 0, va = 0, vb = 0;
+            for (int k = 0; k < n; k++)
+            {
+                double da = s.A[k] - ma, db = s.B[k] - mb;
+                cov += da * db;
+                va += da * da;
+                vb += db * db;
+            }
+            return cov / Math.Sqrt(va * vb);
+        }
+
+        public static double ta_median(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            var sorted = buf.Take(n).OrderBy(x => x).ToArray();
+            return n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+        }
+
+        public static double ta_mode(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            return buf.Take(n).GroupBy(x => x).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
+        }
+
+        public static double ta_percentrank(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            if (n <= 0 || h.Count <= n || double.IsNaN(source))
+                return double.NaN;
+            int count = 0;
+            for (int k = 1; k <= n; k++)
+                if (h[k] <= source)
+                    count++;
+            return 100.0 * count / n;
+        }
+
+        public static double ta_percentile_nearest_rank(PineContext C, CallState cs, double source, double length, double percentage)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            var sorted = buf.Take(n).OrderBy(x => x).ToArray();
+            int rank = (int)Math.Ceiling(percentage / 100 * n);
+            return sorted[Math.Clamp(rank - 1, 0, n - 1)];
+        }
+
+        public static double ta_percentile_linear_interpolation(PineContext C, CallState cs, double source, double length, double percentage)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            var sorted = buf.Take(n).OrderBy(x => x).ToArray();
+            double pos = percentage / 100 * (n - 1);
+            int lo = (int)Math.Floor(pos);
+            int hi = Math.Min(lo + 1, n - 1);
+            return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+        }
+
+        public static double ta_linreg(PineContext C, CallState cs, double source, double length, double offset)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            if (n <= 0 || h.Count < n)
+                return double.NaN;
+            double sx = 0, sy = 0, sxy = 0, sxx = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double y = h[n - 1 - i];
+                sx += i;
+                sy += y;
+                sxy += i * y;
+                sxx += i * i;
+            }
+            double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            double intercept = (sy - slope * sx) / n;
+            return intercept + slope * (n - 1 - offset);
+        }
+
+        // --- oscillators -------------------------------------------------------------------------------------------
+
+        private sealed class RsiState
+        {
+            public readonly Series<double> Src = new Series<double>();
+            public readonly Smoother Up = new Smoother(), Down = new Smoother();
+        }
+
+        /// <summary>ta.rsi: rma of the gains over rma of the losses; 100 when there are no losses, 0 when there are no
+        /// gains.</summary>
+        public static double ta_rsi(PineContext C, CallState cs, double source, double length)
+        {
+            var s = cs.Get<RsiState>();
+            s.Src.Set(C.Bar, source);
+            double ch = source - s.Src[1];
+            int n = TaMath.Len(length);
+            double up = s.Up.Update(C.Bar, double.IsNaN(ch) ? double.NaN : Math.Max(ch, 0), n, true);
+            double down = s.Down.Update(C.Bar, double.IsNaN(ch) ? double.NaN : Math.Max(-ch, 0), n, true);
+            if (double.IsNaN(up) || double.IsNaN(down))
+                return double.NaN;
+            if (down == 0)
+                return 100;
+            if (up == 0)
+                return 0;
+            return 100 - 100 / (1 + up / down);
+        }
+
+        private sealed class MacdState
+        {
+            public readonly Smoother Fast = new Smoother(), Slow = new Smoother(), Signal = new Smoother();
+        }
+
+        public static (double, double, double) ta_macd(PineContext C, CallState cs, double source, double fastlen, double slowlen, double siglen)
+        {
+            var s = cs.Get<MacdState>();
+            double macd = s.Fast.Update(C.Bar, source, TaMath.Len(fastlen), false) - s.Slow.Update(C.Bar, source, TaMath.Len(slowlen), false);
+            double signal = s.Signal.Update(C.Bar, macd, TaMath.Len(siglen), false);
+            return (macd, signal, macd - signal);
+        }
+
+        private sealed class StochState
+        {
+            public readonly Series<double> High = new Series<double>(), Low = new Series<double>();
+        }
+
+        public static double ta_stoch(PineContext C, CallState cs, double source, double high, double low, double length)
+        {
+            var s = cs.Get<StochState>();
+            s.High.Set(C.Bar, high);
+            s.Low.Set(C.Bar, low);
+            int n = TaMath.Len(length);
+            double hh = Extreme(s.High, n, true).Value, ll = Extreme(s.Low, n, false).Value;
+            return 100 * (source - ll) / (hh - ll);
+        }
+
+        public static double ta_wpr(PineContext C, CallState cs, double length)
+        {
+            var s = cs.Get<StochState>();
+            s.High.Set(C.Bar, C.high);
+            s.Low.Set(C.Bar, C.low);
+            int n = TaMath.Len(length);
+            double hh = Extreme(s.High, n, true).Value, ll = Extreme(s.Low, n, false).Value;
+            return 100 * (C.close - hh) / (hh - ll);
+        }
+
+        private sealed class CciState
+        {
+            public readonly Window W = new Window();
+        }
+
+        public static double ta_cci(PineContext C, CallState cs, double source, double length)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<CciState>().W.Last(C.Bar, source, n);
+            if (buf is null)
+                return double.NaN;
+            double mean = TaMath.CompSum(buf, n) / n, dev = 0;
+            for (int i = 0; i < n; i++)
+                dev += Math.Abs(buf[i] - mean);
+            dev /= n;
+            return (source - mean) / (0.015 * dev);
+        }
+
+        private sealed class CmoState
+        {
+            public readonly Series<double> Src = new Series<double>(), Ch = new Series<double>();
+        }
+
+        public static double ta_cmo(PineContext C, CallState cs, double series, double length)
+        {
+            var s = cs.Get<CmoState>();
+            s.Src.Set(C.Bar, series);
+            s.Ch.Set(C.Bar, series - s.Src[1]);
+            int n = TaMath.Len(length);
+            if (s.Ch.Count < n)
+                return double.NaN;
+            double up = 0, down = 0;
+            for (int k = 0; k < n; k++)
+            {
+                double m = s.Ch[k];
+                if (m >= 0)
+                    up += m;
+                else
+                    down -= m;
+            }
+            return 100 * (up - down) / (up + down);
+        }
+
+        public static double ta_cog(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            if (h.Count < n)
+                return double.NaN;
+            double num = 0, den = 0;
+            for (int k = 0; k < n; k++)
+            {
+                num += h[k] * (k + 1);
+                den += h[k];
+            }
+            return -num / den;
+        }
+
+        private sealed class MfiState
+        {
+            public readonly Series<double> Src = new Series<double>(), Up = new Series<double>(), Down = new Series<double>();
+        }
+
+        public static double ta_mfi(PineContext C, CallState cs, double series, double length)
+        {
+            var s = cs.Get<MfiState>();
+            s.Src.Set(C.Bar, series);
+            double ch = series - s.Src[1];
+            double v = C.volume;
+            s.Up.Set(C.Bar, double.IsNaN(ch) ? double.NaN : ch <= 0 ? 0 : v * series);
+            s.Down.Set(C.Bar, double.IsNaN(ch) ? double.NaN : ch >= 0 ? 0 : v * series);
+            int n = TaMath.Len(length);
+            if (s.Up.Count < n)
+                return double.NaN;
+            double up = 0, down = 0;
+            for (int k = 0; k < n; k++)
+            {
+                up += s.Up[k];
+                down += s.Down[k];
+            }
+            return 100 - 100 / (1 + up / down);
+        }
+
+        private sealed class TsiState
+        {
+            public readonly Series<double> Src = new Series<double>();
+            public readonly Smoother A1 = new Smoother(), A2 = new Smoother(), B1 = new Smoother(), B2 = new Smoother();
+        }
+
+        /// <summary>ta.tsi: double-smoothed momentum over double-smoothed absolute momentum, in [-1, 1] (reference:
+        /// "A value in range [-1, 1]").</summary>
+        public static double ta_tsi(PineContext C, CallState cs, double source, double short_length, double long_length)
+        {
+            var s = cs.Get<TsiState>();
+            s.Src.Set(C.Bar, source);
+            double pc = source - s.Src[1];
+            int sl = TaMath.Len(short_length), ll = TaMath.Len(long_length);
+            double num = s.A2.Update(C.Bar, s.A1.Update(C.Bar, pc, ll, false), sl, false);
+            double den = s.B2.Update(C.Bar, s.B1.Update(C.Bar, Math.Abs(pc), ll, false), sl, false);
+            return num / den;
+        }
+
+        public static double ta_rci(PineContext C, CallState cs, double source, double length)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            int n = TaMath.Len(length);
+            if (n <= 1 || h.Count < n)
+                return double.NaN;
+            var values = Enumerable.Range(0, n).Select(k => h[k]).ToArray();
+            double d2 = 0;
+            for (int k = 0; k < n; k++)
+            {
+                double timeRank = k + 1;
+                double priceRank = 1 + values.Count(v => v > values[k]) + (values.Count(v => v == values[k]) - 1) / 2.0;
+                d2 += (timeRank - priceRank) * (timeRank - priceRank);
+            }
+            return (1 - 6 * d2 / (n * ((double)n * n - 1))) * 100;
+        }
+
+        // --- bands --------------------------------------------------------------------------------------------------
+
+        private sealed class BbState
+        {
+            public readonly Window W = new Window();
+        }
+
+        public static (double, double, double) ta_bb(PineContext C, CallState cs, double series, double length, double mult)
+        {
+            int n = TaMath.Len(length);
+            var buf = cs.Get<BbState>().W.Last(C.Bar, series, n);
+            if (buf is null)
+                return (double.NaN, double.NaN, double.NaN);
+            double basis = TaMath.CompSum(buf, n) / n;
+            double dev = mult * Math.Sqrt(Math.Max(0, Variance(buf, n, true)));
+            return (basis, basis + dev, basis - dev);
+        }
+
+        public static double ta_bbw(PineContext C, CallState cs, double series, double length, double mult)
+        {
+            var (basis, upper, lower) = ta_bb(C, cs, series, length, mult);
+            return (upper - lower) / basis;
+        }
+
+        private sealed class KcState
+        {
+            public readonly Smoother Basis = new Smoother(), Range = new Smoother();
+            public readonly Series<double> Close = new Series<double>();
+        }
+
+        public static (double, double, double) ta_kc(PineContext C, CallState cs, double series, double length, double mult, bool useTrueRange = true)
+        {
+            var s = cs.Get<KcState>();
+            int n = TaMath.Len(length);
+            double basis = s.Basis.Update(C.Bar, series, n, false);
+            double range = useTrueRange ? TrueRange(C, true) : C.high - C.low;
+            double r = s.Range.Update(C.Bar, range, n, false);
+            return (basis, basis + r * mult, basis - r * mult);
+        }
+
+        public static double ta_kcw(PineContext C, CallState cs, double series, double length, double mult, bool useTrueRange = true)
+        {
+            var (basis, upper, lower) = ta_kc(C, cs, series, length, mult, useTrueRange);
+            return (upper - lower) / basis;
+        }
+
+        // --- true range, atr, dmi, supertrend, sar -----------------------------------------------------------------
+
+        /// <summary>The true range of the current bar; with handleNa the first bar's is high - low, else na.</summary>
+        internal static double TrueRange(PineContext C, bool handleNa)
+        {
+            double prevClose = C.close_h(1);
+            if (double.IsNaN(prevClose))
+                return handleNa ? C.high - C.low : double.NaN;
+            return Math.Max(C.high - C.low, Math.Max(Math.Abs(C.high - prevClose), Math.Abs(C.low - prevClose)));
+        }
+
+        public static double ta_tr(PineContext C, bool handle_na) => TrueRange(C, handle_na);
+
+        /// <summary>ta.atr: rma of the true range, the first bar's being high - low (reference example:
+        /// `na(high[1]) ? high - low : ...`).</summary>
+        public static double ta_atr(PineContext C, CallState cs, double length) =>
+            cs.Get<S1>().A.Update(C.Bar, TrueRange(C, true), TaMath.Len(length), true);
+
+        private sealed class DmiState
+        {
+            public readonly Smoother Tr = new Smoother(), Plus = new Smoother(), Minus = new Smoother(), Adx = new Smoother();
+        }
+
+        public static (double, double, double) ta_dmi(PineContext C, CallState cs, double diLength, double adxSmoothing)
+        {
+            var s = cs.Get<DmiState>();
+            double up = C.high - C.high_h(1), down = C.low_h(1) - C.low;
+            double plusDm = double.IsNaN(up) ? double.NaN : up > down && up > 0 ? up : 0;
+            double minusDm = double.IsNaN(down) ? double.NaN : down > up && down > 0 ? down : 0;
+            int n = TaMath.Len(diLength);
+            double tr = s.Tr.Update(C.Bar, TrueRange(C, false), n, true);
+            double plus = 100 * s.Plus.Update(C.Bar, plusDm, n, true) / tr;
+            double minus = 100 * s.Minus.Update(C.Bar, minusDm, n, true) / tr;
+            double sum = plus + minus;
+            double adx = 100 * s.Adx.Update(C.Bar, Math.Abs(plus - minus) / (sum == 0 ? 1 : sum), TaMath.Len(adxSmoothing), true);
+            return (plus, minus, adx);
+        }
+
+        private sealed class SupertrendState
+        {
+            public readonly Smoother Atr = new Smoother();
+            public int Bar = int.MinValue;
+            public double Upper = double.NaN, Lower = double.NaN, St = double.NaN, AtrPrev = double.NaN;
+            public double UpperC = double.NaN, LowerC = double.NaN, StC = double.NaN, AtrPrevC = double.NaN, AtrCur = double.NaN;
+        }
+
+        /// <summary>ta.supertrend, as the reference's Pine equivalent computes it; direction -1 is up, 1 down.</summary>
+        public static (double, double) ta_supertrend(PineContext C, CallState cs, double factor, double atrPeriod)
+        {
+            var s = cs.Get<SupertrendState>();
+            if (s.Bar != C.Bar)
+            {
+                s.UpperC = s.Upper;
+                s.LowerC = s.Lower;
+                s.StC = s.St;
+                s.AtrPrevC = s.AtrCur;
+                s.Bar = C.Bar;
+            }
+            double atr = s.Atr.Update(C.Bar, TrueRange(C, true), TaMath.Len(atrPeriod), true);
+            s.AtrCur = atr;
+            double src = C.hl2;
+            double upper = src + factor * atr, lower = src - factor * atr;
+            double prevLower = P.nz(s.LowerC), prevUpper = P.nz(s.UpperC);
+            double prevClose = C.close_h(1);
+            lower = lower > prevLower || prevClose < prevLower ? lower : prevLower;
+            upper = upper < prevUpper || prevClose > prevUpper ? upper : prevUpper;
+            double direction;
+            if (double.IsNaN(s.AtrPrevC))
+                direction = 1;
+            else if (s.StC == prevUpper)
+                direction = C.close > upper ? -1 : 1;
+            else
+                direction = C.close < lower ? 1 : -1;
+            double st = direction == -1 ? lower : upper;
+            s.Upper = upper;
+            s.Lower = lower;
+            s.St = st;
+            return (st, direction);
+        }
+
+        private sealed class SarState
+        {
+            public int Bar = int.MinValue;
+            public double Result = double.NaN, MaxMin = double.NaN, Acc = double.NaN;
+            public bool? IsBelow;
+            public double ResultC = double.NaN, MaxMinC = double.NaN, AccC = double.NaN;
+            public bool? IsBelowC;
+        }
+
+        /// <summary>ta.sar, as the reference's Pine equivalent computes it.</summary>
+        public static double ta_sar(PineContext C, CallState cs, double start, double inc, double max)
+        {
+            var s = cs.Get<SarState>();
+            if (s.Bar != C.Bar)
+            {
+                s.ResultC = s.Result;
+                s.MaxMinC = s.MaxMin;
+                s.AccC = s.Acc;
+                s.IsBelowC = s.IsBelow;
+                s.Bar = C.Bar;
+            }
+            double result = s.ResultC, maxMin = s.MaxMinC, acc = s.AccC;
+            bool? isBelow = s.IsBelowC;
+            bool first = false;
+            double high = C.high, low = C.low;
+            if (C.Bar == 1)
+            {
+                if (C.close > C.close_h(1))
+                {
+                    isBelow = true;
+                    maxMin = high;
+                    result = C.low_h(1);
+                }
+                else
+                {
+                    isBelow = false;
+                    maxMin = low;
+                    result = C.high_h(1);
+                }
+                first = true;
+                acc = start;
+            }
+            result = result + acc * (maxMin - result);
+            if (isBelow == true)
+            {
+                if (result > low)
+                {
+                    first = true;
+                    isBelow = false;
+                    result = Math.Max(high, maxMin);
+                    maxMin = low;
+                    acc = start;
+                }
+            }
+            else if (result < high)
+            {
+                first = true;
+                isBelow = true;
+                result = Math.Min(low, maxMin);
+                maxMin = high;
+                acc = start;
+            }
+            if (!first)
+            {
+                if (isBelow == true)
+                {
+                    if (high > maxMin)
+                    {
+                        maxMin = high;
+                        acc = Math.Min(acc + inc, max);
+                    }
+                }
+                else if (low < maxMin)
+                {
+                    maxMin = low;
+                    acc = Math.Min(acc + inc, max);
+                }
+            }
+            if (isBelow == true)
+            {
+                result = Math.Min(result, C.low_h(1));
+                if (C.Bar > 1)
+                    result = Math.Min(result, C.low_h(2));
+            }
+            else
+            {
+                result = Math.Max(result, C.high_h(1));
+                if (C.Bar > 1)
+                    result = Math.Max(result, C.high_h(2));
+            }
+            s.Result = result;
+            s.MaxMin = maxMin;
+            s.Acc = acc;
+            s.IsBelow = isBelow;
+            return result;
+        }
+
+        // --- pivots ---------------------------------------------------------------------------------------------------
+
+        private static double Pivot(Series<double> h, int left, int right, bool high)
+        {
+            if (left < 0 || right < 0 || h.Count < left + right + 1)
+                return double.NaN;
+            double center = h[right];
+            if (double.IsNaN(center))
+                return double.NaN;
+            for (int k = 0; k < left + right + 1; k++)
+            {
+                if (k == right)
+                    continue;
+                double v = h[k];
+                if (double.IsNaN(v))
+                    return double.NaN;
+                // Every other bar of the window must be strictly below (pivot high) or above (pivot low) the
+                // center. TradingView's handling of equal values is not measured yet.
+                bool ok = high ? v < center : v > center;
+                if (!ok)
+                    return double.NaN;
+            }
+            return center;
+        }
+
+        public static double ta_pivothigh(PineContext C, CallState cs, double source, double leftbars, double rightbars)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            return Pivot(h, TaMath.Len(leftbars), TaMath.Len(rightbars), true);
+        }
+
+        public static double ta_pivothigh(PineContext C, CallState cs, double leftbars, double rightbars) => ta_pivothigh(C, cs, C.high, leftbars, rightbars);
+
+        public static double ta_pivotlow(PineContext C, CallState cs, double source, double leftbars, double rightbars)
+        {
+            var h = cs.Get<H1>().A;
+            h.Set(C.Bar, source);
+            return Pivot(h, TaMath.Len(leftbars), TaMath.Len(rightbars), false);
+        }
+
+        public static double ta_pivotlow(PineContext C, CallState cs, double leftbars, double rightbars) => ta_pivotlow(C, cs, C.low, leftbars, rightbars);
+
+        // --- volume-weighted average price ------------------------------------------------------------------------
+
+        private sealed class VwapState
+        {
+            public int Bar = int.MinValue;
+            public double Pv, V, Pv2, PvC, VC, Pv2C;
+            public bool Started, StartedC;
+        }
+
+        public static double ta_vwap(PineContext C, CallState cs, double source) => ta_vwap(C, cs, source, C.session_isfirstbar);
+
+        public static double ta_vwap(PineContext C, CallState cs, double source, bool anchor) => Vwap(C, cs, source, anchor).Vwap;
+
+        public static (double, double, double) ta_vwap(PineContext C, CallState cs, double source, bool anchor, double stdev_mult)
+        {
+            var (vwap, sd) = Vwap(C, cs, source, anchor);
+            return (vwap, vwap + sd * stdev_mult, vwap - sd * stdev_mult);
+        }
+
+        private static (double Vwap, double Sd) Vwap(PineContext C, CallState cs, double source, bool anchor)
+        {
+            var s = cs.Get<VwapState>();
+            if (s.Bar != C.Bar)
+            {
+                s.PvC = s.Pv;
+                s.VC = s.V;
+                s.Pv2C = s.Pv2;
+                s.StartedC = s.Started;
+                s.Bar = C.Bar;
+            }
+            double v = C.volume;
+            if (anchor)
+            {
+                s.Started = true;
+                s.Pv = source * v;
+                s.V = v;
+                s.Pv2 = source * source * v;
+            }
+            else if (s.StartedC)
+            {
+                s.Started = true;
+                s.Pv = s.PvC + source * v;
+                s.V = s.VC + v;
+                s.Pv2 = s.Pv2C + source * source * v;
+            }
+            else
+                return (double.NaN, double.NaN);
+            double vwap = s.Pv / s.V;
+            double variance = s.Pv2 / s.V - vwap * vwap;
+            return (vwap, Math.Sqrt(Math.Max(0, variance)));
+        }
+    }
+}

@@ -1,0 +1,309 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace QuantroLean.Pine.Runtime
+{
+    /// <summary>
+    /// Where a script runs: the bars and the current bar, the symbol and timeframe, the inputs of the run, the
+    /// outputs (plots, drawings, alerts, logs) and the strategy's broker emulator. The generated code reads every
+    /// built-in variable through it (`close` is <c>C.close</c>, `syminfo.mintick` is <c>C.syminfo_mintick</c>), so a
+    /// request.security() evaluation swaps the script's context for the requested one and the same code reads the
+    /// other bars.
+    /// </summary>
+    public sealed partial class PineContext
+    {
+        public int Version { get; init; } = 6;
+        public required PineBars Bars { get; init; }
+        public required PineTimeframe Timeframe { get; init; }
+        public required PineSymbol Symbol { get; init; }
+        public TimeZoneInfo Zone { get; }
+        /// <summary>The current bar (0 = first).</summary>
+        public int Bar;
+        /// <summary>Input overrides by the input's key (title, else variable name), as the optimizer sets them.</summary>
+        public Dictionary<string, object?> InputValues { get; } = new Dictionary<string, object?>(StringComparer.Ordinal);
+        public PineOutput Out { get; set; } = new PineOutput();
+        public StrategyEngine? Strategy { get; set; }
+        /// <summary>The script's declaration (indicator(), strategy(), library()).</summary>
+        public PineDeclaration Declaration { get; set; } = new PineDeclaration();
+        /// <summary>The chart's context for a request.security() context, else this context itself.</summary>
+        public PineContext Chart { get; set; }
+        /// <summary>request.security() evaluations suppress the side effects of the requested expression (plots,
+        /// drawings, orders).</summary>
+        public bool IsSecurity { get; init; }
+
+        public PineContext(TimeZoneInfo? zone = null)
+        {
+            Zone = zone ?? TimeZoneInfo.Utc;
+            Chart = this;
+        }
+
+        public static TimeZoneInfo FindZone(string id)
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(id);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return TimeZoneInfo.Utc;
+            }
+        }
+
+        // --- the bar store -------------------------------------------------------------------------------------
+
+        private double At(double[] a, double offset)
+        {
+            if (double.IsNaN(offset))
+                return double.NaN;
+            int i = Bar - (int)offset;
+            return i < 0 || i >= Bars.Count || i > Bar ? double.NaN : a[i];
+        }
+
+        private double AtTime(long[] a, double offset)
+        {
+            if (double.IsNaN(offset))
+                return double.NaN;
+            int i = Bar - (int)offset;
+            return i < 0 || i >= Bars.Count || i > Bar ? double.NaN : a[i];
+        }
+
+        public double open => Bars.Open[Bar];
+        public double high => Bars.High[Bar];
+        public double low => Bars.Low[Bar];
+        public double close => Bars.Close[Bar];
+        public double volume => Bars.Volume[Bar];
+        public double hl2 => (high + low) / 2;
+        public double hlc3 => (high + low + close) / 3;
+        public double ohlc4 => (open + high + low + close) / 4;
+        public double hlcc4 => (high + low + close + close) / 4;
+        public double time => Bars.Time[Bar];
+        public double time_close => Bars.TimeClose[Bar];
+        public double bar_index => Bar;
+
+        public double open_h(double k) => At(Bars.Open, k);
+        public double high_h(double k) => At(Bars.High, k);
+        public double low_h(double k) => At(Bars.Low, k);
+        public double close_h(double k) => At(Bars.Close, k);
+        public double volume_h(double k) => At(Bars.Volume, k);
+        public double hl2_h(double k) => (high_h(k) + low_h(k)) / 2;
+        public double hlc3_h(double k) => (high_h(k) + low_h(k) + close_h(k)) / 3;
+        public double ohlc4_h(double k) => (open_h(k) + high_h(k) + low_h(k) + close_h(k)) / 4;
+        public double hlcc4_h(double k) => (high_h(k) + low_h(k) + 2 * close_h(k)) / 4;
+        public double time_h(double k) => AtTime(Bars.Time, k);
+        public double time_close_h(double k) => AtTime(Bars.TimeClose, k);
+        public double bar_index_h(double k) => double.IsNaN(k) || Bar - (int)k < 0 ? double.NaN : Bar - (int)k;
+
+        public double last_bar_index => Bars.Count - 1;
+        public double last_bar_time => Bars.Count == 0 ? double.NaN : Bars.Time[Bars.Count - 1];
+        /// <summary>The run is a replay of history: "now" is the close time of the last bar, so a run is
+        /// repeatable.</summary>
+        public double timenow => Bars.Count == 0 ? double.NaN : Bars.TimeClose[Bars.Count - 1];
+
+        // --- time of the current bar in the exchange time zone ---------------------------------------------------
+
+        public DateTime Local(double ms) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(ms), Zone);
+        private DateTime LocalBar => Local(Bars.Time[Bar]);
+
+        public double year => LocalBar.Year;
+        public double month => LocalBar.Month;
+        public double dayofmonth => LocalBar.Day;
+        /// <summary>Sunday = 1 ... Saturday = 7 (dayofweek.sunday is 1).</summary>
+        public double dayofweek => (int)LocalBar.DayOfWeek + 1;
+        public double hour => LocalBar.Hour;
+        public double minute => LocalBar.Minute;
+        public double second => LocalBar.Second;
+        public double weekofyear => ISOWeek.GetWeekOfYear(LocalBar);
+        public double time_tradingday
+        {
+            get
+            {
+                var d = Local(Timeframe.IsDwm ? Bars.Time[Bar] : Bars.TimeClose[Bar]).Date;
+                return (d - DateTime.UnixEpoch).TotalMilliseconds;
+            }
+        }
+
+        public double year_h(double k) => Part(time_h(k), d => d.Year);
+        public double month_h(double k) => Part(time_h(k), d => d.Month);
+        public double dayofmonth_h(double k) => Part(time_h(k), d => d.Day);
+        public double dayofweek_h(double k) => Part(time_h(k), d => (int)d.DayOfWeek + 1);
+        public double hour_h(double k) => Part(time_h(k), d => d.Hour);
+        public double minute_h(double k) => Part(time_h(k), d => d.Minute);
+        public double second_h(double k) => Part(time_h(k), d => d.Second);
+        public double weekofyear_h(double k) => Part(time_h(k), d => ISOWeek.GetWeekOfYear(d));
+        private double Part(double ms, Func<DateTime, int> part) => double.IsNaN(ms) ? double.NaN : part(Local(ms));
+
+        // --- bar states (every bar of a backtest is a confirmed historical bar) -----------------------------------
+
+        public bool barstate_isfirst => Bar == 0;
+        public bool barstate_islast => Bar == Bars.Count - 1;
+        public bool barstate_ishistory => true;
+        public bool barstate_isrealtime => false;
+        public bool barstate_isnew => true;
+        public bool barstate_isconfirmed => true;
+        public bool barstate_islastconfirmedhistory => Bar == Bars.Count - 1;
+
+        // --- sessions --------------------------------------------------------------------------------------------
+
+        private DateTime TradingDay(int bar) => Local(Bars.Time[bar]).Date;
+        public bool session_isfirstbar => Bar == 0 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar - 1);
+        public bool session_islastbar => Bar == Bars.Count - 1 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar + 1);
+        public bool session_isfirstbar_regular => session_isfirstbar;
+        public bool session_islastbar_regular => session_islastbar;
+        public bool session_ismarket => true;
+        public bool session_ispremarket => false;
+        public bool session_ispostmarket => false;
+
+        // --- symbol and timeframe --------------------------------------------------------------------------------
+
+        public string syminfo_ticker => Symbol.Ticker;
+        public string syminfo_tickerid => Symbol.TickerId;
+        public string syminfo_prefix => Symbol.Prefix;
+        public string syminfo_root => Symbol.Root.Length > 0 ? Symbol.Root : Symbol.Ticker;
+        public string syminfo_type => Symbol.Type;
+        public string syminfo_currency => Symbol.Currency;
+        public string syminfo_basecurrency => Symbol.BaseCurrency;
+        public string syminfo_description => Symbol.Description;
+        public string syminfo_timezone => Symbol.Timezone;
+        public string syminfo_session => Symbol.Session;
+        public string syminfo_country => Symbol.Country;
+        public string syminfo_volumetype => Symbol.VolumeType;
+        public double syminfo_mintick => Symbol.MinTick;
+        public double syminfo_pointvalue => Symbol.PointValue;
+        public double syminfo_minmove => Symbol.MinMove;
+        public double syminfo_pricescale => Symbol.PriceScale;
+        public string syminfo_industry => "";
+        public string syminfo_sector => "";
+        public double syminfo_employees => double.NaN;
+        public double syminfo_shareholders => double.NaN;
+        public double syminfo_shares_outstanding_float => double.NaN;
+        public double syminfo_shares_outstanding_total => double.NaN;
+        public double syminfo_expiration_date => double.NaN;
+        public double syminfo_recommendations_buy => double.NaN;
+        public double syminfo_recommendations_buy_strong => double.NaN;
+        public double syminfo_recommendations_date => double.NaN;
+        public double syminfo_recommendations_hold => double.NaN;
+        public double syminfo_recommendations_sell => double.NaN;
+        public double syminfo_recommendations_sell_strong => double.NaN;
+        public double syminfo_recommendations_total => double.NaN;
+        public double syminfo_target_price_average => double.NaN;
+        public double syminfo_target_price_date => double.NaN;
+        public double syminfo_target_price_estimates => double.NaN;
+        public double syminfo_target_price_high => double.NaN;
+        public double syminfo_target_price_low => double.NaN;
+        public double syminfo_target_price_median => double.NaN;
+        public double earnings_future_eps => double.NaN;
+        public double earnings_future_period_end_time => double.NaN;
+        public double earnings_future_revenue => double.NaN;
+        public double earnings_future_time => double.NaN;
+
+        public string timeframe_period => Timeframe.Period(Version);
+        public string timeframe_main_period => Chart.Timeframe.Period(Version);
+        public double timeframe_multiplier => Timeframe.Multiplier;
+        public bool timeframe_isseconds => Timeframe.IsSeconds;
+        public bool timeframe_isminutes => Timeframe.IsMinutes;
+        public bool timeframe_isintraday => Timeframe.IsIntraday;
+        public bool timeframe_isdaily => Timeframe.IsDaily;
+        public bool timeframe_isweekly => Timeframe.IsWeekly;
+        public bool timeframe_ismonthly => Timeframe.IsMonthly;
+        public bool timeframe_isdwm => Timeframe.IsDwm;
+        public bool timeframe_isticks => Timeframe.IsTicks;
+
+        public PineColor chart_bg_color => new PineColor(255, 255, 255, 0);
+        public PineColor chart_fg_color => new PineColor(0, 0, 0, 0);
+        public bool chart_is_standard => true;
+        public bool chart_is_heikinashi => false;
+        public bool chart_is_kagi => false;
+        public bool chart_is_linebreak => false;
+        public bool chart_is_pnf => false;
+        public bool chart_is_range => false;
+        public bool chart_is_renko => false;
+        public double chart_left_visible_bar_time => Bars.Count == 0 ? double.NaN : Bars.Time[0];
+        public double chart_right_visible_bar_time => last_bar_time;
+
+        // --- drawings ----------------------------------------------------------------------------------------------
+
+        public PineArray<PineLine> line_all => Out.Lines;
+        public PineArray<PineLabel> label_all => Out.Labels;
+        public PineArray<PineBox> box_all => Out.Boxes;
+        public PineArray<PineTable> table_all => Out.Tables;
+        public PineArray<PineLinefill> linefill_all => Out.Linefills;
+        public PineArray<PinePolyline> polyline_all => Out.Polylines;
+
+        // --- strategy ----------------------------------------------------------------------------------------------
+
+        private StrategyEngine S => Strategy ?? throw new PineRuntimeException("strategy.* needs a strategy() script");
+        public double strategy_position_size => S.PositionSize;
+        public double strategy_position_avg_price => S.PositionAvgPrice;
+        public string? strategy_position_entry_name => S.PositionEntryName;
+        public double strategy_equity => S.Equity;
+        public double strategy_initial_capital => S.InitialCapital;
+        public double strategy_netprofit => S.NetProfit;
+        public double strategy_netprofit_percent => S.NetProfit / S.InitialCapital * 100;
+        public double strategy_openprofit => S.OpenProfit;
+        public double strategy_openprofit_percent => S.OpenProfit / S.InitialCapital * 100;
+        public double strategy_grossprofit => S.GrossProfit;
+        public double strategy_grossprofit_percent => S.GrossProfit / S.InitialCapital * 100;
+        public double strategy_grossloss => S.GrossLoss;
+        public double strategy_grossloss_percent => S.GrossLoss / S.InitialCapital * 100;
+        public double strategy_closedtrades => S.ClosedTrades.Count;
+        public double strategy_opentrades => S.OpenTrades.Count;
+        public double strategy_wintrades => S.WinTrades;
+        public double strategy_losstrades => S.LossTrades;
+        public double strategy_eventrades => S.EvenTrades;
+        public double strategy_max_drawdown => S.MaxDrawdown;
+        public double strategy_max_drawdown_percent => S.MaxDrawdownPercent;
+        public double strategy_max_runup => S.MaxRunup;
+        public double strategy_max_runup_percent => S.MaxRunupPercent;
+        public double strategy_max_contracts_held_all => S.MaxContractsHeldAll;
+        public double strategy_max_contracts_held_long => S.MaxContractsHeldLong;
+        public double strategy_max_contracts_held_short => S.MaxContractsHeldShort;
+        public double strategy_margin_liquidation_price => double.NaN;
+        public string strategy_account_currency => S.AccountCurrency;
+        public double strategy_avg_trade => S.ClosedTrades.Count == 0 ? double.NaN : S.NetProfit / S.ClosedTrades.Count;
+        public double strategy_avg_trade_percent => S.AvgTradePercent(t => true);
+        public double strategy_avg_winning_trade => S.AvgTrade(t => t.Profit > 0);
+        public double strategy_avg_winning_trade_percent => S.AvgTradePercent(t => t.Profit > 0);
+        public double strategy_avg_losing_trade => S.AvgTrade(t => t.Profit < 0);
+        public double strategy_avg_losing_trade_percent => S.AvgTradePercent(t => t.Profit < 0);
+        public double strategy_opentrades_capital_held => S.CapitalHeld;
+        public string strategy_long => "long";
+        public string strategy_short => "short";
+    }
+
+    /// <summary>The arguments of the script's declaration statement.</summary>
+    public sealed class PineDeclaration
+    {
+        public string Kind { get; set; } = "indicator";
+        public string Title { get; set; } = "";
+        public bool Overlay { get; set; }
+        public int MaxBarsBack { get; set; }
+        public int MaxLinesCount { get; set; } = 50;
+        public int MaxLabelsCount { get; set; } = 50;
+        public int MaxBoxesCount { get; set; } = 50;
+        public int MaxPolylinesCount { get; set; } = 50;
+    }
+}

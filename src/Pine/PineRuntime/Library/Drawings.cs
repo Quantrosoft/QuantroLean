@@ -1,0 +1,364 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+
+namespace QuantroLean.Pine.Runtime
+{
+    // line.*, label.*, box.*, table.*, linefill.*, polyline.* and chart.point.*. Drawings do not change a strategy's
+    // trades; they are kept so scripts that read them back (line.get_price, label.get_text, the *.all arrays) see
+    // the values TradingView documents. Styling is stored by name and not interpreted.
+    //
+    // Semantics with evidence:
+    // - Over max_lines_count / max_labels_count / max_boxes_count / max_polylines_count (default 50) the oldest
+    //   drawings are deleted (the declaration statements' documented garbage collection).
+    // - line.get_price treats the line as extend.both (documented remark of line.get_price).
+    // - chart.point.now records the bar's time and index (documented remark of chart.point.now).
+    // - polyline.new with na points creates one polyline without points (OpenPineScript's TradingView probe
+    //   tests/v6/runtime/array_some_abs_polyline_tv.test.ts).
+    // Not measured yet: setters and getters on an na id (setters do nothing, getters return na here).
+    public static partial class P
+    {
+        static double X(PineChartPoint p, string xloc) => p is null ? double.NaN : xloc == "bar_time" ? p.time : p.index;
+
+        // ---- chart.point ----
+
+        public static PineChartPoint chart_point_new(double time, double index, double price) => new() { time = time, index = index, price = price };
+        public static PineChartPoint chart_point_from_index(double index, double price) => new() { index = index, price = price };
+        public static PineChartPoint chart_point_from_time(double time, double price) => new() { time = time, price = price };
+        public static PineChartPoint chart_point_now(PineContext C, double price = double.NaN) =>
+            new() { time = C.time, index = C.bar_index, price = double.IsNaN(price) ? C.close : price };
+        public static PineChartPoint chart_point_copy(PineChartPoint id) => id?.Copy()!;
+
+        // ---- line ----
+
+        public static PineLine line_new(PineContext C, double x1, double y1, double x2, double y2, string xloc = "bar_index",
+            string extend = "none", PineColor color = default, string style = "style_solid", double width = 1)
+        {
+            var l = new PineLine { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Xloc = xloc ?? "bar_index", Extend = extend ?? "none" };
+            l.Set("color", color);
+            l.Set("style", style);
+            l.Set("width", width);
+            PineOutput.Track(C.Out.Lines, l, C.Declaration.MaxLinesCount);
+            return l;
+        }
+
+        public static PineLine line_new(PineContext C, PineChartPoint first_point, PineChartPoint second_point, string xloc = "bar_index",
+            string extend = "none", PineColor color = default, string style = "style_solid", double width = 1) =>
+            line_new(C, X(first_point, xloc), first_point?.price ?? double.NaN, X(second_point, xloc), second_point?.price ?? double.NaN,
+                xloc, extend, color, style, width);
+
+        public static PineLine line_copy(PineContext C, PineLine id)
+        {
+            if (id is null)
+                return null!;
+            var c = (PineLine)id.CloneDrawing();
+            PineOutput.Track(C.Out.Lines, c, C.Declaration.MaxLinesCount);
+            return c;
+        }
+
+        public static void line_delete(PineContext C, PineLine id) => PineOutput.Remove(C.Out.Lines, id);
+
+        public static double line_get_x1(PineLine id) => id?.X1 ?? double.NaN;
+        public static double line_get_x2(PineLine id) => id?.X2 ?? double.NaN;
+        public static double line_get_y1(PineLine id) => id?.Y1 ?? double.NaN;
+        public static double line_get_y2(PineLine id) => id?.Y2 ?? double.NaN;
+
+        public static double line_get_price(PineLine id, double x)
+        {
+            if (id is null)
+                return double.NaN;
+            if (id.Xloc != "bar_index")
+                throw new PineRuntimeException("In 'line.get_price()' function. The line must use xloc.bar_index.");
+            if (id.X2 == id.X1)
+                return id.Y1;
+            return id.Y1 + (x - id.X1) * (id.Y2 - id.Y1) / (id.X2 - id.X1);
+        }
+
+        static void Edit<T>(T id, Action<T> set) where T : PineDrawing
+        {
+            if (id is not null && !id.Deleted)
+                set(id);
+        }
+
+        public static void line_set_x1(PineLine id, double x) => Edit(id, l => l.X1 = x);
+        public static void line_set_x2(PineLine id, double x) => Edit(id, l => l.X2 = x);
+        public static void line_set_y1(PineLine id, double y) => Edit(id, l => l.Y1 = y);
+        public static void line_set_y2(PineLine id, double y) => Edit(id, l => l.Y2 = y);
+        public static void line_set_xy1(PineLine id, double x, double y) => Edit(id, l => (l.X1, l.Y1) = (x, y));
+        public static void line_set_xy2(PineLine id, double x, double y) => Edit(id, l => (l.X2, l.Y2) = (x, y));
+        public static void line_set_xloc(PineLine id, double x1, double x2, string xloc) => Edit(id, l => (l.X1, l.X2, l.Xloc) = (x1, x2, xloc));
+        public static void line_set_extend(PineLine id, string extend) => Edit(id, l => l.Extend = extend);
+        public static void line_set_color(PineLine id, PineColor color) => Edit(id, l => l.Set("color", color));
+        public static void line_set_style(PineLine id, string style) => Edit(id, l => l.Set("style", style));
+        public static void line_set_width(PineLine id, double width) => Edit(id, l => l.Set("width", width));
+        public static void line_set_first_point(PineLine id, PineChartPoint point) => Edit(id, l => (l.X1, l.Y1) = (X(point, l.Xloc), point?.price ?? double.NaN));
+        public static void line_set_second_point(PineLine id, PineChartPoint point) => Edit(id, l => (l.X2, l.Y2) = (X(point, l.Xloc), point?.price ?? double.NaN));
+
+        // ---- label ----
+
+        public static PineLabel label_new(PineContext C, double x, double y, string text = "", string xloc = "bar_index", string yloc = "price",
+            PineColor color = default, string style = "style_label_down", PineColor textcolor = default, string size = "normal",
+            string textalign = "center", string tooltip = null!, string text_font_family = "default")
+        {
+            var l = new PineLabel { X = x, Y = y, Text = text, Xloc = xloc ?? "bar_index", Yloc = yloc ?? "price" };
+            l.Set("color", color);
+            l.Set("style", style);
+            l.Set("textcolor", textcolor);
+            l.Set("size", size);
+            l.Set("textalign", textalign);
+            l.Set("tooltip", tooltip);
+            l.Set("text_font_family", text_font_family);
+            PineOutput.Track(C.Out.Labels, l, C.Declaration.MaxLabelsCount);
+            return l;
+        }
+
+        public static PineLabel label_new(PineContext C, PineChartPoint point, string text = "", string xloc = "bar_index", string yloc = "price",
+            PineColor color = default, string style = "style_label_down", PineColor textcolor = default, string size = "normal",
+            string textalign = "center", string tooltip = null!, string text_font_family = "default") =>
+            label_new(C, X(point, xloc), point?.price ?? double.NaN, text, xloc, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family);
+
+        public static PineLabel label_copy(PineContext C, PineLabel id)
+        {
+            if (id is null)
+                return null!;
+            var c = (PineLabel)id.CloneDrawing();
+            PineOutput.Track(C.Out.Labels, c, C.Declaration.MaxLabelsCount);
+            return c;
+        }
+
+        public static void label_delete(PineContext C, PineLabel id) => PineOutput.Remove(C.Out.Labels, id);
+        public static double label_get_x(PineLabel id) => id?.X ?? double.NaN;
+        public static double label_get_y(PineLabel id) => id?.Y ?? double.NaN;
+        public static string label_get_text(PineLabel id) => id?.Text!;
+
+        public static void label_set_x(PineLabel id, double x) => Edit(id, l => l.X = x);
+        public static void label_set_y(PineLabel id, double y) => Edit(id, l => l.Y = y);
+        public static void label_set_xy(PineLabel id, double x, double y) => Edit(id, l => (l.X, l.Y) = (x, y));
+        public static void label_set_xloc(PineLabel id, double x, string xloc) => Edit(id, l => (l.X, l.Xloc) = (x, xloc));
+        public static void label_set_yloc(PineLabel id, string yloc) => Edit(id, l => l.Yloc = yloc);
+        public static void label_set_point(PineLabel id, PineChartPoint point) => Edit(id, l => (l.X, l.Y) = (X(point, l.Xloc), point?.price ?? double.NaN));
+        public static void label_set_text(PineLabel id, string text) => Edit(id, l => l.Text = text);
+        public static void label_set_color(PineLabel id, PineColor color) => Edit(id, l => l.Set("color", color));
+        public static void label_set_textcolor(PineLabel id, PineColor textcolor) => Edit(id, l => l.Set("textcolor", textcolor));
+        public static void label_set_style(PineLabel id, string style) => Edit(id, l => l.Set("style", style));
+        public static void label_set_size(PineLabel id, string size = "normal") => Edit(id, l => l.Set("size", size));
+        public static void label_set_textalign(PineLabel id, string textalign) => Edit(id, l => l.Set("textalign", textalign));
+        public static void label_set_tooltip(PineLabel id, string tooltip = null!) => Edit(id, l => l.Set("tooltip", tooltip));
+        public static void label_set_text_font_family(PineLabel id, string text_font_family) => Edit(id, l => l.Set("text_font_family", text_font_family));
+        public static void label_set_text_formatting(PineLabel id, double text_formatting) => Edit(id, l => l.Set("text_formatting", text_formatting));
+
+        // ---- box ----
+
+        public static PineBox box_new(PineContext C, double left, double top, double right, double bottom, PineColor border_color = default,
+            double border_width = 1, string border_style = "style_solid", string extend = "none", string xloc = "bar_index",
+            PineColor bgcolor = default, string text = "", string text_size = "auto", PineColor text_color = default,
+            string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default")
+        {
+            var b = new PineBox { Left = left, Top = top, Right = right, Bottom = bottom, Xloc = xloc ?? "bar_index" };
+            b.Set("border_color", border_color);
+            b.Set("border_width", border_width);
+            b.Set("border_style", border_style);
+            b.Set("extend", extend);
+            b.Set("bgcolor", bgcolor);
+            b.Set("text", text);
+            b.Set("text_size", text_size);
+            b.Set("text_color", text_color);
+            b.Set("text_halign", text_halign);
+            b.Set("text_valign", text_valign);
+            b.Set("text_wrap", text_wrap);
+            b.Set("text_font_family", text_font_family);
+            PineOutput.Track(C.Out.Boxes, b, C.Declaration.MaxBoxesCount);
+            return b;
+        }
+
+        public static PineBox box_new(PineContext C, PineChartPoint top_left, PineChartPoint bottom_right, PineColor border_color = default,
+            double border_width = 1, string border_style = "style_solid", string extend = "none", string xloc = "bar_index",
+            PineColor bgcolor = default, string text = "", string text_size = "auto", PineColor text_color = default,
+            string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default") =>
+            box_new(C, X(top_left, xloc), top_left?.price ?? double.NaN, X(bottom_right, xloc), bottom_right?.price ?? double.NaN,
+                border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign,
+                text_wrap, text_font_family);
+
+        public static PineBox box_copy(PineContext C, PineBox id)
+        {
+            if (id is null)
+                return null!;
+            var c = (PineBox)id.CloneDrawing();
+            PineOutput.Track(C.Out.Boxes, c, C.Declaration.MaxBoxesCount);
+            return c;
+        }
+
+        public static void box_delete(PineContext C, PineBox id) => PineOutput.Remove(C.Out.Boxes, id);
+        public static double box_get_left(PineBox id) => id?.Left ?? double.NaN;
+        public static double box_get_right(PineBox id) => id?.Right ?? double.NaN;
+        public static double box_get_top(PineBox id) => id?.Top ?? double.NaN;
+        public static double box_get_bottom(PineBox id) => id?.Bottom ?? double.NaN;
+
+        public static void box_set_left(PineBox id, double left) => Edit(id, b => b.Left = left);
+        public static void box_set_right(PineBox id, double right) => Edit(id, b => b.Right = right);
+        public static void box_set_top(PineBox id, double top) => Edit(id, b => b.Top = top);
+        public static void box_set_bottom(PineBox id, double bottom) => Edit(id, b => b.Bottom = bottom);
+        public static void box_set_lefttop(PineBox id, double left, double top) => Edit(id, b => (b.Left, b.Top) = (left, top));
+        public static void box_set_rightbottom(PineBox id, double right, double bottom) => Edit(id, b => (b.Right, b.Bottom) = (right, bottom));
+        public static void box_set_top_left_point(PineBox id, PineChartPoint point) => Edit(id, b => (b.Left, b.Top) = (X(point, b.Xloc), point?.price ?? double.NaN));
+        public static void box_set_bottom_right_point(PineBox id, PineChartPoint point) => Edit(id, b => (b.Right, b.Bottom) = (X(point, b.Xloc), point?.price ?? double.NaN));
+        public static void box_set_xloc(PineBox id, double left, double right, string xloc) => Edit(id, b => (b.Left, b.Right, b.Xloc) = (left, right, xloc));
+        public static void box_set_bgcolor(PineBox id, PineColor color) => Edit(id, b => b.Set("bgcolor", color));
+        public static void box_set_border_color(PineBox id, PineColor color) => Edit(id, b => b.Set("border_color", color));
+        public static void box_set_border_style(PineBox id, string style) => Edit(id, b => b.Set("border_style", style));
+        public static void box_set_border_width(PineBox id, double width) => Edit(id, b => b.Set("border_width", width));
+        public static void box_set_extend(PineBox id, string extend) => Edit(id, b => b.Set("extend", extend));
+        public static void box_set_text(PineBox id, string text) => Edit(id, b => b.Set("text", text));
+        public static void box_set_text_color(PineBox id, PineColor text_color) => Edit(id, b => b.Set("text_color", text_color));
+        public static void box_set_text_size(PineBox id, string text_size) => Edit(id, b => b.Set("text_size", text_size));
+        public static void box_set_text_halign(PineBox id, string text_halign) => Edit(id, b => b.Set("text_halign", text_halign));
+        public static void box_set_text_valign(PineBox id, string text_valign) => Edit(id, b => b.Set("text_valign", text_valign));
+        public static void box_set_text_wrap(PineBox id, string text_wrap) => Edit(id, b => b.Set("text_wrap", text_wrap));
+        public static void box_set_text_font_family(PineBox id, string text_font_family) => Edit(id, b => b.Set("text_font_family", text_font_family));
+        public static void box_set_text_formatting(PineBox id, double text_formatting) => Edit(id, b => b.Set("text_formatting", text_formatting));
+
+        // ---- table ----
+
+        public static PineTable table_new(PineContext C, string position, double columns, double rows, PineColor bgcolor = default,
+            PineColor frame_color = default, double frame_width = 0, PineColor border_color = default, double border_width = 0)
+        {
+            var t = new PineTable { Position = position, Columns = Size(columns), Rows = Size(rows) };
+            t.Set("bgcolor", bgcolor);
+            t.Set("frame_color", frame_color);
+            t.Set("frame_width", frame_width);
+            t.Set("border_color", border_color);
+            t.Set("border_width", border_width);
+            C.Out.Tables.Items.Add(t);
+            return t;
+        }
+
+        static Dictionary<string, object?>? Cell(PineTable t, double column, double row, string fn)
+        {
+            if (t is null || t.Deleted)
+                return null;
+            int c = double.IsNaN(column) ? -1 : (int)column, r = double.IsNaN(row) ? -1 : (int)row;
+            if (c < 0 || c >= t.Columns || r < 0 || r >= t.Rows)
+                throw new PineRuntimeException($"In '{fn}()' function. Cell ({c}, {r}) is out of the table's {t.Columns} columns and {t.Rows} rows.");
+            if (!t.Cells.TryGetValue((c, r), out var cell))
+                t.Cells[(c, r)] = cell = new Dictionary<string, object?>(StringComparer.Ordinal);
+            return cell;
+        }
+
+        public static void table_cell(PineTable table_id, double column, double row, string text = "", double width = 0, double height = 0,
+            PineColor text_color = default, string text_halign = "center", string text_valign = "center", string text_size = "normal",
+            PineColor bgcolor = default, string tooltip = null!, string text_font_family = "default")
+        {
+            var cell = Cell(table_id, column, row, "table.cell");
+            if (cell is null)
+                return;
+            cell["text"] = text;
+            cell["width"] = width;
+            cell["height"] = height;
+            cell["text_color"] = text_color;
+            cell["text_halign"] = text_halign;
+            cell["text_valign"] = text_valign;
+            cell["text_size"] = text_size;
+            cell["bgcolor"] = bgcolor;
+            cell["tooltip"] = tooltip;
+            cell["text_font_family"] = text_font_family;
+        }
+
+        static void SetCell(PineTable t, double column, double row, string name, object? value, string fn)
+        {
+            var cell = Cell(t, column, row, fn);
+            if (cell is not null)
+                cell[name] = value;
+        }
+
+        public static void table_cell_set_text(PineTable table_id, double column, double row, string text) => SetCell(table_id, column, row, "text", text, "table.cell_set_text");
+        public static void table_cell_set_bgcolor(PineTable table_id, double column, double row, PineColor bgcolor = default) => SetCell(table_id, column, row, "bgcolor", bgcolor, "table.cell_set_bgcolor");
+        public static void table_cell_set_text_color(PineTable table_id, double column, double row, PineColor text_color) => SetCell(table_id, column, row, "text_color", text_color, "table.cell_set_text_color");
+        public static void table_cell_set_width(PineTable table_id, double column, double row, double width = 0) => SetCell(table_id, column, row, "width", width, "table.cell_set_width");
+        public static void table_cell_set_height(PineTable table_id, double column, double row, double height = 0) => SetCell(table_id, column, row, "height", height, "table.cell_set_height");
+        public static void table_cell_set_text_halign(PineTable table_id, double column, double row, string text_halign) => SetCell(table_id, column, row, "text_halign", text_halign, "table.cell_set_text_halign");
+        public static void table_cell_set_text_valign(PineTable table_id, double column, double row, string text_valign) => SetCell(table_id, column, row, "text_valign", text_valign, "table.cell_set_text_valign");
+        public static void table_cell_set_text_size(PineTable table_id, double column, double row, string text_size = "normal") => SetCell(table_id, column, row, "text_size", text_size, "table.cell_set_text_size");
+        public static void table_cell_set_tooltip(PineTable table_id, double column, double row, string tooltip = null!) => SetCell(table_id, column, row, "tooltip", tooltip, "table.cell_set_tooltip");
+        public static void table_cell_set_text_font_family(PineTable table_id, double column, double row, string text_font_family) => SetCell(table_id, column, row, "text_font_family", text_font_family, "table.cell_set_text_font_family");
+        public static void table_cell_set_text_formatting(PineTable table_id, double column, double row, double text_formatting) => SetCell(table_id, column, row, "text_formatting", text_formatting, "table.cell_set_text_formatting");
+
+        public static void table_clear(PineTable table_id, double start_column, double start_row, double end_column = double.NaN, double end_row = double.NaN)
+        {
+            if (table_id is null)
+                return;
+            int c0 = (int)start_column, r0 = (int)start_row;
+            int c1 = double.IsNaN(end_column) ? c0 : (int)end_column, r1 = double.IsNaN(end_row) ? r0 : (int)end_row;
+            for (int c = c0; c <= c1; c++)
+                for (int r = r0; r <= r1; r++)
+                    table_id.Cells.Remove((c, r));
+        }
+
+        public static void table_merge_cells(PineTable table_id, double start_column, double start_row, double end_column, double end_row) =>
+            table_id?.Set($"merge_{(int)start_column}_{(int)start_row}", ((int)end_column, (int)end_row));
+
+        public static void table_delete(PineContext C, PineTable table_id) => PineOutput.Remove(C.Out.Tables, table_id);
+        public static void table_set_position(PineTable table_id, string position) => Edit(table_id, t => t.Position = position);
+        public static void table_set_bgcolor(PineTable table_id, PineColor bgcolor = default) => Edit(table_id, t => t.Set("bgcolor", bgcolor));
+        public static void table_set_border_color(PineTable table_id, PineColor border_color = default) => Edit(table_id, t => t.Set("border_color", border_color));
+        public static void table_set_border_width(PineTable table_id, double border_width = 0) => Edit(table_id, t => t.Set("border_width", border_width));
+        public static void table_set_frame_color(PineTable table_id, PineColor frame_color = default) => Edit(table_id, t => t.Set("frame_color", frame_color));
+        public static void table_set_frame_width(PineTable table_id, double frame_width = 0) => Edit(table_id, t => t.Set("frame_width", frame_width));
+
+        // ---- linefill ----
+
+        public static PineLinefill linefill_new(PineContext C, PineLine line1, PineLine line2, PineColor color)
+        {
+            var f = new PineLinefill { Line1 = line1, Line2 = line2 };
+            f.Set("color", color);
+            C.Out.Linefills.Items.Add(f);
+            return f;
+        }
+
+        public static void linefill_delete(PineContext C, PineLinefill id) => PineOutput.Remove(C.Out.Linefills, id);
+        public static PineLine linefill_get_line1(PineLinefill id) => id?.Line1!;
+        public static PineLine linefill_get_line2(PineLinefill id) => id?.Line2!;
+        public static void linefill_set_color(PineLinefill id, PineColor color) => Edit(id, f => f.Set("color", color));
+
+        // ---- polyline ----
+
+        public static PinePolyline polyline_new(PineContext C, PineArray<PineChartPoint> points, bool curved = false, bool closed = false,
+            string xloc = "bar_index", PineColor line_color = default, PineColor fill_color = default, string line_style = "style_solid",
+            double line_width = 1)
+        {
+            var p = new PinePolyline { Points = points is null ? new PineArray<PineChartPoint>() : new PineArray<PineChartPoint>(points.Items) };
+            p.Set("curved", curved);
+            p.Set("closed", closed);
+            p.Set("xloc", xloc);
+            p.Set("line_color", line_color);
+            p.Set("fill_color", fill_color);
+            p.Set("line_style", line_style);
+            p.Set("line_width", line_width);
+            PineOutput.Track(C.Out.Polylines, p, C.Declaration.MaxPolylinesCount);
+            return p;
+        }
+
+        public static void polyline_delete(PineContext C, PinePolyline id) => PineOutput.Remove(C.Out.Polylines, id);
+    }
+}

@@ -1,0 +1,175 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+
+namespace QuantroLean.Pine.Runtime
+{
+    /// <summary>A drawing (line, label, box, table, linefill, polyline): the values scripts read back are fields,
+    /// the styling is kept as named properties.</summary>
+    public abstract class PineDrawing
+    {
+        public bool Deleted;
+        public Dictionary<string, object?>? Props;
+
+        public void Set(string name, object? value)
+        {
+            if (Deleted)
+                return;
+            (Props ??= new Dictionary<string, object?>(StringComparer.Ordinal))[name] = value;
+        }
+
+        public object? Get(string name) => Props is not null && Props.TryGetValue(name, out var v) ? v : null;
+
+        public PineDrawing CloneDrawing()
+        {
+            var c = (PineDrawing)MemberwiseClone();
+            c.Deleted = false;
+            if (Props is not null)
+                c.Props = new Dictionary<string, object?>(Props, StringComparer.Ordinal);
+            return c;
+        }
+    }
+
+    public sealed class PineChartPoint
+    {
+        public double time = double.NaN;
+        public double index = double.NaN;
+        public double price = double.NaN;
+        public PineChartPoint Copy() => (PineChartPoint)MemberwiseClone();
+    }
+
+    public sealed class PineLine : PineDrawing
+    {
+        public double X1, Y1, X2, Y2;
+        public string Xloc = "bar_index";
+        public string Extend = "none";
+    }
+
+    public sealed class PineLabel : PineDrawing
+    {
+        public double X, Y;
+        public string? Text;
+        public string Xloc = "bar_index";
+        public string Yloc = "price";
+    }
+
+    public sealed class PineBox : PineDrawing
+    {
+        public double Left, Top, Right, Bottom;
+        public string Xloc = "bar_index";
+    }
+
+    public sealed class PineTable : PineDrawing
+    {
+        public string Position = "";
+        public int Columns, Rows;
+        public readonly Dictionary<(int, int), Dictionary<string, object?>> Cells = new Dictionary<(int, int), Dictionary<string, object?>>();
+    }
+
+    public sealed class PineLinefill : PineDrawing
+    {
+        public PineLine? Line1, Line2;
+    }
+
+    public sealed class PinePolyline : PineDrawing
+    {
+        public PineArray<PineChartPoint>? Points;
+    }
+
+    /// <summary>A plot() or hline() handle, used by fill().</summary>
+    public sealed class PinePlot
+    {
+        public required string Title { get; init; }
+        public int Index { get; init; }
+    }
+
+    /// <summary>The values one plot() call site produced, one per bar.</summary>
+    public sealed class PlotRecord
+    {
+        public required string Title { get; init; }
+        public required string Kind { get; init; }
+        public readonly List<double> Values = new List<double>();
+    }
+
+    /// <summary>What a run produced besides the strategy's trades: plots, drawings, alerts and logs.</summary>
+    public sealed class PineOutput
+    {
+        public readonly List<PlotRecord> Plots = new List<PlotRecord>();
+        /// <summary>The plot calls of the current bar, in call order; plot() runs only in global scope, so the k-th
+        /// call of a bar is always the same call site.</summary>
+        public int PlotCursor;
+        public readonly PineArray<PineLine> Lines = new PineArray<PineLine>();
+        public readonly PineArray<PineLabel> Labels = new PineArray<PineLabel>();
+        public readonly PineArray<PineBox> Boxes = new PineArray<PineBox>();
+        public readonly PineArray<PineTable> Tables = new PineArray<PineTable>();
+        public readonly PineArray<PineLinefill> Linefills = new PineArray<PineLinefill>();
+        public readonly PineArray<PinePolyline> Polylines = new PineArray<PinePolyline>();
+        public readonly List<string> Alerts = new List<string>();
+        public readonly List<string> Logs = new List<string>();
+        public long AlertConditionHits;
+        public bool RecordPlots { get; set; } = true;
+        public Action<string>? LogSink { get; set; }
+
+        public void BeginBar() => PlotCursor = 0;
+
+        public PinePlot Plot(string kind, string? title, double value, int bar)
+        {
+            int k = PlotCursor++;
+            if (k == Plots.Count)
+                Plots.Add(new PlotRecord { Title = title ?? $"Plot{k}", Kind = kind });
+            var rec = Plots[k];
+            if (RecordPlots)
+            {
+                while (rec.Values.Count < bar)
+                    rec.Values.Add(double.NaN);
+                if (rec.Values.Count == bar)
+                    rec.Values.Add(value);
+                else
+                    rec.Values[bar] = value;
+            }
+            return new PinePlot { Title = rec.Title, Index = k };
+        }
+
+        /// <summary>Adds a new drawing and deletes the oldest ones over the script's limit, as TradingView's garbage
+        /// collection does.</summary>
+        public static void Track<T>(PineArray<T> all, T drawing, int max) where T : PineDrawing
+        {
+            all.Items.Add(drawing);
+            while (all.Items.Count > Math.Max(max, 1))
+            {
+                all.Items[0].Deleted = true;
+                all.Items.RemoveAt(0);
+            }
+        }
+
+        public static void Remove<T>(PineArray<T> all, T? drawing) where T : PineDrawing
+        {
+            if (drawing is null)
+                return;
+            drawing.Deleted = true;
+            all.Items.Remove(drawing);
+        }
+    }
+}

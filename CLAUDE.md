@@ -34,8 +34,9 @@ See the feature table in `README.md`. In short:
 - **Pine Script (TradingView) strategies on Lean** (`src/Pine`, in progress): an own compiler with a Roslyn back end
   and a runtime, to be driven by the optimizer and the WfoCore walk-forward and verified against TradingView's chart
   and trade-list exports. Today: lexer, parser, syntax tree and binder (checked against a built-in catalog made by
-  `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest) with a parse test and a bind test;
-  design in `src/Pine/README.md`.
+  `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest) with a parse test and a bind test,
+  and the runtime library (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner); design in
+  `src/Pine/README.md`.
   `tools/TradingViewBarDump` takes a chart's bars out of the Pine logs on any TradingView plan (the chart export is
   paid): indicator, browser-console collector and CSV converter. `tools/PineCorpus` collects every freely obtainable
   Pine script (GitHub, Hugging Face) into a working folder outside the repository and reports the parse test per source.
@@ -167,12 +168,12 @@ returns. Both tools are an independent implementation from the methods' textbook
 ## Pine Script (TradingView) on Lean
 
 `src/Pine` is the Pine Script sub-project: `PineCompiler` (lexer, parser, syntax tree, built-in catalog and binder
-with the state layouts and the inputs manifest today; code generator and Roslyn driver next), then the runtime with
-TradingView's broker-emulator rules, the Lean host and a WfoCore host, all described in `src/Pine/README.md`. Rules: a
-construct the engine cannot execute as TradingView does is refused at compile time with file, line and column, never
-approximated silently; ideas may come from the open Pine implementations named there, code never (MIT); test inputs
-that are not ours (the pineforge corpus, TradingView's documentation examples) stay outside the repository and are
-passed by path. The parse test:
+with the state layouts and the inputs manifest today; code generator and Roslyn driver next), `PineRuntime` (the
+built-ins, the broker emulator with TradingView's rules and the script runner), then the Lean host and a WfoCore host,
+all described in `src/Pine/README.md`. Rules: a construct the engine cannot execute as TradingView does is refused at
+compile time with file, line and column, never approximated silently; ideas may come from the open Pine implementations
+named there, code never (MIT); test inputs that are not ours (the pineforge corpus, TradingView's documentation
+examples) stay outside the repository and are passed by path. The parse test:
 
     tests/PineCompiler.ParseTest/bin/Debug/PineCompiler.ParseTest [--quiet] [--skip <file name>]... <file-or-directory>...
 

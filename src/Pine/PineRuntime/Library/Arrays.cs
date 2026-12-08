@@ -1,0 +1,1025 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace QuantroLean.Pine.Runtime
+{
+    // array.*, map.* and matrix.*. Parameter names are the catalog's (the code generator passes named arguments by
+    // them). int and float elements are both double; na of a reference (array, map, matrix) is null.
+    //
+    // Semantics with evidence (facts recorded by OpenPineScript's TradingView probe tests, only the facts used):
+    // - array.get with an na index returns na; array.set with an na index is an out-of-bounds error
+    //   (tests/common/array_get_na_tv.test.ts).
+    // - The out-of-bounds message is "In 'array.get()' function. Index 5 is out of bounds, array size is 3."
+    //   (tests/v5/runtime/array_get_out_of_bounds_tv.test.ts).
+    // - array.some / array.every of an EMPTY array are both false; array.abs returns a new array and keeps na
+    //   (tests/v6/runtime/array_some_abs_polyline_tv.test.ts).
+    // - variance = sum(x^2)/d - mean*(sum(x)/d) with d = n (biased, the default) or n - 1, not clamped at 0, and
+    //   stdev = sqrt(variance) (na below 0); covariance is two-pass sum((x - mx)(y - my))/d
+    //   (tests/common/array_variance_formula_tv.test.ts, tests/common/array_dispersion_tv.test.ts).
+    // Not measured yet: how na elements take part in sum/avg/min/max/median/sort (IEEE propagation here, na sorted
+    // last), and the string sort order (ordinal here).
+    public static partial class P
+    {
+        static int Size(double size) => double.IsNaN(size) ? 0 : Math.Max(0, (int)size);
+
+        static int At<T>(PineArray<T> id, double index, string fn)
+        {
+            if (id is null)
+                throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na array.");
+            int n = id.Items.Count;
+            int i = double.IsNaN(index) ? int.MinValue : (int)index;
+            int j = i < 0 && i != int.MinValue ? i + n : i;
+            if (j < 0 || j >= n)
+                throw new PineRuntimeException(
+                    $"In '{fn}()' function. Index {(i == int.MinValue ? "na" : i.ToString())} is out of bounds, array size is {n}.");
+            return j;
+        }
+
+        static PineArray<T> Need<T>(PineArray<T> id, string fn) =>
+            id ?? throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na array.");
+
+        // ---- construction ----
+
+        public static PineArray<T> array_new<T>(double size = 0, T initial_value = default!) =>
+            new PineArray<T>(Size(size), initial_value is null && typeof(T) == typeof(double) ? Na<T>.Value : initial_value);
+        public static PineArray<double> array_new_float(double size = 0, double initial_value = double.NaN) => new(Size(size), initial_value);
+        public static PineArray<double> array_new_int(double size = 0, double initial_value = double.NaN) => new(Size(size), initial_value);
+        public static PineArray<bool> array_new_bool(double size = 0, bool initial_value = false) => new(Size(size), initial_value);
+        public static PineArray<string> array_new_string(double size = 0, string initial_value = null!) => new(Size(size), initial_value);
+        public static PineArray<PineColor> array_new_color(double size = 0, PineColor initial_value = default) => new(Size(size), initial_value);
+        public static PineArray<PineLine> array_new_line(double size = 0, PineLine initial_value = null!) => new(Size(size), initial_value);
+        public static PineArray<PineLabel> array_new_label(double size = 0, PineLabel initial_value = null!) => new(Size(size), initial_value);
+        public static PineArray<PineBox> array_new_box(double size = 0, PineBox initial_value = null!) => new(Size(size), initial_value);
+        public static PineArray<PineTable> array_new_table(double size = 0, PineTable initial_value = null!) => new(Size(size), initial_value);
+        public static PineArray<PineLinefill> array_new_linefill(double size = 0, PineLinefill initial_value = null!) => new(Size(size), initial_value);
+        public static PineArray<T> array_from<T>(params T[] element) => new PineArray<T>(element);
+        public static PineArray<T> array_copy<T>(PineArray<T> id) => new PineArray<T>(Need(id, "array.copy").Items);
+
+        // ---- element access ----
+
+        public static T array_get<T>(PineArray<T> id, double index)
+        {
+            if (double.IsNaN(index) && id is not null)
+                return Na<T>.Value;
+            return id!.Items[At(id, index, "array.get")];
+        }
+
+        public static void array_set<T>(PineArray<T> id, double index, T value) => id.Items[At(id, index, "array.set")] = value;
+
+        public static T array_first<T>(PineArray<T> id)
+        {
+            if (Need(id, "array.first").Items.Count == 0)
+                throw new PineRuntimeException("In 'array.first()' function. Cannot get the first element of an empty array.");
+            return id.Items[0];
+        }
+
+        public static T array_last<T>(PineArray<T> id)
+        {
+            if (Need(id, "array.last").Items.Count == 0)
+                throw new PineRuntimeException("In 'array.last()' function. Cannot get the last element of an empty array.");
+            return id.Items[^1];
+        }
+
+        public static double array_size<T>(PineArray<T> id) => id is null ? double.NaN : id.Items.Count;
+
+        // ---- modification ----
+
+        public static void array_push<T>(PineArray<T> id, T value) => Need(id, "array.push").Items.Add(value);
+        public static void array_unshift<T>(PineArray<T> id, T value) => Need(id, "array.unshift").Items.Insert(0, value);
+
+        public static void array_insert<T>(PineArray<T> id, double index, T value)
+        {
+            Need(id, "array.insert");
+            int n = id.Items.Count;
+            int i = double.IsNaN(index) ? int.MinValue : (int)index;
+            int j = i < 0 && i != int.MinValue ? i + n : i;
+            if (j < 0 || j > n)
+                throw new PineRuntimeException($"In 'array.insert()' function. Index {i} is out of bounds, array size is {n}.");
+            id.Items.Insert(j, value);
+        }
+
+        public static T array_pop<T>(PineArray<T> id)
+        {
+            if (Need(id, "array.pop").Items.Count == 0)
+                throw new PineRuntimeException("In 'array.pop()' function. Cannot remove an element from an empty array.");
+            var v = id.Items[^1];
+            id.Items.RemoveAt(id.Items.Count - 1);
+            return v;
+        }
+
+        public static T array_shift<T>(PineArray<T> id)
+        {
+            if (Need(id, "array.shift").Items.Count == 0)
+                throw new PineRuntimeException("In 'array.shift()' function. Cannot remove an element from an empty array.");
+            var v = id.Items[0];
+            id.Items.RemoveAt(0);
+            return v;
+        }
+
+        public static T array_remove<T>(PineArray<T> id, double index)
+        {
+            int i = At(id, index, "array.remove");
+            var v = id.Items[i];
+            id.Items.RemoveAt(i);
+            return v;
+        }
+
+        public static void array_clear<T>(PineArray<T> id) => Need(id, "array.clear").Items.Clear();
+
+        public static void array_fill<T>(PineArray<T> id, T value, double index_from = 0, double index_to = double.NaN)
+        {
+            int n = Need(id, "array.fill").Items.Count;
+            int from = double.IsNaN(index_from) ? 0 : Math.Clamp((int)index_from, 0, n);
+            int to = double.IsNaN(index_to) ? n : Math.Clamp((int)index_to, 0, n);
+            for (int i = from; i < to; i++)
+                id.Items[i] = value;
+        }
+
+        public static void array_reverse<T>(PineArray<T> id) => Need(id, "array.reverse").Items.Reverse();
+
+        public static PineArray<T> array_concat<T>(PineArray<T> id1, PineArray<T> id2)
+        {
+            Need(id1, "array.concat").Items.AddRange(Need(id2, "array.concat").Items.ToList());
+            return id1;
+        }
+
+        public static PineArray<T> array_slice<T>(PineArray<T> id, double index_from, double index_to)
+        {
+            int n = Need(id, "array.slice").Items.Count;
+            int from = (int)index_from, to = (int)index_to;
+            if (from < 0 || to > n || from > to)
+                throw new PineRuntimeException($"In 'array.slice()' function. Index {from} is out of bounds, array size is {n}.");
+            // TradingView documents the slice as a shallow copy; a copy is taken here (writes through a slice into
+            // the source are not reproduced).
+            return new PineArray<T>(id.Items.GetRange(from, to - from));
+        }
+
+        // ---- search ----
+
+        static bool Same<T>(T a, T b) => a is double x && b is double y
+            ? x == y || double.IsNaN(x) && double.IsNaN(y)
+            : EqualityComparer<T>.Default.Equals(a, b);
+
+        public static bool array_includes<T>(PineArray<T> id, T value) => Need(id, "array.includes").Items.Any(x => Same(x, value));
+
+        public static double array_indexof<T>(PineArray<T> id, T value)
+        {
+            var items = Need(id, "array.indexof").Items;
+            for (int i = 0; i < items.Count; i++)
+                if (Same(items[i], value))
+                    return i;
+            return -1;
+        }
+
+        public static double array_lastindexof<T>(PineArray<T> id, T value)
+        {
+            var items = Need(id, "array.lastindexof").Items;
+            for (int i = items.Count - 1; i >= 0; i--)
+                if (Same(items[i], value))
+                    return i;
+            return -1;
+        }
+
+        public static double array_binary_search(PineArray<double> id, double val)
+        {
+            var a = Need(id, "array.binary_search").Items;
+            int lo = 0, hi = a.Count - 1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (a[mid] == val)
+                    return mid;
+                if (a[mid] < val)
+                    lo = mid + 1;
+                else
+                    hi = mid - 1;
+            }
+            return -1;
+        }
+
+        // The documented contract: the index of the value if found, else of the next smaller element on the left
+        // (leftmost) or the next larger on the right (rightmost).
+        public static double array_binary_search_leftmost(PineArray<double> id, double val)
+        {
+            var a = Need(id, "array.binary_search_leftmost").Items;
+            int lo = 0, hi = a.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (a[mid] < val)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo < a.Count && a[lo] == val ? lo : lo - 1;
+        }
+
+        public static double array_binary_search_rightmost(PineArray<double> id, double val)
+        {
+            var a = Need(id, "array.binary_search_rightmost").Items;
+            int lo = 0, hi = a.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (a[mid] <= val)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo > 0 && a[lo - 1] == val ? lo - 1 : lo;
+        }
+
+        // ---- order ----
+
+        static int Compare<T>(T a, T b)
+        {
+            if (a is double x && b is double y)
+            {
+                if (double.IsNaN(x))
+                    return double.IsNaN(y) ? 0 : 1;
+                return double.IsNaN(y) ? -1 : x.CompareTo(y);
+            }
+            if (a is string s || b is string)
+                return string.CompareOrdinal(a as string, b as string);
+            return Comparer<T>.Default.Compare(a, b);
+        }
+
+        static bool Descending(string? order) => order == "descending";
+
+        public static void array_sort<T>(PineArray<T> id, string order = "ascending")
+        {
+            var items = Need(id, "array.sort").Items;
+            var sorted = Descending(order)
+                ? items.OrderBy(x => x is double d && double.IsNaN(d)).ThenByDescending(x => x, Comparer<T>.Create(Compare)).ToList()
+                : items.OrderBy(x => x, Comparer<T>.Create(Compare)).ToList();
+            items.Clear();
+            items.AddRange(sorted);
+        }
+
+        public static PineArray<double> array_sort_indices<T>(PineArray<T> id, string order = "ascending")
+        {
+            var items = Need(id, "array.sort_indices").Items;
+            var idx = Enumerable.Range(0, items.Count);
+            var sorted = Descending(order)
+                ? idx.OrderBy(i => items[i] is double d && double.IsNaN(d)).ThenByDescending(i => items[i], Comparer<T>.Create(Compare))
+                : idx.OrderBy(i => items[i], Comparer<T>.Create(Compare));
+            return new PineArray<double>(sorted.Select(i => (double)i));
+        }
+
+        // ---- statistics ----
+
+        static List<double> Num(PineArray<double> id, string fn) => Need(id, fn).Items;
+
+        static double Sum(List<double> a)
+        {
+            double s = 0;
+            foreach (var x in a)
+                s += x;
+            return s;
+        }
+
+        public static double array_sum(PineArray<double> id) => Sum(Num(id, "array.sum"));
+        public static double array_avg(PineArray<double> id)
+        {
+            var a = Num(id, "array.avg");
+            return a.Count == 0 ? double.NaN : Sum(a) / a.Count;
+        }
+
+        public static double array_max(PineArray<double> id, double nth = 0)
+        {
+            var a = Num(id, "array.max");
+            if (a.Count == 0)
+                return double.NaN;
+            int k = double.IsNaN(nth) ? 0 : (int)nth;
+            if (k == 0)
+            {
+                double m = a[0];
+                foreach (var x in a)
+                    m = double.IsNaN(m) || x > m ? x : m;
+                return m;
+            }
+            var s = a.OrderByDescending(x => x).ToList();
+            if (k < 0 || k >= s.Count)
+                throw new PineRuntimeException($"In 'array.max()' function. Index {k} is out of bounds, array size is {s.Count}.");
+            return s[k];
+        }
+
+        public static double array_min(PineArray<double> id, double nth = 0)
+        {
+            var a = Num(id, "array.min");
+            if (a.Count == 0)
+                return double.NaN;
+            int k = double.IsNaN(nth) ? 0 : (int)nth;
+            if (k == 0)
+            {
+                double m = a[0];
+                foreach (var x in a)
+                    m = double.IsNaN(m) || x < m ? x : m;
+                return m;
+            }
+            var s = a.OrderBy(x => x).ToList();
+            if (k < 0 || k >= s.Count)
+                throw new PineRuntimeException($"In 'array.min()' function. Index {k} is out of bounds, array size is {s.Count}.");
+            return s[k];
+        }
+
+        public static double array_range(PineArray<double> id) => array_max(id) - array_min(id);
+
+        public static double array_median(PineArray<double> id)
+        {
+            var s = Num(id, "array.median").Where(double.IsFinite).OrderBy(x => x).ToList();
+            if (s.Count == 0)
+                return double.NaN;
+            int m = s.Count / 2;
+            return s.Count % 2 == 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+        }
+
+        // Documented: the most frequent value; on a tie the smallest.
+        public static double array_mode(PineArray<double> id)
+        {
+            var a = Num(id, "array.mode").Where(double.IsFinite).ToList();
+            if (a.Count == 0)
+                return double.NaN;
+            return a.GroupBy(x => x).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
+        }
+
+        public static double array_variance(PineArray<double> id, bool biased = true)
+        {
+            var a = Num(id, "array.variance");
+            int n = a.Count;
+            if (n == 0 || !biased && n < 2)
+                return double.NaN;
+            double d = biased ? n : n - 1, sx = 0, sxx = 0;
+            foreach (var x in a)
+            {
+                sx += x;
+                sxx += x * x;
+            }
+            double mean = sx / n;
+            return sxx / d - mean * (sx / d);
+        }
+
+        public static double array_stdev(PineArray<double> id, bool biased = true)
+        {
+            double v = array_variance(id, biased);
+            return v < 0 ? double.NaN : Math.Sqrt(v);
+        }
+
+        public static double array_covariance(PineArray<double> id1, PineArray<double> id2, bool biased = true)
+        {
+            var a = Num(id1, "array.covariance");
+            var b = Num(id2, "array.covariance");
+            int n = a.Count;
+            if (n == 0 || n != b.Count || !biased && n < 2)
+                return double.NaN;
+            double ma = Sum(a) / n, mb = Sum(b) / n, s = 0;
+            for (int i = 0; i < n; i++)
+                s += (a[i] - ma) * (b[i] - mb);
+            return s / (biased ? n : n - 1);
+        }
+
+        public static PineArray<double> array_standardize(PineArray<double> id)
+        {
+            var a = Num(id, "array.standardize");
+            double mean = array_avg(id), sd = array_stdev(id);
+            return new PineArray<double>(a.Select(x => (x - mean) / sd));
+        }
+
+        public static PineArray<double> array_abs(PineArray<double> id) => new(Num(id, "array.abs").Select(Math.Abs));
+
+        // Documented: the percentage of elements less than or equal to the element at index (the element itself
+        // excluded from the count base, as ta.percentrank does over its window).
+        public static double array_percentrank(PineArray<double> id, double index)
+        {
+            var a = Num(id, "array.percentrank");
+            double v = a[At(id, index, "array.percentrank")];
+            if (a.Count < 2)
+                return double.NaN;
+            int le = 0;
+            for (int i = 0; i < a.Count; i++)
+                if (i != (int)index && a[i] <= v)
+                    le++;
+            return 100.0 * le / (a.Count - 1);
+        }
+
+        public static double array_percentile_nearest_rank(PineArray<double> id, double percentage)
+        {
+            var s = Num(id, "array.percentile_nearest_rank").Where(double.IsFinite).OrderBy(x => x).ToList();
+            if (s.Count == 0 || double.IsNaN(percentage))
+                return double.NaN;
+            int rank = (int)Math.Ceiling(percentage / 100.0 * s.Count);
+            return s[Math.Clamp(rank - 1, 0, s.Count - 1)];
+        }
+
+        public static double array_percentile_linear_interpolation(PineArray<double> id, double percentage)
+        {
+            var s = Num(id, "array.percentile_linear_interpolation").Where(double.IsFinite).OrderBy(x => x).ToList();
+            if (s.Count == 0 || double.IsNaN(percentage))
+                return double.NaN;
+            double pos = percentage / 100.0 * (s.Count - 1);
+            int lo = (int)Math.Floor(pos);
+            if (lo >= s.Count - 1)
+                return s[^1];
+            if (lo < 0)
+                return s[0];
+            return s[lo] + (pos - lo) * (s[lo + 1] - s[lo]);
+        }
+
+        public static bool array_some(PineArray<bool> id) => Need(id, "array.some").Items.Any(x => x);
+        public static bool array_every(PineArray<bool> id) => Need(id, "array.every").Items.Count > 0 && id.Items.All(x => x);
+
+        public static string array_join<T>(PineArray<T> id, string separator = ",") =>
+            string.Join(separator, Need(id, "array.join").Items.Select(x => x is double d ? FormatNumber(d, null) : FormatValue(x)));
+
+        // ---- map ----
+
+        static PineMap<TKey, TValue> NeedMap<TKey, TValue>(PineMap<TKey, TValue> id, string fn) where TKey : notnull =>
+            id ?? throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na map.");
+
+        public static PineMap<TKey, TValue> map_new<TKey, TValue>() where TKey : notnull => new();
+
+        public static TValue map_get<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull =>
+            key is not null && NeedMap(id, "map.get").Items.TryGetValue(key, out var v) ? v : Na<TValue>.Value;
+
+        public static TValue map_put<TKey, TValue>(PineMap<TKey, TValue> id, TKey key, TValue value) where TKey : notnull
+        {
+            if (key is null)
+                throw new PineRuntimeException("In 'map.put()' function. The key cannot be na.");
+            var items = NeedMap(id, "map.put").Items;
+            var old = items.TryGetValue(key, out var v) ? v : Na<TValue>.Value;
+            items[key] = value;
+            return old;
+        }
+
+        public static bool map_contains<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull =>
+            key is not null && NeedMap(id, "map.contains").Items.ContainsKey(key);
+
+        public static TValue map_remove<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull
+        {
+            var items = NeedMap(id, "map.remove").Items;
+            if (key is null || !items.TryGetValue(key, out var v))
+                return Na<TValue>.Value;
+            items.Remove(key);
+            return v;
+        }
+
+        public static PineArray<TKey> map_keys<TKey, TValue>(PineMap<TKey, TValue> id) where TKey : notnull =>
+            new(NeedMap(id, "map.keys").Items.Keys);
+        public static PineArray<TValue> map_values<TKey, TValue>(PineMap<TKey, TValue> id) where TKey : notnull =>
+            new(NeedMap(id, "map.values").Items.Values);
+        public static double map_size<TKey, TValue>(PineMap<TKey, TValue> id) where TKey : notnull =>
+            id is null ? double.NaN : id.Items.Count;
+        public static void map_clear<TKey, TValue>(PineMap<TKey, TValue> id) where TKey : notnull => NeedMap(id, "map.clear").Items.Clear();
+
+        public static PineMap<TKey, TValue> map_copy<TKey, TValue>(PineMap<TKey, TValue> id) where TKey : notnull
+        {
+            var m = new PineMap<TKey, TValue>();
+            foreach (var p in NeedMap(id, "map.copy").Items)
+                m.Items[p.Key] = p.Value;
+            return m;
+        }
+
+        public static void map_put_all<TKey, TValue>(PineMap<TKey, TValue> id, PineMap<TKey, TValue> id2) where TKey : notnull
+        {
+            var items = NeedMap(id, "map.put_all").Items;
+            foreach (var p in NeedMap(id2, "map.put_all").Items.ToList())
+                items[p.Key] = p.Value;
+        }
+
+        // ---- matrix ----
+
+        static PineMatrix<T> NeedM<T>(PineMatrix<T> id, string fn) =>
+            id ?? throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na matrix.");
+
+        public static PineMatrix<T> matrix_new<T>(double rows = 0, double columns = 0, T initial_value = default!) =>
+            new PineMatrix<T>(Size(rows), Size(columns), initial_value is null && typeof(T) == typeof(double) ? Na<T>.Value : initial_value);
+
+        public static T matrix_get<T>(PineMatrix<T> id, double row, double column) => NeedM(id, "matrix.get")[row, column];
+        public static void matrix_set<T>(PineMatrix<T> id, double row, double column, T value) => NeedM(id, "matrix.set")[row, column] = value;
+        public static double matrix_rows<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count;
+        public static double matrix_columns<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count == 0 ? 0 : id.Columns;
+        public static double matrix_elements_count<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count * id.Columns;
+        public static PineMatrix<T> matrix_copy<T>(PineMatrix<T> id) => NeedM(id, "matrix.copy").Copy();
+
+        public static PineArray<T> matrix_row<T>(PineMatrix<T> id, double row) => new(NeedM(id, "matrix.row").Rows[id.RowIndex(row)]);
+
+        public static PineArray<T> matrix_col<T>(PineMatrix<T> id, double column)
+        {
+            int c = NeedM(id, "matrix.col").ColumnIndex(column);
+            return new PineArray<T>(id.Rows.Select(r => r[c]));
+        }
+
+        public static void matrix_add_row<T>(PineMatrix<T> id, double row = double.NaN, PineArray<T> array_id = null!)
+        {
+            NeedM(id, "matrix.add_row");
+            int r = double.IsNaN(row) ? id.Rows.Count : (int)row;
+            if (r < 0 || r > id.Rows.Count)
+                throw new PineRuntimeException($"In 'matrix.add_row()' function. Row index {r} is out of bounds.");
+            if (array_id is null)
+            {
+                id.Rows.Insert(r, Enumerable.Repeat(Na<T>.Value, id.Columns).ToList());
+                return;
+            }
+            if (id.Rows.Count == 0)
+                id.Columns = array_id.Count;
+            if (array_id.Count != id.Columns)
+                throw new PineRuntimeException($"In 'matrix.add_row()' function. The array size {array_id.Count} does not match the {id.Columns} columns.");
+            id.Rows.Insert(r, new List<T>(array_id.Items));
+        }
+
+        public static void matrix_add_col<T>(PineMatrix<T> id, double column = double.NaN, PineArray<T> array_id = null!)
+        {
+            NeedM(id, "matrix.add_col");
+            int c = double.IsNaN(column) ? id.Columns : (int)column;
+            if (c < 0 || c > id.Columns)
+                throw new PineRuntimeException($"In 'matrix.add_col()' function. Column index {c} is out of bounds.");
+            if (array_id is not null && id.Rows.Count == 0)
+                for (int i = 0; i < array_id.Count; i++)
+                    id.Rows.Add(new List<T>(Enumerable.Repeat(Na<T>.Value, id.Columns)));
+            if (array_id is not null && array_id.Count != id.Rows.Count)
+                throw new PineRuntimeException($"In 'matrix.add_col()' function. The array size {array_id.Count} does not match the {id.Rows.Count} rows.");
+            for (int i = 0; i < id.Rows.Count; i++)
+                id.Rows[i].Insert(c, array_id is null ? Na<T>.Value : array_id.Items[i]);
+            id.Columns++;
+        }
+
+        public static PineArray<T> matrix_remove_row<T>(PineMatrix<T> id, double row = double.NaN)
+        {
+            int r = NeedM(id, "matrix.remove_row").RowIndex(double.IsNaN(row) ? id.Rows.Count - 1 : row);
+            var removed = id.Rows[r];
+            id.Rows.RemoveAt(r);
+            if (id.Rows.Count == 0)
+                id.Columns = 0;
+            return new PineArray<T>(removed);
+        }
+
+        public static PineArray<T> matrix_remove_col<T>(PineMatrix<T> id, double column = double.NaN)
+        {
+            int c = NeedM(id, "matrix.remove_col").ColumnIndex(double.IsNaN(column) ? id.Columns - 1 : column);
+            var removed = new PineArray<T>(id.Rows.Select(r => r[c]));
+            foreach (var r in id.Rows)
+                r.RemoveAt(c);
+            id.Columns--;
+            if (id.Columns == 0)
+                id.Rows.Clear();
+            return removed;
+        }
+
+        public static void matrix_fill<T>(PineMatrix<T> id, T value, double from_row = 0, double to_row = double.NaN,
+            double from_column = 0, double to_column = double.NaN)
+        {
+            NeedM(id, "matrix.fill");
+            int r0 = double.IsNaN(from_row) ? 0 : (int)from_row, r1 = double.IsNaN(to_row) ? id.Rows.Count : (int)to_row;
+            int c0 = double.IsNaN(from_column) ? 0 : (int)from_column, c1 = double.IsNaN(to_column) ? id.Columns : (int)to_column;
+            for (int r = Math.Max(r0, 0); r < Math.Min(r1, id.Rows.Count); r++)
+                for (int c = Math.Max(c0, 0); c < Math.Min(c1, id.Columns); c++)
+                    id.Rows[r][c] = value;
+        }
+
+        public static PineMatrix<T> matrix_submatrix<T>(PineMatrix<T> id, double from_row = 0, double to_row = double.NaN,
+            double from_column = 0, double to_column = double.NaN)
+        {
+            NeedM(id, "matrix.submatrix");
+            int r0 = double.IsNaN(from_row) ? 0 : (int)from_row, r1 = double.IsNaN(to_row) ? id.Rows.Count : (int)to_row;
+            int c0 = double.IsNaN(from_column) ? 0 : (int)from_column, c1 = double.IsNaN(to_column) ? id.Columns : (int)to_column;
+            if (r0 < 0 || r1 > id.Rows.Count || r0 > r1 || c0 < 0 || c1 > id.Columns || c0 > c1)
+                throw new PineRuntimeException("In 'matrix.submatrix()' function. The index range is out of bounds.");
+            var m = new PineMatrix<T> { Columns = c1 - c0 };
+            for (int r = r0; r < r1; r++)
+                m.Rows.Add(id.Rows[r].GetRange(c0, c1 - c0));
+            return m;
+        }
+
+        public static PineMatrix<T> matrix_transpose<T>(PineMatrix<T> id)
+        {
+            NeedM(id, "matrix.transpose");
+            var m = new PineMatrix<T> { Columns = id.Rows.Count };
+            for (int c = 0; c < id.Columns; c++)
+                m.Rows.Add(id.Rows.Select(r => r[c]).ToList());
+            return m;
+        }
+
+        public static PineMatrix<T> matrix_concat<T>(PineMatrix<T> id1, PineMatrix<T> id2)
+        {
+            NeedM(id1, "matrix.concat");
+            NeedM(id2, "matrix.concat");
+            if (id1.Rows.Count == 0)
+                id1.Columns = id2.Columns;
+            if (id2.Rows.Count > 0 && id1.Columns != id2.Columns)
+                throw new PineRuntimeException("In 'matrix.concat()' function. The matrices have different numbers of columns.");
+            foreach (var r in id2.Rows.ToList())
+                id1.Rows.Add(new List<T>(r));
+            return id1;
+        }
+
+        public static void matrix_reshape<T>(PineMatrix<T> id, double rows, double columns)
+        {
+            NeedM(id, "matrix.reshape");
+            var all = id.Rows.SelectMany(r => r).ToList();
+            int nr = Size(rows), nc = Size(columns);
+            if (nr * nc != all.Count)
+                throw new PineRuntimeException($"In 'matrix.reshape()' function. {nr} x {nc} does not hold the {all.Count} elements.");
+            id.Rows.Clear();
+            id.Columns = nc;
+            for (int r = 0; r < nr; r++)
+                id.Rows.Add(all.GetRange(r * nc, nc));
+        }
+
+        // Documented: reverses the order of rows and columns (the last element becomes the first).
+        public static void matrix_reverse<T>(PineMatrix<T> id)
+        {
+            NeedM(id, "matrix.reverse").Rows.Reverse();
+            foreach (var r in id.Rows)
+                r.Reverse();
+        }
+
+        public static void matrix_swap_rows<T>(PineMatrix<T> id, double row1, double row2)
+        {
+            int a = NeedM(id, "matrix.swap_rows").RowIndex(row1), b = id.RowIndex(row2);
+            (id.Rows[a], id.Rows[b]) = (id.Rows[b], id.Rows[a]);
+        }
+
+        public static void matrix_swap_columns<T>(PineMatrix<T> id, double column1, double column2)
+        {
+            int a = NeedM(id, "matrix.swap_columns").ColumnIndex(column1), b = id.ColumnIndex(column2);
+            foreach (var r in id.Rows)
+                (r[a], r[b]) = (r[b], r[a]);
+        }
+
+        public static void matrix_sort<T>(PineMatrix<T> id, double column = 0, string order = "ascending")
+        {
+            int c = NeedM(id, "matrix.sort").ColumnIndex(double.IsNaN(column) ? 0 : column);
+            var cmp = Comparer<T>.Create(Compare);
+            var sorted = Descending(order)
+                ? id.Rows.OrderByDescending(r => r[c], cmp).ToList()
+                : id.Rows.OrderBy(r => r[c], cmp).ToList();
+            id.Rows.Clear();
+            id.Rows.AddRange(sorted);
+        }
+
+        public static bool matrix_is_square<T>(PineMatrix<T> id) => NeedM(id, "matrix.is_square").Rows.Count == id.Columns;
+
+        // ---- numeric matrix ----
+
+        static IEnumerable<double> Cells(PineMatrix<double> m) => m.Rows.SelectMany(r => r);
+
+        static PineMatrix<double> Map(PineMatrix<double> a, Func<int, int, double> f)
+        {
+            var m = new PineMatrix<double> { Columns = a.Columns };
+            for (int r = 0; r < a.Rows.Count; r++)
+            {
+                var row = new List<double>(a.Columns);
+                for (int c = 0; c < a.Columns; c++)
+                    row.Add(f(r, c));
+                m.Rows.Add(row);
+            }
+            return m;
+        }
+
+        static void SameShape(PineMatrix<double> a, PineMatrix<double> b, string fn)
+        {
+            if (a.Rows.Count != b.Rows.Count || a.Columns != b.Columns)
+                throw new PineRuntimeException($"In '{fn}()' function. The matrices must have the same dimensions.");
+        }
+
+        public static PineMatrix<double> matrix_sum(PineMatrix<double> id1, double id2) => Map(NeedM(id1, "matrix.sum"), (r, c) => id1.Rows[r][c] + id2);
+        public static PineMatrix<double> matrix_sum(PineMatrix<double> id1, PineMatrix<double> id2)
+        {
+            SameShape(NeedM(id1, "matrix.sum"), NeedM(id2, "matrix.sum"), "matrix.sum");
+            return Map(id1, (r, c) => id1.Rows[r][c] + id2.Rows[r][c]);
+        }
+
+        public static PineMatrix<double> matrix_diff(PineMatrix<double> id1, double id2) => Map(NeedM(id1, "matrix.diff"), (r, c) => id1.Rows[r][c] - id2);
+        public static PineMatrix<double> matrix_diff(PineMatrix<double> id1, PineMatrix<double> id2)
+        {
+            SameShape(NeedM(id1, "matrix.diff"), NeedM(id2, "matrix.diff"), "matrix.diff");
+            return Map(id1, (r, c) => id1.Rows[r][c] - id2.Rows[r][c]);
+        }
+
+        public static PineMatrix<double> matrix_mult(PineMatrix<double> id1, double id2) => Map(NeedM(id1, "matrix.mult"), (r, c) => id1.Rows[r][c] * id2);
+
+        public static PineMatrix<double> matrix_mult(PineMatrix<double> id1, PineMatrix<double> id2)
+        {
+            if (NeedM(id1, "matrix.mult").Columns != NeedM(id2, "matrix.mult").Rows.Count)
+                throw new PineRuntimeException("In 'matrix.mult()' function. The number of columns of the first matrix must equal the number of rows of the second.");
+            var m = new PineMatrix<double> { Columns = id2.Columns };
+            for (int r = 0; r < id1.Rows.Count; r++)
+            {
+                var row = new List<double>(id2.Columns);
+                for (int c = 0; c < id2.Columns; c++)
+                {
+                    double s = 0;
+                    for (int k = 0; k < id1.Columns; k++)
+                        s += id1.Rows[r][k] * id2.Rows[k][c];
+                    row.Add(s);
+                }
+                m.Rows.Add(row);
+            }
+            return m;
+        }
+
+        public static PineArray<double> matrix_mult(PineMatrix<double> id1, PineArray<double> id2)
+        {
+            if (NeedM(id1, "matrix.mult").Columns != Need(id2, "matrix.mult").Count)
+                throw new PineRuntimeException("In 'matrix.mult()' function. The array size must equal the number of columns.");
+            return new PineArray<double>(id1.Rows.Select(row =>
+            {
+                double s = 0;
+                for (int k = 0; k < row.Count; k++)
+                    s += row[k] * id2.Items[k];
+                return s;
+            }));
+        }
+
+        public static double matrix_avg(PineMatrix<double> id)
+        {
+            var a = Cells(NeedM(id, "matrix.avg")).ToList();
+            return a.Count == 0 ? double.NaN : Sum(a) / a.Count;
+        }
+
+        public static double matrix_max(PineMatrix<double> id) => array_max(new PineArray<double>(Cells(NeedM(id, "matrix.max"))));
+        public static double matrix_min(PineMatrix<double> id) => array_min(new PineArray<double>(Cells(NeedM(id, "matrix.min"))));
+        public static double matrix_median(PineMatrix<double> id) => array_median(new PineArray<double>(Cells(NeedM(id, "matrix.median"))));
+        public static double matrix_mode(PineMatrix<double> id) => array_mode(new PineArray<double>(Cells(NeedM(id, "matrix.mode"))));
+
+        static void Square(PineMatrix<double> m, string fn)
+        {
+            if (NeedM(m, fn).Rows.Count != m.Columns)
+                throw new PineRuntimeException($"In '{fn}()' function. The matrix must be square.");
+        }
+
+        public static double matrix_trace(PineMatrix<double> id)
+        {
+            Square(id, "matrix.trace");
+            double s = 0;
+            for (int i = 0; i < id.Columns; i++)
+                s += id.Rows[i][i];
+            return s;
+        }
+
+        // Gaussian elimination with partial pivoting.
+        public static double matrix_det(PineMatrix<double> id)
+        {
+            Square(id, "matrix.det");
+            int n = id.Columns;
+            var a = id.Rows.Select(r => r.ToArray()).ToArray();
+            double det = 1;
+            for (int c = 0; c < n; c++)
+            {
+                int p = c;
+                for (int r = c + 1; r < n; r++)
+                    if (Math.Abs(a[r][c]) > Math.Abs(a[p][c]))
+                        p = r;
+                if (a[p][c] == 0)
+                    return 0;
+                if (p != c)
+                {
+                    (a[p], a[c]) = (a[c], a[p]);
+                    det = -det;
+                }
+                det *= a[c][c];
+                for (int r = c + 1; r < n; r++)
+                {
+                    double f = a[r][c] / a[c][c];
+                    for (int k = c; k < n; k++)
+                        a[r][k] -= f * a[c][k];
+                }
+            }
+            return det;
+        }
+
+        // Gauss-Jordan; a singular matrix gives na cells.
+        public static PineMatrix<double> matrix_inv(PineMatrix<double> id)
+        {
+            Square(id, "matrix.inv");
+            int n = id.Columns;
+            var a = id.Rows.Select(r => r.ToArray()).ToArray();
+            var inv = new double[n][];
+            for (int i = 0; i < n; i++)
+            {
+                inv[i] = new double[n];
+                inv[i][i] = 1;
+            }
+            for (int c = 0; c < n; c++)
+            {
+                int p = c;
+                for (int r = c + 1; r < n; r++)
+                    if (Math.Abs(a[r][c]) > Math.Abs(a[p][c]))
+                        p = r;
+                if (a[p][c] == 0)
+                    return new PineMatrix<double>(n, n, double.NaN);
+                (a[p], a[c]) = (a[c], a[p]);
+                (inv[p], inv[c]) = (inv[c], inv[p]);
+                double d = a[c][c];
+                for (int k = 0; k < n; k++)
+                {
+                    a[c][k] /= d;
+                    inv[c][k] /= d;
+                }
+                for (int r = 0; r < n; r++)
+                {
+                    if (r == c)
+                        continue;
+                    double f = a[r][c];
+                    for (int k = 0; k < n; k++)
+                    {
+                        a[r][k] -= f * a[c][k];
+                        inv[r][k] -= f * inv[c][k];
+                    }
+                }
+            }
+            var m = new PineMatrix<double> { Columns = n };
+            foreach (var row in inv)
+                m.Rows.Add(row.ToList());
+            return m;
+        }
+
+        // Moore-Penrose pseudo-inverse for a matrix of full column rank, (A^T A)^-1 A^T, or full row rank,
+        // A^T (A A^T)^-1; the rank-deficient case is refused rather than approximated.
+        public static PineMatrix<double> matrix_pinv(PineMatrix<double> id)
+        {
+            var t = matrix_transpose(NeedM(id, "matrix.pinv"));
+            if (id.Rows.Count >= id.Columns)
+            {
+                var ata = matrix_mult(t, id);
+                if (matrix_det(ata) == 0)
+                    throw new PineNotSupportedException("matrix.pinv of a rank-deficient matrix");
+                return matrix_mult(matrix_inv(ata), t);
+            }
+            var aat = matrix_mult(id, t);
+            if (matrix_det(aat) == 0)
+                throw new PineNotSupportedException("matrix.pinv of a rank-deficient matrix");
+            return matrix_mult(t, matrix_inv(aat));
+        }
+
+        public static PineMatrix<double> matrix_pow(PineMatrix<double> id, double power)
+        {
+            Square(id, "matrix.pow");
+            int n = id.Columns, p = (int)power;
+            if (p < 0)
+                throw new PineRuntimeException("In 'matrix.pow()' function. The power must be 0 or greater.");
+            var result = Map(id, (r, c) => r == c ? 1 : 0);
+            for (int i = 0; i < p; i++)
+                result = matrix_mult(result, id);
+            return result;
+        }
+
+        public static double matrix_rank<T>(PineMatrix<T> id)
+        {
+            NeedM(id, "matrix.rank");
+            var a = id.Rows.Select(r => r.Select(x => Convert.ToDouble(x)).ToArray()).ToArray();
+            int rows = a.Length, cols = id.Columns, rank = 0;
+            for (int c = 0; c < cols && rank < rows; c++)
+            {
+                int p = rank;
+                for (int r = rank + 1; r < rows; r++)
+                    if (Math.Abs(a[r][c]) > Math.Abs(a[p][c]))
+                        p = r;
+                if (Math.Abs(a[p][c]) < 1e-12)
+                    continue;
+                (a[p], a[rank]) = (a[rank], a[p]);
+                for (int r = rank + 1; r < rows; r++)
+                {
+                    double f = a[r][c] / a[rank][c];
+                    for (int k = c; k < cols; k++)
+                        a[r][k] -= f * a[rank][k];
+                }
+                rank++;
+            }
+            return rank;
+        }
+
+        public static PineMatrix<double> matrix_kron(PineMatrix<double> id1, PineMatrix<double> id2)
+        {
+            NeedM(id1, "matrix.kron");
+            NeedM(id2, "matrix.kron");
+            var m = new PineMatrix<double> { Columns = id1.Columns * id2.Columns };
+            for (int r1 = 0; r1 < id1.Rows.Count; r1++)
+                for (int r2 = 0; r2 < id2.Rows.Count; r2++)
+                {
+                    var row = new List<double>(m.Columns);
+                    for (int c1 = 0; c1 < id1.Columns; c1++)
+                        for (int c2 = 0; c2 < id2.Columns; c2++)
+                            row.Add(id1.Rows[r1][c1] * id2.Rows[r2][c2]);
+                    m.Rows.Add(row);
+                }
+            return m;
+        }
+
+        // Jacobi rotations; Pine's eigen functions are defined for any square matrix, only the symmetric case is
+        // computed here and the rest refused.
+        static (double[] values, double[][] vectors) Eigen(PineMatrix<double> id, string fn)
+        {
+            Square(id, fn);
+            if (!matrix_is_symmetric(id))
+                throw new PineNotSupportedException($"{fn} of a non-symmetric matrix");
+            int n = id.Columns;
+            var a = id.Rows.Select(r => r.ToArray()).ToArray();
+            var v = new double[n][];
+            for (int i = 0; i < n; i++)
+            {
+                v[i] = new double[n];
+                v[i][i] = 1;
+            }
+            for (int sweep = 0; sweep < 100; sweep++)
+            {
+                double off = 0;
+                for (int p = 0; p < n; p++)
+                    for (int q = p + 1; q < n; q++)
+                        off += a[p][q] * a[p][q];
+                if (off < 1e-30)
+                    break;
+                for (int p = 0; p < n; p++)
+                    for (int q = p + 1; q < n; q++)
+                    {
+                        if (a[p][q] == 0)
+                            continue;
+                        double theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+                        double t = Math.Sign(theta == 0 ? 1 : theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
+                        double c = 1 / Math.Sqrt(t * t + 1), s = t * c;
+                        for (int k = 0; k < n; k++)
+                        {
+                            double akp = a[k][p], akq = a[k][q];
+                            a[k][p] = c * akp - s * akq;
+                            a[k][q] = s * akp + c * akq;
+                        }
+                        for (int k = 0; k < n; k++)
+                        {
+                            double apk = a[p][k], aqk = a[q][k];
+                            a[p][k] = c * apk - s * aqk;
+                            a[q][k] = s * apk + c * aqk;
+                        }
+                        for (int k = 0; k < n; k++)
+                        {
+                            double vkp = v[k][p], vkq = v[k][q];
+                            v[k][p] = c * vkp - s * vkq;
+                            v[k][q] = s * vkp + c * vkq;
+                        }
+                    }
+            }
+            var order = Enumerable.Range(0, n).OrderByDescending(i => a[i][i]).ToArray();
+            return (order.Select(i => a[i][i]).ToArray(), order.Select(i => v.Select(row => row[i]).ToArray()).ToArray());
+        }
+
+        public static PineArray<double> matrix_eigenvalues(PineMatrix<double> id) => new(Eigen(id, "matrix.eigenvalues").values);
+
+        public static PineMatrix<double> matrix_eigenvectors(PineMatrix<double> id)
+        {
+            var (_, vectors) = Eigen(id, "matrix.eigenvectors");
+            int n = vectors.Length;
+            return Map(new PineMatrix<double>(n, n, 0), (r, c) => vectors[c][r]);
+        }
+
+        static bool All(PineMatrix<double> id, string fn, Func<int, int, bool> f)
+        {
+            NeedM(id, fn);
+            for (int r = 0; r < id.Rows.Count; r++)
+                for (int c = 0; c < id.Columns; c++)
+                    if (!f(r, c))
+                        return false;
+            return true;
+        }
+
+        public static bool matrix_is_zero(PineMatrix<double> id) => All(id, "matrix.is_zero", (r, c) => id.Rows[r][c] == 0);
+        public static bool matrix_is_binary(PineMatrix<double> id) => All(id, "matrix.is_binary", (r, c) => id.Rows[r][c] is 0 or 1);
+        public static bool matrix_is_symmetric(PineMatrix<double> id) =>
+            NeedM(id, "matrix.is_symmetric").Rows.Count == id.Columns && All(id, "matrix.is_symmetric", (r, c) => id.Rows[r][c] == id.Rows[c][r]);
+        public static bool matrix_is_antisymmetric(PineMatrix<double> id) =>
+            NeedM(id, "matrix.is_antisymmetric").Rows.Count == id.Columns && All(id, "matrix.is_antisymmetric", (r, c) => id.Rows[r][c] == -id.Rows[c][r]);
+        public static bool matrix_is_diagonal(PineMatrix<double> id) =>
+            NeedM(id, "matrix.is_diagonal").Rows.Count == id.Columns && All(id, "matrix.is_diagonal", (r, c) => r == c || id.Rows[r][c] == 0);
+        public static bool matrix_is_antidiagonal(PineMatrix<double> id) =>
+            NeedM(id, "matrix.is_antidiagonal").Rows.Count == id.Columns && All(id, "matrix.is_antidiagonal", (r, c) => r + c == id.Columns - 1 || id.Rows[r][c] == 0);
+        public static bool matrix_is_identity(PineMatrix<double> id) =>
+            NeedM(id, "matrix.is_identity").Rows.Count == id.Columns && All(id, "matrix.is_identity", (r, c) => id.Rows[r][c] == (r == c ? 1 : 0));
+        public static bool matrix_is_triangular(PineMatrix<double> id) =>
+            NeedM(id, "matrix.is_triangular").Rows.Count == id.Columns
+            && (All(id, "matrix.is_triangular", (r, c) => c <= r || id.Rows[r][c] == 0) || All(id, "matrix.is_triangular", (r, c) => c >= r || id.Rows[r][c] == 0));
+        public static bool matrix_is_stochastic(PineMatrix<double> id) =>
+            All(id, "matrix.is_stochastic", (r, c) => id.Rows[r][c] >= 0) && id.Rows.All(r => Math.Abs(r.Sum() - 1) < 1e-12);
+    }
+}

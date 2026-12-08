@@ -20,7 +20,7 @@ example algorithms, a data folder and extensions.
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
 | Dukascopy as free source of historical data, mainly forex and CFDs | available |
 | Monte Carlo analysis of a strategy: trade resampling (reshuffle, bootstrap, block, stationary) and synthetic price paths | available |
-| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest) with a parse test and a bind test; code generator, runtime and host next (`src/Pine/README.md`) |
+| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest) with a parse test and a bind test; the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's symbol); code generator and host next (`src/Pine/README.md`) |
 
 ## Layout
 

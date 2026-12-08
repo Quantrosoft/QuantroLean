@@ -1,0 +1,450 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+
+namespace QuantroLean.Pine.Runtime
+{
+    // request.*, time(), time_close(), timeframe.change() and the ta.* variables.
+    //
+    // request.security() evaluates its expression in another context. On the chart's own symbol and timeframe the
+    // expression is the chart's value. Otherwise each call site gets its own context: the chart's bars built into the
+    // requested timeframe (or chart type), a new instance of the script, and on every bar of that context only the
+    // code the expression depends on (the "slice" the code generator emits for the call site), as TradingView
+    // computes the expression in the requested context. The chart reads the values back:
+    // - lookahead_off: the value of the last requested bar that has closed by the close of the chart bar, so a
+    //   higher-timeframe value changes on the chart bar that completes the period (historical bars do not repaint);
+    // - lookahead_on: the value of the requested bar the chart bar opens in (it sees that bar's close in advance);
+    // - gaps_on: na on chart bars where that requested bar is the same as on the previous chart bar.
+    // That rule is the documented behaviour of barmerge.lookahead_on/off on historical bars; the exact timing is an
+    // open point until it is compared with a TradingView export (src/Pine/README.md).
+    // Only the chart's symbol is available (the bars of a run); another symbol, a session or adjustment modifier, a
+    // currency conversion or a lower timeframe than the chart's needs data a run does not have and is refused.
+    public static partial class P
+    {
+        private sealed class SecurityState<T>
+        {
+            public readonly Dictionary<string, (PineContext Child, T[] Values)> Contexts = new Dictionary<string, (PineContext, T[])>(StringComparer.Ordinal);
+        }
+
+        public static T request_security<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
+            string gaps = "gaps_off", string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!,
+            double calc_bars_count = double.NaN, Func<PineScript, T>? slice = null)
+        {
+            var (tf, chartType) = Target(C, symbol, timeframe, currency, "request.security");
+            if (tf.Seconds == C.Timeframe.Seconds && tf.Unit == C.Timeframe.Unit && chartType == C.ChartType)
+                return expression();
+            if (tf.Seconds < C.Timeframe.Seconds)
+                throw new PineNotSupportedException($"request.security on {tf.Period(C.Version)}, a lower timeframe than the chart's {C.Timeframe.Period(C.Version)} (no lower-timeframe bars)");
+            if (slice is null)
+                throw new PineNotSupportedException("request.security on another timeframe inside a function");
+
+            var state = cs.Get<SecurityState<T>>();
+            string key = tf.Period(6) + "|" + chartType;
+            if (!state.Contexts.TryGetValue(key, out var entry))
+            {
+                entry = RunSlice(C, tf, chartType, slice);
+                state.Contexts[key] = entry;
+            }
+            var child = entry.Child;
+            bool ahead = lookahead == "lookahead_on";
+            int j = Lookup(C, child, C.Bar, ahead);
+            if (j < 0)
+                return Na<T>.Value;
+            if (gaps == "gaps_on" && C.Bar > 0 && Lookup(C, child, C.Bar - 1, ahead) == j)
+                return Na<T>.Value;
+            return entry.Values[j];
+        }
+
+        private static int Lookup(PineContext C, PineContext child, int bar, bool ahead) =>
+            ahead
+                ? PineCalendar.LastAtOrBefore(child.Bars.Time, child.Bars.Count, C.Bars.Time[bar])
+                : PineCalendar.LastAtOrBefore(child.Bars.TimeClose, child.Bars.Count, C.Bars.TimeClose[bar]);
+
+        private static (PineContext, T[]) RunSlice<T>(PineContext C, PineTimeframe tf, string chartType, Func<PineScript, T> slice)
+        {
+            if (C.Factory is null)
+                throw new PineNotSupportedException("request.security without a script factory");
+            var bars = tf.Seconds == C.Timeframe.Seconds && tf.Unit == C.Timeframe.Unit ? C.Bars : PineCalendar.Aggregate(C, tf);
+            if (chartType == "heikinashi")
+                bars = PineCalendar.HeikinAshi(bars);
+            var child = new PineContext(C.Zone)
+            {
+                Bars = bars,
+                Timeframe = tf,
+                Symbol = C.Symbol,
+                Version = C.Version,
+                Factory = C.Factory,
+                ChartType = chartType,
+                IsSecurity = true,
+            };
+            child.Chart = C.Chart;
+            foreach (var kv in C.InputValues)
+                child.InputValues[kv.Key] = kv.Value;
+            child.Out.RecordPlots = false;
+            var values = new T[bars.Count];
+            PineRunner.Execute(child, C.Factory(), s => values[child.Bar] = slice(s));
+            return (child, values);
+        }
+
+        /// <summary>The requested timeframe and chart type; refuses what the run has no data for.</summary>
+        private static (PineTimeframe, string) Target(PineContext C, string symbol, string timeframe, string currency, string fn)
+        {
+            string chartType = "";
+            string s = symbol ?? "";
+            int colon = s.IndexOf(':');
+            if (colon > 0)
+            {
+                string prefix = s.Substring(0, colon);
+                if (prefix is "heikinashi" or "renko" or "linebreak" or "kagi" or "pointfigure")
+                {
+                    if (prefix != "heikinashi")
+                        throw new PineNotSupportedException($"{fn} on {prefix} bars");
+                    chartType = prefix;
+                    s = s.Substring(colon + 1);
+                }
+            }
+            var (sym, session, adjustment) = ParseTickerId(s);
+            if (!IsChartSymbol(C, sym))
+                throw new PineNotSupportedException($"{fn} of symbol '{sym}' (only the chart's symbol {C.Symbol.TickerId} has bars in this run)");
+            if (!string.IsNullOrEmpty(session) && session != C.Symbol.Session)
+                throw new PineNotSupportedException($"{fn} with session '{session}' (the chart's bars are '{C.Symbol.Session}')");
+            if (!string.IsNullOrEmpty(adjustment))
+                throw new PineNotSupportedException($"{fn} with adjustment '{adjustment}'");
+            if (!string.IsNullOrEmpty(currency) && currency != C.Symbol.Currency)
+                throw new PineNotSupportedException($"{fn} converted to {currency}");
+            var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
+            return (tf, chartType);
+        }
+
+        private static bool IsChartSymbol(PineContext C, string sym) =>
+            sym.Length == 0 || sym == C.Symbol.TickerId || sym == C.Symbol.Ticker
+            || (C.Symbol.Prefix.Length == 0 && syminfo_ticker(sym) == C.Symbol.Ticker);
+
+        // The other request.* functions need data a run of exported chart bars does not have (TradingView fills
+        // them from its own fundamental, corporate-action and economic databases).
+        public static T request_security_lower_tf<T>(PineContext C, string symbol, string timeframe, T expression, bool ignore_invalid_symbol = false,
+            string currency = null!, bool ignore_invalid_timeframe = false, double calc_bars_count = double.NaN) =>
+            throw new PineNotSupportedException("request.security_lower_tf (no lower-timeframe bars)");
+        public static double request_dividends(PineContext C, string ticker, string field = "gross", string gaps = "gaps_on",
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) =>
+            throw new PineNotSupportedException("request.dividends");
+        public static double request_earnings(PineContext C, string ticker, string field = "actual", string gaps = "gaps_on",
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) =>
+            throw new PineNotSupportedException("request.earnings");
+        public static double request_splits(PineContext C, string ticker, string field, string gaps = "gaps_on",
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false) =>
+            throw new PineNotSupportedException("request.splits");
+        public static double request_financial(PineContext C, string symbol, string financial_id, string period, string gaps = "gaps_off",
+            bool ignore_invalid_symbol = false, string currency = null!) =>
+            throw new PineNotSupportedException("request.financial");
+        public static double request_economic(PineContext C, string country_code, string field, string gaps = "gaps_off",
+            bool ignore_invalid_symbol = false) =>
+            throw new PineNotSupportedException("request.economic");
+        public static double request_quandl(PineContext C, string ticker, string gaps = "gaps_off", double index = 0, bool ignore_invalid_symbol = false) =>
+            throw new PineNotSupportedException("request.quandl");
+        public static T request_seed<T>(PineContext C, string source, string symbol, T expression) =>
+            throw new PineNotSupportedException("request.seed");
+
+        public static double request_currency_rate(PineContext C, string from, string to, bool ignore_invalid_currency = false) =>
+            from == to ? 1 : throw new PineNotSupportedException($"request.currency_rate from {from} to {to}");
+
+        // ---- time(), time_close(), timeframe.change() ----
+
+        /// <summary>time(timeframe, session, timezone): the open time of the period of <paramref name="timeframe"/>
+        /// the bar is in, na when the bar is outside <paramref name="session"/>. The period's open is the first bar
+        /// of the run in that period.</summary>
+        public static double time(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!)
+        {
+            if (!InSession(C, session, timezone))
+                return double.NaN;
+            var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
+            if (tf.Seconds <= C.Timeframe.Seconds)
+                return C.time;
+            var s = cs.Get<PeriodState>();
+            Advance(C, s, tf);
+            return s.Open;
+        }
+
+        public static double time(PineContext C, CallState cs, string timeframe, double bars_back) =>
+            throw new PineNotSupportedException("time(timeframe, bars_back)");
+
+        /// <summary>time_close(timeframe, session, timezone): the close time of that period: the chart bar's close time
+        /// on the chart's timeframe, else the close time a bar of the period would have (PineCalendar).</summary>
+        public static double time_close(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!)
+        {
+            if (!InSession(C, session, timezone))
+                return double.NaN;
+            var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
+            if (tf.Seconds <= C.Timeframe.Seconds)
+                return C.time_close;
+            var s = cs.Get<PeriodState>();
+            Advance(C, s, tf);
+            if (double.IsNaN(s.Close))
+            {
+                var probe = new PineContext(C.Zone) { Bars = PineBars.Create(1), Timeframe = tf, Symbol = C.Symbol, Version = C.Version };
+                probe.Bars.Add((long)s.Open, 0, 0, 0, 0, 0, 0);
+                PineCalendar.FillTimeClose(probe);
+                s.Close = probe.Bars.TimeClose[0];
+            }
+            return s.Close;
+        }
+
+        private sealed class PeriodState
+        {
+            public int Bar = -1;
+            public long Key = long.MinValue;
+            public double Open = double.NaN, Close = double.NaN;
+            public bool Changed;
+        }
+
+        private static void Advance(PineContext C, PeriodState s, PineTimeframe tf)
+        {
+            if (s.Bar == C.Bar)
+                return;
+            long key = PineCalendar.PeriodKey(C, C.Bars.Time[C.Bar], tf);
+            s.Changed = key != s.Key;
+            if (s.Changed)
+            {
+                s.Key = key;
+                s.Open = C.time;
+                s.Close = double.NaN;
+            }
+            s.Bar = C.Bar;
+        }
+
+        /// <summary>timeframe.change(timeframe): true on the first bar of a new period of the timeframe (and on the
+        /// first bar of the run).</summary>
+        public static bool timeframe_change(PineContext C, CallState cs, string timeframe)
+        {
+            var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
+            if (tf.Seconds <= C.Timeframe.Seconds)
+                return true;
+            var s = cs.Get<PeriodState>();
+            Advance(C, s, tf);
+            return s.Changed;
+        }
+
+        /// <summary>Whether the bar's open time lies in a session string "HHMM-HHMM[:days],..." (days 1 = Sunday ...
+        /// 7 = Saturday; without days every day) in the given time zone, else the exchange's.</summary>
+        private static bool InSession(PineContext C, string session, string timezone)
+        {
+            if (string.IsNullOrEmpty(session))
+                return true;
+            var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
+            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(C.Bars.Time[C.Bar]), zone);
+            int minute = local.Hour * 60 + local.Minute;
+            int dow = (int)local.DayOfWeek + 1;
+            foreach (var part in session.Split(','))
+            {
+                var p = part.Trim();
+                string range = p, days = "";
+                int colon = p.IndexOf(':');
+                if (colon >= 0)
+                {
+                    range = p.Substring(0, colon);
+                    days = p.Substring(colon + 1);
+                }
+                if (range.Length != 9 || range[4] != '-')
+                    throw new PineRuntimeException($"Invalid session \"{session}\".");
+                int a = int.Parse(range.AsSpan(0, 4)), b = int.Parse(range.AsSpan(5, 4));
+                int start = a / 100 * 60 + a % 100, end = b / 100 * 60 + b % 100;
+                bool dayOk(int d) => days.Length == 0 || days.Contains((char)('0' + d));
+                if (start < end)
+                {
+                    if (minute >= start && minute < end && dayOk(dow))
+                        return true;
+                }
+                else
+                {
+                    // An overnight session ("1700-1700", "2200-0300") belongs to the day it ends on.
+                    if (minute >= start && dayOk(dow % 7 + 1) || minute < end && dayOk(dow))
+                        return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    // The ta.* variables, each computed over all bars when first read (they depend only on the bars).
+    public sealed partial class PineContext
+    {
+        private Dictionary<string, double[]>? _taVars;
+
+        private double[] TaVar(string name, Func<double[]> build)
+        {
+            _taVars ??= new Dictionary<string, double[]>(StringComparer.Ordinal);
+            if (!_taVars.TryGetValue(name, out var a))
+                _taVars[name] = a = build();
+            return a;
+        }
+
+        private double TaAt(double[] a, double k)
+        {
+            if (double.IsNaN(k))
+                return double.NaN;
+            int i = Bar - (int)k;
+            return i < 0 || i > Bar ? double.NaN : a[i];
+        }
+
+        private double[] Cum(Func<int, double> term)
+        {
+            var a = new double[Bars.Count];
+            double s = 0;
+            for (int i = 0; i < Bars.Count; i++)
+            {
+                double v = term(i);
+                s += double.IsFinite(v) ? v : 0;
+                a[i] = s;
+            }
+            return a;
+        }
+
+        private double Change(int i) => i == 0 ? double.NaN : Bars.Close[i] - Bars.Close[i - 1];
+
+        // Reference manual: cum(close==high and close==low or high==low ? 0 : ((2*close-low-high)/(high-low))*volume).
+        private double[] AccDist() => Cum(i =>
+        {
+            double h = Bars.High[i], l = Bars.Low[i], c = Bars.Close[i];
+            return c == h && c == l || h == l ? 0 : (2 * c - l - h) / (h - l) * Bars.Volume[i];
+        });
+
+        // Reference manual: (2 * close - high - low) / ((high - low) * volume).
+        private double[] Iii()
+        {
+            var a = new double[Bars.Count];
+            for (int i = 0; i < a.Length; i++)
+                a[i] = (2 * Bars.Close[i] - Bars.High[i] - Bars.Low[i]) / ((Bars.High[i] - Bars.Low[i]) * Bars.Volume[i]);
+            return a;
+        }
+
+        // Reference manual's f_nvi / f_pvi.
+        private double[] VolumeIndex(bool negative)
+        {
+            var a = new double[Bars.Count];
+            for (int i = 0; i < a.Length; i++)
+            {
+                double prev = i == 0 || P.nz(a[i - 1], 0) == 0 ? 1 : a[i - 1];
+                double c = Bars.Close[i], c1 = i == 0 ? double.NaN : Bars.Close[i - 1];
+                if (P.nz(c, 0) == 0 || P.nz(c1, 0) == 0)
+                    a[i] = prev;
+                else
+                {
+                    double v = Bars.Volume[i], v1 = P.nz(Bars.Volume[i - 1], 0);
+                    a[i] = (negative ? v < v1 : v > v1) ? prev + (c - c1) / c1 * prev : prev;
+                }
+            }
+            return a;
+        }
+
+        // Reference manual: obv = cum(sign(change(close)) * volume); pvt = cum(change(close) / close[1] * volume).
+        private double[] Obv() => Cum(i =>
+        {
+            double ch = Change(i);
+            return double.IsNaN(ch) ? double.NaN : Math.Sign(ch) * Bars.Volume[i];
+        });
+        private double[] Pvt() => Cum(i => i == 0 ? double.NaN : Change(i) / Bars.Close[i - 1] * Bars.Volume[i]);
+
+        // Reference manual's f_wad.
+        private double[] Wad() => Cum(i =>
+        {
+            if (i == 0)
+                return double.NaN;
+            double c1 = Bars.Close[i - 1], c = Bars.Close[i];
+            double trueHigh = Math.Max(Bars.High[i], c1), trueLow = Math.Min(Bars.Low[i], c1), mom = c - c1;
+            return mom > 0 ? c - trueLow : mom < 0 ? c - trueHigh : 0;
+        });
+
+        // Reference manual: (close - open) / (high - low) * volume.
+        private double[] Wvad()
+        {
+            var a = new double[Bars.Count];
+            for (int i = 0; i < a.Length; i++)
+                a[i] = (Bars.Close[i] - Bars.Open[i]) / (Bars.High[i] - Bars.Low[i]) * Bars.Volume[i];
+            return a;
+        }
+
+        // ta.tr = ta.tr(false): max(high - low, |high - close[1]|, |low - close[1]|), na on the first bar.
+        private double[] Tr()
+        {
+            var a = new double[Bars.Count];
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (i == 0)
+                {
+                    a[i] = double.NaN;
+                    continue;
+                }
+                double h = Bars.High[i], l = Bars.Low[i], c1 = Bars.Close[i - 1];
+                a[i] = Math.Max(h - l, Math.Max(Math.Abs(h - c1), Math.Abs(l - c1)));
+            }
+            return a;
+        }
+
+        // ta.vwap: hlc3 weighted by volume, restarting at each session's first bar (Ta.cs ta_vwap's anchor).
+        private double[] Vwap()
+        {
+            var a = new double[Bars.Count];
+            double pv = 0, v = 0;
+            int saved = Bar;
+            for (int i = 0; i < a.Length; i++)
+            {
+                Bar = i;
+                if (session_isfirstbar)
+                    pv = v = 0;
+                double src = (Bars.High[i] + Bars.Low[i] + Bars.Close[i]) / 3, vol = Bars.Volume[i];
+                if (double.IsFinite(src) && double.IsFinite(vol))
+                {
+                    pv += src * vol;
+                    v += vol;
+                }
+                a[i] = v == 0 ? double.NaN : pv / v;
+            }
+            Bar = saved;
+            return a;
+        }
+
+        public double ta_accdist => TaVar("accdist", AccDist)[Bar];
+        public double ta_iii => TaVar("iii", Iii)[Bar];
+        public double ta_nvi => TaVar("nvi", () => VolumeIndex(true))[Bar];
+        public double ta_pvi => TaVar("pvi", () => VolumeIndex(false))[Bar];
+        public double ta_obv => TaVar("obv", Obv)[Bar];
+        public double ta_pvt => TaVar("pvt", Pvt)[Bar];
+        public double ta_tr => TaVar("tr", Tr)[Bar];
+        public double ta_vwap => TaVar("vwap", Vwap)[Bar];
+        public double ta_wad => TaVar("wad", Wad)[Bar];
+        public double ta_wvad => TaVar("wvad", Wvad)[Bar];
+
+        public double ta_accdist_h(double k) => TaAt(TaVar("accdist", AccDist), k);
+        public double ta_iii_h(double k) => TaAt(TaVar("iii", Iii), k);
+        public double ta_nvi_h(double k) => TaAt(TaVar("nvi", () => VolumeIndex(true)), k);
+        public double ta_pvi_h(double k) => TaAt(TaVar("pvi", () => VolumeIndex(false)), k);
+        public double ta_obv_h(double k) => TaAt(TaVar("obv", Obv), k);
+        public double ta_pvt_h(double k) => TaAt(TaVar("pvt", Pvt), k);
+        public double ta_tr_h(double k) => TaAt(TaVar("tr", Tr), k);
+        public double ta_vwap_h(double k) => TaAt(TaVar("vwap", Vwap), k);
+        public double ta_wad_h(double k) => TaAt(TaVar("wad", Wad), k);
+        public double ta_wvad_h(double k) => TaAt(TaVar("wvad", Wvad), k);
+    }
+}

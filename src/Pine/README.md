@@ -146,16 +146,21 @@ text (colors made by `color.new()` and dates made by `timestamp()` are evaluated
 
 ### Code generation and Roslyn (next)
 
-One C# class per script. Pine `int` is `long?` (TradingView's `time` values do not fit 32 bits; a null is `na`), Pine
-`float` is `double` with `NaN` as `na`, `bool` is `bool` (never `na` in v6), `string`/`color`/objects are references with
-`null` as `na`. Operators go through small static helpers so that `na` propagates the way TradingView propagates it
-(`na == na` is not true). Series values are ring buffers sized by the binder's lookback; `var` is a guarded initializer;
-`if`/`switch`/loops in expression position become local functions; every stateful built-in call site is a field holding
-its own kernel object. The C# text goes to Roslyn (`CSharpCompilation`, in memory) and the assembly into a collectible
+One C# class per script, a subclass of the runtime's `PineScript` (`Declare()` for the declaration statement, `OnBar()`
+for the global scope, `EndBar()` for the history of built-in variables). Pine `int` and `float` are both `double` with
+`NaN` as `na` (every int TradingView produces, `time` included, is exact in a double; the int-ness is tracked statically
+for division and formatting), `bool` is `bool` (`na` is false), `string` is `string` and `color` the `PineColor` struct,
+objects are references with `null` as `na`. Operators go through small static helpers (`Op`) so that `na` propagates the
+way TradingView propagates it (`na == na` is not true). A variable whose history is read is a `Series<T>`; `var` is a
+guarded initializer; `if`/`switch`/loops in expression position become local functions; every stateful built-in call
+site has its own `CallState` allocated with the instance. Built-ins are static methods of `P` named after the Pine name
+(`ta.sma` is `P.ta_sma`), called with the catalog's parameter names; the generator finds them by reflection and reports
+a built-in without a method as unsupported. A `request.security()` call site on another timeframe also gets a "slice":
+a method that runs only the global code its expression depends on, which the runtime runs in the requested context. The C# text goes to Roslyn (`CSharpCompilation`, in memory) and the assembly into a collectible
 `AssemblyLoadContext`; the compiled assembly is cached by the SHA-256 of the source and the compiler version, so an
 optimizer running hundreds of passes compiles once.
 
-### Runtime library (`PineRuntime`, next)
+### Runtime library (`PineRuntime`, in, not yet driven by generated code)
 
 `Series<T>`, `na` arithmetic, the `ta.*` kernels (incremental: sliding sums, Wilder RMA, monotonic deques for
 `highest`/`lowest`, `sar`, `vwap` per session), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
@@ -226,7 +231,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 |---|---|
 | `src/Pine/README.md` | this document |
 | `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder with state layouts and inputs manifest (now); code generator, Roslyn driver (next) |
-| `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: series, built-ins, broker emulator (next) |
+| `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: values and series, bars and context, built-ins (`Library/`), broker emulator, script runner and `request.security` contexts |
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
 | `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
 | `tools/TradingViewBarDump` | a chart's bars out of the Pine logs on any TradingView plan: indicator, panel collector, CSV converter |
@@ -260,7 +265,14 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   72,943 / 674 / 348 inputs, of which 3 published ones have a default the folder cannot reduce (`math.round(20, 0)`
   twice, `string("COINBASE:BTCUSD")`; colors and `input.time` not counted), and 127,909 / 1,336 / 1,168 state slots
   (`--state` prints them per script).
-- Everything after the binder is design only (this document).
+- Runtime library (08.12.2026, `src/Pine/PineRuntime`, builds; not yet driven by generated code): values, `Series<T>`,
+  bars and timeframes, the context with every built-in variable, `math.*`, `str.*`, `color.*`, time functions, `ta.*`
+  functions and variables, `array.*`, `map.*`, `matrix.*`, drawings, plots, the declaration statements, the
+  `strategy.*` namespace with the broker emulator, the script runner and `request.security()` on the chart's symbol
+  (higher timeframes built from the chart's bars, Heikin Ashi). Every semantic that is not documented in the reference
+  manual names its evidence or says it is not measured yet; data a run does not have (other symbols, lower timeframes,
+  fundamentals) is refused, never approximated.
+- Everything after the runtime is design only (this document).
 
 ## License
 
