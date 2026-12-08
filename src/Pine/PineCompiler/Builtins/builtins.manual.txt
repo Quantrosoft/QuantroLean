@@ -1,0 +1,369 @@
+# Pine built-in catalog, written by hand: what builtins.generated.txt cannot express or has wrong. A `fn` entry here
+# replaces every generated overload of the same name, a `var` / `const` entry the generated one; `param@V F.p: T` adds
+# the optional parameter p to every overload of F in script version V (`param@V+`: V and later; at the end, `F.p@N`:
+# also an overload with it at position N); `retype F.p: T` gives the parameter p of every overload of F the type T;
+# `dynamic F.p: T` the type T when request.*() calls are dynamic; `optional F.p` makes the parameter p of every overload
+# of F optional, and every parameter after it. Grammar: src/Pine/PineCompiler/Builtins/BuiltinCatalog.cs.
+# Every correction names its evidence: "corpus" = published TradingView scripts that call it this way (they compiled on
+# TradingView), "reference" = TradingView's Pine v6 reference manual.
+
+# --- root -------------------------------------------------------------------------------------------------------------
+fn na(x: any) -> bool
+# reference: nz(source, replacement) and nz(source); the result has the source's type
+fn nz<T>(source: series T, replacement: series T) -> T
+fn nz<T>(source: series T) -> T
+fn fixnan<T>(source: series T) -> series T
+# input(): the result has the type of defval; the binder gives it the qualifier input (series for a source such as close)
+fn input(defval: any, title?: const string, tooltip?: const string, inline?: const string, group?: const string, display?: const plot_display, confirm?: const bool, options?: any, minval?: const int|float, maxval?: const int|float, step?: const int|float, type?: any) -> any
+# casts: the generated entries merged the overloads (int(x: series int) only); reference: each converts any value of
+# a convertible type, na included
+fn int(x: any) -> int
+fn float(x: any) -> float
+fn bool(x: any) -> bool
+fn string(x: any) -> string
+fn color(x: any) -> color
+# reference: timestamp also takes year, month, day, ... without a time zone (v5 and v6)
+fn timestamp(dateString: const string) -> const int
+fn timestamp(timezone: series string, year: series int, month: series int, day: series int, hour?: series int, minute?: series int, second?: series int) -> series int
+fn timestamp(year: series int, month: series int, day: series int, hour?: series int, minute?: series int, second?: series int) -> series int
+
+# reference: ta.pivothigh / ta.pivotlow take (leftbars, rightbars) or (source, leftbars, rightbars)
+fn ta.pivothigh(leftbars: series int|float, rightbars: series int|float) -> series float
+fn ta.pivothigh(source: series int|float, leftbars: series int|float, rightbars: series int|float) -> series float
+fn ta.pivotlow(leftbars: series int|float, rightbars: series int|float) -> series float
+fn ta.pivotlow(source: series int|float, leftbars: series int|float, rightbars: series int|float) -> series float
+# corpus (pineforge validation scripts): built-ins newer than the generated source
+fn ta.rci(source: series int|float, length: series int) -> series float
+fn input.enum<T>(defval: const T, title?: const string, options?: any, tooltip?: const string, inline?: const string, group?: const string, confirm?: const bool, display?: const plot_display) -> input T
+var timeframe.main_period: simple string
+
+optional array.new_linefill.size
+# corpus: `array.join(array.new<string>(_len, _str))` without a separator in a published script
+optional array.join.separator
+
+# corpus (published v5 scripts): v5 still takes the deprecated `when` of the strategy order functions and the `transp`
+# of the plots and fills that v6 removed; `when` is the second argument of strategy.close and the first of
+# strategy.close_all (corpus: `strategy.close("Up", shortCondition)`, `strategy.close_all(sellAlert, "Sell")`); other
+# published v5 scripts call the later signature without it (`strategy.close_all("Exit All")`), so both overloads exist
+param@5 strategy.entry.when: series bool
+param@5 strategy.order.when: series bool
+param@5 strategy.exit.when: series bool
+param@5 strategy.close.when@2: series bool
+param@5 strategy.close_all.when@1: series bool
+param@5 strategy.cancel.when: series bool
+param@5 strategy.cancel_all.when: series bool
+param@5 plot.transp: input int
+param@5 plotshape.transp: input int
+param@5 plotchar.transp: input int
+param@5 plotarrow.transp: input int
+param@5 fill.transp: input int
+param@5 bgcolor.transp: input int
+param@5 barcolor.transp: input int
+# corpus: published v5 scripts pass alert.freq_* as a fourth argument of alertcondition
+param@5 alertcondition.freq: const string
+# corpus: published v5 indicators pass `linktoseries=true` (removed in v6)
+param@5 indicator.linktoseries: const bool
+
+# reference: the title of a plot or a level is optional (`plot(close)`), and so is everything after it
+optional plot.title
+optional plotshape.title
+optional plotchar.title
+optional plotarrow.title
+optional hline.title
+
+# corpus (published v5 scripts): a gradient fill with only `top_color` (`fill(p7, p0, a - b, 0, top_color = ..., title =
+# ...)`), a fill with `show_last=500`, and a plot style that depends on a simple condition
+# (`plotStyle = if timeframe.isweekly or timeframe.ismonthly` ... `plot(x, "C", c, 3, plotStyle)`)
+optional fill.bottom_color
+param@5 fill.show_last: input int
+retype plot.style: simple plot_style
+
+# corpus: a published script calls these undocumented built-ins with a ticker id (`__dividends_tickerid(syminfo.tickerid)`);
+# their result is not documented, so `any`
+fn __dividends_tickerid(symbol: series string) -> any
+fn __earnings_tickerid(symbol: series string) -> any
+fn __splits_tickerid(symbol: series string) -> any
+
+# corpus: `simple string ltf2 = ltf(2)` with `ltf(simple int m) => timeframe.from_seconds(...)`: the result follows the
+# argument (the generated entry says series)
+fn timeframe.from_seconds(seconds: series int) -> string
+
+# --- newer than the generated source --------------------------------------------------------------------------------
+# reference: TradingView's v5 release notes (2023-2024) add these to v5, and TradingView's v5 documentation examples call
+# them (`indicator("...", dynamic_requests = true)`, `table.new(..., force_overlay = true)`, `bgcolor(..., force_overlay =
+# true)`, `plot(close, format = format.price)`, `indicator("...", calc_bars_count = 50)`, `str.trim(...)`); the
+# parameter types are the v6 reference's (pine-tools scrape of 2025-12-24, MIT)
+param@5+ indicator.calc_bars_count: const int
+param@5+ indicator.dynamic_requests: const bool
+param@5+ strategy.calc_bars_count: const int
+param@5+ strategy.dynamic_requests: const bool
+param@5+ library.dynamic_requests: const bool
+param@5+ request.seed.calc_bars_count: simple int
+param@5+ plot.format: input string
+param@5+ plot.precision: input int
+param@5+ plot.force_overlay: const bool
+param@5+ plotshape.format: input string
+param@5+ plotshape.precision: input int
+param@5+ plotshape.force_overlay: const bool
+param@5+ plotchar.format: input string
+param@5+ plotchar.precision: input int
+param@5+ plotchar.force_overlay: const bool
+param@5+ plotarrow.format: input string
+param@5+ plotarrow.precision: input int
+param@5+ plotarrow.force_overlay: const bool
+param@5+ plotbar.format: input string
+param@5+ plotbar.precision: input int
+param@5+ plotbar.force_overlay: const bool
+param@5+ plotcandle.format: input string
+param@5+ plotcandle.precision: input int
+param@5+ plotcandle.force_overlay: const bool
+param@5+ bgcolor.force_overlay: const bool
+param@5+ box.new.force_overlay: const bool
+param@5+ label.new.force_overlay: const bool
+param@5+ line.new.force_overlay: const bool
+param@5+ polyline.new.force_overlay: const bool
+param@5+ table.new.force_overlay: const bool
+param@5+ time.bars_back: series int
+param@5+ time_close.bars_back: series int
+param@5+ strategy.close.disable_alert: series bool
+param@5+ strategy.close_all.disable_alert: series bool
+param@5+ ticker.new.backadjustment: simple backadjustment
+param@5+ ticker.new.settlement_as_close: simple settlement
+param@5+ ticker.modify.backadjustment: simple backadjustment
+param@5+ ticker.modify.settlement_as_close: simple settlement
+const backadjustment.inherit: backadjustment
+const backadjustment.off: backadjustment
+const backadjustment.on: backadjustment
+const settlement_as_close.inherit: settlement
+const settlement_as_close.off: settlement
+const settlement_as_close.on: settlement
+var strategy.avg_trade: series float
+var strategy.avg_trade_percent: series float
+var strategy.avg_winning_trade: series float
+var strategy.avg_winning_trade_percent: series float
+var strategy.avg_losing_trade: series float
+var strategy.avg_losing_trade_percent: series float
+var strategy.opentrades.capital_held: series float
+var syminfo.expiration_date: simple int
+# reference: currencies the generated source does not list yet, and the Pine screener display
+const currency.AED: string
+const currency.ARS: string
+const currency.BDT: string
+const currency.BHD: string
+const currency.BRL: string
+const currency.CLP: string
+const currency.CNY: string
+const currency.COP: string
+const currency.CZK: string
+const currency.DKK: string
+const currency.EGP: string
+const currency.HUF: string
+const currency.IDR: string
+const currency.ILS: string
+const currency.ISK: string
+const currency.KES: string
+const currency.KWD: string
+const currency.LKR: string
+const currency.MAD: string
+const currency.MXN: string
+const currency.NGN: string
+const currency.PEN: string
+const currency.PHP: string
+const currency.PKR: string
+const currency.PLN: string
+const currency.QAR: string
+const currency.RON: string
+const currency.RSD: string
+const currency.SAR: string
+const currency.THB: string
+const currency.TND: string
+const currency.TWD: string
+const currency.VES: string
+const currency.VND: string
+const display.pine_screener: plot_display
+fn str.trim(source: series string) -> string
+fn str.repeat(source: series string, repeat: series int, separator?: series string) -> string
+# reference (v6 only, 2025): text formatting, plot line styles, `behind_chart`, `active` inputs, `timeframe_bars_back`
+param@6 indicator.behind_chart: const bool
+param@6 strategy.behind_chart: const bool
+param@6 strategy.fill_orders_on_standard_ohlc: const bool
+param@6 request.seed.ignore_invalid_symbol: input bool
+param@6 plot.linestyle: input plot_line_style
+param@6 time.timeframe_bars_back: series int
+param@6 time_close.timeframe_bars_back: series int
+param@6 box.new.text_formatting: const text_format
+param@6 label.new.text_formatting: const text_format
+param@6 table.cell.text_formatting: const text_format
+param@6 input.active: input bool
+param@6 input.bool.active: input bool
+param@6 input.color.active: input bool
+param@6 input.float.active: input bool
+param@6 input.int.active: input bool
+param@6 input.price.active: input bool
+param@6 input.session.active: input bool
+param@6 input.source.active: input bool
+param@6 input.source.confirm: const bool
+param@6 input.string.active: input bool
+param@6 input.symbol.active: input bool
+param@6 input.text_area.active: input bool
+param@6 input.time.active: input bool
+param@6 input.timeframe.active: input bool
+param@6 input.enum.active: input bool
+const text.format_bold: text_format
+const text.format_italic: text_format
+const text.format_none: text_format
+const plot.linestyle_dashed: plot_line_style
+const plot.linestyle_dotted: plot_line_style
+const plot.linestyle_solid: plot_line_style
+# reference (v6): label and box sizes and table text sizes also take an int, the size in typographic points
+retype@6 label.new.size: series int|string
+retype@6 label.set_size.size: series int|string
+retype@6 box.new.text_size: series int|string
+retype@6 box.set_text_size.text_size: series int|string
+retype@6 table.cell.text_size: series int|string
+retype@6 table.cell_set_text_size.text_size: series int|string
+fn box.set_xloc(id: series box, left: series int, right: series int, xloc: series string) -> void
+fn box.set_text_formatting(id: series box, text_formatting: const text_format) -> void
+fn label.set_text_formatting(id: series label, text_formatting: const text_format) -> void
+fn table.cell_set_text_formatting(table_id: series table, column: series int, row: series int, text_formatting: const text_format) -> void
+
+# --- math -------------------------------------------------------------------------------------------------------------
+fn math.abs(number: series int|float) -> int|float
+fn math.round(number: series int|float) -> int
+fn math.round(number: series int|float, precision: series int) -> float
+fn math.floor(number: series int|float) -> int
+fn math.ceil(number: series int|float) -> int
+fn math.avg(...number: series int|float) -> float
+
+# --- str --------------------------------------------------------------------------------------------------------------
+fn str.tostring(value: any, format?: series string) -> string
+fn str.format(formatString: series string, ...args: any) -> string
+
+# --- ta: overloads the generated entries miss, generic results ---------------------------------------------------------
+fn ta.highest(source: series int|float, length: series int) -> series float
+fn ta.highest(length: series int) -> series float
+fn ta.lowest(source: series int|float, length: series int) -> series float
+fn ta.lowest(length: series int) -> series float
+fn ta.highestbars(source: series int|float, length: series int) -> series int
+fn ta.highestbars(length: series int) -> series int
+fn ta.lowestbars(source: series int|float, length: series int) -> series int
+fn ta.lowestbars(length: series int) -> series int
+fn ta.vwap(source: series int|float) -> series float
+fn ta.vwap(source: series int|float, anchor: series bool) -> series float
+fn ta.vwap(source: series int|float, anchor: series bool, stdev_mult: series int|float) -> [series float, series float, series float]
+fn ta.change<T>(source: series T) -> series T
+fn ta.change<T>(source: series T, length: series int) -> series T
+fn ta.valuewhen<T>(condition: series bool, source: series T, occurrence: series int) -> series T
+
+# --- request ----------------------------------------------------------------------------------------------------------
+# the result has the type of expression (a tuple stays a tuple); security_lower_tf returns an array per element
+fn request.security<T>(symbol: simple string, timeframe: simple string, expression: T, gaps?: simple barmerge_gaps, lookahead?: simple barmerge_lookahead, ignore_invalid_symbol?: input bool, currency?: simple string, calc_bars_count?: simple int) -> series T
+fn request.security_lower_tf<T>(symbol: simple string, timeframe: simple string, expression: T, ignore_invalid_symbol?: input bool, currency?: simple string, ignore_invalid_timeframe?: input bool, calc_bars_count?: simple int) -> series array<T>
+# reference: dynamic request.*() calls (v6 by default, v5 with `dynamic_requests = true`) take series arguments for
+# these parameters; the v6 reference lists them as series, the generated (static) entries as simple. TradingView's v5
+# documentation examples pass a series symbol (`request.security(symbolSeries, timeframe.period, close)`) and a series
+# timeframe (`request.security(syminfo.tickerid, str.tostring(i), close)` in a loop) under `dynamic_requests = true`
+dynamic request.security.symbol: series string
+dynamic request.security.timeframe: series string
+dynamic request.security.currency: series string
+dynamic request.security_lower_tf.symbol: series string
+dynamic request.security_lower_tf.timeframe: series string
+dynamic request.security_lower_tf.currency: series string
+dynamic request.security_lower_tf.ignore_invalid_symbol: series bool
+dynamic request.security_lower_tf.ignore_invalid_timeframe: series bool
+dynamic request.seed.source: series string
+dynamic request.seed.symbol: series string
+dynamic request.currency_rate.from: series string
+dynamic request.currency_rate.to: series string
+dynamic request.currency_rate.ignore_invalid_currency: series bool
+dynamic request.dividends.ticker: series string
+dynamic request.dividends.field: series string
+dynamic request.dividends.currency: series string
+dynamic request.earnings.ticker: series string
+dynamic request.earnings.field: series string
+dynamic request.earnings.currency: series string
+dynamic request.economic.country_code: series string
+dynamic request.economic.field: series string
+dynamic request.financial.symbol: series string
+dynamic request.financial.financial_id: series string
+dynamic request.financial.period: series string
+dynamic request.financial.currency: series string
+dynamic request.quandl.ticker: series string
+dynamic request.quandl.index: series int
+dynamic request.splits.ticker: series string
+dynamic request.splits.field: series string
+
+# --- array ------------------------------------------------------------------------------------------------------------
+fn array.new<T>(size?: series int, initial_value?: series T) -> array<T>
+fn array.from<T>(...element: series T) -> array<T>
+fn array.get<T>(id: array<T>, index: series int) -> series T
+fn array.set<T>(id: array<T>, index: series int, value: series T) -> void
+fn array.push<T>(id: array<T>, value: series T) -> void
+fn array.unshift<T>(id: array<T>, value: series T) -> void
+fn array.insert<T>(id: array<T>, index: series int, value: series T) -> void
+fn array.pop<T>(id: array<T>) -> series T
+fn array.shift<T>(id: array<T>) -> series T
+fn array.remove<T>(id: array<T>, index: series int) -> series T
+fn array.first<T>(id: array<T>) -> series T
+fn array.last<T>(id: array<T>) -> series T
+fn array.copy<T>(id: array<T>) -> array<T>
+fn array.slice<T>(id: array<T>, index_from: series int, index_to: series int) -> array<T>
+fn array.concat<T>(id1: array<T>, id2: array<T>) -> array<T>
+fn array.fill<T>(id: array<T>, value: series T, index_from?: series int, index_to?: series int) -> void
+fn array.includes<T>(id: array<T>, value: series T) -> series bool
+fn array.indexof<T>(id: array<T>, value: series T) -> series int
+fn array.lastindexof<T>(id: array<T>, value: series T) -> series int
+fn array.size<T>(id: array<T>) -> series int
+fn array.clear<T>(id: array<T>) -> void
+fn array.reverse<T>(id: array<T>) -> void
+
+# --- map --------------------------------------------------------------------------------------------------------------
+fn map.new<K, V>() -> map<K, V>
+fn map.put<K, V>(id: map<K, V>, key: series K, value: series V) -> series V
+fn map.get<K, V>(id: map<K, V>, key: series K) -> series V
+fn map.contains<K, V>(id: map<K, V>, key: series K) -> series bool
+fn map.remove<K, V>(id: map<K, V>, key: series K) -> series V
+fn map.keys<K, V>(id: map<K, V>) -> array<K>
+fn map.values<K, V>(id: map<K, V>) -> array<V>
+fn map.size<K, V>(id: map<K, V>) -> series int
+fn map.copy<K, V>(id: map<K, V>) -> map<K, V>
+fn map.clear<K, V>(id: map<K, V>) -> void
+fn map.put_all<K, V>(id: map<K, V>, id2: map<K, V>) -> void
+
+# --- matrix -----------------------------------------------------------------------------------------------------------
+fn matrix.new<T>(rows?: series int, columns?: series int, initial_value?: series T) -> matrix<T>
+fn matrix.get<T>(id: matrix<T>, row: series int, column: series int) -> series T
+fn matrix.set<T>(id: matrix<T>, row: series int, column: series int, value: series T) -> void
+fn matrix.fill<T>(id: matrix<T>, value: series T, from_row?: series int, to_row?: series int, from_column?: series int, to_column?: series int) -> void
+fn matrix.row<T>(id: matrix<T>, row: series int) -> array<T>
+fn matrix.col<T>(id: matrix<T>, column: series int) -> array<T>
+fn matrix.add_row<T>(id: matrix<T>, row?: series int, array_id?: array<T>) -> void
+fn matrix.add_col<T>(id: matrix<T>, column?: series int, array_id?: array<T>) -> void
+fn matrix.remove_row<T>(id: matrix<T>, row?: series int) -> array<T>
+fn matrix.remove_col<T>(id: matrix<T>, column?: series int) -> array<T>
+fn matrix.copy<T>(id: matrix<T>) -> matrix<T>
+fn matrix.submatrix<T>(id: matrix<T>, from_row?: series int, to_row?: series int, from_column?: series int, to_column?: series int) -> matrix<T>
+fn matrix.transpose<T>(id: matrix<T>) -> matrix<T>
+fn matrix.concat<T>(id1: matrix<T>, id2: matrix<T>) -> matrix<T>
+fn matrix.reverse<T>(id: matrix<T>) -> void
+fn matrix.rows<T>(id: matrix<T>) -> series int
+fn matrix.columns<T>(id: matrix<T>) -> series int
+fn matrix.elements_count<T>(id: matrix<T>) -> series int
+fn matrix.reshape<T>(id: matrix<T>, rows: series int, columns: series int) -> void
+fn matrix.swap_rows<T>(id: matrix<T>, row1: series int, row2: series int) -> void
+fn matrix.swap_columns<T>(id: matrix<T>, column1: series int, column2: series int) -> void
+fn matrix.is_square<T>(id: matrix<T>) -> series bool
+
+# corpus (pineforge): display.all (plot_simple_display) is passed to plot(display=...) (plot_display)
+subtype plot_simple_display plot_display
+
+# corpus (pineforge, published scripts): plotchar and plotshape plot a number as well (non-zero = true), array.sort takes
+# a series order (`array.sort(id, descending ? order.descending : order.ascending)`)
+retype plotchar.series: series int|float|bool
+retype plotshape.series: series int|float|bool
+retype array.sort.order: series sort_order
+
+# --- types the generated entries do not name ----------------------------------------------------------------------------
+type chart.point
+type footprint
+type volume_row

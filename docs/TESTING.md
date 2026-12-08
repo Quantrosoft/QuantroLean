@@ -145,6 +145,32 @@ input that is not valid Pine, listed with their reason in `<dir>/parse_report.md
 line; OpenPineScript records TradingView refusing the first). `discover.py` and `fetch.py` add the public GitHub
 repositories; a failure in a published script is a parser gap and gets fixed.
 
+## 11. Pine Script binder (needs step 10's corpora)
+
+The bind test parses and binds every `.pine` file under the given paths: names, types, qualifiers and every call
+against the built-in catalog. Scripts published on TradingView compiled there, so every error on one of them is a gap of
+the catalog or the binder. Over the two clones of step 10 and the published scripts of the large corpus (`hf.py` of
+step 10 puts them into `<dir>/huggingface/mrmegatelo__PineScripts-Permissive`), after step 1:
+
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet <dir>/huggingface/mrmegatelo__PineScripts-Permissive
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet ../pineforge-corpus
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine --expect-error v5-concepts-colors-04.pine --expect-error v5-faq-programming-00.pine --expect-error v5-faq-programming-02.pine --expect-error v5-language-enums-05.pine --expect-error v5-language-loops-04.pine --expect-error v5-language-operators-00.pine --expect-error v5-language-type-system-01.pine --expect-error v5-language-type-system-03.pine --expect-error v5-language-type-system-36.pine ../OpenPineScript/examples
+
+Expected on 08.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
+machine):
+- `[BINDTEST][END] files=7019 ok=5020 error=0 expected_error=0 missed_expected=0 unsupported=1999 parse_failed=0 internal=0 skipped=0 ...`
+- `[BINDTEST][END] files=320 ok=320 error=0 expected_error=0 missed_expected=0 unsupported=0 parse_failed=0 internal=0 skipped=0 ...`
+- `[BINDTEST][END] files=761 ok=549 error=0 expected_error=9 missed_expected=0 unsupported=203 parse_failed=0 internal=0 skipped=7 ...`
+
+`unsupported` counts the Pine v1-v4 scripts and the scripts that import a library (published: 1,216 and 783;
+documentation: 193 and 10). The nine `--expect-error` files are documentation examples that TradingView shows as
+compilation errors (an undeclared variable, variables used outside their scope, a `const` declaration of a series
+value, an `OscType2` passed as `OscType`, a float length, a series length where a simple one is needed, a simple title
+in `indicator()`); the binder must reject them, and one it accepts is counted in `missed_expected` and fails the run. The first line names the
+catalog's size (`[BINDTEST] catalog: 460 functions, 486 overloads, 390 variables and constants`); the report groups the
+first error of every script by its message with the names masked and prints examples (`--examples N`). Without
+`--quiet` it prints one line per script, `--all` every finding of every script.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

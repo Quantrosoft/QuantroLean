@@ -1,0 +1,1586 @@
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using QuantroLean.Pine.Builtins;
+using QuantroLean.Pine.Syntax;
+
+namespace QuantroLean.Pine.Binding
+{
+    /// <summary>
+    /// Binds a parsed Pine v5/v6 script: resolves every name (variables, parameters, loop counters, built-ins, user
+    /// functions and methods, user types and enums), gives every expression its type and qualifier, and checks every
+    /// call against the built-in catalog or the user function it reaches. Statements are bound top-down as TradingView
+    /// reads them: a name is visible after its declaration, a function body sees the globals declared before the
+    /// function. User functions are bound once per combination of argument types (see <see cref="FunctionInstance"/>).
+    /// <para>
+    /// A reassignment (`:=` or a compound assignment) gives a variable the strongest qualifier of the value assigned
+    /// and of the conditions the assignment depends on (the enclosing `if`, `switch` and loop heads), from that point
+    /// on: the reads before it keep the old qualifier, as a variable without `var` starts every bar from its
+    /// declaration (published: `methodvalue = input.float(29)`, then `if method == 'ATR'` /
+    /// `methodvalue := ta.atr(math.round(methodvalue))`, where ta.atr takes a simple length). A `var` / `varip`
+    /// variable keeps its value into the next bar, so its qualifier rises from the declaration on; a reassignment
+    /// inside a loop reaches the next iteration, so the qualifier rises from the start of the loop body, but not
+    /// before the loop (published: `ticker = ticker.new(...)` passed to request.security, later
+    /// `for i ...` / `ticker := array.get(tickers, i)`). Since such a reassignment can come after reads, the script is
+    /// bound again until no such qualifier rises (at most <see cref="MaxPasses"/> times). Constant values under
+    /// constant conditions keep a `var` simple (published: `var int hma1 = 10`, `if t_type == "Scalping"` /
+    /// `hma1 := 10`, then `ta.hma(close, hma1)`). Diagnostics do not stop the binder: an erroneous expression gets the
+    /// type `any`, which is accepted everywhere, so one mistake is reported once.
+    /// </para>
+    /// </summary>
+    public sealed class Binder
+    {
+        private const int MaxDiagnostics = 100;
+        private const int MaxPasses = 8;
+
+        private readonly ScriptNode _script;
+        private readonly BuiltinCatalog _catalog;
+        /// <summary>Qualifier raises found by earlier passes, keyed by where they apply (a `var` declaration, or the
+        /// loop a reassignment reaches round to), the declaration and the name.</summary>
+        private readonly IReadOnlyDictionary<(SyntaxNode, SyntaxNode, string), Qualifier> _reassigned;
+        private readonly Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier> _reassignedFound;
+        private readonly List<PineDiagnostic> _diagnostics = new List<PineDiagnostic>();
+        private readonly HashSet<string> _reported = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<UserFunction>> _functions = new Dictionary<string, List<UserFunction>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<UserFunction>> _methods = new Dictionary<string, List<UserFunction>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, UserType> _types = new Dictionary<string, UserType>(StringComparer.Ordinal);
+        private readonly Dictionary<string, EnumType> _enums = new Dictionary<string, EnumType>(StringComparer.Ordinal);
+        private readonly HashSet<string> _libraries = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<FunctionInstance> _instances = new List<FunctionInstance>();
+        private readonly BindingTable _globalTable = new BindingTable();
+        private readonly Scope _global = new Scope(null);
+        private Scope _scope;
+        private BindingTable _table;
+        private int _version;
+        private bool _dynamicRequests;
+        private int _globalOrder;
+        private int _functionOrder;
+        /// <summary>The loops around the statement being bound, within its function.</summary>
+        private List<SyntaxNode> _loops = new List<SyntaxNode>();
+        private FunctionInstance? _currentInstance;
+        private bool _qualifierRaised;
+        /// <summary>The strongest qualifier of the conditions the current statement depends on.</summary>
+        private Qualifier _context = Qualifier.Const;
+
+        private Binder(ScriptNode script, BuiltinCatalog catalog, Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier> reassigned)
+        {
+            _script = script;
+            _catalog = catalog;
+            _reassigned = reassigned;
+            _reassignedFound = new Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier>(reassigned);
+            _scope = _global;
+            _table = _globalTable;
+        }
+
+        /// <summary>Binds a script against the given catalog (the built-in one when null).</summary>
+        public static BoundScript Bind(ScriptNode script, BuiltinCatalog? catalog = null)
+        {
+            catalog ??= BuiltinCatalog.Default;
+            var reassigned = new Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier>();
+            for (int pass = 1; ; pass++)
+            {
+                var binder = new Binder(script, catalog, reassigned);
+                binder.Run();
+                if (!binder._qualifierRaised || pass == MaxPasses)
+                    return binder.Result();
+                reassigned = binder._reassignedFound;
+            }
+        }
+
+        private BoundScript Result() => new BoundScript
+        {
+            Syntax = _script,
+            Version = _version,
+            Diagnostics = _diagnostics,
+            Global = _globalTable,
+            Instances = _instances,
+            Types = _types,
+            Enums = _enums,
+        };
+
+        /// <summary>True when the script's request.*() calls are dynamic: in v6 unless the declaration says
+        /// `dynamic_requests = false`, in v5 only when it says `dynamic_requests = true` (reference: the
+        /// `dynamic_requests` parameter of indicator(), strategy() and library(); TradingView's v5 documentation
+        /// example `indicator("'series' arguments demo", dynamic_requests = true)` passes a series symbol to
+        /// request.security()). The argument is a const bool; a script that passes a named constant instead of
+        /// `true` / `false` gets the version's default.</summary>
+        private bool DynamicRequests()
+        {
+            foreach (var statement in _script.Statements)
+            {
+                if (statement is not ExpressionStatement { Expression: CallExpression { Callee: NameExpression { Name: "indicator" or "strategy" or "library" } } call })
+                    continue;
+                if (call.Arguments.FirstOrDefault(a => a.Name == "dynamic_requests")?.Value is LiteralExpression { Kind: LiteralKind.Bool } literal)
+                    return literal.Text == "true";
+                break;
+            }
+            return _version >= 6;
+        }
+
+        private void Run()
+        {
+            _version = _script.Version ?? 1;
+            if (_version < 5 || _version > 6)
+            {
+                Report(_script, DiagnosticSeverity.Unsupported, $"Pine v{_version} is not supported (v5 and v6 are)");
+                return;
+            }
+            _dynamicRequests = DynamicRequests();
+            foreach (var statement in _script.Statements)
+                BindStatement(statement, valueUsed: false);
+            // A function no call reaches is not bound: its body is checked per call, as an instance. TradingView
+            // compiled published libraries whose uncalled exported functions pass a float where the reference takes
+            // an int (`export oda(float val)` calls `ta.atr(val)`, `export iadx(float len = 21, float smooth = 21)`
+            // calls `ta.rma(DX, smooth)`) or an unqualified parameter where a simple one is needed.
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Diagnostics
+
+        private void Report(SyntaxNode node, DiagnosticSeverity severity, string message)
+        {
+            // A function bound for several argument types reports a mistake in its body once.
+            if (_diagnostics.Count >= MaxDiagnostics || !_reported.Add($"{node.Line},{node.Column},{message}"))
+                return;
+            _diagnostics.Add(new PineDiagnostic
+            {
+                File = _script.FileName,
+                Line = node.Line,
+                Column = node.Column,
+                Severity = severity,
+                Message = message,
+            });
+        }
+
+        private ExpressionInfo Error(SyntaxNode node, string message)
+        {
+            Report(node, DiagnosticSeverity.Error, message);
+            return ExpressionInfo.Any;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Statements
+
+        private ExpressionInfo? BindBlock(Block block, bool valueUsed)
+        {
+            var saved = _scope;
+            _scope = new Scope(saved);
+            ExpressionInfo? last = null;
+            for (int i = 0; i < block.Statements.Count; i++)
+                last = BindStatement(block.Statements[i], valueUsed && i == block.Statements.Count - 1);
+            _scope = saved;
+            return last;
+        }
+
+        private ExpressionInfo? BindStatement(Statement statement, bool valueUsed)
+        {
+            switch (statement)
+            {
+                case VariableDeclaration d:
+                    return BindDeclaration(d);
+                case Reassignment r:
+                    return BindReassignment(r.Target, r.Value, null, r);
+                case CompoundAssignment c:
+                    return BindReassignment(c.Target, c.Value, c.Operator, c);
+                case FunctionDefinition f:
+                    DefineFunction(f);
+                    return null;
+                case TypeDefinition t:
+                    DefineType(t);
+                    return null;
+                case EnumDefinition e:
+                    DefineEnum(e);
+                    return null;
+                case ImportStatement i:
+                    _libraries.Add(i.Alias ?? i.Library);
+                    Report(i, DiagnosticSeverity.Unsupported, $"library imports are not supported yet ({i.User}/{i.Library}/{i.Version})");
+                    return null;
+                case ExpressionStatement e:
+                    return BindExpression(e.Expression, valueUsed);
+                case BreakStatement:
+                case ContinueStatement:
+                    if (_loops.Count == 0)
+                        Error(statement, $"'{(statement is BreakStatement ? "break" : "continue")}' outside a loop");
+                    return null;
+                default:
+                    Error(statement, $"statement {statement.GetType().Name} is not supported");
+                    return null;
+            }
+        }
+
+        private void Declare(string name, PineType type, Qualifier qualifier, SymbolKind kind, DeclarationMode mode, SyntaxNode declaration)
+        {
+            if (name == "_")
+                return;
+            if (_scope.Symbols.ContainsKey(name))
+            {
+                Error(declaration, $"'{name}' is already declared in this scope");
+                return;
+            }
+            bool isGlobal = ReferenceEquals(_scope, _global);
+            _scope.Symbols[name] = new VariableSymbol
+            {
+                Name = name,
+                Kind = kind,
+                Mode = mode,
+                Type = type,
+                Qualifier = qualifier,
+                IsGlobal = isGlobal,
+                LoopDepth = _loops.Count,
+                DeclarationOrder = isGlobal ? ++_globalOrder : 0,
+                Declaration = declaration,
+            };
+        }
+
+        private ExpressionInfo BindDeclaration(VariableDeclaration d)
+        {
+            var init = BindExpression(d.Initializer);
+            if (d.IsTuple)
+            {
+                // A tuple declaration may take the first values of a longer tuple: published scripts write
+                // `[tmpValAlternative] = f()` with f returning two values, and 16 names for 22 values.
+                if (init.Type.Kind == TypeKind.Tuple && init.Type.Elements.Count >= d.Names.Count)
+                {
+                    for (int i = 0; i < d.Names.Count; i++)
+                    {
+                        var element = init.Type.Elements[i];
+                        var q = Reassigned(d, d.Names[i], element.Qualifier ?? init.Qualifier);
+                        Declare(d.Names[i], element.Type, q, SymbolKind.Variable, d.Mode, d);
+                    }
+                }
+                else
+                {
+                    if (init.Type.Kind != TypeKind.Any)
+                        Error(d, $"a tuple declaration of {d.Names.Count} names needs a tuple of at least {d.Names.Count} values, not {init.Type}");
+                    foreach (var name in d.Names)
+                        Declare(name, PineType.Any, Qualifier.Series, SymbolKind.Variable, d.Mode, d);
+                }
+                return init;
+            }
+
+            string variable = d.Names[0];
+            PineType? declared = d.Type is null ? null : ResolveType(d.Type);
+            PineType type = declared ?? init.Type;
+            if (init.Type.Kind == TypeKind.Void)
+            {
+                Error(d, $"'{variable}' cannot be assigned the result of a function that returns nothing");
+                type = declared ?? PineType.Any;
+            }
+            else if (declared is not null && !Accepts(declared, init.Type, null))
+                Error(d, $"cannot assign a value of type {init.Type} to '{variable}' of type {declared}");
+            else if (declared is null && init.Type.Kind == TypeKind.Na && d.Initializer is not NameExpression)
+                // Only a bare `x = na` needs a type keyword: a published script declares `___blank = c ? na : na`. Its
+                // type is unknown, so `any`.
+                type = PineType.Any;
+            else if (declared is null && init.Type.Kind == TypeKind.Na)
+            {
+                Error(d, $"'{variable}' = na needs a type keyword (`float {variable} = na`)");
+                type = PineType.Any;
+            }
+
+            // A value of type `any` (an imported library's result, or an expression already reported) has no known
+            // qualifier; when a declared type makes the variable concrete it takes the weakest one rather than cause
+            // a second error (published: `string futuresOnlyTicker = cot.COTTickerid(...)` passed as the symbol of
+            // request.security, which takes a simple string).
+            Qualifier qualifier = init.Type.Kind == TypeKind.Any && declared is not null ? Qualifier.Const : init.Qualifier;
+            if (d.Qualifier != TypeQualifier.None)
+            {
+                var written = ToQualifier(d.Qualifier);
+                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written)
+                    Error(d, $"'{variable}' is declared {Name(written)} but its value is {Name(init.Qualifier)}");
+                qualifier = written;
+            }
+            else
+                qualifier = Reassigned(d, variable, qualifier);
+            Declare(variable, type, qualifier, SymbolKind.Variable, d.Mode, d);
+            return new ExpressionInfo(type, qualifier);
+        }
+
+        /// <summary>The qualifier of a declared variable: its initial value's, raised by what an earlier pass found
+        /// assigned to it.</summary>
+        private Qualifier Reassigned(SyntaxNode declaration, string name, Qualifier initial) =>
+            _reassigned.TryGetValue((declaration, declaration, name), out var raised) ? Max(initial, raised) : initial;
+
+        /// <summary>Records what a reassignment gives a variable declared by a <see cref="VariableDeclaration"/>: the
+        /// reads after it see the raised qualifier; a raise of a `var` / `varip` variable asks for another pass that
+        /// applies it from the declaration on, one in a loop the declaration is outside of for a pass that applies it
+        /// from the start of that loop's body.</summary>
+        private void RecordReassignment(VariableSymbol symbol, Qualifier assigned, SyntaxNode node)
+        {
+            if (symbol.Declaration is not VariableDeclaration declaration)
+                return;
+            var q = Max(assigned, _context);
+            if (q <= symbol.Qualifier)
+                return;
+            if (declaration.Qualifier != TypeQualifier.None)
+            {
+                Error(node, $"'{symbol.Name}' is declared {Name(symbol.Qualifier)} but is assigned a {Name(q)} value");
+                return;
+            }
+            symbol.Qualifier = q;
+            SyntaxNode? at = declaration.Mode != DeclarationMode.None ? declaration
+                : _loops.Count > symbol.LoopDepth ? _loops[symbol.LoopDepth] : null;
+            if (at is null)
+                return;
+            var key = (at, (SyntaxNode)declaration, symbol.Name);
+            if (!_reassignedFound.TryGetValue(key, out var found) || found < q)
+            {
+                _reassignedFound[key] = q;
+                _qualifierRaised = true;
+            }
+        }
+
+        private ExpressionInfo BindReassignment(Expression target, Expression valueExpression, CompoundOperator? op, Statement statement)
+        {
+            var value = BindExpression(valueExpression);
+            ExpressionInfo targetInfo;
+            if (target is NameExpression n)
+            {
+                var symbol = _scope.Lookup(n.Name);
+                if (symbol is null)
+                {
+                    targetInfo = _catalog.TryGetVariable(n.Name, out _) || n.Name == "na"
+                        ? Error(n, $"the built-in variable '{n.Name}' cannot be modified")
+                        : Error(n, $"undeclared identifier '{n.Name}'");
+                    Record(n, targetInfo);
+                    return value;
+                }
+                if (symbol.IsGlobal && _currentInstance is not null)
+                    Error(n, $"cannot modify the global variable '{n.Name}' in a function");
+                targetInfo = new ExpressionInfo(symbol.Type, symbol.Qualifier, symbol);
+                Record(n, targetInfo);
+            }
+            else if (target is MemberAccessExpression m)
+                targetInfo = BindExpression(m);
+            else
+            {
+                Error(target, "the left side of an assignment must be a variable or a field");
+                return value;
+            }
+
+            var assigned = value;
+            if (op is not null)
+                assigned = BinaryResult(statement, ToBinary(op.Value), targetInfo, value);
+            if (assigned.Type.Kind == TypeKind.Void)
+                Error(statement, "cannot assign the result of a function that returns nothing");
+            else if (!Accepts(targetInfo.Type, assigned.Type, null))
+                Error(statement, $"cannot assign a value of type {assigned.Type} to a variable of type {targetInfo.Type}");
+            if (targetInfo.Target is VariableSymbol variable)
+                RecordReassignment(variable, assigned.Qualifier, statement);
+            // The value of a reassignment is the variable's (a function ending in `x := na` returns x's type).
+            return new ExpressionInfo(targetInfo.Type.Kind == TypeKind.Any ? assigned.Type : targetInfo.Type, Max(targetInfo.Qualifier, assigned.Qualifier), targetInfo.Target);
+        }
+
+        private static BinaryOperator ToBinary(CompoundOperator op) => op switch
+        {
+            CompoundOperator.Add => BinaryOperator.Add,
+            CompoundOperator.Subtract => BinaryOperator.Subtract,
+            CompoundOperator.Multiply => BinaryOperator.Multiply,
+            CompoundOperator.Divide => BinaryOperator.Divide,
+            _ => BinaryOperator.Modulo,
+        };
+
+        private void DefineFunction(FunctionDefinition f)
+        {
+            if (!ReferenceEquals(_scope, _global))
+                Error(f, $"the function '{f.Name}' must be declared in the global scope");
+            var parameterTypes = new List<PineType?>();
+            foreach (var p in f.Parameters)
+            {
+                parameterTypes.Add(p.Type is null ? null : ResolveType(p.Type));
+                if (p.Default is not null)
+                    BindExpression(p.Default);
+            }
+            var function = new UserFunction { Definition = f, ParameterTypes = parameterTypes, VisibleGlobals = _globalOrder, Order = ++_functionOrder };
+            if (f.IsMethod)
+            {
+                if (f.Parameters.Count == 0 || parameterTypes[0] is null)
+                    Error(f, $"the method '{f.Name}' needs a typed first parameter");
+                Add(_methods, f.Name, function);
+            }
+            Add(_functions, f.Name, function);
+        }
+
+        private static void Add(Dictionary<string, List<UserFunction>> table, string name, UserFunction function)
+        {
+            if (!table.TryGetValue(name, out var list))
+                table[name] = list = new List<UserFunction>();
+            list.Insert(0, function);
+        }
+
+        private void DefineType(TypeDefinition t)
+        {
+            if (_types.ContainsKey(t.Name) || _enums.ContainsKey(t.Name))
+            {
+                Error(t, $"the type '{t.Name}' is already declared");
+                return;
+            }
+            var type = new UserType { Name = t.Name };
+            _types[t.Name] = type;
+            foreach (var field in t.Fields)
+            {
+                PineType fieldType = PineType.Any;
+                var value = field.Default is null ? null : BindExpression(field.Default);
+                if (field.Type is not null)
+                    fieldType = ResolveType(field.Type);
+                // A field without a type keyword has its default's type: published scripts declare `active = false`
+                // and `ACTION_BUY = "buy"` in a type.
+                else if (value is not null && value.Type.Kind is not (TypeKind.Na or TypeKind.Void))
+                    fieldType = value.Type;
+                else
+                    Error(field, $"the field '{field.Name}' of '{t.Name}' needs a type");
+                if (value is not null && !Accepts(fieldType, value.Type, null))
+                    Error(field, $"the default of '{t.Name}.{field.Name}' has type {value.Type}, not {fieldType}");
+                type.Fields.Add(new UserField { Name = field.Name, Type = fieldType, HasDefault = field.Default is not null, IsVarip = field.IsVarip });
+            }
+        }
+
+        private void DefineEnum(EnumDefinition e)
+        {
+            if (_types.ContainsKey(e.Name) || _enums.ContainsKey(e.Name))
+            {
+                Error(e, $"the type '{e.Name}' is already declared");
+                return;
+            }
+            var type = new EnumType { Name = e.Name };
+            foreach (var member in e.Members)
+            {
+                if (type.Members.Contains(member.Name))
+                    Error(member, $"'{member.Name}' is already a member of '{e.Name}'");
+                type.Members.Add(member.Name);
+                if (member.Title is not null)
+                {
+                    var title = BindExpression(member.Title);
+                    if (!Accepts(PineType.String, title.Type, null) || title.Qualifier != Qualifier.Const && title.Type.Kind != TypeKind.Any)
+                        Error(member, $"the title of '{e.Name}.{member.Name}' must be a const string");
+                }
+            }
+            _enums[e.Name] = type;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Types written in the script
+
+        private PineType ResolveType(TypeReference r)
+        {
+            PineType type;
+            var primitive = PineType.Primitive(r.Name);
+            if (primitive is not null && primitive.Kind != TypeKind.Any && primitive.Kind != TypeKind.Na && primitive.Kind != TypeKind.Void)
+                type = primitive;
+            else if (r.Name == "array" && r.TypeArguments.Count == 1)
+                type = PineType.ArrayOf(ResolveType(r.TypeArguments[0]));
+            else if (r.Name == "matrix" && r.TypeArguments.Count == 1)
+                type = PineType.MatrixOf(ResolveType(r.TypeArguments[0]));
+            else if (r.Name == "map" && r.TypeArguments.Count == 2)
+                type = PineType.MapOf(ResolveType(r.TypeArguments[0]), ResolveType(r.TypeArguments[1]));
+            else if (_types.TryGetValue(r.Name, out var udt))
+                type = PineType.Of(udt);
+            else if (_enums.TryGetValue(r.Name, out var enumType))
+                type = PineType.Of(enumType);
+            else if (_catalog.IsType(r.Name))
+                type = PineType.Named(r.Name);
+            else if (r.Name.Contains('.') && _libraries.Contains(r.Name.Substring(0, r.Name.IndexOf('.'))))
+                type = PineType.Any;
+            else
+            {
+                Error(r, $"unknown type '{r}'");
+                type = PineType.Any;
+            }
+            return r.IsArray ? PineType.ArrayOf(type) : type;
+        }
+
+        private static Qualifier ToQualifier(TypeQualifier q) => q switch
+        {
+            TypeQualifier.Const => Qualifier.Const,
+            TypeQualifier.Input => Qualifier.Input,
+            TypeQualifier.Simple => Qualifier.Simple,
+            _ => Qualifier.Series,
+        };
+
+        private static string Name(Qualifier q) => q.ToString().ToLowerInvariant();
+
+        private static Qualifier Max(Qualifier a, Qualifier b) => a > b ? a : b;
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Expressions
+
+        private void Record(Expression expression, ExpressionInfo info) => _table.Set(expression, info);
+
+        private ExpressionInfo BindExpression(Expression expression, bool valueUsed = true)
+        {
+            var info = expression switch
+            {
+                LiteralExpression l => new ExpressionInfo(l.Kind switch
+                {
+                    LiteralKind.Int => PineType.Int,
+                    LiteralKind.Float => PineType.Float,
+                    LiteralKind.String => PineType.String,
+                    LiteralKind.Bool => PineType.Bool,
+                    _ => PineType.Color,
+                }, Qualifier.Const),
+                NameExpression n => BindName(n),
+                MemberAccessExpression m => BindMember(m),
+                HistoryExpression h => BindHistory(h),
+                UnaryExpression u => BindUnary(u),
+                BinaryExpression b => BinaryResult(b, b.Operator, BindExpression(b.Left), BindExpression(b.Right)),
+                ConditionalExpression c => BindConditional(c),
+                CallExpression c => BindCall(c),
+                TupleExpression t => BindTuple(t),
+                IfExpression i => BindIf(i, valueUsed),
+                ForToExpression f => BindForTo(f, valueUsed),
+                ForInExpression f => BindForIn(f, valueUsed),
+                WhileExpression w => BindWhile(w, valueUsed),
+                SwitchExpression s => BindSwitch(s, valueUsed),
+                OnceExpression o => BindOnce(o, valueUsed),
+                _ => Error(expression, $"expression {expression.GetType().Name} is not supported"),
+            };
+            Record(expression, info);
+            return info;
+        }
+
+        private ExpressionInfo BindName(NameExpression n)
+        {
+            var symbol = _scope.Lookup(n.Name);
+            if (symbol is not null)
+                return new ExpressionInfo(symbol.Type, symbol.Qualifier, symbol);
+            if (n.Name == "na")
+                return new ExpressionInfo(PineType.Na, Qualifier.Const);
+            if (_catalog.TryGetVariable(n.Name, out var builtin))
+                return new ExpressionInfo(builtin.Type, builtin.Qualifier ?? Qualifier.Series, n.Name);
+            if (_libraries.Contains(n.Name))
+                return ExpressionInfo.Any;
+            if (_global.Symbols.ContainsKey(n.Name))
+                return Error(n, $"'{n.Name}' is declared after the function that uses it");
+            if (_types.ContainsKey(n.Name) || _enums.ContainsKey(n.Name) || _catalog.IsNamespace(n.Name))
+                return Error(n, $"'{n.Name}' is a type or namespace, not a value");
+            if (_functions.ContainsKey(n.Name) || _catalog.HasFunction(n.Name))
+                return Error(n, $"the function '{n.Name}' is used without a call");
+            return Error(n, $"undeclared identifier '{n.Name}'");
+        }
+
+        private static string? DottedPath(Expression e) => e switch
+        {
+            NameExpression n => n.Name,
+            MemberAccessExpression m => DottedPath(m.Target) is string t ? t + "." + m.Member : null,
+            _ => null,
+        };
+
+        private static string Root(string path) => path.IndexOf('.') is int dot && dot > 0 ? path.Substring(0, dot) : path;
+
+        /// <summary>True when the dotted path starts at a declared name (a variable or parameter), not at a built-in
+        /// namespace, a type or a library.</summary>
+        private bool StartsAtValue(string path) => _scope.Lookup(Root(path)) is not null;
+
+        private ExpressionInfo BindMember(MemberAccessExpression m)
+        {
+            string? path = DottedPath(m);
+            // A built-in wins over a variable of the same name as its namespace: published scripts declare `size`,
+            // `color`, `timeframe` or `extend` and still read `size.tiny`, `color.black`, `timeframe.period`.
+            if (path is not null && path.Contains('.') && _catalog.TryGetVariable(path, out var shadowed) && !_libraries.Contains(Root(path)))
+                return new ExpressionInfo(shadowed.Type, shadowed.Qualifier ?? Qualifier.Series, path);
+            if (path is not null && !StartsAtValue(path))
+            {
+                string root = Root(path);
+                if (_libraries.Contains(root))
+                    return ExpressionInfo.Any;
+                if (_enums.TryGetValue(root, out var enumType) && m.Target is NameExpression)
+                {
+                    if (!enumType.Members.Contains(m.Member))
+                        return Error(m, $"'{m.Member}' is not a member of the enum '{root}'");
+                    return new ExpressionInfo(PineType.Of(enumType), Qualifier.Const, enumType);
+                }
+                if (_catalog.TryGetVariable(path, out var builtin))
+                    return new ExpressionInfo(builtin.Type, builtin.Qualifier ?? Qualifier.Series, path);
+                if (_catalog.HasFunction(path))
+                    return Error(m, $"the function '{path}' is used without a call");
+                if (_catalog.IsNamespace(path) || _types.ContainsKey(path))
+                    return Error(m, $"'{path}' is a namespace or type, not a value");
+                if (!_catalog.TryGetVariable(root, out _) && root != "na")
+                    return Error(m, $"unknown built-in '{path}'");
+            }
+            var target = BindExpression(m.Target);
+            return MemberOf(target, m);
+        }
+
+        private ExpressionInfo MemberOf(ExpressionInfo target, MemberAccessExpression m)
+        {
+            var type = target.Type;
+            switch (type.Kind)
+            {
+                case TypeKind.Any:
+                    return ExpressionInfo.Any;
+                case TypeKind.Udt:
+                    var field = type.Udt!.Field(m.Member);
+                    if (field is null)
+                        return Error(m, $"'{type.Name}' has no field '{m.Member}'");
+                    return new ExpressionInfo(field.Type, Qualifier.Series, field);
+                case TypeKind.Named when type.Name == "chart.point":
+                    return m.Member switch
+                    {
+                        "index" or "time" => new ExpressionInfo(PineType.Int, Qualifier.Series),
+                        "price" => new ExpressionInfo(PineType.Float, Qualifier.Series),
+                        _ => Error(m, $"chart.point has no field '{m.Member}'"),
+                    };
+                default:
+                    return Error(m, $"a value of type {type} has no member '{m.Member}'");
+            }
+        }
+
+        private ExpressionInfo BindHistory(HistoryExpression h)
+        {
+            var target = BindExpression(h.Target);
+            var offset = BindExpression(h.Offset);
+            // v5 takes a float offset: 39 published v5 scripts index with a float variable (`close[shfBr]` with
+            // `shfBr = cond ? lngVN1 : 0`). How TradingView turns it into a bar count is to be measured before the
+            // runtime executes it.
+            bool floatOffset = _version <= 5 && offset.Type.Kind == TypeKind.Float;
+            if (offset.Type.Kind != TypeKind.Int && offset.Type.Kind != TypeKind.Any && !floatOffset)
+                Error(h.Offset, $"the history offset must be an int, not {offset.Type}");
+            if (target.Type.Kind == TypeKind.Void || target.Type.Kind == TypeKind.Tuple)
+                return Error(h, $"the history operator [] cannot be applied to {target.Type}");
+            return new ExpressionInfo(target.Type, Qualifier.Series, target.Target);
+        }
+
+        private bool IsCondition(PineType type) =>
+            type.Kind == TypeKind.Bool || type.Kind == TypeKind.Any || type.Kind == TypeKind.Na || _version <= 5 && type.IsNumeric;
+
+        private void CheckCondition(ExpressionInfo info, SyntaxNode node)
+        {
+            if (!IsCondition(info.Type))
+                Error(node, $"a value of type {info.Type} cannot be used as a condition");
+        }
+
+        private ExpressionInfo BindUnary(UnaryExpression u)
+        {
+            var operand = BindExpression(u.Operand);
+            var t = operand.Type;
+            if (t.Kind == TypeKind.Any)
+                return new ExpressionInfo(u.Operator == UnaryOperator.Not ? PineType.Bool : PineType.Any, operand.Qualifier);
+            if (u.Operator == UnaryOperator.Not)
+            {
+                CheckCondition(operand, u);
+                return new ExpressionInfo(PineType.Bool, operand.Qualifier);
+            }
+            // A unary + on a string is the string: published scripts write `"text " + + str.tostring(x)`.
+            if (u.Operator != UnaryOperator.Minus && t.Kind == TypeKind.String)
+                return new ExpressionInfo(t, operand.Qualifier);
+            if (!t.IsNumeric && t.Kind != TypeKind.Na)
+                return Error(u, $"the operator {(u.Operator == UnaryOperator.Minus ? "-" : "+")} needs a number, not {t}");
+            return new ExpressionInfo(t, operand.Qualifier);
+        }
+
+        private static bool IsDisplay(PineType t) => t.Kind == TypeKind.Named && (t.Name == "plot_display" || t.Name == "plot_simple_display");
+
+        private ExpressionInfo BinaryResult(SyntaxNode node, BinaryOperator op, ExpressionInfo left, ExpressionInfo right)
+        {
+            var q = Max(left.Qualifier, right.Qualifier);
+            PineType l = left.Type, r = right.Type;
+            bool comparison = op is BinaryOperator.Equal or BinaryOperator.NotEqual or BinaryOperator.Less or BinaryOperator.LessEqual
+                or BinaryOperator.Greater or BinaryOperator.GreaterEqual;
+            bool logical = op is BinaryOperator.And or BinaryOperator.Or;
+            if (l.Kind == TypeKind.Any || r.Kind == TypeKind.Any)
+                return new ExpressionInfo(comparison || logical ? PineType.Bool : PineType.Any, q);
+            if (l.Kind == TypeKind.Void || r.Kind == TypeKind.Void)
+                return Error(node, "an operand returns nothing");
+            if (logical)
+            {
+                if (!IsCondition(l) || !IsCondition(r))
+                    return Error(node, $"'{(op == BinaryOperator.And ? "and" : "or")}' needs bool operands, not {l} and {r}");
+                return new ExpressionInfo(PineType.Bool, q);
+            }
+            if (op is BinaryOperator.Equal or BinaryOperator.NotEqual)
+            {
+                if (CommonType(l, r) is null)
+                    return Error(node, $"cannot compare {l} with {r}");
+                return new ExpressionInfo(PineType.Bool, q);
+            }
+            if (comparison)
+            {
+                bool ok = (l.IsNumeric || l.Kind == TypeKind.Na) && (r.IsNumeric || r.Kind == TypeKind.Na)
+                    || l.Kind == TypeKind.String && r.Kind == TypeKind.String;
+                if (!ok)
+                    return Error(node, $"cannot order {l} and {r}");
+                return new ExpressionInfo(PineType.Bool, q);
+            }
+            if (op == BinaryOperator.Add && (l.Kind == TypeKind.String || r.Kind == TypeKind.String))
+            {
+                if ((l.Kind == TypeKind.String || l.Kind == TypeKind.Na) && (r.Kind == TypeKind.String || r.Kind == TypeKind.Na))
+                    return new ExpressionInfo(PineType.String, q);
+                return Error(node, $"cannot add {l} and {r} (str.tostring converts a number)");
+            }
+            if ((op == BinaryOperator.Add || op == BinaryOperator.Subtract) && IsDisplay(l) && IsDisplay(r))
+                return new ExpressionInfo(PineType.Named("plot_display"), q);
+            bool numeric = (l.IsNumeric || l.Kind == TypeKind.Na) && (r.IsNumeric || r.Kind == TypeKind.Na);
+            if (!numeric)
+                return Error(node, $"the operator {Symbol(op)} needs numbers, not {l} and {r}");
+            PineType result;
+            if (l.Kind == TypeKind.Na && r.Kind == TypeKind.Na)
+                result = PineType.Na;
+            else if (l.Kind == TypeKind.Float || r.Kind == TypeKind.Float)
+                result = PineType.Float;
+            else if (op == BinaryOperator.Divide)
+                // v5 truncates int / int (published v5 scripts assign `len / 2` to int variables and pass it as
+                // a length); v6 divides fractionally.
+                result = _version <= 5 ? PineType.Int : PineType.Float;
+            else
+                result = PineType.Int;
+            return new ExpressionInfo(result, q);
+        }
+
+        private static string Symbol(BinaryOperator op) => op switch
+        {
+            BinaryOperator.Add => "+",
+            BinaryOperator.Subtract => "-",
+            BinaryOperator.Multiply => "*",
+            BinaryOperator.Divide => "/",
+            BinaryOperator.Modulo => "%",
+            _ => op.ToString(),
+        };
+
+        /// <summary>The type two values have together (branches, `?:`, `==`): na takes the other's type, int widens to
+        /// float; null when they have none.</summary>
+        private PineType? CommonType(PineType a, PineType b)
+        {
+            if (a.Equals(b))
+                return a;
+            if (a.Kind == TypeKind.Any || b.Kind == TypeKind.Any)
+                return PineType.Any;
+            if (a.Kind == TypeKind.Na)
+                return b;
+            if (b.Kind == TypeKind.Na)
+                return a;
+            if (a.IsNumeric && b.IsNumeric)
+                return PineType.Float;
+            // v5 casts numbers to bool implicitly; published v5 scripts mix bool and int branches (`c ? flag : 0`)
+            // and compare bools with ints (`isBullish[1] == 0`).
+            if (_version <= 5 && (a.Kind == TypeKind.Bool && b.IsNumeric || b.Kind == TypeKind.Bool && a.IsNumeric))
+                return PineType.Bool;
+            if (a.Kind == TypeKind.Named && b.Kind == TypeKind.Named)
+            {
+                if (_catalog.IsSubtype(a.Name, b.Name))
+                    return b;
+                if (_catalog.IsSubtype(b.Name, a.Name))
+                    return a;
+            }
+            // Tuples element by element: a function returns `[float(na), float(na)]` in one branch and
+            // `[gradient, intercept]` or `[0, 0]` in another (published scripts).
+            if (a.Kind == TypeKind.Tuple && b.Kind == TypeKind.Tuple && a.Elements.Count == b.Elements.Count)
+            {
+                var elements = new List<QualifiedType>();
+                for (int i = 0; i < a.Elements.Count; i++)
+                {
+                    var common = CommonType(a.Elements[i].Type, b.Elements[i].Type);
+                    if (common is null)
+                        return null;
+                    var qa = a.Elements[i].Qualifier;
+                    var qb = b.Elements[i].Qualifier;
+                    elements.Add(new QualifiedType(qa is null ? qb : qb is null ? qa : Max(qa.Value, qb.Value), common));
+                }
+                return PineType.TupleOf(elements);
+            }
+            // Containers element by element: an element type `any` (unknown) takes the other's, int widens to float
+            // (published scripts: `cond ? matrix.row(m, i) : array.new_int()`, `array.get(c ? floats : ints, i)`).
+            if (a.Kind == b.Kind && a.Kind is TypeKind.Array or TypeKind.Matrix or TypeKind.Map)
+            {
+                var arguments = new List<PineType>();
+                for (int i = 0; i < a.Arguments.Count; i++)
+                {
+                    PineType x = a.Arguments[i], y = b.Arguments[i];
+                    var common = x.Kind == TypeKind.Any ? y : y.Kind == TypeKind.Any ? x : CommonType(x, y);
+                    if (common is null)
+                        return null;
+                    arguments.Add(common);
+                }
+                return a.Kind switch
+                {
+                    TypeKind.Array => PineType.ArrayOf(arguments[0]),
+                    TypeKind.Matrix => PineType.MatrixOf(arguments[0]),
+                    _ => PineType.MapOf(arguments[0], arguments[1]),
+                };
+            }
+            return null;
+        }
+
+        private ExpressionInfo BindConditional(ConditionalExpression c)
+        {
+            var condition = BindExpression(c.Condition);
+            CheckCondition(condition, c.Condition);
+            var whenTrue = BindExpression(c.WhenTrue);
+            var whenFalse = BindExpression(c.WhenFalse);
+            var type = CommonType(whenTrue.Type, whenFalse.Type);
+            if (type is null)
+                return Error(c, $"the branches of ?: have different types, {whenTrue.Type} and {whenFalse.Type}");
+            return new ExpressionInfo(type, Max(condition.Qualifier, Max(whenTrue.Qualifier, whenFalse.Qualifier)));
+        }
+
+        private ExpressionInfo BindTuple(TupleExpression t)
+        {
+            var elements = t.Elements.Select(e => BindExpression(e)).ToList();
+            var q = elements.Count == 0 ? Qualifier.Const : elements.Max(e => e.Qualifier);
+            return new ExpressionInfo(PineType.TupleOf(elements.Select(e => e.QualifiedType).ToList()), q);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Control structures: their value is the value of the last statement of the branch taken
+
+        /// <summary>The value of several branches; incompatible types are an error only where the value is used.</summary>
+        private ExpressionInfo BranchValue(SyntaxNode node, Qualifier condition, IReadOnlyList<ExpressionInfo?> branches, bool valueUsed)
+        {
+            PineType? type = null;
+            var q = condition;
+            foreach (var branch in branches)
+            {
+                var t = branch?.Type ?? PineType.Void;
+                if (branch is not null)
+                    q = Max(q, branch.Qualifier);
+                if (type is null)
+                {
+                    type = t;
+                    continue;
+                }
+                var common = t.Kind == TypeKind.Void || type.Kind == TypeKind.Void ? (t.Equals(type) ? t : null) : CommonType(type, t);
+                if (common is null)
+                {
+                    if (valueUsed)
+                        return Error(node, $"the branches return different types, {type} and {t}");
+                    return new ExpressionInfo(PineType.Void, q);
+                }
+                type = common;
+            }
+            return new ExpressionInfo(type ?? PineType.Void, q);
+        }
+
+        private ExpressionInfo BindIf(IfExpression i, bool valueUsed)
+        {
+            var condition = BindExpression(i.Condition);
+            CheckCondition(condition, i.Condition);
+            var saved = _context;
+            _context = Max(saved, condition.Qualifier);
+            var branches = new List<ExpressionInfo?> { BindBlock(i.Then, valueUsed) };
+            if (i.Else is not null)
+                branches.Add(BindBlock(i.Else, valueUsed));
+            _context = saved;
+            return BranchValue(i, condition.Qualifier, branches, valueUsed);
+        }
+
+        /// <summary>Binds a loop body; `head` is the strongest qualifier of what decides how often it runs. The
+        /// variables a later statement of the body raises (found by an earlier pass) are raised from its start.</summary>
+        private ExpressionInfo BindLoopBody(SyntaxNode loop, Block body, bool valueUsed, Qualifier head)
+        {
+            foreach (var ((at, declaration, name), raised) in _reassigned)
+                if (ReferenceEquals(at, loop) && _scope.Lookup(name) is { } symbol && ReferenceEquals(symbol.Declaration, declaration))
+                    symbol.Qualifier = Max(symbol.Qualifier, raised);
+            var saved = _context;
+            _context = Max(saved, head);
+            _loops.Add(loop);
+            var value = BindBlock(body, valueUsed);
+            _loops.RemoveAt(_loops.Count - 1);
+            _context = saved;
+            return value is null ? new ExpressionInfo(PineType.Void, Qualifier.Series) : new ExpressionInfo(value.Type, Qualifier.Series, value.Target);
+        }
+
+        private ExpressionInfo BindForTo(ForToExpression f, bool valueUsed)
+        {
+            var from = BindExpression(f.From);
+            var to = BindExpression(f.To);
+            var step = f.Step is null ? null : BindExpression(f.Step);
+            foreach (var bound in new[] { from, to, step })
+                if (bound is not null && !bound.Type.IsNumeric && bound.Type.Kind != TypeKind.Any && bound.Type.Kind != TypeKind.Na)
+                    Error(f, $"the bounds of a for loop must be numbers, not {bound.Type}");
+            // The counter is int unless the start or the step is a float; a float end does not make it one. Measured
+            // on the published corpus: with the end counted too, 36 scripts more fail on `src[k]` in
+            // `for k = 0 to period - 1` (period float) and 6 on an int argument (`array.get(y, i)` in
+            // `for i = 1 to length - 1`, a `table.cell` column).
+            bool isFloat = from.Type.Kind == TypeKind.Float || step?.Type.Kind == TypeKind.Float;
+            var counterType = f.CounterType is null ? (isFloat ? PineType.Float : PineType.Int) : ResolveType(f.CounterType);
+            var saved = _scope;
+            _scope = new Scope(saved);
+            Declare(f.Counter, counterType, Qualifier.Series, SymbolKind.LoopCounter, f.CounterMode, f);
+            var value = BindLoopBody(f, f.Body, valueUsed, Max(from.Qualifier, Max(to.Qualifier, step?.Qualifier ?? Qualifier.Const)));
+            _scope = saved;
+            return value;
+        }
+
+        private ExpressionInfo BindForIn(ForInExpression f, bool valueUsed)
+        {
+            var iterable = BindExpression(f.Iterable);
+            var t = iterable.Type;
+            var targets = new List<PineType>();
+            switch (t.Kind)
+            {
+                case TypeKind.Array:
+                    if (f.Targets.Count == 2)
+                        targets.Add(PineType.Int);
+                    targets.Add(t.Arguments[0]);
+                    break;
+                case TypeKind.Matrix:
+                    if (f.Targets.Count == 2)
+                        targets.Add(PineType.Int);
+                    targets.Add(PineType.ArrayOf(t.Arguments[0]));
+                    break;
+                case TypeKind.Map:
+                    targets.Add(t.Arguments[0]);
+                    targets.Add(t.Arguments[1]);
+                    break;
+                case TypeKind.Any:
+                    targets.AddRange(f.Targets.Select(_ => PineType.Any));
+                    break;
+                default:
+                    Error(f.Iterable, $"a for...in loop needs an array, a matrix or a map, not {t}");
+                    targets.AddRange(f.Targets.Select(_ => PineType.Any));
+                    break;
+            }
+            if (targets.Count != f.Targets.Count)
+            {
+                Error(f, $"a for...in loop over {t} needs {targets.Count} loop variable(s)");
+                targets = f.Targets.Select(_ => PineType.Any).ToList();
+            }
+            var saved = _scope;
+            _scope = new Scope(saved);
+            for (int i = 0; i < f.Targets.Count; i++)
+            {
+                var type = i == f.Targets.Count - 1 && f.CounterType is not null ? ResolveType(f.CounterType) : targets[i];
+                Declare(f.Targets[i], type, Qualifier.Series, SymbolKind.LoopCounter, f.CounterMode, f);
+            }
+            var value = BindLoopBody(f, f.Body, valueUsed, iterable.Qualifier);
+            _scope = saved;
+            return value;
+        }
+
+        private ExpressionInfo BindWhile(WhileExpression w, bool valueUsed)
+        {
+            var condition = BindExpression(w.Condition);
+            CheckCondition(condition, w.Condition);
+            return BindLoopBody(w, w.Body, valueUsed, condition.Qualifier);
+        }
+
+        private ExpressionInfo BindSwitch(SwitchExpression s, bool valueUsed)
+        {
+            var subject = s.Subject is null ? null : BindExpression(s.Subject);
+            var q = subject?.Qualifier ?? Qualifier.Const;
+            var branches = new List<ExpressionInfo?>();
+            foreach (var c in s.Cases)
+            {
+                if (c.Pattern is not null)
+                {
+                    var pattern = BindExpression(c.Pattern);
+                    q = Max(q, pattern.Qualifier);
+                    if (subject is not null)
+                    {
+                        if (CommonType(subject.Type, pattern.Type) is null)
+                            Error(c.Pattern, $"a case of type {pattern.Type} cannot match a switch on {subject.Type}");
+                    }
+                    else
+                        CheckCondition(pattern, c.Pattern);
+                }
+                var savedContext = _context;
+                _context = Max(savedContext, q);
+                branches.Add(BindBlock(c.Body, valueUsed));
+                _context = savedContext;
+            }
+            return BranchValue(s, q, branches, valueUsed);
+        }
+
+        private ExpressionInfo BindOnce(OnceExpression o, bool valueUsed)
+        {
+            if (o.Condition is not null)
+                CheckCondition(BindExpression(o.Condition), o.Condition);
+            var value = BindBlock(o.Body, valueUsed);
+            return value is null ? new ExpressionInfo(PineType.Void, Qualifier.Series) : new ExpressionInfo(value.Type, Qualifier.Series);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Calls
+
+        private sealed record BoundArgument(string? Name, ExpressionInfo Info, SyntaxNode Node);
+
+        private ExpressionInfo BindCall(CallExpression c)
+        {
+            var typeArguments = c.TypeArguments.Select(ResolveType).ToList();
+            var args = c.Arguments.Select(a => new BoundArgument(a.Name, BindExpression(a.Value), a)).ToList();
+            switch (c.Callee)
+            {
+                case NameExpression n:
+                {
+                    // User functions overload a built-in of the same name without hiding it: a published script
+                    // declares `nz(string _src, string _replacement)` and still calls `nz(this.execution, _autoplay)`
+                    // with bools.
+                    bool builtinToo = _catalog.HasFunction(n.Name);
+                    if (_functions.TryGetValue(n.Name, out var user) && Visible(user) is { Count: > 0 } visible
+                        && CallUser(c, n.Name, visible, args, report: !builtinToo) is { } called)
+                        return called;
+                    if (builtinToo)
+                        return CallBuiltin(c, n.Name, args, typeArguments)!;
+                    if (_libraries.Contains(n.Name))
+                        return ExpressionInfo.Any;
+                    if (_types.ContainsKey(n.Name))
+                        return Error(c, $"'{n.Name}' is a type; its constructor is {n.Name}.new()");
+                    return Error(c, $"could not find function '{n.Name}'");
+                }
+                case MemberAccessExpression m:
+                {
+                    string? path = DottedPath(m);
+                    // As for variables, a built-in function wins over a variable named like its namespace
+                    // (`str.split(str, " - ")` with a string variable `str`).
+                    if (path is not null && _catalog.HasFunction(path) && !_libraries.Contains(Root(path)) && !_types.ContainsKey(Root(path)))
+                        return CallBuiltin(c, path, args, typeArguments)!;
+                    // So does a library function over a variable named like the library's alias: a published script
+                    // imports `TradingPortfolio/1 as portfolio`, declares `var float[] portfolio = portfolio.init()`
+                    // and calls `portfolio.set_balance(portfolio, ...)`.
+                    if (path is not null && _libraries.Contains(Root(path)))
+                        return ExpressionInfo.Any;
+                    // A user type's constructor wins over a variable of the same name: a published script keeps a
+                    // `var lab = array.new<lab>()` and calls `lab.unshift(lab.new(...))`.
+                    if (m.Target is NameExpression typeName && _types.TryGetValue(typeName.Name, out var named)
+                        && (m.Member == "new" || m.Member == "copy" && args.Count == 1))
+                        return CallTypeMember(c, named, m.Member, args);
+                    if (path is not null && !StartsAtValue(path))
+                    {
+                        string root = Root(path);
+                        if (_libraries.Contains(root))
+                            return ExpressionInfo.Any;
+                        if (_types.TryGetValue(root, out var udt) && m.Target is NameExpression)
+                            return CallTypeMember(c, udt, m.Member, args);
+                        if (_types.ContainsKey(path) || _enums.ContainsKey(root))
+                            return Error(c, $"'{path}' is not a function");
+                        if (_catalog.IsNamespace(Root(path)) && !_catalog.TryGetVariable(DottedPath(m.Target)!, out _))
+                            return Error(c, $"could not find function '{path}'");
+                    }
+                    var receiver = BindExpression(m.Target);
+                    var withReceiver = new List<BoundArgument> { new BoundArgument(null, receiver, m.Target) };
+                    withReceiver.AddRange(args);
+                    string? ns = receiver.Type.Kind == TypeKind.Any ? null : MethodNamespace(receiver.Type);
+                    bool builtinMethod = ns is not null && _catalog.IsMethod(ns + "." + m.Member);
+                    if (_methods.TryGetValue(m.Member, out var methods))
+                    {
+                        var applicable = Visible(methods).Where(f => f.ParameterTypes.Count > 0 && f.ParameterTypes[0] is PineType t0 && Accepts(t0, receiver.Type, null)).ToList();
+                        // A user method that does not take these arguments leaves the call to the built-in method of
+                        // the same name (a published script declares `method push(array<ZigzagObject> arr, val,
+                        // maxItems)` and calls `this.drawings.push(obj)`), and on a receiver of unknown type (an
+                        // imported library's object: `zigZag.update()`) to that type's own method.
+                        bool fallback = builtinMethod || receiver.Type.Kind == TypeKind.Any;
+                        if (applicable.Count > 0 && CallUser(c, m.Member, applicable, withReceiver, report: !fallback) is { } user)
+                            return user;
+                    }
+                    if (receiver.Type.Kind == TypeKind.Any)
+                        return ExpressionInfo.Any;
+                    // Every object of a user type has the method copy() (published: `sr.state.copy()`).
+                    if (receiver.Type.Kind == TypeKind.Udt && m.Member == "copy" && args.Count == 0)
+                        return new ExpressionInfo(receiver.Type, Qualifier.Series, receiver.Type.Udt);
+                    // An imported library may export the method, also one named like a built-in method with other
+                    // parameters (`x.float().equal(0)`, `_closeDv.dvs()`, and `positiveStDevs.push(stdevSrc,
+                    // stdevLength)` with HeWhoMustNotBeNamed/arraymethods imported, in published scripts); its
+                    // signature is unknown until imports are supported.
+                    if (builtinMethod && CallBuiltin(c, ns + "." + m.Member, withReceiver, typeArguments, report: _libraries.Count == 0) is { } builtin)
+                        return builtin;
+                    if (_libraries.Count > 0)
+                        return ExpressionInfo.Any;
+                    return Error(c, $"could not find method '{m.Member}' for a value of type {receiver.Type}");
+                }
+                default:
+                    BindExpression(c.Callee);
+                    return Error(c, "only functions can be called");
+            }
+        }
+
+        /// <summary>The user functions a call in the current body can reach: all at global level, inside a function
+        /// only those declared before it (so never itself).</summary>
+        private List<UserFunction> Visible(List<UserFunction> functions) =>
+            _currentInstance is null ? functions : functions.Where(f => f.Order < _currentInstance.Function.Order).ToList();
+
+        private static string? MethodNamespace(PineType t) => t.Kind switch
+        {
+            TypeKind.Array => "array",
+            TypeKind.Matrix => "matrix",
+            TypeKind.Map => "map",
+            TypeKind.Named => t.Name,
+            _ => null,
+        };
+
+        /// <summary>`T.new(...)` (fields in order, all optional), `T.copy(object)`, or a method called on the type.</summary>
+        private ExpressionInfo CallTypeMember(CallExpression c, UserType udt, string member, List<BoundArgument> args)
+        {
+            var type = PineType.Of(udt);
+            if (member == "new")
+            {
+                int position = 0;
+                foreach (var arg in args)
+                {
+                    UserField? field;
+                    if (arg.Name is null)
+                        field = position < udt.Fields.Count ? udt.Fields[position++] : null;
+                    else
+                        field = udt.Field(arg.Name);
+                    if (field is null)
+                        return Error(arg.Node, arg.Name is null ? $"{udt.Name}.new() has {udt.Fields.Count} fields" : $"'{udt.Name}' has no field '{arg.Name}'");
+                    if (!Accepts(field.Type, arg.Info.Type, null))
+                        return Error(arg.Node, $"the field '{udt.Name}.{field.Name}' has type {field.Type}, not {arg.Info.Type}");
+                }
+                return new ExpressionInfo(type, Qualifier.Series, udt);
+            }
+            if (member == "copy")
+            {
+                if (args.Count != 1 || !Accepts(type, args[0].Info.Type, null))
+                    return Error(c, $"{udt.Name}.copy() takes one {udt.Name}");
+                return new ExpressionInfo(type, Qualifier.Series, udt);
+            }
+            if (_methods.TryGetValue(member, out var methods) && Visible(methods) is { Count: > 0 } visibleMethods)
+                return CallUser(c, member, visibleMethods, args)!;
+            return Error(c, $"'{udt.Name}' has no function '{member}'");
+        }
+
+        // --- built-in calls --------------------------------------------------------------------------------------
+
+        /// <summary>Calls the cheapest overload that takes the arguments; when none does, reports it (or, with
+        /// `report: false`, returns null).</summary>
+        private ExpressionInfo? CallBuiltin(CallExpression c, string name, List<BoundArgument> args, List<PineType> typeArguments, bool report = true)
+        {
+            var overloads = _catalog.Functions(name, _version, _dynamicRequests);
+            if (overloads.Count == 0)
+                return Error(c, $"'{name}' does not exist in Pine v{_version}");
+            ExpressionInfo? best = null;
+            int bestCost = int.MaxValue;
+            string? reason = null;
+            foreach (var overload in overloads)
+            {
+                var result = TryMatch(overload, args, typeArguments, out int cost, out string? why);
+                if (result is null)
+                {
+                    reason ??= why;
+                    continue;
+                }
+                if (cost < bestCost)
+                {
+                    best = result;
+                    bestCost = cost;
+                }
+            }
+            if (best is null)
+            {
+                if (!report)
+                    return null;
+                string shown = string.Join(", ", args.Select(a => (a.Name is null ? "" : a.Name + "=") + a.Info));
+                return Error(c, overloads.Count == 1
+                    ? $"cannot call '{name}' with ({shown}): {reason}"
+                    : $"no overload of '{name}' takes ({shown}); first mismatch: {reason}");
+            }
+            return best;
+        }
+
+        private ExpressionInfo? TryMatch(CatalogFunction f, List<BoundArgument> args, List<PineType> typeArguments, out int cost, out string? reason)
+        {
+            cost = 0;
+            reason = null;
+            var bindings = new Dictionary<string, PineType>(StringComparer.Ordinal);
+            if (typeArguments.Count > 0)
+            {
+                if (typeArguments.Count != f.TypeParameters.Count)
+                {
+                    reason = $"'{f.Name}' takes {f.TypeParameters.Count} type argument(s)";
+                    return null;
+                }
+                for (int i = 0; i < typeArguments.Count; i++)
+                    bindings[f.TypeParameters[i]] = typeArguments[i];
+            }
+
+            var parameters = f.Parameters;
+            var assigned = new List<BoundArgument>?[parameters.Count];
+            int next = 0;
+            foreach (var arg in args)
+            {
+                int index;
+                if (arg.Name is null)
+                {
+                    if (next >= parameters.Count)
+                    {
+                        reason = $"too many arguments ({parameters.Count} parameters)";
+                        return null;
+                    }
+                    index = next;
+                    if (!parameters[next].Variadic)
+                        next++;
+                }
+                else
+                {
+                    index = -1;
+                    for (int i = 0; i < parameters.Count; i++)
+                        if (parameters[i].Name == arg.Name)
+                            index = i;
+                    if (index < 0)
+                    {
+                        reason = $"no parameter named '{arg.Name}'";
+                        return null;
+                    }
+                    // A named argument given twice is accepted, as TradingView accepts it (published strategies pass
+                    // default_qty_type twice); both values are checked.
+                }
+                (assigned[index] ??= new List<BoundArgument>()).Add(arg);
+            }
+            for (int i = 0; i < parameters.Count; i++)
+                if (assigned[i] is null && !parameters[i].Optional && !parameters[i].Variadic)
+                {
+                    reason = $"the argument '{parameters[i].Name}' is missing";
+                    return null;
+                }
+
+            var resultQualifier = Qualifier.Const;
+            bool anyFloat = false;
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                if (assigned[i] is null)
+                    continue;
+                var p = parameters[i];
+                foreach (var arg in assigned[i]!)
+                {
+                    var a = arg.Info;
+                    if (!Accepts(p.Type.Type, a.Type, bindings, ref cost))
+                    {
+                        reason = $"'{p.Name}' expects {p.Type.Type}, got {a.Type}";
+                        return null;
+                    }
+                    if (a.Type.Kind != TypeKind.Any && p.Type.Qualifier is Qualifier expected && a.Qualifier > expected)
+                    {
+                        reason = $"'{p.Name}' expects {Name(expected)} {p.Type.Type}, got {Name(a.Qualifier)} {a.Type}";
+                        return null;
+                    }
+                    resultQualifier = Max(resultQualifier, a.Qualifier);
+                    if (ContainsFloat(a.Type))
+                        anyFloat = true;
+                }
+            }
+
+            var type = Substitute(f.Return.Type, bindings, anyFloat);
+            var qualifier = f.Return.Qualifier ?? resultQualifier;
+            if ((f.Name == "input" || f.Name == "input.enum") && assigned[0] is { } defval)
+            {
+                var d = defval[0].Info;
+                type = d.Type.Kind == TypeKind.Na ? PineType.Any : d.Type;
+                qualifier = d.Qualifier == Qualifier.Series ? Qualifier.Series : Qualifier.Input;
+            }
+            // request.security_lower_tf of a tuple returns a tuple of arrays, one per element (reference); of an
+            // expression of unknown type (an imported library's function) it may be either.
+            if (f.Name == "request.security_lower_tf" && type.Kind == TypeKind.Array && type.Arguments[0].Kind == TypeKind.Any)
+                type = PineType.Any;
+            if (type.Kind == TypeKind.Array && type.Arguments[0].Kind == TypeKind.Tuple)
+                type = PineType.TupleOf(type.Arguments[0].Elements.Select(e => new QualifiedType(Qualifier.Series, PineType.ArrayOf(e.Type))).ToList());
+            if (type.Kind == TypeKind.Tuple && qualifier == Qualifier.Series)
+                type = PineType.TupleOf(type.Elements.Select(e => new QualifiedType(Qualifier.Series, e.Type)).ToList());
+            return new ExpressionInfo(type, qualifier, f);
+        }
+
+        private static bool ContainsFloat(PineType t) =>
+            t.Kind == TypeKind.Float || t.Arguments.Any(ContainsFloat) || t.Elements.Any(e => ContainsFloat(e.Type));
+
+        /// <summary>Replaces type parameters by their bindings (unbound: any); a union result becomes int or float.</summary>
+        private static PineType Substitute(PineType t, Dictionary<string, PineType> bindings, bool anyFloat)
+        {
+            switch (t.Kind)
+            {
+                case TypeKind.TypeParameter:
+                    return bindings.TryGetValue(t.Name, out var bound) && bound.Kind != TypeKind.Na ? bound : PineType.Any;
+                case TypeKind.Array:
+                    return PineType.ArrayOf(Substitute(t.Arguments[0], bindings, anyFloat));
+                case TypeKind.Matrix:
+                    return PineType.MatrixOf(Substitute(t.Arguments[0], bindings, anyFloat));
+                case TypeKind.Map:
+                    return PineType.MapOf(Substitute(t.Arguments[0], bindings, anyFloat), Substitute(t.Arguments[1], bindings, anyFloat));
+                case TypeKind.Tuple:
+                    return PineType.TupleOf(t.Elements.Select(e => new QualifiedType(e.Qualifier, Substitute(e.Type, bindings, anyFloat))).ToList());
+                case TypeKind.Union:
+                    if (t.Arguments.All(a => a.IsNumeric))
+                        return anyFloat ? PineType.Float : PineType.Int;
+                    return PineType.Any;
+                default:
+                    return t;
+            }
+        }
+
+        // --- type compatibility ----------------------------------------------------------------------------------
+
+        private bool Accepts(PineType expected, PineType actual, Dictionary<string, PineType>? bindings)
+        {
+            int cost = 0;
+            return Accepts(expected, actual, bindings, ref cost);
+        }
+
+        /// <summary>True when a value of type `actual` may be passed or assigned where `expected` is required: equal
+        /// types, int where float is expected, na anywhere, `any` on either side, a numeric value as a bool in v5,
+        /// a named subtype; type parameters bind on first use. `cost` counts the conversions.</summary>
+        private bool Accepts(PineType expected, PineType actual, Dictionary<string, PineType>? bindings, ref int cost)
+        {
+            if (actual.Kind == TypeKind.Any || expected.Kind == TypeKind.Any)
+            {
+                cost++;
+                return true;
+            }
+            if (actual.Kind == TypeKind.Na)
+                return expected.Kind != TypeKind.Void;
+            switch (expected.Kind)
+            {
+                case TypeKind.TypeParameter:
+                    if (bindings is null)
+                        return true;
+                    if (!bindings.TryGetValue(expected.Name, out var bound) || bound.Kind == TypeKind.Na)
+                    {
+                        bindings[expected.Name] = actual;
+                        return true;
+                    }
+                    if (Accepts(bound, actual, null, ref cost))
+                        return true;
+                    if (bound.Kind == TypeKind.Int && actual.Kind == TypeKind.Float)
+                    {
+                        bindings[expected.Name] = PineType.Float;
+                        return true;
+                    }
+                    return false;
+                case TypeKind.Union:
+                    foreach (var alternative in expected.Arguments)
+                    {
+                        int c = 0;
+                        if (Accepts(alternative, actual, bindings, ref c))
+                        {
+                            cost += c;
+                            return true;
+                        }
+                    }
+                    return false;
+                case TypeKind.Float:
+                    if (actual.Kind == TypeKind.Int)
+                    {
+                        cost++;
+                        return true;
+                    }
+                    return actual.Kind == TypeKind.Float;
+                case TypeKind.Bool:
+                    // A number taken as a bool costs more than an int taken as a float: TradingView's v5 release notes
+                    // overload `mult(float x1, float x2)` and `mult(bool x1, bool x2)` and plot `mult(7, 4)` as a
+                    // number, the float overload.
+                    if (_version <= 5 && actual.IsNumeric)
+                    {
+                        cost += 2;
+                        return true;
+                    }
+                    return actual.Kind == TypeKind.Bool;
+                case TypeKind.Array:
+                case TypeKind.Matrix:
+                case TypeKind.Map:
+                    if (actual.Kind != expected.Kind)
+                        return false;
+                    for (int i = 0; i < expected.Arguments.Count; i++)
+                        if (!AcceptsElement(expected.Arguments[i], actual.Arguments[i], bindings, ref cost))
+                            return false;
+                    return true;
+                case TypeKind.Named:
+                    return actual.Kind == TypeKind.Named && _catalog.IsSubtype(actual.Name, expected.Name);
+                case TypeKind.Tuple:
+                    if (actual.Kind != TypeKind.Tuple || actual.Elements.Count != expected.Elements.Count)
+                        return false;
+                    for (int i = 0; i < expected.Elements.Count; i++)
+                        if (!Accepts(expected.Elements[i].Type, actual.Elements[i].Type, bindings, ref cost))
+                            return false;
+                    return true;
+                default:
+                    return expected.Equals(actual);
+            }
+        }
+
+        /// <summary>Element types of arrays, matrices and maps must match, except that an array of int is accepted
+        /// where an array of float is expected (6 published scripts pass `array<int>` to a `float[]` parameter of their
+        /// own functions), and in v5 numbers as bools; a type parameter binds, a union takes any of its members.</summary>
+        private bool AcceptsElement(PineType expected, PineType actual, Dictionary<string, PineType>? bindings, ref int cost)
+        {
+            if (expected.Kind == TypeKind.Any || actual.Kind == TypeKind.Any)
+                return true;
+            if (expected.Kind == TypeKind.Float && actual.Kind == TypeKind.Int)
+            {
+                cost++;
+                return true;
+            }
+            // v5 takes numbers as bools here too: a published script passes `array.new_float(7)` to an `array<bool>`
+            // field of its type's constructor.
+            if (_version <= 5 && expected.Kind == TypeKind.Bool && actual.IsNumeric)
+            {
+                cost += 2;
+                return true;
+            }
+            if (expected.Kind == TypeKind.TypeParameter)
+            {
+                if (bindings is null)
+                    return true;
+                if (!bindings.TryGetValue(expected.Name, out var bound) || bound.Kind == TypeKind.Na)
+                {
+                    bindings[expected.Name] = actual;
+                    return true;
+                }
+                // `matrix.add_row(floatMatrix, i, array.from(1, 2, 3))` in a published script: int elements widen too.
+                return bound.Equals(actual) || bound.Kind == TypeKind.Float && actual.Kind == TypeKind.Int;
+            }
+            if (expected.Kind == TypeKind.Union)
+            {
+                foreach (var alternative in expected.Arguments)
+                    if (AcceptsElement(alternative, actual, bindings, ref cost))
+                        return true;
+                return false;
+            }
+            if (expected.Kind is TypeKind.Array or TypeKind.Matrix or TypeKind.Map)
+                return Accepts(expected, actual, bindings, ref cost);
+            if (expected.Kind == TypeKind.Named)
+                return actual.Kind == TypeKind.Named && _catalog.IsSubtype(actual.Name, expected.Name);
+            return expected.Equals(actual);
+        }
+
+        // --- user function calls ---------------------------------------------------------------------------------
+
+        /// <summary>Calls the candidate that takes the arguments with the fewest conversions (the latest declared
+        /// on a tie); when none does, reports it (or, with `report: false`, returns null for the caller to try
+        /// something else). A published library overloads `history(int src, ...)`, `history(float src, ...)` and
+        /// `history(bool src, ...)` and calls it with `volume`: the float overload, not the bool one v5 would also
+        /// accept.</summary>
+        private ExpressionInfo? CallUser(CallExpression c, string name, List<UserFunction> candidates, List<BoundArgument> args, bool report = true)
+        {
+            string? reason = null;
+            UserFunction? best = null;
+            List<QualifiedType>? bestParameters = null;
+            int bestCost = int.MaxValue;
+            foreach (var function in candidates)
+            {
+                var parameters = function.Definition.Parameters;
+                var assigned = new BoundArgument?[parameters.Count];
+                int next = 0;
+                bool ok = true;
+                foreach (var arg in args)
+                {
+                    int index = arg.Name is null ? next++ : parameters.FindIndex(p => p.Name == arg.Name);
+                    if (index < 0 || index >= parameters.Count || assigned[index] is not null)
+                    {
+                        reason = arg.Name is null ? $"'{name}' takes {parameters.Count} argument(s)" : $"'{name}' has no parameter '{arg.Name}'";
+                        ok = false;
+                        break;
+                    }
+                    assigned[index] = arg;
+                }
+                if (!ok)
+                    continue;
+                var instanceParameters = new List<QualifiedType>();
+                int cost = 0;
+                for (int i = 0; i < parameters.Count && ok; i++)
+                {
+                    var declared = function.ParameterTypes[i];
+                    var p = parameters[i];
+                    ExpressionInfo? value = assigned[i]?.Info;
+                    if (value is null)
+                    {
+                        if (p.Default is null)
+                        {
+                            reason = $"the argument '{p.Name}' of '{name}' is missing";
+                            ok = false;
+                            break;
+                        }
+                        value = _globalTable[p.Default] ?? ExpressionInfo.Any;
+                    }
+                    if (declared is not null && !Accepts(declared, value.Type, null, ref cost))
+                    {
+                        reason = $"'{p.Name}' of '{name}' expects {declared}, got {value.Type}";
+                        ok = false;
+                        break;
+                    }
+                    var written = p.Qualifier == TypeQualifier.None ? (Qualifier?)null : ToQualifier(p.Qualifier);
+                    // The qualifier keyword of an array, matrix or map parameter does not limit the argument: a
+                    // published script passes `d = matrix.new<float>(5, 5, close[1])` to `simple matrix<float>`.
+                    if (written is Qualifier w && value.Type.Kind != TypeKind.Any && !IsCollection(value.Type) && value.Qualifier > w)
+                    {
+                        reason = $"'{p.Name}' of '{name}' expects {Name(w)}, got {Name(value.Qualifier)}";
+                        ok = false;
+                        break;
+                    }
+                    // Overloads that differ in qualifiers only: the tightest wins (a published library declares
+                    // `extract_first_symbol(simple string symbol, ...)` and `(series string symbol, ...)`, and passes
+                    // the simple result on to a `simple string` parameter).
+                    if (written is Qualifier tight && value.Type.Kind != TypeKind.Any && !IsCollection(value.Type))
+                        cost += (int)tight - (int)value.Qualifier;
+                    var type = declared ?? (value.Type.Kind == TypeKind.Na ? PineType.Any : value.Type);
+                    instanceParameters.Add(new QualifiedType(written ?? value.Qualifier, type));
+                }
+                if (!ok || cost >= bestCost)
+                    continue;
+                best = function;
+                bestParameters = instanceParameters;
+                bestCost = cost;
+            }
+            if (best is null)
+                return report ? Error(c, reason ?? $"cannot call '{name}'") : null;
+            var instance = Instantiate(best, bestParameters!);
+            if (instance is null)
+                return Error(c, $"'{name}' calls itself; Pine functions cannot be recursive");
+            return new ExpressionInfo(instance.Result.Type, instance.Result.Qualifier ?? Qualifier.Series, instance);
+        }
+
+        private static bool IsCollection(PineType t) => t.Kind is TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
+
+        /// <summary>The instance of a user function for the given parameter types, bound on first use; null when the
+        /// function is being bound (a recursive call).</summary>
+        private FunctionInstance? Instantiate(UserFunction function, List<QualifiedType> parameters)
+        {
+            string key = string.Join(",", parameters);
+            var existing = function.Instances.FirstOrDefault(i => i.Key == key);
+            if (existing is not null)
+                return existing.IsBinding ? null : existing;
+
+            var instance = new FunctionInstance { Function = function, Parameters = parameters };
+            function.Instances.Add(instance);
+            _instances.Add(instance);
+
+            var savedScope = _scope;
+            var savedTable = _table;
+            var savedLoops = _loops;
+            var savedContext = _context;
+            var savedInstance = _currentInstance;
+            _scope = new Scope(_global, isFunction: true, visibleGlobals: function.VisibleGlobals);
+            _table = instance.Table;
+            _loops = new List<SyntaxNode>();
+            _context = Qualifier.Const;
+            _currentInstance = instance;
+            instance.IsBinding = true;
+            try
+            {
+                var definition = function.Definition;
+                for (int i = 0; i < definition.Parameters.Count; i++)
+                    Declare(definition.Parameters[i].Name, parameters[i].Type, parameters[i].Qualifier ?? Qualifier.Series, SymbolKind.Parameter, DeclarationMode.None, definition.Parameters[i]);
+                var value = BindBlock(definition.Body, valueUsed: false);
+                instance.Result = value is null ? new QualifiedType(Qualifier.Series, PineType.Void) : value.QualifiedType;
+            }
+            finally
+            {
+                instance.IsBinding = false;
+                _scope = savedScope;
+                _table = savedTable;
+                _loops = savedLoops;
+                _context = savedContext;
+                _currentInstance = savedInstance;
+            }
+            return instance;
+        }
+    }
+}

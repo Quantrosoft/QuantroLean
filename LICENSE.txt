@@ -25,8 +25,8 @@ SOFTWARE.
 Bundled and third-party components
 -------------------------------------------------------------------------------
 
-The MIT License above covers the source code of this repository. Two things it
-does not cover:
+The MIT License above covers the source code of this repository. What it does
+not cover, or covers under another copyright:
 
 * The NinjaTrader 8 gateway binaries in src/Brokerages/NinjaTrader8/gateway/
   (NinjaTrader8.Gateway.exe, NinjaTrader8.Gateway.exe.config, nt8native.dll) are
@@ -39,3 +39,8 @@ does not cover:
   Apache License 2.0 and are restored from NuGet, not redistributed here; the LZMA
   SDK compiled into the Dukascopy data source (src/DataSources/Dukascopy/Lzma) is
   in the public domain.
+
+* The Pine built-in catalog src/Pine/PineCompiler/Builtins/builtins.generated.txt
+  is generated from pineDocs.json of frizLabz-FFriZz/PineScript-v6-vscode
+  (names, parameters and types of TradingView's Pine v6 reference as data),
+  licensed under the MIT License, Copyright (c) 2023 FFriZz at frizLabz.
