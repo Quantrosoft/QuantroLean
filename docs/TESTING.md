@@ -100,6 +100,29 @@ ticks of the contract. The connect log line names the gateway protocol and versi
 was not built for aborts the run with a message naming both versions. It places no orders (read-only); the market must
 be open for ticks. Stop with Ctrl+C.
 
+## 10. Pine Script parser (network for the two clones only)
+
+The parse test runs over two public corpora that are not part of this repository: the pineforge corpus (Apache-2.0;
+312 Pine v6 strategies with TradingView trade lists) and the TradingView documentation examples collected by
+OpenPineScript (GPL-3.0; only its `examples` folder is read, nothing of it is built or copied). Clone them next to the
+repository:
+
+    git clone https://github.com/pineforge-4pass/pineforge-corpus.git ../pineforge-corpus
+    git clone https://github.com/be-thomas/OpenPineScript.git ../OpenPineScript
+
+Then, after step 1:
+
+    tests/PineCompiler.ParseTest/bin/Debug/PineCompiler.ParseTest --quiet ../pineforge-corpus
+    tests/PineCompiler.ParseTest/bin/Debug/PineCompiler.ParseTest --quiet ../OpenPineScript/examples --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine
+
+Expected (exit code 0 for both; `ms` varies):
+- `[PARSETEST][END] files=320 parsed=320 failed=0 skipped=0 ms=...`
+- `[PARSETEST][END] files=761 parsed=761 failed=0 skipped=7 ms=...`
+
+The seven skipped files are documentation extracts that are not complete Pine code; every other file parses. A failure
+is printed as `file(line,column): error: detail` and counted in a summary by detail. Without `--quiet` the test prints
+one `ok` line per file with the script version and the statement count; `--dump` prints the syntax tree instead.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

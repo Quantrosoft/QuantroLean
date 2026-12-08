@@ -69,6 +69,10 @@ whose indentation is not a multiple of four continues the line above; inside `( 
 space; a line that starts with an operator that cannot start a statement (`?`, `:`, `and`, `or`, comparisons, `*`, `/`,
 `%`) or that follows a line ending in an operator, `=`, `:=`, `,` or `.` continues the line above. Blank and comment-only
 lines carry no structure; `//@version=N` is read; other `//@...` lines are kept as annotations of the next statement.
+A single-line string literal wraps the same way (deprecated on TradingView): the break and the indentation of the
+wrapped line become one space and no line terminator is added, as the Pine manual specifies (Concepts / Strings).
+Several statements may share one line, separated by commas (`fast = 12, slow = 26`), as TradingView's documentation
+examples do.
 
 The parser accepts the whole language surface of Pine v6 and the older versions whose syntax is a subset of it:
 
@@ -152,8 +156,9 @@ process running Lean in-process, as the optimizer expects.
 
 ## Verification
 
-1. Parser: every `.pine` file of the pineforge corpus (320 files) and of TradingView's documentation examples parses
-   (`tests/PineCompiler.ParseTest`); a parse error names file, line and column.
+1. Parser: every `.pine` file of the pineforge corpus (320 files) and every TradingView documentation example that is
+   Pine code (761 of the 768 collected by OpenPineScript) parses (`tests/PineCompiler.ParseTest`); a parse error names
+   file, line and column.
 2. Per-bar values: a script's plots against the plot columns of TradingView's chart export, bar by bar, with an absolute
    and a relative tolerance, failing when fewer bars were compared than the chart has.
 3. Trades: the trade list against TradingView's "List of Trades" export, trade by trade (number, type, time, signal,
@@ -176,7 +181,10 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 
 ## Status
 
-- Front end: lexer, parser and syntax tree are in; the parse test runs over the corpora named above.
+- Front end: lexer, parser and syntax tree are in. `tests/PineCompiler.ParseTest` parses all 320 strategies of the
+  pineforge corpus and 761 of the 768 TradingView documentation examples collected by OpenPineScript; the 7 remaining
+  files are documentation extracts that are not complete Pine code and are skipped by name (command, names and expected
+  output in `docs/TESTING.md`, step 10).
 - Everything from the binder on is design only (this document).
 
 ## License

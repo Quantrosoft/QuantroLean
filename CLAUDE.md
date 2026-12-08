@@ -31,6 +31,9 @@ See the feature table in `README.md`. In short:
   (`src/DataSources/Dukascopy`), referenced by the launcher and downloader, so a clone downloads out of the box.
 - **Monte Carlo** analysis of a strategy: resampling the closed trades (`tools/MonteCarlo`), and re-running the
   backtest on synthetic price paths (`tools/MonteCarloSpp`).
+- **Pine Script (TradingView) strategies on Lean** (`src/Pine`, in progress): an own compiler with a Roslyn back end
+  and a runtime, to be driven by the optimizer and the WfoCore walk-forward and verified against TradingView's chart
+  and trade-list exports. Today: lexer, parser and syntax tree with a parse test; design in `src/Pine/README.md`.
 
 ## Build
 
@@ -154,6 +157,19 @@ returns. Both tools are an independent implementation from the methods' textbook
 
     cd tools/MonteCarlo/bin/Debug
     MonteCarlo --trades trades.csv --method bootstrap --iterations 2000 --seed 42 --html
+
+## Pine Script (TradingView) on Lean
+
+`src/Pine` is the Pine Script sub-project: `PineCompiler` (lexer, parser and syntax tree today; binder, code generator
+and Roslyn driver next), then the runtime with TradingView's broker-emulator rules, the Lean host and a WfoCore host,
+all described in `src/Pine/README.md`. Rules: a construct the engine cannot execute as TradingView does is refused at
+compile time with file, line and column, never approximated silently; ideas may come from the open Pine
+implementations named there, code never (MIT); test inputs that are not ours (the pineforge corpus, TradingView's
+documentation examples) stay outside the repository and are passed by path. The parse test:
+
+    tests/PineCompiler.ParseTest/bin/Debug/PineCompiler.ParseTest [--quiet] [--skip <file name>]... <file-or-directory>...
+
+Exit code 0 = every file parsed; the commands and expected numbers are in `docs/TESTING.md`, step 10.
 
 ## Reporting results
 

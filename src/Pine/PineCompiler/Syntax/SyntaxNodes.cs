@@ -1,0 +1,312 @@
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+
+namespace QuantroLean.Pine.Syntax
+{
+    // The syntax tree of a Pine script. Statements are the lines of a script or block; `if`, `for`, `while`, `switch`
+    // and `once` are expressions (their last statement is their value), as in Pine itself. Every node keeps the 1-based
+    // line and column of its first token for diagnostics.
+
+    /// <summary>Base of every node: its start position in the source.</summary>
+    public abstract class SyntaxNode
+    {
+        public int Line { get; set; }
+        public int Column { get; set; }
+    }
+
+    /// <summary>A whole script: its `//@version` (null when the annotation is absent) and its top-level statements.</summary>
+    public sealed class ScriptNode : SyntaxNode
+    {
+        public required string FileName { get; init; }
+        public int? Version { get; init; }
+        public List<Statement> Statements { get; } = new List<Statement>();
+    }
+
+    /// <summary>An indented block of statements, or the single statement of a one-line body.</summary>
+    public sealed class Block : SyntaxNode
+    {
+        public List<Statement> Statements { get; } = new List<Statement>();
+    }
+
+    public abstract class Statement : SyntaxNode
+    {
+        /// <summary>`//@...` lines written directly above the statement (without the `//@`).</summary>
+        public IReadOnlyList<string> Annotations { get; set; } = Array.Empty<string>();
+    }
+
+    /// <summary>`var` keeps the value across bars, `varip` also across intrabar updates.</summary>
+    public enum DeclarationMode { None, Var, Varip }
+
+    /// <summary>Pine's type qualifiers in declarations and parameters (`const`, `input`, `simple`, `series`).</summary>
+    public enum TypeQualifier { None, Const, Input, Simple, Series }
+
+    /// <summary>A type as written: `float`, `array&lt;float&gt;`, `map&lt;string, int&gt;`, `line[]`, `lib.Point`.</summary>
+    public sealed class TypeReference : SyntaxNode
+    {
+        public required string Name { get; init; }
+        public List<TypeReference> TypeArguments { get; } = new List<TypeReference>();
+        public bool IsArray { get; set; }
+
+        public override string ToString() =>
+            Name + (TypeArguments.Count > 0 ? "<" + string.Join(", ", TypeArguments) + ">" : "") + (IsArray ? "[]" : "");
+    }
+
+    /// <summary>`[export] [var|varip] [qualifier] [type] name = expr` or the tuple form `[a, b] = expr`.</summary>
+    public sealed class VariableDeclaration : Statement
+    {
+        public bool IsExport { get; init; }
+        public DeclarationMode Mode { get; init; }
+        public TypeQualifier Qualifier { get; init; }
+        public TypeReference? Type { get; init; }
+        public List<string> Names { get; } = new List<string>();
+        public bool IsTuple { get; init; }
+        public required Expression Initializer { get; init; }
+    }
+
+    /// <summary>`target := value`.</summary>
+    public sealed class Reassignment : Statement
+    {
+        public required Expression Target { get; init; }
+        public required Expression Value { get; init; }
+    }
+
+    public enum CompoundOperator { Add, Subtract, Multiply, Divide, Modulo }
+
+    /// <summary>`target += value` and the other compound assignments.</summary>
+    public sealed class CompoundAssignment : Statement
+    {
+        public required Expression Target { get; init; }
+        public CompoundOperator Operator { get; init; }
+        public required Expression Value { get; init; }
+    }
+
+    /// <summary>A parameter of a user function: `[qualifier] [type] name [= default]`.</summary>
+    public sealed class Parameter : SyntaxNode
+    {
+        public TypeQualifier Qualifier { get; init; }
+        public TypeReference? Type { get; init; }
+        public required string Name { get; init; }
+        public Expression? Default { get; init; }
+    }
+
+    /// <summary>`[export] [method] name(params) => body`; a one-line body is a block with one statement.</summary>
+    public sealed class FunctionDefinition : Statement
+    {
+        public bool IsExport { get; init; }
+        public bool IsMethod { get; init; }
+        public required string Name { get; init; }
+        public required List<Parameter> Parameters { get; init; }
+        public required Block Body { get; init; }
+    }
+
+    /// <summary>A field of a user-defined type: `[varip] [type] name [= default]`.</summary>
+    public sealed class TypeField : SyntaxNode
+    {
+        public bool IsVarip { get; init; }
+        public TypeReference? Type { get; init; }
+        public required string Name { get; init; }
+        public Expression? Default { get; init; }
+    }
+
+    /// <summary>`[export] type Name` with its indented fields.</summary>
+    public sealed class TypeDefinition : Statement
+    {
+        public bool IsExport { get; init; }
+        public required string Name { get; init; }
+        public List<TypeField> Fields { get; } = new List<TypeField>();
+    }
+
+    /// <summary>A member of an enum: `name [= "title"]`.</summary>
+    public sealed class EnumMember : SyntaxNode
+    {
+        public required string Name { get; init; }
+        public Expression? Title { get; init; }
+    }
+
+    /// <summary>`[export] enum Name` with its indented members.</summary>
+    public sealed class EnumDefinition : Statement
+    {
+        public bool IsExport { get; init; }
+        public required string Name { get; init; }
+        public List<EnumMember> Members { get; } = new List<EnumMember>();
+    }
+
+    /// <summary>`import user/library/version [as alias]`.</summary>
+    public sealed class ImportStatement : Statement
+    {
+        public required string User { get; init; }
+        public required string Library { get; init; }
+        public int Version { get; init; }
+        public string? Alias { get; init; }
+    }
+
+    /// <summary>A statement that is an expression: a call such as `plot(close)`, or a control structure.</summary>
+    public sealed class ExpressionStatement : Statement
+    {
+        public required Expression Expression { get; init; }
+    }
+
+    public sealed class BreakStatement : Statement { }
+
+    public sealed class ContinueStatement : Statement { }
+
+    public abstract class Expression : SyntaxNode { }
+
+    public enum BinaryOperator
+    {
+        Or, And,
+        Equal, NotEqual,
+        Less, LessEqual, Greater, GreaterEqual,
+        Add, Subtract,
+        Multiply, Divide, Modulo,
+    }
+
+    public sealed class BinaryExpression : Expression
+    {
+        public required Expression Left { get; init; }
+        public BinaryOperator Operator { get; init; }
+        public required Expression Right { get; init; }
+    }
+
+    public enum UnaryOperator { Not, Plus, Minus }
+
+    public sealed class UnaryExpression : Expression
+    {
+        public UnaryOperator Operator { get; init; }
+        public required Expression Operand { get; init; }
+    }
+
+    /// <summary>`condition ? whenTrue : whenFalse`.</summary>
+    public sealed class ConditionalExpression : Expression
+    {
+        public required Expression Condition { get; init; }
+        public required Expression WhenTrue { get; init; }
+        public required Expression WhenFalse { get; init; }
+    }
+
+    public enum LiteralKind { Int, Float, String, Bool, Color }
+
+    /// <summary>A literal; <see cref="Text"/> is the source text, for strings the unescaped value.</summary>
+    public sealed class LiteralExpression : Expression
+    {
+        public LiteralKind Kind { get; init; }
+        public required string Text { get; init; }
+    }
+
+    /// <summary>A plain name (a variable, a parameter, a built-in such as `close` or `na`, or a namespace).</summary>
+    public sealed class NameExpression : Expression
+    {
+        public required string Name { get; init; }
+    }
+
+    /// <summary>`target.member`: namespaces (`ta.sma`), fields of objects, and methods before their call.</summary>
+    public sealed class MemberAccessExpression : Expression
+    {
+        public required Expression Target { get; init; }
+        public required string Member { get; init; }
+    }
+
+    /// <summary>`target[offset]`: the value of a series `offset` bars back.</summary>
+    public sealed class HistoryExpression : Expression
+    {
+        public required Expression Target { get; init; }
+        public required Expression Offset { get; init; }
+    }
+
+    /// <summary>An argument of a call, positional or named (`title = "x"`).</summary>
+    public sealed class Argument : SyntaxNode
+    {
+        public string? Name { get; init; }
+        public required Expression Value { get; init; }
+    }
+
+    /// <summary>`callee(args)` or `callee&lt;T&gt;(args)` (`array.new&lt;float&gt;(0)`).</summary>
+    public sealed class CallExpression : Expression
+    {
+        public required Expression Callee { get; init; }
+        public List<TypeReference> TypeArguments { get; init; } = new List<TypeReference>();
+        public List<Argument> Arguments { get; } = new List<Argument>();
+    }
+
+    /// <summary>`[a, b]`: a tuple in a return position, a tuple declaration's right side, or an argument.</summary>
+    public sealed class TupleExpression : Expression
+    {
+        public List<Expression> Elements { get; } = new List<Expression>();
+    }
+
+    /// <summary>`if cond` block [`else` block]; `else if` is an else block holding one if-expression.</summary>
+    public sealed class IfExpression : Expression
+    {
+        public required Expression Condition { get; init; }
+        public required Block Then { get; init; }
+        public Block? Else { get; init; }
+    }
+
+    /// <summary>`for counter = from to to [by step]` block.</summary>
+    public sealed class ForToExpression : Expression
+    {
+        public required string Counter { get; init; }
+        public required Expression From { get; init; }
+        public required Expression To { get; init; }
+        public Expression? Step { get; init; }
+        public required Block Body { get; init; }
+    }
+
+    /// <summary>`for item in collection` or `for [index, item] in collection` block.</summary>
+    public sealed class ForInExpression : Expression
+    {
+        public List<string> Targets { get; } = new List<string>();
+        public required Expression Iterable { get; init; }
+        public required Block Body { get; init; }
+    }
+
+    /// <summary>`while cond` block.</summary>
+    public sealed class WhileExpression : Expression
+    {
+        public required Expression Condition { get; init; }
+        public required Block Body { get; init; }
+    }
+
+    /// <summary>One case of a switch: `pattern => body` or the default `=> body`.</summary>
+    public sealed class SwitchCase : SyntaxNode
+    {
+        public Expression? Pattern { get; init; }
+        public required Block Body { get; init; }
+    }
+
+    /// <summary>`switch [subject]` with its cases.</summary>
+    public sealed class SwitchExpression : Expression
+    {
+        public Expression? Subject { get; init; }
+        public List<SwitchCase> Cases { get; } = new List<SwitchCase>();
+    }
+
+    /// <summary>Pine v6 `once [condition]` block: runs the first time the condition is true.</summary>
+    public sealed class OnceExpression : Expression
+    {
+        public Expression? Condition { get; init; }
+        public required Block Body { get; init; }
+    }
+}
