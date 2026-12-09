@@ -98,11 +98,18 @@ namespace QuantroLean.Pine.Runtime
         public PineArray<PineChartPoint>? Points;
     }
 
-    /// <summary>A plot() or hline() handle, used by fill().</summary>
+    /// <summary>A plot() handle, used by fill().</summary>
     public sealed class PinePlot
     {
         public required string Title { get; init; }
         public int Index { get; init; }
+    }
+
+    /// <summary>An hline() handle, used by fill().</summary>
+    public sealed class PineHline
+    {
+        public required string Title { get; init; }
+        public double Price { get; init; }
     }
 
     /// <summary>The values one plot() call site produced, one per bar.</summary>

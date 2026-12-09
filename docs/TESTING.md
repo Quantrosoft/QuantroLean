@@ -148,32 +148,80 @@ repositories; a failure in a published script is a parser gap and gets fixed.
 ## 11. Pine Script binder (needs step 10's corpora)
 
 The bind test parses and binds every `.pine` file under the given paths: names, types, qualifiers and every call
-against the built-in catalog. Scripts published on TradingView compiled there, so every error on one of them is a gap of
-the catalog or the binder. Over the two clones of step 10 and the published scripts of the large corpus (`hf.py` of
-step 10 puts them into `<dir>/huggingface/mrmegatelo__PineScripts-Permissive`), after step 1:
+against the built-in catalog, Pine v1-v4 scripts after their upgrade to v5, and the libraries a script imports, linked
+in from a library folder. Scripts published on TradingView compiled there, so every error on one of them is a gap of
+the catalog or the binder. The library folder comes from the published libraries of the large corpus and the two
+repositories of it that keep libraries at the version their imports name (`tools/PineCorpus/README.md`):
 
-    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet <dir>/huggingface/mrmegatelo__PineScripts-Permissive
+    python -I tools/PineCorpus/libraries.py --data <dir>/huggingface/mrmegatelo__PineScripts-Permissive/data/train-00000-of-00001.parquet --vendored <dir>/github/folknor__pine-tools/vendor --vendored <dir>/github/theonetrade__pynecore-strategies/assets/lib --out <dir>/libraries
+
+Then over the two clones of step 10 and the published scripts of the large corpus (`hf.py` of step 10 puts them into
+`<dir>/huggingface/mrmegatelo__PineScripts-Permissive`), after step 1:
+
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --libraries <dir>/libraries --any-library-version <dir>/huggingface/mrmegatelo__PineScripts-Permissive
     tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet ../pineforge-corpus
-    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine --expect-error v5-concepts-colors-04.pine --expect-error v5-faq-programming-00.pine --expect-error v5-faq-programming-02.pine --expect-error v5-language-enums-05.pine --expect-error v5-language-loops-04.pine --expect-error v5-language-operators-00.pine --expect-error v5-language-type-system-01.pine --expect-error v5-language-type-system-03.pine --expect-error v5-language-type-system-36.pine ../OpenPineScript/examples
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine --expect-error v5-concepts-colors-04.pine --expect-error v5-faq-programming-00.pine --expect-error v5-faq-programming-02.pine --expect-error v5-language-enums-05.pine --expect-error v5-language-loops-04.pine --expect-error v5-language-operators-00.pine --expect-error v5-language-type-system-01.pine --expect-error v5-language-type-system-03.pine --expect-error v5-language-type-system-36.pine --expect-error v4-language-type-system-15.pine ../OpenPineScript/examples
 
-Expected on 08.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
-machine):
-- `[BINDTEST][END] files=7019 ok=5020 error=0 expected_error=0 missed_expected=0 unsupported=1999 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=72943 inputs_unfolded=3 state_slots=127909 stateful_instances=6188 ms=...`
-- `[BINDTEST][END] files=320 ok=320 error=0 expected_error=0 missed_expected=0 unsupported=0 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=674 inputs_unfolded=0 state_slots=1336 stateful_instances=11 ms=...`
-- `[BINDTEST][END] files=761 ok=549 error=0 expected_error=9 missed_expected=0 unsupported=203 parse_failed=0 internal=0 skipped=7 expressions=... any_pct=... inputs=348 inputs_unfolded=0 state_slots=1168 stateful_instances=63 ms=...`
+Expected on 09.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
+machine, the library counts with the library folder):
+- `[BINDTEST][END] files=7019 ok=6455 unverified=440 error=0 expected_error=0 missed_expected=0 unsupported=124 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=84693 inputs_unfolded=5 state_slots=176792 stateful_instances=12684 ms=...`
+- `[BINDTEST][END] files=320 ok=320 unverified=0 error=0 expected_error=0 missed_expected=0 unsupported=0 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=674 inputs_unfolded=0 state_slots=1336 stateful_instances=11 ms=...`
+- `[BINDTEST][END] files=761 ok=746 unverified=0 error=0 expected_error=10 missed_expected=0 unsupported=5 parse_failed=0 internal=0 skipped=7 expressions=... any_pct=... inputs=422 inputs_unfolded=0 state_slots=1490 stateful_instances=92 ms=...`
 
-`unsupported` counts the Pine v1-v4 scripts and the scripts that import a library (published: 1,216 and 783;
-documentation: 193 and 10). The nine `--expect-error` files are documentation examples that TradingView shows as
-compilation errors (an undeclared variable, variables used outside their scope, a `const` declaration of a series
-value, an `OscType2` passed as `OscType`, a float length, a series length where a simple one is needed, a simple title
-in `indicator()`); the binder must reject them, and one it accepts is counted in `missed_expected` and fails the run. The first line names the
-catalog's size (`[BINDTEST] catalog: 460 functions, 486 overloads, 390 variables and constants`); the report groups the
-first error of every script by its message with the names masked and prints examples (`--examples N`). Without
-`--quiet` it prints one line per script, `--all` every finding of every script. `inputs` counts the entries of the
-inputs manifests, `inputs_unfolded` those whose default the constant folder cannot reduce to a value (listed by
-function with examples; colors and `input.time` are not counted, the generated code evaluates their defaults),
-`state_slots` the state slots of all layouts and `stateful_instances` the user function instances that hold state;
-`--state` prints every script's layouts and inputs.
+`ok` scripts bound without a finding; `unverified` ones bound with a library source of unknown version (a copy from
+the dataset, which does not keep versions); `unsupported` counts the scripts that import a library the folder does not
+have, or whose library copy of unknown version does not fit the script (another version), and the few Pine v4
+constructs the upgrade cannot carry over because TradingView does not document them (a `display` that is not a
+`display.*` constant, an input type constant outside the `type` argument of `input()`, an undocumented v4 name). The ten `--expect-error` files are documentation examples that
+TradingView shows as compilation errors (an undeclared variable, variables used outside their scope, a `const`
+declaration of a series value, an `OscType2` passed as `OscType`, a float length in v5 and in v4, a series length where
+a simple one is needed, a simple title in `indicator()`); the binder must reject them, and one it accepts is counted in
+`missed_expected` and fails the run. The first line names the catalog's size; the report groups the first error of
+every script by its message with the names masked and prints examples (`--examples N`). Without `--quiet` it prints
+one line per script, `--all` every finding of every script. `inputs` counts the entries of the inputs manifests,
+`inputs_unfolded` those whose default the constant folder cannot reduce to a value (listed by function with examples;
+colors and `input.time` are not counted, the generated code evaluates their defaults), `state_slots` the state slots of
+all layouts and `stateful_instances` the user function instances that hold state; `--state` prints every script's
+layouts and inputs.
+
+## 12. Pine Script code generator and runtime (needs step 11)
+
+The run test compiles every `.pine` file under the given paths to C# with Roslyn and runs it on a chart's bars. The
+bars: TradingView's daily SPY bars (`AMEX:SPY`, dividend-adjusted, 8522 bars from 1993-01-29 to 2026-12-07) taken out
+of the Pine logs with `tools/TradingViewBarDump` (its README; on any TradingView plan), saved as a CSV `<bars>` with
+the columns `time,open,high,low,close,Volume` (SHA-256 of the file used here
+`f0dbdbd7b961236dfcf65ed22a6dfd6e9a6cd0b2f1255cc8f30e87ab4bccbd41`). Build the run test in Release (Debug runs about
+five times slower), then:
+
+    dotnet build tests/PineCompiler.RunTest/PineCompiler.RunTest.csproj -c Release
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 --libraries <dir>/libraries --any-library-version <dir>/huggingface/mrmegatelo__PineScripts-Permissive
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 ../pineforge-corpus
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine ../OpenPineScript/examples
+
+Expected on 09.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
+folder):
+- `[RUNTEST][END] files=7019 ok=4895 unverified=369 parse=0 bind=0 unsupported=126 codegen=0 runtime=49 refused=1578 timeout=2 crash=0 strategies=919 trades=186606 ms=...`
+- `[RUNTEST][END] files=320 ok=290 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=30 timeout=0 crash=0 strategies=290 trades=80539 ms=...`
+- `[RUNTEST][END] files=761 ok=647 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=79 timeout=1 crash=0 strategies=81 trades=63038 ms=...`
+
+Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
+them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
+end rejects it (in the documentation run the ten examples TradingView shows as compilation errors). `unsupported`: as in
+step 11, or a construct the generator does not translate. `codegen`: the generated C# does not compile, a fault of the
+generator; `crash`: any other exception, a fault of the generator or the runtime; one of either fails the run.
+`runtime`: a Pine runtime error. Of the published scripts' 49, 36 are the scripts' own
+`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 13 are errors of
+built-ins (an array index out of range, a loop past this engine's iteration limit), each one still to be examined
+against TradingView. `refused`: the runtime refused what it cannot execute as TradingView
+does: of the published scripts' 1578, 804 request another symbol and
+482 a lower timeframe than the chart's (this run has only the chart's daily bars),
+110 request financial, earnings, dividend or other non-price data, and 182
+use a setting or a case whose TradingView behaviour is not measured yet (`indicator(timeframe=...)`, nested
+`request.security` contexts, `calc_on_order_fills`, multi-day timeframes, date strings of `timestamp()`,
+`strategy.risk.*` limits, an na array index, ...).
+`timeout`: the run passed `--time-limit` (default 30 s). The report groups the first finding of every script by its
+message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
+C# of every script that is not ok.
 
 ## Reporting
 

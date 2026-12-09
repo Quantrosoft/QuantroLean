@@ -254,6 +254,8 @@ fn ta.vwap(source: series int|float, anchor: series bool, stdev_mult: series int
 fn ta.change<T>(source: series T) -> series T
 fn ta.change<T>(source: series T, length: series int) -> series T
 fn ta.valuewhen<T>(condition: series bool, source: series T, occurrence: series int) -> series T
+# reference: `type (series string)`; the generated entry has `any`
+retype ta.pivot_point_levels.type: series string
 
 # --- request ----------------------------------------------------------------------------------------------------------
 # the result has the type of expression (a tuple stays a tuple); security_lower_tf returns an array per element
@@ -332,6 +334,11 @@ fn map.put_all<K, V>(id: map<K, V>, id2: map<K, V>) -> void
 
 # --- matrix -----------------------------------------------------------------------------------------------------------
 fn matrix.new<T>(rows?: series int, columns?: series int, initial_value?: series T) -> matrix<T>
+# reference: matrix.mult(id1, id2) multiplies by a number or a matrix (result: a matrix) or by an array (result: an
+# array), each of the element type of id1; the generated entry merged them into one overload with a union result
+fn matrix.mult<T>(id1: matrix<T>, id2: series T) -> matrix<T>
+fn matrix.mult<T>(id1: matrix<T>, id2: matrix<T>) -> matrix<T>
+fn matrix.mult<T>(id1: matrix<T>, id2: array<T>) -> array<T>
 fn matrix.get<T>(id: matrix<T>, row: series int, column: series int) -> series T
 fn matrix.set<T>(id: matrix<T>, row: series int, column: series int, value: series T) -> void
 fn matrix.fill<T>(id: matrix<T>, value: series T, from_row?: series int, to_row?: series int, from_column?: series int, to_column?: series int) -> void
@@ -367,3 +374,20 @@ retype array.sort.order: series sort_order
 type chart.point
 type footprint
 type volume_row
+
+# The v4 built-ins whose v4 meaning differs from every v5 function; only Binding/LegacyUpgrader writes these names
+# (migration guide to v5): iff() evaluated both values (the ternary is lazy); rsi(x, y) with a float or series y was
+# 100 - 100 / (1 + x / y), with a simple int y ta.rsi(x, y); time() / time_close() used the days "23456" when the
+# session string named none; the barmerge constants were bools, so gaps / lookahead took any bool. v4 User Manual
+# ("Expressions, declarations and statements", read 09.12.2026): rma's and ema's length, valuewhen's occurrence and
+# rsi's int y are stateful, the first value of a call site is kept ("once rma is initialized with length 1, this
+# length is stored until the script is removed from chart"), so they take a series int.
+fn v4.iff<T>(condition: series bool, then: series T, _else: series T) -> series T
+fn v4.rsi(x: series float, y: series int) -> series float
+fn v4.rma(source: series float, length: series int) -> series float
+fn v4.ema(source: series float, length: series int) -> series float
+fn v4.valuewhen<T>(condition: series bool, source: series T, occurrence: series int) -> series T
+fn v4.rsi(x: series float, y: series float) -> series float
+fn v4.session(session: series string) -> series string
+fn v4.gaps(value: simple bool) -> simple barmerge_gaps
+fn v4.lookahead(value: simple bool) -> simple barmerge_lookahead

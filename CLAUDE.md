@@ -34,9 +34,10 @@ See the feature table in `README.md`. In short:
 - **Pine Script (TradingView) strategies on Lean** (`src/Pine`, in progress): an own compiler with a Roslyn back end
   and a runtime, to be driven by the optimizer and the WfoCore walk-forward and verified against TradingView's chart
   and trade-list exports. Today: lexer, parser, syntax tree and binder (checked against a built-in catalog made by
-  `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest) with a parse test and a bind test,
-  and the runtime library (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner); design in
-  `src/Pine/README.md`.
+  `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest; Pine v1-v4 upgraded to v5 and
+  library imports linked), the C# code generator with the Roslyn driver, and the runtime library
+  (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner), with a parse test, a bind test and a run test;
+  design in `src/Pine/README.md`.
   `tools/TradingViewBarDump` takes a chart's bars out of the Pine logs on any TradingView plan (the chart export is
   paid): indicator, browser-console collector and CSV converter. `tools/PineCorpus` collects every freely obtainable
   Pine script (GitHub, Hugging Face) into a working folder outside the repository and reports the parse test per source.
@@ -167,24 +168,30 @@ returns. Both tools are an independent implementation from the methods' textbook
 
 ## Pine Script (TradingView) on Lean
 
-`src/Pine` is the Pine Script sub-project: `PineCompiler` (lexer, parser, syntax tree, built-in catalog and binder
-with the state layouts and the inputs manifest today; code generator and Roslyn driver next), `PineRuntime` (the
-built-ins, the broker emulator with TradingView's rules and the script runner), then the Lean host and a WfoCore host,
-all described in `src/Pine/README.md`. Rules: a construct the engine cannot execute as TradingView does is refused at
-compile time with file, line and column, never approximated silently; ideas may come from the open Pine implementations
-named there, code never (MIT); test inputs that are not ours (the pineforge corpus, TradingView's documentation
-examples) stay outside the repository and are passed by path. The parse test:
+`src/Pine` is the Pine Script sub-project: `PineCompiler` (lexer, parser, syntax tree, built-in catalog, binder with
+the state layouts, the inputs manifest, the v1-v4 upgrade and the library linker, and the C# code generator with the
+Roslyn driver), `PineRuntime` (the built-ins, the broker emulator with TradingView's rules and the script runner), then
+the Lean host and a WfoCore host, all described in `src/Pine/README.md`. Rules: a construct the engine cannot execute
+as TradingView does is refused at compile time with file, line and column, never approximated silently; ideas may come
+from the open Pine implementations named there, code never (MIT); test inputs that are not ours (the pineforge corpus,
+TradingView's documentation examples) stay outside the repository and are passed by path. The parse test:
 
     tests/PineCompiler.ParseTest/bin/Debug/PineCompiler.ParseTest [--quiet] [--skip <file name>]... <file-or-directory>...
 
 Exit code 0 = every file parsed; the commands and expected numbers are in `docs/TESTING.md`, step 10. The bind test:
 
-    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest [--quiet] [--all] [--state] [--skip <file name>]... [--expect-error <file name>]... <file-or-directory>...
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest [--quiet] [--all] [--state] [--examples N] [--libraries <dir>]... [--any-library-version] [--skip <file name>]... [--expect-error <file name>]... <file-or-directory>...
 
 Exit code 0 = no unexpected error and every `--expect-error` file rejected; commands and expected numbers in
 `docs/TESTING.md`, step 11. An error on a script published on TradingView is a gap of the catalog
 (`src/Pine/PineCompiler/Builtins/builtins.manual.txt`, every entry with its evidence) or of the binder, never of the
-script.
+script. The run test (build it with `-c Release`; Debug runs about five times slower):
+
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--skip <file name>]... <file-or-directory>...
+
+Exit code 0 = no script in the classes `codegen` (a fault of the generator) and `crash`; commands and expected numbers
+in `docs/TESTING.md`, step 12. `--libraries` names the folders of imported libraries (`tools/PineCorpus/libraries.py`
+builds one); a script run on a library copy of unknown version is counted as `unverified`.
 
 ## Reporting results
 

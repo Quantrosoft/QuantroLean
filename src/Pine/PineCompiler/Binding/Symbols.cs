@@ -31,9 +31,12 @@ namespace QuantroLean.Pine.Binding
     {
         /// <summary>The script is wrong: TradingView would not compile it either.</summary>
         Error,
-        /// <summary>The script may be right but uses something this compiler does not support yet (Pine v1-v4,
-        /// library imports).</summary>
+        /// <summary>The script may be right but uses something this compiler does not support yet (a v1-v4 construct
+        /// the upgrade cannot carry over, a library that was not found, a construct TradingView's handling of which is not measured).</summary>
         Unsupported,
+        /// <summary>The script compiles and runs, but rests on something not verified: a library source whose version
+        /// is not known to be the imported one.</summary>
+        Warning,
     }
 
     /// <summary>A finding of the binder with its location; printed as <c>file(line,column): error: message</c>.</summary>
@@ -46,7 +49,7 @@ namespace QuantroLean.Pine.Binding
         public required string Message { get; init; }
 
         public override string ToString() =>
-            $"{File}({Line},{Column}): {(Severity == DiagnosticSeverity.Error ? "error" : "unsupported")}: {Message}";
+            $"{File}({Line},{Column}): {Severity switch { DiagnosticSeverity.Error => "error", DiagnosticSeverity.Warning => "warning", _ => "unsupported" }}: {Message}";
     }
 
     public enum SymbolKind { Variable, Parameter, LoopCounter }

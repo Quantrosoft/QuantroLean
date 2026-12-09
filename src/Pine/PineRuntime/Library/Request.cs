@@ -29,10 +29,16 @@ namespace QuantroLean.Pine.Runtime
     // request.*, time(), time_close(), timeframe.change() and the ta.* variables.
     //
     // request.security() evaluates its expression in another context. On the chart's own symbol and timeframe the
-    // expression is the chart's value. Otherwise each call site gets its own context: the chart's bars built into the
-    // requested timeframe (or chart type), a new instance of the script, and on every bar of that context only the
-    // code the expression depends on (the "slice" the code generator emits for the call site), as TradingView
-    // computes the expression in the requested context. The chart reads the values back:
+    // expression is the chart's value. Otherwise the requested timeframe (or chart type) gets one context per
+    // requesting context: the chart's bars built into that timeframe and a new instance of the script that runs on
+    // them as a whole; there every request.security() call on that timeframe is a call on its own timeframe, which
+    // evaluates its expression and records the value per bar under its call site's number (CallState.Id). TradingView
+    // evaluates only the code the expression depends on; running the whole script gives the same values for that
+    // code, because the rest cannot change them - except through side effects, which a requested context does not
+    // have here (no plots, drawings, alerts or logs reach the chart; orders go to the context's own emulator, which
+    // nothing reads back). A runtime error in code the expression does not depend on stops the run, where
+    // TradingView would not run that code (not measured). A call site that did not run on a requested bar reads na
+    // there (not measured). The chart reads the values back:
     // - lookahead_off: the value of the last requested bar that has closed by the close of the chart bar, so a
     //   higher-timeframe value changes on the chart bar that completes the period (historical bars do not repaint);
     // - lookahead_on: the value of the requested bar the chart bar opens in (it sees that bar's close in advance);
@@ -43,38 +49,42 @@ namespace QuantroLean.Pine.Runtime
     // currency conversion or a lower timeframe than the chart's needs data a run does not have and is refused.
     public static partial class P
     {
-        private sealed class SecurityState<T>
-        {
-            public readonly Dictionary<string, (PineContext Child, T[] Values)> Contexts = new Dictionary<string, (PineContext, T[])>(StringComparer.Ordinal);
-        }
+        /// <summary>Contexts nested deeper than this (a request inside a requested context, and so on) are refused:
+        /// a chart type that alternates would otherwise nest without end.</summary>
+        private const int MaxSecurityDepth = 4;
 
         public static T request_security<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
             string gaps = "gaps_off", string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!,
-            double calc_bars_count = double.NaN, Func<PineScript, T>? slice = null)
+            double calc_bars_count = double.NaN)
         {
             var (tf, chartType) = Target(C, symbol, timeframe, currency, "request.security");
             if (tf.Seconds == C.Timeframe.Seconds && tf.Unit == C.Timeframe.Unit && chartType == C.ChartType)
-                return expression();
+            {
+                T value = expression();
+                C.Capturing?.Record(cs.Id, C.Bar, value, C.Bars.Count);
+                return value;
+            }
             if (tf.Seconds < C.Timeframe.Seconds)
                 throw new PineNotSupportedException($"request.security on {tf.Period(C.Version)}, a lower timeframe than the chart's {C.Timeframe.Period(C.Version)} (no lower-timeframe bars)");
-            if (slice is null)
-                throw new PineNotSupportedException("request.security on another timeframe inside a function");
 
-            var state = cs.Get<SecurityState<T>>();
             string key = tf.Period(6) + "|" + chartType;
-            if (!state.Contexts.TryGetValue(key, out var entry))
+            C.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
+            if (!C.SecurityRuns.TryGetValue(key, out var run))
             {
-                entry = RunSlice(C, tf, chartType, slice);
-                state.Contexts[key] = entry;
+                run = RunContext(C, tf, chartType);
+                C.SecurityRuns[key] = run;
             }
-            var child = entry.Child;
+            if (!run.Values.TryGetValue(cs.Id, out var recorded))
+                return Na<T>.Value;
+            var values = (T[])recorded;
+            var child = run.Child;
             bool ahead = lookahead == "lookahead_on";
             int j = Lookup(C, child, C.Bar, ahead);
             if (j < 0)
                 return Na<T>.Value;
             if (gaps == "gaps_on" && C.Bar > 0 && Lookup(C, child, C.Bar - 1, ahead) == j)
                 return Na<T>.Value;
-            return entry.Values[j];
+            return values[j];
         }
 
         private static int Lookup(PineContext C, PineContext child, int bar, bool ahead) =>
@@ -82,13 +92,16 @@ namespace QuantroLean.Pine.Runtime
                 ? PineCalendar.LastAtOrBefore(child.Bars.Time, child.Bars.Count, C.Bars.Time[bar])
                 : PineCalendar.LastAtOrBefore(child.Bars.TimeClose, child.Bars.Count, C.Bars.TimeClose[bar]);
 
-        private static (PineContext, T[]) RunSlice<T>(PineContext C, PineTimeframe tf, string chartType, Func<PineScript, T> slice)
+        private static SecurityRun RunContext(PineContext C, PineTimeframe tf, string chartType)
         {
             if (C.Factory is null)
                 throw new PineNotSupportedException("request.security without a script factory");
+            if (C.SecurityDepth >= MaxSecurityDepth)
+                throw new PineNotSupportedException($"request.security nested more than {MaxSecurityDepth} contexts deep");
             var bars = tf.Seconds == C.Timeframe.Seconds && tf.Unit == C.Timeframe.Unit ? C.Bars : PineCalendar.Aggregate(C, tf);
             if (chartType == "heikinashi")
                 bars = PineCalendar.HeikinAshi(bars);
+            var run = new SecurityRun();
             var child = new PineContext(C.Zone)
             {
                 Bars = bars,
@@ -98,14 +111,18 @@ namespace QuantroLean.Pine.Runtime
                 Factory = C.Factory,
                 ChartType = chartType,
                 IsSecurity = true,
+                SecurityDepth = C.SecurityDepth + 1,
+                Capturing = run,
             };
             child.Chart = C.Chart;
+            child.Deadline = C.Deadline;
             foreach (var kv in C.InputValues)
                 child.InputValues[kv.Key] = kv.Value;
             child.Out.RecordPlots = false;
-            var values = new T[bars.Count];
-            PineRunner.Execute(child, C.Factory(), s => values[child.Bar] = slice(s));
-            return (child, values);
+            run.Child = child;
+            CallState.Restart();
+            PineRunner.Execute(child, C.Factory(), s => s.OnBar());
+            return run;
         }
 
         /// <summary>The requested timeframe and chart type; refuses what the run has no data for.</summary>
@@ -144,7 +161,7 @@ namespace QuantroLean.Pine.Runtime
 
         // The other request.* functions need data a run of exported chart bars does not have (TradingView fills
         // them from its own fundamental, corporate-action and economic databases).
-        public static T request_security_lower_tf<T>(PineContext C, string symbol, string timeframe, T expression, bool ignore_invalid_symbol = false,
+        public static PineArray<T> request_security_lower_tf<T>(PineContext C, string symbol, string timeframe, T expression, bool ignore_invalid_symbol = false,
             string currency = null!, bool ignore_invalid_timeframe = false, double calc_bars_count = double.NaN) =>
             throw new PineNotSupportedException("request.security_lower_tf (no lower-timeframe bars)");
         public static double request_dividends(PineContext C, string ticker, string field = "gross", string gaps = "gaps_on",
@@ -164,7 +181,8 @@ namespace QuantroLean.Pine.Runtime
             throw new PineNotSupportedException("request.economic");
         public static double request_quandl(PineContext C, string ticker, string gaps = "gaps_off", double index = 0, bool ignore_invalid_symbol = false) =>
             throw new PineNotSupportedException("request.quandl");
-        public static T request_seed<T>(PineContext C, string source, string symbol, T expression) =>
+        public static T request_seed<T>(PineContext C, string source, string symbol, T expression, bool ignore_invalid_symbol = false,
+            double calc_bars_count = double.NaN) =>
             throw new PineNotSupportedException("request.seed");
 
         public static double request_currency_rate(PineContext C, string from, string to, bool ignore_invalid_currency = false) =>
@@ -175,8 +193,10 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>time(timeframe, session, timezone): the open time of the period of <paramref name="timeframe"/>
         /// the bar is in, na when the bar is outside <paramref name="session"/>. The period's open is the first bar
         /// of the run in that period.</summary>
-        public static double time(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!)
+        public static double time(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!,
+            double bars_back = 0, double timeframe_bars_back = 0)
         {
+            CheckBarsBack("time", bars_back, timeframe_bars_back);
             if (!InSession(C, session, timezone))
                 return double.NaN;
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
@@ -187,13 +207,20 @@ namespace QuantroLean.Pine.Runtime
             return s.Open;
         }
 
-        public static double time(PineContext C, CallState cs, string timeframe, double bars_back) =>
-            throw new PineNotSupportedException("time(timeframe, bars_back)");
+        // bars_back / timeframe_bars_back (reference manual, v5 and v6) shift the result by bars of the chart or of the
+        // timeframe, also into the future; TradingView's values for those, past the last bar included, are not measured yet.
+        static void CheckBarsBack(string fn, double bars_back, double timeframe_bars_back)
+        {
+            if (bars_back != 0 || timeframe_bars_back != 0)
+                throw new PineNotSupportedException($"{fn}(bars_back=..., timeframe_bars_back=...) (TradingView's values are not measured yet)");
+        }
 
         /// <summary>time_close(timeframe, session, timezone): the close time of that period: the chart bar's close time
         /// on the chart's timeframe, else the close time a bar of the period would have (PineCalendar).</summary>
-        public static double time_close(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!)
+        public static double time_close(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!,
+            double bars_back = 0, double timeframe_bars_back = 0)
         {
+            CheckBarsBack("time_close", bars_back, timeframe_bars_back);
             if (!InSession(C, session, timezone))
                 return double.NaN;
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
@@ -247,11 +274,17 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>Whether the bar's open time lies in a session string "HHMM-HHMM[:days],..." (days 1 = Sunday ...
-        /// 7 = Saturday; without days every day) in the given time zone, else the exchange's.</summary>
+        /// 7 = Saturday; without days every day) in the given time zone, else the exchange's. Evidence: the user
+        /// manual, Concepts / Sessions ("Creating time-based sessions": the syntax, "0000-0000" = a 24-hour session
+        /// beginning at midnight, "1700-1700:23456" = the Monday session starts Sunday at 17:00, "24x7" = "0000-0000:1234567").
+        /// A named session ("regular", "extended") and a string of another form are not documented for time() and
+        /// time_close(); TradingView's handling is not measured yet, so they are refused.</summary>
         private static bool InSession(PineContext C, string session, string timezone)
         {
             if (string.IsNullOrEmpty(session))
                 return true;
+            if (session.Trim() == "24x7")
+                session = "0000-0000:1234567";
             var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
             var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(C.Bars.Time[C.Bar]), zone);
             int minute = local.Hour * 60 + local.Minute;
@@ -266,12 +299,19 @@ namespace QuantroLean.Pine.Runtime
                     range = p.Substring(0, colon);
                     days = p.Substring(colon + 1);
                 }
-                if (range.Length != 9 || range[4] != '-')
-                    throw new PineRuntimeException($"Invalid session \"{session}\".");
-                int a = int.Parse(range.AsSpan(0, 4)), b = int.Parse(range.AsSpan(5, 4));
+                if (range.Length != 9 || range[4] != '-' || !int.TryParse(range.AsSpan(0, 4), out int a)
+                    || !int.TryParse(range.AsSpan(5, 4), out int b) || a < 0 || b < 0 || a % 100 > 59 || b % 100 > 59)
+                    throw new PineNotSupportedException($"the session string \"{session}\" (only \"HHmm-HHmm:days\" and \"24x7\" "
+                        + "are documented for time() and time_close(); TradingView's handling of others is not measured yet)");
                 int start = a / 100 * 60 + a % 100, end = b / 100 * 60 + b % 100;
                 bool dayOk(int d) => days.Length == 0 || days.Contains((char)('0' + d));
-                if (start < end)
+                if (start == 0 && end == 0)
+                {
+                    // "0000-0000": the whole day from midnight, on its own day.
+                    if (dayOk(dow))
+                        return true;
+                }
+                else if (start < end)
                 {
                     if (minute >= start && minute < end && dayOk(dow))
                         return true;
@@ -308,14 +348,14 @@ namespace QuantroLean.Pine.Runtime
             return i < 0 || i > Bar ? double.NaN : a[i];
         }
 
+        // ta.cum's rule (P.CumStep): na until the first term that is not na.
         private double[] Cum(Func<int, double> term)
         {
             var a = new double[Bars.Count];
-            double s = 0;
+            double s = double.NaN;
             for (int i = 0; i < Bars.Count; i++)
             {
-                double v = term(i);
-                s += double.IsFinite(v) ? v : 0;
+                s = P.CumStep(s, term(i));
                 a[i] = s;
             }
             return a;
@@ -366,11 +406,12 @@ namespace QuantroLean.Pine.Runtime
         });
         private double[] Pvt() => Cum(i => i == 0 ? double.NaN : Change(i) / Bars.Close[i - 1] * Bars.Volume[i]);
 
-        // Reference manual's f_wad.
+        // Reference manual's f_wad: gain = mom > 0 ? close - trueLow : mom < 0 ? close - trueHigh : 0, so 0 on the first
+        // bar, where mom = change(close) is na (TradingView's Pine Logs: wad is 0 on bar 0).
         private double[] Wad() => Cum(i =>
         {
             if (i == 0)
-                return double.NaN;
+                return 0;
             double c1 = Bars.Close[i - 1], c = Bars.Close[i];
             double trueHigh = Math.Max(Bars.High[i], c1), trueLow = Math.Min(Bars.Low[i], c1), mom = c - c1;
             return mom > 0 ? c - trueLow : mom < 0 ? c - trueHigh : 0;
@@ -446,5 +487,27 @@ namespace QuantroLean.Pine.Runtime
         public double ta_vwap_h(double k) => TaAt(TaVar("vwap", Vwap), k);
         public double ta_wad_h(double k) => TaAt(TaVar("wad", Wad), k);
         public double ta_wvad_h(double k) => TaAt(TaVar("wvad", Wvad), k);
+    }
+}
+
+namespace QuantroLean.Pine.Runtime
+{
+    /// <summary>A request.security() context and the values its call sites recorded, by call site number; one array
+    /// per call site with one entry per bar of the context (na where the call site did not run).</summary>
+    internal sealed class SecurityRun
+    {
+        public PineContext Child = null!;
+        public readonly Dictionary<int, object> Values = new Dictionary<int, object>();
+
+        public void Record<T>(int id, int bar, T value, int count)
+        {
+            if (!Values.TryGetValue(id, out var recorded))
+            {
+                var fresh = new T[count];
+                Array.Fill(fresh, Na<T>.Value);
+                Values[id] = recorded = fresh;
+            }
+            ((T[])recorded)[bar] = value;
+        }
     }
 }

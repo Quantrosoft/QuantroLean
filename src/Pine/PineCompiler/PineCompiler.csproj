@@ -23,8 +23,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     QuantroLean.Pine.Compiler: the Pine Script (TradingView) compiler - lexer, parser and syntax tree (Syntax), the
-    built-in catalog (Builtins) and the binder (Binding). The C# code generator and the Roslyn driver follow in this
-    project; see src/Pine/README.md.
+    built-in catalog (Builtins), the binder (Binding) and the C# code generator with the Roslyn driver (CodeGen),
+    which compiles a script against PineRuntime into a collectible assembly; see src/Pine/README.md.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -39,5 +39,9 @@
     <!-- The built-in catalog the binder checks against; read by Builtins/BuiltinCatalog.cs. -->
     <EmbeddedResource Include="Builtins/builtins.generated.txt" />
     <EmbeddedResource Include="Builtins/builtins.manual.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <ProjectReference Include="../PineRuntime/PineRuntime.csproj" />
   </ItemGroup>
 </Project>

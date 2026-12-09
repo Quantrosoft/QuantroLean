@@ -54,7 +54,7 @@ namespace QuantroLean.Pine.Runtime
         // ---- line ----
 
         public static PineLine line_new(PineContext C, double x1, double y1, double x2, double y2, string xloc = "bar_index",
-            string extend = "none", PineColor color = default, string style = "style_solid", double width = 1)
+            string extend = "none", PineColor color = default, string style = "style_solid", double width = 1, bool force_overlay = false)
         {
             var l = new PineLine { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Xloc = xloc ?? "bar_index", Extend = extend ?? "none" };
             l.Set("color", color);
@@ -65,7 +65,7 @@ namespace QuantroLean.Pine.Runtime
         }
 
         public static PineLine line_new(PineContext C, PineChartPoint first_point, PineChartPoint second_point, string xloc = "bar_index",
-            string extend = "none", PineColor color = default, string style = "style_solid", double width = 1) =>
+            string extend = "none", PineColor color = default, string style = "style_solid", double width = 1, bool force_overlay = false) =>
             line_new(C, X(first_point, xloc), first_point?.price ?? double.NaN, X(second_point, xloc), second_point?.price ?? double.NaN,
                 xloc, extend, color, style, width);
 
@@ -120,7 +120,8 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineLabel label_new(PineContext C, double x, double y, string text = "", string xloc = "bar_index", string yloc = "price",
             PineColor color = default, string style = "style_label_down", PineColor textcolor = default, string size = "normal",
-            string textalign = "center", string tooltip = null!, string text_font_family = "default")
+            string textalign = "center", string tooltip = null!, string text_font_family = "default", bool force_overlay = false,
+            double text_formatting = 0)
         {
             var l = new PineLabel { X = x, Y = y, Text = text, Xloc = xloc ?? "bar_index", Yloc = yloc ?? "price" };
             l.Set("color", color);
@@ -136,7 +137,8 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineLabel label_new(PineContext C, PineChartPoint point, string text = "", string xloc = "bar_index", string yloc = "price",
             PineColor color = default, string style = "style_label_down", PineColor textcolor = default, string size = "normal",
-            string textalign = "center", string tooltip = null!, string text_font_family = "default") =>
+            string textalign = "center", string tooltip = null!, string text_font_family = "default", bool force_overlay = false,
+            double text_formatting = 0) =>
             label_new(C, X(point, xloc), point?.price ?? double.NaN, text, xloc, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family);
 
         public static PineLabel label_copy(PineContext C, PineLabel id)
@@ -174,7 +176,8 @@ namespace QuantroLean.Pine.Runtime
         public static PineBox box_new(PineContext C, double left, double top, double right, double bottom, PineColor border_color = default,
             double border_width = 1, string border_style = "style_solid", string extend = "none", string xloc = "bar_index",
             PineColor bgcolor = default, string text = "", string text_size = "auto", PineColor text_color = default,
-            string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default")
+            string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default",
+            bool force_overlay = false, double text_formatting = 0)
         {
             var b = new PineBox { Left = left, Top = top, Right = right, Bottom = bottom, Xloc = xloc ?? "bar_index" };
             b.Set("border_color", border_color);
@@ -196,7 +199,8 @@ namespace QuantroLean.Pine.Runtime
         public static PineBox box_new(PineContext C, PineChartPoint top_left, PineChartPoint bottom_right, PineColor border_color = default,
             double border_width = 1, string border_style = "style_solid", string extend = "none", string xloc = "bar_index",
             PineColor bgcolor = default, string text = "", string text_size = "auto", PineColor text_color = default,
-            string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default") =>
+            string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default",
+            bool force_overlay = false, double text_formatting = 0) =>
             box_new(C, X(top_left, xloc), top_left?.price ?? double.NaN, X(bottom_right, xloc), bottom_right?.price ?? double.NaN,
                 border_color, border_width, border_style, extend, xloc, bgcolor, text, text_size, text_color, text_halign, text_valign,
                 text_wrap, text_font_family);
@@ -242,7 +246,8 @@ namespace QuantroLean.Pine.Runtime
         // ---- table ----
 
         public static PineTable table_new(PineContext C, string position, double columns, double rows, PineColor bgcolor = default,
-            PineColor frame_color = default, double frame_width = 0, PineColor border_color = default, double border_width = 0)
+            PineColor frame_color = default, double frame_width = 0, PineColor border_color = default, double border_width = 0,
+            bool force_overlay = false)
         {
             var t = new PineTable { Position = position, Columns = Size(columns), Rows = Size(rows) };
             t.Set("bgcolor", bgcolor);
@@ -268,7 +273,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static void table_cell(PineTable table_id, double column, double row, string text = "", double width = 0, double height = 0,
             PineColor text_color = default, string text_halign = "center", string text_valign = "center", string text_size = "normal",
-            PineColor bgcolor = default, string tooltip = null!, string text_font_family = "default")
+            PineColor bgcolor = default, string tooltip = null!, string text_font_family = "default", double text_formatting = 0)
         {
             var cell = Cell(table_id, column, row, "table.cell");
             if (cell is null)
@@ -345,7 +350,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static PinePolyline polyline_new(PineContext C, PineArray<PineChartPoint> points, bool curved = false, bool closed = false,
             string xloc = "bar_index", PineColor line_color = default, PineColor fill_color = default, string line_style = "style_solid",
-            double line_width = 1)
+            double line_width = 1, bool force_overlay = false)
         {
             var p = new PinePolyline { Points = points is null ? new PineArray<PineChartPoint>() : new PineArray<PineChartPoint>(points.Items) };
             p.Set("curved", curved);

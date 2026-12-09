@@ -60,6 +60,37 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>The chart type of the bars: "" (candles) or "heikinashi".</summary>
         public string ChartType { get; init; } = "";
 
+        /// <summary>The most loop iterations one bar may run. TradingView stops a loop that runs longer than its time
+        /// limit ("Loop takes too long to execute"); this engine counts iterations instead, so the limit is a safety
+        /// net against endless loops, not TradingView's rule (not measured yet).</summary>
+        public long MaxLoopSteps { get; set; } = 10_000_000;
+
+        /// <summary>When set, a run still going at that time (UTC) stops with <see cref="PineTimeLimitException"/>.</summary>
+        public DateTime? Deadline { get; set; }
+
+        private long _loopSteps;
+
+        /// <summary>Called by the generated code at the start of every loop iteration.</summary>
+        public void LoopStep()
+        {
+            if (++_loopSteps > MaxLoopSteps)
+                throw new PineRuntimeException($"A loop ran more than {MaxLoopSteps} iterations on one bar.");
+            if ((_loopSteps & 0xFFFF) == 0)
+                CheckDeadline();
+        }
+
+        internal void StartBarSteps()
+        {
+            _loopSteps = 0;
+            CheckDeadline();
+        }
+
+        private void CheckDeadline()
+        {
+            if (Deadline is DateTime d && DateTime.UtcNow > d)
+                throw new PineTimeLimitException($"The run passed its time limit on bar {Bar}.");
+        }
+
         // Exchange-session bounds in minutes after local midnight, from syminfo.session hours ("0930-1600").
         internal (int Start, int End) SessionMinutes
         {
@@ -84,16 +115,19 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Runs the script from the first to the last bar and returns the context with the outputs and the
         /// strategy's trades. A runtime error stops the run with <see cref="PineRunException"/>.</summary>
         public static PineContext Run(Func<PineScript> factory, PineBars bars, PineSymbol symbol, PineTimeframe? timeframe = null,
-            int version = 6, IReadOnlyDictionary<string, object?>? inputs = null, bool recordPlots = true)
+            int version = 6, IReadOnlyDictionary<string, object?>? inputs = null, bool recordPlots = true, TimeSpan? timeLimit = null)
         {
             var tf = timeframe ?? PineTimeframe.Infer(bars);
             var zone = PineContext.FindZone(symbol.Timezone);
             var c = new PineContext(zone) { Bars = bars, Timeframe = tf, Symbol = symbol, Version = version, Factory = factory };
             PineCalendar.FillTimeClose(c);
             c.Out.RecordPlots = recordPlots;
+            if (timeLimit is TimeSpan limit)
+                c.Deadline = DateTime.UtcNow + limit;
             if (inputs is not null)
                 foreach (var kv in inputs)
                     c.InputValues[kv.Key] = kv.Value;
+            CallState.Restart();
             var script = factory();
             Execute(c, script, s => s.OnBar());
             return c;
@@ -111,6 +145,7 @@ namespace QuantroLean.Pine.Runtime
                 for (i = 0; i < c.Bars.Count; i++)
                 {
                     c.Bar = i;
+                    c.StartBarSteps();
                     c.Out.BeginBar();
                     c.Strategy?.ProcessBar();
                     perBar(script);

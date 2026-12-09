@@ -96,9 +96,13 @@ namespace QuantroLean.Pine.Runtime
 
         public int RowCount => Rows.Count;
 
+        // An na row or column index: for arrays OpenPineScript's TradingView probe records that get returns na and set
+        // fails (see Arrays.cs); for matrices nothing is measured yet, so it is refused.
         public int RowIndex(double r)
         {
-            int i = double.IsNaN(r) ? -1 : (int)r;
+            if (double.IsNaN(r))
+                throw new PineNotSupportedException("a matrix row index na (TradingView's handling is not measured yet)");
+            int i = (int)r;
             if (i < 0 || i >= Rows.Count)
                 throw new PineRuntimeException($"Row index {r} is out of bounds. The matrix has {Rows.Count} rows.");
             return i;
@@ -106,7 +110,9 @@ namespace QuantroLean.Pine.Runtime
 
         public int ColumnIndex(double c)
         {
-            int i = double.IsNaN(c) ? -1 : (int)c;
+            if (double.IsNaN(c))
+                throw new PineNotSupportedException("a matrix column index na (TradingView's handling is not measured yet)");
+            int i = (int)c;
             if (i < 0 || i >= Columns)
                 throw new PineRuntimeException($"Column index {c} is out of bounds. The matrix has {Columns} columns.");
             return i;

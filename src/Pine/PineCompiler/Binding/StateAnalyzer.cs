@@ -90,12 +90,13 @@ namespace QuantroLean.Pine.Binding
         /// `ta.*()` call in a local block "should be called on each calculation for consistency". `math.sum` ("sliding
         /// sum of last length values"), `fixnan` (replaces na with the previous nearest non-na value) and
         /// `timeframe.change` (true on the first bar of a new period, so it compares with its previous call) keep
-        /// state the same way. Every `request.*()` call is a data request of its own.
+        /// state the same way, and so do the v4 helpers of ta functions (`v4.rsi`, `v4.rma`, `v4.ema`, `v4.valuewhen`).
+        /// Every `request.*()` call is a data request of its own.
         /// </summary>
         public static bool IsStateful(string function) =>
             function.StartsWith("ta.", StringComparison.Ordinal)
             || function.StartsWith("request.", StringComparison.Ordinal)
-            || function is "math.sum" or "fixnan" or "timeframe.change";
+            || function is "math.sum" or "fixnan" or "timeframe.change" or "v4.rsi" or "v4.rma" or "v4.ema" or "v4.valuewhen";
 
         private static bool IsInput(string function) =>
             function == "input" || function.StartsWith("input.", StringComparison.Ordinal);

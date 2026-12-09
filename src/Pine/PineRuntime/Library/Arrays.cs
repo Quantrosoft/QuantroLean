@@ -31,8 +31,10 @@ namespace QuantroLean.Pine.Runtime
     // them). int and float elements are both double; na of a reference (array, map, matrix) is null.
     //
     // Semantics with evidence (facts recorded by OpenPineScript's TradingView probe tests, only the facts used):
-    // - array.get with an na index returns na; array.set with an na index is an out-of-bounds error
-    //   (tests/common/array_get_na_tv.test.ts).
+    // - array.get with an na index returns na (tests/common/array_get_na_tv.test.ts, a TradingView capture of get
+    //   only). An na index of any other array function is refused: the test's "set still rejects an na index" is
+    //   OpenPineScript's own engine, not a capture; a script published on TradingView calls array.set with an na
+    //   index on its first bar (25b3d4ebfd7a, with its exact library version), so an error is not established either.
     // - The out-of-bounds message is "In 'array.get()' function. Index 5 is out of bounds, array size is 3."
     //   (tests/v5/runtime/array_get_out_of_bounds_tv.test.ts).
     // - array.some / array.every of an EMPTY array are both false; array.abs returns a new array and keeps na
@@ -51,11 +53,13 @@ namespace QuantroLean.Pine.Runtime
             if (id is null)
                 throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na array.");
             int n = id.Items.Count;
-            int i = double.IsNaN(index) ? int.MinValue : (int)index;
-            int j = i < 0 && i != int.MinValue ? i + n : i;
+            if (double.IsNaN(index))
+                throw new PineNotSupportedException($"{fn}() with an na index (TradingView's handling is not measured yet)");
+            int i = (int)index;
+            int j = i < 0 ? i + n : i;
             if (j < 0 || j >= n)
                 throw new PineRuntimeException(
-                    $"In '{fn}()' function. Index {(i == int.MinValue ? "na" : i.ToString())} is out of bounds, array size is {n}.");
+                    $"In '{fn}()' function. Index {i} is out of bounds, array size is {n}.");
             return j;
         }
 
@@ -115,8 +119,10 @@ namespace QuantroLean.Pine.Runtime
         {
             Need(id, "array.insert");
             int n = id.Items.Count;
-            int i = double.IsNaN(index) ? int.MinValue : (int)index;
-            int j = i < 0 && i != int.MinValue ? i + n : i;
+            if (double.IsNaN(index))
+                throw new PineNotSupportedException("array.insert() with an na index (TradingView's handling is not measured yet)");
+            int i = (int)index;
+            int j = i < 0 ? i + n : i;
             if (j < 0 || j > n)
                 throw new PineRuntimeException($"In 'array.insert()' function. Index {i} is out of bounds, array size is {n}.");
             id.Items.Insert(j, value);

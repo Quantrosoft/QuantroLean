@@ -46,5 +46,6 @@
     <PackageVersion Include="QuantConnect.Optimizer" Version="2.5.18257" />
     <PackageVersion Include="QuantConnect.Queues" Version="2.5.18257" />
     <PackageVersion Include="DynamicInterop" Version="0.9.1" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
   </ItemGroup>
 </Project>

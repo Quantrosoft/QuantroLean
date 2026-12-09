@@ -1,0 +1,264 @@
+/*
+MIT License
+
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using QuantroLean.Pine.Binding;
+using QuantroLean.Pine.CodeGen;
+using QuantroLean.Pine.Runtime;
+
+namespace QuantroLean.Tests.PineCompilerRunTest
+{
+    /// <summary>
+    /// Compiles every .pine file under the given files and directories to C# with Roslyn and runs it on the given
+    /// bars (a CSV with time, open, high, low, close, volume; tools/TradingViewBarDump writes one). Each script lands
+    /// in one class: <c>ok</c> (ran over every bar), <c>unverified</c> (ran over every bar, but with a library source
+    /// whose version is not known to be the imported one), <c>parse</c> / <c>bind</c> (the front end rejects it),
+    /// <c>unsupported</c> (a v1-v4 construct the upgrade cannot carry over, a library that was not found, a built-in the runtime does not implement, a
+    /// construct the generator does not translate), <c>codegen</c> (the generated C# does not compile: a fault of the generator),
+    /// <c>runtime</c> (a Pine runtime error: runtime.error(), an index out of range, ...), <c>refused</c> (the
+    /// runtime refused a built-in it cannot execute as TradingView does), <c>timeout</c> (the run passed --time-limit),
+    /// <c>crash</c> (any other exception: a fault of the generator or the runtime). The report groups the first
+    /// finding of every script by its message, most frequent first, with examples. The last line is
+    /// <c>[RUNTEST][END] files=N ok=N unverified=N parse=N bind=N unsupported=N codegen=N runtime=N refused=N timeout=N
+    /// crash=N strategies=N trades=N ms=N</c> (strategies and trades of the ok scripts); exit code 0 when no script is in codegen, crash and there was a script.
+    /// Options: <c>--bars &lt;csv&gt;</c> (required), <c>--ticker</c> (default SPY), <c>--quiet</c>, <c>--limit N</c>
+    /// first N files, <c>--skip &lt;file name&gt;</c>, <c>--examples N</c> (default 3), <c>--threads N</c> (default 1),
+    /// <c>--time-limit S</c> seconds per run (default 30), <c>--dump &lt;dir&gt;</c> writes the generated C# of
+    /// every script that is not ok, <c>--only &lt;class&gt;</c> lists the files of one class, <c>--version N</c> (repeatable)
+    /// takes only the scripts whose <c>//@version=</c> annotation is N, <c>--libraries &lt;dir&gt;</c> (repeatable) the
+    /// folders of imported libraries (<c>&lt;user&gt;/&lt;library&gt;/&lt;version&gt;.pine</c>), and
+    /// <c>--any-library-version</c> also takes <c>&lt;user&gt;/&lt;library&gt;.pine</c> of unknown version (such runs are
+    /// <c>unverified</c>).
+    /// Test inputs that are not ours are passed by path and never copied into the repository.
+    /// </summary>
+    internal static class Program
+    {
+        private static readonly string[] Classes = { "ok", "unverified", "parse", "bind", "unsupported", "codegen", "runtime", "refused", "timeout", "crash" };
+
+        private sealed record Finding(string File, string Class, string Message, int Line, int Trades, bool IsStrategy);
+
+        private static int Main(string[] args)
+        {
+            bool quiet = false;
+            int limit = int.MaxValue, examples = 3, threads = 1;
+            double timeLimit = 30;
+            string? barsPath = null, dump = null, only = null, ticker = "SPY";
+            var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var versions = new HashSet<int>();
+            var libraryRoots = new List<string>();
+            bool anyLibraryVersion = false;
+            var inputs = new List<string>();
+            for (int i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--quiet": quiet = true; break;
+                    case "--bars": barsPath = args[++i]; break;
+                    case "--ticker": ticker = args[++i]; break;
+                    case "--limit": limit = int.Parse(args[++i]); break;
+                    case "--examples": examples = int.Parse(args[++i]); break;
+                    case "--threads": threads = int.Parse(args[++i]); break;
+                    case "--time-limit": timeLimit = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--skip": skip.Add(args[++i]); break;
+                    case "--dump": dump = args[++i]; break;
+                    case "--only": only = args[++i]; break;
+                    case "--version": versions.Add(int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case "--libraries": libraryRoots.Add(args[++i]); break;
+                    case "--any-library-version": anyLibraryVersion = true; break;
+                    default: inputs.Add(args[i]); break;
+                }
+            }
+            if (barsPath is null || inputs.Count == 0)
+            {
+                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--skip <file name>]... <file-or-directory>...");
+                return 2;
+            }
+
+            var bars = PineBars.LoadCsv(barsPath);
+            var libraries = libraryRoots.Count > 0 ? new PineLibraryFolder(libraryRoots, anyLibraryVersion) : null;
+            var symbol = new PineSymbol { Prefix = "AMEX", Ticker = ticker!, Type = "fund", Description = ticker! };
+            var files = inputs.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.pine", SearchOption.AllDirectories) : new[] { p })
+                .Where(f => !skip.Contains(Path.GetFileName(f)))
+                .Where(f => versions.Count == 0 || versions.Contains(AnnotatedVersion(f)))
+                .OrderBy(f => f, StringComparer.Ordinal)
+                .Take(limit)
+                .ToList();
+            Console.WriteLine($"[RUNTEST] {files.Count} files, {bars.Count} bars of {ticker} from {barsPath}");
+            if (dump is not null)
+                Directory.CreateDirectory(dump);
+
+            var findings = new ConcurrentBag<Finding>();
+            var watch = Stopwatch.StartNew();
+            int done = 0;
+            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, file =>
+            {
+                var finding = RunOne(file, bars, symbol, TimeSpan.FromSeconds(timeLimit), dump, libraries);
+                findings.Add(finding);
+                int n = Interlocked.Increment(ref done);
+                if (!quiet && finding.Class is not "ok" and not "unverified")
+                    Console.WriteLine($"{finding.Class,-11} {finding.File}({finding.Line}): {finding.Message}");
+                if (n % 200 == 0)
+                    Console.WriteLine($"[RUNTEST] {n}/{files.Count} after {watch.Elapsed.TotalSeconds:F0} s");
+            });
+
+            var all = findings.ToList();
+            Console.WriteLine();
+            foreach (var cls in Classes.Where(c => c != "ok"))
+            {
+                var group = all.Where(f => f.Class == cls).ToList();
+                if (group.Count == 0)
+                    continue;
+                Console.WriteLine($"== {cls}: {group.Count} script(s)");
+                foreach (var byMessage in group.GroupBy(f => Mask(f.Message)).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    Console.WriteLine($"  {byMessage.Count(),5}  {byMessage.Key}");
+                    foreach (var example in byMessage.OrderBy(f => f.File, StringComparer.Ordinal).Take(examples))
+                        Console.WriteLine($"         {example.File}({example.Line}): {example.Message}");
+                }
+            }
+            if (only is not null)
+                foreach (var f in all.Where(f => f.Class == only).OrderBy(f => f.File, StringComparer.Ordinal))
+                    Console.WriteLine($"[{only}] {f.File}");
+
+            var counts = Classes.ToDictionary(c => c, c => all.Count(f => f.Class == c));
+            int strategies = all.Count(f => f.Class == "ok" && f.IsStrategy);
+            int trades = all.Where(f => f.Class == "ok").Sum(f => f.Trades);
+            Console.WriteLine($"[RUNTEST][END] files={all.Count} " + string.Join(" ", Classes.Select(c => $"{c}={counts[c]}"))
+                + $" strategies={strategies} trades={trades} ms={watch.ElapsedMilliseconds}");
+            return all.Count > 0 && counts["codegen"] == 0 && counts["crash"] == 0 ? 0 : 1;
+        }
+
+        /// <summary>The N of the file's first <c>//@version=N</c> line, 0 when there is none.</summary>
+        private static int AnnotatedVersion(string file)
+        {
+            foreach (var line in File.ReadLines(file, Encoding.UTF8))
+            {
+                var t = line.Replace(" ", "");
+                if (t.StartsWith("//@version=", StringComparison.Ordinal)
+                    && int.TryParse(t.AsSpan("//@version=".Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int v))
+                    return v;
+            }
+            return 0;
+        }
+
+        private static Finding RunOne(string file, PineBars bars, PineSymbol symbol, TimeSpan timeLimit, string? dump, IPineLibraryResolver? libraries)
+        {
+            string text = File.ReadAllText(file, Encoding.UTF8);
+            CompiledScript compiled;
+            try
+            {
+                compiled = PineScriptCompiler.Compile(text, file, libraries: libraries);
+            }
+            catch (Exception e)
+            {
+                return new Finding(file, "crash", "compiler: " + e.GetType().Name + ": " + FirstLine(e.Message) + At(e), 0, 0, false);
+            }
+            try
+            {
+                if (!compiled.Success)
+                {
+                    var first = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error)
+                        ?? compiled.Diagnostics.FirstOrDefault(d => d.Severity != DiagnosticSeverity.Warning) ?? compiled.Diagnostics.First();
+                    string cls = compiled.Bound is null ? "parse"
+                        : first.Severity == DiagnosticSeverity.Error ? "bind"
+                        : first.Message.StartsWith("code generator: C#", StringComparison.Ordinal) ? "codegen"
+                        : "unsupported";
+                    if (dump is not null && compiled.CSharp is not null && cls == "codegen")
+                        File.WriteAllText(DumpPath(dump, file), compiled.CSharp);
+                    return new Finding(file, cls, first.Message, first.Line, 0, false);
+                }
+                try
+                {
+                    var c = PineRunner.Run(compiled.Factory!, bars, symbol, version: compiled.Version, recordPlots: true, timeLimit: timeLimit);
+                    bool isStrategy = c.Strategy is not null;
+                    int trades = isStrategy ? c.Strategy!.ClosedTrades.Count + c.Strategy.OpenTrades.Count : 0;
+                    var warning = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Warning);
+                    return warning is null
+                        ? new Finding(file, "ok", "", 0, trades, isStrategy)
+                        : new Finding(file, "unverified", warning.Message, warning.Line, trades, isStrategy);
+                }
+                catch (Exception e)
+                {
+                    if (dump is not null && compiled.CSharp is not null)
+                        File.WriteAllText(DumpPath(dump, file), compiled.CSharp);
+                    var inner = e is PineRunException r ? r.InnerException ?? e : e;
+                    string bar = e is PineRunException run ? $" (bar {run.Bar})" : "";
+                    return inner switch
+                    {
+                        PineRuntimeException => new Finding(file, "runtime", FirstLine(inner.Message) + bar, PineLine(inner), 0, false),
+                        PineNotSupportedException => new Finding(file, "refused", FirstLine(inner.Message), PineLine(inner), 0, false),
+                        PineTimeLimitException => new Finding(file, "timeout", FirstLine(inner.Message), 0, 0, false),
+                        _ => new Finding(file, "crash", inner.GetType().Name + ": " + FirstLine(inner.Message) + At(inner), PineLine(inner), 0, false),
+                    };
+                }
+            }
+            finally
+            {
+                compiled.Unload();
+            }
+        }
+
+        /// <summary>The dump file of a script: its parent folder and name, since corpora name many files alike.</summary>
+        private static string DumpPath(string dump, string file)
+        {
+            string parent = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(file))) ?? "";
+            return Path.Combine(dump, parent + "__" + Path.GetFileNameWithoutExtension(file) + ".cs");
+        }
+
+        private static string FirstLine(string s)
+        {
+            int n = s.IndexOfAny(new[] { '\r', '\n' });
+            return n < 0 ? s : s.Substring(0, n);
+        }
+
+        /// <summary>The innermost frame of the runtime or the compiler a crash came from.</summary>
+        private static string At(Exception e)
+        {
+            var frame = new StackTrace(e, false).GetFrames()?.FirstOrDefault(f => f.GetMethod()?.DeclaringType?.Namespace?.StartsWith("QuantroLean", StringComparison.Ordinal) == true);
+            var method = frame?.GetMethod();
+            return method is null ? "" : $" at {method.DeclaringType?.Name}.{method.Name}";
+        }
+
+        /// <summary>The Pine line of the generated frame (the generated code carries #line directives); 0 without a
+        /// PDB, which an in-memory compile does not have.</summary>
+        private static int PineLine(Exception e) => 0;
+
+        /// <summary>A message with quoted names, numbers and bar positions masked, so that one gap counts once.</summary>
+        private static string Mask(string message)
+        {
+            string m = Regex.Replace(message, @"\(bar \d+\)", "(bar N)");
+            m = Regex.Replace(m, @"\b\d+(\.\d+)?\b", "N");
+            return m;
+        }
+    }
+}

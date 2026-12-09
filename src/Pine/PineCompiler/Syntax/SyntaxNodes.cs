@@ -34,6 +34,9 @@ namespace QuantroLean.Pine.Syntax
     {
         public int Line { get; set; }
         public int Column { get; set; }
+        /// <summary>The file the node was parsed from when it is not the script's own file (the code of an imported
+        /// library, see <see cref="Binding.ImportLinker"/>); null for the script's own nodes.</summary>
+        public string? SourceFile { get; set; }
     }
 
     /// <summary>A whole script: its `//@version` (null when the annotation is absent) and its top-level statements.</summary>
@@ -41,6 +44,9 @@ namespace QuantroLean.Pine.Syntax
     {
         public required string FileName { get; init; }
         public int? Version { get; init; }
+        /// <summary>The `//@version` a v1 to v4 script was written in when <see cref="Binding.LegacyUpgrader"/>
+        /// rewrote it into this v5 tree; null for a tree as parsed.</summary>
+        public int? UpgradedFrom { get; init; }
         public List<Statement> Statements { get; } = new List<Statement>();
     }
 

@@ -35,11 +35,15 @@ namespace QuantroLean.Tests.PineCompilerBindTest
 {
     /// <summary>
     /// Parses and binds every .pine file under the given files and directories and sorts each into one class:
-    /// <c>ok</c> (bound without findings), <c>error</c> (the binder rejects it), <c>unsupported</c> (Pine v1-v4 or a
-    /// library import), <c>parse-failed</c>, <c>internal</c> (the binder threw). Scripts published on TradingView
+    /// <c>ok</c> (bound without findings), <c>error</c> (the binder rejects it), <c>unsupported</c> (a v1-v4 construct the upgrade cannot carry over, a missing
+    /// library), <c>unverified</c> (bound, with a library source of unknown version), <c>parse-failed</c>, <c>internal</c> (the binder threw). Scripts published on TradingView
     /// compiled there, so every error on one of them is a gap of this compiler (catalog or binder), not of the script.
     /// The report groups the first error of every script by its message with the names masked, most frequent first.
-    /// The last line is <c>[BINDTEST][END] files=N ok=N error=N expected_error=N missed_expected=N unsupported=N
+    /// <c>--libraries &lt;dir&gt;</c> (repeatable) names the folders of imported libraries
+    /// (<c>&lt;user&gt;/&lt;library&gt;/&lt;version&gt;.pine</c>), <c>--any-library-version</c> also takes
+    /// <c>&lt;user&gt;/&lt;library&gt;.pine</c> of unknown version; a script bound that way without another finding is
+    /// <c>unverified</c>, not <c>ok</c> (as in the run test).
+    /// The last line is <c>[BINDTEST][END] files=N ok=N unverified=N error=N expected_error=N missed_expected=N unsupported=N
     /// parse_failed=N internal=N skipped=N expressions=N any_pct=X inputs=N inputs_unfolded=N state_slots=N
     /// stateful_instances=N ms=N</c>; exit code 0 when no script has an
     /// unexpected error or an internal failure, every expected error occurred, and there was a script.
@@ -64,6 +68,8 @@ namespace QuantroLean.Tests.PineCompilerBindTest
             var paths = new List<string>();
             var skipNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var expectErrorNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var libraryRoots = new List<string>();
+            bool anyLibraryVersion = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string arg = args[i];
@@ -79,12 +85,16 @@ namespace QuantroLean.Tests.PineCompilerBindTest
                     expectErrorNames.Add(args[++i]);
                 else if (arg == "--examples" && i + 1 < args.Length)
                     examples = int.Parse(args[++i]);
+                else if (arg == "--libraries" && i + 1 < args.Length)
+                    libraryRoots.Add(args[++i]);
+                else if (arg == "--any-library-version")
+                    anyLibraryVersion = true;
                 else
                     paths.Add(arg);
             }
             if (paths.Count == 0)
             {
-                Console.Error.WriteLine("usage: PineCompiler.BindTest [--quiet] [--all] [--state] [--examples N] [--skip <file name>]... [--expect-error <file name>]... <file-or-directory>...");
+                Console.Error.WriteLine("usage: PineCompiler.BindTest [--quiet] [--all] [--state] [--examples N] [--libraries <dir>]... [--any-library-version] [--skip <file name>]... [--expect-error <file name>]... <file-or-directory>...");
                 return 2;
             }
 
@@ -105,8 +115,9 @@ namespace QuantroLean.Tests.PineCompilerBindTest
             files.Sort(StringComparer.Ordinal);
 
             var catalog = BuiltinCatalog.Default;
+            IPineLibraryResolver? libraries = libraryRoots.Count > 0 ? new PineLibraryFolder(libraryRoots, anyLibraryVersion) : null;
             Console.WriteLine($"[BINDTEST] catalog: {catalog.FunctionCount} functions, {catalog.OverloadCount} overloads, {catalog.VariableCount} variables and constants");
-            int ok = 0, errors = 0, expectedErrors = 0, unsupported = 0, parseFailed = 0, internalFailures = 0;
+            int ok = 0, unverified = 0, errors = 0, expectedErrors = 0, unsupported = 0, parseFailed = 0, internalFailures = 0;
             var missedExpected = files.Where(f => expectErrorNames.Contains(Path.GetFileName(f))).ToHashSet(StringComparer.Ordinal);
             long expressions = 0, anyExpressions = 0, inputCount = 0, stateSlots = 0, statefulInstances = 0;
             var unfolded = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -128,7 +139,7 @@ namespace QuantroLean.Tests.PineCompilerBindTest
                 BoundScript bound;
                 try
                 {
-                    bound = Binder.Bind(script, catalog);
+                    bound = Binder.Bind(script, catalog, libraries);
                 }
                 catch (Exception e)
                 {
@@ -176,6 +187,12 @@ namespace QuantroLean.Tests.PineCompilerBindTest
                     if (!quiet && !all)
                         Console.WriteLine(firstError);
                 }
+                else if (bound.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Warning))
+                {
+                    unverified++;
+                    if (!quiet && !all)
+                        Console.WriteLine($"unverified {file} (v{bound.Version}, {bound.ExpressionCount} expressions)");
+                }
                 else
                 {
                     ok++;
@@ -216,7 +233,7 @@ namespace QuantroLean.Tests.PineCompilerBindTest
             foreach (var file in missedExpected.OrderBy(f => f, StringComparer.Ordinal))
                 Console.WriteLine($"{file}: MISSED EXPECTED ERROR (the binder accepts a script that must be rejected)");
             double anyPercent = expressions == 0 ? 0 : 100.0 * anyExpressions / expressions;
-            Console.WriteLine($"[BINDTEST][END] files={files.Count} ok={ok} error={errors} expected_error={expectedErrors} " +
+            Console.WriteLine($"[BINDTEST][END] files={files.Count} ok={ok} unverified={unverified} error={errors} expected_error={expectedErrors} " +
                 $"missed_expected={missedExpected.Count} unsupported={unsupported} parse_failed={parseFailed} internal={internalFailures} " +
                 $"skipped={skipped} expressions={expressions} any_pct={anyPercent:F2} inputs={inputCount} " +
                 $"inputs_unfolded={unfolded.Values.Sum(l => l.Count)} state_slots={stateSlots} stateful_instances={statefulInstances} " +

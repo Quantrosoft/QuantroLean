@@ -304,7 +304,9 @@ namespace QuantroLean.Pine.Runtime
             return double.IsFinite(number) ? Math.Round(number / t, MidpointRounding.AwayFromZero) * t : double.NaN;
         }
 
-        /// <summary>math.max/min: na if any argument is na.</summary>
+        /// <summary>math.max/min: na if any argument is na. Evidence: OpenPineScript's TradingView golden log
+        /// conformance/v5/golden/harness_loops (BINANCE:BTCUSDT 1D): `maxHigh := math.max(maxHigh, high[i])` over 20 bars
+        /// logs NaN on the first bar, where high[i] beyond the history is na.</summary>
         public static double math_max(double number0, params double[] number1)
         {
             double m = number0;
@@ -355,14 +357,14 @@ namespace QuantroLean.Pine.Runtime
         // --- strings -----------------------------------------------------------------------------------------------
 
         public static string str_tostring(PineContext C, double value, string? format = null) => FormatNumber(value, format, C.syminfo_mintick);
-        public static string str_tostring(bool value, string? format = null) => value ? "true" : "false";
-        public static string str_tostring(string? value, string? format = null) => value ?? "NaN";
-        public static string str_tostring(PineColor value, string? format = null) => value.ToString();
-        public static string str_tostring<T>(PineArray<T>? value, string? format = null) =>
+        public static string str_tostring(PineContext C, bool value, string? format = null) => value ? "true" : "false";
+        public static string str_tostring(PineContext C, string? value, string? format = null) => value ?? "NaN";
+        public static string str_tostring(PineContext C, PineColor value, string? format = null) => value.ToString();
+        public static string str_tostring<T>(PineContext C, PineArray<T>? value, string? format = null) =>
             value is null ? "NaN" : "[" + string.Join(", ", value.Items.Select(x => x is double d ? FormatNumber(d, format) : FormatValue(x))) + "]";
-        public static string str_tostring<T>(PineMatrix<T>? value, string? format = null) =>
+        public static string str_tostring<T>(PineContext C, PineMatrix<T>? value, string? format = null) =>
             value is null ? "NaN" : "[" + string.Join(", ", value.Rows.Select(r => "[" + string.Join(", ", r.Select(x => x is double d ? FormatNumber(d, format) : FormatValue(x))) + "]")) + "]";
-        public static string str_tostring(object? value, string? format = null) => value is double d ? FormatNumber(d, format) : FormatValue(value);
+        public static string str_tostring(PineContext C, object? value, string? format = null) => value is double d ? FormatNumber(d, format, C.syminfo_mintick) : FormatValue(value);
 
         public static double str_length(string? @string) => @string is null ? double.NaN : @string.Length;
         public static string? str_lower(string? source) => source?.ToLowerInvariant();
@@ -637,6 +639,10 @@ namespace QuantroLean.Pine.Runtime
         {
             if (double.IsNaN(year) || double.IsNaN(month) || double.IsNaN(day) || double.IsNaN(hour) || double.IsNaN(minute) || double.IsNaN(second))
                 return double.NaN;
+            // A published script calls timestamp(0, 0, 0, 0, 0, 0); what TradingView returns for a year outside 1..9999
+            // (and for the months and days that roll into one) is not measured yet: refused, never approximated.
+            if (year < 1 || year > 9999)
+                throw new PineNotSupportedException($"timestamp() with the year {year} (TradingView's value outside the years 1 to 9999 is not measured yet)");
             var local = new DateTime((int)year, 1, 1, 0, 0, 0, DateTimeKind.Unspecified)
                 .AddMonths((int)month - 1).AddDays((int)day - 1).AddHours((int)hour).AddMinutes((int)minute).AddSeconds((int)second);
             var zone = ZoneOf(C, timezone);
@@ -648,7 +654,13 @@ namespace QuantroLean.Pine.Runtime
             timestamp(C, null, year, month, day, hour, minute, second);
 
         /// <summary>timestamp(dateString): an RFC 2822 or ISO 8601 date, as the reference's examples show
-        /// ("2020-02-20T15:30:00+02:00", "20 Feb 2020 15:30 +0200"); without a zone, UTC.</summary>
+        /// ("2020-02-20T15:30:00+02:00", "20 Feb 2020 15:30 +0200"); without a zone, UTC (the reference: "If no time
+        /// zone is supplied, GMT+0 will be used"). Zone names: RFC 2822 section 4.3 (UT, GMT = +0000, EST -0500, EDT
+        /// -0400, CST -0600, CDT -0500, MST -0700, MDT -0600, PST -0800, PDT -0700) and UTC = +0000. "GMT+2", "UTC-5",
+        /// "GMT+0530": the sign as in the reference's time zone notation of the timezone parameter ("UTC-5" is five
+        /// hours behind UTC); that a date string reads it the same is not measured yet (on the measurement list).
+        /// ISO 8601 reduced precision: "2025" = 1 January 2025. A string of another form is refused: published
+        /// scripts compile on TradingView, so it reads them, but how is not measured yet.</summary>
         public static double timestamp(PineContext C, string? dateString)
         {
             if (dateString is null)
@@ -656,16 +668,30 @@ namespace QuantroLean.Pine.Runtime
             string s = dateString.Trim();
             string[] formats =
             {
-                "yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mmK", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss",
-                "yyyy-MM-dd HH:mm", "yyyy-MM-dd", "d MMM yyyy HH:mm:ss zzz", "d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm:ss", "d MMM yyyy HH:mm",
-                "d MMM yyyy", "ddd, d MMM yyyy HH:mm:ss zzz", "MMM d yyyy HH:mm", "MMM d yyyy", "yyyy/MM/dd",
+                "yyyy-M-d'T'HH:mm:ssK", "yyyy-M-d'T'HH:mmK", "yyyy-M-d'T'HH:mm:ss", "yyyy-M-d'T'HH:mm", "yyyy-M-d HH:mm:ss",
+                "yyyy-M-d HH:mm", "yyyy-M-d", "yyyy-M-d HH:mm:ss zzz", "yyyy-M-d HH:mm zzz", "d MMM yyyy HH:mm:ss zzz",
+                "d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm:ss", "d MMM yyyy HH:mm", "d MMM yyyy", "ddd, d MMM yyyy HH:mm:ss zzz",
+                "MMM d yyyy HH:mm", "MMM d yyyy", "yyyy/MM/dd", "yyyy",
+                // the month written out ("01 April 2021 00:00 -0500" in published scripts): the RFC 2822 forms above
+                // with the long name of the same month
+                "d MMMM yyyy HH:mm:ss zzz", "d MMMM yyyy HH:mm zzz", "d MMMM yyyy HH:mm:ss", "d MMMM yyyy HH:mm", "d MMMM yyyy",
+                "MMMM d yyyy HH:mm", "MMMM d yyyy",
             };
-            s = Regex.Replace(s, @"\s(GMT|UTC)?([+-]\d{2})(\d{2})$", " $2:$3");
+            var named = Regex.Match(s, @"\s(UT|UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)$");
+            if (named.Success)
+            {
+                string offset = named.Groups[1].Value switch
+                {
+                    "EST" => "-05:00", "EDT" => "-04:00", "CST" => "-06:00", "CDT" => "-05:00",
+                    "MST" => "-07:00", "MDT" => "-06:00", "PST" => "-08:00", "PDT" => "-07:00", _ => "+00:00",
+                };
+                s = s.Substring(0, named.Index) + " " + offset;
+            }
+            s = Regex.Replace(s, @"\s(GMT|UTC)?([+-])(\d{2})(\d{2})$", " $2$3:$4");
+            s = Regex.Replace(s, @"\s(GMT|UTC)([+-])(\d{1,2})$", m => " " + m.Groups[2].Value + m.Groups[3].Value.PadLeft(2, '0') + ":00");
             if (DateTimeOffset.TryParseExact(s, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out var dto))
                 return dto.ToUnixTimeMilliseconds();
-            if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out dto))
-                return dto.ToUnixTimeMilliseconds();
-            throw new PineRuntimeException($"timestamp(): cannot read the date '{dateString}'");
+            throw new PineNotSupportedException($"timestamp() of the date '{dateString}' (TradingView's reading of this form is not measured yet)");
         }
 
         // --- timeframes and tickers ----------------------------------------------------------------------------------
@@ -691,10 +717,18 @@ namespace QuantroLean.Pine.Runtime
         // A ticker id with a session or an adjustment carries them in a JSON object after "=" (our own form; the
         // reference manual does not show TradingView's string), so request.security() sees what was asked for and
         // refuses data it does not have instead of ignoring the modifier.
-        public static string ticker_new(string? prefix, string? ticker, string? session = null, string? adjustment = null) =>
-            TickerWith(string.IsNullOrEmpty(prefix) ? ticker ?? "" : prefix + ":" + ticker, session, adjustment);
-        public static string? ticker_modify(string? tickerid, string? session = null, string? adjustment = null)
+        // backadjustment and settlement_as_close select how continuous futures data is built; a run has only the chart's
+        // bars, so anything but inherit is refused.
+        public static string ticker_new(string? prefix, string? ticker, string? session = null, string? adjustment = null,
+            string? backadjustment = null, string? settlement_as_close = null)
         {
+            CheckFuturesModifiers("ticker.new", backadjustment, settlement_as_close);
+            return TickerWith(string.IsNullOrEmpty(prefix) ? ticker ?? "" : prefix + ":" + ticker, session, adjustment);
+        }
+        public static string? ticker_modify(string? tickerid, string? session = null, string? adjustment = null,
+            string? backadjustment = null, string? settlement_as_close = null)
+        {
+            CheckFuturesModifiers("ticker.modify", backadjustment, settlement_as_close);
             var (symbol, oldSession, oldAdjustment) = ParseTickerId(tickerid);
             return TickerWith(symbol, session ?? oldSession, adjustment ?? oldAdjustment);
         }
@@ -703,6 +737,12 @@ namespace QuantroLean.Pine.Runtime
         {
             var (_, session, adjustment) = ParseTickerId(from_tickerid);
             return TickerWith(symbol ?? "", session, adjustment);
+        }
+
+        static void CheckFuturesModifiers(string fn, string? backadjustment, string? settlement_as_close)
+        {
+            if (backadjustment is not null && backadjustment != "inherit" || settlement_as_close is not null && settlement_as_close != "inherit")
+                throw new PineNotSupportedException($"{fn}(backadjustment=..., settlement_as_close=...) other than inherit (the run has only the chart's bars)");
         }
 
         static string TickerWith(string symbol, string? session, string? adjustment)
@@ -762,7 +802,7 @@ namespace QuantroLean.Pine.Runtime
                 C.Out.Alerts.Add(C.Stamp() + " " + message);
         }
 
-        public static void alertcondition(PineContext C, bool condition, string? title = null, string? message = null)
+        public static void alertcondition(PineContext C, bool condition, string? title = null, string? message = null, string? freq = null)
         {
             if (condition && !C.IsSecurity)
                 C.Out.AlertConditionHits++;

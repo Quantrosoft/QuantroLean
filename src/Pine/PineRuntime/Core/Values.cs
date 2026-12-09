@@ -192,7 +192,26 @@ namespace QuantroLean.Pine.Runtime
     /// <summary>The state one call site of a stateful built-in (ta.*, request.*, math.sum, ...) owns.</summary>
     public sealed class CallState
     {
+        [ThreadStatic] private static int s_next;
+
+        /// <summary>The call site's number in its script instance. The generated code creates every call state with
+        /// the instance (field initializers, in the order of the generated fields, nested states included), so a call
+        /// site has the same number in every instance of the script: request.security() finds the value of its call
+        /// site in the instance that runs in the requested context by it.</summary>
+        public readonly int Id;
+
         public object? State;
+
+        public CallState() => Id = s_next++;
+
+        private CallState(int id) => Id = id;
+
+        /// <summary>A call state inside another one's state (a v4 helper that keeps a built-in's state for its call
+        /// site); it takes no number, so the numbering of the instance's call sites stays the same.</summary>
+        internal static CallState Inner() => new CallState(-1);
+
+        /// <summary>Starts the numbering for the next script instance (call before constructing it, on its thread).</summary>
+        public static void Restart() => s_next = 0;
 
         public TState Get<TState>() where TState : class, new() => State as TState ?? (TState)(State = new TState());
     }
@@ -202,6 +221,12 @@ namespace QuantroLean.Pine.Runtime
     public sealed class PineRuntimeException : Exception
     {
         public PineRuntimeException(string message) : base(message) { }
+    }
+
+    /// <summary>A run stopped at the time limit its host set (<see cref="PineContext.Deadline"/>); not a Pine error.</summary>
+    public sealed class PineTimeLimitException : Exception
+    {
+        public PineTimeLimitException(string message) : base(message) { }
     }
 
     /// <summary>A built-in the runtime cannot execute as TradingView does: it stops the run loudly instead of

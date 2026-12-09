@@ -1,0 +1,1645 @@
+/*
+MIT License
+
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using Microsoft.CodeAnalysis.CSharp;
+using QuantroLean.Pine.Binding;
+using QuantroLean.Pine.Builtins;
+using QuantroLean.Pine.Runtime;
+using QuantroLean.Pine.Syntax;
+
+namespace QuantroLean.Pine.CodeGen
+{
+    /// <summary>The C# text of one script and what the generator could not translate.</summary>
+    public sealed class EmitResult
+    {
+        public required string Source { get; init; }
+        public required string TypeName { get; init; }
+        public required IReadOnlyList<PineDiagnostic> Diagnostics { get; init; }
+        public bool Success => Diagnostics.Count == 0;
+    }
+
+    /// <summary>
+    /// Translates a bound script into one C# class derived from <see cref="PineScript"/> (design: src/Pine/README.md,
+    /// "Code generation and Roslyn"). Values: int and float are <c>double</c> (na = NaN), bool is <c>bool</c>, string
+    /// <c>string</c> (na = null), color <see cref="PineColor"/>, objects references (na = null). Global variables are
+    /// fields; a variable whose history is read is a <see cref="Series{T}"/>; `var` is a guarded initializer; every
+    /// stateful built-in call site owns a <see cref="CallState"/>; a user function instance is a method whose call
+    /// sites each own a state object when the instance keeps state. Built-ins are the static methods of
+    /// <see cref="P"/> found by reflection: a built-in without one is reported as unsupported, never approximated.
+    /// </summary>
+    public sealed class CSharpEmitter
+    {
+        public const string Namespace = "QuantroLean.Pine.Generated";
+        public const string ClassName = "PineScriptImpl";
+
+        private readonly BoundScript _script;
+        private readonly int _version;
+        private readonly string _file;
+        private readonly List<PineDiagnostic> _diagnostics = new List<PineDiagnostic>();
+        private readonly HashSet<(SyntaxNode, string)> _historic = new HashSet<(SyntaxNode, string)>();
+        private readonly Dictionary<(SyntaxNode, string), VarInfo> _globals = new Dictionary<(SyntaxNode, string), VarInfo>();
+        private readonly Dictionary<FunctionInstance, InstanceInfo> _instances = new Dictionary<FunctionInstance, InstanceInfo>(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<CallExpression, PineInput> _inputs = new Dictionary<CallExpression, PineInput>(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<string, string> _colorFields = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _builtinHistory = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly List<string> _scriptFields = new List<string>();
+        private readonly HashSet<string> _scriptFieldNames = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<string> _endBar = new List<string>();
+        private int _temp;
+
+        private static readonly Dictionary<string, MethodInfo[]> s_methods = typeof(P)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .GroupBy(m => m.Name)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+
+        private static readonly HashSet<string> s_constants = new HashSet<string>(
+            typeof(K).GetFields(BindingFlags.Public | BindingFlags.Static).Select(f => f.Name), StringComparer.Ordinal);
+
+        private static readonly HashSet<string> s_contextMembers = new HashSet<string>(
+            typeof(PineContext).GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name)
+                .Concat(typeof(PineContext).GetMethods(BindingFlags.Public | BindingFlags.Instance).Select(m => m.Name)),
+            StringComparer.Ordinal);
+
+        private CSharpEmitter(BoundScript script)
+        {
+            _script = script;
+            _version = script.Version;
+            _file = Path.GetFileName(script.Syntax.FileName).Replace("\"", "'");
+            foreach (var input in script.Inputs)
+                _inputs[input.Call] = input;
+        }
+
+        /// <summary>Translates a script the binder accepted (no errors, nothing unsupported).</summary>
+        public static EmitResult Emit(BoundScript script)
+        {
+            var emitter = new CSharpEmitter(script);
+            string source = emitter.EmitScript();
+            return new EmitResult { Source = source, TypeName = Namespace + "." + ClassName, Diagnostics = emitter._diagnostics };
+        }
+
+        // --- the script class ------------------------------------------------------------------------------------
+
+        private string EmitScript()
+        {
+            FindHistoricVariables();
+
+            var declare = new Writer(3);
+            var onBar = new Writer(3);
+            var global = new Body { Table = _script.Global, W = onBar, Owner = "" };
+            // The global variables are fields; a function reads those declared before it, so they exist first.
+            foreach (var declaration in _script.Syntax.Statements.OfType<VariableDeclaration>())
+                foreach (var symbol in _script.Global.Declared(declaration).Where(s => s.IsGlobal))
+                    DeclareVar(symbol, global);
+
+            var functions = new StringBuilder();
+            var stateClasses = new StringBuilder();
+            int index = 0;
+            foreach (var instance in _script.Instances.OrderBy(i => i.Function.Order).ThenBy(i => i.Function.Instances.IndexOf(i)))
+            {
+                var info = new InstanceInfo { Method = "F" + (++index) + "_" + instance.Function.Name, StateClass = "S" + index + "_" + instance.Function.Name };
+                _instances[instance] = info;
+                EmitInstance(instance, info, functions, stateClasses);
+            }
+
+            foreach (var statement in _script.Syntax.Statements)
+            {
+                if (IsDeclarationStatement(statement))
+                {
+                    global.W = declare;
+                    EmitStatement(statement, global, null);
+                    global.W = onBar;
+                    continue;
+                }
+                EmitStatement(statement, global, null);
+            }
+            foreach (var field in global.Fields)
+                _scriptFields.Add(field);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("// <auto-generated> by QuantroLean.Pine.CodeGen from " + _file + " </auto-generated>");
+            sb.AppendLine("#nullable disable");
+            sb.AppendLine("#pragma warning disable");
+            sb.AppendLine("using System;");
+            sb.AppendLine("using System.Collections.Generic;");
+            sb.AppendLine("using QuantroLean.Pine.Runtime;");
+            sb.AppendLine();
+            sb.AppendLine("namespace " + Namespace);
+            sb.AppendLine("{");
+            sb.AppendLine("    public sealed class " + ClassName + " : PineScript");
+            sb.AppendLine("    {");
+            EmitUserTypes(sb);
+            foreach (var color in _colorFields)
+                sb.AppendLine($"        private static readonly PineColor {color.Value} = PineColor.FromHex({Str(color.Key)});");
+            foreach (var field in _scriptFields)
+                sb.AppendLine("        " + field);
+            sb.Append(stateClasses);
+            sb.AppendLine();
+            sb.AppendLine("        public override void Declare()");
+            sb.AppendLine("        {");
+            sb.Append(declare.Text);
+            sb.AppendLine("#line default");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        public override void OnBar()");
+            sb.AppendLine("        {");
+            sb.Append(onBar.Text);
+            sb.AppendLine("#line default");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        public override void EndBar()");
+            sb.AppendLine("        {");
+            foreach (var line in _endBar)
+                sb.AppendLine("            " + line);
+            sb.AppendLine("        }");
+            sb.Append(functions);
+            sb.AppendLine("    }");
+            sb.AppendLine("}");
+            return sb.ToString();
+        }
+
+        /// <summary>The declaration statement (`indicator()`, `strategy()`, `study()`, `library()`): it runs once,
+        /// before the first bar.</summary>
+        private bool IsDeclarationStatement(Statement statement) =>
+            statement is ExpressionStatement { Expression: CallExpression call }
+            && _script.Global[call]?.Target is CatalogFunction f
+            && f.Name is "indicator" or "strategy" or "study" or "library";
+
+        private void EmitUserTypes(StringBuilder sb)
+        {
+            foreach (var statement in _script.Syntax.Statements)
+            {
+                if (statement is TypeDefinition t && _script.Types.TryGetValue(t.Name, out var udt))
+                {
+                    string cls = UdtClass(udt);
+                    sb.AppendLine($"        public sealed class {cls}");
+                    sb.AppendLine("        {");
+                    // Field defaults are set by new() (Constructor), not here: a published script declares
+                    // `float o = open`, a default that reads the bar new() runs on (the evaluation at new() is not
+                    // measured yet).
+                    foreach (var field in udt.Fields)
+                    {
+                        string cs = CsType(field.Type);
+                        sb.AppendLine($"            public {cs} @{field.Name} = {NaOf(cs)};");
+                    }
+                    sb.AppendLine($"            public {cls} __Copy() => ({cls})MemberwiseClone();");
+                    sb.AppendLine($"            public override string ToString() => \"{udt.Name}\";");
+                    sb.AppendLine("        }");
+                }
+                else if (statement is EnumDefinition e && _script.Enums.TryGetValue(e.Name, out var enumType))
+                {
+                    string cls = EnumClass(enumType);
+                    sb.AppendLine($"        public sealed class {cls}");
+                    sb.AppendLine("        {");
+                    sb.AppendLine("            public readonly string Name, Title;");
+                    sb.AppendLine($"            private {cls}(string name, string title) {{ Name = name; Title = title; }}");
+                    sb.AppendLine("            public override string ToString() => Title;");
+                    foreach (var member in e.Members)
+                    {
+                        string title = member.Title is LiteralExpression { Kind: LiteralKind.String } l ? l.Text : member.Name;
+                        sb.AppendLine($"            public static readonly {cls} @{member.Name} = new {cls}({Str(member.Name)}, {Str(title)});");
+                    }
+                    sb.AppendLine("        }");
+                }
+            }
+        }
+
+        // --- function instances -----------------------------------------------------------------------------------
+
+        private void EmitInstance(FunctionInstance instance, InstanceInfo info, StringBuilder functions, StringBuilder stateClasses)
+        {
+            var definition = instance.Function.Definition;
+            var w = new Writer(3);
+            var body = new Body { Table = instance.Table, W = w, Owner = "st.", Instance = instance };
+
+            var parameters = new List<string>();
+            for (int i = 0; i < definition.Parameters.Count; i++)
+            {
+                var p = definition.Parameters[i];
+                var type = instance.Parameters[i].Type;
+                string cs = CsType(type);
+                string name = body.Local("p_" + p.Name);
+                parameters.Add(cs + " " + name);
+                var symbol = instance.Table.Declared(p).FirstOrDefault();
+                var v = new VarInfo { Access = name, CsType = cs, Type = type };
+                if (_historic.Contains((p, p.Name)))
+                {
+                    string series = body.Field($"Series<{cs}>", "h_" + p.Name, $"new Series<{cs}>()");
+                    v.HistorySeries = "st." + series;
+                    w.Line($"st.{series}.Set(C.Bar, {name});");
+                }
+                body.Vars[(p, p.Name)] = v;
+            }
+
+            var result = instance.Result.Type;
+            string resultCs = result.Kind == TypeKind.Void ? "void" : CsType(result);
+            Sink? sink = null;
+            w.Line($"#line {definition.Line} \"{FileOf(definition)}\"");
+            if (resultCs != "void")
+            {
+                w.Line($"{resultCs} __r = {NaOf(resultCs)};");
+                sink = new Sink("__r", result);
+            }
+            EmitBlock(definition.Body, body, sink);
+            if (resultCs != "void")
+                w.Line("return __r;");
+
+            if (body.Fields.Count > 0)
+            {
+                info.HasState = true;
+                stateClasses.AppendLine($"        private sealed class {info.StateClass}");
+                stateClasses.AppendLine("        {");
+                foreach (var field in body.Fields)
+                    stateClasses.AppendLine("            public " + field);
+                stateClasses.AppendLine("        }");
+                parameters.Insert(0, info.StateClass + " st");
+            }
+
+            functions.AppendLine();
+            functions.AppendLine($"        private {resultCs} {info.Method}({string.Join(", ", parameters)})");
+            functions.AppendLine("        {");
+            functions.Append(w.Text);
+            functions.AppendLine("#line default");
+            functions.AppendLine("        }");
+        }
+
+        // --- variables with history --------------------------------------------------------------------------------
+
+        /// <summary>Marks every variable, parameter and loop counter read with the history operator.</summary>
+        private void FindHistoricVariables()
+        {
+            void Scan(SyntaxNode node, BindingTable table)
+            {
+                foreach (var child in Children(node))
+                {
+                    if (child is HistoryExpression h && h.Target is NameExpression && table[h.Target]?.Target is VariableSymbol s)
+                        _historic.Add((s.Declaration, s.Name));
+                    if (child is not FunctionDefinition)
+                        Scan(child, table);
+                }
+            }
+            Scan(_script.Syntax, _script.Global);
+            foreach (var instance in _script.Instances)
+                Scan(instance.Function.Definition.Body, instance.Table);
+        }
+
+        private static IEnumerable<SyntaxNode> Children(SyntaxNode node)
+        {
+            switch (node)
+            {
+                case ScriptNode s: return s.Statements;
+                case Block b: return b.Statements;
+                case VariableDeclaration d: return new SyntaxNode[] { d.Initializer };
+                case Reassignment r: return new SyntaxNode[] { r.Target, r.Value };
+                case CompoundAssignment c: return new SyntaxNode[] { c.Target, c.Value };
+                case ExpressionStatement e: return new SyntaxNode[] { e.Expression };
+                case BinaryExpression b: return new SyntaxNode[] { b.Left, b.Right };
+                case UnaryExpression u: return new SyntaxNode[] { u.Operand };
+                case ConditionalExpression c: return new SyntaxNode[] { c.Condition, c.WhenTrue, c.WhenFalse };
+                case MemberAccessExpression m: return new SyntaxNode[] { m.Target };
+                case HistoryExpression h: return new SyntaxNode[] { h.Target, h.Offset };
+                case CallExpression c: return new SyntaxNode[] { c.Callee }.Concat(c.Arguments.Select(a => a.Value));
+                case TupleExpression t: return t.Elements;
+                case IfExpression i: return i.Else is null ? new SyntaxNode[] { i.Condition, i.Then } : new SyntaxNode[] { i.Condition, i.Then, i.Else };
+                case ForToExpression f: return f.Step is null ? new SyntaxNode[] { f.From, f.To, f.Body } : new SyntaxNode[] { f.From, f.To, f.Step, f.Body };
+                case ForInExpression f: return new SyntaxNode[] { f.Iterable, f.Body };
+                case WhileExpression w: return new SyntaxNode[] { w.Condition, w.Body };
+                case SwitchExpression s: return (s.Subject is null ? Array.Empty<SyntaxNode>() : new SyntaxNode[] { s.Subject })
+                    .Concat(s.Cases.SelectMany(c => c.Pattern is null ? new SyntaxNode[] { c.Body } : new SyntaxNode[] { c.Pattern, c.Body }));
+                case OnceExpression o: return o.Condition is null ? new SyntaxNode[] { o.Body } : new SyntaxNode[] { o.Condition, o.Body };
+                default: return Array.Empty<SyntaxNode>();
+            }
+        }
+
+        // --- statements -------------------------------------------------------------------------------------------
+
+        private void EmitBlock(Block block, Body b, Sink? sink)
+        {
+            if (block.Statements.Count == 0 && sink is not null)
+                b.W.Line($"{sink.Var} = {NaOf(CsType(sink.Type))};");
+            for (int i = 0; i < block.Statements.Count; i++)
+                EmitStatement(block.Statements[i], b, i == block.Statements.Count - 1 ? sink : null);
+        }
+
+        private void EmitStatement(Statement statement, Body b, Sink? sink)
+        {
+            if (statement is FunctionDefinition or TypeDefinition or EnumDefinition or ImportStatement)
+            {
+                if (sink is not null)
+                    b.W.Line($"{sink.Var} = {NaOf(CsType(sink.Type))};");
+                return;
+            }
+            b.W.Line($"#line {statement.Line} \"{FileOf(statement)}\"");
+            switch (statement)
+            {
+                case VariableDeclaration d:
+                {
+                    var last = EmitDeclaration(d, b);
+                    if (sink is not null)
+                        b.W.Line($"{sink.Var} = {Conv(last, sink.Type)};");
+                    break;
+                }
+                case Reassignment r:
+                {
+                    var value = EmitAssignment(r.Target, r.Value, null, b);
+                    if (sink is not null)
+                        b.W.Line($"{sink.Var} = {Conv(value, sink.Type)};");
+                    break;
+                }
+                case CompoundAssignment c:
+                {
+                    var value = EmitAssignment(c.Target, c.Value, c.Operator, b);
+                    if (sink is not null)
+                        b.W.Line($"{sink.Var} = {Conv(value, sink.Type)};");
+                    break;
+                }
+                case ExpressionStatement e:
+                    EmitExpressionStatement(e.Expression, b, sink);
+                    break;
+                case BreakStatement:
+                    b.W.Line("break;");
+                    break;
+                case ContinueStatement:
+                    b.W.Line("continue;");
+                    break;
+                default:
+                    Unsupported(statement, $"statement {statement.GetType().Name}");
+                    break;
+            }
+        }
+
+        private void EmitExpressionStatement(Expression expression, Body b, Sink? sink)
+        {
+            switch (expression)
+            {
+                case IfExpression i:
+                    EmitIf(i, b, sink);
+                    return;
+                case SwitchExpression s:
+                    EmitSwitch(s, b, sink);
+                    return;
+                case ForToExpression f:
+                    EmitForTo(f, b, sink);
+                    return;
+                case ForInExpression f:
+                    EmitForIn(f, b, sink);
+                    return;
+                case WhileExpression wh:
+                    EmitWhile(wh, b, sink);
+                    return;
+                case OnceExpression o:
+                    EmitOnce(o, b, sink);
+                    return;
+            }
+            var code = EmitExpr(expression, b);
+            if (sink is not null)
+                b.W.Line($"{sink.Var} = {Conv(code, sink.Type)};");
+            else if (code.Type.Kind == TypeKind.Void || code.IsStatement)
+                b.W.Line(code.Text + ";");
+            else
+                b.W.Line($"_ = {code.Text};");
+        }
+
+        /// <summary>Declares the names of a declaration and returns the value of the last one.</summary>
+        private Code EmitDeclaration(VariableDeclaration d, Body b)
+        {
+            var targets = new List<(VarInfo Info, int Index)>();
+            for (int i = 0; i < d.Names.Count; i++)
+            {
+                if (d.Names[i] == "_")
+                    continue;
+                var symbol = b.Table.Declared(d).LastOrDefault(s => s.Name == d.Names[i]);
+                if (symbol is null)
+                {
+                    Unsupported(d, $"'{d.Names[i]}' was not declared by the binder");
+                    return new Code("default", PineType.Any);
+                }
+                targets.Add((DeclareVar(symbol, b), i));
+            }
+            if (targets.Count == 0)
+            {
+                var value = EmitExpr(d.Initializer, b);
+                b.W.Line(value.Type.Kind == TypeKind.Void || value.IsStatement ? value.Text + ";" : $"_ = {value.Text};");
+                return value;
+            }
+
+            // A C# local declared inside the `var` guard would not be visible after it; `var` variables are fields.
+            foreach (var t in targets.Where(t => t.Info.IsLocal && d.Mode == DeclarationMode.None))
+                b.W.Line($"{t.Info.CsType} {t.Info.Access};");
+
+            string? flag = null;
+            if (d.Mode != DeclarationMode.None)
+            {
+                flag = b.Field("bool", "i_" + d.Names[0], null);
+                b.W.Open($"if (!{b.Owner}{flag})");
+            }
+            Code? tuple = null;
+            if (d.IsTuple)
+            {
+                var init = EmitExpr(d.Initializer, b);
+                if (init.Type.Kind != TypeKind.Tuple)
+                {
+                    Unsupported(d, "a tuple declaration of a value whose type is not a known tuple");
+                    return new Code("default", PineType.Any);
+                }
+                string tmp = Temp();
+                b.W.Line($"var {tmp} = {init.Text};");
+                // The value of the declaration is the tuple: the binder types a function ending in one as returning it.
+                tuple = new Code(tmp, init.Type)
+                {
+                    Elements = init.Type.Elements.Select((e, i) => new Code($"{tmp}.Item{i + 1}", e.Type)).ToList(),
+                };
+                foreach (var (info, index) in targets)
+                    Store(info, Conv(new Code($"{tmp}.Item{index + 1}", init.Type.Elements[index].Type), info.Type), b);
+            }
+            else
+            {
+                var init = EmitExpr(d.Initializer, b);
+                Store(targets[0].Info, Conv(init, targets[0].Info.Type), b);
+            }
+            if (flag is not null)
+            {
+                b.W.Line($"{b.Owner}{flag} = true;");
+                b.W.Close();
+                var carried = targets.Where(t => t.Info.IsSeries).ToList();
+                if (carried.Count > 0)
+                {
+                    b.W.Open("else");
+                    foreach (var (info, _) in carried)
+                        b.W.Line($"{info.Access}.Set(C.Bar, {info.Access}.Current);");
+                    b.W.Close();
+                }
+            }
+            if (tuple is not null && flag is null)
+                return tuple;
+            var lastInfo = targets[targets.Count - 1].Info;
+            return new Code(Read(lastInfo), lastInfo.Type);
+        }
+
+        private VarInfo DeclareVar(VariableSymbol symbol, Body b)
+        {
+            var key = (symbol.Declaration, symbol.Name);
+            if ((symbol.IsGlobal ? _globals : b.Vars).TryGetValue(key, out var existing))
+                return existing;
+            string cs = CsType(symbol.Type);
+            bool historic = _historic.Contains(key);
+            bool persistent = symbol.Mode != DeclarationMode.None;
+            var info = new VarInfo { CsType = cs, Type = symbol.Type, IsSeries = historic };
+            if (symbol.IsGlobal || b.Instance is null && (persistent || historic))
+            {
+                string name = ScriptField(historic ? $"Series<{cs}>" : cs, (symbol.IsGlobal ? "g_" : "b_") + symbol.Name,
+                    historic ? $"new Series<{cs}>()" : NaOf(cs));
+                info.Access = name;
+                (symbol.IsGlobal ? _globals : b.Vars)[key] = info;
+                return info;
+            }
+            if (persistent || historic)
+            {
+                string name = b.Field(historic ? $"Series<{cs}>" : cs, "v_" + symbol.Name, historic ? $"new Series<{cs}>()" : NaOf(cs));
+                info.Access = b.Owner + name;
+            }
+            else
+            {
+                info.Access = b.Local("l_" + symbol.Name);
+                info.IsLocal = true;
+            }
+            b.Vars[key] = info;
+            return info;
+        }
+
+        private VarInfo? Lookup(VariableSymbol symbol, Body b)
+        {
+            var key = (symbol.Declaration, symbol.Name);
+            if (b.Vars.TryGetValue(key, out var info))
+                return info;
+            if (_globals.TryGetValue(key, out info))
+                return info;
+            return null;
+        }
+
+        private static string Read(VarInfo info) => info.IsSeries ? info.Access + ".Current" : info.Access;
+
+        private void Store(VarInfo info, string value, Body b)
+        {
+            if (info.IsSeries)
+                b.W.Line($"{info.Access}.Set(C.Bar, {value});");
+            else
+                b.W.Line($"{info.Access} = {value};");
+        }
+
+        private Code EmitAssignment(Expression target, Expression valueExpression, CompoundOperator? op, Body b)
+        {
+            switch (target)
+            {
+                case NameExpression n when b.Table[n]?.Target is VariableSymbol symbol:
+                {
+                    var info = Lookup(symbol, b);
+                    if (info is null)
+                    {
+                        Unsupported(n, $"the variable '{n.Name}' is not known here");
+                        return new Code("default", PineType.Any);
+                    }
+                    var value = EmitExpr(valueExpression, b);
+                    if (op is CompoundOperator o)
+                        value = Binary(ToBinary(o), new Code(Read(info), info.Type), value, symbol.Type, b.Table[n]?.Qualifier ?? Qualifier.Series, Qualifier.Series);
+                    Store(info, Conv(value, info.Type), b);
+                    return new Code(Read(info), info.Type);
+                }
+                case MemberAccessExpression m when b.Table[m]?.Target is UserField field:
+                {
+                    var obj = EmitExpr(m.Target, b);
+                    string access = $"{obj.Text}.@{field.Name}";
+                    var value = EmitExpr(valueExpression, b);
+                    if (op is CompoundOperator o)
+                        value = Binary(ToBinary(o), new Code(access, field.Type), value, field.Type, Qualifier.Series, Qualifier.Series);
+                    b.W.Line($"{access} = {Conv(value, field.Type)};");
+                    return new Code(access, field.Type);
+                }
+                case MemberAccessExpression m when b.Table[m.Target]?.Type is { Kind: TypeKind.Named, Name: "chart.point" }
+                                                   && m.Member is "time" or "index" or "price":
+                {
+                    var fieldType = m.Member == "price" ? PineType.Float : PineType.Int;
+                    var obj = EmitExpr(m.Target, b);
+                    string access = $"{obj.Text}.{m.Member}";
+                    var value = EmitExpr(valueExpression, b);
+                    if (op is CompoundOperator o)
+                        value = Binary(ToBinary(o), new Code(access, fieldType), value, fieldType, Qualifier.Series, Qualifier.Series);
+                    b.W.Line($"{access} = {Conv(value, fieldType)};");
+                    return new Code(access, fieldType);
+                }
+                case TupleExpression t when op is null:
+                {
+                    var value = EmitExpr(valueExpression, b);
+                    if (value.Type.Kind != TypeKind.Tuple)
+                    {
+                        Unsupported(t, "a tuple assignment of a value whose type is not a known tuple");
+                        return value;
+                    }
+                    string tmp = Temp();
+                    b.W.Line($"var {tmp} = {value.Text};");
+                    for (int i = 0; i < t.Elements.Count; i++)
+                    {
+                        if (t.Elements[i] is NameExpression { Name: "_" })
+                            continue;
+                        if (t.Elements[i] is NameExpression e && b.Table[e]?.Target is VariableSymbol s && Lookup(s, b) is { } info)
+                            Store(info, Conv(new Code($"{tmp}.Item{i + 1}", value.Type.Elements[i].Type), info.Type), b);
+                        else
+                            Unsupported(t.Elements[i], "a tuple element that is not a variable");
+                    }
+                    return new Code(tmp, value.Type);
+                }
+                default:
+                    Unsupported(target, "an assignment to this target");
+                    return new Code("default", PineType.Any);
+            }
+        }
+
+        private static BinaryOperator ToBinary(CompoundOperator o) => o switch
+        {
+            CompoundOperator.Add => BinaryOperator.Add,
+            CompoundOperator.Subtract => BinaryOperator.Subtract,
+            CompoundOperator.Multiply => BinaryOperator.Multiply,
+            CompoundOperator.Divide => BinaryOperator.Divide,
+            _ => BinaryOperator.Modulo,
+        };
+
+        // --- control flow ------------------------------------------------------------------------------------------
+
+        private void EmitIf(IfExpression i, Body b, Sink? sink)
+        {
+            string condition = Cond(EmitExpr(i.Condition, b));
+            b.W.Open($"if ({condition})");
+            EmitBlock(i.Then, b, sink);
+            b.W.Close();
+            if (i.Else is not null)
+            {
+                b.W.Open("else");
+                EmitBlock(i.Else, b, sink);
+                b.W.Close();
+            }
+            else if (sink is not null)
+            {
+                b.W.Open("else");
+                b.W.Line($"{sink.Var} = {NaOf(CsType(sink.Type))};");
+                b.W.Close();
+            }
+        }
+
+        private void EmitSwitch(SwitchExpression s, Body b, Sink? sink)
+        {
+            Code? subject = null;
+            if (s.Subject is not null)
+            {
+                var value = EmitExpr(s.Subject, b);
+                string tmp = Temp();
+                b.W.Line($"var {tmp} = {value.Text};");
+                subject = new Code(tmp, value.Type);
+            }
+            EmitCases(s, 0, subject, b, sink);
+        }
+
+        /// <summary>The cases from <paramref name="index"/> on as an if/else chain: a pattern is evaluated only when
+        /// the earlier ones did not match; the default case ends the chain; without one the value is na.</summary>
+        private void EmitCases(SwitchExpression s, int index, Code? subject, Body b, Sink? sink)
+        {
+            if (index == s.Cases.Count)
+            {
+                if (sink is not null)
+                    b.W.Line($"{sink.Var} = {NaOf(CsType(sink.Type))};");
+                return;
+            }
+            var c = s.Cases[index];
+            if (c.Pattern is null)
+            {
+                EmitBlock(c.Body, b, sink);
+                return;
+            }
+            var pattern = EmitExpr(c.Pattern, b);
+            string test = subject is null ? Cond(pattern) : Equal(subject, pattern, negate: false);
+            b.W.Open($"if ({test})");
+            EmitBlock(c.Body, b, sink);
+            b.W.Close();
+            if (index + 1 < s.Cases.Count || sink is not null)
+            {
+                b.W.Open("else");
+                EmitCases(s, index + 1, subject, b, sink);
+                b.W.Close();
+            }
+        }
+
+        /// <summary>
+        /// `for i = from to to [by step]`: the counter runs toward `to` (down when `from` is above it) by the size of
+        /// the step. Not measured yet: whether `to` is read once (v5) or before every iteration (v6 release notes); the
+        /// generator reads it before every iteration from v6 on.
+        /// </summary>
+        private void EmitForTo(ForToExpression f, Body b, Sink? sink)
+        {
+            var symbol = b.Table.Declared(f).FirstOrDefault();
+            string counter = b.Local("l_" + f.Counter);
+            var info = new VarInfo { Access = counter, CsType = "double", Type = PineType.Int, IsLocal = true };
+            if (symbol is not null)
+            {
+                if (_historic.Contains((symbol.Declaration, symbol.Name)))
+                    Unsupported(f, "the history of a loop counter");
+                b.Vars[(symbol.Declaration, symbol.Name)] = info;
+            }
+            string from = Temp(), to = Temp(), step = Temp(), up = Temp();
+            b.W.Line($"double {from} = {Num(EmitExpr(f.From, b))};");
+            var toCode = EmitExpr(f.To, b);
+            b.W.Line($"double {to} = {Num(toCode)};");
+            b.W.Line($"double {step} = {(f.Step is null ? "1d" : "Math.Abs(" + Num(EmitExpr(f.Step, b)) + ")")};");
+            b.W.Line($"if ({step} == 0) throw new PineRuntimeException(\"The step of a for loop is 0.\");");
+            b.W.Line($"bool {up} = {from} <= {to};");
+            string bound = _version >= 6 ? Num(toCode) : to;
+            b.W.Open($"for (double {counter} = {from}; {up} ? {counter} <= {bound} : {counter} >= {bound}; {counter} += {up} ? {step} : -{step})");
+            b.W.Line("C.LoopStep();");
+            EmitBlock(f.Body, b, sink);
+            b.W.Close();
+        }
+
+        private void EmitForIn(ForInExpression f, Body b, Sink? sink)
+        {
+            var iterable = EmitExpr(f.Iterable, b);
+            var symbols = b.Table.Declared(f);
+            string item = Temp();
+            string source;
+            var names = new List<(string Name, string Value, PineType Type)>();
+            switch (iterable.Type.Kind)
+            {
+                case TypeKind.Array:
+                {
+                    var element = iterable.Type.Arguments[0];
+                    if (f.Targets.Count == 1)
+                    {
+                        source = $"PineIterate.Values({iterable.Text})";
+                        names.Add((f.Targets[0], item, element));
+                    }
+                    else
+                    {
+                        source = $"PineIterate.Indexed({iterable.Text})";
+                        names.Add((f.Targets[0], item + ".Item1", PineType.Int));
+                        names.Add((f.Targets[1], item + ".Item2", element));
+                    }
+                    break;
+                }
+                case TypeKind.Map when f.Targets.Count == 2:
+                    source = $"PineIterate.Pairs({iterable.Text})";
+                    names.Add((f.Targets[0], item + ".Item1", iterable.Type.Arguments[0]));
+                    names.Add((f.Targets[1], item + ".Item2", iterable.Type.Arguments[1]));
+                    break;
+                case TypeKind.Matrix:
+                {
+                    var row = PineType.ArrayOf(iterable.Type.Arguments[0]);
+                    if (f.Targets.Count == 1)
+                    {
+                        source = $"PineIterate.Rows({iterable.Text})";
+                        names.Add((f.Targets[0], item, row));
+                    }
+                    else
+                    {
+                        source = $"PineIterate.IndexedRows({iterable.Text})";
+                        names.Add((f.Targets[0], item + ".Item1", PineType.Int));
+                        names.Add((f.Targets[1], item + ".Item2", row));
+                    }
+                    break;
+                }
+                default:
+                    Unsupported(f, $"a for...in loop over {iterable.Type}");
+                    return;
+            }
+            b.W.Open($"foreach (var {item} in {source})");
+            b.W.Line("C.LoopStep();");
+            foreach (var (name, value, type) in names)
+            {
+                if (name == "_")
+                    continue;
+                var symbol = symbols.FirstOrDefault(s => s.Name == name);
+                string local = b.Local("l_" + name);
+                string cs = CsType(symbol?.Type ?? type);
+                b.W.Line($"{cs} {local} = {value};");
+                if (symbol is not null)
+                {
+                    if (_historic.Contains((symbol.Declaration, symbol.Name)))
+                        Unsupported(f, "the history of a loop variable");
+                    b.Vars[(symbol.Declaration, symbol.Name)] = new VarInfo { Access = local, CsType = cs, Type = symbol.Type, IsLocal = true };
+                }
+            }
+            EmitBlock(f.Body, b, sink);
+            b.W.Close();
+        }
+
+        private void EmitWhile(WhileExpression wh, Body b, Sink? sink)
+        {
+            b.W.Open("while (true)");
+            b.W.Line("C.LoopStep();");
+            string condition = Cond(EmitExpr(wh.Condition, b));
+            b.W.Line($"if (!({condition})) break;");
+            EmitBlock(wh.Body, b, sink);
+            b.W.Close();
+        }
+
+        private void EmitOnce(OnceExpression o, Body b, Sink? sink)
+        {
+            if (o.Condition is not null)
+            {
+                Unsupported(o, "`once` with a condition");
+                return;
+            }
+            string flag = b.Field("bool", "once", null);
+            b.W.Open($"if (!{b.Owner}{flag})");
+            b.W.Line($"{b.Owner}{flag} = true;");
+            EmitBlock(o.Body, b, sink);
+            b.W.Close();
+            if (sink is not null)
+            {
+                b.W.Open("else");
+                b.W.Line($"{sink.Var} = {NaOf(CsType(sink.Type))};");
+                b.W.Close();
+            }
+        }
+
+        // --- expressions -------------------------------------------------------------------------------------------
+
+        private Code EmitExpr(Expression e, Body b)
+        {
+            _lastExpr = e;
+            var info = b.Table[e];
+            var type = info?.Type ?? PineType.Any;
+            switch (e)
+            {
+                case LiteralExpression l:
+                    return Literal(l);
+                case NameExpression n:
+                    if (n.Name == "na" && info?.Target is null)
+                        return new Code("double.NaN", PineType.Na);
+                    if (info?.Target is VariableSymbol symbol)
+                    {
+                        var v = Lookup(symbol, b);
+                        if (v is null)
+                        {
+                            Unsupported(n, $"the variable '{n.Name}' is not known here");
+                            return new Code("default", type);
+                        }
+                        return new Code(Read(v), symbol.Type);
+                    }
+                    if (info?.Target is string builtin)
+                        return BuiltinVariable(builtin, type, n);
+                    Unsupported(n, $"'{n.Name}' (an imported library or a value of unknown type)");
+                    return new Code("default", type);
+                case MemberAccessExpression m:
+                    return Member(m, info, b);
+                case HistoryExpression h:
+                    return History(h, info, b);
+                case UnaryExpression u:
+                {
+                    var operand = EmitExpr(u.Operand, b);
+                    return u.Operator switch
+                    {
+                        UnaryOperator.Not => new Code($"(!{Cond(operand)})", PineType.Bool),
+                        UnaryOperator.Minus => new Code($"(-{Num(operand)})", type),
+                        _ => operand.Type.Kind == TypeKind.String ? operand : new Code($"(+{Num(operand)})", type),
+                    };
+                }
+                case BinaryExpression bin:
+                {
+                    var left = EmitExpr(bin.Left, b);
+                    var right = EmitExpr(bin.Right, b);
+                    return Binary(bin.Operator, left, right, type, b.Table[bin.Left]?.Qualifier ?? Qualifier.Series, b.Table[bin.Right]?.Qualifier ?? Qualifier.Series);
+                }
+                case ConditionalExpression c:
+                {
+                    string condition = Cond(EmitExpr(c.Condition, b));
+                    var whenTrue = EmitExpr(c.WhenTrue, b);
+                    var whenFalse = EmitExpr(c.WhenFalse, b);
+                    var t = type.Kind == TypeKind.Na ? PineType.Float : type;
+                    return new Code($"({condition} ? {Conv(whenTrue, t)} : {Conv(whenFalse, t)})", t);
+                }
+                case CallExpression call:
+                    return Call(call, info, b);
+                case TupleExpression t:
+                {
+                    var elements = t.Elements.Select(x => EmitExpr(x, b)).ToList();
+                    if (elements.Count == 1 && type.Kind == TypeKind.Tuple && type.Elements.Count == 1)
+                        return new Code($"new {CsType(type)}({Conv(elements[0], type.Elements[0].Type)})", type) { Elements = elements };
+                    return new Code("(" + string.Join(", ", elements.Select(x => x.Text)) + ")", type) { Elements = elements };
+                }
+                case IfExpression or SwitchExpression or ForToExpression or ForInExpression or WhileExpression or OnceExpression:
+                {
+                    if (type.Kind == TypeKind.Void)
+                    {
+                        Unsupported(e, "the value of a block that has none");
+                        return new Code("default", type);
+                    }
+                    string cs = CsType(type);
+                    string tmp = Temp();
+                    b.W.Line($"{cs} {tmp} = {NaOf(cs)};");
+                    EmitExpressionStatement(e, b, new Sink(tmp, type));
+                    return new Code(tmp, type);
+                }
+                default:
+                    Unsupported(e, $"expression {e.GetType().Name}");
+                    return new Code("default", type);
+            }
+        }
+
+        private Code Literal(LiteralExpression l)
+        {
+            switch (l.Kind)
+            {
+                case LiteralKind.Int:
+                case LiteralKind.Float:
+                {
+                    double value = double.Parse(l.Text, NumberStyles.Float, CultureInfo.InvariantCulture);
+                    return new Code(Number(value), l.Kind == LiteralKind.Int ? PineType.Int : PineType.Float);
+                }
+                case LiteralKind.Bool:
+                    return new Code(l.Text == "true" ? "true" : "false", PineType.Bool);
+                case LiteralKind.String:
+                    return new Code(Str(l.Text), PineType.String);
+                default:
+                {
+                    if (!_colorFields.TryGetValue(l.Text, out var field))
+                        _colorFields[l.Text] = field = "__c" + (_colorFields.Count + 1);
+                    return new Code(field, PineType.Color);
+                }
+            }
+        }
+
+        private static string Number(double value)
+        {
+            if (double.IsPositiveInfinity(value))
+                return "double.PositiveInfinity";
+            return value.ToString("R", CultureInfo.InvariantCulture) + "d";
+        }
+
+        private static string Str(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
+
+        /// <summary>A built-in variable: a constant of <see cref="K"/>, a member of the context, or a named constant
+        /// whose value is the text after its last dot (`strategy.long` is "long", `plot.style_line` "style_line").</summary>
+        private Code BuiltinVariable(string path, PineType type, SyntaxNode node)
+        {
+            string name = path.Replace('.', '_');
+            if (s_constants.Contains(name))
+                return new Code("K." + name, type);
+            if (s_contextMembers.Contains(name))
+                return new Code("C." + name, type);
+            if (type.Kind == TypeKind.Named && CsType(type) == "string" || type.Kind == TypeKind.String && path.Contains('.'))
+                return new Code(Str(path.Substring(path.LastIndexOf('.') + 1)), type);
+            Unsupported(node, $"the built-in variable '{path}' is not implemented");
+            return new Code("default", type);
+        }
+
+        private Code Member(MemberAccessExpression m, ExpressionInfo? info, Body b)
+        {
+            var type = info?.Type ?? PineType.Any;
+            switch (info?.Target)
+            {
+                case string builtin:
+                    return BuiltinVariable(builtin, type, m);
+                case EnumType enumType:
+                    return new Code($"{EnumClass(enumType)}.@{m.Member}", type);
+                case UserField field:
+                    return new Code($"{EmitExpr(m.Target, b).Text}.@{field.Name}", field.Type);
+            }
+            var target = b.Table[m.Target];
+            if (target?.Type is { Kind: TypeKind.Named, Name: "chart.point" })
+                return new Code($"{EmitExpr(m.Target, b).Text}.{m.Member}", type);
+            Unsupported(m, $"the member '{m.Member}' (an imported library or a value of unknown type)");
+            return new Code("default", type);
+        }
+
+        private Code History(HistoryExpression h, ExpressionInfo? info, Body b)
+        {
+            var type = info?.Type ?? PineType.Any;
+            string offset = Num(EmitExpr(h.Offset, b));
+            var target = b.Table[h.Target];
+            if (h.Target is NameExpression && target?.Target is VariableSymbol symbol)
+            {
+                var v = Lookup(symbol, b);
+                if (v?.HistorySeries is not null)
+                    return new Code($"{v.HistorySeries}.Get({offset})", symbol.Type);
+                if (v is not null && v.IsSeries)
+                    return new Code($"{v.Access}.Get({offset})", symbol.Type);
+                Unsupported(h, $"the history of '{symbol.Name}'");
+                return new Code("default", type);
+            }
+            if (target?.Target is string builtin && (h.Target is NameExpression || h.Target is MemberAccessExpression))
+            {
+                string name = builtin.Replace('.', '_');
+                if (s_contextMembers.Contains(name + "_h"))
+                    return new Code($"C.{name}_h({offset})", type);
+                var current = BuiltinVariable(builtin, type, h);
+                if (!_builtinHistory.TryGetValue(name, out var series))
+                {
+                    string cs = CsType(type);
+                    series = ScriptField($"Series<{cs}>", "bh_" + name, $"new Series<{cs}>()");
+                    _builtinHistory[name] = series;
+                    _endBar.Add($"{series}.Set(C.Bar, {current.Text});");
+                }
+                return new Code($"G.BuiltinAt({series}, {offset}, {current.Text})", type);
+            }
+            var value = EmitExpr(h.Target, b);
+            string csType = CsType(type);
+            string field = b.Field($"Series<{csType}>", "eh", $"new Series<{csType}>()");
+            return new Code($"G.Hist({b.Owner}{field}, C.Bar, {Conv(value, type)}, {offset})", type);
+        }
+
+        // --- operators ----------------------------------------------------------------------------------------------
+
+        private Code Binary(BinaryOperator op, Code left, Code right, PineType type, Qualifier leftQualifier, Qualifier rightQualifier)
+        {
+            switch (op)
+            {
+                case BinaryOperator.And:
+                    return new Code($"({Cond(left)} {(_version >= 6 ? "&&" : "&")} {Cond(right)})", PineType.Bool);
+                case BinaryOperator.Or:
+                    return new Code($"({Cond(left)} {(_version >= 6 ? "||" : "|")} {Cond(right)})", PineType.Bool);
+                case BinaryOperator.Equal:
+                    return new Code(Equal(left, right, negate: false), PineType.Bool);
+                case BinaryOperator.NotEqual:
+                    return new Code(Equal(left, right, negate: true), PineType.Bool);
+                case BinaryOperator.Less:
+                case BinaryOperator.LessEqual:
+                case BinaryOperator.Greater:
+                case BinaryOperator.GreaterEqual:
+                {
+                    string symbol = op switch
+                    {
+                        BinaryOperator.Less => "<",
+                        BinaryOperator.LessEqual => "<=",
+                        BinaryOperator.Greater => ">",
+                        _ => ">=",
+                    };
+                    if (left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String)
+                        return new Code($"(string.CompareOrdinal({left.Text}, {right.Text}) {symbol} 0)", PineType.Bool);
+                    return new Code($"({Num(left)} {symbol} {Num(right)})", PineType.Bool);
+                }
+                case BinaryOperator.Add when left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String:
+                    return new Code($"Op.Concat({Conv(left, PineType.String)}, {Conv(right, PineType.String)})", PineType.String);
+                case BinaryOperator.Divide when _version <= 5 && left.Type.Kind == TypeKind.Int && right.Type.Kind == TypeKind.Int
+                                                && leftQualifier == Qualifier.Const && rightQualifier == Qualifier.Const:
+                    return new Code($"Op.IntDiv({left.Text}, {right.Text})", PineType.Int);
+                default:
+                {
+                    string symbol = op switch
+                    {
+                        BinaryOperator.Add => "+",
+                        BinaryOperator.Subtract => "-",
+                        BinaryOperator.Multiply => "*",
+                        BinaryOperator.Divide => "/",
+                        _ => "%",
+                    };
+                    var result = type.Kind is TypeKind.Int or TypeKind.Float or TypeKind.Any ? type : PineType.Float;
+                    return new Code($"({Num(left)} {symbol} {Num(right)})", result);
+                }
+            }
+        }
+
+        /// <summary>`==` / `!=`. Numbers: na equals nothing, and `!=` with a na operand is false as well (not
+        /// measured yet; the reference says comparisons with na give na, which a bool condition reads as false).</summary>
+        private string Equal(Code left, Code right, bool negate)
+        {
+            var lk = left.Type.Kind;
+            var rk = right.Type.Kind;
+            bool numeric = (lk is TypeKind.Int or TypeKind.Float or TypeKind.Na) && (rk is TypeKind.Int or TypeKind.Float or TypeKind.Na);
+            if (numeric)
+                return negate ? $"G.Ne({Num(left)}, {Num(right)})" : $"({Num(left)} == {Num(right)})";
+            var type = lk == TypeKind.Na ? right.Type : left.Type;
+            string l = Conv(left, type), r = Conv(right, type);
+            if (lk == TypeKind.Bool && rk is TypeKind.Int or TypeKind.Float || rk == TypeKind.Bool && lk is TypeKind.Int or TypeKind.Float)
+            {
+                l = Num(left);
+                r = Num(right);
+            }
+            return $"({l} {(negate ? "!=" : "==")} {r})";
+        }
+
+        private string Cond(Code c) => c.Type.Kind switch
+        {
+            TypeKind.Bool => c.Text,
+            TypeKind.Na => "false",
+            _ => $"Op.Bool({c.Text})",
+        };
+
+        private static string Num(Code c) => c.Type.Kind switch
+        {
+            TypeKind.Na => "double.NaN",
+            TypeKind.Bool => $"Op.Num({c.Text})",
+            _ => c.Text,
+        };
+
+        /// <summary>The code of a value converted to a type: na becomes the type's na, a number a condition (v4/v5),
+        /// a tuple literal element by element.</summary>
+        private string Conv(Code c, PineType to)
+        {
+            var from = c.Type;
+            if (from.Kind == TypeKind.Na)
+                return NaOf(CsType(to));
+            switch (to.Kind)
+            {
+                case TypeKind.Any:
+                case TypeKind.Union:
+                case TypeKind.TypeParameter:
+                case TypeKind.Na:
+                case TypeKind.Void:
+                    return c.Text;
+                case TypeKind.Bool when from.IsNumeric:
+                    return $"Op.Bool({c.Text})";
+                case TypeKind.Int or TypeKind.Float when from.Kind == TypeKind.Bool:
+                    return $"Op.Num({c.Text})";
+                case TypeKind.Array or TypeKind.Matrix when from.Kind == to.Kind && Concrete(from.Arguments[0])
+                    && Concrete(to.Arguments[0]) && CsType(from.Arguments[0]) != CsType(to.Arguments[0]):
+                    // The binder lets a collection of numbers stand where one of bools is expected (a published script passes
+                    // `array.new_float(7)` to an `array<bool>` field). Whether TradingView converts the elements of a copy
+                    // or keeps the same collection is not measured yet: refused, never approximated.
+                    if (_lastExpr is not null)
+                        Unsupported(_lastExpr, $"an {from.Name}<{from.Arguments[0].Name}> where an {to.Name}<{to.Arguments[0].Name}> is expected"
+                            + " (TradingView's conversion of the elements is not measured yet)");
+                    return c.Text;
+                case TypeKind.Tuple when c.Elements is not null && c.Elements.Count >= to.Elements.Count:
+                    return to.Elements.Count == 1
+                        ? $"new {CsType(to)}({Conv(c.Elements[0], to.Elements[0].Type)})"
+                        : "(" + string.Join(", ", to.Elements.Select((e, i) => Conv(c.Elements[i], e.Type))) + ")";
+            }
+            if (from.Kind == TypeKind.Any)
+                return $"(({CsType(to)})({c.Text}))";
+            return c.Text;
+        }
+
+        // --- calls --------------------------------------------------------------------------------------------------
+
+        private Code Call(CallExpression call, ExpressionInfo? info, Body b)
+        {
+            var type = info?.Type ?? PineType.Any;
+            var args = new List<(string? Name, Expression Value)>();
+            if (call.Callee is MemberAccessExpression m && b.Table[m.Target] is not null && info?.Target is not UserType)
+                args.Add((null, m.Target));
+            else if (call.Callee is MemberAccessExpression m2 && info?.Target is UserType && m2.Member == "copy" && b.Table[m2.Target] is not null)
+                args.Add((null, m2.Target));
+            args.AddRange(call.Arguments.Select(a => (a.Name, a.Value)));
+
+            switch (info?.Target)
+            {
+                case CatalogFunction f:
+                    if (_inputs.TryGetValue(call, out var input))
+                        return Input(call, f, input, args, type, b);
+                    return Builtin(call, f, args, type, b);
+                case FunctionInstance instance:
+                    return UserCall(call, instance, args, b);
+                case UserType udt:
+                    return Constructor(call, udt, args, b);
+                default:
+                    Unsupported(call, "a call of an imported library's function or of a value of unknown type");
+                    return new Code("default", type);
+            }
+        }
+
+        private Code Constructor(CallExpression call, UserType udt, List<(string? Name, Expression Value)> args, Body b)
+        {
+            string member = call.Callee is MemberAccessExpression m ? m.Member : "new";
+            var type = PineType.Of(udt);
+            if (member == "copy")
+            {
+                var source = EmitExpr(args[0].Value, b);
+                return new Code($"{source.Text}?.__Copy()", type);
+            }
+            var assignments = new List<string>();
+            var given = new HashSet<string>(StringComparer.Ordinal);
+            int position = 0;
+            foreach (var (name, value) in args)
+            {
+                var field = name is null ? (position < udt.Fields.Count ? udt.Fields[position++] : null) : udt.Field(name);
+                if (field is null)
+                    continue;
+                given.Add(field.Name);
+                assignments.Add($"@{field.Name} = {Conv(EmitExpr(value, b), field.Type)}");
+            }
+            // The defaults of the fields new() was not given, in the global scope the type was declared in.
+            var definition = _script.Syntax.Statements.OfType<TypeDefinition>().FirstOrDefault(d => d.Name == udt.Name);
+            if (definition is not null)
+                foreach (var field in udt.Fields)
+                    if (!given.Contains(field.Name)
+                        && definition.Fields.FirstOrDefault(f => f.Name == field.Name)?.Default is { } fieldDefault)
+                        assignments.Add($"@{field.Name} = {Conv(EmitExpr(fieldDefault, b.WithTable(_script.Global)), field.Type)}");
+            return new Code($"new {UdtClass(udt)} {{ {string.Join(", ", assignments)} }}", type);
+        }
+
+        private Code UserCall(CallExpression call, FunctionInstance instance, List<(string? Name, Expression Value)> args, Body b)
+        {
+            var info = _instances[instance];
+            var parameters = instance.Function.Definition.Parameters;
+            var assigned = new Expression?[parameters.Count];
+            int next = 0;
+            foreach (var (name, value) in args)
+            {
+                int index = name is null ? next++ : parameters.FindIndex(p => p.Name == name);
+                if (index >= 0 && index < parameters.Count)
+                    assigned[index] = value;
+            }
+            var values = new List<string>();
+            if (info.HasState)
+            {
+                string field = b.Field(info.StateClass, "u_" + instance.Function.Name, $"new {info.StateClass}()");
+                values.Add(b.Owner + field);
+            }
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                Code value;
+                if (assigned[i] is { } argument)
+                    value = EmitExpr(argument, b);
+                else if (parameters[i].Default is { } fallback)
+                    value = EmitExpr(fallback, b.WithTable(_script.Global));
+                else
+                {
+                    Unsupported(call, $"the argument '{parameters[i].Name}' is missing");
+                    value = new Code("default", PineType.Any);
+                }
+                values.Add(Conv(value, instance.Parameters[i].Type));
+            }
+            var result = instance.Result.Type;
+            return new Code($"{info.Method}({string.Join(", ", values)})", result) { IsStatement = true };
+        }
+
+        private Code Input(CallExpression call, CatalogFunction f, PineInput input, List<(string? Name, Expression Value)> args, PineType type, Body b)
+        {
+            int defvalIndex = f.Parameters.ToList().FindIndex(p => p.Name == "defval");
+            Expression? defval = null;
+            int position = 0;
+            foreach (var (name, argument) in args)
+            {
+                int index = name is null ? position++ : f.Parameters.ToList().FindIndex(p => p.Name == name);
+                if (index == defvalIndex)
+                    defval = argument;
+            }
+            if (defval is null)
+            {
+                Unsupported(call, $"{f.Name}() without a default value");
+                return new Code("default", type);
+            }
+            var value = EmitExpr(defval, b);
+            if (input.IsSource)
+                return new Code($"C.InputSource({Str(input.Key)}, {Num(value)})", PineType.Float);
+            string cs = CsType(type);
+            return new Code($"C.Input<{cs}>({Str(input.Key)}, {Conv(value, type)})", type);
+        }
+
+        /// <summary>The type casts of the catalog, `color(x)` and the like.</summary>
+        private static readonly HashSet<string> s_casts = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "int", "float", "bool", "string", "color", "line", "label", "box", "table", "linefill", "polyline",
+        };
+
+        private Code Builtin(CallExpression call, CatalogFunction f, List<(string? Name, Expression Value)> args, PineType type, Body b)
+        {
+            string name = f.Name.Replace('.', '_');
+            // v4 rsi(x, y): the overload with a float y is a different function (see P.v4_rsi_ratio)
+            if (f.Name == "v4.rsi" && f.Parameters[1].Type.Type.Kind == TypeKind.Float)
+                name = "v4_rsi_ratio";
+            if (!s_methods.TryGetValue(name, out var methods))
+            {
+                Unsupported(call, $"the built-in '{f.Name}' is not implemented");
+                return new Code("default", type);
+            }
+            var parameters = f.Parameters;
+            var assigned = new List<(Expression Value, Code Code)>?[parameters.Count];
+            int next = 0;
+            foreach (var (argName, value) in args)
+            {
+                int index;
+                if (argName is null)
+                {
+                    if (next >= parameters.Count)
+                    {
+                        Unsupported(call, $"too many arguments for '{f.Name}'");
+                        return new Code("default", type);
+                    }
+                    index = next;
+                    if (!parameters[next].Variadic)
+                        next++;
+                }
+                else
+                {
+                    index = -1;
+                    for (int i = 0; i < parameters.Count; i++)
+                        if (parameters[i].Name == argName)
+                            index = i;
+                    if (index < 0)
+                    {
+                        Unsupported(call, $"'{f.Name}' has no parameter '{argName}'");
+                        return new Code("default", type);
+                    }
+                }
+                // request.security's expression runs in the requested context: it becomes a lambda.
+                Code code = f.Name == "request.security" && parameters[index].Name == "expression"
+                    ? EmitLambda(value, b)
+                    : EmitExpr(value, b);
+                if (parameters[index].Variadic)
+                    (assigned[index] ??= new List<(Expression, Code)>()).Add((value, code));
+                else
+                    assigned[index] = new List<(Expression, Code)> { (value, code) };
+            }
+
+            if (s_casts.Contains(f.Name) && parameters.Count == 1 && assigned[0] is { Count: 1 } castArgument
+                && castArgument[0].Code.Type.Kind == TypeKind.Na)
+                return new Code(NaOf(CsType(type)), type);
+
+            var bindings = new Dictionary<string, PineType>(StringComparer.Ordinal);
+            for (int i = 0; i < parameters.Count; i++)
+                if (assigned[i] is { } list)
+                    foreach (var (_, code) in list)
+                        Unify(parameters[i].Type.Type, code.Type, bindings);
+            Unify(f.Return.Type, type, bindings);
+
+            bool takesContext = methods.Any(mi => mi.GetParameters() is { Length: > 0 } ps && ps[0].ParameterType == typeof(PineContext));
+            bool takesState = methods.Any(mi => mi.GetParameters().Any(p => p.ParameterType == typeof(CallState)));
+            var parts = new List<string>();
+            if (takesContext)
+                parts.Add("C");
+            if (takesState)
+                parts.Add(b.Owner + b.Field("CallState", "cs_" + name, "new CallState()"));
+            var variadic = new List<string>();
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                if (assigned[i] is not { } list)
+                    continue;
+                var expected = Substitute(parameters[i].Type.Type, bindings);
+                if (parameters[i].Variadic)
+                {
+                    variadic.AddRange(list.Select(x => Conv(x.Code, expected)));
+                    continue;
+                }
+                parts.Add($"@{parameters[i].Name}: {Conv(list[0].Code, expected)}");
+            }
+            parts.AddRange(variadic);
+
+            string generic = "";
+            // Explicit type arguments only when every overload is generic: `nz` has typed overloads beside its generic one.
+            var genericMethod = methods.All(mi => mi.IsGenericMethodDefinition) ? methods[0] : null;
+            if (genericMethod is not null && f.TypeParameters.Count == genericMethod.GetGenericArguments().Length
+                && f.TypeParameters.All(t => bindings.TryGetValue(t, out var bound) && !bound.IsGeneric && bound.Kind is not (TypeKind.Na or TypeKind.Any)))
+                generic = "<" + string.Join(", ", f.TypeParameters.Select(t => CsType(bindings[t]))) + ">";
+
+            var result = type.Kind == TypeKind.Void ? PineType.Void : type;
+            string text = $"P.@{name}{generic}({string.Join(", ", parts)})";
+            if (f.Return.Type.Kind == TypeKind.Array && type.Kind == TypeKind.Tuple
+                && f.Return.Type.Arguments[0].Kind == TypeKind.TypeParameter
+                && bindings.TryGetValue(f.Return.Type.Arguments[0].Name, out var row) && row.Kind == TypeKind.Tuple)
+                text = $"G.Unzip<{CsType(row)}, {CsType(type)}>({text})";
+            return new Code(text, result) { IsStatement = true };
+        }
+
+        /// <summary>The `expression` argument of request.security(): a lambda the runtime calls in the requested
+        /// context.</summary>
+        private Code EmitLambda(Expression value, Body b)
+        {
+            var saved = b.W;
+            var inner = new Writer(saved.Indent + 1);
+            b.W = inner;
+            var code = EmitExpr(value, b);
+            b.W = saved;
+            var type = code.Type.Kind == TypeKind.Na ? PineType.Float : code.Type;
+            string text = Conv(code, type);
+            if (inner.Text.Length == 0)
+                return new Code($"() => {text}", type) { LambdaOf = type };
+            var sb = new StringBuilder();
+            sb.AppendLine("() => {");
+            sb.Append(inner.Text);
+            sb.Append(new string(' ', saved.Indent * 4)).Append("    return ").Append(text).Append("; }");
+            return new Code(sb.ToString(), type) { LambdaOf = type };
+        }
+
+        private static void Unify(PineType parameter, PineType argument, Dictionary<string, PineType> bindings)
+        {
+            switch (parameter.Kind)
+            {
+                case TypeKind.TypeParameter:
+                    if (argument.Kind is TypeKind.Na or TypeKind.Any or TypeKind.Void)
+                        return;
+                    if (!bindings.TryGetValue(parameter.Name, out var bound) || bound.Kind == TypeKind.Int && argument.Kind == TypeKind.Float)
+                        bindings[parameter.Name] = argument;
+                    return;
+                case TypeKind.Array:
+                case TypeKind.Matrix:
+                case TypeKind.Map:
+                    if (argument.Kind == parameter.Kind)
+                        for (int i = 0; i < parameter.Arguments.Count && i < argument.Arguments.Count; i++)
+                            Unify(parameter.Arguments[i], argument.Arguments[i], bindings);
+                    return;
+                case TypeKind.Tuple:
+                    if (argument.Kind == TypeKind.Tuple)
+                        for (int i = 0; i < parameter.Elements.Count && i < argument.Elements.Count; i++)
+                            Unify(parameter.Elements[i].Type, argument.Elements[i].Type, bindings);
+                    return;
+                case TypeKind.Union:
+                    foreach (var alternative in parameter.Arguments.Where(a => a.IsGeneric))
+                        Unify(alternative, argument, bindings);
+                    return;
+            }
+        }
+
+        private static PineType Substitute(PineType type, Dictionary<string, PineType> bindings)
+        {
+            switch (type.Kind)
+            {
+                case TypeKind.TypeParameter:
+                    return bindings.TryGetValue(type.Name, out var bound) ? bound : type;
+                case TypeKind.Array:
+                    return PineType.ArrayOf(Substitute(type.Arguments[0], bindings));
+                case TypeKind.Matrix:
+                    return PineType.MatrixOf(Substitute(type.Arguments[0], bindings));
+                case TypeKind.Map:
+                    return PineType.MapOf(Substitute(type.Arguments[0], bindings), Substitute(type.Arguments[1], bindings));
+                default:
+                    return type;
+            }
+        }
+
+        // --- types --------------------------------------------------------------------------------------------------
+
+        private string CsType(PineType t)
+        {
+            switch (t.Kind)
+            {
+                case TypeKind.Int:
+                case TypeKind.Float:
+                case TypeKind.Na:
+                    return "double";
+                case TypeKind.Bool:
+                    return "bool";
+                case TypeKind.String:
+                    return "string";
+                case TypeKind.Color:
+                    return "PineColor";
+                case TypeKind.Void:
+                    return "void";
+                case TypeKind.Array:
+                    return $"PineArray<{CsType(t.Arguments[0])}>";
+                case TypeKind.Matrix:
+                    return $"PineMatrix<{CsType(t.Arguments[0])}>";
+                case TypeKind.Map:
+                    return $"PineMap<{CsType(t.Arguments[0])}, {CsType(t.Arguments[1])}>";
+                case TypeKind.Tuple:
+                    return t.Elements.Count == 1
+                        ? $"ValueTuple<{CsType(t.Elements[0].Type)}>"
+                        : "(" + string.Join(", ", t.Elements.Select(e => CsType(e.Type))) + ")";
+                case TypeKind.Udt:
+                    return UdtClass(t.Udt!);
+                case TypeKind.Enum:
+                    return EnumClass(t.Enum!);
+                case TypeKind.Named:
+                    return t.Name switch
+                    {
+                        "line" => "PineLine",
+                        "label" => "PineLabel",
+                        "box" => "PineBox",
+                        "table" => "PineTable",
+                        "linefill" => "PineLinefill",
+                        "polyline" => "PinePolyline",
+                        "chart.point" => "PineChartPoint",
+                        "plot" => "PinePlot",
+                        "hline" => "PineHline",
+                        "plot_display" or "plot_simple_display" or "text_format" => "double",
+                        _ => "string",
+                    };
+                default:
+                    return "dynamic";
+            }
+        }
+
+        private static string NaOf(string cs) => cs switch
+        {
+            "double" => "double.NaN",
+            "bool" => "false",
+            "PineColor" => "PineColor.Na",
+            "dynamic" => "(dynamic)double.NaN",
+            "void" => "default",
+            _ when cs.StartsWith("(", StringComparison.Ordinal) || cs.StartsWith("ValueTuple", StringComparison.Ordinal) => $"default({cs})",
+            _ => $"({cs})null",
+        };
+
+        private static string UdtClass(UserType udt) => "U_" + udt.Name;
+
+        private static string EnumClass(EnumType e) => "E_" + e.Name;
+
+        // --- names, fields, diagnostics ------------------------------------------------------------------------------
+
+        private string Temp() => "__t" + (++_temp);
+
+        /// <summary>The expression emitted last: where a conversion found deep in <see cref="Conv"/> is reported.</summary>
+        private Expression? _lastExpr;
+
+        private static bool Concrete(PineType t) =>
+            t.Kind is TypeKind.Int or TypeKind.Float or TypeKind.Bool or TypeKind.String or TypeKind.Color;
+
+        private string ScriptField(string type, string name, string? init)
+        {
+            // A parameter may be named like a built-in (`is_newbar(timeframe.period) => ...` compiles on TradingView: a
+            // published script); the dot is not valid in a C# name.
+            name = name.Replace('.', '_');
+            string unique = name;
+            for (int k = 2; !_scriptFieldNames.Add(unique); k++)
+                unique = name + "_" + k;
+            _scriptFields.Add($"private {type} {unique}{(init is null ? "" : " = " + init)};");
+            return unique;
+        }
+
+        /// <summary>The file name a `#line` directive gives for a node: the script's, or the library's a linked node
+        /// comes from.</summary>
+        private string FileOf(SyntaxNode node) =>
+            node.SourceFile is null ? _file : Path.GetFileName(node.SourceFile).Replace("\"", "'");
+
+        private void Unsupported(SyntaxNode node, string message) =>
+            _diagnostics.Add(new PineDiagnostic
+            {
+                File = node.SourceFile ?? _script.Syntax.FileName,
+                Line = node.Line,
+                Column = node.Column,
+                Severity = DiagnosticSeverity.Unsupported,
+                Message = message,
+            });
+
+        // --- helper types -------------------------------------------------------------------------------------------
+
+        private sealed class InstanceInfo
+        {
+            public required string Method { get; init; }
+            public required string StateClass { get; init; }
+            public bool HasState { get; set; }
+        }
+
+        private sealed class VarInfo
+        {
+            /// <summary>The C# expression of the storage: a field, a state field (`st.x`) or a local.</summary>
+            public string Access { get; set; } = "";
+            public string CsType { get; init; } = "double";
+            public PineType Type { get; init; } = PineType.Any;
+            /// <summary>The storage is a <see cref="Series{T}"/> (the variable's history is read).</summary>
+            public bool IsSeries { get; set; }
+            /// <summary>A C# local that the declaration statement declares.</summary>
+            public bool IsLocal { get; set; }
+            /// <summary>A parameter read with history: the series its value is recorded in at entry.</summary>
+            public string? HistorySeries { get; set; }
+        }
+
+        private sealed record Sink(string Var, PineType Type);
+
+        private sealed class Code
+        {
+            public string Text { get; }
+            public PineType Type { get; }
+            public List<Code>? Elements { get; init; }
+            /// <summary>A call that can stand alone as a C# statement.</summary>
+            public bool IsStatement { get; init; }
+            public PineType? LambdaOf { get; init; }
+            public Code(string text, PineType type)
+            {
+                Text = text;
+                Type = type;
+            }
+            public override string ToString() => Text;
+        }
+
+        /// <summary>One body being generated: the global code or a function instance.</summary>
+        private sealed class Body
+        {
+            public required BindingTable Table { get; init; }
+            public required Writer W { get; set; }
+            /// <summary>The prefix of the body's state fields: "" for the script's own fields, "st." in a function.</summary>
+            public required string Owner { get; init; }
+            public FunctionInstance? Instance { get; init; }
+            public Dictionary<(SyntaxNode, string), VarInfo> Vars { get; private set; } = new Dictionary<(SyntaxNode, string), VarInfo>();
+            public List<string> Fields { get; private set; } = new List<string>();
+            private HashSet<string> _fieldNames = new HashSet<string>(StringComparer.Ordinal);
+            private HashSet<string> _locals = new HashSet<string>(StringComparer.Ordinal);
+
+            /// <summary>Adds a state field; returns its unique name.</summary>
+            public string Field(string type, string name, string? init)
+            {
+                string unique = name;
+                for (int k = 2; !_fieldNames.Add(unique); k++)
+                    unique = name + "_" + k;
+                Fields.Add($"{type} {unique}{(init is null ? "" : " = " + init)};");
+                return unique;
+            }
+
+            public string Local(string name)
+            {
+                name = name.Replace('.', '_'); // see ScriptField: a parameter named like a built-in
+                string unique = name;
+                for (int k = 2; !_locals.Add(unique); k++)
+                    unique = name + "_" + k;
+                return unique;
+            }
+
+            /// <summary>The same body reading another table (a parameter's default is bound in the global one).</summary>
+            public Body WithTable(BindingTable table) => new Body
+            {
+                Table = table,
+                W = W,
+                Owner = Owner,
+                Instance = Instance,
+                Vars = Vars,
+                Fields = Fields,
+                _fieldNames = _fieldNames,
+                _locals = _locals,
+            };
+        }
+
+        private sealed class Writer
+        {
+            private readonly StringBuilder _sb = new StringBuilder();
+            public int Indent { get; private set; }
+            public Writer(int indent) => Indent = indent;
+            public string Text => _sb.ToString();
+
+            public void Line(string text)
+            {
+                if (text.StartsWith("#", StringComparison.Ordinal))
+                    _sb.AppendLine(text);
+                else
+                    _sb.Append(' ', Indent * 4).AppendLine(text);
+            }
+
+            public void Open(string header)
+            {
+                if (header.Length > 0)
+                    Line(header);
+                Line("{");
+                Indent++;
+            }
+
+            public void Close()
+            {
+                Indent--;
+                Line("}");
+            }
+        }
+    }
+}

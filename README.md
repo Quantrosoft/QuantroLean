@@ -20,7 +20,7 @@ example algorithms, a data folder and extensions.
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
 | Dukascopy as free source of historical data, mainly forex and CFDs | available |
 | Monte Carlo analysis of a strategy: trade resampling (reshuffle, bootstrap, block, stationary) and synthetic price paths | available |
-| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest) with a parse test and a bind test; the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's symbol); code generator and host next (`src/Pine/README.md`) |
+| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest; Pine v1-v4 upgraded to v5, library imports linked), the C# code generator with the Roslyn driver, and the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's symbol), with a parse test, a bind test and a run test; the Lean host next (`src/Pine/README.md`) |
 
 ## Layout
 
@@ -42,7 +42,7 @@ example algorithms, a data folder and extensions.
 | `src/Brokerages/NinjaTrader8` | Lean brokerage and live data source for NinjaTrader 8 (futures), through a companion gateway process |
 | `src/DataSources/Dukascopy` | Dukascopy data source: free historical ticks for forex and CFDs (an `IDataDownloader`) |
 | `src/Pine` | Pine Script (TradingView) on Lean: compiler, runtime and host; design and status in `src/Pine/README.md` |
-| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog and binder of Pine Script (code generator and Roslyn driver next) |
+| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder (with the v1-v4 upgrade and the library linker) and the C# code generator with the Roslyn driver |
 | `tools/SampleData` | fetches Lean's sample data for the examples into `data/` |
 | `tools/MonteCarlo` | Monte Carlo analysis of a strategy's closed-trade profits (resampling) |
 | `tools/MonteCarloSpp` | Monte Carlo on synthetic price paths (re-runs the backtest on resampled price series) |
@@ -54,6 +54,7 @@ example algorithms, a data folder and extensions.
 | `tests/Nt8GatewayContractTest` | test of the NinjaTrader 8 gateway wire protocol (needs the gateway companion) |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths with the Pine front end; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
+| `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bars CSV, grouping the results by class; exit code 0 = no generator fault and no crash |
 | `data` | Lean data folder layout; `tools/SampleData` and the downloaders put the data here, none of it is committed (only `cfd/dukascopy/Placeholder.txt`) |
 
 ## Build

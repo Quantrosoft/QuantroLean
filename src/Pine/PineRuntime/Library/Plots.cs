@@ -31,16 +31,22 @@ namespace QuantroLean.Pine.Runtime
     // styling is not interpreted. Every strategy.* call goes to the broker emulator (Core/Strategy.cs).
     public static partial class P
     {
+        // The deprecated v5 parameter `when` of the strategy order functions: per the v5 reference the call is placed
+        // only when it is true, and if it is false nothing happens (an order placed earlier with the same id is not
+        // cancelled). v6 removed it.
+
         // ---- declarations ----
 
         public static void indicator(PineContext C, string title, string shorttitle = null!, bool overlay = false, string format = "inherit",
             double precision = double.NaN, string scale = "right", double max_bars_back = 0, string timeframe = "", bool timeframe_gaps = true,
             bool explicit_plot_zorder = false, double max_lines_count = 50, double max_labels_count = 50, double max_boxes_count = 50,
-            double max_polylines_count = 50)
+            double max_polylines_count = 50, bool linktoseries = false, double calc_bars_count = 0, bool dynamic_requests = false,
+            bool behind_chart = false)
         {
             // indicator(timeframe=...) re-runs the whole script on another timeframe; not built yet, so refused.
             if (!string.IsNullOrEmpty(timeframe) && timeframe != C.timeframe_period)
                 throw new PineNotSupportedException("indicator(timeframe=...) on a timeframe other than the chart's");
+            CheckCalcBarsCount("indicator", calc_bars_count);
             Declare(C, "indicator", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
         }
 
@@ -51,7 +57,19 @@ namespace QuantroLean.Pine.Runtime
             indicator(C, title, shorttitle, overlay, format, precision, scale, max_bars_back, resolution, resolution_gaps, false,
                 max_lines_count, max_labels_count, max_boxes_count);
 
-        public static void library(PineContext C, string title, bool overlay = false) => Declare(C, "library", title, overlay, 0, 50, 50, 50, 50);
+        public static void library(PineContext C, string title, bool overlay = false, bool dynamic_requests = false) =>
+            Declare(C, "library", title, overlay, 0, 50, 50, 50, 50);
+
+        // calc_bars_count limits the calculation to the last N bars (reference manual: 0, the default, means all bars).
+        // What bar_index, the history and the strategy see on the first calculated bar is not measured yet: refused.
+        // dynamic_requests (v5; always on in v6) only widens which request.*() calls compile (series arguments, calls
+        // in local scopes and loops, reference manual); the requests made here are the same either way. behind_chart
+        // and force_overlay place the output on the chart and change no value.
+        static void CheckCalcBarsCount(string kind, double calc_bars_count)
+        {
+            if (!double.IsNaN(calc_bars_count) && calc_bars_count > 0)
+                throw new PineNotSupportedException($"{kind}(calc_bars_count=...) (TradingView's bar_index and history on the first calculated bar are not measured yet)");
+        }
 
         static void Declare(PineContext C, string kind, string title, bool overlay, double maxBarsBack, double lines, double labels, double boxes, double polylines)
         {
@@ -76,10 +94,12 @@ namespace QuantroLean.Pine.Runtime
             string commission_type = "percent", double commission_value = 0, bool process_orders_on_close = false, string close_entries_rule = "FIFO",
             double margin_long = double.NaN, double margin_short = double.NaN, bool explicit_plot_zorder = false, double max_lines_count = 50,
             double max_labels_count = 50, double max_boxes_count = 50, double max_polylines_count = 50, double risk_free_rate = 2,
-            bool use_bar_magnifier = false, bool fill_orders_on_standard_ohlc = false)
+            bool use_bar_magnifier = false, bool fill_orders_on_standard_ohlc = false, double calc_bars_count = 0, bool dynamic_requests = false,
+            bool behind_chart = false)
         {
             if (calc_on_order_fills)
                 throw new PineNotSupportedException("strategy(calc_on_order_fills=true)");
+            CheckCalcBarsCount("strategy", calc_bars_count);
             if (use_bar_magnifier)
                 throw new PineNotSupportedException("strategy(use_bar_magnifier=true)");
             Declare(C, "strategy", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
@@ -109,37 +129,39 @@ namespace QuantroLean.Pine.Runtime
 
         public static PinePlot plot(PineContext C, double series, string title = null!, PineColor color = default, double linewidth = 1,
             string style = "line", bool trackprice = false, double histbase = 0, double offset = 0, bool join = false, bool editable = true,
-            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN,
+            string linestyle = "linestyle_solid") =>
             C.Out.Plot("plot", title, series, C.Bar);
 
         public static PinePlot plot(PineContext C, bool series, string title = null!, PineColor color = default, double linewidth = 1,
             string style = "line", bool trackprice = false, double histbase = 0, double offset = 0, bool join = false, bool editable = true,
-            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN,
+            string linestyle = "linestyle_solid") =>
             C.Out.Plot("plot", title, series ? 1 : 0, C.Bar);
 
         public static void plotshape(PineContext C, bool series, string title = null!, string style = "xcross", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
-            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
             C.Out.Plot("plotshape", title, series ? 1 : double.NaN, C.Bar);
 
         public static void plotshape(PineContext C, double series, string title = null!, string style = "xcross", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
-            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
             C.Out.Plot("plotshape", title, series != 0 && !double.IsNaN(series) ? series : double.NaN, C.Bar);
 
         public static void plotchar(PineContext C, bool series, string title = null!, string @char = "★", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
-            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
             C.Out.Plot("plotchar", title, series ? 1 : double.NaN, C.Bar);
 
         public static void plotchar(PineContext C, double series, string title = null!, string @char = "★", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
-            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
             C.Out.Plot("plotchar", title, series != 0 && !double.IsNaN(series) ? series : double.NaN, C.Bar);
 
         public static void plotarrow(PineContext C, double series, string title = null!, PineColor colorup = default, PineColor colordown = default,
             double offset = 0, double minheight = 5, double maxheight = 100, bool editable = true, double show_last = double.NaN, double display = 31,
-            string format = null!, double precision = double.NaN, bool force_overlay = false) =>
+            string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
             C.Out.Plot("plotarrow", title, series, C.Bar);
 
         public static void plotcandle(PineContext C, double open, double high, double low, double close, string title = null!,
@@ -152,56 +174,90 @@ namespace QuantroLean.Pine.Runtime
             double precision = double.NaN, bool force_overlay = false) =>
             C.Out.Plot("plotbar", title, close, C.Bar);
 
-        // hline is constant; its handle only serves fill().
-        public static PinePlot hline(PineContext C, double price, string title = null!, PineColor color = default, string linestyle = "solid",
+        // hline is constant; its handle only serves fill(). It is its own type because the reference has separate
+        // fill overloads for two plots (plot1, plot2) and two levels (hline1, hline2).
+        public static PineHline hline(PineContext C, double price, string title = null!, PineColor color = default, string linestyle = "solid",
             double linewidth = 1, bool editable = true, double display = 31) =>
-            new PinePlot { Title = title ?? "hline", Index = -1 };
+            new PineHline { Title = title ?? "hline", Price = price };
 
         public static void fill(PineContext C, PinePlot plot1, PinePlot plot2, PineColor color = default, string title = null!, bool editable = true,
-            bool fillgaps = false, double display = 31) { }
+            bool fillgaps = false, double display = 31, double transp = double.NaN, double show_last = double.NaN) { }
 
         public static void fill(PineContext C, PinePlot plot1, PinePlot plot2, double top_value, double bottom_value, PineColor top_color,
-            PineColor bottom_color, string title = null!, double display = 31, bool fillgaps = false, bool editable = true) { }
+            PineColor bottom_color, string title = null!, double display = 31, bool fillgaps = false, bool editable = true,
+            double transp = double.NaN, double show_last = double.NaN) { }
+
+        public static void fill(PineContext C, PineHline hline1, PineHline hline2, PineColor color = default, string title = null!,
+            bool editable = true, bool fillgaps = false, double display = 31, double transp = double.NaN, double show_last = double.NaN) { }
+
+        public static void fill(PineContext C, PineHline hline1, PineHline hline2, double top_value, double bottom_value, PineColor top_color,
+            PineColor bottom_color, string title = null!, double display = 31, bool fillgaps = false, bool editable = true,
+            double transp = double.NaN, double show_last = double.NaN) { }
 
         public static void bgcolor(PineContext C, PineColor color, double offset = 0, bool editable = true, double show_last = double.NaN,
-            string title = null!, double display = 31, bool force_overlay = false) { }
+            string title = null!, double display = 31, bool force_overlay = false, double transp = double.NaN) { }
 
         public static void barcolor(PineContext C, PineColor color, double offset = 0, bool editable = true, double show_last = double.NaN,
-            string title = null!, double display = 31) { }
+            string title = null!, double display = 31, double transp = double.NaN) { }
 
         // ---- strategy orders ----
 
         static StrategyEngine S(PineContext C, string fn) =>
-            C.Strategy ?? throw new PineRuntimeException($"'{fn}' can only be used in a strategy.");
+            C.Strategy ?? throw C.NoStrategy(fn);
 
         public static void strategy_entry(PineContext C, string id, string direction, double qty = double.NaN, double limit = double.NaN,
             double stop = double.NaN, string oca_name = null!, string oca_type = "none", string comment = null!, string alert_message = null!,
-            bool disable_alert = false) =>
-            S(C, "strategy.entry").Entry(id, direction, qty, limit, stop, oca_name, oca_type, comment);
+            bool disable_alert = false, bool when = true)
+        {
+            if (when)
+                S(C, "strategy.entry").Entry(id, direction, qty, limit, stop, oca_name, oca_type, comment);
+        }
 
         public static void strategy_order(PineContext C, string id, string direction, double qty = double.NaN, double limit = double.NaN,
             double stop = double.NaN, string oca_name = null!, string oca_type = "none", string comment = null!, string alert_message = null!,
-            bool disable_alert = false) =>
-            S(C, "strategy.order").Order(id, direction, qty, limit, stop, oca_name, oca_type, comment);
+            bool disable_alert = false, bool when = true)
+        {
+            if (when)
+                S(C, "strategy.order").Order(id, direction, qty, limit, stop, oca_name, oca_type, comment);
+        }
 
         public static void strategy_close(PineContext C, string id, string comment = null!, double qty = double.NaN, double qty_percent = double.NaN,
-            string alert_message = null!, bool immediately = false, bool disable_alert = false) =>
-            S(C, "strategy.close").Close(id, comment, qty, qty_percent, immediately);
+            string alert_message = null!, bool immediately = false, bool disable_alert = false, bool when = true)
+        {
+            if (when)
+                S(C, "strategy.close").Close(id, comment, qty, qty_percent, immediately);
+        }
 
         public static void strategy_close_all(PineContext C, string comment = null!, string alert_message = null!, bool immediately = false,
-            bool disable_alert = false) =>
-            S(C, "strategy.close_all").Close("", comment, double.NaN, 100, immediately, closeAll: true);
+            bool disable_alert = false, bool when = true)
+        {
+            if (when)
+                S(C, "strategy.close_all").Close("", comment, double.NaN, 100, immediately, closeAll: true);
+        }
 
         public static void strategy_exit(PineContext C, string id, string from_entry = "", double qty = double.NaN, double qty_percent = double.NaN,
             double profit = double.NaN, double limit = double.NaN, double loss = double.NaN, double stop = double.NaN, double trail_price = double.NaN,
             double trail_points = double.NaN, double trail_offset = double.NaN, string oca_name = null!, string comment = null!,
             string comment_profit = null!, string comment_loss = null!, string comment_trailing = null!, string alert_message = null!,
-            string alert_profit = null!, string alert_loss = null!, string alert_trailing = null!, bool disable_alert = false) =>
-            S(C, "strategy.exit").Exit(id, from_entry, qty, qty_percent, profit, limit, loss, stop, trail_price, trail_points, trail_offset,
-                comment, comment_profit, comment_loss, comment_trailing);
+            string alert_profit = null!, string alert_loss = null!, string alert_trailing = null!, bool disable_alert = false,
+            bool when = true)
+        {
+            if (when)
+                S(C, "strategy.exit").Exit(id, from_entry, qty, qty_percent, profit, limit, loss, stop, trail_price, trail_points, trail_offset,
+                    comment, comment_profit, comment_loss, comment_trailing);
+        }
 
-        public static void strategy_cancel(PineContext C, string id) => S(C, "strategy.cancel").Cancel(id);
-        public static void strategy_cancel_all(PineContext C) => S(C, "strategy.cancel_all").CancelAll();
+        public static void strategy_cancel(PineContext C, string id, bool when = true)
+        {
+            if (when)
+                S(C, "strategy.cancel").Cancel(id);
+        }
+
+        public static void strategy_cancel_all(PineContext C, bool when = true)
+        {
+            if (when)
+                S(C, "strategy.cancel_all").CancelAll();
+        }
 
         public static void strategy_risk_allow_entry_in(PineContext C, string value) =>
             S(C, "strategy.risk.allow_entry_in").AllowEntryIn = value == "all" ? null : value;

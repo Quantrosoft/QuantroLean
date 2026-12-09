@@ -54,6 +54,13 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>request.security() evaluations suppress the side effects of the requested expression (plots,
         /// drawings, orders).</summary>
         public bool IsSecurity { get; init; }
+        /// <summary>How many request.security() contexts this one is nested in (0 = the chart).</summary>
+        public int SecurityDepth { get; init; }
+        /// <summary>In a request.security() context: where its request.security() calls on its own timeframe record
+        /// their values, for the context that requested it.</summary>
+        internal SecurityRun? Capturing { get; init; }
+        /// <summary>The request.security() contexts this context requested, by timeframe and chart type.</summary>
+        internal Dictionary<string, SecurityRun>? SecurityRuns;
 
         public PineContext(TimeZoneInfo? zone = null)
         {
@@ -246,16 +253,26 @@ namespace QuantroLean.Pine.Runtime
 
         // --- drawings ----------------------------------------------------------------------------------------------
 
-        public PineArray<PineLine> line_all => Out.Lines;
-        public PineArray<PineLabel> label_all => Out.Labels;
-        public PineArray<PineBox> box_all => Out.Boxes;
-        public PineArray<PineTable> table_all => Out.Tables;
-        public PineArray<PineLinefill> linefill_all => Out.Linefills;
-        public PineArray<PinePolyline> polyline_all => Out.Polylines;
+        // `line.all` and the rest are what the script has drawn when it reads them, a copy: the reference says "The
+        // array is read-only", and its own example for each deletes every object by index over the array it read
+        // (`a_allBoxes = box.all`, `for i = 0 to array.size(a_allBoxes) - 1`, `box.delete(array.get(a_allBoxes, i))`),
+        // which would run past the end if a deletion shrank that array. What TradingView does when a script modifies
+        // such an array is not measured; the copy leaves the drawings untouched.
+        public PineArray<PineLine> line_all => new PineArray<PineLine>(Out.Lines);
+        public PineArray<PineLabel> label_all => new PineArray<PineLabel>(Out.Labels);
+        public PineArray<PineBox> box_all => new PineArray<PineBox>(Out.Boxes);
+        public PineArray<PineTable> table_all => new PineArray<PineTable>(Out.Tables);
+        public PineArray<PineLinefill> linefill_all => new PineArray<PineLinefill>(Out.Linefills);
+        public PineArray<PinePolyline> polyline_all => new PineArray<PinePolyline>(Out.Polylines);
 
         // --- strategy ----------------------------------------------------------------------------------------------
 
-        private StrategyEngine S => Strategy ?? throw new PineRuntimeException("strategy.* needs a strategy() script");
+        // A library may read strategy.* (TradingView's own "Strategy" library does at its top level), but what those values
+        // are when the library runs on a chart by itself is not measured yet: refused there, a runtime error elsewhere.
+        private StrategyEngine S => Strategy ?? throw NoStrategy();
+        internal Exception NoStrategy(string? fn = null) => Declaration.Kind == "library"
+            ? new PineNotSupportedException($"{fn ?? "strategy.*"} in a library that runs on its own (TradingView's values there are not measured yet)")
+            : new PineRuntimeException(fn is null ? "strategy.* needs a strategy() script" : $"'{fn}' can only be used in a strategy.");
         public double strategy_position_size => S.PositionSize;
         public double strategy_position_avg_price => S.PositionAvgPrice;
         public string? strategy_position_entry_name => S.PositionEntryName;

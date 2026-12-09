@@ -257,8 +257,15 @@ namespace QuantroLean.Pine.Runtime
         private sealed class CumState
         {
             public int Bar = int.MinValue;
-            public double Sum, SumC;
+            public double Sum = double.NaN, SumC = double.NaN;
         }
+
+        // na until the first term that is not na; a later na term adds nothing. TradingView's Pine Logs (OpenPineScript,
+        // conformance/common/volume_builtins_golden.test.ts, BINANCE:BTCUSDT 1D, v4-v6): ta.obv, which the reference
+        // defines as cum(sign(change(close)) * volume), is na on bar 0, where its term is na, and has a value from bar
+        // 1 on; ta.pvt likewise. How a later na term counts is not measured; it adds nothing here.
+        internal static double CumStep(double total, double term) =>
+            !double.IsFinite(term) ? total : (double.IsNaN(total) ? 0 : total) + term;
 
         public static double ta_cum(PineContext C, CallState cs, double source)
         {
@@ -268,7 +275,7 @@ namespace QuantroLean.Pine.Runtime
                 s.SumC = s.Sum;
                 s.Bar = C.Bar;
             }
-            s.Sum = s.SumC + (double.IsFinite(source) ? source : 0);
+            s.Sum = CumStep(s.SumC, source);
             return s.Sum;
         }
 
@@ -1132,6 +1139,138 @@ namespace QuantroLean.Pine.Runtime
             double vwap = s.Pv / s.V;
             double variance = s.Pv2 / s.V - vwap * vwap;
             return (vwap, Math.Sqrt(Math.Max(0, variance)));
+        }
+
+        // ---- ta.pivot_point_levels ----
+        // Reference (Pine v6, ta.pivot_point_levels): 11 levels [P, R1, S1, R2, S2, R3, S3, R4, S4, R5, S5], na where
+        // the type has none; `anchor` true resets the calculation (a new period starts on that bar); with `developing`
+        // false the levels are those computed at the last anchor (from the period before it) and stay until the next
+        // one; with `developing` true they are recomputed every bar from the period since the last anchor (or bar
+        // zero) up to the current bar; Woodie with `developing` true is a runtime error. Formulas: TradingView Help
+        // Center, "Pivot Points Standard", section Calculation ("prev" = the period before the anchor, "currOpen" =
+        // the open of the anchor bar). pineforge's probe validation/ta-pivot-point-levels-break-01 states that with
+        // anchor true on every bar each bar's levels come from the previous bar, as here. Not measured yet against
+        // TradingView: the levels before the first anchor (na here) and a period of one bar whose values are na.
+
+        private struct PivotPeriod
+        {
+            public double Open, High, Low, Close;
+            public bool Has;
+
+            public void Add(double open, double high, double low, double close)
+            {
+                if (!Has)
+                {
+                    Open = open;
+                    High = high;
+                    Low = low;
+                    Has = true;
+                }
+                else
+                {
+                    if (high > High || double.IsNaN(High))
+                        High = high;
+                    if (low < Low || double.IsNaN(Low))
+                        Low = low;
+                }
+                Close = close;
+            }
+        }
+
+        private sealed class PivotState
+        {
+            public int Bar = int.MinValue;
+            public PivotPeriod Period, PeriodC;
+            public double[]? Levels, LevelsC;
+        }
+
+        public static PineArray<double> ta_pivot_point_levels(PineContext C, CallState cs, string type, bool anchor, bool developing = false)
+        {
+            if (developing && type == "Woodie")
+                throw new PineRuntimeException("ta.pivot_point_levels(): the \"Woodie\" type cannot be developing.");
+            var s = cs.Get<PivotState>();
+            if (s.Bar != C.Bar)
+            {
+                s.PeriodC = s.Period;
+                s.LevelsC = s.Levels;
+                s.Bar = C.Bar;
+            }
+            s.Period = s.PeriodC;
+            s.Levels = s.LevelsC;
+            double open = C.open, high = C.high, low = C.low, close = C.close;
+            if (anchor)
+            {
+                s.Levels = s.Period.Has ? PivotLevels(type, s.Period, open) : NaLevels();
+                s.Period = default;
+            }
+            s.Period.Add(open, high, low, close);
+            double[] levels = developing ? PivotLevels(type, s.Period, double.NaN) : s.Levels ?? NaLevels();
+            return new PineArray<double>(levels);
+        }
+
+        private static double[] NaLevels()
+        {
+            var levels = new double[11];
+            Array.Fill(levels, double.NaN);
+            return levels;
+        }
+
+        /// <summary>[P, R1, S1, R2, S2, R3, S3, R4, S4, R5, S5] of a finished period.</summary>
+        private static double[] PivotLevels(string type, PivotPeriod prev, double currOpen)
+        {
+            double h = prev.High, l = prev.Low, c = prev.Close, o = prev.Open;
+            var r = NaLevels();
+            void Set(double p, double r1, double s1, double r2 = double.NaN, double s2 = double.NaN, double r3 = double.NaN,
+                double s3 = double.NaN, double r4 = double.NaN, double s4 = double.NaN, double r5 = double.NaN, double s5 = double.NaN)
+            {
+                r[0] = p; r[1] = r1; r[2] = s1; r[3] = r2; r[4] = s2; r[5] = r3; r[6] = s3; r[7] = r4; r[8] = s4; r[9] = r5; r[10] = s5;
+            }
+            switch (type)
+            {
+                case "Traditional":
+                {
+                    double p = (h + l + c) / 3;
+                    Set(p, p * 2 - l, p * 2 - h, p + (h - l), p - (h - l), p * 2 + (h - 2 * l), p * 2 - (2 * h - l),
+                        p * 3 + (h - 3 * l), p * 3 - (3 * h - l), p * 4 + (h - 4 * l), p * 4 - (4 * h - l));
+                    break;
+                }
+                case "Fibonacci":
+                {
+                    double p = (h + l + c) / 3;
+                    Set(p, p + 0.382 * (h - l), p - 0.382 * (h - l), p + 0.618 * (h - l), p - 0.618 * (h - l), p + (h - l), p - (h - l));
+                    break;
+                }
+                case "Woodie":
+                {
+                    double p = (h + l + 2 * currOpen) / 4;
+                    double r3 = h + 2 * (p - l), s3 = l - 2 * (h - p);
+                    Set(p, 2 * p - l, 2 * p - h, p + (h - l), p - (h - l), r3, s3, r3 + (h - l), s3 - (h - l));
+                    break;
+                }
+                case "Classic":
+                {
+                    double p = (h + l + c) / 3;
+                    Set(p, 2 * p - l, 2 * p - h, p + (h - l), p - (h - l), p + 2 * (h - l), p - 2 * (h - l), p + 3 * (h - l), p - 3 * (h - l));
+                    break;
+                }
+                case "DM":
+                {
+                    double x = o == c ? h + l + 2 * c : c > o ? 2 * h + l + c : 2 * l + h + c;
+                    Set(x / 4, x / 2 - l, x / 2 - h);
+                    break;
+                }
+                case "Camarilla":
+                {
+                    double p = (h + l + c) / 3;
+                    double r5 = h / l * c;
+                    Set(p, c + 1.1 * (h - l) / 12, c - 1.1 * (h - l) / 12, c + 1.1 * (h - l) / 6, c - 1.1 * (h - l) / 6,
+                        c + 1.1 * (h - l) / 4, c - 1.1 * (h - l) / 4, c + 1.1 * (h - l) / 2, c - 1.1 * (h - l) / 2, r5, c - (r5 - c));
+                    break;
+                }
+                default:
+                    throw new PineRuntimeException($"ta.pivot_point_levels(): unknown type \"{type}\".");
+            }
+            return r;
         }
     }
 }

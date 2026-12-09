@@ -81,31 +81,106 @@ namespace QuantroLean.Pine.Binding
         private List<SyntaxNode> _loops = new List<SyntaxNode>();
         private FunctionInstance? _currentInstance;
         private bool _qualifierRaised;
+        /// <summary>v1-v3: the types earlier passes found assigned to a variable declared `x = na` without a type,
+        /// and the ones this pass finds (see <see cref="NaDeclaration"/>).</summary>
+        private readonly IReadOnlyDictionary<VariableDeclaration, PineType> _naTypes;
+        private readonly Dictionary<VariableDeclaration, PineType> _naTypesFound;
+        /// <summary>The `x = na` declarations of this pass whose type comes from their assignments.</summary>
+        private readonly List<VariableDeclaration> _naDeclared = new List<VariableDeclaration>();
         /// <summary>The strongest qualifier of the conditions the current statement depends on.</summary>
         private Qualifier _context = Qualifier.Const;
 
-        private Binder(ScriptNode script, BuiltinCatalog catalog, Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier> reassigned)
+        private Binder(ScriptNode script, BuiltinCatalog catalog, Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier> reassigned,
+            Dictionary<VariableDeclaration, PineType> naTypes)
         {
             _script = script;
             _catalog = catalog;
             _reassigned = reassigned;
             _reassignedFound = new Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier>(reassigned);
+            _naTypes = naTypes;
+            _naTypesFound = new Dictionary<VariableDeclaration, PineType>(naTypes);
             _scope = _global;
             _table = _globalTable;
         }
 
-        /// <summary>Binds a script against the given catalog (the built-in one when null).</summary>
-        public static BoundScript Bind(ScriptNode script, BuiltinCatalog? catalog = null)
+        /// <summary>Binds a script against the given catalog (the built-in one when null); the libraries it imports
+        /// come from <paramref name="libraries"/> (none when null: every import is reported as not found).</summary>
+        public static BoundScript Bind(ScriptNode script, BuiltinCatalog? catalog = null, IPineLibraryResolver? libraries = null)
         {
             catalog ??= BuiltinCatalog.Default;
+            // v1 to v4 scripts (no `//@version` is v1) are rewritten into v5 first, the libraries of v5 and v6 scripts
+            // linked in; what either cannot carry over is reported with the script
+            var upgrade = new List<PineDiagnostic>();
+            bool upgraded = (script.Version ?? 1) <= 4;
+            if (upgraded)
+                script = LegacyUpgrader.Upgrade(script, upgrade, name => catalog.TryGetVariable(name, out _));
+            else
+                script = ImportLinker.Link(script, libraries, upgrade, catalog);
             var reassigned = new Dictionary<(SyntaxNode, SyntaxNode, string), Qualifier>();
+            var naTypes = new Dictionary<VariableDeclaration, PineType>();
             for (int pass = 1; ; pass++)
             {
-                var binder = new Binder(script, catalog, reassigned);
+                var binder = new Binder(script, catalog, reassigned, naTypes);
+                binder._diagnostics.AddRange(upgrade);
                 binder.Run();
-                if (!binder._qualifierRaised || pass == MaxPasses)
+                bool naTyped = binder._naTypesFound.Count != naTypes.Count
+                    || binder._naTypesFound.Any(e => !naTypes.TryGetValue(e.Key, out var before) || !before.Equals(e.Value));
+                if (!binder._qualifierRaised && !naTyped || pass == MaxPasses)
+                {
+                    foreach (var d in binder._naDeclared)
+                        if (!binder._naTypesFound.ContainsKey(d))
+                            binder.Report(d, DiagnosticSeverity.Unsupported,
+                                $"'{d.Names[0]}' = na is never assigned a value of a known type (Pine v{script.UpgradedFrom} took the type of `x = na` from a later assignment)");
+                    UnverifiedLibraries(binder._diagnostics, upgrade);
+                    if (upgraded)
+                        AfterUnsupportedUpgrade(binder._diagnostics, upgrade);
                     return binder.Result();
+                }
                 reassigned = binder._reassignedFound;
+                naTypes = binder._naTypesFound;
+            }
+        }
+
+        /// <summary>
+        /// A script linked with a library source of unknown version (the linker's warning) may meet a library that is
+        /// not the one it was published with: a later version may have renamed, retyped or dropped what the script
+        /// uses. An error in such a script is therefore reported as unsupported, with its text, not as an error of the
+        /// script or of the binder.
+        /// </summary>
+        private static void UnverifiedLibraries(List<PineDiagnostic> diagnostics, List<PineDiagnostic> linked)
+        {
+            if (!linked.Any(d => d.Severity == DiagnosticSeverity.Warning))
+                return;
+            for (int i = 0; i < diagnostics.Count; i++)
+            {
+                var d = diagnostics[i];
+                if (d.Severity == DiagnosticSeverity.Error)
+                    diagnostics[i] = new PineDiagnostic
+                    {
+                        File = d.File, Line = d.Line, Column = d.Column, Severity = DiagnosticSeverity.Unsupported,
+                        Message = d.Message + " (with a library source of unknown version)",
+                    };
+            }
+        }
+
+        /// <summary>
+        /// A v1-v4 script whose rewrite left something out (the upgrader's unsupported finding: a v2 self-referenced
+        /// variable, a v4 display int, ...) is bound as a tree that is not the script; an error there (the
+        /// self-referenced variable is then undeclared) is reported as unsupported, with its text.
+        /// </summary>
+        private static void AfterUnsupportedUpgrade(List<PineDiagnostic> diagnostics, List<PineDiagnostic> upgrade)
+        {
+            if (!upgrade.Any(d => d.Severity == DiagnosticSeverity.Unsupported))
+                return;
+            for (int i = 0; i < diagnostics.Count; i++)
+            {
+                var d = diagnostics[i];
+                if (d.Severity == DiagnosticSeverity.Error)
+                    diagnostics[i] = new PineDiagnostic
+                    {
+                        File = d.File, Line = d.Line, Column = d.Column, Severity = DiagnosticSeverity.Unsupported,
+                        Message = d.Message + " (after a construct the upgrade could not carry over)",
+                    };
             }
         }
 
@@ -153,7 +228,7 @@ namespace QuantroLean.Pine.Binding
             _version = _script.Version ?? 1;
             if (_version < 5 || _version > 6)
             {
-                Report(_script, DiagnosticSeverity.Unsupported, $"Pine v{_version} is not supported (v5 and v6 are)");
+                Report(_script, DiagnosticSeverity.Unsupported, $"Pine v{_version} is not supported (v1 to v6 are)");
                 return;
             }
             _dynamicRequests = DynamicRequests();
@@ -171,11 +246,11 @@ namespace QuantroLean.Pine.Binding
         private void Report(SyntaxNode node, DiagnosticSeverity severity, string message)
         {
             // A function bound for several argument types reports a mistake in its body once.
-            if (_diagnostics.Count >= MaxDiagnostics || !_reported.Add($"{node.Line},{node.Column},{message}"))
+            if (_diagnostics.Count >= MaxDiagnostics || !_reported.Add($"{node.SourceFile}|{node.Line},{node.Column},{message}"))
                 return;
             _diagnostics.Add(new PineDiagnostic
             {
-                File = _script.FileName,
+                File = node.SourceFile ?? _script.FileName,
                 Line = node.Line,
                 Column = node.Column,
                 Severity = severity,
@@ -223,8 +298,9 @@ namespace QuantroLean.Pine.Binding
                     DefineEnum(e);
                     return null;
                 case ImportStatement i:
+                    // an import the ImportLinker could not link (it reported why): its alias stays a known name, so its
+                    // uses are not reported once more
                     _libraries.Add(i.Alias ?? i.Library);
-                    Report(i, DiagnosticSeverity.Unsupported, $"library imports are not supported yet ({i.User}/{i.Library}/{i.Version})");
                     return null;
                 case ExpressionStatement e:
                     return BindExpression(e.Expression, valueUsed);
@@ -304,6 +380,8 @@ namespace QuantroLean.Pine.Binding
                 // Only a bare `x = na` needs a type keyword: a published script declares `___blank = c ? na : na`. Its
                 // type is unknown, so `any`.
                 type = PineType.Any;
+            else if (declared is null && init.Type.Kind == TypeKind.Na && _script.UpgradedFrom is <= 3)
+                type = NaDeclaration(d);
             else if (declared is null && init.Type.Kind == TypeKind.Na)
             {
                 Error(d, $"'{variable}' = na needs a type keyword (`float {variable} = na`)");
@@ -326,6 +404,37 @@ namespace QuantroLean.Pine.Binding
                 qualifier = Reassigned(d, variable, qualifier);
             Declare(variable, type, qualifier, SymbolKind.Variable, d.Mode, d);
             return new ExpressionInfo(type, qualifier);
+        }
+
+        /// <summary>
+        /// v1-v3: a variable declared `x = na` without a type (v3 had no type keywords) takes the type of the values
+        /// assigned to it later (`:=`), the common type when they differ. TradingView's migration guide to v3
+        /// ("Self-referenced variables are removed"): after `s = 0.0` / `s := nz(s[1]) + close` "the initial value
+        /// gives the Pine compiler the information about the variable type", and "In some cases you may initialize
+        /// that mutable variable (like s) with a na value. But in complex cases that won't work." The v3
+        /// documentation's own examples declare `max = na` and assign it later. Until an assignment is bound the
+        /// variable reads as na (an earlier pass's finding gives the next pass the type); one that never gets a value
+        /// of a known type is reported as unsupported at the end. The upgrade of a v1/v2 self- or forward-referenced
+        /// variable writes the same `x = na` (see LegacyUpgrader).
+        /// </summary>
+        private PineType NaDeclaration(VariableDeclaration d)
+        {
+            _naDeclared.Add(d);
+            return _naTypes.TryGetValue(d, out var type) ? type : PineType.Na;
+        }
+
+        /// <summary>Records the type of a value assigned to a variable declared by <see cref="NaDeclaration"/>; true
+        /// when the variable is such a one and its type is not known yet (then any value is accepted).</summary>
+        private bool NaAssignment(VariableSymbol symbol, PineType assigned)
+        {
+            if (symbol.Declaration is not VariableDeclaration d || !_naDeclared.Contains(d))
+                return false;
+            if (assigned.Kind is not (TypeKind.Na or TypeKind.Any or TypeKind.Void))
+            {
+                var type = _naTypesFound.TryGetValue(d, out var before) ? CommonType(before, assigned) ?? before : assigned;
+                _naTypesFound[d] = type;
+            }
+            return symbol.Type.Kind == TypeKind.Na;
         }
 
         /// <summary>The qualifier of a declared variable: its initial value's, raised by what an earlier pass found
@@ -393,9 +502,10 @@ namespace QuantroLean.Pine.Binding
             var assigned = value;
             if (op is not null)
                 assigned = BinaryResult(statement, ToBinary(op.Value), targetInfo, value);
+            bool naTyped = targetInfo.Target is VariableSymbol naSymbol && NaAssignment(naSymbol, assigned.Type);
             if (assigned.Type.Kind == TypeKind.Void)
                 Error(statement, "cannot assign the result of a function that returns nothing");
-            else if (!Accepts(targetInfo.Type, assigned.Type, null))
+            else if (!naTyped && !Accepts(targetInfo.Type, assigned.Type, null))
                 Error(statement, $"cannot assign a value of type {assigned.Type} to a variable of type {targetInfo.Type}");
             if (targetInfo.Target is VariableSymbol variable)
                 RecordReassignment(variable, assigned.Qualifier, statement);
@@ -587,6 +697,14 @@ namespace QuantroLean.Pine.Binding
                 return Error(n, $"'{n.Name}' is a type or namespace, not a value");
             if (_functions.ContainsKey(n.Name) || _catalog.HasFunction(n.Name))
                 return Error(n, $"the function '{n.Name}' is used without a call");
+            if (_script.UpgradedFrom is int from)
+            {
+                // A v1-v4 name that is neither declared nor known to the upgrade: a built-in of that version the
+                // upgrade does not carry over (`updatetime` in a published v4 script is not in TradingView's v4
+                // reference manual, read 09.12.2026), not something to guess.
+                Report(n, DiagnosticSeverity.Unsupported, $"'{n.Name}' is neither declared nor a Pine v{from} built-in the upgrade knows");
+                return ExpressionInfo.Any;
+            }
             return Error(n, $"undeclared identifier '{n.Name}'");
         }
 
@@ -743,6 +861,12 @@ namespace QuantroLean.Pine.Binding
             if ((op == BinaryOperator.Add || op == BinaryOperator.Subtract) && IsDisplay(l) && IsDisplay(r))
                 return new ExpressionInfo(PineType.Named("plot_display"), q);
             bool numeric = (l.IsNumeric || l.Kind == TypeKind.Na) && (r.IsNumeric || r.Kind == TypeKind.Na);
+            // v1/v2 converted a bool operand of arithmetic to a number: migration guide to v3, "Math operations with
+            // booleans are forbidden": "Booleans were implicitly converted to numbers (true values to 1.0 and false
+            // to 0.0)" (the code generator converts a bool operand the same way).
+            if (!numeric && _script.UpgradedFrom is <= 2
+                && (l.IsNumeric || l.Kind is TypeKind.Na or TypeKind.Bool) && (r.IsNumeric || r.Kind is TypeKind.Na or TypeKind.Bool))
+                return new ExpressionInfo(PineType.Float, q);
             if (!numeric)
                 return Error(node, $"the operator {Symbol(op)} needs numbers, not {l} and {r}");
             PineType result;
@@ -1282,6 +1406,12 @@ namespace QuantroLean.Pine.Binding
             }
 
             var type = Substitute(f.Return.Type, bindings, anyFloat);
+            // v1-v3: `nz(s1[1])` of an `s1 = na` variable whose type is not known yet is na, so that the `?:` around
+            // it takes the other branch's type and the assignment gives the variable its type (see NaDeclaration).
+            if (_script.UpgradedFrom is <= 3 && f.Return.Type.Kind == TypeKind.TypeParameter && !bindings.ContainsKey(f.Return.Type.Name)
+                && Enumerable.Range(0, parameters.Count).Any(i => parameters[i].Type.Type.Equals(f.Return.Type)
+                    && assigned[i] is { } given && given.Any(a => a.Info.Type.Kind == TypeKind.Na)))
+                type = PineType.Na;
             var qualifier = f.Return.Qualifier ?? resultQualifier;
             if ((f.Name == "input" || f.Name == "input.enum") && assigned[0] is { } defval)
             {

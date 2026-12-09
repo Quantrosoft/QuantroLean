@@ -56,7 +56,7 @@ findings tell us where to look.
  C# source  (kept next to the results when asked, for reading)
     |  Roslyn     CSharpCompilation in memory -> collectible AssemblyLoadContext; cached by SHA-256 of source + compiler
     v
- IPineStrategy instance
+ PineScript instance (a fresh one per run)
     |  Host       Lean algorithm (PineScriptAlgorithm) feeds bars, runs the broker emulator, mirrors fills to Lean
     v
  Lean results + trades CSV + report JSON (WfoCore schema)
@@ -105,7 +105,43 @@ methods, enum members, built-ins), gives every expression its Pine type (`int`, 
 UDTs, enums, `array<T>`, `matrix<T>`, `map<K, V>`, tuples, the drawing types) and qualifier (`const` < `input` <
 `simple` < `series`), and checks every call against the built-in catalog or the user function it reaches. A finding is
 reported with file, line and column; an erroneous expression gets the type `any`, accepted everywhere, so one mistake is
-reported once. Pine v1-v4 scripts and scripts that import a library are reported as unsupported.
+reported once. Pine v1 to v4 scripts are upgraded first and a script's library imports are linked in (both below);
+a version above v6 is reported as unsupported.
+
+Pine v1 to v4 scripts are first rewritten into the v5 tree by `Binding/LegacyUpgrader`, keeping their meaning, with
+TradingView's migration guides to v3, v4 and v5 and the v4 User Manual as the evidence: the renames into the `ta`, `math`, `request`, `ticker` and
+`str` namespaces (and of v3's bare constants into `color.*`, `plot.style_*`, `hline.style_*`, `dayofweek.*`,
+`timeframe.*`, `syminfo.*`), `study()` to `indicator()`, the renamed parameters, `input()` split by its `type` (or
+its default's type) with v4's positional orders, `offset(x, n)` as `x[n]`, `strategy.long` / `strategy.short` and the
+`barmerge` constants as the bools they were, and the v4 built-ins whose meaning v5 changed as `v4.*` helpers of the
+catalog and the runtime (`v4.iff` evaluates both values, `v4.rsi` keeps the float-`y` overload, `v4.session` adds v4's
+default days "23456", `v4.gaps` / `v4.lookahead` take a bool). Arguments that only choose how TradingView draws and
+have no v5 form (an int `style`, `linktoseries` of `strategy()`) are dropped; what has no documented value (an int
+`display`, an `input.*` type constant used as a value) is reported as unsupported. Nodes keep their line and column,
+so every finding points into the original source. v1 is read as v2 (the guide to v3: v2 is fully backward-compatible
+with v1); a v1/v2 `security()` without `lookahead` gets `barmerge.lookahead_on`, v2's default; a v1/v2 variable that
+reads itself or a later declaration through history (`s = nz(s[1]) + close`, removed in v3) is rewritten the guide's
+way, `s = na` before its first read and `s := nz(s[1]) + close` in place of the declaration, while a read of such a
+variable's current value is refused (what v2 gave there is not documented); a bool operand of v1/v2 arithmetic is 1.0
+or 0.0 (the guide: "true values to 1.0 and false to 0.0"); and a v1-v3 `x = na` without a type takes the type of the
+values later assigned to it (the guide: initializing with na works "in some cases"; one that never gets a value of a
+known type is refused). In v3/v4 the length of `rma()` and `ema()`, the occurrence of `valuewhen()` and an
+int `y` of `rsi()` are stateful: the value of the first call is kept for good (v4 User Manual, "Expressions,
+declarations and statements"); the upgrade calls `v4.rma`, `v4.ema`, `v4.valuewhen` and `v4.rsi`, which keep it. A
+finding after a construct the upgrade could not carry over, and a name that is neither declared nor a built-in of the
+script's version that the upgrade knows, are reported as unsupported, not as errors of the script.
+
+Library imports are linked by `Binding/ImportLinker` before binding. Each `import <user>/<library>/<version> [as
+<alias>]` is resolved from a library folder (`<user>/<library>/<version>.pine`, or `<user>/<library>.pine` for a copy
+of unknown version), parsed, linked itself (libraries import libraries; an import cycle is refused) and copied into the
+script under a prefix of its own, so two libraries' names never meet. Only the exported functions, types, enums and
+constants and the declarations they reach are copied, never the library's demo code (plots, drawings, orders, other
+globals): TradingView's "Libraries" page says that scripts importing a library "can access only the exported
+components" and that all other code "is available only to the library itself". The imports are hoisted to the first
+import, an import the script never uses is not linked, `alias.f()` / `alias.T` resolve to the copies and exported
+methods keep their names (they are called on values). A library missing from the folder or written in another Pine
+version than the script (one version's rules apply to the whole linked tree) is unsupported; a run on a copy of unknown
+version is reported as unverified (the version a script names may differ from the copy).
 
 The built-in catalog (`PineCompiler/Builtins`) holds TradingView's built-ins: `builtins.generated.txt`, generated by
 `tools/PineBuiltinCatalog` from a machine-readable Pine v6 reference, and `builtins.manual.txt`, written by hand for
@@ -144,7 +180,7 @@ key (title, else the variable it is assigned to, else `input<N>`), its type, the
 operators, `?:`, constants never reassigned, `math.sqrt/abs/pow/max/min`); a default it cannot fold keeps its source
 text (colors made by `color.new()` and dates made by `timestamp()` are evaluated by the generated code).
 
-### Code generation and Roslyn (next)
+### Code generation and Roslyn (`PineCompiler/CodeGen`, in)
 
 One C# class per script, a subclass of the runtime's `PineScript` (`Declare()` for the declaration statement, `OnBar()`
 for the global scope, `EndBar()` for the history of built-in variables). Pine `int` and `float` are both `double` with
@@ -155,12 +191,22 @@ way TradingView propagates it (`na == na` is not true). A variable whose history
 guarded initializer; `if`/`switch`/loops in expression position become local functions; every stateful built-in call
 site has its own `CallState` allocated with the instance. Built-ins are static methods of `P` named after the Pine name
 (`ta.sma` is `P.ta_sma`), called with the catalog's parameter names; the generator finds them by reflection and reports
-a built-in without a method as unsupported. A `request.security()` call site on another timeframe also gets a "slice":
-a method that runs only the global code its expression depends on, which the runtime runs in the requested context. The C# text goes to Roslyn (`CSharpCompilation`, in memory) and the assembly into a collectible
-`AssemblyLoadContext`; the compiled assembly is cached by the SHA-256 of the source and the compiler version, so an
-optimizer running hundreds of passes compiles once.
+a built-in without a method as unsupported. A construct the generator cannot translate as TradingView executes it is
+reported as unsupported with file, line and column (for example a collection of numbers passed where one of bools is
+expected, whose element conversion is not measured yet). The C# text carries `#line` directives back to the Pine
+source and goes to Roslyn (`CSharpCompilation`, in memory); the assembly is loaded into a collectible
+`AssemblyLoadContext` and cached by the SHA-256 of the generator version and the source, so an optimizer running
+hundreds of passes compiles once (`PineScriptCompiler.Compile`, `CompiledScript.Factory` makes a fresh instance per
+run). A C# error is a fault of the generator, never of the script.
 
-### Runtime library (`PineRuntime`, in, not yet driven by generated code)
+`request.security()` on another timeframe of the chart's symbol runs the whole script a second time, in a child
+context on that timeframe's bars (built from the chart's bars). Every call site is identified by the order in which
+the instance creates its state (`CallState.Id`, the same in parent and child because both run the same code); the child
+records the value of each `request.security()` expression at every one of its bars, and the parent reads it with the
+`lookahead` and `gaps` rules. One child per timeframe and chart type is shared by all call sites of a context, and
+children nest up to four contexts deep.
+
+### Runtime library (`PineRuntime`, in)
 
 `Series<T>`, `na` arithmetic, the `ta.*` kernels (incremental: sliding sums, Wilder RMA, monotonic deques for
 `highest`/`lowest`, `sar`, `vwap` per session), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
@@ -230,7 +276,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | Path | Content |
 |---|---|
 | `src/Pine/README.md` | this document |
-| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder with state layouts and inputs manifest (now); code generator, Roslyn driver (next) |
+| `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder with state layouts and inputs manifest, C# code generator and Roslyn driver (`CodeGen`) |
 | `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: values and series, bars and context, built-ins (`Library/`), broker emulator, script runner and `request.security` contexts |
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
 | `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
@@ -239,6 +285,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tools/PineBuiltinCatalog` | generates the binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
+| `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bar CSV; groups the findings per class; exit code 0 = no generator fault and no crash |
 
 ## Status
 
@@ -257,7 +304,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 - Binder, first part (08.12.2026): names, types, qualifiers and calls are checked against the catalog (460 functions,
   486 overloads, 390 variables and constants). `tests/PineCompiler.BindTest` binds without an error 5,020 of the 7,019
   files of `mrmegatelo/PineScripts-Permissive` - every one in Pine v5/v6 without a library import; of the other 1,999,
-  1,216 are v1-v4 and 783 import a library, which the binder does not support yet - all 320 pineforge strategies, and
+  1,216 are v1-v4 and 783 import a library, which the binder did not support then (third part below) - all 320 pineforge strategies, and
   549 of the 558 v5/v6 documentation examples without a library import; the other 9 are the examples TradingView's
   documentation shows as compilation errors, and the binder rejects them (commands and expected output in
   `docs/TESTING.md`, step 11).
@@ -265,14 +312,33 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   72,943 / 674 / 348 inputs, of which 3 published ones have a default the folder cannot reduce (`math.round(20, 0)`
   twice, `string("COINBASE:BTCUSD")`; colors and `input.time` not counted), and 127,909 / 1,336 / 1,168 state slots
   (`--state` prints them per script).
-- Runtime library (08.12.2026, `src/Pine/PineRuntime`, builds; not yet driven by generated code): values, `Series<T>`,
+- Runtime library (08.12.2026, `src/Pine/PineRuntime`): values, `Series<T>`,
   bars and timeframes, the context with every built-in variable, `math.*`, `str.*`, `color.*`, time functions, `ta.*`
   functions and variables, `array.*`, `map.*`, `matrix.*`, drawings, plots, the declaration statements, the
   `strategy.*` namespace with the broker emulator, the script runner and `request.security()` on the chart's symbol
-  (higher timeframes built from the chart's bars, Heikin Ashi). Every semantic that is not documented in the reference
+  (higher timeframes built from the chart's bars, Heikin Ashi, the whole script run in a child context). Every semantic
+  that is not documented in the reference
   manual names its evidence or says it is not measured yet; data a run does not have (other symbols, lower timeframes,
   fundamentals) is refused, never approximated.
-- Everything after the runtime is design only (this document).
+- Binder, third part (09.12.2026): Pine v1-v4 scripts are upgraded to v5 and library imports linked (above).
+  `tests/PineCompiler.BindTest` binds 6,455 of the 7,019 published scripts without a finding and
+  440 more with a library copy of unknown version; 124 are unsupported (most import a
+  library that is not in the library folder or whose copy is another version), none is an error. All 320 pineforge
+  strategies bind, and 746 of the 761 documentation examples, the other 5 importing libraries that are not
+  published or not collected, plus the ten examples TradingView shows as compilation errors, which the binder rejects
+  (`docs/TESTING.md`, step 11).
+- Code generator, Roslyn and run test (09.12.2026): every script that binds is translated to C#, compiled with Roslyn
+  and run on TradingView's 8522 daily SPY bars (`tests/PineCompiler.RunTest`). Of the 7,019 published scripts
+  4,895 run over every bar and 369 more with a library copy of unknown version
+  (919 strategies with 186,606 trades); 1,578 are refused for data this run does not have
+  (another symbol, a lower timeframe, financial data) or a setting whose effect is not measured yet;
+  49 stop on a Pine runtime error, 36 of them the script's own `runtime.error()`; 126 are unsupported
+  (libraries, as in the binder); 2 pass the time limit. pineforge: 290 of 320 run
+  (80,539 trades), 30 are refused (lower timeframes, the bar magnifier, `calc_on_order_fills`, `strategy.risk.*` limits).
+  Documentation examples: 647 of 761 run. No script ends in a generator fault or a crash (`docs/TESTING.md`, step 12).
+  Trade-by-trade verification against TradingView's own lists is the next step.
+- The Lean host, the WfoCore host and the per-bar and trade-by-trade verification are design only (this
+  document).
 
 ## License
 
