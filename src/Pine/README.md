@@ -174,6 +174,12 @@ Rules the corpora forced, each with its evidence in the code comment:
   const ints up to v5 divide to a whole number. Where a whole number is needed (a length, a history offset, an array
   index) the runtime truncates it toward zero, as TradingView does: PyneCore, which matches TradingView bar for bar on
   the scripts it publishes as verified, truncates the same way (`hull_suite` with length 55 calls `ta.wma(src, 27.5)`).
+  A `ta.*` length that is `na` or below 1 after truncation stops the script with TradingView's runtime errors RE10003
+  ("It must not be na") and RE10001 ("It must be > 0."), and `leftbars`/`rightbars` of `ta.pivothigh`/`ta.pivotlow` and
+  the `occurrence` of `ta.valuewhen` below 0 with RE10001 ("It must be >= 0."): the texts of TradingView's chart banners
+  (pine-tools `scripts/probes/re-class-runtime-errors`), the functions and parameters PyneCore `lib/ta.py` checks.
+  The percentile functions, `ta.median` and `ta.mode` give `na` for an `na` length (measured by PyneSys). The ceiling
+  of 5000 historical candles (RE10004) is one data point and not enforced.
 - `request.*()` calls are dynamic in v6 unless the declaration says `dynamic_requests = false`, and in v5 when it says
   `dynamic_requests = true`; dynamic calls take series symbols, timeframes and the other parameters the reference lists.
 
@@ -278,8 +284,12 @@ runtime's `pow`, which matched .NET's at every integral precision and differed a
 local JVM check). The `array.*` functions follow PyneCore `lib/array.py`: an `na` index reads `na` (`get`), changes
 nothing (`set`, `remove` on a number array) or appends (`insert`); `remove` with an `na` index on a string or
 user-defined-type array removes the head, on other element types it is refused; `slice` and `fill` take `na` bounds
-as the array's ends and halt on bounds outside it; `includes`/`indexof`/`lastindexof` compare with the tolerance (an
-`na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. The casts `int()`,
+as the array's ends and halt on bounds outside it (an inverted slice with TradingView's RE10044 text); a slice is a view
+of its source as the reference says: its changes are written into the source (a push inserts at the slice end), the
+source's element changes show in it, and a source whose size changed otherwise is refused at the slice's next use (not
+measured); `includes`/`indexof`/`lastindexof` compare with the tolerance (an
+`na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. `ta.bbw` follows the reference of the script's version: in percent from v6 on (the v6
+reference multiplies by 100, the v5 reference does not; PyneCore multiplies), `na` for a zero basis. The casts `int()`,
 `float()`, `bool()` and `string()` take the types of the v6 reference (`int(true)` and `string(42)` are TradingView's
 CE10123, as the pine-tools regression tests probed on TradingView record); a field declared twice in a `type` is
 CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)`, an argument of

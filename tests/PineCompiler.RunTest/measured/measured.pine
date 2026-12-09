@@ -147,4 +147,30 @@ Hello
 """
 check(multi == "\nHello\n  world!\n", "a multiline string keeps its line breaks and indentation")
 check("""a \""" b""" == 'a """ b' and '''it's''' == "it's", "escapes inside a multiline string")
+
+// Argument domains (TradingView chart banners captured 25.08.2026, pine-tools scripts/probes/re-class-runtime-errors;
+// PyneCore lib/ta.py and lib/array.py): a length 0 or na, leftbars -1 and an inverted or out-of-range slice stop the
+// script (RE10001, RE10003, RE10044, RE10045), so only the legal boundaries are checked here. An na length of
+// ta.median gives na (PyneSys: an all-na plot).
+check(ta.sma(close, 1) == close, "ta.sma(close, 1) is close")
+sma52 = ta.sma(close, 5 / 2)
+sma2 = ta.sma(close, 2)
+check(bar_index < 1 or sma52 == sma2, "a fractional int length is truncated")
+ph0 = ta.pivothigh(high, 0, 2)
+check(na(ph0) or ph0 == high[2], "ta.pivothigh with leftbars 0")
+check(na(ta.median(close, na)), "an na length of ta.median gives na")
+sl = array.from(10, 20, 30, 40)
+check(array.size(array.slice(sl, 1, 1)) == 0 and array.size(array.slice(sl, 0, 4)) == 4, "array.slice: equal indexes are empty, index_to may be the size")
+check(array.size(array.slice(sl, na, 2)) == 2 and array.size(array.slice(sl, 1, na)) == 3, "array.slice: na indexes are the bounds")
+
+// array.slice is a view (reference v6, array.slice: "the changes are applied to both the new and the original arrays";
+// PyneCore lib/array.py slice(): a push to a slice inserts at the slice end inside the source).
+svSrc = array.from(10, 20, 30, 40)
+svView = array.slice(svSrc, 1, 3)
+array.set(svView, 0, 99)
+check(array.get(svSrc, 1) == 99, "a change of a slice changes its source")
+array.push(svView, 77)
+check(array.size(svSrc) == 5 and array.get(svSrc, 3) == 77 and array.get(svSrc, 4) == 40, "a push to a slice inserts at the slice end")
+array.set(svSrc, 2, 55)
+check(array.size(svView) == 3 and array.get(svView, 1) == 55, "a change of the source shows in the slice")
 plot(close)

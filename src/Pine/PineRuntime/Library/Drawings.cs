@@ -256,6 +256,7 @@ namespace QuantroLean.Pine.Runtime
             t.Set("border_color", border_color);
             t.Set("border_width", border_width);
             C.Out.Tables.Items.Add(t);
+            C.Out.Tables.Wrote();
             return t;
         }
 
@@ -338,6 +339,7 @@ namespace QuantroLean.Pine.Runtime
             var f = new PineLinefill { Line1 = line1, Line2 = line2 };
             f.Set("color", color);
             C.Out.Linefills.Items.Add(f);
+            C.Out.Linefills.Wrote();
             return f;
         }
 

@@ -78,6 +78,36 @@ namespace QuantroLean.Pine.Runtime
         /// (PyneCore core/series.py and lib/array.py: "A float index is truncated to an integer").
         /// </summary>
         public static int Len(double length) => double.IsNaN(length) ? 0 : (int)length;
+
+        /// <summary>A length argument of a `ta.*` function: truncated (see <see cref="Len"/>), then it must be defined
+        /// and above zero. TradingView halts the script otherwise, with the texts of its chart banners (pine-tools
+        /// scripts/probes/re-class-runtime-errors/tv-banners, captured on TradingView 25.08.2026): RE10003 "Invalid
+        /// value of the 'length' argument in the "sma" function. It must not be na" and RE10001 "Invalid value of the
+        /// 'length' argument (0) in the "sma" function. It must be > 0."; PyneSys measured the na case for "sma/stdev/
+        /// wma/linreg/change/highest/percentrank and the rest" (PyneCore lib/ta.py, percentile notes) and PyneCore
+        /// checks every length this way. A truncated 0.5 is an invalid 0 (PyneCore: "a 0.5 IS an invalid 0").</summary>
+        public static int Length(double length, string function, string parameter = "length")
+        {
+            if (!double.IsFinite(length))
+                throw new PineRuntimeException($"Invalid value of the '{parameter}' argument in the \"{function}\" function. It must not be na");
+            int n = (int)length;
+            if (n <= 0)
+                throw new PineRuntimeException($"Invalid value of the '{parameter}' argument ({n}) in the \"{function}\" function. It must be > 0.");
+            return n;
+        }
+
+        /// <summary>A count that may be zero (ta.pivothigh/pivotlow's leftbars and rightbars, ta.valuewhen's
+        /// occurrence): RE10001 "Invalid value of the 'leftbars' argument (-1) in the 'pivothigh' function. It must
+        /// be >= 0." (banner as above); PyneCore raises for na as well.</summary>
+        public static int Count(double value, string function, string parameter)
+        {
+            if (!double.IsFinite(value))
+                throw new PineRuntimeException($"Invalid value of the '{parameter}' argument in the '{function}' function. It must not be na");
+            int n = (int)value;
+            if (n < 0)
+                throw new PineRuntimeException($"Invalid value of the '{parameter}' argument ({n}) in the '{function}' function. It must be >= 0.");
+            return n;
+        }
     }
 
     /// <summary>A window of the last finite values of one input.</summary>
@@ -159,20 +189,20 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_sma(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "sma");
             var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
             return buf is null ? double.NaN : TaMath.CompSum(buf, n) / n;
         }
 
         public static double ta_ema(PineContext C, CallState cs, double source, double length) =>
-            cs.Get<S1>().A.Update(C.Bar, source, TaMath.Len(length), wilder: false);
+            cs.Get<S1>().A.Update(C.Bar, source, TaMath.Length(length, "ema"), wilder: false);
 
         public static double ta_rma(PineContext C, CallState cs, double source, double length) =>
-            cs.Get<S1>().A.Update(C.Bar, source, TaMath.Len(length), wilder: true);
+            cs.Get<S1>().A.Update(C.Bar, source, TaMath.Length(length, "rma"), wilder: true);
 
         public static double ta_wma(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "wma");
             var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
             if (buf is null)
                 return double.NaN;
@@ -193,7 +223,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>ta.hma: wma(2 * wma(src, length / 2) - wma(src, length), floor(sqrt(length))).</summary>
         public static double ta_hma(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "hma");
             var s = cs.Get<HmaState>();
             double a = Wma(s.Half.Last(C.Bar, source, n / 2), n / 2);
             double b = Wma(s.Full.Last(C.Bar, source, n), n);
@@ -217,7 +247,7 @@ namespace QuantroLean.Pine.Runtime
         public static double ta_vwma(PineContext C, CallState cs, double source, double length)
         {
             var s = cs.Get<W2>();
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "vwma");
             var a = s.A.Last(C.Bar, source * C.volume, n);
             double sa = a is null ? double.NaN : TaMath.CompSum(a, n) / n;
             var b = s.B.Last(C.Bar, C.volume, n);
@@ -234,7 +264,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_alma(PineContext C, CallState cs, double series, double length, double offset, double sigma, bool floor = false)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "alma");
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, series);
             if (n <= 0 || h.Count < n)
@@ -255,7 +285,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static double math_sum(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "alma");
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
             if (n <= 0 || h.Count < n)
@@ -291,7 +321,10 @@ namespace QuantroLean.Pine.Runtime
             return s.Sum;
         }
 
-        public static double ta_change(PineContext C, CallState cs, double source, double length = 1)
+        public static double ta_change(PineContext C, CallState cs, double source, double length = 1) =>
+            Change(C, cs, source, TaMath.Length(length, "change"));
+
+        private static double Change(PineContext C, CallState cs, double source, int length)
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
@@ -302,17 +335,19 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<HB>().A;
             h.Set(C.Bar, source);
-            int k = TaMath.Len(length);
+            int k = TaMath.Length(length, "change");
             return k < h.Count && source != h[k];
         }
 
-        public static double ta_mom(PineContext C, CallState cs, double source, double length) => ta_change(C, cs, source, length);
+        public static double ta_mom(PineContext C, CallState cs, double source, double length) =>
+            Change(C, cs, source, TaMath.Length(length, "mom"));
 
         public static double ta_roc(PineContext C, CallState cs, double source, double length)
         {
+            int n = TaMath.Length(length, "roc");
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            double past = h.Get(length);
+            double past = h.Get(n);
             return 100 * (source - past) / past;
         }
 
@@ -388,7 +423,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "rising");
             if (h.Count <= n)
                 return false;
             for (int k = 1; k <= n; k++)
@@ -402,7 +437,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "falling");
             if (h.Count <= n)
                 return false;
             for (int k = 1; k <= n; k++)
@@ -437,7 +472,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            return Extreme(h, TaMath.Len(length), true).Value;
+            return Extreme(h, TaMath.Length(length, "highest"), true).Value;
         }
 
         public static double ta_highest(PineContext C, CallState cs, double length) => ta_highest(C, cs, C.high, length);
@@ -446,7 +481,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            return Extreme(h, TaMath.Len(length), false).Value;
+            return Extreme(h, TaMath.Length(length, "lowest"), false).Value;
         }
 
         public static double ta_lowest(PineContext C, CallState cs, double length) => ta_lowest(C, cs, C.low, length);
@@ -455,7 +490,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            var e = Extreme(h, TaMath.Len(length), true);
+            var e = Extreme(h, TaMath.Length(length, "highestbars"), true);
             return double.IsNaN(e.Value) ? double.NaN : e.Offset;
         }
 
@@ -465,7 +500,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            var e = Extreme(h, TaMath.Len(length), false);
+            var e = Extreme(h, TaMath.Length(length, "lowestbars"), false);
             return double.IsNaN(e.Value) ? double.NaN : e.Offset;
         }
 
@@ -475,7 +510,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "range");
             return Extreme(h, n, true).Value - Extreme(h, n, false).Value;
         }
 
@@ -548,7 +583,7 @@ namespace QuantroLean.Pine.Runtime
                 s.Hits.RemoveAt(s.Hits.Count - 1);
             if (condition)
                 s.Hits.Add((C.Bar, source));
-            int k = TaMath.Len(occurrence);
+            int k = TaMath.Count(occurrence, "valuewhen", "occurrence");
             return k < 0 || k >= s.Hits.Count ? Na<T>.Value : s.Hits[s.Hits.Count - 1 - k].Value;
         }
 
@@ -572,7 +607,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_variance(PineContext C, CallState cs, double source, double length, bool biased = true)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "variance");
             var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
             return buf is null ? double.NaN : Variance(buf, n, biased);
         }
@@ -585,7 +620,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_dev(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "dev");
             var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
             if (buf is null)
                 return double.NaN;
@@ -613,7 +648,7 @@ namespace QuantroLean.Pine.Runtime
         public static double ta_correlation(PineContext C, CallState cs, double source1, double source2, double length)
         {
             var s = cs.Get<CorrelationState>();
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "correlation");
             double sx = WindowSum(s.X, C.Bar, source1, n);
             double sy = WindowSum(s.Y, C.Bar, source2, n);
             double sxy = WindowSum(s.Xy, C.Bar, source1 * source2, n);
@@ -631,7 +666,15 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_median(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            // An na length gives na: PyneSys measured an all-na plot for median and mode with an na length (PyneCore
+            // lib/ta.py, notes on the percentile machines); 0 is RE10001 as elsewhere. The bar still feeds the history
+            // a later valid length reads (PyneCore median feeds it ahead of every length guard).
+            if (double.IsNaN(length))
+            {
+                cs.Get<W1>().A.S.Set(C.Bar, source);
+                return double.NaN;
+            }
+            int n = TaMath.Length(length, "median");
             var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
             if (buf is null)
                 return double.NaN;
@@ -641,7 +684,13 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_mode(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            // An na length gives na, the bar still feeds the history: as ta_median.
+            if (double.IsNaN(length))
+            {
+                cs.Get<W1>().A.S.Set(C.Bar, source);
+                return double.NaN;
+            }
+            int n = TaMath.Length(length, "mode");
             var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
             if (buf is null)
                 return double.NaN;
@@ -652,7 +701,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "percentrank");
             if (n <= 0 || h.Count <= n || double.IsNaN(source))
                 return double.NaN;
             // A previous value at most 1e-10 above the current one counts as at or below it (measured on TradingView by
@@ -686,9 +735,7 @@ namespace QuantroLean.Pine.Runtime
             s.History.Set(C.Bar, source);
             if (double.IsNaN(length))
                 return null;
-            int n = (int)length;
-            if (n <= 0)
-                throw new PineRuntimeException($"In '{function}()' function. The 'length' argument must be greater than 0, it is {n}.");
+            int n = TaMath.Length(length, function.Substring("ta.".Length));
             s.Window.Add(source);
             s.Ranks.Insert(RankInsertPosition(s.Ranks, source), source);
             if (s.Window.Count < n)
@@ -805,7 +852,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "linreg");
             if (n <= 0 || h.Count < n)
                 return double.NaN;
             double sx = 0, sy = 0, sxy = 0, sxx = 0;
@@ -837,7 +884,7 @@ namespace QuantroLean.Pine.Runtime
             var s = cs.Get<RsiState>();
             s.Src.Set(C.Bar, source);
             double ch = source - s.Src[1];
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "rsi");
             double up = s.Up.Update(C.Bar, double.IsNaN(ch) ? double.NaN : Math.Max(ch, 0), n, true);
             double down = s.Down.Update(C.Bar, double.IsNaN(ch) ? double.NaN : Math.Max(-ch, 0), n, true);
             if (double.IsNaN(up) || double.IsNaN(down))
@@ -859,8 +906,8 @@ namespace QuantroLean.Pine.Runtime
         public static (double, double, double) ta_macd(PineContext C, CallState cs, double source, double fastlen, double slowlen, double siglen)
         {
             var s = cs.Get<MacdState>();
-            double macd = s.Fast.Update(C.Bar, source, TaMath.Len(fastlen), false) - s.Slow.Update(C.Bar, source, TaMath.Len(slowlen), false);
-            double signal = s.Signal.Update(C.Bar, macd, TaMath.Len(siglen), false);
+            double macd = s.Fast.Update(C.Bar, source, TaMath.Length(fastlen, "macd", "fastlen"), false) - s.Slow.Update(C.Bar, source, TaMath.Length(slowlen, "macd", "slowlen"), false);
+            double signal = s.Signal.Update(C.Bar, macd, TaMath.Length(siglen, "macd", "siglen"), false);
             return (macd, signal, macd - signal);
         }
 
@@ -874,7 +921,7 @@ namespace QuantroLean.Pine.Runtime
             var s = cs.Get<StochState>();
             s.High.Set(C.Bar, high);
             s.Low.Set(C.Bar, low);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "stoch");
             double hh = Extreme(s.High, n, true).Value, ll = Extreme(s.Low, n, false).Value;
             return 100 * (source - ll) / (hh - ll);
         }
@@ -884,7 +931,7 @@ namespace QuantroLean.Pine.Runtime
             var s = cs.Get<StochState>();
             s.High.Set(C.Bar, C.high);
             s.Low.Set(C.Bar, C.low);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "wpr");
             double hh = Extreme(s.High, n, true).Value, ll = Extreme(s.Low, n, false).Value;
             return 100 * (C.close - hh) / (hh - ll);
         }
@@ -896,7 +943,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_cci(PineContext C, CallState cs, double source, double length)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "cci");
             var buf = cs.Get<CciState>().W.Last(C.Bar, source, n);
             if (buf is null)
                 return double.NaN;
@@ -917,7 +964,7 @@ namespace QuantroLean.Pine.Runtime
             var s = cs.Get<CmoState>();
             s.Src.Set(C.Bar, series);
             s.Ch.Set(C.Bar, series - s.Src[1]);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "cmo");
             if (s.Ch.Count < n)
                 return double.NaN;
             // A momentum of at most 1e-10 below zero counts as up (PyneCore lib/ta.py, measured on TradingView, probe
@@ -938,7 +985,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "cog");
             if (h.Count < n)
                 return double.NaN;
             double num = 0, den = 0;
@@ -970,7 +1017,7 @@ namespace QuantroLean.Pine.Runtime
             s.Down.Set(C.Bar, double.IsNaN(series) ? double.NaN : v * (G.Ge(ch, 0) ? 0 : series));
             if (double.IsNaN(series))
                 return double.NaN;
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "mfi");
             if (s.Up.Count < n)
                 return double.NaN;
             double up = 0, down = 0;
@@ -1001,7 +1048,7 @@ namespace QuantroLean.Pine.Runtime
             var s = cs.Get<TsiState>();
             s.Src.Set(C.Bar, source);
             double pc = source - s.Src[1];
-            int sl = TaMath.Len(short_length), ll = TaMath.Len(long_length);
+            int sl = TaMath.Length(short_length, "tsi", "short_length"), ll = TaMath.Length(long_length, "tsi", "long_length");
             double num = s.A2.Update(C.Bar, s.A1.Update(C.Bar, pc, ll, false), sl, false);
             double den = s.B2.Update(C.Bar, s.B1.Update(C.Bar, Math.Abs(pc), ll, false), sl, false);
             return num / den;
@@ -1017,7 +1064,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "rci");
             if (n <= 0 || double.IsNaN(source) || C.Bar < n)
                 return double.NaN;
             var values = new double[n];
@@ -1074,7 +1121,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static (double, double, double) ta_bb(PineContext C, CallState cs, double series, double length, double mult)
         {
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "bb");
             var buf = cs.Get<BbState>().W.Last(C.Bar, series, n);
             if (buf is null)
                 return (double.NaN, double.NaN, double.NaN);
@@ -1083,10 +1130,16 @@ namespace QuantroLean.Pine.Runtime
             return (basis, basis + dev, basis - dev);
         }
 
+        /// <summary>ta.bbw: the band span divided by the basis, in percent from v6 on. The reference of v6 defines it as
+        /// `(((basis + dev) - (basis - dev)) / basis) * 100`, the reference of v5 as the same without `* 100` (both read
+        /// 09.12.2026); PyneCore (TradingView-verified, v6) multiplies by 100 and answers na for a zero basis.</summary>
         public static double ta_bbw(PineContext C, CallState cs, double series, double length, double mult)
         {
             var (basis, upper, lower) = ta_bb(C, cs, series, length, mult);
-            return (upper - lower) / basis;
+            if (double.IsNaN(basis) || basis == 0)
+                return double.NaN;
+            double width = (upper - lower) / basis;
+            return C.Version >= 6 ? width * 100 : width;
         }
 
         private sealed class KcState
@@ -1098,7 +1151,7 @@ namespace QuantroLean.Pine.Runtime
         public static (double, double, double) ta_kc(PineContext C, CallState cs, double series, double length, double mult, bool useTrueRange = true)
         {
             var s = cs.Get<KcState>();
-            int n = TaMath.Len(length);
+            int n = TaMath.Length(length, "kc");
             double basis = s.Basis.Update(C.Bar, series, n, false);
             double range = useTrueRange ? TrueRange(C, true) : C.high - C.low;
             double r = s.Range.Update(C.Bar, range, n, false);
@@ -1127,7 +1180,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>ta.atr: rma of the true range, the first bar's being high - low (reference example:
         /// `na(high[1]) ? high - low : ...`).</summary>
         public static double ta_atr(PineContext C, CallState cs, double length) =>
-            cs.Get<S1>().A.Update(C.Bar, TrueRange(C, true), TaMath.Len(length), true);
+            cs.Get<S1>().A.Update(C.Bar, TrueRange(C, true), TaMath.Length(length, "atr"), true);
 
         private sealed class DmiState
         {
@@ -1140,12 +1193,12 @@ namespace QuantroLean.Pine.Runtime
             double up = C.high - C.high_h(1), down = C.low_h(1) - C.low;
             double plusDm = double.IsNaN(up) ? double.NaN : up > down && up > 0 ? up : 0;
             double minusDm = double.IsNaN(down) ? double.NaN : down > up && down > 0 ? down : 0;
-            int n = TaMath.Len(diLength);
+            int n = TaMath.Length(diLength, "dmi", "diLength");
             double tr = s.Tr.Update(C.Bar, TrueRange(C, false), n, true);
             double plus = 100 * s.Plus.Update(C.Bar, plusDm, n, true) / tr;
             double minus = 100 * s.Minus.Update(C.Bar, minusDm, n, true) / tr;
             double sum = plus + minus;
-            double adx = 100 * s.Adx.Update(C.Bar, Math.Abs(plus - minus) / (sum == 0 ? 1 : sum), TaMath.Len(adxSmoothing), true);
+            double adx = 100 * s.Adx.Update(C.Bar, Math.Abs(plus - minus) / (sum == 0 ? 1 : sum), TaMath.Length(adxSmoothing, "dmi", "adxSmoothing"), true);
             return (plus, minus, adx);
         }
 
@@ -1169,7 +1222,7 @@ namespace QuantroLean.Pine.Runtime
                 s.AtrPrevC = s.AtrCur;
                 s.Bar = C.Bar;
             }
-            double atr = s.Atr.Update(C.Bar, TrueRange(C, true), TaMath.Len(atrPeriod), true);
+            double atr = s.Atr.Update(C.Bar, TrueRange(C, true), TaMath.Length(atrPeriod, "supertrend", "atrPeriod"), true);
             s.AtrCur = atr;
             double src = C.hl2;
             double upper = src + factor * atr, lower = src - factor * atr;
@@ -1317,7 +1370,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            return Pivot(h, TaMath.Len(leftbars), TaMath.Len(rightbars), true);
+            return Pivot(h, TaMath.Count(leftbars, "pivothigh", "leftbars"), TaMath.Count(rightbars, "pivothigh", "rightbars"), true);
         }
 
         public static double ta_pivothigh(PineContext C, CallState cs, double leftbars, double rightbars) => ta_pivothigh(C, cs, C.high, leftbars, rightbars);
@@ -1326,7 +1379,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            return Pivot(h, TaMath.Len(leftbars), TaMath.Len(rightbars), false);
+            return Pivot(h, TaMath.Count(leftbars, "pivotlow", "leftbars"), TaMath.Count(rightbars, "pivotlow", "rightbars"), false);
         }
 
         public static double ta_pivotlow(PineContext C, CallState cs, double leftbars, double rightbars) => ta_pivotlow(C, cs, C.low, leftbars, rightbars);

@@ -27,18 +27,82 @@ using System.Collections.Generic;
 
 namespace QuantroLean.Pine.Runtime
 {
-    /// <summary>A Pine array: a reference to a resizable list (na = null).</summary>
+    /// <summary>A Pine array: a reference to a resizable list (na = null). The result of array.slice is a view of its
+    /// source: "If an object from the slice changes, the changes are applied to both the new and the original arrays"
+    /// (reference v6, array.slice, read 09.12.2026), and PyneSys measured that a push to a slice inserts at the slice
+    /// end inside the source (PyneCore lib/array.py slice()). A change of the slice is written through to its source;
+    /// a change of the source's elements shows in the slice. A source whose size changes after the slice was taken
+    /// (other than through the slice itself) is refused when the slice is used next: how TradingView's view follows
+    /// that is not measured.</summary>
     public sealed class PineArray<T> : IEnumerable<T>
     {
-        public readonly List<T> Items;
+        private readonly List<T> _items;
+        private PineArray<T>? _source;
+        private int _from, _count, _sourceWrites, _sourceCount;
 
-        public PineArray() => Items = new List<T>();
-        public PineArray(IEnumerable<T> items) => Items = new List<T>(items);
+        /// <summary>The changes of the elements or the size so far; a slice compares it with the count it saw
+        /// last.</summary>
+        internal int Writes;
+
+        /// <summary>The elements, a slice brought up to date with its source first. Whoever changes them calls
+        /// <see cref="Wrote"/> afterwards.</summary>
+        public List<T> Items
+        {
+            get
+            {
+                if (_source is not null)
+                    Sync();
+                return _items;
+            }
+        }
+
+        public PineArray() => _items = new List<T>();
+        public PineArray(IEnumerable<T> items) => _items = new List<T>(items);
         public PineArray(int size, T value)
         {
-            Items = new List<T>(Math.Max(size, 0));
+            _items = new List<T>(Math.Max(size, 0));
             for (int i = 0; i < size; i++)
-                Items.Add(value);
+                _items.Add(value);
+        }
+
+        /// <summary>The view source[from..to) of array.slice.</summary>
+        internal static PineArray<T> Slice(PineArray<T> source, int from, int to)
+        {
+            var slice = new PineArray<T>(source.Items.GetRange(from, to - from));
+            slice._source = source;
+            slice._from = from;
+            slice._count = to - from;
+            slice._sourceWrites = source.Writes;
+            slice._sourceCount = source._items.Count;
+            return slice;
+        }
+
+        private void Sync()
+        {
+            var source = _source!.Items;
+            if (_source.Writes == _sourceWrites)
+                return;
+            if (source.Count != _sourceCount)
+                throw new PineNotSupportedException("array.slice(): the source array changed its size after the slice was taken (how TradingView's view follows that is not measured)");
+            _items.Clear();
+            _items.AddRange(source.GetRange(_from, _count));
+            _sourceWrites = _source.Writes;
+        }
+
+        /// <summary>After a change of the elements or the size: counts it, and writes a slice through to its source
+        /// (the slice's range in the source is replaced by the slice's elements).</summary>
+        internal void Wrote()
+        {
+            Writes++;
+            if (_source is null)
+                return;
+            var source = _source._items;
+            source.RemoveRange(_from, _count);
+            source.InsertRange(_from, _items);
+            _count = _items.Count;
+            _source.Wrote();
+            _sourceWrites = _source.Writes;
+            _sourceCount = source.Count;
         }
 
         public int Count => Items.Count;
@@ -60,7 +124,11 @@ namespace QuantroLean.Pine.Runtime
         public T this[double index]
         {
             get => Items[Index(index)];
-            set => Items[Index(index)] = value;
+            set
+            {
+                Items[Index(index)] = value;
+                Wrote();
+            }
         }
 
         public IEnumerator<T> GetEnumerator() => Items.GetEnumerator();

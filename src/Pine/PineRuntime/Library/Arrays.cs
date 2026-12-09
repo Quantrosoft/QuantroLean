@@ -102,6 +102,7 @@ namespace QuantroLean.Pine.Runtime
                 return;
             int i = At(id!, index, "array.set");
             id!.Items[i] = value;
+            id.Wrote();
         }
 
         public static T array_first<T>(PineArray<T> id)
@@ -122,8 +123,17 @@ namespace QuantroLean.Pine.Runtime
 
         // ---- modification ----
 
-        public static void array_push<T>(PineArray<T> id, T value) => Need(id, "array.push").Items.Add(value);
-        public static void array_unshift<T>(PineArray<T> id, T value) => Need(id, "array.unshift").Items.Insert(0, value);
+        public static void array_push<T>(PineArray<T> id, T value)
+        {
+            Need(id, "array.push").Items.Add(value);
+            id.Wrote();
+        }
+
+        public static void array_unshift<T>(PineArray<T> id, T value)
+        {
+            Need(id, "array.unshift").Items.Insert(0, value);
+            id.Wrote();
+        }
 
         public static void array_insert<T>(PineArray<T> id, double index, T value)
         {
@@ -134,6 +144,7 @@ namespace QuantroLean.Pine.Runtime
             if (double.IsNaN(index))
             {
                 id.Items.Add(value);
+                id.Wrote();
                 return;
             }
             int i = (int)index;
@@ -141,6 +152,7 @@ namespace QuantroLean.Pine.Runtime
             if (j < 0 || j > n)
                 throw new PineRuntimeException($"In 'array.insert()' function. Index {i} is out of bounds, array size is {n}.");
             id.Items.Insert(j, value);
+            id.Wrote();
         }
 
         public static T array_pop<T>(PineArray<T> id)
@@ -149,6 +161,7 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineRuntimeException("In 'array.pop()' function. Cannot remove an element from an empty array.");
             var v = id.Items[^1];
             id.Items.RemoveAt(id.Items.Count - 1);
+            id.Wrote();
             return v;
         }
 
@@ -158,6 +171,7 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineRuntimeException("In 'array.shift()' function. Cannot remove an element from an empty array.");
             var v = id.Items[0];
             id.Items.RemoveAt(0);
+            id.Wrote();
             return v;
         }
 
@@ -179,10 +193,15 @@ namespace QuantroLean.Pine.Runtime
             int i = At(id!, index, "array.remove");
             var v = id!.Items[i];
             id.Items.RemoveAt(i);
+            id.Wrote();
             return v;
         }
 
-        public static void array_clear<T>(PineArray<T> id) => Need(id, "array.clear").Items.Clear();
+        public static void array_clear<T>(PineArray<T> id)
+        {
+            Need(id, "array.clear").Items.Clear();
+            id.Wrote();
+        }
 
         /// <summary>A class the code generator made for a user-defined type (it has the generated copy method).</summary>
         private static bool IsUserType(Type t) => t.IsClass && t.GetMethod("__Copy") is not null;
@@ -202,13 +221,19 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineRuntimeException($"In 'array.fill()' function. Index {to} is out of bounds, array size is {n}.");
             for (int i = from; i < to; i++)
                 id.Items[i] = value;
+            id.Wrote();
         }
 
-        public static void array_reverse<T>(PineArray<T> id) => Need(id, "array.reverse").Items.Reverse();
+        public static void array_reverse<T>(PineArray<T> id)
+        {
+            Need(id, "array.reverse").Items.Reverse();
+            id.Wrote();
+        }
 
         public static PineArray<T> array_concat<T>(PineArray<T> id1, PineArray<T> id2)
         {
             Need(id1, "array.concat").Items.AddRange(Need(id2, "array.concat").Items.ToList());
+            id1.Wrote();
             return id1;
         }
 
@@ -226,10 +251,9 @@ namespace QuantroLean.Pine.Runtime
             if (to < 0 || to > n)
                 throw new PineRuntimeException($"In 'array.slice()' function. Index {to} is out of bounds, array size is {n}.");
             if (to < from)
-                throw new PineRuntimeException($"In 'array.slice()' function. The index_from ({from}) is greater than the index_to ({to}).");
-            // TradingView documents the slice as a shallow copy; a copy is taken here (writes through a slice into
-            // the source are not reproduced).
-            return new PineArray<T>(id.Items.GetRange(from, to - from));
+                throw new PineRuntimeException($"In 'array.slice()' function. Index 'from' should be less than index 'to'.");
+            // A view of the source (PineArray: changes go both ways).
+            return PineArray<T>.Slice(id, from, to);
         }
 
         // ---- search ----
@@ -335,6 +359,7 @@ namespace QuantroLean.Pine.Runtime
                 : items.OrderBy(x => x, Comparer<T>.Create(Compare)).ToList();
             items.Clear();
             items.AddRange(sorted);
+            id.Wrote();
         }
 
         public static PineArray<double> array_sort_indices<T>(PineArray<T> id, string order = "ascending")

@@ -169,6 +169,7 @@ namespace QuantroLean.Pine.Runtime
                 all.Items[0].Deleted = true;
                 all.Items.RemoveAt(0);
             }
+            all.Wrote();
         }
 
         public static void Remove<T>(PineArray<T> all, T? drawing) where T : PineDrawing
@@ -177,6 +178,7 @@ namespace QuantroLean.Pine.Runtime
                 return;
             drawing.Deleted = true;
             all.Items.Remove(drawing);
+            all.Wrote();
         }
     }
 }
