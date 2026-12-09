@@ -62,7 +62,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// SHA-256 of everything the run produced (plots, trades, drawings, table cells, logs, alerts; empty unless the
     /// class is ok or unverified), so that two runs can be compared; <c>--trades &lt;dir&gt;</c> writes the trade list of
     /// every strategy that ran over every bar (<c>Strategy.TradeListCsv</c>, UTC times) as
-    /// <c>&lt;parent folder&gt;__&lt;name&gt;.csv</c>, to compare it with TradingView's; <c>--evaluate-all-requests</c> gives every
+    /// <c>&lt;parent folder&gt;__&lt;name&gt;.csv</c> (its Pine logs, if any, as <c>.log</c> beside it), to compare them with TradingView's; <c>--evaluate-all-requests</c> gives every
     /// request.security() call site a requested context of its own that runs every global statement up to its call and
     /// evaluates every request in it, also what its expression does not depend on, which the runtime otherwise skips (a
     /// run with and one without it must have the same fingerprints). <c>--bar-magnifier-bars N</c> lets the bar
@@ -249,7 +249,11 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     var warning = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Warning);
                     string fingerprint = Fingerprint(c);
                     if (tradesDir is not null && c.Strategy is { } strategy)
+                    {
                         File.WriteAllText(Path.ChangeExtension(DumpPath(tradesDir, file), ".csv"), strategy.TradeListCsv());
+                        if (c.Out.Logs.Count > 0)
+                            File.WriteAllLines(Path.ChangeExtension(DumpPath(tradesDir, file), ".log"), c.Out.Logs);
+                    }
                     if (warning is not null)
                         return new Finding(file, "unverified", warning.Message, warning.Line, trades, isStrategy, fingerprint);
                     var foreign = c.FeedsRead.Where(f => f.Source != "TradingView").Select(f => f.Symbol.TickerId + " " + f.Timeframe.Period(6))
