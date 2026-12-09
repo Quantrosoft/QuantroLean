@@ -141,6 +141,8 @@ namespace QuantroLean.Pine.CodeGen
                 if (IsDeclarationStatement(statement))
                 {
                     global.W = declare;
+                    foreach (var constant in DeclarationConstants(statement))
+                        EmitStatement(constant, global, null);
                     EmitStatement(statement, global, null);
                     global.W = onBar;
                     continue;
@@ -227,6 +229,37 @@ namespace QuantroLean.Pine.CodeGen
             statement is ExpressionStatement { Expression: CallExpression call }
             && _script.Global[call]?.Target is CatalogFunction f
             && f.Name is "indicator" or "strategy" or "study" or "library";
+
+        /// <summary>
+        /// The global declarations the declaration statement reads, directly or through other globals, in their order:
+        /// it runs before the first bar (Declare), so their constant values are assigned there first. TradingView takes
+        /// only constants there (the arguments are const); a global that is not a plain constant declaration is refused.
+        /// </summary>
+        private List<VariableDeclaration> DeclarationConstants(Statement statement)
+        {
+            var found = new Dictionary<VariableDeclaration, int>();
+            var seen = new HashSet<VariableSymbol>();
+            void Scan(SyntaxNode node)
+            {
+                foreach (var child in Children(node))
+                {
+                    if (child is NameExpression name && _script.Global[name]?.Target is VariableSymbol { IsGlobal: true } s && seen.Add(s))
+                    {
+                        if (s.Declaration is VariableDeclaration d && _script.Syntax.Statements.Contains(d) && d.Mode == DeclarationMode.None
+                            && !d.IsTuple && s.Qualifier == Qualifier.Const && _script.Global[d.Initializer]?.Qualifier == Qualifier.Const)
+                        {
+                            found[d] = s.DeclarationOrder;
+                            Scan(d);
+                        }
+                        else
+                            Unsupported(child, $"the declaration statement reads '{s.Name}', which is not a plain constant");
+                    }
+                    Scan(child);
+                }
+            }
+            Scan(statement);
+            return found.OrderBy(kv => kv.Value).Select(kv => kv.Key).ToList();
+        }
 
         private void EmitUserTypes(StringBuilder sb)
         {
