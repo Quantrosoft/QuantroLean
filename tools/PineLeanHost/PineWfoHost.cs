@@ -40,9 +40,11 @@ namespace QuantroLean.Pine.LeanHost
     /// source order) and their base values are the defaults the compiler folds from the script. Every pass is a
     /// `PineLeanHost backtest` child, whose report carries the equity drawdown itself (no print log).
     /// </summary>
-    public sealed class PineWfoHost : IWfoHost
+    public sealed partial class PineWfoHost : IWfoHost
     {
         private readonly Dictionary<string, string> _options;
+        private readonly DateTime _startUtc = DateTime.UtcNow;
+        private string _script = "", _bars = "";
 
         public PineWfoHost(string[] args)
         {
@@ -80,6 +82,7 @@ namespace QuantroLean.Pine.LeanHost
                 return path;
             }
             string script = Path_("script"), bars = Path_("bars");
+            (_script, _bars) = (script, bars);
 
             // the inputs manifest: one base value per input, the default the compiler folds from the script
             var roots = _options.TryGetValue("libraries", out var l)

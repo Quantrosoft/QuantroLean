@@ -57,8 +57,26 @@
   <ItemGroup Condition="'$(PineLeanHostWfo)' == 'true'">
     <ProjectReference Include="$(WfoCoreDir)WfoCore.csproj" SetTargetFramework="TargetFramework=net6.0" />
   </ItemGroup>
+  <!--
+    The walk-forward's trial ledger and its overfitting measures (Deflated Sharpe ratio and the rest) are Quantrosoft's
+    TdsCommons (OosTrialLedger, CoFu): the three files are linked, never copied, when WfoCore is there and they are found
+    in TdsCommonsDir (default: Lib/TdsCommons beside the folder that holds this repository; set it with
+    -p:TdsCommonsDir=<folder>/). Without them the walk-forward runs the same and its summary says "overfit": null.
+  -->
+  <PropertyGroup>
+    <TdsCommonsDir Condition="'$(TdsCommonsDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\Lib\TdsCommons\</TdsCommonsDir>
+    <PineLeanHostLedger Condition="'$(PineLeanHostWfo)' == 'true' And Exists('$(TdsCommonsDir)OosTrialLedger.cs') And Exists('$(TdsCommonsDir)CoFu.Ratios.cs') And Exists('$(TdsCommonsDir)CoFu.Overfit.cs')">true</PineLeanHostLedger>
+    <DefineConstants Condition="'$(PineLeanHostLedger)' == 'true'">$(DefineConstants);TDSCOMMONS_LEDGER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PineLeanHostLedger)' == 'true'">
+    <Compile Include="$(TdsCommonsDir)OosTrialLedger.cs" Link="TdsCommons\OosTrialLedger.cs" />
+    <Compile Include="$(TdsCommonsDir)CoFu.Ratios.cs" Link="TdsCommons\CoFu.Ratios.cs" />
+    <Compile Include="$(TdsCommonsDir)CoFu.Overfit.cs" Link="TdsCommons\CoFu.Overfit.cs" />
+  </ItemGroup>
   <Target Name="ReportPineLeanHostWfo" BeforeTargets="CoreCompile">
     <Message Importance="high" Condition="'$(PineLeanHostWfo)' == 'true'" Text="PineLeanHost: walk-forward from WfoCore in $(WfoCoreDir)" />
     <Message Importance="high" Condition="'$(PineLeanHostWfo)' != 'true'" Text="PineLeanHost: WfoCore not found in $(WfoCoreDir): wfo not available" />
+    <Message Importance="high" Condition="'$(PineLeanHostLedger)' == 'true'" Text="PineLeanHost: trial ledger and overfitting measures from TdsCommons in $(TdsCommonsDir)" />
+    <Message Importance="high" Condition="'$(PineLeanHostWfo)' == 'true' And '$(PineLeanHostLedger)' != 'true'" Text="PineLeanHost: TdsCommons not found in $(TdsCommonsDir): no trial ledger, overfit not measured" />
   </Target>
 </Project>

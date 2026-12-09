@@ -230,8 +230,9 @@ Expected output in `docs/TESTING.md`, step 13. The optimizer drives the Pine lau
 walk-forward child (`PineLeanHost backtest ... --report-json=<file>`, the host's parameter `report-json`: Quantrosoft's
 backtest report with the trades, the equity drawdowns and the ratios) and the walk-forward with Quantrosoft's WfoCore
 library when the build finds it beside this repository (`PineLeanHost wfo`, every pass a backtest child;
-`tools/PineLeanHost/README.md`, `docs/TESTING.md`, step 15). Design, status and the parse, bind and run tests:
-`src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 15.
+`tools/PineLeanHost/README.md`, `docs/TESTING.md`, step 15; each window's chosen set as a launcher configuration, and,
+with TdsCommons beside it too, the trial ledger and the Deflated Sharpe ratio). Design, status and the parse, bind and
+run tests: `src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 15.
 
 ## Data
 

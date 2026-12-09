@@ -35,11 +35,16 @@ namespace QuantroLean.Pine.Host
     /// <summary>Calmar, Sharpe, Sortino and the goal fitness of a run (TdsCommons' formulas); <see cref="None"/> when the
     /// host was built without TdsCommons.</summary>
     internal sealed record RunRatios(bool Available, bool SizesProportional, double DrawdownOnStart, double Calmar, double Sharpe,
-        double Sortino, double Evenness, double WinnersPerMonth, double GoalFitness, int TradingDays)
+        double Sortino, double Evenness, double WinnersPerMonth, double GoalFitness, int TradingDays, IReadOnlyList<RunPeriod> DailyPeriods)
     {
         public static readonly RunRatios None = new RunRatios(false, false, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN,
-            double.NaN, double.NaN, 0);
+            double.NaN, double.NaN, 0, Array.Empty<RunPeriod>());
     }
+
+    /// <summary>One period of the daily equity P&amp;L (TdsCommons EquityReturnSeries.DailyPeriodList): the cut that ends it
+    /// (Monday to Friday 17:00 New York, in ms UTC), the equity's change over it and whether it is the open period after the last
+    /// cut (its P&amp;L runs to the last sample).</summary>
+    internal sealed record RunPeriod(long ToUtcMs, double Pnl, bool Open);
 
     /// <summary>One input of the script as the run used it: its optimizer name (input-&lt;N&gt;), its key and its value (a
     /// long, double, bool or string; null for na).</summary>
@@ -48,7 +53,8 @@ namespace QuantroLean.Pine.Host
     /// <summary>
     /// The run's result as the backtest report every engine of Quantrosoft writes (main, tradeStatistics, equity,
     /// parameters, history, positions): the fields Quantrosoft's walk-forward engine WfoCore reads from a backtest child
-    /// (BacktestReportReader: main.startingCapital / endingBalance, tradeStatistics.*.all and equityRatios,
+    /// (BacktestReportReader: main.startingCapital / endingBalance, tradeStatistics.*.all and equityRatios with the daily
+    /// equity P&amp;L periods a walk-forward joins over its test windows,
     /// equity.equityDrawdownOnStart and the drawdown figures, parameters[] and history.items[]) plus the run's equity per
     /// bar. Every figure is the broker emulator's: its closed trades, its intrabar equity path (the host's watermark) and,
     /// with TdsCommons, the drawdown on the start balance, Calmar, Sharpe, Sortino and the goal fitness the host also sets
@@ -140,6 +146,19 @@ namespace QuantroLean.Pine.Host
                     Number(w, "goalFitness", ratios.GoalFitness);
                     w.WriteNumber("tradingDays", ratios.TradingDays);
                     w.WriteString("source", "TdsCommons CoFu and QuantroFitness on the broker emulator's intrabar equity path and closed trades");
+                    w.WriteStartObject("periods");
+                    w.WriteStartArray("daily");
+                    foreach (var p in ratios.DailyPeriods)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("toUtcMs", p.ToUtcMs);
+                        Number(w, "pnl", p.Pnl);
+                        if (p.Open)
+                            w.WriteBoolean("open", true);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                    w.WriteEndObject();
                     w.WriteEndObject();
                 }
                 w.WriteEndObject();

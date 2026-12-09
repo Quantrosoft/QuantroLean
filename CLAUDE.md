@@ -225,7 +225,10 @@ without it `wfo` reports that it is not available):
         --start=DD/MM/YYYY --end=DD/MM/YYYY --wfo-is=2y --wfo-oos=6m --wfo-out=<folder> --criteria=goal
 
 Every pass is a `PineLeanHost backtest` child that writes Quantrosoft's backtest report (the host's parameter
-`report-json`); options in `tools/PineLeanHost/README.md`, expected output in `docs/TESTING.md`, step 15.
+`report-json`). Each window's chosen set is written as `w<NN>_winner.json`, a launcher configuration that runs with
+`QuantroLeanLauncher.Pine --config <file>`; built with Quantrosoft's TdsCommons beside the repository too, every
+evaluated set is a row of the script's trial ledger and `wfo_summary.json` gets `overfit` (Deflated Sharpe ratio and the
+rest). Options in `tools/PineLeanHost/README.md`, expected output in `docs/TESTING.md`, step 15.
 
 ## Reporting results
 

@@ -58,44 +58,20 @@ namespace QuantroLean.Pine.LeanHost
         public static int Run(string[] args)
         {
             var options = Parse(args);
-            string Required(string key) => options.TryGetValue(key, out var v) && v.Length > 0 ? v
-                : throw new UsageException($"backtest needs --{key}=...");
-
-            var parameters = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            foreach (var key in Paths)
-            {
-                string path = Path.GetFullPath(Required(key));
-                if (!File.Exists(path))
-                    throw new UsageException($"--{key}: {path} does not exist");
-                parameters[key] = path;
-            }
-            foreach (var key in PathLists.Where(options.ContainsKey))
-                parameters[key] = string.Join(";", options[key].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(Path.GetFullPath));
-            foreach (var key in PassedOn.Where(options.ContainsKey))
-                parameters[key] = options[key];
-            foreach (var kv in options.Where(kv => kv.Key.StartsWith("input", StringComparison.Ordinal)))
-            {
-                if (!InputName.IsMatch(kv.Key))
-                    throw new UsageException($"--{kv.Key}: an input is set as --input-<N>=<value> (N = 1 for the script's first input)");
-                parameters[kv.Key] = kv.Value;
-            }
-            foreach (var key in new[] { "start", "end" }.Where(options.ContainsKey))
-                parameters[key] = Day(key, options[key]);
-            string report = Path.GetFullPath(Required("report-json"));
-            parameters["report-json"] = report;
-            bool keep = options.TryGetValue("keep-run", out var keepText) && Flag("keep-run", keepText);
-
             var known = new HashSet<string>(Paths.Concat(PathLists).Concat(PassedOn).Concat(new[] { "start", "end", "report-json", "launcher", "keep-run" }),
                 StringComparer.Ordinal);
-            var unknown = options.Keys.Where(k => !known.Contains(k) && !InputName.IsMatch(k)).ToList();
+            var unknown = options.Keys.Where(k => !known.Contains(k) && !k.StartsWith("input", StringComparison.Ordinal)).ToList();
             if (unknown.Count > 0)
                 throw new UsageException("unknown option(s): " + string.Join(", ", unknown.Select(k => "--" + k)));
 
-            string launcher = options.TryGetValue("launcher", out var l) ? Path.GetFullPath(l) : DefaultLauncher();
-            if (!File.Exists(launcher))
-                throw new UsageException($"the Pine launcher {launcher} does not exist: build src/Pine/PineLauncher (in the configuration of this "
-                    + "tool) or name it with --launcher=<file>");
+            var parameters = HostParameters(options);
+            foreach (var key in new[] { "start", "end" }.Where(options.ContainsKey))
+                parameters[key] = Day(key, options[key]);
+            string report = Path.GetFullPath(options.TryGetValue("report-json", out var r) && r.Length > 0 ? r
+                : throw new UsageException("backtest needs --report-json=..."));
+            parameters["report-json"] = report;
+            bool keep = options.TryGetValue("keep-run", out var keepText) && Flag("keep-run", keepText);
+            string launcher = Launcher(options);
             string launcherDir = Path.GetDirectoryName(launcher)!;
 
             // the run's own folder and configuration: the launcher's config.json with this run's parameters and results folder
@@ -105,15 +81,8 @@ namespace QuantroLean.Pine.LeanHost
             Directory.CreateDirectory(runDir);
             if (File.Exists(report))
                 File.Delete(report);
-            var config = JsonNode.Parse(File.ReadAllText(Path.Combine(launcherDir, "config.json")), null,
-                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
-                ?? throw new InvalidOperationException($"{Path.Combine(launcherDir, "config.json")} is not a JSON object");
-            var leanParameters = new JsonObject();
-            foreach (var kv in parameters)
-                leanParameters[kv.Key] = kv.Value;
-            config["parameters"] = leanParameters;
+            var config = LauncherConfig(launcherDir, parameters);
             config["results-destination-folder"] = runDir;
-            config["close-automatically"] = true;
             // the launcher's output goes to the console, which this command keeps in lean.log; Lean's own log file would
             // be shared by every backtest that runs in the launcher's folder at the same time
             config["log-handler"] = "QuantConnect.Logging.ConsoleLogHandler";
@@ -206,6 +175,64 @@ namespace QuantroLean.Pine.LeanHost
             if (DateTime.TryParseExact(text, new[] { "dd/MM/yyyy", "yyyy-MM-dd" }, ic, DateTimeStyles.None, out var day))
                 return day.ToString("yyyy-MM-dd", ic);
             throw new UsageException($"--{key}={text} is not a day (DD/MM/YYYY or YYYY-MM-DD)");
+        }
+
+        /// <summary>
+        /// The Lean host's parameters from the options this command shares with the walk-forward: script and bars (absolute,
+        /// required, existing), feeds and libraries (absolute), the options passed on as they are and every --input-&lt;N&gt;.
+        /// Other options are not looked at (the walk-forward's own are among them).
+        /// </summary>
+        internal static SortedDictionary<string, string> HostParameters(IReadOnlyDictionary<string, string> options)
+        {
+            var parameters = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var key in Paths)
+            {
+                if (!options.TryGetValue(key, out var value) || value.Length == 0)
+                    throw new UsageException($"--{key}=<file> is required");
+                string path = Path.GetFullPath(value);
+                if (!File.Exists(path))
+                    throw new UsageException($"--{key}: {path} does not exist");
+                parameters[key] = path;
+            }
+            foreach (var key in PathLists.Where(options.ContainsKey))
+                parameters[key] = string.Join(";", options[key].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(Path.GetFullPath));
+            foreach (var key in PassedOn.Where(options.ContainsKey))
+                parameters[key] = options[key];
+            foreach (var kv in options.Where(kv => kv.Key.StartsWith("input", StringComparison.Ordinal)))
+            {
+                if (!InputName.IsMatch(kv.Key))
+                    throw new UsageException($"--{kv.Key}: an input is set as --input-<N>=<value> (N = 1 for the script's first input)");
+                parameters[kv.Key] = kv.Value;
+            }
+            return parameters;
+        }
+
+        /// <summary>The launcher's own config.json (comments skipped) with these parameters as Lean's `parameters` and
+        /// close-automatically on: a configuration the launcher runs with `--config &lt;file&gt;` from its own folder (the
+        /// algorithm and the data folder stay relative to it).</summary>
+        internal static JsonObject LauncherConfig(string launcherDir, IReadOnlyDictionary<string, string> parameters)
+        {
+            string file = Path.Combine(launcherDir, "config.json");
+            var config = JsonNode.Parse(File.ReadAllText(file), null,
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
+                ?? throw new InvalidOperationException($"{file} is not a JSON object");
+            var leanParameters = new JsonObject();
+            foreach (var kv in parameters)
+                leanParameters[kv.Key] = kv.Value;
+            config["parameters"] = leanParameters;
+            config["close-automatically"] = true;
+            return config;
+        }
+
+        /// <summary>The Pine launcher a run uses: --launcher, else <see cref="DefaultLauncher"/>; it must exist.</summary>
+        internal static string Launcher(IReadOnlyDictionary<string, string> options)
+        {
+            string launcher = options.TryGetValue("launcher", out var l) ? Path.GetFullPath(l) : DefaultLauncher();
+            if (!File.Exists(launcher))
+                throw new UsageException($"the Pine launcher {launcher} does not exist: build src/Pine/PineLauncher (in the configuration of this "
+                    + "tool) or name it with --launcher=<file>");
+            return launcher;
         }
 
         /// <summary>The Pine launcher of this repository in the configuration this tool was built in:

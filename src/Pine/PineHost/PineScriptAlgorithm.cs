@@ -463,8 +463,11 @@ namespace QuantroLean.Pine.Host
             Statistic("Evenness", evenness);
             Statistic("Winners Per Month", winners);
             Statistic("Goal Fitness", goal);
+            // the daily equity P&L with each period's cut, for a reader that joins the test windows of a walk-forward
+            var periods = _cofu.Returns.DailyPeriodList()
+                .Select(p => new RunPeriod((long)(p.EndUtc - DateTime.UnixEpoch).TotalMilliseconds, p.Pnl, p.Open)).ToList();
             _ratios = new RunRatios(true, proportional, drawdown, calmar, daily.Sharpe, daily.Sortino, evenness, winners, goal,
-                _cofu.TradingDays);
+                _cofu.TradingDays, periods);
 #else
             Log("[PINEHOST] Calmar, Sharpe, Sortino and the goal fitness: not available, the host was built without TdsCommons (src/Pine/README.md, Lean host)");
 #endif

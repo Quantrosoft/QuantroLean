@@ -200,25 +200,30 @@ five times slower), then:
 
 Expected on 09.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
-- `[RUNTEST][END] files=7019 ok=4895 unverified=369 parse=0 bind=0 unsupported=126 codegen=0 runtime=49 refused=1578 timeout=2 crash=0 strategies=919 trades=186606 ms=...`
+- `[RUNTEST][END] files=7019 ok=4958 unverified=364 parse=0 bind=0 unsupported=126 codegen=0 runtime=43 refused=1523 timeout=5 crash=0 strategies=921 trades=187697 ms=...`
 - `[RUNTEST][END] files=320 ok=290 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=30 timeout=0 crash=0 strategies=290 trades=80539 ms=...`
-- `[RUNTEST][END] files=761 ok=647 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=79 timeout=1 crash=0 strategies=81 trades=63038 ms=...`
+- `[RUNTEST][END] files=761 ok=648 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=18 refused=79 timeout=1 crash=0 strategies=81 trades=63038 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
 end rejects it (in the documentation run the ten examples TradingView shows as compilation errors). `unsupported`: as in
 step 11, or a construct the generator does not translate. `codegen`: the generated C# does not compile, a fault of the
 generator; `crash`: any other exception, a fault of the generator or the runtime; one of either fails the run.
-`runtime`: a Pine runtime error. Of the published scripts' 49, 36 are the scripts' own
-`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 13 are errors of
-built-ins (an array index out of range, a loop past this engine's iteration limit), each one still to be examined
-against TradingView. `refused`: the runtime refused what it cannot execute as TradingView
-does: of the published scripts' 1578, 804 request another symbol and
-482 a lower timeframe than the chart's (this run has only the chart's daily bars),
-110 request financial, earnings, dividend or other non-price data, and 182
-use a setting or a case whose TradingView behaviour is not measured yet (`indicator(timeframe=...)`, nested
-`request.security` contexts, `calc_on_order_fills`, multi-day timeframes, date strings of `timestamp()`,
-`strategy.risk.*` limits, an na array index, ...).
+`runtime`: a Pine runtime error. Of the published scripts' 43, 36 are the scripts' own
+`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 7 are errors of
+built-ins (an array index out of range), each one still to be examined against TradingView. `refused`: the runtime
+refused what it cannot execute as TradingView does: of the published scripts' 1523, 816 request another symbol (148
+of them through an `input.symbol` without an exchange prefix, which TradingView resolves with its symbol search) and
+362 a lower timeframe than the chart's (this run has only the chart's daily bars), 109 request financial, earnings,
+dividend or other non-price data, and 236 use a setting or a case whose TradingView behaviour is not measured yet (a
+`for` loop with an na bound or step 56, date strings of `timestamp()` 36, `indicator(timeframe=...)` 27,
+`calc_on_order_fills` and other strategy settings 25, nested `request.security` contexts, sessions, multi-day
+timeframes, `strategy.risk.*` limits, an na array or matrix index, `str.split` with an empty part, ...).
+The `timeout` count depends on the machine's load (two to five of the published scripts in three runs on 09.12.2026).
+Two runs of the same scripts can be compared with `--fingerprints <file>` (one line per script: path, class and a hash
+of its outputs): between two runs on 09.12.2026 (02:50 and 08:53 Berlin) every script that ran in both has the same
+outputs (5322 published, 290 pineforge, 648 documentation examples); compare the paths with the same separators, as
+the file writes them as given on the command line.
 `timeout`: the run passed `--time-limit` (default 30 s). The report groups the first finding of every script by its
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
@@ -284,7 +289,9 @@ never found, and the run ends with `Result was not reached` (Lean 2.5.18257, `sr
 
 `tools/PineLeanHost` runs one backtest as a walk-forward child and the walk-forward itself (WfoCore, Quantrosoft's
 library, found at build time in `WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`; the build prints
-`PineLeanHost: walk-forward from WfoCore in ...`). Build it and the launcher in the same configuration:
+`PineLeanHost: walk-forward from WfoCore in ...`, and with TdsCommons in `TdsCommonsDir`
+`PineLeanHost: trial ledger and overfitting measures from TdsCommons in ...`). Build it and the launcher in the same
+configuration:
 
     dotnet build src/Pine/PineLauncher/PineLauncher.csproj
     dotnet build tools/PineLeanHost/PineLeanHost.csproj
@@ -302,16 +309,20 @@ fitness n/a`. The report has `main.testingPeriod` `02/01/2015 - 31/12/2019`, 125
 parameters `input-1` 10 and `input-2` 30 (defaults). The goal fitness is not defined: 18 closed trades in 1303 trading
 days, at least 60 needed (one per month; `<folder>/child1.lean/lean.log`).
 
-The walk-forward, 2 years in-sample and 6 months test, rolling, 9 sets per window ranked by the goal fitness, three
-children at a time:
+The walk-forward, 2 years in-sample and 6 months test, rolling, 9 sets per window ranked by the goal fitness, a last
+window without a test (the set to trade), three children at a time. The overfitting figures below hold for the first
+walk-forward of `sma_cross` on `AMEX:SPY`, an empty ledger (no folder
+`%LOCALAPPDATA%\Quantrosoft\OosGuard\trials\sma_cross`); every further procedure counts as one more trial.
 
     tools/PineLeanHost/bin/Debug/PineLeanHost wfo --script=src/Pine/examples/sma_cross.pine \
         --bars=data/tradingview/SPY_1D.csv --ticker=SPY --prefix=AMEX --opt=input-1:2:4:1,input-2:6:10:2 \
         --start=01/01/2016 --end=31/12/2019 --wfo-is=2y --wfo-oos=6m --wfo-out=<folder>/wfo1 \
-        --criteria=goal --optimizer=grid --parallel=3
+        --criteria=goal --optimizer=grid --parallel=3 --wfo-final
 
-Expected on 09.12.2026 (exit code 0, about 220 s): 44 children, all with exit code 0 (per window 9 in-sample passes,
-the base and the test of the best set), and `wfo_windows.csv`:
+Expected on 09.12.2026 (exit code 0; 506 s with `--parallel=1`, 162 to 220 s with `--parallel=3` without
+`--wfo-final`): 54 children, all with exit
+code 0 (per window 9 in-sample passes and the base, and the test of the best set in windows 1 to 4), and
+`wfo_windows.csv`:
 
 | window | test | in-sample best fitness | best `input-1`/`input-2` | test net (USD) | test trades |
 |---|---|---|---|---|---|
@@ -319,11 +330,22 @@ the base and the test of the best set), and `wfo_windows.csv`:
 | 2 | 01/07/2018..31/12/2018 | 0.9152500579563929 | 2 / 6 | -12.055673462389677 | 10 |
 | 3 | 01/01/2019..30/06/2019 | 0.9479303989425368 | 2 / 10 | 14.788129493799715 | 6 |
 | 4 | 01/07/2019..31/12/2019 | 1.0033629891700626 | 2 / 10 | 10.076868977230333 | 4 |
+| 5 | none (in-sample 01/01/2018..31/12/2019) | 0.9873960737132885 | 2 / 10 | - | - |
 
-`wfo_summary.json`: `windowsDone` 4, `oosBestNet` 18.118193791300655, `walkForwardEfficiency` 0.5142664760982623,
+`wfo_summary.json`: `windowsDone` 5, `oosBestNet` 18.118193791300655, `walkForwardEfficiency` 0.5142664760982623,
 `baseWindowsExcluded` 4 (the base is the script's defaults, whose provenance is the git commit that added the script,
-after every test window), `overfit` null (no trial ledger yet). Sets with fewer than one closed trade per month of
-their window show `-` as fitness (not ranked), as `input-1=3 input-2=10` and `input-1=4 input-2=10` in window 4.
+after every test window). Sets with fewer than one closed trade per month of their window show `-` as fitness (not
+ranked), as `input-1=3 input-2=10` and `input-1=4 input-2=10` in window 4. `overfit` (built with TdsCommons):
+`trialsProcedures` 1, `trialsSets` 10, `sharpeVariance` null, `periods` 520, `sharpeDaily` 0.04248386752808432,
+`skew` -1.0073697612921424, `kurt` 12.629271625843145, `expectedMaxSharpe` 0, `psr0` and `dsr` 0.8277739278673177,
+`minTrackRecordLength` 1572.035759614246, `pbo` null, `ledger.rows` 55 (54 evaluated sets and the stitched path) in
+one file. Every window has `w<NN>_winner.json` and `w<NN>_winner.json.provenance.json`; the last one runs from any
+folder:
+
+    src/Pine/PineLauncher/bin/Debug/QuantroLeanLauncher.Pine --config <folder>/wfo1/run_<...>/w05_winner.json
+
+Expected: exit code 0, the log has `[PINEHOST] input-1 'Fast length' = 2` and `input-2 'Slow length' = 10` and
+`572 closed and 1 open trades, 1145 fills mirrored; net profit 3.239437718199458 USD` over all 8522 bars.
 
 ## Reporting
 

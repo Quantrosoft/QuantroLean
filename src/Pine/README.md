@@ -251,7 +251,8 @@ spaces, which Lean's `--parameters` option splits on, `Configuration/Application
 inputs this way; an input set both ways stops the run), and `report-json`, a file the run's result is written to as
 Quantrosoft's backtest report (`PineHost/PineReport.cs`: `main`, `tradeStatistics` with `equityRatios`, `equity` with
 the drawdowns and the equity per bar, `parameters` as `input-<N>`, `history.items` with every closed trade,
-`positions`), the report WfoCore reads from a walk-forward child. Initialize compiles the script and runs it with TradingView's
+`positions`; with TdsCommons also the daily equity P&L `equityRatios.periods.daily`), the report WfoCore reads from a
+walk-forward child. Initialize compiles the script and runs it with TradingView's
 broker emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time
 value at the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
 exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18257, which shifts session bars) and, at the
@@ -315,7 +316,13 @@ from the report (no print log), and every pass a `backtest` child (`--opt-engine
 genetic optimizer searches the `--opt` space), so it runs the same walk-forward as `ctrader-cli wfo` and `Nt8Cli wfo`.
 WfoCore is Quantrosoft's library, not part of this repository: `PineLeanHost.csproj` references it at build time when
 it finds it (`WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`), else `wfo` reports that it is not available.
-Not yet: the trial ledger (`wfo_summary.json` says `"overfit": null`) and the chosen set of each window as a file.
+Each window's chosen set becomes a file (`IWfoConfigWriter`, `PineWfoHost.ConfigWriter.cs`): the launcher's
+`config.json` with that set and absolute paths, `w<NN>_winner.json`, runnable from any folder with
+`QuantroLeanLauncher.Pine --config <file>`, next to WfoCore's provenance sidecar. Built with Quantrosoft's TdsCommons
+(`TdsCommonsDir`, linked, never copied), the host keeps the trial ledger (`IWfoTrialLedger`, `PineWfoHost.Ledger.cs`,
+TdsCommons `OosTrialLedger`): every evaluated set and the stitched test path are rows of the script's ledger, and
+`wfo_summary.json` gets `overfit` from TdsCommons CoFu (trials, Sharpe variance, expected maximum Sharpe, probabilistic
+and Deflated Sharpe ratio, minimum track record length; the probability of backtest overfitting is not computed).
 
 ## Verification
 
@@ -414,8 +421,10 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 - Optimizer (09.12.2026): QuantroLean's optimizer searches `sma_cross.pine`'s two inputs for the highest goal
   fitness, 9 of 9 backtests (`docs/TESTING.md`, step 14).
 - Walk-forward (09.12.2026, `tools/PineLeanHost`): `sma_cross.pine` on the daily SPY bars, 01/01/2016 to 31/12/2019,
-  2 years in-sample, 6 months test, 9 sets per window ranked by the goal fitness: 4 windows, 44 backtest children,
-  exit code 0, walk-forward efficiency 0.51 (`docs/TESTING.md`, step 15).
+  2 years in-sample, 6 months test, 9 sets per window ranked by the goal fitness, and a last window without a test: 5
+  windows, 54 backtest children, exit code 0, walk-forward efficiency 0.51, Deflated Sharpe ratio 0.83 of the stitched
+  test path (one procedure, 520 daily periods); the last window's file runs from another folder with the chosen set
+  over all 8522 bars, exit code 0 (`docs/TESTING.md`, step 15).
 - The per-bar and trade-by-trade verification against TradingView's exports is design only (this document).
 
 ## License

@@ -27,8 +27,12 @@ The tool finds the launcher of the same build configuration in this repository
 WfoCore is Quantrosoft's library, not part of this repository. `PineLeanHost.csproj` references its project when it
 finds it (MSBuild property `WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`) and the build prints whether it
 did. Without it the tool builds the same, `backtest` works and `wfo` ends with exit code 2 and "wfo is not available".
-The figures from TdsCommons (Calmar, Sharpe, Sortino, goal fitness) come from the Pine launcher's own build: see
-`src/Pine/README.md`, Lean host.
+The figures from TdsCommons (Calmar, Sharpe, Sortino, goal fitness and the daily equity P&L of the report) come from
+the Pine launcher's own build: see `src/Pine/README.md`, Lean host. The walk-forward's trial ledger and overfitting
+measures are TdsCommons as well: with WfoCore present, `PineLeanHost.csproj` links `OosTrialLedger.cs`,
+`CoFu.Ratios.cs` and `CoFu.Overfit.cs` from `TdsCommonsDir` (default `<repository>/../../Lib/TdsCommons/`), never copied,
+and the build prints whether it did; without them the walk-forward runs the same and its summary says
+`"overfit": null`.
 
 ## Backtest
 
@@ -59,13 +63,28 @@ WfoCore writes `wfo_summary.json`, `wfo_windows.csv` and one report per pass und
 values are the base configuration; WfoCore leaves the base out of every test window that its provenance (the git commit
 of the script) does not precede, since those defaults may have been chosen knowing that period.
 
-The walk-forward does not yet measure overfitting (the trial ledger, `wfo_summary.json` says `"overfit": null`) and
-does not write the chosen set of each window as a file of its own.
+Every window's chosen set is written as a file of its own, `w<NN>_winner.json` under the run folder: a configuration of
+the Pine launcher (its `config.json` with the script, the bars and the options as absolute paths, the optimized inputs
+as `input-<N>`, the other inputs keep the script's defaults, `algorithm-location` and `data-folder` absolute) that runs
+from any folder with `QuantroLeanLauncher.Pine --config <file>` (Lean writes its results to the current folder). WfoCore
+writes the provenance sidecar `<file>.provenance.json` next to it (what that choice has seen). With `--wfo-final` the
+last window has no test: its file is the set to trade.
+
+Trial ledger (built with TdsCommons): every parameter set a window evaluates (in-sample passes and the test of the chosen
+set) and the chosen procedure's stitched test path are rows of the strategy's ledger, TdsCommons `OosTrialLedger`, one
+file per run under `%LOCALAPPDATA%\Quantrosoft\OosGuard\trials\<script name>\`; a row names the script's SHA-256,
+the launcher's compiler, runtime and host assemblies (SHA-256), the chart's symbol and the bars file (SHA-256).
+`wfo_summary.json` gets `overfit` for the stitched path from TdsCommons CoFu: the number of procedures tried on the same
+symbols and the variance of their Sharpe ratios, the expected maximum Sharpe of that many trials, the probabilistic
+Sharpe ratio against 0, the Deflated Sharpe ratio and the minimum track record length (all per daily period, from the
+reports' `equityRatios.periods.daily`). The first procedure of a script has no variance: the Deflated Sharpe ratio is
+then the probabilistic one against 0. The probability of backtest overfitting is not computed (`pbo` null, the note
+says why). A ledger row that cannot be written stops the walk-forward (exit code 3).
 
 Example, the expected output in `docs/TESTING.md`, step 15:
 
     PineLeanHost wfo --script=src/Pine/examples/sma_cross.pine --bars=data/tradingview/SPY_1D.csv --ticker=SPY --prefix=AMEX
                  --opt=input-1:2:4:1,input-2:6:10:2 --start=01/01/2016 --end=31/12/2019 --wfo-is=2y --wfo-oos=6m
-                 --wfo-out=<folder> --criteria=goal --optimizer=grid --parallel=3
+                 --wfo-out=<folder> --criteria=goal --optimizer=grid --parallel=3 --wfo-final
 
 Exit codes: 0 done, 1 a run failed, 2 a usage error, 3 the walk-forward stopped (WfoCore).
