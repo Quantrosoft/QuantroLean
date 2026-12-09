@@ -395,8 +395,13 @@ namespace QuantroLean.Pine.Syntax
             return isFloat ? TokenKind.FloatLiteral : TokenKind.IntLiteral;
         }
 
-        /// <summary>Reads a string literal in single or double quotes with the escapes `\n`, `\t`, `\\`, `\"`, `\'`
-        /// (an unknown escape keeps its backslash), or a triple-quoted literal that may span lines.</summary>
+        /// <summary>Reads a string literal in single or double quotes, or a triple-quoted (multiline) literal. User manual,
+        /// Concepts / Strings (read 09.12.2026): the backslash is the escape character in Pine strings, `\n` is the
+        /// newline and `\t` the tab, a backslash before a quote or a backslash makes it literal, and "If a backslash
+        /// applied to a character does not form a supported escape sequence, the character's meaning does not change"
+        /// - its example `"\This..."` displays `This` (image Strings-Escape-sequences-2), so the backslash is dropped.
+        /// A multiline literal keeps every line break (as U+000A) and every indentation space, takes the same escapes
+        /// (`\"` is "optional" there) and ends at the first unescaped triple delimiter.</summary>
         private string LexString(char quote)
         {
             int line = _line;
@@ -404,23 +409,30 @@ namespace QuantroLean.Pine.Syntax
             if (Peek(1) == quote && Peek(2) == quote)
             {
                 _pos += 3;
-                int start = _pos;
+                var text = new StringBuilder();
                 while (true)
                 {
                     if (_pos >= _text.Length)
                         throw new PineSyntaxException(_file, line, column, "unterminated string literal");
-                    if (_text[_pos] == quote && Peek(1) == quote && Peek(2) == quote)
+                    char ch = _text[_pos];
+                    if (ch == quote && Peek(1) == quote && Peek(2) == quote)
                         break;
-                    if (_text[_pos] == '\n')
+                    if (ch == '\\')
+                    {
+                        LexEscape(text);
+                        continue;
+                    }
+                    if (ch == '\n')
                     {
                         _line++;
                         _lineStart = _pos + 1;
                     }
+                    if (ch != '\r')
+                        text.Append(ch);
                     _pos++;
                 }
-                string raw = _text.Substring(start, _pos - start);
                 _pos += 3;
-                return raw.Replace("\r", "");
+                return text.ToString();
             }
             var sb = new StringBuilder();
             _pos++;
@@ -481,22 +493,25 @@ namespace QuantroLean.Pine.Syntax
                 }
                 if (c == '\\' && _pos + 1 < _text.Length)
                 {
-                    char e = _text[_pos + 1];
-                    switch (e)
-                    {
-                        case 'n': sb.Append('\n'); break;
-                        case 't': sb.Append('\t'); break;
-                        case '\\': sb.Append('\\'); break;
-                        case '"': sb.Append('"'); break;
-                        case '\'': sb.Append('\''); break;
-                        default: sb.Append('\\').Append(e); break;
-                    }
-                    _pos += 2;
+                    LexEscape(sb);
                     continue;
                 }
                 sb.Append(c);
                 _pos++;
             }
+        }
+
+        /// <summary>The escape at the backslash under `_pos` (see LexString): `\n`, `\t`, otherwise the next character
+        /// itself. A backslash before a line break is not described by the manual and is refused.</summary>
+        private void LexEscape(StringBuilder sb)
+        {
+            if (_pos + 1 >= _text.Length)
+                throw new PineSyntaxException(_file, _line, Column, "unterminated string literal");
+            char e = _text[_pos + 1];
+            if (e == '\r' || e == '\n')
+                throw new PineSyntaxException(_file, _line, Column, "a backslash before a line break inside a string literal (not described by TradingView's manual)");
+            sb.Append(e switch { 'n' => '\n', 't' => '\t', _ => e });
+            _pos += 2;
         }
 
         private TokenKind LexOperator(char c, out int length)

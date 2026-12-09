@@ -1015,7 +1015,10 @@ namespace QuantroLean.Pine.CodeGen
                 return new Code("K." + name, type);
             if (s_contextMembers.Contains(name))
                 return new Code("C." + name, type);
-            if (type.Kind == TypeKind.Named && CsType(type) == "string" || type.Kind == TypeKind.String && path.Contains('.'))
+            // A constant of a string-valued enumeration stands for itself; a variable (syminfo.isin) is never its own name.
+            bool constant = BuiltinCatalog.Default.TryGetVariable(path, out var declared) && declared.Qualifier == Qualifier.Const;
+            if (constant && (type.Kind == TypeKind.Named && CsType(type) == "string" || type.Kind == TypeKind.String && path.Contains('.'))
+                && !path.StartsWith("runtime.calculation.mode.", StringComparison.Ordinal))
                 return new Code(Str(path.Substring(path.LastIndexOf('.') + 1)), type);
             Unsupported(node, $"the built-in variable '{path}' is not implemented");
             return new Code("default", type);

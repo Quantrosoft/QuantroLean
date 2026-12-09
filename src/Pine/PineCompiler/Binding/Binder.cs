@@ -1229,9 +1229,9 @@ namespace QuantroLean.Pine.Binding
                             return Error(c, $"'{path}' is not a function");
                         // reference v6: request.footprint() returns volume footprint data ("Only accounts with Premium or
                         // Ultimate plans can use scripts that call this function", read 09.12.2026); no bars file has it.
-                        if (path == "request.footprint")
+                        if (path == "request.footprint" || Root(path) is "footprint" or "volume_row")
                         {
-                            Report(c, DiagnosticSeverity.Unsupported, "request.footprint() (volume footprint data: no bars file carries it)");
+                            Report(c, DiagnosticSeverity.Unsupported, $"{path}() (volume footprint data: no bars file carries it)");
                             return ExpressionInfo.Any;
                         }
                         if (_catalog.IsNamespace(Root(path)) && !_catalog.TryGetVariable(DottedPath(m.Target)!, out _))

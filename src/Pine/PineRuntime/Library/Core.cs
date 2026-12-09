@@ -103,6 +103,11 @@ namespace QuantroLean.Pine.Runtime
         public const double dayofweek_friday = 6;
         public const double dayofweek_saturday = 7;
 
+        // reference v6 (read 09.12.2026): "The value is 1 (aggressor.buy) if the aggressor is a buyer, 2 (aggressor.sell)
+        // if the aggressor is a seller".
+        public const double aggressor_buy = 1;
+        public const double aggressor_sell = 2;
+
         public const double dividends_future_amount = double.NaN;
         public const double dividends_future_ex_date = double.NaN;
         public const double dividends_future_pay_date = double.NaN;

@@ -91,7 +91,11 @@ The parser accepts the whole language surface of Pine v6 and the older versions 
 - expressions with Pine's precedence (`[]` history, unary `+ - not`, `* / %`, `+ -`, comparisons, `== !=`, `and`,
   `or`, `?:`), calls with positional and named arguments, type arguments (`array.new<float>(0)`,
   `map.new<string, int>()`), member access, tuples in argument and return position, literals (int, float, string with
-  escapes and the deprecated wrapped literal, triple-quoted strings, `#RRGGBB[AA]` colors, `true`/`false`).
+  escapes and the deprecated wrapped literal, triple-quoted strings, `#RRGGBB[AA]` colors, `true`/`false`). Strings
+  follow the user manual (Concepts / Strings): `\n` and `\t` are the control characters, a backslash before any other
+  character leaves that character and is dropped (the manual's `"\This..."` displays `This`), a triple-quoted
+  (multiline) literal keeps every line break and indentation space, takes the same escapes and ends at the first
+  unescaped triple delimiter; a backslash before a line break is refused (the manual does not describe it).
 
 Contextual words (`to`, `by`, `in`, `as`, `type`, `method`, `enum`, `once`, the qualifiers and the type names) are
 identifiers everywhere except in the position that gives them a meaning, as on TradingView (`syminfo.type`,
@@ -280,7 +284,13 @@ as the array's ends and halt on bounds outside it; `includes`/`indexof`/`lastind
 CE10123, as the pine-tools regression tests probed on TradingView record); a field declared twice in a `type` is
 CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)`, an argument of
 `str.format`), a field given twice to `new()`, a `str.match` pattern .NET cannot parse and a time outside the years 1
-to 9999 are refused (not measured). `timestamp(dateString)` reads the reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
+to 9999 are refused (not measured). The v6 names newer than the generated catalog bind as the reference types them:
+`aggressor_side` is `na` (refused on a tick chart, where TradingView knows the aggressor), `syminfo.main_tickerid` is
+the chart's ticker also inside a requested context, `syminfo.current_contract` is `na` (refused on a continuous
+futures symbol), `strategy.closedtrades.first_index` is 0 below the manual's trade limit of 9000 and a closed trade
+that limit may have trimmed is refused (whether open trades count is not measured); `syminfo.isin`,
+`runtime.calculation.mode` and every volume footprint call (`request.footprint()`, `footprint.*`, `volume_row.*`) are
+refused, since no bars file carries their data. `timestamp(dateString)` reads the reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
 `core/datetime.py`): month words by their first three letters ("Sept", "Janv"), leading words skipped, RFC 2822 zone
 names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year-month, numeric dates month first
 ("03-04-2023" is 4 March), a zone ignored after a month name without a time; other forms are refused

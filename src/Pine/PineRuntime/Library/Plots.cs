@@ -293,10 +293,20 @@ namespace QuantroLean.Pine.Runtime
 
         // ---- trade accessors ----
 
+        /// <summary>The trade limit (user manual, Concepts / Strategies, "Trade limit", read 09.12.2026): "By default,
+        /// strategies preserve information for up to the latest 9000 trades. If a strategy simulates more than 9000
+        /// trades, it trims the information for the oldest closed trades", and "the strategy.closedtrades.*() functions
+        /// return na for all trimmed trades". Whether open trades count toward the 9000 is not measured, so a closed
+        /// trade that either reading trims is refused rather than answered.</summary>
+        public const int TradeLimit = 9000;
+
         static StrategyTrade? Trade(PineContext C, double trade_num, bool open, string fn)
         {
-            var list = open ? S(C, fn).OpenTrades : S(C, fn).ClosedTrades;
+            var s = S(C, fn);
+            var list = open ? s.OpenTrades : s.ClosedTrades;
             int i = double.IsNaN(trade_num) ? -1 : (int)trade_num;
+            if (!open && i >= 0 && i < list.Count && i < s.ClosedTrades.Count + s.OpenTrades.Count - (TradeLimit - 1))
+                throw new PineNotSupportedException($"{fn}({i}) with {s.ClosedTrades.Count} closed and {s.OpenTrades.Count} open trades (TradingView trims the oldest beyond {TradeLimit}; whether open trades count is not measured)");
             return i >= 0 && i < list.Count ? list[i] : null;
         }
 

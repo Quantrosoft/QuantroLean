@@ -51,6 +51,21 @@ var timeframe.isticks: simple bool
 var bid: series float
 var ask: series float
 var syminfo.mincontract: simple float
+# reference v6 (read 09.12.2026), names newer than the generated source: aggressor_side "series int", 1 (aggressor.buy)
+# for a buyer, 2 (aggressor.sell) for a seller, na if unknown; runtime.calculation.mode "simple string" with the
+# constants runtime.calculation.mode.chart / .alert (their text is not given); strategy.closedtrades.first_index
+# "series int"; syminfo.current_contract, syminfo.isin, syminfo.main_tickerid "simple string". Typed here so that a
+# script using them binds; the runtime implements what a run can answer.
+var aggressor_side: series int
+const aggressor.buy: int
+const aggressor.sell: int
+var runtime.calculation.mode: simple string
+const runtime.calculation.mode.chart: string
+const runtime.calculation.mode.alert: string
+var strategy.closedtrades.first_index: series int
+var syminfo.current_contract: simple string
+var syminfo.isin: simple string
+var syminfo.main_tickerid: simple string
 
 optional array.new_linefill.size
 # corpus: `array.join(array.new<string>(_len, _str))` without a separator in a published script
@@ -400,6 +415,26 @@ retype array.sort.order: series sort_order
 type chart.point
 type footprint
 type volume_row
+# reference v6 (read 09.12.2026): the volume footprint functions, newer than the generated source. They bind as on
+# TradingView; the binder refuses every call (volume footprint data: no bars file carries it).
+fn request.footprint(ticks_per_row: simple int, va_percent?: simple int|float, imbalance_percent?: simple int|float) -> series footprint
+fn footprint.buy_volume(id: series footprint) -> series float
+fn footprint.sell_volume(id: series footprint) -> series float
+fn footprint.total_volume(id: series footprint) -> series float
+fn footprint.delta(id: series footprint) -> series float
+fn footprint.get_row_by_price(id: series footprint, price: series int|float) -> series volume_row
+fn footprint.poc(id: series footprint) -> series volume_row
+fn footprint.vah(id: series footprint) -> series volume_row
+fn footprint.val(id: series footprint) -> series volume_row
+fn footprint.rows(id: series footprint) -> series array<volume_row>
+fn volume_row.buy_volume(id: series volume_row) -> series float
+fn volume_row.sell_volume(id: series volume_row) -> series float
+fn volume_row.total_volume(id: series volume_row) -> series float
+fn volume_row.delta(id: series volume_row) -> series float
+fn volume_row.up_price(id: series volume_row) -> series float
+fn volume_row.down_price(id: series volume_row) -> series float
+fn volume_row.has_buy_imbalance(id: series volume_row) -> series bool
+fn volume_row.has_sell_imbalance(id: series volume_row) -> series bool
 
 # The v4 built-ins whose v4 meaning differs from every v5 function; only Binding/LegacyUpgrader writes these names
 # (migration guide to v5): iff() evaluated both values (the ternary is lazy); rsi(x, y) with a float or series y was

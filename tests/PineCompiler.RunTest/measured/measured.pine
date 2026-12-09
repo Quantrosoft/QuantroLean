@@ -136,4 +136,15 @@ if bar_index < 2
     check(na(pl) and na(pn), "the percentiles are na before bar length - 1")
 if bar_index == 2
     check(pl == 0.25 and pn == 1, "ta.percentile_linear_interpolation(0..2, 3, 25) is 0.25, nearest rank 50 % is 1")
+
+// Strings (user manual, Concepts / Strings): a backslash before a character without an escape meaning is dropped
+// ("\This" displays "This"); a multiline literal keeps its line breaks and indentation, takes the escapes and ends at
+// the first unescaped triple delimiter.
+check("\This" == "This" and str.length("a\\b") == 3 and "x\ty" == "x" + "	" + "y", "string escapes")
+string multi = """
+Hello
+  world!
+"""
+check(multi == "\nHello\n  world!\n", "a multiline string keeps its line breaks and indentation")
+check("""a \""" b""" == 'a """ b' and '''it's''' == "it's", "escapes inside a multiline string")
 plot(close)

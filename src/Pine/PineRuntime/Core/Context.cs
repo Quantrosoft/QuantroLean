@@ -160,6 +160,14 @@ namespace QuantroLean.Pine.Runtime
         private double BidAsk(string name) => Timeframe.IsTicks && Timeframe.Multiplier == 1
             ? throw new PineNotSupportedException($"{name} on a 1T chart (the bars file has no bid and ask)")
             : double.NaN;
+
+        /// <summary>aggressor_side: reference v6 (read 09.12.2026), 1 (aggressor.buy) for a buyer, 2 (aggressor.sell) for
+        /// a seller, "or na if the aggressor is unknown"; a bars file names no aggressor, and on a tick chart TradingView
+        /// knows it, so a tick chart is refused and every other chart answers na.</summary>
+        public double aggressor_side => Timeframe.IsTicks
+            ? throw new PineNotSupportedException("aggressor_side on a tick chart (the bars file names no aggressor)")
+            : double.NaN;
+        public double aggressor_side_h(double k) => aggressor_side;
         public double time_h(double k) => AtTime(Bars.Time, k);
         public double time_close_h(double k) => AtTime(Bars.TimeClose, k);
         public double bar_index_h(double k) => double.IsNaN(k) || Bar - (int)k < 0 ? double.NaN : Bar - (int)k;
@@ -228,6 +236,17 @@ namespace QuantroLean.Pine.Runtime
 
         public string syminfo_ticker => Symbol.Ticker;
         public string syminfo_tickerid => Symbol.TickerId;
+        /// <summary>syminfo.main_tickerid: reference v6, "A ticker identifier representing the current chart's symbol",
+        /// also inside a requested context, where syminfo.tickerid is the requested symbol's.</summary>
+        public string syminfo_main_tickerid => Chart.Symbol.TickerId;
+        /// <summary>syminfo.current_contract: reference v6, "The ticker identifier of the underlying contract, if the
+        /// current symbol is a continuous futures contract; na otherwise"; a bars file does not name the contract.</summary>
+        public string syminfo_current_contract => Symbol.Type == "futures" && Symbol.Ticker.EndsWith('!')
+            ? throw new PineNotSupportedException($"syminfo.current_contract of the continuous futures {Symbol.TickerId} (the bars file does not name the contract)")
+            : "";
+        /// <summary>syminfo.isin: the symbol's ISIN, which the bars file does not carry.</summary>
+        public string syminfo_isin =>
+            throw new PineNotSupportedException("syminfo.isin (the bars file does not carry the ISIN)");
         public string syminfo_prefix => Symbol.Prefix;
         public string syminfo_root => Symbol.Root.Length > 0 ? Symbol.Root : Symbol.Ticker;
         public string syminfo_type => Symbol.Type;
@@ -337,6 +356,11 @@ namespace QuantroLean.Pine.Runtime
         public double strategy_grossloss => S.GrossLoss;
         public double strategy_grossloss_percent => S.GrossLoss / S.InitialCapital * 100;
         public double strategy_closedtrades => S.ClosedTrades.Count;
+        /// <summary>strategy.closedtrades.first_index: user manual, Concepts / Strategies, "Trade limit" (read 09.12.2026),
+        /// "If the strategy simulates fewer than 9000 trades ... the variable's value is 0"; beyond that the trimmed count
+        /// depends on whether open trades count, which is not measured (P.TradeLimit).</summary>
+        public double strategy_closedtrades_first_index => S.ClosedTrades.Count + S.OpenTrades.Count < P.TradeLimit ? 0
+            : throw new PineNotSupportedException($"strategy.closedtrades.first_index with {S.ClosedTrades.Count} closed and {S.OpenTrades.Count} open trades (TradingView trims the oldest beyond {P.TradeLimit}; whether open trades count is not measured)");
         public double strategy_opentrades => S.OpenTrades.Count;
         public double strategy_wintrades => S.WinTrades;
         public double strategy_losstrades => S.LossTrades;
