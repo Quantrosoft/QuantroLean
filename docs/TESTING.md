@@ -249,10 +249,11 @@ entry and exit within an hour, entry price within 3) and prints one line per pro
     py tools/PineParity/pineforge_parity.py compare <corpus> <work> --details 400
 
 The runs are `unverified` (the corpus's bars are Binance's, not TradingView's). Expected on 09.12.2026:
-`[PARITY][END] close=1 differs=1 exact=301 no run=6 skipped=3` (`exact`: every trade of TradingView's window paired
+`[PARITY][END] close=1 differs=1 exact=306 no run=1 skipped=3` (`exact`: every trade of TradingView's window paired
 with the same entry and exit times, prices and size; `close`: paired within the corpus's tolerances; `skipped`: a probe
-whose list was taken with overridden properties or inputs; `no run`: the six probes of `calc_on_order_fills` and the
-`strategy.risk` limits, refused). The probes that declare the bar magnifier get the 1-minute feed and
+whose list was taken with overridden properties or inputs; `no run`: bracket-rivet-calc-on-fill-01, whose
+`calc_on_order_fills` is refused). The four probes of `strategy.risk.max_intraday_filled_orders` and the one of
+`strategy.risk.max_drawdown` are `exact`. The probes that declare the bar magnifier get the 1-minute feed and
 `--bar-magnifier-bars` (the whole chart magnified); all five are `exact`. The `close` probe is bracket-compass-partial-ladder-01 (`src/Pine/README.md`,
 broker emulator, "Not reproduced"); the one that `differs`, order-stop-entry-cancel-opposite-01, pairs all 1747 trades
 of TradingView's list and has one more: the list ends with a close at the open of 2026-05-03 22:15 UTC and lacks the

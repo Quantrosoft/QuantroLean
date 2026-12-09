@@ -314,8 +314,8 @@ names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on
 the placing bar), gaps fill at the open, slippage in ticks, commission per order / per contract / percent,
-`pyramiding`, OCA groups, FIFO closes, margin checks, `calc_on_every_tick` and `calc_on_order_fills` when the host feeds
-intrabar data. The rules PyneSys measured on TradingView (PyneCore `lib/strategy`, read for the rules only) are followed
+`pyramiding`, OCA groups, FIFO closes, margin checks and the risk rules below (`calc_on_order_fills`, the script run
+again at every fill, is refused; `calc_on_every_tick` acts on realtime bars only). The rules PyneSys measured on TradingView (PyneCore `lib/strategy`, read for the rules only) are followed
 where they apply: order prices go onto the tick grid (`_price_round`: a buy limit down, a buy stop up, an exit's target
 away from the position and its stop toward it, a level within 1e-4 tick counting as on the tick), `trail_offset` is
 truncated to whole ticks; `default_qty_type` cash / percent of equity sizes a market order at placement from the equity
@@ -332,11 +332,16 @@ pineforge corpus's TradingView lists (the probe named in each comment of `PineRu
 on the open fills before a sell stop there; the walk goes on from the level an order triggered at, the slippage only
 moves the fill; a stop-limit whose limit is marketable at its trigger fills at the trigger level without slippage; a
 trail whose activation the issuing bar's close reached is armed there, and with offset 0 fills at the next open;
-`strategy.close(immediately=true)` fills at the close pushed by the slippage; `strategy.close_all` closes the size it
+`strategy.close(immediately=true)` fills after the script at the close pushed by the slippage (the script reads the
+position before it for the rest of the bar, PyneCore `settle_immediate_closes`); `strategy.close_all` closes the size it
 saw when placed and places nothing while flat; an OCA group is the pair of name and type, and an `oca.reduce` fill
 takes its quantity off the group's other orders; a stop or limit entry against the position reverses the size frozen
-at placement (also when a market entry earlier on the bar made it nonzero); with `process_orders_on_close` the stop and
-limit entries the close reached on their placing bar fill at the close; `line`, `label` and `box` `delete()` only
+at placement (also when a market entry earlier on the bar made it nonzero); with `process_orders_on_close` the bar's
+orders fill in a pass after the script, which does not see them on that bar (PyneCore `process_orders_at_close`; probe
+cap-gatekeeper-intraday-risk-01: a stop exit placed once the position is open first acts on the bar after the entry's):
+the market orders at the close pushed by the slippage, in the order placed, then the stop and limit entries the close
+reached on their placing bar, then the stop or limit of a `strategy.exit` called on the bar that the close reached
+(the trail is not judged there); `line`, `label` and `box` `delete()` only
 removes the drawing from the chart; an explicit entry quantity below one lot is zero lots and still closes an
 opposite position. Margin (PyneSys measured, PyneCore `entry()`, `_entry_exceeds_margin_after_fill`,
 `_margin_call_at`, `_margin_call_stage2`): a `strategy.entry` is refused when it is placed if its own quantity cannot
@@ -357,7 +362,16 @@ exit is placed (TradingView still fills the trail on the closing leg), and from 
 worth less than one currency unit where the money ladder and PyneSys' tick comparison disagree. Not reproduced: TradingView lists two exits of
 one position that both gap through the open with the higher target first on one bar (pineforge probe
 bracket-compass-partial-ladder-01, graded `close`), where we fill them in the order they were called,
-as on its 179 bars where both exits hit their shared stop. `strategy.equity`,
+as on its 179 bars where both exits hit their shared stop. Risk rules (PyneCore `lib/strategy`, checked on the
+pineforge lists named in `Strategy.cs`): `strategy.risk.max_position_size` cuts an entry or `strategy.order` at its fill
+to the room left and drops it when there is none (cutting an order against the position is refused);
+`strategy.risk.max_intraday_filled_orders` counts the filled orders of the exchange's calendar day of the bar's open (a
+reversal is one order): the fill that reaches the limit cancels every order, closes the position at its own price (as
+a separate trade, "Close Position (Max number of filled orders in one day)") and no order is placed or filled for the
+rest of the day (385 of 385 capped days of cap-max-intraday-filled-orders-isolate-01; a session over midnight and the
+bar magnifier with it are refused); `strategy.risk.max_drawdown` is refused at the first bar where a wider test than
+TradingView's can reach the limit (its halt is not implemented), so a run that never reaches it is exact;
+`strategy.risk.max_intraday_loss` and `strategy.risk.max_cons_loss_days` are refused. `strategy.equity`,
 `strategy.netprofit`, `strategy.closedtrades.*` and the rest are read from the emulator's ledgers. The pineforge
 corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
 `docs/TESTING.md`, step 12).

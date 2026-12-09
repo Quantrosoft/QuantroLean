@@ -85,8 +85,8 @@ namespace QuantroLean.Pine.Runtime
         }
 
         // Defaults as documented for strategy(); margin_long / margin_short default to 100 in v6 and 0 in v5 (the v5
-        // and v6 reference manuals). Margin calls are not emulated yet: a run whose margin would be called is not
-        // detected (see src/Pine/README.md, open points).
+        // and v6 reference manuals). calc_on_order_fills (the script run again at every fill) is refused;
+        // calc_on_every_tick changes nothing on historical bars.
         public static void strategy(PineContext C, string title, string shorttitle = null!, bool overlay = false, string format = "inherit",
             double precision = double.NaN, string scale = "right", double pyramiding = 0, bool calc_on_order_fills = false,
             bool calc_on_every_tick = false, double max_bars_back = 0, double backtest_fill_limits_assumption = 0, string default_qty_type = "fixed",
@@ -270,16 +270,39 @@ namespace QuantroLean.Pine.Runtime
         public static void strategy_risk_max_position_size(PineContext C, double contracts) =>
             S(C, "strategy.risk.max_position_size").MaxPositionSize = contracts;
 
+        /// <summary>strategy.risk.max_drawdown: a run that can reach the limit is refused when it can (the halt is not
+        /// implemented), so a run that never can is exact (StrategyEngine.CheckDrawdownLimit). A value of zero or below
+        /// and a type other than percent_of_equity and cash are not measured.</summary>
+        public static void strategy_risk_max_drawdown(PineContext C, double value, string type, string alert_message = null!)
+        {
+            var s = S(C, "strategy.risk.max_drawdown");
+            if (double.IsNaN(value) || value <= 0 || type is not ("percent_of_equity" or "cash"))
+                throw new PineNotSupportedException($"strategy.risk.max_drawdown({value}, {type}) (not measured)");
+            s.MaxDrawdownValue = value;
+            s.MaxDrawdownInPercent = type == "percent_of_equity";
+        }
+
         // The remaining risk rules stop trading on conditions the emulator does not evaluate yet; refused rather than
         // ignored, because ignoring them changes the trades.
-        public static void strategy_risk_max_drawdown(PineContext C, double value, string type, string alert_message = null!) =>
-            throw new PineNotSupportedException("strategy.risk.max_drawdown");
         public static void strategy_risk_max_intraday_loss(PineContext C, double value, string type, string alert_message = null!) =>
             throw new PineNotSupportedException("strategy.risk.max_intraday_loss");
         public static void strategy_risk_max_cons_loss_days(PineContext C, double count, string alert_message = null!) =>
             throw new PineNotSupportedException("strategy.risk.max_cons_loss_days");
-        public static void strategy_risk_max_intraday_filled_orders(PineContext C, double count, string alert_message = null!) =>
-            throw new PineNotSupportedException("strategy.risk.max_intraday_filled_orders");
+
+        /// <summary>strategy.risk.max_intraday_filled_orders (StrategyEngine.Filled): the day is the exchange's
+        /// calendar day, so a session over midnight is refused (its day is not measured), and so are a count below one
+        /// and the bar magnifier with it (not measured).</summary>
+        public static void strategy_risk_max_intraday_filled_orders(PineContext C, double count, string alert_message = null!)
+        {
+            var s = S(C, "strategy.risk.max_intraday_filled_orders");
+            if (double.IsNaN(count) || count < 1)
+                throw new PineNotSupportedException($"strategy.risk.max_intraday_filled_orders({count}) (a count below one is not measured)");
+            if (!C.Timeframe.IsDwm && C.SessionMinutes.End > 1440)
+                throw new PineNotSupportedException($"strategy.risk.max_intraday_filled_orders on a session over midnight ({C.Symbol.SessionHours}; its day is not measured)");
+            if (s.Magnifier is not null)
+                throw new PineNotSupportedException("strategy.risk.max_intraday_filled_orders with the bar magnifier (not measured)");
+            s.MaxIntradayFilledOrders = (int)count;
+        }
 
         // Account and symbol currency are the same unless strategy(currency=...) names another one; conversion rates
         // are not available offline, so a different currency is refused.
