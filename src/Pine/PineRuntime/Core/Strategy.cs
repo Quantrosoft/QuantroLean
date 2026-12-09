@@ -193,13 +193,31 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>True when the day's filled orders reached strategy.risk.max_intraday_filled_orders.</summary>
         private bool DayCapReached => MaxIntradayFilledOrders > 0 && _dayFills >= MaxIntradayFilledOrders;
 
-        public double NetProfit;
+        /// <summary>
+        /// strategy.netprofit: derived from the closed trades' gross totals with the entry commissions of the open trades
+        /// already taken (PyneCore lib/strategy netprofit, measured bit-exact on 23144 plotted bars of BINANCE:SHIBUSDT;
+        /// TradingView's run of Turn of the Month on BATS:SPY 1D logs 21314.83528 with a trade open, its closed trades'
+        /// 21319.530165 less that trade's entry commission 4.694885). The open profit is the gross mark, so the equity is
+        /// the initial capital + netprofit + openprofit.
+        /// </summary>
+        public double NetProfit => GrossProfit - (GrossLoss + OpenCommission);
+        /// <summary>The closed trades' gains.</summary>
         public double GrossProfit;
+        /// <summary>The closed trades' losses (positive); strategy.grossloss adds the open commission (PublishedGrossLoss).</summary>
         public double GrossLoss;
+        /// <summary>The entry commissions of the open trades, as TradingView carries them: a running sum, each entry
+        /// fee added at its fill and each closed share taken off at its close (PyneCore lib/strategy open_commission); the
+        /// rounding left by a share stays in it.</summary>
+        public double OpenCommission { get; private set; }
+        /// <summary>strategy.grossloss: the closed losses with the open trades' entry commissions (PyneCore lib/strategy
+        /// grossloss, measured: an open 1 BTC long at 0.05 % commission reports its fee as a loss).</summary>
+        public double PublishedGrossLoss => GrossLoss + OpenCommission;
         public int WinTrades, LossTrades, EvenTrades;
         public double MaxDrawdown, MaxRunup, MaxDrawdownPercent, MaxRunupPercent;
         public double MaxContractsHeldAll, MaxContractsHeldLong, MaxContractsHeldShort;
-        private double _peakEquity = double.NaN, _troughEquity = double.NaN;
+        // The endpoints of strategy.max_drawdown and max_runup (UpdateExtremes): the highest realized equity, and the
+        // lowest equity at an entry fill (the run-up anchor).
+        private double _maxRealizedEquity = double.NegativeInfinity, _minEntryEquity = double.PositiveInfinity;
         public string AccountCurrency => Settings.Currency == "NONE" ? _c.Symbol.Currency : Settings.Currency;
 
         /// <summary>
@@ -221,28 +239,56 @@ namespace QuantroLean.Pine.Runtime
         public void Attach(PineContext c)
         {
             _c = c;
-            _peakEquity = _troughEquity = Settings.InitialCapital;
         }
 
         public double InitialCapital => Settings.InitialCapital;
         public double PositionSize => OpenTrades.Sum(t => t.Size);
+        /// <summary>strategy.position_avg_price: the open trades' cost summed oldest first over the position's size
+        /// (PyneCore lib/strategy _update_avg_price, measured on BINANCE:BTCUSDT 30m: position_avg_price on 19581 of 19581
+        /// bars in a position; the summed leg sizes as the divisor match 17739).</summary>
         public double PositionAvgPrice
         {
             get
             {
-                double size = OpenTrades.Sum(t => Math.Abs(t.Size));
-                return size == 0 ? double.NaN : OpenTrades.Sum(t => t.EntryPrice * Math.Abs(t.Size)) / size;
+                double size = Math.Abs(PositionSize);
+                if (size == 0)
+                    return double.NaN;
+                double cost = 0;
+                foreach (var t in OpenTrades)
+                    cost += t.EntryPrice * Math.Abs(t.Size);
+                return cost / size;
             }
         }
         public string? PositionEntryName => OpenTrades.Count == 0 ? null : OpenTrades[0].EntryId;
-        public double OpenProfit => OpenTrades.Sum(t => TradeProfit(t, _c.close));
+        /// <summary>strategy.openprofit: the position marked at the close on the tick grid against its average price
+        /// (PyneCore lib/strategy openprofit), the entry fees being in NetProfit.</summary>
+        public double OpenProfit => OpenTrades.Count == 0 ? 0 : PositionSize * (TickSnap(_close) - PositionAvgPrice) * _c.Symbol.PointValue;
         public double Equity => Settings.InitialCapital + NetProfit + OpenProfit;
-        public double CapitalHeld => OpenTrades.Sum(t => Math.Abs(t.Size) * _c.close * _c.Symbol.PointValue * (t.Size > 0 ? Settings.MarginLong : Settings.MarginShort) / 100);
+        public double CapitalHeld => OpenTrades.Sum(t => Math.Abs(t.Size) * _close * _c.Symbol.PointValue * (t.Size > 0 ? Settings.MarginLong : Settings.MarginShort) / 100);
 
-        public double AvgTrade(Func<StrategyTrade, bool> filter)
+        // The bar's prices as the broker emulator reads them: on the tick grid (BarPrice), set by ProcessBar before the
+        // script runs on the bar. The script's own open, high, low and close stay as the chart has them.
+        private double _open, _high, _low, _close;
+
+        /// <summary>
+        /// A bar price on the tick grid as TradingView's broker emulator reads it: int(price / mintick + 0.5) * minmove
+        /// / pricescale (PyneCore lib/strategy process_orders, "to get the same results as in TradingView"; sub-bars of
+        /// the bar magnifier the same way). Measured on a chart whose prices lie off the grid, the dividend-adjusted
+        /// BATS:SPY 1D: all 405 trades of TradingView's run of a strategy filled at the close reproduce to 1e-4 on the
+        /// rounded closes and none on the chart's own (KEEP_GABY_tom_20261130 tv_exports README).
+        /// </summary>
+        private double BarPrice(double price)
         {
-            var list = ClosedTrades.Where(filter).ToList();
-            return list.Count == 0 ? double.NaN : list.Average(t => t.Profit);
+            double tick = _c.Symbol.MinTick;
+            return double.IsNaN(price) || !(tick > 0) ? price : Math.Truncate(price / tick + 0.5) * _c.syminfo_minmove / _c.syminfo_pricescale;
+        }
+
+        /// <summary>A booked price on the tick grid: floor(price / mintick + 0.5) * mintick (PyneCore lib/strategy
+        /// _tick_snap, measured on BINANCE:BTCUSDT: every fill's entry and exit price and every open profit).</summary>
+        private double TickSnap(double price)
+        {
+            double tick = _c.Symbol.MinTick;
+            return double.IsNaN(price) || !(tick > 0) ? price : Math.Floor(price / tick + 0.5) * tick;
         }
 
         public double AvgTradePercent(Func<StrategyTrade, bool> filter)
@@ -251,11 +297,31 @@ namespace QuantroLean.Pine.Runtime
             return list.Count == 0 ? double.NaN : list.Average(t => ProfitPercent(t));
         }
 
-        public double ProfitPercent(StrategyTrade t) =>
-            t.Profit / (Math.Abs(t.Size) * t.EntryPrice * _c.Symbol.PointValue) * 100;
+        /// <summary>A trade's total entry cost, the base of its percentages: the position value plus the fee paid to open
+        /// it (PyneCore lib/strategy, measured bit-exact on BINANCE:BTCUSDT against closedtrades.profit_percent in all
+        /// three commission modes, and against opentrades.profit_percent on CAPITALCOM:EURUSD 240).</summary>
+        public double EntryCost(StrategyTrade t) => Math.Abs(t.Size) * t.EntryPrice * _c.Symbol.PointValue + t.EntryCommission;
 
+        public double ProfitPercent(StrategyTrade t) => t.Profit / EntryCost(t) * 100;
+
+        /// <summary>strategy.opentrades.profit: the trade marked at the bar's close with its entry fee and the fee of an
+        /// exit at that close taken (PyneCore lib/strategy _finalize_bar_pnl, checked against TradingView's chart of
+        /// CAPITALCOM:EURUSD 240 in all commission modes, tests t60_stats_risk/test_130); a flat fee per order stays whole.</summary>
+        public double OpenTradeProfit(StrategyTrade t)
+        {
+            double pv = _c.Symbol.PointValue, value = Settings.CommissionValue;
+            double exit = Settings.CommissionType switch
+            {
+                "cash_per_order" => value,
+                "cash_per_contract" => Math.Abs(t.Size) * value,
+                _ => Math.Abs(t.Size) * (_close * pv * value * 0.01),
+            };
+            return t.Size * (_close - t.EntryPrice) * pv - t.EntryCommission - exit;
+        }
+
+        /// <summary>An open trade's gross mark at a price: its entry fee is in NetProfit (OpenCommission).</summary>
         private double TradeProfit(StrategyTrade t, double price) =>
-            (price - t.EntryPrice) * t.Size * _c.Symbol.PointValue - t.EntryCommission;
+            (price - t.EntryPrice) * t.Size * _c.Symbol.PointValue;
 
         // --- order placement (the script's calls) -----------------------------------------------------------------
 
@@ -534,26 +600,34 @@ namespace QuantroLean.Pine.Runtime
             return qty > 0 && !double.IsInfinity(qty) ? LotFloor(qty) : 0;
         }
 
+        /// <summary>The money rounded half up to 10 significant decimal digits of its shortest round-trip decimal
+        /// (PyneCore _sig10_money: Decimal(repr(money)).quantize(...)), on the digits themselves, so every magnitude
+        /// of a double works (System.Decimal overflows beyond 7.9e28).</summary>
         private static double Sig10(double money)
         {
             if (!(money > 0) || double.IsInfinity(money))
                 return money;
-            decimal d = decimal.Parse(money.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-            int exponent = (int)Math.Floor(Math.Log10(money));
-            decimal scale = Pow10(exponent - 9);
-            if (d / scale >= 10_000_000_000m)
-                scale *= 10;
-            else if (d / scale < 1_000_000_000m)
-                scale /= 10;
-            return (double)(Math.Round(d / scale, MidpointRounding.AwayFromZero) * scale);
-        }
-
-        private static decimal Pow10(int e)
-        {
-            decimal r = 1;
-            for (int i = 0; i < Math.Abs(e); i++)
-                r = e > 0 ? r * 10 : r / 10;
-            return r;
+            string r = money.ToString("R", CultureInfo.InvariantCulture);
+            int exponent = 0;
+            int e = r.IndexOfAny(new[] { 'E', 'e' });
+            if (e >= 0)
+            {
+                exponent = int.Parse(r.AsSpan(e + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+                r = r.Substring(0, e);
+            }
+            int dot = r.IndexOf('.');
+            string digits = dot < 0 ? r : r.Remove(dot, 1);
+            int point = dot < 0 ? r.Length : dot; // the value is 0.<digits> * 10^(point + exponent)
+            int zeros = 0;
+            while (zeros < digits.Length - 1 && digits[zeros] == '0')
+                zeros++;
+            digits = digits.Substring(zeros).TrimEnd('0');
+            point -= zeros;
+            if (digits.Length <= 10)
+                return money;
+            long kept = long.Parse(digits.AsSpan(0, 10), NumberStyles.None, CultureInfo.InvariantCulture) + (digits[10] >= '5' ? 1 : 0);
+            return double.Parse(kept.ToString(CultureInfo.InvariantCulture) + "E" + (point - 10 + exponent).ToString(CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture);
         }
 
         /// <summary>Lots per contract: 1 / syminfo.mincontract (NaN when the bars file does not name it).</summary>
@@ -583,6 +657,10 @@ namespace QuantroLean.Pine.Runtime
         /// _explicit_qty_round, measured on BINANCE:BTCUSDT).</summary>
         private double ExplicitQty(double qty)
         {
+            // An infinite quantity (a division by zero in the script): what TradingView does with it is not measured
+            // (PyneCore drops such an order as its own robustness rule, not as a TradingView one).
+            if (double.IsInfinity(qty))
+                throw new PineNotSupportedException("an order with an infinite quantity (TradingView's handling is not measured)");
             double factor = LotFactor();
             if (double.IsNaN(factor))
             {
@@ -647,7 +725,7 @@ namespace QuantroLean.Pine.Runtime
             _immediateCloses.Clear();
             foreach (var o in closes)
                 if (PositionSize != 0)
-                    Execute(o, Slip(_c.close, -Math.Sign(PositionSize)));
+                    Execute(o, Slip(_close, -Math.Sign(PositionSize)));
         }
 
         public void Exit(string id, string? fromEntry, double qty, double qtyPercent, double profit, double limit, double loss, double stop,
@@ -756,8 +834,8 @@ namespace QuantroLean.Pine.Runtime
                 // A close on the activation level arms it too (TradingView's list of the pineforge probe
                 // bracket-trail-points-with-offset-only-01: a long entered at 4319.49 with trail_points 80 and offset 40,
                 // issue bar closing at 4320.29, exits at 4319.89 on the next bar, which opens below the level).
-                if (dir > 0 ? _c.close >= activation : _c.close <= activation)
-                    e.Trail[group.Key] = (true, _c.close);
+                if (dir > 0 ? _close >= activation : _close <= activation)
+                    e.Trail[group.Key] = (true, _close);
             }
         }
 
@@ -793,7 +871,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Called before the script runs on a bar: fills what the previous bars' orders trigger on this bar.</summary>
         public void ProcessBar()
         {
-            double o = _c.open, h = _c.high, l = _c.low, cl = _c.close;
+            double o = _open = BarPrice(_c.open), h = _high = BarPrice(_c.high), l = _low = BarPrice(_c.low), cl = _close = BarPrice(_c.close);
             _barCloseMarginChecked = false;
             RollDay();
             FillMarketOrders(o, onClose: false);
@@ -853,7 +931,7 @@ namespace QuantroLean.Pine.Runtime
             {
                 for (int k = first; k < first + count; k++)
                 {
-                    double so = sub.Open[k], sh = sub.High[k], sl = sub.Low[k], sc = sub.Close[k];
+                    double so = BarPrice(sub.Open[k]), sh = BarPrice(sub.High[k]), sl = BarPrice(sub.Low[k]), sc = BarPrice(sub.Close[k]);
                     _legOpen = so;
                     if (WalkPath(so, sh, sl, sc))
                         throw new PineNotSupportedException("a margin call deferred on a lower-timeframe bar of the bar magnifier (not measured)");
@@ -924,12 +1002,12 @@ namespace QuantroLean.Pine.Runtime
             BarCloseMarginCheck();
             if (Settings.ProcessOrdersOnClose)
             {
-                FillMarketOrders(_c.close, onClose: true);
+                FillMarketOrders(_close, onClose: true);
                 ClosePass();
             }
             CheckRiskLimits();
             _lastCloseEquity = Equity;
-            SamplePath(4, _c.close);
+            SamplePath(4, _close);
             double size = Math.Abs(PositionSize);
             MaxContractsHeldAll = Math.Max(MaxContractsHeldAll, size);
             if (PositionSize > 0)
@@ -938,35 +1016,42 @@ namespace QuantroLean.Pine.Runtime
                 MaxContractsHeldShort = Math.Max(MaxContractsHeldShort, size);
         }
 
+        /// <summary>
+        /// The excursions of the bar's extremes (PyneCore lib/strategy _finalize_bar_pnl, measured on BINANCE:BTCUSDT 30m):
+        /// each open trade from its own entry price with its entry fee counted (a long of 1 at 93761.9 with a low of 93500
+        /// reports max_drawdown 308.78095 = 261.9 + 46.88095); strategy.max_drawdown from the highest realized equity (the
+        /// initial capital at least; open profit never lifts it) down to the realized equity less the position's adverse
+        /// mark against its average price; strategy.max_runup from the lowest equity at an entry fill up to the realized
+        /// equity plus the favorable mark; each percent against the excursion's higher endpoint.
+        /// </summary>
         private void UpdateExtremes(double high, double low)
         {
-            foreach (var t in OpenTrades)
+            double pv = _c.Symbol.PointValue, drawdownSum = 0, runupSum = 0;
+            if (OpenTrades.Count > 0)
             {
-                double best = t.Size > 0 ? high : low, worst = t.Size > 0 ? low : high;
-                t.MaxRunup = Math.Max(t.MaxRunup, (best - t.EntryPrice) * t.Size * _c.Symbol.PointValue);
-                t.MaxDrawdown = Math.Max(t.MaxDrawdown, -(worst - t.EntryPrice) * t.Size * _c.Symbol.PointValue);
+                double avg = PositionAvgPrice;
+                foreach (var t in OpenTrades)
+                {
+                    double hp = t.Size * (high - avg) * pv, lp = t.Size * (low - avg) * pv;
+                    drawdownSum += -Math.Min(Math.Min(hp, lp), 0);
+                    runupSum += Math.Max(Math.Max(hp, lp), 0);
+                    double th = t.Size * (high - t.EntryPrice) * pv - t.EntryCommission, tl = t.Size * (low - t.EntryPrice) * pv - t.EntryCommission;
+                    t.MaxDrawdown = Math.Max(t.MaxDrawdown, -Math.Min(Math.Min(th, tl), 0));
+                    t.MaxRunup = Math.Max(t.MaxRunup, Math.Max(Math.Max(th, tl), 0));
+                }
             }
-            double eqWorst = Settings.InitialCapital + NetProfit + OpenTrades.Sum(t => TradeProfit(t, t.Size > 0 ? low : high));
-            double eqBest = Settings.InitialCapital + NetProfit + OpenTrades.Sum(t => TradeProfit(t, t.Size > 0 ? high : low));
-            if (eqBest > _peakEquity)
-            {
-                _peakEquity = eqBest;
-                _troughEquity = eqBest;
-            }
-            if (eqWorst < _troughEquity)
-                _troughEquity = eqWorst;
-            double dd = _peakEquity - eqWorst;
-            if (dd > MaxDrawdown)
-            {
-                MaxDrawdown = dd;
-                MaxDrawdownPercent = _peakEquity > 0 ? dd / _peakEquity * 100 : double.NaN;
-            }
-            double ru = eqBest - Settings.InitialCapital;
-            if (ru > MaxRunup)
-            {
-                MaxRunup = ru;
-                MaxRunupPercent = ru / Settings.InitialCapital * 100;
-            }
+            double realized = Settings.InitialCapital + NetProfit;
+            _maxRealizedEquity = Math.Max(_maxRealizedEquity, realized);
+            double peak = Math.Max(Settings.InitialCapital, _maxRealizedEquity);
+            double dd = peak - realized + drawdownSum;
+            MaxDrawdown = Math.Max(MaxDrawdown, dd);
+            if (peak > 0)
+                MaxDrawdownPercent = Math.Max(MaxDrawdownPercent, dd / peak * 100);
+            double ru = realized + runupSum - _minEntryEquity;
+            MaxRunup = Math.Max(MaxRunup, ru);
+            double top = _minEntryEquity + ru;
+            if (top > 0)
+                MaxRunupPercent = Math.Max(MaxRunupPercent, ru / top * 100);
         }
 
         private void FillMarketOrders(double price, bool onClose)
@@ -1090,11 +1175,11 @@ namespace QuantroLean.Pine.Runtime
                 callSize = lots / rfactor;
             }
             callSize = Math.Min(callSize, quantity);
-            if (!atOpen && canDefer && lots == 1 && price != _c.close)
+            if (!atOpen && canDefer && lots == 1 && price != _close)
             {
-                double closeValue = quantity * _c.close * pv;
+                double closeValue = quantity * _close * pv;
                 double closeProfit = forShort ? moneySpent - closeValue : closeValue - moneySpent;
-                if (Settings.InitialCapital + NetProfit + closeProfit - MarginMoney(closeValue * ratio, _c.close) < 0)
+                if (Settings.InitialCapital + NetProfit + closeProfit - MarginMoney(closeValue * ratio, _close) < 0)
                 {
                     _deferredMarginCall = forShort;
                     return true;
@@ -1235,7 +1320,7 @@ namespace QuantroLean.Pine.Runtime
         {
             if (double.IsNaN(MaxDrawdownValue) && double.IsNaN(MaxIntradayLossValue))
                 return;
-            double worst = Math.Min(EquityAt(_c.high), EquityAt(_c.low));
+            double worst = Math.Min(EquityAt(_high), EquityAt(_low));
             if (!double.IsNaN(MaxDrawdownValue))
             {
                 _ddPeak = Math.Max(_ddPeak, Math.Max(Settings.InitialCapital, Settings.InitialCapital + NetProfit));
@@ -1276,10 +1361,10 @@ namespace QuantroLean.Pine.Runtime
             double close = price;
             if (o is { Kind: OrderKind.Entry or OrderKind.Order })
             {
-                if (PositionSize > 0 && price > _c.open)
-                    close = _c.high;
-                else if (PositionSize < 0 && price < _c.open)
-                    close = _c.low;
+                if (PositionSize > 0 && price > _open)
+                    close = _high;
+                else if (PositionSize < 0 && price < _open)
+                    close = _low;
             }
             CloseQuantity(OpenTrades.ToList(), Math.Abs(PositionSize), close, null, "Close Position (Max number of filled orders in one day)");
         }
@@ -1297,10 +1382,10 @@ namespace QuantroLean.Pine.Runtime
             if (_deferredMarginCall is bool side)
             {
                 _deferredMarginCall = null;
-                CheckMarginCall(_c.close, side, atOpen: true);
+                CheckMarginCall(_close, side, atOpen: true);
             }
             if (OpenTrades.Count > 0)
-                CheckMarginCall(_c.close, PositionSize < 0, atOpen: true);
+                CheckMarginCall(_close, PositionSize < 0, atOpen: true);
         }
 
         /// <summary>
@@ -1313,7 +1398,7 @@ namespace QuantroLean.Pine.Runtime
         /// </summary>
         private void ClosePass()
         {
-            double c = _c.close;
+            double c = _close;
             _barStartSize = PositionSize;
             _barStartEquity = EquityAt(c);
             _batchCloseFilled = false;
@@ -1650,10 +1735,17 @@ namespace QuantroLean.Pine.Runtime
             // strategy.order does not fill (it is dropped); closes and exits still do.
             if (DayCapReached && o.Kind is OrderKind.Entry or OrderKind.Order)
                 return;
+            // Every booked fill sits on the tick grid (PyneCore lib/strategy _fill_order and _tick_snap); the close at the
+            // intraday cap judges the order's own price, before the snap, against the bar's open (PyneCore
+            // _close_position_at_intraday_cap gets the price _fill_order snaps only inside: a market entry at an open
+            // of 1805.62 books 1805.6200000000001 and is no fill beyond the open, TradingView's list of the pineforge
+            // probe cap-max-intraday-filled-orders-isolate-01).
+            double raw = price;
+            price = TickSnap(price);
             long legs = _legs;
             ExecuteOrder(o, price, gapped);
             if (_legs != legs)
-                Filled(price, o);
+                Filled(raw, o);
         }
 
         private void ExecuteOrder(PendingOrder o, double price, bool gapped)
@@ -1723,9 +1815,13 @@ namespace QuantroLean.Pine.Runtime
                     // The opening part; computed so that a reversal of exactly the open position opens the order's own
                     // quantity without rounding dirt.
                     double opening = qtyOrder + (flip - Math.Abs(position));
-                    CloseQuantity(OpenTrades.ToList(), opening > 0 ? Math.Abs(position) : Math.Abs(position) + opening, price, o.Id, o.Comment);
+                    double closing = opening > 0 ? Math.Abs(position) : Math.Abs(position) + opening;
+                    // Both parts of a reversal are one TradingView order and book one commission over its whole quantity.
+                    _pool = new CommissionPool { OrderQty = opening > 1e-12 ? (Cash.Exact(closing) + Cash.Exact(opening)).ToDouble() : 0 };
+                    CloseQuantity(OpenTrades.ToList(), closing, price, o.Id, o.Comment);
                     if (opening > 1e-12)
                         Open(o.Id, o.Direction * opening, price, o.Comment);
+                    _pool = null;
                 }
                 else
                     Open(o.Id, o.Direction * (qtyOrder + flip), price, o.Comment);
@@ -1746,14 +1842,19 @@ namespace QuantroLean.Pine.Runtime
                 if (opens && ExceedsMargin(o.Direction, Math.Abs(after), price, EquityAt(price))
                     && (position == _barStartSize || ExceedsMargin(o.Direction, Math.Abs(_barStartSize + o.Direction * qtyOrder), price, _barStartEquity)))
                     return;
+                // One order, one commission over its quantity, also when it turns the position over.
+                _pool = new CommissionPool();
                 if (position * o.Direction < 0)
                 {
                     double close = Math.Min(Math.Abs(position), remaining);
+                    if (remaining - close > 1e-12)
+                        _pool.OrderQty = (Cash.Exact(close) + Cash.Exact(remaining - close)).ToDouble();
                     CloseQuantity(OpenTrades.ToList(), close, price, o.Id, o.Comment);
                     remaining -= close;
                 }
                 if (remaining > 1e-12)
                     Open(o.Id, o.Direction * remaining, price, o.Comment);
+                _pool = null;
             }
             // An OCA group is the pair of name and type (PyneSys measured on TradingView, PyneCore lib/strategy
             // _cancel_oca_group): an oca.cancel fill cancels the group's other orders; an oca.reduce fill takes its
@@ -1808,9 +1909,94 @@ namespace QuantroLean.Pine.Runtime
             };
         }
 
+        /// <summary>The commission booking of one TradingView order (PyneCore lib/strategy comm_booking): the quantities of
+        /// its fills, the amount booked so far and, for a reversal, the order's whole quantity.</summary>
+        private sealed class CommissionPool
+        {
+            public Cash.Dec QtySum = new Cash.Dec(0, 0);
+            public readonly List<double> Legs = new List<double>();
+            public double Booked;
+            public double OrderQty;
+        }
+
+        // The pool of the order being filled; null between orders (a fill outside a pooled order books on its own).
+        private CommissionPool? _pool;
+
+        /// <summary>
+        /// The commission a fill of <paramref name="qty"/> books (PyneCore lib/strategy _book_commission,
+        /// _book_flat_commission and _apply_booking, measured on TradingView): ONE commission per order over the order's
+        /// quantity, rounded on the cash grid (<see cref="Cash.Round10"/>); a percent rate is the exact decimal price ×
+        /// percent / 100 (times the point value), a fee per contract the value × quantity, a flat fee the value. An
+        /// order of several fills (a reversal, an exit of several trades) splits its rounded total over its fills by their
+        /// exact lot counts, each share rounded on the grid, and each fill books the difference to what its earlier fills
+        /// booked. A single fill books the rounded total.
+        /// </summary>
+        private double BookCommission(double qty, double price)
+        {
+            var pool = _pool ?? new CommissionPool();
+            pool.QtySum = pool.QtySum + Cash.Exact(qty);
+            pool.Legs.Add(qty);
+            double qtyTotal = pool.OrderQty != 0 ? pool.OrderQty : pool.QtySum.ToDouble();
+            double value = Settings.CommissionValue, total;
+            switch (Settings.CommissionType)
+            {
+                case "cash_per_order":
+                    total = Cash.Round10(value);
+                    break;
+                case "cash_per_contract":
+                    total = Cash.Round10(value * qtyTotal);
+                    break;
+                default:
+                    double rate = Cash.PercentRate(price, value);
+                    if (_c.Symbol.PointValue != 1)
+                        rate *= _c.Symbol.PointValue;
+                    total = Cash.Round10(rate * qtyTotal);
+                    break;
+            }
+            double target;
+            if (pool.Legs.Count == 1 && pool.Legs[0] == qtyTotal)
+                target = total;
+            else
+            {
+                bool units = InUnits(qtyTotal) && pool.Legs.All(InUnits);
+                var whole = Lots(qtyTotal, units);
+                var sum = new Cash.Dec(0, 0);
+                foreach (double leg in pool.Legs)
+                    sum = sum + Cash.Share(total, Lots(leg, units), whole);
+                target = sum.ToDouble();
+            }
+            double amount = Cash.Sub(target, pool.Booked);
+            pool.Booked = target;
+            return amount;
+        }
+
+        /// <summary>The part of an open trade's entry fee a close of <paramref name="qty"/> of its
+        /// <paramref name="size"/> realizes, on the cash grid over the exact lot counts (PyneCore _commission_share).</summary>
+        private double CommissionShare(double fee, double qty, double size)
+        {
+            if (fee == 0 || !double.IsFinite(fee))
+                return fee;
+            bool units = InUnits(qty) && InUnits(size);
+            return Cash.Share(fee, Lots(qty, units), Lots(size, units)).ToDouble();
+        }
+
+        /// <summary>Whether a quantity splits a commission as a count of whole 1e-8 units, TradingView's quantity grid:
+        /// when the symbol's lot is known and at least that fine and the count fits a long (PyneCore _split_lots).</summary>
+        private bool InUnits(double qty)
+        {
+            double factor = LotFactor();
+            return !double.IsNaN(factor) && Math.Max(1, factor) <= 1e8 && Math.Abs(qty / 1e-8) < 9.223372036854776e18;
+        }
+
+        /// <summary>A quantity as an exact count for the commission split: its whole 1e-8 units (<see cref="InUnits"/>),
+        /// else its shortest decimal.</summary>
+        private static Cash.Dec Lots(double qty, bool units) =>
+            units ? Cash.Dec.Of(new System.Numerics.BigInteger(Math.Round(qty / 1e-8, MidpointRounding.ToEven))) : Cash.Exact(qty);
+
         private void Open(string id, double signedQty, double price, string? comment)
         {
             _legs++;
+            price = TickSnap(price);
             var open = OpenTrades.FirstOrDefault(t => t.EntryId == id);
             int position = open?.Position ?? ++_seq;
             _positionFilled[position] = _positionFilled.GetValueOrDefault(position) + Math.Abs(signedQty);
@@ -1824,6 +2010,12 @@ namespace QuantroLean.Pine.Runtime
                     e.Issued.Add(position);
                 Reserve(e, id, position);
             }
+            // The run-up anchor (PyneCore lib/strategy, the entry fill's low-water mark, measured on BINANCE:BTCUSDT 30m):
+            // the equity at the fill with this entry's fee taken and the position already held marked at the fill
+            // price when it is ahead.
+            double held = PositionSize, heldMark = held == 0 ? 0 : held * (price - PositionAvgPrice) * _c.Symbol.PointValue;
+            double fee = BookCommission(Math.Abs(signedQty), price);
+            OpenCommission += fee;
             OpenTrades.Add(new StrategyTrade
             {
                 EntryId = id,
@@ -1832,9 +2024,10 @@ namespace QuantroLean.Pine.Runtime
                 EntryTime = _c.time,
                 EntryPrice = price,
                 Size = signedQty,
-                EntryCommission = Commission(signedQty, price),
+                EntryCommission = fee,
                 Position = position,
             });
+            _minEntryEquity = Math.Min(_minEntryEquity, Settings.InitialCapital + NetProfit + Math.Max(heldMark, 0));
             _fillCount++;
             _lastFillPrice = price;
         }
@@ -1843,6 +2036,14 @@ namespace QuantroLean.Pine.Runtime
         private void CloseQuantity(List<StrategyTrade> trades, double qty, double price, string? exitId, string? comment)
         {
             CheckRiskLimits();
+            // Every booked fill sits on the tick grid (PyneCore lib/strategy _fill_order snaps each price it books).
+            price = TickSnap(price);
+            // One order books one commission over all the trades it closes (see BookCommission).
+            bool ownPool = _pool is null;
+            _pool ??= new CommissionPool();
+            bool flat = Settings.CommissionType == "cash_per_order";
+            var closedNow = new List<(StrategyTrade Trade, double Gross)>();
+            double closedSize = 0;
             foreach (var t in trades)
             {
                 if (qty <= 1e-12)
@@ -1850,32 +2051,67 @@ namespace QuantroLean.Pine.Runtime
                 double size = Math.Abs(t.Size);
                 double part = Math.Min(size, qty);
                 _legs++;
+                // The closed part's entry fee: its share on the cash grid over the exact lot counts, the open remainder
+                // keeping the decimal difference (PyneCore _commission_share, measured: TradingView's plotted grossprofit
+                // on 33679 of 33679 bars of Acrypto - Weighted Strategy). A whole close rounds the fee on the grid too.
+                double entryFee = CommissionShare(t.EntryCommission, part, size);
                 StrategyTrade closed;
                 if (part < size - 1e-12)
                 {
-                    double fraction = part / size;
+                    // The excursions split by the closed fraction, as 1 + size / trade size (PyneCore lib/strategy).
+                    double ratio = 1 - part / size;
                     closed = new StrategyTrade
                     {
                         EntryId = t.EntryId, EntryComment = t.EntryComment, EntryBar = t.EntryBar, EntryTime = t.EntryTime,
-                        EntryPrice = t.EntryPrice, Size = Math.Sign(t.Size) * part, EntryCommission = t.EntryCommission * fraction,
-                        MaxRunup = t.MaxRunup * fraction, MaxDrawdown = t.MaxDrawdown * fraction,
+                        EntryPrice = t.EntryPrice, Size = Math.Sign(t.Size) * part, EntryCommission = entryFee,
+                        MaxRunup = t.MaxRunup * (1 - ratio), MaxDrawdown = t.MaxDrawdown * (1 - ratio),
                     };
-                    t.EntryCommission -= closed.EntryCommission;
+                    t.MaxRunup *= ratio;
+                    t.MaxDrawdown *= ratio;
+                    t.EntryCommission = Cash.Sub(t.EntryCommission, entryFee);
                     t.Size -= closed.Size;
                 }
                 else
                 {
                     closed = t;
+                    closed.EntryCommission = entryFee;
                     OpenTrades.Remove(t);
                 }
+                OpenCommission -= entryFee;
                 closed.ExitId = exitId;
                 closed.ExitComment = comment;
                 closed.ExitBar = _c.Bar;
                 closed.ExitTime = _c.time;
                 closed.ExitPrice = price;
-                closed.ExitCommission = Commission(closed.Size, price);
-                closed.Profit = (price - closed.EntryPrice) * closed.Size * _c.Symbol.PointValue - closed.Commission;
-                NetProfit += closed.Profit;
+                double gross = (price - closed.EntryPrice) * closed.Size * _c.Symbol.PointValue;
+                if (!flat)
+                {
+                    // The two fee legs come off the gross result one at a time (PyneCore lib/strategy, measured: TV's
+                    // plotted grossprofit of the Built-in Kelly ratio is gross - entry fee - exit fee, not gross less
+                    // their sum).
+                    closed.ExitCommission = BookCommission(part, price);
+                    closed.Profit = gross - closed.EntryCommission - closed.ExitCommission;
+                }
+                closedNow.Add((closed, gross));
+                closedSize += part;
+                _fillCount++;
+                _lastFillPrice = price;
+                qty -= part;
+            }
+            if (flat && closedNow.Count > 0)
+            {
+                // A flat fee per order: the closing part books its share of the order's one fee, split over the closed
+                // trades by quantity, and each trade takes its fees off at once (PyneCore lib/strategy, measured on
+                // CommCashOrderProbe: a reversal's fee of 10 splits 5/5 between its closing and opening part).
+                double leg = BookCommission(closedSize, price);
+                foreach (var (closed, gross) in closedNow)
+                {
+                    closed.ExitCommission = leg * Math.Abs(closed.Size) / closedSize;
+                    closed.Profit = gross - closed.Commission;
+                }
+            }
+            foreach (var (closed, _) in closedNow)
+            {
                 if (closed.Profit > 0)
                 {
                     GrossProfit += closed.Profit;
@@ -1889,10 +2125,9 @@ namespace QuantroLean.Pine.Runtime
                 else
                     EvenTrades++;
                 ClosedTrades.Add(closed);
-                _fillCount++;
-                _lastFillPrice = price;
-                qty -= part;
             }
+            if (ownPool)
+                _pool = null;
             // A position closed completely: the exits bound to it are spent (see NextTrigger) and their trailing
             // state goes.
             foreach (string entry in trades.Select(t => t.EntryId).Distinct().ToList())

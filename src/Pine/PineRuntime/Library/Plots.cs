@@ -373,25 +373,25 @@ namespace QuantroLean.Pine.Runtime
         public static double strategy_opentrades_profit(PineContext C, double trade_num)
         {
             var t = Trade(C, trade_num, true, "strategy.opentrades.profit");
-            return t is null ? double.NaN : (C.close - t.EntryPrice) * t.Size * C.Symbol.PointValue - t.EntryCommission;
+            return t is null ? double.NaN : C.Strategy!.OpenTradeProfit(t);
         }
 
         public static double strategy_opentrades_profit_percent(PineContext C, double trade_num)
         {
             var t = Trade(C, trade_num, true, "strategy.opentrades.profit_percent");
-            return t is null ? double.NaN : strategy_opentrades_profit(C, trade_num) / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+            return t is null ? double.NaN : strategy_opentrades_profit(C, trade_num) / C.Strategy!.EntryCost(t) * 100;
         }
 
         public static double strategy_opentrades_max_runup_percent(PineContext C, double trade_num)
         {
             var t = Trade(C, trade_num, true, "strategy.opentrades.max_runup_percent");
-            return t is null ? double.NaN : t.MaxRunup / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+            return t is null ? double.NaN : t.MaxRunup / C.Strategy!.EntryCost(t) * 100;
         }
 
         public static double strategy_opentrades_max_drawdown_percent(PineContext C, double trade_num)
         {
             var t = Trade(C, trade_num, true, "strategy.opentrades.max_drawdown_percent");
-            return t is null ? double.NaN : t.MaxDrawdown / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+            return t is null ? double.NaN : t.MaxDrawdown / C.Strategy!.EntryCost(t) * 100;
         }
 
         public static double strategy_closedtrades_entry_price(PineContext C, double trade_num) => Trade(C, trade_num, false, "strategy.closedtrades.entry_price")?.EntryPrice ?? double.NaN;
@@ -419,13 +419,13 @@ namespace QuantroLean.Pine.Runtime
         public static double strategy_closedtrades_max_runup_percent(PineContext C, double trade_num)
         {
             var t = Trade(C, trade_num, false, "strategy.closedtrades.max_runup_percent");
-            return t is null ? double.NaN : t.MaxRunup / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+            return t is null ? double.NaN : t.MaxRunup / C.Strategy!.EntryCost(t) * 100;
         }
 
         public static double strategy_closedtrades_max_drawdown_percent(PineContext C, double trade_num)
         {
             var t = Trade(C, trade_num, false, "strategy.closedtrades.max_drawdown_percent");
-            return t is null ? double.NaN : t.MaxDrawdown / (Math.Abs(t.Size) * t.EntryPrice * C.Symbol.PointValue) * 100;
+            return t is null ? double.NaN : t.MaxDrawdown / C.Strategy!.EntryCost(t) * 100;
         }
     }
 }

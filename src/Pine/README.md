@@ -396,7 +396,20 @@ first point where a wider test than TradingView's can reach the limit (their hal
 close of trades, after every fill and at every bar's end, with the position marked at the bar's worse extreme, so a run
 that never reaches them is exact; a limit of zero or below and, for the two daily rules, a session over midnight are
 refused. `strategy.equity`,
-`strategy.netprofit`, `strategy.closedtrades.*` and the rest are read from the emulator's ledgers. The pineforge
+`strategy.netprofit`, `strategy.closedtrades.*` and the rest are read from the emulator's ledgers, kept as PyneSys
+measured them: every booked fill price is on the tick grid (`floor(price / mintick + 0.5) * mintick`); a commission is
+booked once per order over the order's quantity and rounded half up to ten significant digits (a percent rate is the
+exact decimal price times the percent), an order of several fills (a reversal, an exit of several trades) splits it by
+the fills' exact lot counts, a partial close realizes its share of the entry fee on the same grid
+(`PineRuntime/Core/Cash.cs`), and a closed trade's two fees come off its gross result one at a time; `netprofit` is the
+closed gross profit less the gross loss and the open trades' entry fees, `openprofit` the position marked at the close
+on the tick grid against `position_avg_price` (the open trades' cost over the position size); `max_drawdown` runs from
+the highest realized equity (at least the initial capital) down to the realized equity with every open trade marked
+at the bar's adverse extreme against the average price, `max_runup` from the lowest equity at an entry fill up to the
+favorable marks, each percent of the excursion's higher end; a closed trade's percentages are of its entry cost
+including the entry fee. Turn of the Month on TradingView's BATS:SPY 1D (405 trades) reproduces every trade and all
+42 lines of its Pine logs (net profit, maximum drawdown and sums of squares of the daily results to the last
+digit). The pineforge
 corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
 `docs/TESTING.md`, step 12).
 

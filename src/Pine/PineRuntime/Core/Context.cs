@@ -367,8 +367,8 @@ namespace QuantroLean.Pine.Runtime
         public double strategy_openprofit_percent => S.OpenProfit / S.InitialCapital * 100;
         public double strategy_grossprofit => S.GrossProfit;
         public double strategy_grossprofit_percent => S.GrossProfit / S.InitialCapital * 100;
-        public double strategy_grossloss => S.GrossLoss;
-        public double strategy_grossloss_percent => S.GrossLoss / S.InitialCapital * 100;
+        public double strategy_grossloss => S.PublishedGrossLoss;
+        public double strategy_grossloss_percent => S.PublishedGrossLoss / S.InitialCapital * 100;
         public double strategy_closedtrades => S.ClosedTrades.Count;
         /// <summary>strategy.closedtrades.first_index: user manual, Concepts / Strategies, "Trade limit" (read 09.12.2026),
         /// "If the strategy simulates fewer than 9000 trades ... the variable's value is 0"; beyond that the trimmed count
@@ -390,9 +390,12 @@ namespace QuantroLean.Pine.Runtime
         public string strategy_account_currency => S.AccountCurrency;
         public double strategy_avg_trade => S.ClosedTrades.Count == 0 ? double.NaN : S.NetProfit / S.ClosedTrades.Count;
         public double strategy_avg_trade_percent => S.AvgTradePercent(t => true);
-        public double strategy_avg_winning_trade => S.AvgTrade(t => t.Profit > 0);
+        public double strategy_avg_winning_trade => S.WinTrades == 0 ? double.NaN : S.GrossProfit / S.WinTrades;
         public double strategy_avg_winning_trade_percent => S.AvgTradePercent(t => t.Profit > 0);
-        public double strategy_avg_losing_trade => S.AvgTrade(t => t.Profit < 0);
+        /// <summary>strategy.avg_losing_trade: the published gross loss (with the open trades' entry fees) per losing
+        /// trade, positive (PyneCore lib/strategy avg_losing_trade, measured on BINANCE:BTCUSDT 30m: one losing trade of
+        /// 602.31064 and a short open at 186.8205 commission report 789.13114).</summary>
+        public double strategy_avg_losing_trade => S.LossTrades == 0 ? double.NaN : S.PublishedGrossLoss / S.LossTrades;
         public double strategy_avg_losing_trade_percent => S.AvgTradePercent(t => t.Profit < 0);
         public double strategy_opentrades_capital_held => S.CapitalHeld;
         public string strategy_long => "long";
