@@ -761,6 +761,79 @@ namespace QuantroLean.Pine.Runtime
             if (PositionSize != 0)
                 CheckMarginCall(o, PositionSize < 0, atOpen: true);
             SamplePath(0, o);
+            _legOpen = o;
+            if (Magnifier is { } magnifier)
+            {
+                MagnifiedBar(magnifier, o, cl);
+                return;
+            }
+            WalkPath(o, h, l, cl);
+            SamplePath(3, cl);
+            UpdateExtremes(h, l);
+        }
+
+        /// <summary>The bar magnifier of the run (strategy(use_bar_magnifier=true)), null without it.</summary>
+        public PineBarMagnifier? Magnifier { get; set; }
+
+        /// <summary>True for the strategy of a requested context whose script declares the bar magnifier: it runs without
+        /// it, and the script's reads of its values are refused (PineContext.StrategyRead).</summary>
+        public bool MagnifierInRequest { get; set; }
+
+        /// <summary>The price a walk treats as an open: a stop or limit beyond it fills there (the chart bar's open, or a
+        /// lower-timeframe bar's open under the magnifier).</summary>
+        private double _legOpen = double.NaN;
+        /// <summary>True while the magnifier walks a chart bar's lower-timeframe bars.</summary>
+        private bool _magnifying;
+
+        /// <summary>
+        /// A chart bar under the bar magnifier (PyneCore lib/strategy process_orders_magnified): the market orders, the
+        /// margin check and the gaps at the chart bar's open as without it (TradingView fills a market entry at the
+        /// chart bar's open, not at the first lower-timeframe bar's, which may open a minute earlier: pineforge probe
+        /// barstate-isconfirmed-magnifier-on-01a, 876 of 876 entries and exits as without the magnifier), then the
+        /// stop, limit and trailing orders on each lower-timeframe bar in turn along its own assumed path, a stop or
+        /// limit beyond its open filling there (PyneCore _check_high/_check_low, the leg start clamp), and last the
+        /// chart bar's close as a point of its own, a stop or limit beyond it filling at the close: a chart bar opening
+        /// on the hour or the half hour ends a minute after its last 2-minute bar, and TradingView's lists of the
+        /// pineforge probes magnifier-tick-dist-endpoints-01 and -rsi-cross-08a fill a sell stop at 3594.98 at that
+        /// bar's close 3592.65 (lowest 2-minute low 3601.19) and one at 3560.205 at the close 3557.19 (lowest
+        /// 3560.54), on that bar. The excursions and the equity extremes come from the lower-timeframe bars (see
+        /// <see cref="PineBarMagnifier"/>). A margin call on the way is not measured with the magnifier: refused.
+        /// </summary>
+        private void MagnifiedBar(PineBarMagnifier magnifier, double open, double close)
+        {
+            var (first, count) = magnifier.Of(_c.Bar, _c);
+            var sub = magnifier.Bars;
+            Walk(open, open);
+            double high = double.NegativeInfinity, low = double.PositiveInfinity;
+            _magnifying = true;
+            try
+            {
+                for (int k = first; k < first + count; k++)
+                {
+                    double so = sub.Open[k], sh = sub.High[k], sl = sub.Low[k], sc = sub.Close[k];
+                    _legOpen = so;
+                    if (WalkPath(so, sh, sl, sc))
+                        throw new PineNotSupportedException("a margin call deferred on a lower-timeframe bar of the bar magnifier (not measured)");
+                    SamplePath(2, sc);
+                    high = Math.Max(high, sh);
+                    low = Math.Min(low, sl);
+                }
+                _legOpen = close;
+                Walk(close, close);
+            }
+            finally
+            {
+                _magnifying = false;
+                _legOpen = open;
+            }
+            SamplePath(3, close);
+            UpdateExtremes(high, low);
+        }
+
+        /// <summary>Walks the stop, limit and exit orders along one bar's assumed path and checks the margin on the
+        /// way; true when a margin call was deferred to the close, which stops the walk.</summary>
+        private bool WalkPath(double o, double h, double l, double cl)
+        {
             // The intrabar path: open, the extreme nearer to the open, the other extreme, close.
             bool highFirst = Math.Abs(h - o) < Math.Abs(o - l);
             double near = highFirst ? h : l, far = highFirst ? l : h;
@@ -790,8 +863,7 @@ namespace QuantroLean.Pine.Runtime
             SamplePath(2, far);
             if (!deferred)
                 Walk(far, cl);
-            SamplePath(3, cl);
-            UpdateExtremes(h, l);
+            return deferred;
         }
 
         /// <summary>Called after the script ran on a bar (equity statistics at the close).</summary>
@@ -1050,6 +1122,8 @@ namespace QuantroLean.Pine.Runtime
             // lib/strategy _fill_margin_call, _apply_mc_ghosts): not implemented.
             if (Settings.CloseEntriesRule == "ANY")
                 throw new PineNotSupportedException("a margin call under close_entries_rule=\"ANY\"");
+            if (_magnifying)
+                throw new PineNotSupportedException("a margin call on a lower-timeframe bar of the bar magnifier (not measured)");
             CloseQuantity(OpenTrades.ToList(), size, price, null, "Margin call");
         }
 
@@ -1187,7 +1261,10 @@ namespace QuantroLean.Pine.Runtime
                     best = (fillPrice, fill, level);
                 }
             }
-            bool atOpen = a == _c.open;
+            // Under the magnifier a lower-timeframe bar's open is an open too, but a fill there is a plain fill at that
+            // price: neither the gap's quantity nor its margin check (PyneCore's leg start clamp; its gaps are the
+            // chart bar's open only).
+            bool atOpen = a == _legOpen, gapFill = !_magnifying;
             // A sell stop exactly at the open fills after a buy stop there, whichever the script placed first and
             // whichever way the bar moves first (TradingView's list of the pineforge probe order-dual-stop-open-tie-01:
             // 392 of 392 bars opening on both stops filled the buy first).
@@ -1209,7 +1286,7 @@ namespace QuantroLean.Pine.Runtime
                             if (double.IsNaN(order.Limit))
                             {
                                 _orders.Remove(order);
-                                Execute(order, Slip(p, order.Direction), gapped);
+                                Execute(order, Slip(p, order.Direction), gapped && gapFill);
                             }
                             else if (order.Direction > 0 ? order.Limit >= p : order.Limit <= p)
                             {
@@ -1218,7 +1295,7 @@ namespace QuantroLean.Pine.Runtime
                                 // TradingView's list of the pineforge probe order-harbor-stop-limit-01: a buy stop at
                                 // 1820.00 with its limit at 1822.78 and slippage 1 fills at 1820.00).
                                 _orders.Remove(order);
-                                Execute(order, p, gapped);
+                                Execute(order, p, gapped && gapFill);
                             }
                             else
                                 order.StopTriggered = true;
@@ -1237,7 +1314,7 @@ namespace QuantroLean.Pine.Runtime
                         Consider(level, level, p =>
                         {
                             _orders.Remove(order);
-                            Execute(order, p, gapped);
+                            Execute(order, p, gapped && gapFill);
                         });
                     }
                 }

@@ -362,6 +362,22 @@ as on its 179 bars where both exits hit their shared stop. `strategy.equity`,
 corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
 `docs/TESTING.md`, step 12).
 
+The bar magnifier (`strategy(use_bar_magnifier=true)`, `PineRuntime/Core/Magnifier.cs`) walks each chart bar's bars of
+the lower timeframe from TradingView's Help Center table ("What is bar magnifier backtesting mode": 15 to 29 minutes
+use 2 minutes, 60 uses 10, 1D uses 60, ...), built from a feed of the chart's symbol and refused without one. A
+lower-timeframe bar belongs to the chart bar its last instant falls into (TradingView's list of the pineforge probe
+barstate-isconfirmed-magnifier-on-01a: the excursions of 867 of 876 trades are the extremes of the 2-minute bars
+assigned that way, the other 9 one cent wider, against 717 by the first minute). A chart bar is walked as: the market
+orders, the margin check and the gaps at the chart bar's open, as without the magnifier; then the stop, limit and
+trailing orders on each lower-timeframe bar along its own assumed path, a stop or limit beyond its open filling there
+(PyneCore's leg start clamp); last the chart bar's close as a point, a stop or limit beyond it filling at the close (a
+bar opening on the hour or the half hour ends a minute after its last 2-minute bar). The five magnified probes of the
+corpus pair every trade exactly. A requested context runs the strategy without the magnifier and a strategy value read
+there is refused (whether TradingView magnifies a requested context is not measured). A margin call on a
+lower-timeframe bar is refused (not measured), and so is a run of
+more lower-timeframe bars than TradingView is measured to magnify (286,500: the probes prove the magnifier from the
+chart bar of 2025-04-01 02:15 UTC to the end of their lists; the Help Center names a cap of 200,000).
+
 ### Lean host (`PineHost`, `PineLauncher`)
 
 `PineScriptAlgorithm : QCAlgorithm` (`src/Pine/PineHost`), configured like the NinjaShim host through Lean's
@@ -536,7 +552,8 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   (another symbol, a lower timeframe, financial data) or a setting whose effect is not measured yet;
   49 stop on a Pine runtime error, 36 of them the script's own `runtime.error()`; 126 are unsupported
   (libraries, as in the binder); 2 pass the time limit. pineforge: 290 of 320 run
-  (80,539 trades), 30 are refused (lower timeframes, the bar magnifier, `calc_on_order_fills`, `strategy.risk.*` limits).
+  (80,539 trades), 30 are refused (lower timeframes, the bar magnifier, `calc_on_order_fills`, `strategy.risk.*` limits;
+  the bar magnifier runs since 09.12.2026 where a feed builds its lower timeframe).
   Documentation examples: 647 of 761 run. No script ends in a generator fault or a crash (`docs/TESTING.md`, step 12).
   Trade-by-trade verification against TradingView's own lists is the next step.
 - Lean host (09.12.2026): `src/Pine/examples/sma_cross.pine` on TradingView's 8522 daily SPY bars runs through Lean

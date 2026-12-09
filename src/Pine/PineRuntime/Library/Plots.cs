@@ -100,10 +100,15 @@ namespace QuantroLean.Pine.Runtime
             if (calc_on_order_fills)
                 throw new PineNotSupportedException("strategy(calc_on_order_fills=true)");
             CheckCalcBarsCount("strategy", calc_bars_count);
-            if (use_bar_magnifier)
-                throw new PineNotSupportedException("strategy(use_bar_magnifier=true)");
             Declare(C, "strategy", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
             var e = new StrategyEngine();
+            // The broker emulator walks the chart bars' lower-timeframe bars (PineBarMagnifier); without bars of that
+            // timeframe in the run the strategy is refused. A requested context runs its strategy without it, and a read
+            // of its values there is refused (PineContext.StrategyRead).
+            if (use_bar_magnifier && C.IsSecurity)
+                e.MagnifierInRequest = true;
+            else if (use_bar_magnifier)
+                e.Magnifier = PineBarMagnifier.Build(C);
             var s = e.Settings;
             s.Pyramiding = double.IsNaN(pyramiding) ? 1 : Math.Max(1, (int)pyramiding);
             s.BacktestFillLimitsAssumption = double.IsNaN(backtest_fill_limits_assumption) ? 0 : backtest_fill_limits_assumption;
@@ -283,13 +288,13 @@ namespace QuantroLean.Pine.Runtime
 
         static bool SameCurrency(PineContext C, string fn)
         {
-            var e = S(C, fn);
+            var e = C.StrategyRead(fn);
             if (e.AccountCurrency != C.Symbol.Currency)
                 throw new PineNotSupportedException($"{fn} between {C.Symbol.Currency} and {e.AccountCurrency}");
             return true;
         }
 
-        public static double strategy_default_entry_qty(PineContext C, double fill_price) => S(C, "strategy.default_entry_qty").DefaultQty(fill_price);
+        public static double strategy_default_entry_qty(PineContext C, double fill_price) => C.StrategyRead("strategy.default_entry_qty").DefaultQty(fill_price);
 
         // ---- trade accessors ----
 
@@ -302,7 +307,7 @@ namespace QuantroLean.Pine.Runtime
 
         static StrategyTrade? Trade(PineContext C, double trade_num, bool open, string fn)
         {
-            var s = S(C, fn);
+            var s = C.StrategyRead(fn);
             var list = open ? s.OpenTrades : s.ClosedTrades;
             int i = double.IsNaN(trade_num) ? -1 : (int)trade_num;
             if (!open && i >= 0 && i < list.Count && i < s.ClosedTrades.Count + s.OpenTrades.Count - (TradeLimit - 1))

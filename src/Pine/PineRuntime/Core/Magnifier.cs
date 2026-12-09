@@ -1,0 +1,140 @@
+/*
+MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+
+namespace QuantroLean.Pine.Runtime
+{
+    /// <summary>
+    /// TradingView's bar magnifier (strategy(use_bar_magnifier=true)): the broker emulator walks the bars of a lower
+    /// timeframe inside each chart bar instead of the chart bar's assumed path.
+    /// <para>The lower timeframe follows the chart's (TradingView Help Center, "What is bar magnifier backtesting
+    /// mode": 15 minutes and up to 29 use 2 minutes, 60 uses 10, 1D uses 60, ...). Its bars are built from the run's
+    /// feed of the chart's symbol like a requested timeframe (from the session start), and each belongs to the chart
+    /// bar its last instant falls into: TradingView's list of the pineforge probe barstate-isconfirmed-magnifier-on-01a
+    /// (BINANCE:ETHUSDT.P 15m) differs from its twin without the magnifier only in the trades' excursions, and those
+    /// are the extremes of the 2-minute bars assigned that way for 867 of its 876 trades (the other 9 one cent wider,
+    /// the feed's own data), against 717 when a bar is assigned by its first minute: the window of 02:15 UTC starts
+    /// with the bar of 02:14. The same assignment as PyneCore core/bar_magnifier.py gives a lower-timeframe bar of a
+    /// daily chart.</para>
+    /// <para>The help center names a cap of 200,000 lower-timeframe bars, before which the first trades are not
+    /// magnified; that probe proves the magnifier on 84 trades from the chart bar of 2025-04-01 02:15 UTC to the end
+    /// of its list (2026-05-04 00:00 UTC), 286,500 two-minute bars. A run with more lower-timeframe bars is refused:
+    /// where TradingView stops magnifying is not measured.</para>
+    /// </summary>
+    public sealed class PineBarMagnifier
+    {
+        /// <summary>The lower-timeframe bars TradingView is measured to magnify back from a chart's end (see above).</summary>
+        public const int MeasuredBars = 286_500;
+
+        /// <summary>The lower-timeframe bars a run may magnify before it is refused: <see cref="MeasuredBars"/>; a
+        /// comparison with a TradingView list may raise it to learn from the list whether TradingView magnified more
+        /// (the run test's <c>--bar-magnifier-bars</c>).</summary>
+        public static int MaxBars { get; set; } = MeasuredBars;
+
+        /// <summary>The help center's table: from this chart timeframe (seconds) up to the next row, this lower one.</summary>
+        private static readonly (double ChartSeconds, string Intrabar)[] Table =
+        {
+            (1, "1S"), (30, "5S"), (60, "10S"), (300, "30S"), (600, "1"), (900, "2"), (1800, "5"), (3600, "10"),
+            (14400, "30"), (86400, "60"), (259200, "240"), (604800, "1D"),
+        };
+
+        /// <summary>The lower-timeframe bars.</summary>
+        public PineBars Bars { get; }
+        /// <summary>Their timeframe.</summary>
+        public PineTimeframe Timeframe { get; }
+        private readonly int[] _first, _count;
+
+        private PineBarMagnifier(PineBars bars, PineTimeframe timeframe, int[] first, int[] count)
+        {
+            Bars = bars;
+            Timeframe = timeframe;
+            _first = first;
+            _count = count;
+        }
+
+        /// <summary>The lower timeframe TradingView magnifies a chart timeframe with.</summary>
+        public static PineTimeframe IntrabarTimeframe(PineTimeframe chart)
+        {
+            if (chart.IsTicks)
+                throw new PineNotSupportedException("the bar magnifier on a tick chart (its lower timeframe is in ticks)");
+            string intrabar = Table[0].Intrabar;
+            foreach (var (seconds, tf) in Table)
+                if (chart.Seconds >= seconds)
+                    intrabar = tf;
+            return PineTimeframe.Parse(intrabar);
+        }
+
+        /// <summary>The magnifier of the chart's bars (the script's own context; a requested context runs its strategy
+        /// without one), built from the run's feed of the chart's symbol; refused when no feed builds the lower
+        /// timeframe.</summary>
+        public static PineBarMagnifier Build(PineContext C)
+        {
+            var chart = C;
+            var tf = IntrabarTimeframe(chart.Timeframe);
+            PineFeeds.Feed? best = null;
+            if (C.Feeds is { } feeds)
+                foreach (var f in feeds.All)
+                    if (f.Symbol.TickerId == chart.Symbol.TickerId
+                        && (PineFeeds.Same(f.Timeframe, tf) || PineFeeds.Builds(f.Timeframe, tf))
+                        && (best is null || f.Timeframe.Seconds > best.Timeframe.Seconds))
+                        best = f;
+            if (best is null)
+                throw new PineNotSupportedException($"strategy(use_bar_magnifier=true) on {chart.Timeframe.Period(C.Version)}: no bars of {chart.Symbol.TickerId} in this run build its lower timeframe {tf.Period(C.Version)}");
+            lock (C.Chart.FeedsRead)
+                C.Chart.FeedsRead.Add(best);
+            var source = new PineContext(PineContext.FindZone(best.Symbol.Timezone)) { Bars = best.Bars, Timeframe = best.Timeframe, Symbol = best.Symbol };
+            var sub = PineFeeds.Same(best.Timeframe, tf) ? best.Bars : PineCalendar.Aggregate(source, tf);
+            var bars = chart.Bars;
+            var first = new int[bars.Count];
+            var count = new int[bars.Count];
+            Array.Fill(first, -1);
+            int assigned = 0;
+            for (int j = 0; j < sub.Count; j++)
+            {
+                long last = sub.TimeClose[j] - 1;
+                int i = PineCalendar.LastAtOrBefore(bars.Time, bars.Count, last);
+                if (i < 0 || last >= bars.TimeClose[i])
+                    continue;
+                if (first[i] < 0)
+                    first[i] = j;
+                else if (first[i] + count[i] != j)
+                    throw new PineRuntimeException($"bar magnifier: the lower-timeframe bars of the chart bar {i} are not consecutive");
+                count[i]++;
+                assigned++;
+            }
+            if (assigned > MaxBars)
+                throw new PineNotSupportedException($"the bar magnifier over {assigned} lower-timeframe bars (TradingView is measured to magnify {MeasuredBars}; where it stops is not measured)");
+            return new PineBarMagnifier(sub, tf, first, count);
+        }
+
+        /// <summary>The lower-timeframe bars of a chart bar: the index of the first and their number; refused when it
+        /// has none.</summary>
+        public (int First, int Count) Of(int chartBar, PineContext C)
+        {
+            if (chartBar >= _first.Length || _first[chartBar] < 0)
+                throw new PineNotSupportedException($"the bar magnifier on the chart bar at {C.Local(C.Bars.Time[chartBar]):yyyy-MM-dd HH:mm} (no lower-timeframe bars of it in this run)");
+            return (_first[chartBar], _count[chartBar]);
+        }
+    }
+}

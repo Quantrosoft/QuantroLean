@@ -31,9 +31,9 @@ stays outside this repository and is passed by path.
         (series_starts: a probe's `inputs.json` `ohlcv_start_ms` when it is a capture start, else each of the corpus's
         capture starts that lies before TradingView's first entry, or the whole feed where none does, and the UTC
         midnight of that entry's day), the 1-minute feed for the probes that read a lower
-        timeframe, one folder of probes per chart and start (<work>/probes/<key>/<probe>/strategy.pine) and
-        <work>/runs.txt, one run-test argument list per folder (--bars, --trades <work>/trades/<key>, --feed, the
-        folder).
+        timeframe or declare the bar magnifier (its 2-minute bars are built from it), one folder of probes per chart and start (<work>/probes/<key>/<probe>/strategy.pine) and
+        <work>/runs.txt, one run-test argument list per folder (--bars, --trades <work>/trades/<key>, --feed,
+        --bar-magnifier-bars for a folder with a magnified probe, the folder).
     pineforge_parity.py compare <corpus> <work> [--details N]
         reads <work>/trades/<key>/<probe>__strategy.csv (the run test's --trades) and every probe's TradingView list,
         takes per probe the start under which the run has the fewest trades before TradingView's first entry (the
@@ -46,13 +46,14 @@ entry prices within 3 USDT. A probe is `exact` when every trade pairs, with the 
 price within 1e-9 and size within 1e-9, `close` when the counts are equal, every TradingView trade pairs and the 90th
 percentiles of the relative differences are at most 0.01 % (entry and exit price) and 1 % (net profit, trades with a
 TradingView profit above 0.01), else `differs`. Probes whose TradingView list was taken with inputs or strategy
-properties other than the script's defaults, or with the bar magnifier, are `skipped` (the run test runs the
-defaults on chart bars).
+properties other than the script's defaults, or with a bar magnifier setting other than the script's declaration,
+are `skipped` (the run test runs the script's declaration).
 """
 import bisect
 import csv
 import decimal
 import json
+import re
 import shutil
 import statistics
 import sys
@@ -126,11 +127,16 @@ def series_starts(d, meta):
     return starts if captures else [None] + starts
 
 
-def skip_reason(meta):
+def magnified(d):
+    """True when the script declares the bar magnifier (strategy(use_bar_magnifier=true))."""
+    return re.search(r"use_bar_magnifier\s*=\s*true", (d / "strategy.pine").read_text(encoding="utf-8")) is not None
+
+
+def skip_reason(d, meta):
     """Why a probe cannot be compared with a run of the script's defaults on chart bars, or None."""
     overrides = meta.get("runtime_overrides", {})
-    if overrides.get("bar_magnifier"):
-        return "bar magnifier"
+    if "bar_magnifier" in overrides and bool(overrides["bar_magnifier"]) != magnified(d):
+        return "bar magnifier set apart from the script's declaration"
     if meta.get("strategy_overrides"):
         return "strategy properties overridden"
     known = {"tv_trades_csv_tz", "script_tf", "ohlcv_csv", "input_tf", "ohlcv_start_ms", "runtime_overrides",
@@ -192,7 +198,8 @@ def prepare(corpus, work):
     print(f"[PARITY] 15m chart: {len(chart)} bars")
     groups = {}
     for d, meta in probes(corpus):
-        lower = meta.get("input_tf") == "1" or "ohlcv_ETH-USDT-USDT_1m" in meta.get("ohlcv_csv", "")
+        lower = (meta.get("input_tf") == "1" or "ohlcv_ETH-USDT-USDT_1m" in meta.get("ohlcv_csv", "")
+                 or magnified(d))
         for start in series_starts(d, meta):
             key = ("from" + str(start) if start else "full") + ("_1m" if lower else "")
             groups.setdefault(key, []).append(d)
@@ -214,6 +221,10 @@ def prepare(corpus, work):
         args = ["--bars", str(bars), "--trades", str(work / "trades" / key)]
         if key.endswith("_1m"):
             args += ["--feed", str(feeds / "ETHUSDT_1.csv")]
+        # The whole chart magnified, also its first day before the bars TradingView's lists prove magnified: the
+        # comparison shows whether TradingView magnified them too (PineBarMagnifier.MeasuredBars).
+        if any(magnified(d) for d in dirs):
+            args += ["--bar-magnifier-bars", "1000000"]
         runs.append(" ".join(args + [str(folder)]))
         print(f"[PARITY] {key}: {len(dirs)} probes")
     (work / "runs.txt").write_text("\n".join(runs) + "\n", encoding="utf-8", newline="\n")
@@ -319,7 +330,7 @@ def compare(corpus, work, details):
     counts = {}
     lines = []
     for d, meta in probes(corpus):
-        reason = skip_reason(meta)
+        reason = skip_reason(d, meta)
         name = d.name
         candidates = sorted(work.glob(f"trades/*/{name}__strategy.csv"))
         tv_csv = d / meta.get("tv_trades_csv", "tv_trades.csv")

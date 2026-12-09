@@ -342,7 +342,17 @@ namespace QuantroLean.Pine.Runtime
 
         // A library may read strategy.* (TradingView's own "Strategy" library does at its top level), but what those values
         // are when the library runs on a chart by itself is not measured yet: refused there, a runtime error elsewhere.
-        private StrategyEngine S => Strategy ?? throw NoStrategy();
+        private StrategyEngine S => StrategyRead();
+
+        /// <summary>The strategy whose values the script reads; refused in a requested context of a strategy with the bar
+        /// magnifier, which runs there without it: whether TradingView magnifies a requested context is not measured.</summary>
+        internal StrategyEngine StrategyRead(string? fn = null)
+        {
+            var s = Strategy ?? throw NoStrategy(fn);
+            if (s.MagnifierInRequest)
+                throw new PineNotSupportedException($"{fn ?? "strategy.*"} read in a requested context of a strategy with use_bar_magnifier=true (whether TradingView magnifies there is not measured)");
+            return s;
+        }
         internal Exception NoStrategy(string? fn = null) => Declaration.Kind == "library"
             ? new PineNotSupportedException($"{fn ?? "strategy.*"} in a library that runs on its own (TradingView's values there are not measured yet)")
             : new PineRuntimeException(fn is null ? "strategy.* needs a strategy() script" : $"'{fn}' can only be used in a strategy.");

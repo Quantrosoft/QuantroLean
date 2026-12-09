@@ -65,7 +65,10 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>&lt;parent folder&gt;__&lt;name&gt;.csv</c>, to compare it with TradingView's; <c>--evaluate-all-requests</c> gives every
     /// request.security() call site a requested context of its own that runs every global statement up to its call and
     /// evaluates every request in it, also what its expression does not depend on, which the runtime otherwise skips (a
-    /// run with and one without it must have the same fingerprints).
+    /// run with and one without it must have the same fingerprints). <c>--bar-magnifier-bars N</c> lets the bar
+    /// magnifier walk up to N lower-timeframe bars instead of the measured <see cref="PineBarMagnifier.MeasuredBars"/>:
+    /// a measurement aid for a comparison with a TradingView list, which then shows whether TradingView magnified the
+    /// run's earlier bars too.
     /// <c>--feed &lt;csv&gt;</c> (repeatable) adds bars of another timeframe or symbol for request.security() and
     /// request.security_lower_tf(), in the CSV form of <c>--bars</c>, with the symbol in <c>&lt;csv&gt;.json</c>
     /// (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>, <c>type</c>, <c>currency</c>, <c>basecurrency</c>,
@@ -114,13 +117,14 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--fingerprints": fingerprints = args[++i]; break;
                     case "--trades": tradesDir = args[++i]; break;
                     case "--evaluate-all-requests": evaluateAllRequests = true; break;
+                    case "--bar-magnifier-bars": PineBarMagnifier.MaxBars = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--feed": feedPaths.Add(args[++i]); break;
                     default: inputs.Add(args[i]); break;
                 }
             }
             if (barsPath is null || inputs.Count == 0)
             {
-                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--trades <dir>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...");
+                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--trades <dir>] [--evaluate-all-requests] [--bar-magnifier-bars N] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...");
                 return 2;
             }
 
