@@ -1395,11 +1395,24 @@ namespace QuantroLean.Pine.CodeGen
                         return new Code("default", type);
                     }
                 }
+                // An argument given twice (by position and by name, or twice by name) compiles on TradingView, but
+                // which of the two values it uses is not measured: the call runs only when both are the same code.
+                bool twice = !parameters[index].Variadic && assigned[index] is not null;
+                if (twice && site is not null && parameters[index].Name == "expression")
+                {
+                    Unsupported(call, $"'{f.Name}' given the argument 'expression' twice (which one TradingView requests is not measured)");
+                    return new Code("default", type);
+                }
                 // A requested expression runs in the requested context: it becomes a lambda (a method of the script
                 // when it is evaluated apart).
                 Code code = site is not null && parameters[index].Name == "expression"
                     ? site.Evaluated ? EmitRequestMethod(value, b, site.Number) : EmitLambda(value, b)
                     : EmitExpr(value, b);
+                if (twice && assigned[index]![0].Code.Text != code.Text)
+                {
+                    Unsupported(call, $"'{f.Name}' given the argument '{parameters[index].Name}' twice with different values (which one TradingView uses is not measured)");
+                    return new Code("default", type);
+                }
                 if (parameters[index].Variadic)
                     (assigned[index] ??= new List<(Expression, Code)>()).Add((value, code));
                 else
