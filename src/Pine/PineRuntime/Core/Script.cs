@@ -216,6 +216,12 @@ namespace QuantroLean.Pine.Runtime
             c.Plan = script.Requests;
             script.Declare();
             declared?.Invoke(c);
+            if (c.ScriptTimeframe is not null && ReferenceEquals(c.Chart, c))
+            {
+                // indicator(timeframe=...): the script runs on the bars of its timeframe and its plots are mapped back.
+                P.RunScriptTimeframe(c);
+                return;
+            }
             int i = 0;
             try
             {

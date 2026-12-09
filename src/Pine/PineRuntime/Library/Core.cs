@@ -591,17 +591,29 @@ namespace QuantroLean.Pine.Runtime
                         throw new PineNotSupportedException($"str.format() with the format type '{type}' (not measured)");
                 }
             }
-            if (value is System.Collections.IEnumerable e && value is not string)
+            // MessageFormat prints an array as Java's List.toString: a float element as Java's Double.toString (1.0), an
+            // int element as its digits (PyneCore test_018, measured); the generated code marks an array<int>.
+            if (value is PineIntElements ints)
             {
-                // MessageFormat prints a float element as Java's Double.toString (1.0) and an int element as its digits
-                // (PyneCore test_018, measured); the element type is not known at run time here.
-                var items = e.Cast<object?>().ToList();
-                if (items.Any(x => x is double))
-                    throw new PineNotSupportedException("str.format() of an array of numbers (int and float elements print differently)");
-                return "[" + string.Join(", ", items.Select(FormatValue)) + "]";
+                if (ints.Array is null)
+                    return FormatValue(null);
+                return "[" + string.Join(", ", ints.Array.Items.Select(v => double.IsNaN(v)
+                    ? throw new PineNotSupportedException("str.format() of an array<int> with an na element (its text is not measured)")
+                    : ((long)v).ToString(CultureInfo.InvariantCulture))) + "]";
             }
+            if (value is System.Collections.IEnumerable e && value is not string)
+                return "[" + string.Join(", ", e.Cast<object?>().Select(x => x is double dx ? NumberText.JavaDouble(dx) : FormatValue(x))) + "]";
             return FormatValue(value);
         }
+
+        /// <summary>An array&lt;int&gt; argument of str.format() (the generated code marks it; its elements are doubles at
+        /// run time).</summary>
+        public sealed class PineIntElements
+        {
+            public PineArray<double>? Array;
+        }
+
+        public static PineIntElements IntElements(PineArray<double>? array) => new PineIntElements { Array = array };
 
         /// <summary>str.format_time(): Java's SimpleDateFormat letters in the exchange time zone (or the given
         /// one). An na time formats as 0, the epoch (PyneCore lib/string.py, measured on TradingView in v5 and v6:

@@ -43,9 +43,18 @@ namespace QuantroLean.Pine.Runtime
             double max_polylines_count = 50, bool linktoseries = false, double calc_bars_count = 0, bool dynamic_requests = false,
             bool behind_chart = false)
         {
-            // indicator(timeframe=...) re-runs the whole script on another timeframe; not built yet, so refused.
-            if (!string.IsNullOrEmpty(timeframe) && timeframe != C.timeframe_period)
-                throw new PineNotSupportedException("indicator(timeframe=...) on a timeframe other than the chart's");
+            // indicator(timeframe=...) runs the whole script on the bars of that timeframe (the runner does it after
+            // the declaration, PineRuntime/Library/ScriptTimeframe.cs). Only the chart's context switches: the
+            // script's own run there declares it again.
+            if (!string.IsNullOrEmpty(timeframe) && ReferenceEquals(C.Chart, C))
+            {
+                var tf = PineTimeframe.Parse(timeframe);
+                if (!PineFeeds.Same(tf, C.Timeframe))
+                {
+                    C.ScriptTimeframe = tf;
+                    C.ScriptTimeframeGaps = timeframe_gaps;
+                }
+            }
             CheckCalcBarsCount("indicator", calc_bars_count);
             Declare(C, "indicator", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
         }

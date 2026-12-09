@@ -326,4 +326,15 @@ check(str.tostring(array.from(1.23456, 2.0), "#.##") == "[1.23, 2]", "an array p
 check(str.tostring(array.from(0.5, 1500.0), format.volume) == "[1, 1.5K]", "an array prints its elements with format.volume")
 check(str.tostring(matrix.new<float>(2, 2, 1.5)) == "[1.5, 1.5]\n[1.5, 1.5]", "a matrix prints one row per line")
 check(str.tostring(matrix.new<float>(0, 0)) == "", "an empty matrix prints nothing")
+// str.format() prints an array argument as Java's List.toString: a float element as Double.toString, an int element by
+// its static type without ".0" (PyneCore test_018 __test_str_format_arrays__).
+check(str.format("{0}", array.from(1.0, 2.5, 1234.5678, 1e21, -0.0, 1.0 / 3.0, 0.0005)) == "[1.0, 2.5, 1234.5678, 1.0E21, -0.0, 0.3333333333333333, 5.0E-4]", "str.format prints a float array element as Java's Double.toString")
+check(str.format("{0}", array.from(1, -3, 1000000)) == "[1, -3, 1000000]", "str.format prints an int array element as its digits")
+check(str.format("{0}", array.from(true, false)) == "[true, false]", "str.format prints a bool array")
+check(str.format("{0}", array.from("a", "b c")) == "[a, b c]", "str.format prints a string array")
+check(str.format("{0}", array.new<float>(2, na)) == "[NaN, NaN]", "str.format prints an na float element as NaN")
+// An unquoted '%' in a str.format pattern is DecimalFormat's percent sign, the multiplier of the measured percent style
+// ('#,##0%': 1234.5 is 123,450%); MessageFormat passes the pattern with its leading space.
+check(str.format("{0,number,#.##%}", 0.125) == "12.5%", "str.format's '%' in a pattern multiplies by 100")
+check(str.format("{0, number, #.##%}", 0.5) == " 50%", "str.format keeps the pattern's leading space")
 plot(close)

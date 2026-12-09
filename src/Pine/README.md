@@ -255,6 +255,19 @@ timeframe below its own (the chart's daily bars inside a weekly child), and chil
 run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/PineFeeds` writes such feeds from
 Binance's published kline files.
 
+`indicator(timeframe=...)` (and v4's `study(resolution=...)`) runs the whole script on bars of that timeframe and shows
+its plots on the chart (`PineRuntime/Library/ScriptTimeframe.cs`). The reference says it "adds multi-timeframe
+functionality to simple scripts", that it cannot be used with drawings, and of `timeframe_gaps` that a value "only
+appears on a chart bar when the higher timeframe value becomes available, otherwise na is returned"; PyneSys measured
+(PyneCore tests `t90_script_timeframe`) that the body runs once per bar of the script timeframe (bar_index, history and
+the `ta.*` state advance per such bar), that `timeframe.period` and `timeframe.main_period` name the script timeframe,
+and that a timeframe below the chart's shows the last of its bars inside the chart bar. So the script runs as a context
+of its own on the bars of its timeframe (from the feeds, as for a request, cut to the chart's span), requests inside it
+see the chart's bars and feeds, and each chart bar shows the value of the last script bar closed by its close, as a
+request with `lookahead_off` reads it; with `timeframe_gaps` true (the default) a chart bar that closes no new script
+bar shows `na`. The chart's own timeframe ("1D" on a D chart) is the plain run. Refused: a script with drawings (the
+reference), a log or `alert()` call (where TradingView places them is not measured), and a timeframe no feed serves.
+
 ### Runtime library (`PineRuntime`, in)
 
 `Series<T>`, `na` arithmetic, the `ta.*` kernels (incremental: sliding sums, Wilder RMA, monotonic deques for
@@ -324,12 +337,18 @@ mask it rounds those digits half up and never signs a zero result (`-0.001` with
 integer part, `.5`); `format.mintick` rounds to whole ticks half away from zero, `format.percent` adds two decimals
 and `%`, `format.volume` picks K, M, B or T; an array prints its elements with the same format, a matrix one line per
 row. `str.format` is Java's DecimalFormat: `{0}` and `{0,number}` are `#,##0.###`, ties are decided on the double's
-exact value and go to the even digit (`2.675` with `#.##` is `2.67`), the sign stays on a zero result (`-0`).
-Refused, as not measured: `format.price` and `format.inherit` of a finite number, a mask mixing required and optional
-decimals or ending in a bare point for `str.tostring`, unquoted `%`, `‰`, `¤` or an exponent in a pattern, a negative
-amount in the currency style and an array of numbers in `str.format` (TradingView prints int and float elements
-differently). Every such case is checked by `tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`,
-step 12).
+exact value and go to the even digit (`2.675` with `#.##` is `2.67`), the sign stays on a zero result (`-0`); its
+percent style is DecimalFormat's `#,##0%`, which multiplies by 100 (`1234.5` is `123,450%`, measured), and so an
+unquoted `%` in a pattern multiplies the same way (`#.##%` of `0.125` is `12.5%`); the pattern keeps its leading space
+(`{0, number, #.#}` prints one). An array argument prints as Java's list: a float element as Java's
+`Double.toString` (`1.0`, `1.0E21`, `5.0E-4`, `-0.0`, `NaN`), an element of an `array<int>` as its digits, by the
+argument's type (PyneCore `t05_string` test 018, measured; the generator marks an `array<int>` argument, since both are
+doubles at run time). Refused, as not measured: `format.price` and `format.inherit` of a finite number, a mask mixing
+required and optional decimals or ending in a bare point for `str.tostring`, `%` in a `str.tostring` mask, two `%` or
+one only in the negative subpattern, `‰`, `¤` or an exponent in a pattern, a negative amount in the currency style, and
+in an array argument of `str.format` an infinite or subnormal float element (TradingView's older Java prints other
+digits for some subnormals) or an `na` int element. Every such case is checked by
+`tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`, step 12).
 
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on

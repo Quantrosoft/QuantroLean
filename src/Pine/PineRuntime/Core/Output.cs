@@ -132,6 +132,8 @@ namespace QuantroLean.Pine.Runtime
         public readonly List<string> Alerts = new List<string>();
         public readonly List<string> Logs = new List<string>();
         public long AlertConditionHits;
+        /// <summary>How many drawings the run created (also those deleted since).</summary>
+        public int DrawingsCreated;
         public bool RecordPlots { get; set; } = true;
         public Action<string>? LogSink { get; set; }
 
@@ -157,8 +159,9 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>Adds a new drawing and deletes the oldest ones over the script's limit, as TradingView's garbage
         /// collection does.</summary>
-        public static void Track<T>(PineArray<T> all, T drawing, int max) where T : PineDrawing
+        public void Track<T>(PineArray<T> all, T drawing, int max) where T : PineDrawing
         {
+            DrawingsCreated++;
             all.Items.Add(drawing);
             while (all.Items.Count > Math.Max(max, 1))
             {

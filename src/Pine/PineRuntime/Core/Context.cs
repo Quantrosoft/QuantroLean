@@ -299,7 +299,14 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>timeframe.period and timeframe.main_period in the form of a Pine version: the code of an imported
         /// library follows its own version, which may differ from the script's.</summary>
         public string TimeframePeriod(int version) => Timeframe.Period(version);
-        public string MainTimeframePeriod(int version) => Chart.Timeframe.Period(version);
+        public string MainTimeframePeriod(int version) => (Chart.ScriptTimeframe ?? Chart.Timeframe).Period(version);
+
+        /// <summary>On the chart's context: the timeframe of indicator(timeframe=...) when it is not the chart's (the
+        /// script then runs on its bars, PineRuntime/Library/ScriptTimeframe.cs), else null.</summary>
+        public PineTimeframe? ScriptTimeframe { get; set; }
+        /// <summary>indicator(timeframe_gaps=...): na on the chart bars where no bar of the script's timeframe
+        /// completes.</summary>
+        public bool ScriptTimeframeGaps { get; set; } = true;
         public double timeframe_multiplier => Timeframe.Multiplier;
         public bool timeframe_isseconds => Timeframe.IsSeconds;
         public bool timeframe_isminutes => Timeframe.IsMinutes;

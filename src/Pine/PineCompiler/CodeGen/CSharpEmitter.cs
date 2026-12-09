@@ -1510,7 +1510,13 @@ namespace QuantroLean.Pine.CodeGen
                 var expected = Substitute(parameters[i].Type.Type, bindings);
                 if (parameters[i].Variadic)
                 {
-                    variadic.AddRange(list.Select(x => Conv(x.Code, expected)));
+                    // str.format() prints an element of an array<int> as an integer and one of an array<float> as Java's
+                    // Double.toString (1.0) by the argument's type (PyneCore t05_string test_018, measured); both are
+                    // doubles at run time, so an array<int> is marked.
+                    variadic.AddRange(list.Select(x => f.Name == "str.format" && x.Code.Type.Kind == TypeKind.Array
+                        && x.Code.Type.Arguments.Count == 1 && x.Code.Type.Arguments[0].Kind == TypeKind.Int
+                            ? $"P.IntElements({Conv(x.Code, expected)})"
+                            : Conv(x.Code, expected)));
                     continue;
                 }
                 parts.Add($"@{parameters[i].Name}: {Conv(list[0].Code, expected)}");

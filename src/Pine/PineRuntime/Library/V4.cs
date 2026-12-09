@@ -102,7 +102,8 @@ namespace QuantroLean.Pine.Runtime
         /// with a time range ("24x7", a named session) pass unchanged.</summary>
         public static string? v4_session(string? session)
         {
-            if (session is null || session.Contains(':') || session.Length == 0 || !char.IsDigit(session.TrimStart().FirstOrDefault()))
+            if (session is null || session.Contains(':') || session.Length == 0 || !char.IsDigit(session.TrimStart().FirstOrDefault())
+                || session.Trim() == "24x7")
                 return session;
             return session + ":23456";
         }

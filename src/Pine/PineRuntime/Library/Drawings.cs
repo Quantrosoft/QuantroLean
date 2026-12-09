@@ -60,7 +60,7 @@ namespace QuantroLean.Pine.Runtime
             l.Set("color", color);
             l.Set("style", style);
             l.Set("width", width);
-            PineOutput.Track(C.Out.Lines, l, C.Declaration.MaxLinesCount);
+            C.Out.Track(C.Out.Lines, l, C.Declaration.MaxLinesCount);
             return l;
         }
 
@@ -74,7 +74,7 @@ namespace QuantroLean.Pine.Runtime
             if (id is null)
                 return null!;
             var c = (PineLine)id.CloneDrawing();
-            PineOutput.Track(C.Out.Lines, c, C.Declaration.MaxLinesCount);
+            C.Out.Track(C.Out.Lines, c, C.Declaration.MaxLinesCount);
             return c;
         }
 
@@ -134,7 +134,7 @@ namespace QuantroLean.Pine.Runtime
             l.Set("textalign", textalign);
             l.Set("tooltip", tooltip);
             l.Set("text_font_family", text_font_family);
-            PineOutput.Track(C.Out.Labels, l, C.Declaration.MaxLabelsCount);
+            C.Out.Track(C.Out.Labels, l, C.Declaration.MaxLabelsCount);
             return l;
         }
 
@@ -149,7 +149,7 @@ namespace QuantroLean.Pine.Runtime
             if (id is null)
                 return null!;
             var c = (PineLabel)id.CloneDrawing();
-            PineOutput.Track(C.Out.Labels, c, C.Declaration.MaxLabelsCount);
+            C.Out.Track(C.Out.Labels, c, C.Declaration.MaxLabelsCount);
             return c;
         }
 
@@ -195,7 +195,7 @@ namespace QuantroLean.Pine.Runtime
             b.Set("text_valign", text_valign);
             b.Set("text_wrap", text_wrap);
             b.Set("text_font_family", text_font_family);
-            PineOutput.Track(C.Out.Boxes, b, C.Declaration.MaxBoxesCount);
+            C.Out.Track(C.Out.Boxes, b, C.Declaration.MaxBoxesCount);
             return b;
         }
 
@@ -213,7 +213,7 @@ namespace QuantroLean.Pine.Runtime
             if (id is null)
                 return null!;
             var c = (PineBox)id.CloneDrawing();
-            PineOutput.Track(C.Out.Boxes, c, C.Declaration.MaxBoxesCount);
+            C.Out.Track(C.Out.Boxes, c, C.Declaration.MaxBoxesCount);
             return c;
         }
 
@@ -258,6 +258,7 @@ namespace QuantroLean.Pine.Runtime
             t.Set("frame_width", frame_width);
             t.Set("border_color", border_color);
             t.Set("border_width", border_width);
+            C.Out.DrawingsCreated++;
             C.Out.Tables.Items.Add(t);
             C.Out.Tables.Wrote();
             return t;
@@ -341,6 +342,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var f = new PineLinefill { Line1 = line1, Line2 = line2 };
             f.Set("color", color);
+            C.Out.DrawingsCreated++;
             C.Out.Linefills.Items.Add(f);
             C.Out.Linefills.Wrote();
             return f;
@@ -365,7 +367,7 @@ namespace QuantroLean.Pine.Runtime
             p.Set("fill_color", fill_color);
             p.Set("line_style", line_style);
             p.Set("line_width", line_width);
-            PineOutput.Track(C.Out.Polylines, p, C.Declaration.MaxPolylinesCount);
+            C.Out.Track(C.Out.Polylines, p, C.Declaration.MaxPolylinesCount);
             return p;
         }
 

@@ -89,6 +89,38 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>
+        /// Java's Double.toString on the shortest digits, as str.format() prints a float element of an array argument
+        /// (PyneCore t05_string test_018, measured: [1.0, 2.5, 1234.5678, 1.0E21, -0.0, 0.3333333333333333, 5.0E-4]
+        /// and NaN): plain from 1e-3 to below 1e7 with at least one decimal, else d.dddE&lt;n&gt;. TradingView's JVM
+        /// predates JDK 19, whose Double.toString gives a few values longer digits (PyneSys: 5e-324 prints 4.9E-324);
+        /// the subnormal numbers are refused, as are the infinities (not measured).
+        /// </summary>
+        public static string JavaDouble(double x)
+        {
+            if (double.IsNaN(x))
+                return "NaN";
+            if (double.IsInfinity(x))
+                throw new PineNotSupportedException("str.format() of an array with an infinite element (its text is not measured)");
+            double m = Math.Abs(x);
+            string sign = x < 0 || x == 0 && double.IsNegative(x) ? "-" : "";
+            if (m == 0)
+                return sign + "0.0";
+            if (m < 2.2250738585072014E-308)
+                throw new PineNotSupportedException("str.format() of an array with a subnormal element (TradingView's Java prints other digits, PyneSys)");
+            var (digits, point) = Shortest(m);
+            if (m >= 1e-3 && m < 1e7)
+            {
+                if (point <= 0)
+                    return sign + "0." + new string('0', -point) + digits;
+                if (point >= digits.Length)
+                    return sign + digits + new string('0', point - digits.Length) + ".0";
+                return sign + digits.Substring(0, point) + "." + digits.Substring(point);
+            }
+            return sign + digits[0] + "." + (digits.Length > 1 ? digits.Substring(1) : "0") + "E"
+                + (point - 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
         /// str.tostring(x, format): the default without a format, format.mintick, format.percent and format.volume as
         /// measured, or a digit mask. format.price and format.inherit print a number in a way nobody measured and are
         /// refused (their na and infinities print NaN, measured).
@@ -185,7 +217,8 @@ namespace QuantroLean.Pine.Runtime
             var p = Pattern.Parse(pattern, chart: false);
             if (double.IsInfinity(x))
                 return x < 0 ? p.NegativePrefix + "∞" + p.NegativeSuffix : p.Prefix + "∞" + p.Suffix;
-            return Apply(x, p, Rounding.DecimalFormat, out _);
+            // Java's DecimalFormat multiplies the double by its multiplier before it rounds.
+            return Apply(p.Percent ? x * 100 : x, p, Rounding.DecimalFormat, out _);
         }
 
         /// <summary>str.format's percent style: DecimalFormat '#,##0%', which scales by 100 (measured: 1234.5 is
@@ -351,6 +384,8 @@ namespace QuantroLean.Pine.Runtime
             public string Prefix = "", Suffix = "", NegativePrefix = "", NegativeSuffix = "";
             public int MinInteger, MinFraction, MaxFraction, Grouping;
             public bool PointShown;
+            /// <summary>An unquoted '%' (str.format() only): the number is multiplied by 100 first.</summary>
+            public bool Percent;
 
             public static Pattern Parse(string pattern, bool chart)
             {
@@ -358,12 +393,15 @@ namespace QuantroLean.Pine.Runtime
                 var subpatterns = SplitSubpatterns(pattern);
                 if (subpatterns.Count > 2)
                     throw new PineNotSupportedException($"{function} with the pattern '{pattern}' (more than two subpatterns)");
-                var (prefix, number, suffix) = Cut(subpatterns[0], pattern, function);
-                var p = new Pattern { Prefix = prefix, Suffix = suffix };
+                var (prefix, number, suffix, percent) = Cut(subpatterns[0], pattern, function, chart);
+                var p = new Pattern { Prefix = prefix, Suffix = suffix, Percent = percent };
                 p.ParseNumber(number, pattern, function, chart);
                 if (subpatterns.Count == 2)
                 {
-                    var (negativePrefix, negativeNumber, negativeSuffix) = Cut(subpatterns[1], pattern, function);
+                    var (negativePrefix, negativeNumber, negativeSuffix, negativePercent) = Cut(subpatterns[1], pattern, function, chart);
+                    // Java takes the multiplier from either subpattern; a '%' in the negative one only is not measured.
+                    if (negativePercent && !percent)
+                        throw new PineNotSupportedException($"{function} with the pattern '{pattern}' (a '%' in the negative subpattern only, not measured)");
                     // The chart formatter's use of a negative subpattern with other digits is not measured.
                     if (chart && negativeNumber != number)
                         throw new PineNotSupportedException($"{function} with the pattern '{pattern}' (a negative subpattern with other digits)");
@@ -449,12 +487,15 @@ namespace QuantroLean.Pine.Runtime
             }
 
             /// <summary>One subpattern cut into its literal prefix (quotes resolved), its digit pattern (the unquoted
-            /// '#', '0', ',' and '.') and its literal suffix.</summary>
-            private static (string Prefix, string Number, string Suffix) Cut(string subpattern, string pattern, string function)
+            /// '#', '0', ',' and '.') and its literal suffix. For str.format() an unquoted '%' in the prefix or suffix
+            /// is DecimalFormat's percent sign: the number is multiplied by 100 (the percent style is DecimalFormat's
+            /// '#,##0%', measured: 1234.5 is 123,450%).</summary>
+            private static (string Prefix, string Number, string Suffix, bool Percent) Cut(string subpattern, string pattern, string function, bool chart)
             {
                 var prefix = new StringBuilder();
                 var number = new StringBuilder();
                 var suffix = new StringBuilder();
+                bool percent = false;
                 int stage = 0;
                 bool quoted = false;
                 for (int i = 0; i < subpattern.Length; i++)
@@ -483,7 +524,15 @@ namespace QuantroLean.Pine.Runtime
                         number.Append(ch);
                         continue;
                     }
-                    if (!quoted && (ch is '%' or '‰' or '¤' || ch == 'E' && stage == 1 || ch >= '1' && ch <= '9'))
+                    if (!quoted && ch == '%' && !chart)
+                    {
+                        // Java refuses a second one ("Too many percent/per mille characters"); TradingView's answer to
+                        // that is not measured.
+                        if (percent)
+                            throw new PineNotSupportedException($"{function} with the pattern '{pattern}' (two unquoted '%', not measured)");
+                        percent = true;
+                    }
+                    else if (!quoted && (ch is '%' or '‰' or '¤' || ch == 'E' && stage == 1 || ch >= '1' && ch <= '9'))
                         throw new PineNotSupportedException($"{function} with the pattern '{pattern}' (the unquoted '{ch}', not measured)");
                     if (stage == 1)
                         stage = 2;
@@ -491,7 +540,7 @@ namespace QuantroLean.Pine.Runtime
                 }
                 if (number.Length == 0)
                     throw new PineNotSupportedException($"{function} with the pattern '{pattern}' (no digit pattern)");
-                return (prefix.ToString(), number.ToString(), suffix.ToString());
+                return (prefix.ToString(), number.ToString(), suffix.ToString(), percent);
             }
         }
     }
