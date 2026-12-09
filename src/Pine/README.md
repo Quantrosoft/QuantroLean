@@ -361,8 +361,8 @@ truncated to whole ticks; `default_qty_type` cash / percent of equity sizes a ma
 at the close and the close pushed by the slippage, a stop or limit order at its fill from the money frozen at placement
 (at the placement price when the open gapped through it), the percent-of-equity unit cost includes a percent or
 per-contract commission, the money is rounded to 10 significant digits and the quantity floored to whole lots of
-`syminfo.mincontract` (the bars sidecar's `mincontract`; without it a fractional quantity makes the run `unverified`,
-from a budget of 9e6 up TradingView judges the size again, which is refused); a `strategy.exit` covers a position of
+`syminfo.mincontract` (the bars sidecar's `mincontract`; without it a fractional quantity makes the run `unverified`),
+and TradingView judges the floored size again (the big-money sizing judgment below); a `strategy.exit` covers a position of
 its entry id when it was called after the id's previous position closed, fires once per position with its own
 quantity and trail, and is spent when the position closes (`_drop_binding`). The exits of one position take
 first-come slices of its filled quantity in the order the script called them (`qty_percent` floored to the lot, at
@@ -385,9 +385,26 @@ removes the drawing from the chart; an explicit entry quantity below one lot is 
 opposite position. Margin (PyneSys measured, PyneCore `entry()`, `_entry_exceeds_margin_after_fill`,
 `_margin_call_at`, `_margin_call_stage2`): a `strategy.entry` is refused when it is placed if its own quantity cannot
 be margined at the bar's close (a market entry's close pushed by the slippage) with the equity at the close, also
-when its fill price would fit; a refused market entry against the position still closes it; from 1e7 of equity the
-check is TradingView's big-money gate on its tick grid, refused as unsupported where the gate's float32 inflation
-would decide. An entry filling at the open (a market order or one the open gapped
+when its fill price would fit; a refused market entry against the position still closes it. Big money (PyneSys
+measured on BINANCE:BTCUSDT 30m, PyneCore `_judge_money_entry`, `_gate_entry_lots`, regression test
+`test_123_big_money_sizing_quantized`): from a start PyneSys bracketed in (9.0e6, 1.01e7] of money, TradingView judges
+a default-sized quantity against a gate that puts the cost in ticks on a grid (0.5 tick, 5 from 1e10 ticks of cost, 50
+from 1e11) and compares the money in ticks (on 10 significant digits, divided in decimal) with the grid ceiling: at or
+above it the size fills, one grid step below the next lot's ceiling it is judged one lot larger, below the ceiling an
+even grid multiple rejects the order and an odd one fills a lot less; on a bar whose close lies an odd number (up to 7)
+of float32 ULP/25 above its float32 neighbour the threshold is the ceiling of the cost inflated by 2^-31 (closes from
+1e5) or 5e-6 per contract (below), stepped one grid unit down on an even multiple (19,613 of 19,614 measurements from a
+close of 1e5, 378 of 378 below). The same gate on the raw equity is the margin check at placement from that start.
+Below it a market `strategy.entry` on an odd tick count of the sizing price, at least 1e6 ticks, drops its last lot
+when the money covers the floored size by less than 2^-33. `tests/PineRuntime.GateTest` checks the measured events.
+Between 9e6 and 1.01e7 a quantity or margin check the gate and the rule below it judge differently is refused, as is,
+on a tick other than 0.01 (where neither the gate's start nor its grid is told apart from one of the money), an
+outcome within twice the gate's grid and inflation of a lot boundary; `strategy.default_entry_qty()` (which PyneCore
+does not judge) is refused where the judgment would change its value, and a stop or limit entry against the position
+that the gate refuses, or that resolves to no quantity at its fill, is refused (PyneCore keeps its closing part; not
+measured). A default-sized stop or limit order whose `oca.reduce` reductions exceed its money-sized part has the rest
+taken off the reversal it froze (PyneSys measured on BINANCE:ETHUSDT.P 15m). An entry filling at the open (a market
+order or one the open gapped
 through) or at the close is rejected whole when the position it leaves cannot be margined at its fill price, unless
 it reverses the bar-start position after a close earlier in the batch or fits against the bar-start position;
 `strategy.order` likewise at any fill that opens exposure. A position the equity no longer margins is cut by a margin
@@ -594,6 +611,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
 | `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bar CSV; groups the findings per class; exit code 0 = no generator fault and no crash |
+| `tests/PineRuntime.GateTest` | checks the broker emulator's big-money sizing gate against the sizing events PyneSys measured on TradingView; exit code 0 = every case as measured |
 
 ## Status
 

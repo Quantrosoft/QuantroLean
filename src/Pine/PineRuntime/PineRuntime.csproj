@@ -38,4 +38,8 @@
     <!-- Library members are named like the Pine built-ins (ta_sma, color_red): lower case by design. -->
     <NoWarn>$(NoWarn);IDE1006;CS1591;CS8981</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- tests/PineRuntime.GateTest checks the broker emulator's big-money gate against TradingView's measured cases. -->
+    <InternalsVisibleTo Include="PineRuntime.GateTest" />
+  </ItemGroup>
 </Project>

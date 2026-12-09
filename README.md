@@ -60,6 +60,7 @@ example algorithms, a data folder and extensions.
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths with the Pine front end; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
 | `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bars CSV, grouping the results by class; exit code 0 = no generator fault and no crash |
+| `tests/PineRuntime.GateTest` | checks the Pine broker emulator's big-money sizing gate against the sizing events PyneSys measured on TradingView; exit code 0 = every case as measured |
 | `data` | Lean data folder layout; `tools/SampleData` and the downloaders put the data here, none of it is committed (only `cfd/dukascopy/Placeholder.txt`) |
 
 ## Build
