@@ -202,8 +202,7 @@ namespace QuantroLean.Pine.Binding
                 Enums = _enums,
                 GlobalState = analysis?.Global ?? StateLayout.Empty,
                 Inputs = analysis?.Inputs ?? Array.Empty<PineInput>(),
-                FeedingRequests = requests?.Feeding,
-                RequestedStatements = requests?.Statements,
+                Requests = requests,
             };
         }
 

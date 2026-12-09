@@ -72,6 +72,9 @@ namespace QuantroLean.Pine.CodeGen
         private readonly List<string> _scriptFields = new List<string>();
         private readonly HashSet<string> _scriptFieldNames = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<string> _endBar = new List<string>();
+        /// <summary>The evaluations of request call sites evaluated apart in the global statement being emitted.</summary>
+        private readonly List<string> _evaluators = new List<string>();
+        private readonly StringBuilder _requestMethods = new StringBuilder();
         private int _temp;
 
         private static readonly Dictionary<string, MethodInfo[]> s_methods = typeof(P)
@@ -127,8 +130,14 @@ namespace QuantroLean.Pine.CodeGen
                 EmitInstance(instance, info, functions, stateClasses);
             }
 
-            foreach (var statement in _script.Syntax.Statements)
+            // With request.security() or request.security_lower_tf() calls, a requested context runs only the global
+            // statements of its slice (PineContext.Runs), and evaluates the expressions of its call sites that are
+            // evaluated apart before their statements.
+            bool planned = _script.Requests is { Sites.Count: > 0 };
+            var statements = _script.Syntax.Statements;
+            for (int k = 0; k < statements.Count; k++)
             {
+                var statement = statements[k];
                 if (IsDeclarationStatement(statement))
                 {
                     global.W = declare;
@@ -136,16 +145,21 @@ namespace QuantroLean.Pine.CodeGen
                     global.W = onBar;
                     continue;
                 }
-                // A statement no requested expression depends on does not run in a requested context.
-                if (_script.RequestedStatements is { } requested && !requested.Contains(statement)
-                    && statement is VariableDeclaration or Reassignment or CompoundAssignment or ExpressionStatement)
+                if (!planned || statement is not (VariableDeclaration or Reassignment or CompoundAssignment or ExpressionStatement))
                 {
-                    global.W.Open("if (C.RunsWholeScript)");
                     EmitStatement(statement, global, null);
-                    global.W.Close();
                     continue;
                 }
+                var body = new Writer(onBar.Indent + 1);
+                global.W = body;
+                _evaluators.Clear();
                 EmitStatement(statement, global, null);
+                global.W = onBar;
+                foreach (var evaluator in _evaluators)
+                    onBar.Line(evaluator);
+                onBar.Open($"if (C.Runs({k}))");
+                onBar.Raw(body.Text);
+                onBar.Close();
             }
             foreach (var field in global.Fields)
                 _scriptFields.Add(field);
@@ -167,6 +181,8 @@ namespace QuantroLean.Pine.CodeGen
                 sb.AppendLine($"        private static readonly PineColor {color.Value} = PineColor.FromHex({Str(color.Key)});");
             foreach (var field in _scriptFields)
                 sb.AppendLine("        " + field);
+            if (planned)
+                EmitRequestPlan(sb, _script.Requests!);
             sb.Append(stateClasses);
             sb.AppendLine();
             sb.AppendLine("        public override void Declare()");
@@ -187,9 +203,22 @@ namespace QuantroLean.Pine.CodeGen
                 sb.AppendLine("            " + line);
             sb.AppendLine("        }");
             sb.Append(functions);
+            sb.Append(_requestMethods);
             sb.AppendLine("    }");
             sb.AppendLine("}");
             return sb.ToString();
+        }
+
+        /// <summary>The compiler's plan of the requested contexts as a static field of the script class.</summary>
+        private static void EmitRequestPlan(StringBuilder sb, RequestFlow.Result plan)
+        {
+            static string Ints(IEnumerable<int> values) => "new int[] { " + string.Join(", ", values) + " }";
+            static string Jagged(IEnumerable<int[]> rows) => "new int[][] { " + string.Join(", ", rows.Select(Ints)) + " }";
+            string refusals = "new string[] { " + string.Join(", ", plan.SiteRefusal.Select(r => r is null ? "null" : Str(r))) + " }";
+            sb.AppendLine($"        private static readonly RequestPlan s_requestPlan = new RequestPlan({plan.StatementCount}, "
+                + $"{Jagged(plan.GroupStatements)}, {Jagged(plan.GroupSites)}, {Jagged(plan.GroupFeeding)}, "
+                + $"{Ints(plan.SiteGroup)}, {Ints(plan.SiteLimit)}, {refusals});");
+            sb.AppendLine("        public override RequestPlan Requests => s_requestPlan;");
         }
 
         /// <summary>The declaration statement (`indicator()`, `strategy()`, `study()`, `library()`): it runs once,
@@ -1289,6 +1318,15 @@ namespace QuantroLean.Pine.CodeGen
             var parameters = f.Parameters;
             var assigned = new List<(Expression Value, Code Code)>?[parameters.Count];
             int next = 0;
+            RequestFlow.Site? site = null;
+            if (f.Name is "request.security" or "request.security_lower_tf")
+            {
+                if (_script.Requests is not { } plan || !plan.Sites.TryGetValue((call, b.Table), out site))
+                {
+                    Unsupported(call, $"'{f.Name}' outside the compiler's plan of the requested contexts");
+                    return new Code("default", type);
+                }
+            }
             foreach (var (argName, value) in args)
             {
                 int index;
@@ -1315,9 +1353,10 @@ namespace QuantroLean.Pine.CodeGen
                         return new Code("default", type);
                     }
                 }
-                // A requested expression runs in the requested context: it becomes a lambda.
-                Code code = f.Name is "request.security" or "request.security_lower_tf" && parameters[index].Name == "expression"
-                    ? EmitLambda(value, b)
+                // A requested expression runs in the requested context: it becomes a lambda (a method of the script
+                // when it is evaluated apart).
+                Code code = site is not null && parameters[index].Name == "expression"
+                    ? site.Evaluated ? EmitRequestMethod(value, b, site.Number) : EmitLambda(value, b)
                     : EmitExpr(value, b);
                 if (parameters[index].Variadic)
                     (assigned[index] ??= new List<(Expression, Code)>()).Add((value, code));
@@ -1341,8 +1380,13 @@ namespace QuantroLean.Pine.CodeGen
             var parts = new List<string>();
             if (takesContext)
                 parts.Add("C");
+            string? state = null;
             if (takesState)
-                parts.Add(b.Owner + b.Field("CallState", "cs_" + name, "new CallState()"));
+                parts.Add(state = b.Owner + b.Field("CallState", "cs_" + name, "new CallState()"));
+            // A call site evaluated apart: its expression is evaluated before its statement on every bar of a
+            // requested context made for it (RequestFlow).
+            if (site is { Evaluated: true } && state is not null)
+                _evaluators.Add($"if (C.Evaluates({site.Number})) C.Record({state}, __req{site.Number}());");
             var variadic = new List<string>();
             for (int i = 0; i < parameters.Count; i++)
             {
@@ -1357,9 +1401,12 @@ namespace QuantroLean.Pine.CodeGen
                 parts.Add($"@{parameters[i].Name}: {Conv(list[0].Code, expected)}");
             }
             parts.AddRange(variadic);
-            // A request whose value cannot reach a requested expression is not evaluated in a requested context.
-            if (f.Name is "request.security" or "request.security_lower_tf" && _script.FeedingRequests is { } feeding && !feeding.Contains(call))
-                parts.Add("@feeds: false");
+            if (site is not null)
+            {
+                parts.Add($"@site: {site.Number}");
+                if (site.Evaluated)
+                    parts.Add("@evaluated: true");
+            }
 
             string generic = "";
             // Explicit type arguments only when every overload is generic: `nz` has typed overloads beside its generic one.
@@ -1395,6 +1442,28 @@ namespace QuantroLean.Pine.CodeGen
             sb.Append(inner.Text);
             sb.Append(new string(' ', saved.Indent * 4)).Append("    return ").Append(text).Append("; }");
             return new Code(sb.ToString(), type) { LambdaOf = type };
+        }
+
+        /// <summary>The `expression` argument of a call site evaluated apart: a method of the script, called before the
+        /// call's statement in a requested context made for it, and by the lambda the call passes.</summary>
+        private Code EmitRequestMethod(Expression value, Body b, int number)
+        {
+            var saved = b.W;
+            var inner = new Writer(3);
+            b.W = inner;
+            var code = EmitExpr(value, b);
+            b.W = saved;
+            var type = code.Type.Kind == TypeKind.Na ? PineType.Float : code.Type;
+            string text = Conv(code, type);
+            string method = "__req" + number;
+            _requestMethods.AppendLine();
+            _requestMethods.AppendLine($"        private {CsType(type)} {method}()");
+            _requestMethods.AppendLine("        {");
+            _requestMethods.Append(inner.Text);
+            _requestMethods.AppendLine($"            return {text};");
+            _requestMethods.AppendLine("#line default");
+            _requestMethods.AppendLine("        }");
+            return new Code($"() => {method}()", type) { LambdaOf = type };
         }
 
         private static void Unify(PineType parameter, PineType argument, Dictionary<string, PineType> bindings)
@@ -1648,6 +1717,9 @@ namespace QuantroLean.Pine.CodeGen
                 else
                     _sb.Append(' ', Indent * 4).AppendLine(text);
             }
+
+            /// <summary>Appends text another writer produced at this writer's indentation plus one.</summary>
+            public void Raw(string text) => _sb.Append(text);
 
             public void Open(string header)
             {

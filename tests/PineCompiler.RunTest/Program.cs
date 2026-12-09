@@ -60,9 +60,10 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>--any-library-version</c> also takes <c>&lt;user&gt;/&lt;library&gt;.pine</c> of unknown version (such runs are
     /// <c>unverified</c>). <c>--fingerprints &lt;file&gt;</c> writes one line per script, its file, class and the
     /// SHA-256 of everything the run produced (plots, trades, drawings, table cells, logs, alerts; empty unless the
-    /// class is ok or unverified), so that two runs can be compared; <c>--evaluate-all-requests</c> evaluates every
-    /// request.security() call and runs every statement in a requested context, also what no requested expression depends on,
-    /// which the runtime otherwise skips (a run with and one without it must have the same fingerprints).
+    /// class is ok or unverified), so that two runs can be compared; <c>--evaluate-all-requests</c> gives every
+    /// request.security() call site a requested context of its own that runs every global statement up to its call and
+    /// evaluates every request in it, also what its expression does not depend on, which the runtime otherwise skips (a
+    /// run with and one without it must have the same fingerprints).
     /// <c>--feed &lt;csv&gt;</c> (repeatable) adds bars of another timeframe or symbol for request.security() and
     /// request.security_lower_tf(), in the CSV form of <c>--bars</c>, with the symbol in <c>&lt;csv&gt;.json</c>
     /// (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>, <c>type</c>, <c>currency</c>, <c>basecurrency</c>,

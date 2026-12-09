@@ -28,26 +28,26 @@ namespace QuantroLean.Pine.Runtime
 {
     // request.*, time(), time_close(), timeframe.change() and the ta.* variables.
     //
-    // request.security() evaluates its expression in another context. On the chart's own symbol and timeframe the
-    // expression is the chart's value. Otherwise the requested timeframe (or chart type) gets one context per
-    // requesting context: the chart's bars built into that timeframe and a new instance of the script that runs on
-    // them as a whole. There every request.security() call evaluates its expression and records the value per bar
-    // under its call site's number (CallState.Id), whatever timeframe its arguments name there: TradingView evaluates
-    // a requested expression in the requested context, where a timeframe argument such as timeframe.period names
-    // another timeframe than in the requesting one. To the context's own code the call returns that value when it
-    // names the context's own symbol and timeframe (request.security_lower_tf: an array of that one value), else the
-    // value of a nested request (user manual, Other timeframes and data,
+    // request.security() evaluates its expression in another context. TradingView evaluates the expression of every
+    // call site on every bar of the requested context, with only the code before the call that it depends on, also on
+    // the chart's own symbol and timeframe (user manual, Other timeframes and data: "Declared variables", "Dynamic
+    // requests"; RequestPlan and RequestFlow in the compiler). So every call site requests a context of its own per
+    // target, shared with the call sites of its group: the target's bars (built from the run's feeds, or the
+    // requesting context's own bars) and a new instance of the script that runs there only the global statements of
+    // the group's slices (PineContext.Runs). Each member records its expression's value per bar under its call
+    // site's number (CallState.Id), whatever timeframe its arguments name there: a call site evaluated apart before
+    // its statement on every bar (PineContext.Record), any other where its call runs; the requesting context refuses
+    // the value of a bar on which such a call did not run (TradingView would have one). To the requested context's
+    // own code a call returns, when it names the context's own symbol and timeframe, the value its member recorded
+    // (request.security_lower_tf: an array of that one value), else the value of a nested request (user manual,
     // "Nested requests": a nested call "inherits that request.*() call's ticker ID or timeframe information"), and na
-    // when its value cannot reach a requested expression (RequestFlow in the compiler): TradingView evaluates nested
-    // requests only where "their expression arguments depend on" them. TradingView evaluates only the code the
-    // expression depends on; a requested context runs the statements of the global scope that hold such code (the
-    // same RequestFlow; the others are guarded by PineContext.RunsWholeScript) with all of their blocks, and every
-    // user function it calls as a whole. That gives the same values for the code the expression depends on, because
+    // when its value reaches no expression the context records: TradingView evaluates nested requests only where
+    // "their expression arguments depend on" them. A statement of the slice runs as a whole with all of its blocks,
+    // and every user function as a whole; that gives the same values for the code the expression depends on, because
     // the rest cannot change them - except through side effects, which a requested context does not have here (no
     // plots, drawings, alerts or logs reach the chart; orders go to the context's own emulator, which nothing reads
     // back). A runtime error in the part of such a statement or function the expression does not depend on stops the
-    // run, where TradingView would not run that code (not measured). A call site that did not run on a requested bar
-    // reads na there (not measured). The chart reads the values back:
+    // run, where TradingView would not run that code (not measured). The chart reads the values back:
     // - lookahead_off: the value of the last requested bar that has closed by the close of the chart bar, so a
     //   higher-timeframe value changes on the chart bar that completes the period (historical bars do not repaint);
     // - lookahead_on: the value of the requested bar the chart bar opens in (it sees that bar's close in advance);
@@ -77,27 +77,35 @@ namespace QuantroLean.Pine.Runtime
         /// a chart type that alternates would otherwise nest without end.</summary>
         private const int MaxSecurityDepth = 4;
 
-        /// <param name="feeds">False when the call's value cannot reach the expression of a request.*() call (the
-        /// compiler's RequestFlow); such a call is not evaluated in a requested context.</param>
+        /// <param name="site">The call site's number in the compiler's <see cref="RequestPlan"/>.</param>
+        /// <param name="evaluated">True when the generated code evaluates the expression apart, before the call's
+        /// statement (<see cref="PineContext.Record"/>); the call itself then never evaluates it.</param>
         public static T request_security<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
             string gaps = "gaps_off", string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!,
-            double calc_bars_count = double.NaN, bool feeds = true)
+            double calc_bars_count = double.NaN, int site = -1, bool evaluated = false)
         {
-            T value = default!;
-            if (C.Capturing is not null)
+            const string fn = "request.security";
+            if (C.Capturing is { } capturing)
             {
-                value = expression();
-                C.Capturing.Record(cs.Id, C.Bar, value, C.Bars.Count);
-                if (!feeds && C.SkipUnneededRequests)
-                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C) ? value : Na<T>.Value;
+                bool member = C.Evaluates(site);
+                T value = member ? capturing.Evaluate(cs, C.Bar, C.Bars.Count, expression, evaluated) : default!;
+                // A call whose value reaches no expression this context records needs no nested request: on the
+                // context's own target it returns the expression's value, else na.
+                if (!C.FeedsSite(site))
+                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C)
+                        ? member ? value : expression()
+                        : Na<T>.Value;
+                var own = Target(C, symbol, timeframe, currency, fn);
+                if (member && own.IsOwn(C))
+                    return value;
+                return Read<T>(C, cs, site, own, gaps, lookahead, fn);
             }
-            var target = Target(C, symbol, timeframe, currency, "request.security");
-            if (target.IsOwn(C))
-                return C.Capturing is not null ? value : expression();
-            var run = Run(C, target, "request.security");
-            if (!run.Values.TryGetValue(cs.Id, out var recorded))
-                return Na<T>.Value;
-            var values = (T[])recorded;
+            return Read<T>(C, cs, site, Target(C, symbol, timeframe, currency, fn), gaps, lookahead, fn);
+        }
+
+        private static T Read<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string lookahead, string fn)
+        {
+            var run = Run(C, target, site, fn);
             var child = run.Child;
             bool ahead = lookahead == "lookahead_on";
             int j = Lookup(C, child, C.Bar, ahead);
@@ -105,40 +113,44 @@ namespace QuantroLean.Pine.Runtime
                 return Na<T>.Value;
             if (gaps == "gaps_on" && C.Bar > 0 && Lookup(C, child, C.Bar - 1, ahead) == j)
                 return Na<T>.Value;
-            return values[j];
+            return run.Value<T>(cs.Id, j, fn);
         }
 
         /// <summary>The values of the requested bars inside the current bar, one per bar (see the notes above).</summary>
         public static PineArray<T> request_security_lower_tf<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
             bool ignore_invalid_symbol = false, string currency = null!, bool ignore_invalid_timeframe = false,
-            double calc_bars_count = double.NaN, bool feeds = true)
+            double calc_bars_count = double.NaN, int site = -1, bool evaluated = false)
         {
+            const string fn = "request.security_lower_tf";
             T value = default!;
-            if (C.Capturing is not null)
+            bool member = false;
+            if (C.Capturing is { } capturing)
             {
-                value = expression();
-                C.Capturing.Record(cs.Id, C.Bar, value, C.Bars.Count);
-                if (!feeds && C.SkipUnneededRequests)
-                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C) ? new PineArray<T>(new[] { value }) : null!;
+                if (C.Evaluates(site))
+                {
+                    value = capturing.Evaluate(cs, C.Bar, C.Bars.Count, expression, evaluated);
+                    member = true;
+                }
+                if (!C.FeedsSite(site))
+                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C)
+                        ? new PineArray<T>(new[] { member ? value : expression() })
+                        : null!;
             }
-            var target = Target(C, symbol, timeframe, currency, "request.security_lower_tf");
+            var target = Target(C, symbol, timeframe, currency, fn);
             if (target.Timeframe.Seconds > C.Timeframe.Seconds)
             {
                 if (ignore_invalid_timeframe)
                     return null!;
                 throw new PineRuntimeException($"request.security_lower_tf on {target.Timeframe.Period(C.Version)}, a higher timeframe than {C.Timeframe.Period(C.Version)}.");
             }
-            if (target.IsOwn(C))
-                return new PineArray<T>(new[] { C.Capturing is not null ? value : expression() });
-            var run = Run(C, target, "request.security_lower_tf");
+            if (member && target.IsOwn(C))
+                return new PineArray<T>(new[] { value });
+            var run = Run(C, target, site, fn);
             var result = new PineArray<T>();
-            if (!run.Values.TryGetValue(cs.Id, out var recorded))
-                return result;
-            var values = (T[])recorded;
             var bars = run.Child.Bars;
             long open = C.Bars.Time[C.Bar], close = C.Bars.TimeClose[C.Bar];
             for (int k = Math.Max(0, PineCalendar.LastAtOrBefore(bars.Time, bars.Count, open - 1) + 1); k < bars.Count && bars.TimeClose[k] <= close; k++)
-                result.Items.Add(values[k]);
+                result.Items.Add(run.Value<T>(cs.Id, k, fn));
             return result;
         }
 
@@ -157,27 +169,35 @@ namespace QuantroLean.Pine.Runtime
             return PineCalendar.LastAtOrBefore(b.Time, b.Count, open);
         }
 
-        /// <summary>The requested context of a target, run once per requesting context.</summary>
-        private static SecurityRun Run(PineContext C, RequestTarget target, string fn)
+        /// <summary>The requested context of a call site's group on a target, run once per requesting context.</summary>
+        private static SecurityRun Run(PineContext C, RequestTarget target, int site, string fn)
         {
-            string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType;
+            var plan = C.Plan;
+            if (plan is null || site < 0 || site >= plan.Sites)
+                throw new PineNotSupportedException($"{fn} without the compiler's plan of its requested context");
+            if (plan.Refusal(site) is { } reason)
+                throw new PineNotSupportedException($"{fn}: {reason}");
+            var (group, runs, members, feeds) = plan.For(site, !C.SkipUnneededRequests);
+            string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType + "|" + group;
             C.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
             if (!C.SecurityRuns.TryGetValue(key, out var run))
             {
-                run = RunContext(C, target, fn);
+                run = RunContext(C, target, fn, runs, members, feeds);
                 C.SecurityRuns[key] = run;
             }
             return run;
         }
 
-        private static SecurityRun RunContext(PineContext C, RequestTarget target, string fn)
+        private static SecurityRun RunContext(PineContext C, RequestTarget target, string fn, bool[] runs, bool[] members, bool[]? feeds)
         {
             if (C.Factory is null)
                 throw new PineNotSupportedException($"{fn} without a script factory");
             if (C.SecurityDepth >= MaxSecurityDepth)
                 throw new PineNotSupportedException($"{fn} nested more than {MaxSecurityDepth} contexts deep");
-            var bars = Source(C, target, fn);
-            if (target.ChartType == "heikinashi")
+            // The requesting context's own target: its own bars (a requested context of the chart's symbol and
+            // timeframe, or of a requested context's).
+            var bars = target.IsOwn(C) ? C.Bars : Source(C, target, fn);
+            if (!target.IsOwn(C) && target.ChartType == "heikinashi")
                 bars = PineCalendar.HeikinAshi(bars);
             var run = new SecurityRun();
             var child = new PineContext(PineContext.FindZone(target.Symbol.Timezone))
@@ -196,6 +216,9 @@ namespace QuantroLean.Pine.Runtime
             child.Feeds = C.Feeds;
             child.Deadline = C.Deadline;
             child.SkipUnneededRequests = C.SkipUnneededRequests;
+            child.RunSet = runs;
+            child.Members = members;
+            child.FeedSet = feeds;
             foreach (var kv in C.InputValues)
                 child.InputValues[kv.Key] = kv.Value;
             child.Out.RecordPlots = false;
@@ -657,22 +680,64 @@ namespace QuantroLean.Pine.Runtime
 
 namespace QuantroLean.Pine.Runtime
 {
-    /// <summary>A request.security() context and the values its call sites recorded, by call site number; one array
-    /// per call site with one entry per bar of the context (na where the call site did not run).</summary>
+    /// <summary>A request.security() context and the values its call sites recorded, by call site number
+    /// (CallState.Id); one array per call site with one entry per bar of the context.</summary>
     internal sealed class SecurityRun
     {
         public PineContext Child = null!;
-        public readonly Dictionary<int, object> Values = new Dictionary<int, object>();
+        private readonly Dictionary<int, Recorded> _values = new Dictionary<int, Recorded>();
+
+        private sealed class Recorded
+        {
+            public required Array Values { get; init; }
+            public required bool[] Done { get; init; }
+            /// <summary>The first bar without a value, -1 until the context has run.</summary>
+            public int Gap = -1;
+        }
 
         public void Record<T>(int id, int bar, T value, int count)
         {
-            if (!Values.TryGetValue(id, out var recorded))
+            if (!_values.TryGetValue(id, out var recorded))
             {
                 var fresh = new T[count];
                 Array.Fill(fresh, Na<T>.Value);
-                Values[id] = recorded = fresh;
+                _values[id] = recorded = new Recorded { Values = fresh, Done = new bool[count] };
             }
-            ((T[])recorded)[bar] = value;
+            ((T[])recorded.Values)[bar] = value;
+            recorded.Done[bar] = true;
         }
+
+        /// <summary>The value of a member's expression on this bar: the one evaluated apart before the call's
+        /// statement, else (first call on the bar) the expression evaluated here.</summary>
+        public T Evaluate<T>(CallState cs, int bar, int count, Func<T> expression, bool evaluated)
+        {
+            if (_values.TryGetValue(cs.Id, out var recorded) && recorded.Done[bar])
+                return ((T[])recorded.Values)[bar];
+            if (evaluated)
+                throw new InvalidOperationException("A request.security() expression evaluated apart has no value on this bar.");
+            var value = expression();
+            Record(cs.Id, bar, value, count);
+            return value;
+        }
+
+        /// <summary>The recorded value on <paramref name="bar"/>. A call site that did not run on that bar, or on one
+        /// before it, has no value TradingView would have (it evaluates the expression on every bar), so it is
+        /// refused.</summary>
+        public T Value<T>(int id, int bar, string fn)
+        {
+            if (!_values.TryGetValue(id, out var recorded))
+                throw NotEvaluated(fn, 0);
+            if (recorded.Gap < 0)
+            {
+                int gap = Array.IndexOf(recorded.Done, false);
+                recorded.Gap = gap < 0 ? recorded.Done.Length : gap;
+            }
+            if (bar >= recorded.Gap)
+                throw NotEvaluated(fn, recorded.Gap);
+            return ((T[])recorded.Values)[bar];
+        }
+
+        private static PineNotSupportedException NotEvaluated(string fn, int bar) => new PineNotSupportedException(
+            $"{fn}() at a call site that did not run on bar {bar} of the requested context (TradingView evaluates the requested expression on every bar there; not supported yet)");
     }
 }

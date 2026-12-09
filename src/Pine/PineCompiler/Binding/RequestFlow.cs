@@ -29,22 +29,24 @@ using QuantroLean.Pine.Syntax;
 namespace QuantroLean.Pine.Binding
 {
     /// <summary>
-    /// The request.*() call sites a requested context has to evaluate. TradingView's user manual (Concepts / Other
-    /// timeframes and data, "Nested requests") describes nested requests as "request.*() calls that dynamically
-    /// evaluate other request.*() calls that their expression arguments depend on": a requested context evaluates the
-    /// requested expression and what it depends on, not the rest of the script. The runtime runs the whole script in
-    /// a requested context except the global statements no request depends on (PineRuntime, Request.cs), so a call
-    /// site whose value cannot reach an argument of any
-    /// request.*() call is not evaluated there and reads na; this class finds the others, the call sites that feed a
-    /// request.
+    /// What a requested context evaluates for each request.security() and request.security_lower_tf() call site.
+    /// TradingView's user manual (Concepts / Other timeframes and data) describes the evaluation. Section "Declared
+    /// variables": "When using a declared variable as the expression argument, the function call duplicates all
+    /// preceding code that determines the assigned value or reference", and "the function only duplicates code that
+    /// affects the variable before the call. It cannot copy any subsequent code following the call" (its example
+    /// requests `var int counter` on the chart's own context before `counter += 1`; the requested value "has a
+    /// consistent value of 0"). Section "Dynamic requests": scripts "can call request.*() functions directly within the
+    /// scopes of conditional structures and loops, meaning that each request.*() instance in the code can activate zero,
+    /// one, or several times on each script execution", while "a request.*() call's evaluated expression cannot depend
+    /// on" the variables of a loop. So each call site's expression is a computation of its own: it is evaluated on every
+    /// bar of the requested context, with the code before the call that it depends on, whether or not the call itself
+    /// runs on that bar, and also when the requested context is the requesting one.
     /// <para>
-    /// It is a backward slice over the whole script that keeps everything that may matter:
-    /// - the expression argument of every request.*() call is relevant (what a requested context evaluates); a
-    ///   request.*() call in the relevant closure feeds a request, and then its other arguments and the conditions it
-    ///   runs under are relevant too, since the requested context evaluates the call itself (the dashboard loop of
-    ///   pynecore-strategies atr_fibonacci_trend_envelopes_bigbeluga_16toJPAD.pine requests four timeframes under
-    ///   `barstate.islast`; the expression `[trend, inPocket]` depends on no request, so a requested context does not
-    ///   request again);
+    /// For each call site this class finds that code, a backward slice over the script that keeps everything that may
+    /// matter:
+    /// - the requested expression is relevant; a request.*() call in the relevant code is evaluated in the requested
+    ///   context too (a nested request, section "Nested requests"), so its other arguments and the conditions it runs
+    ///   under are relevant as well;
     /// - a variable a relevant expression reads is relevant; every value assigned to it (declaration, `:=`, compound
     ///   assignment, tuple declaration, loop counter) is relevant, and so is every condition the assignment runs
     ///   under: the conditions of the enclosing `if` blocks, the subject and every pattern of an enclosing `switch`,
@@ -58,43 +60,61 @@ namespace QuantroLean.Pine.Binding
     ///   store - whoever reads that variable reads it), every argument and condition of every call that takes
     ///   or returns an object, and every field assignment, is relevant - except a call of a built-in that only reads
     ///   an object and returns no object (array.sum, matrix.get, map.contains, line.get_price, ...: see
-    ///   <see cref="PureReaders"/>), which changes nothing another expression reads (its value still reaches a closure
-    ///   the usual way, through the variable it is assigned to);
+    ///   <see cref="PureReaders"/>), which changes nothing another expression reads;
     /// - the strategy's state is one store too: once a relevant expression reads a `strategy.*` variable or the
     ///   result of a `strategy.*` function, every argument and condition of every `strategy.*` call is relevant;
     /// - a user function runs with its whole body wherever it is called, so a call of a function that touches a store
-    ///   the relevant code reads (directly or through the functions it calls) is relevant wherever it is.
-    /// A request.*() call that appears in a relevant expression feeds a request.
+    ///   the relevant code reads (directly or through the functions it calls) is relevant wherever it is;
+    /// - only code before the call counts: the global statements before the one that holds the call (and that one
+    ///   where the call is evaluated in it, below); code in the bodies of user functions counts whole.
+    /// A requested context runs the global statements that hold code of the slice, each as a whole (all its expressions
+    /// and blocks), and the user functions with their whole bodies, so everything that code reads belongs to the
+    /// slice too, and so on until nothing changes.
     /// </para>
     /// <para>
-    /// A requested context runs the statements of the global scope that hold an expression of the running closure;
-    /// the others do not run there (TradingView does not evaluate them, so a runtime error in them must not stop the
-    /// run). The running closure is built by the same rules from the relevant one and from every request.*() call site
-    /// and every call of a user function that contains one, with their arguments and the conditions they run under, so
-    /// that a call site runs in a requested context and records its expression's value there: a statement of the global scope
-    /// that holds one of its expressions runs as a whole (all its expressions and blocks), a user function with its
-    /// whole body, so everything that code reads belongs to it too, and so on until nothing changes. Code that runs
-    /// there therefore computes what the whole script computes, except that a request.*() call reached only through
-    /// the running closure does not feed a request and reads na. The run test's --evaluate-all-requests runs every
-    /// statement and request there, and its outputs must be the same.
+    /// A call site in the global scope whose expression reads only global variables and holds no block is evaluated
+    /// apart: the generated code evaluates the expression before the global statement that holds the call, on every
+    /// bar of a requested context for it, and the call reads that value. Any other call site (in the body of a user
+    /// function, or reading variables of a block) evaluates its expression where the call runs, in its statement; the
+    /// runtime refuses a value of a bar on which it did not run (TradingView would have one), and the plan refuses the
+    /// call site when code after the call in that statement, or in the statements between two calls of its function,
+    /// writes what its slice reads (TradingView's copy would not have it).
+    /// </para>
+    /// <para>
+    /// Call sites whose slices do not disturb each other share a requested context per target (a group): no statement
+    /// the group runs after a member's call site writes what that member's slice reads, and no member's expression
+    /// changes a store. The run test's --evaluate-all-requests gives every call site a context of its own that runs
+    /// every global statement before its call, and every request in it; its outputs must be the same.
     /// </para>
     /// </summary>
     internal sealed class RequestFlow
     {
         private readonly record struct Control(Expression Node, BindingTable Table);
 
-        private sealed record Assignment(IReadOnlyList<VariableSymbol> Targets, Expression? Value, BindingTable Table, Control[] Controls);
+        /// <summary>An assignment; <paramref name="Position"/> is the index of the global statement that holds it, -1 in
+        /// the body of a user function; <paramref name="At"/> is where it is in the source.</summary>
+        private sealed record Assignment(IReadOnlyList<VariableSymbol> Targets, Expression? Value, BindingTable Table, Control[] Controls, int Position, SyntaxNode At);
 
-        private sealed record Call(CallExpression Node, BindingTable Table, Control[] Controls, FunctionInstance? Instance);
+        private sealed record Call(CallExpression Node, BindingTable Table, Control[] Controls, FunctionInstance? Instance, int Position);
 
-        private sealed record FieldWrite(Expression Target, Expression Value, BindingTable Table, Control[] Controls);
+        private sealed record FieldWrite(Expression Target, Expression Value, BindingTable Table, Control[] Controls, int Position);
 
         private readonly List<Assignment> _assignments = new List<Assignment>();
         private readonly List<Call> _calls = new List<Call>();
         private readonly List<FieldWrite> _fieldWrites = new List<FieldWrite>();
         private readonly IReadOnlyList<FunctionInstance> _instances;
         private readonly List<Control> _controls = new List<Control>();
+        private readonly BindingTable _global;
         private BindingTable _table;
+        private int _position = -1;
+
+        /// <summary>Functions that touch the object store or the strategy's state, directly or through the functions
+        /// they call: a call of one changes what other code reads, whatever its arguments and result.</summary>
+        private readonly HashSet<UserFunction> _touchesObjects = new HashSet<UserFunction>(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<UserFunction> _touchesStrategy = new HashSet<UserFunction>(ReferenceEqualityComparer.Instance);
+
+        private readonly Dictionary<FunctionInstance, (int Min, int Max)> _instancePositions =
+            new Dictionary<FunctionInstance, (int Min, int Max)>(ReferenceEqualityComparer.Instance);
 
         /// <summary>One closure: the expressions, variables and functions it holds and whether it reads the object store
         /// or the strategy's state.</summary>
@@ -103,83 +123,123 @@ namespace QuantroLean.Pine.Binding
             public readonly HashSet<(Expression, BindingTable)> Expressions = new HashSet<(Expression, BindingTable)>();
             public readonly HashSet<VariableSymbol> Variables = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
             public readonly HashSet<UserFunction> Functions = new HashSet<UserFunction>(ReferenceEqualityComparer.Instance);
+            /// <summary>The request.*() calls in the closure (recorded when <see cref="Feeds"/>).</summary>
+            public readonly HashSet<(CallExpression, BindingTable)> Requests = new HashSet<(CallExpression, BindingTable)>();
             public bool Objects, Strategy;
 
-            /// <summary>True for the relevant closure: a request.*() call in it feeds a request.</summary>
+            /// <summary>True for a relevant closure: a request.*() call in it is evaluated in the requested context.</summary>
             public bool Feeds { get; init; }
+
+            /// <summary>The last global statement whose code the closure may hold; code in function bodies always.</summary>
+            public int Limit { get; init; } = int.MaxValue;
+
+            public bool Allows(int position) => position <= Limit;
 
             public int Stamp => Expressions.Count + Variables.Count + Functions.Count + (Objects ? 1 : 0) + (Strategy ? 2 : 0);
         }
 
-        /// <summary>What may reach an argument of a request.*() call.</summary>
-        private readonly Marks _relevant = new Marks { Feeds = true };
+        /// <summary>The slice of one call site.</summary>
+        private sealed class SiteFlow
+        {
+            public required Call Call { get; init; }
+            /// <summary>The global statement that holds the call (for a call in a function: the last one that calls it);
+            /// -1 when nothing calls it.</summary>
+            public int Position = -1;
+            /// <summary>The last global statement the slice may run.</summary>
+            public int Limit = -1;
+            public bool Evaluated, Exclusive;
+            public string? Refusal;
+            public HashSet<VariableSymbol> Variables = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
+            public bool Objects, Strategy;
+            public SortedSet<int> Statements = new SortedSet<int>();
+            public HashSet<(CallExpression, BindingTable)> Requests = new HashSet<(CallExpression, BindingTable)>();
+        }
 
-        /// <summary>What a requested context runs: the relevant closure and whatever the code it runs reads.</summary>
-        private readonly Marks _running = new Marks();
-
-        private readonly HashSet<CallExpression> _feeding = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
-        private readonly HashSet<UserFunction> _requesting = new HashSet<UserFunction>(ReferenceEqualityComparer.Instance);
+        /// <summary>What the global statement at one index writes: variables, the object store, the strategy's state.</summary>
+        private sealed class StatementWrites
+        {
+            public readonly HashSet<VariableSymbol> Variables = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
+            public bool Objects, Strategy;
+        }
 
         private RequestFlow(BindingTable global, IReadOnlyList<FunctionInstance> instances)
         {
+            _global = global;
             _table = global;
             _instances = instances;
         }
 
-        /// <summary>What a requested context evaluates: the request.*() call sites whose value may reach an argument
-        /// of a request.*() call, and the statements of the global scope it runs.</summary>
-        internal sealed record Result(IReadOnlySet<CallExpression> Feeding, IReadOnlySet<Statement> Statements);
+        /// <summary>A call site of request.security() or request.security_lower_tf(): its number in the plan and whether
+        /// its expression is evaluated apart (before its statement, on every bar of a requested context).</summary>
+        internal sealed record Site(int Number, bool Evaluated);
+
+        /// <summary>The plan of the requested contexts: per call site its group (the call sites that share a requested
+        /// context per target), the last global statement its own context runs (for --evaluate-all-requests) and a
+        /// reason when it is refused; per group the global statements it runs, its members and the request call sites
+        /// its members' slices evaluate.</summary>
+        internal sealed class Result
+        {
+            public required int StatementCount { get; init; }
+            public required IReadOnlyDictionary<(CallExpression, BindingTable), Site> Sites { get; init; }
+            public required IReadOnlyList<int[]> GroupStatements { get; init; }
+            public required IReadOnlyList<int[]> GroupSites { get; init; }
+            public required IReadOnlyList<int[]> GroupFeeding { get; init; }
+            public required int[] SiteGroup { get; init; }
+            public required int[] SiteLimit { get; init; }
+            public required string?[] SiteRefusal { get; init; }
+        }
 
         internal static Result Analyze(ScriptNode script, BindingTable global, IReadOnlyList<FunctionInstance> instances)
         {
             var flow = new RequestFlow(global, instances);
-            flow.CollectStatements(script.Statements);
+            for (int k = 0; k < script.Statements.Count; k++)
+            {
+                flow._position = k;
+                flow.CollectStatement(script.Statements[k]);
+            }
+            flow._position = -1;
             foreach (var instance in instances)
             {
                 flow._table = instance.Table;
                 flow.CollectStatements(instance.Function.Definition.Body.Statements);
             }
-            flow.Solve(script.Statements, global);
-            var statements = new HashSet<Statement>(ReferenceEqualityComparer.Instance);
-            foreach (var statement in script.Statements)
-                if (flow.Holds(statement, global))
-                    statements.Add(statement);
-            return new Result(flow._feeding, statements);
+            flow._table = global;
+            return flow.Solve(script.Statements);
         }
 
-        /// <summary>True when the statement holds an expression a requested context evaluates.</summary>
-        private bool Holds(Statement statement, BindingTable table) => statement switch
+        /// <summary>True when the statement holds an expression of one of the closures.</summary>
+        private bool Holds(Statement statement, BindingTable table, Marks a, Marks? b) => statement switch
         {
-            VariableDeclaration d => Holds(d.Initializer, table),
-            Reassignment r => Holds(r.Target, table) || Holds(r.Value, table),
-            CompoundAssignment c => Holds(c.Target, table) || Holds(c.Value, table),
-            ExpressionStatement e => Holds(e.Expression, table),
+            VariableDeclaration d => Holds(d.Initializer, table, a, b),
+            Reassignment r => Holds(r.Target, table, a, b) || Holds(r.Value, table, a, b),
+            CompoundAssignment c => Holds(c.Target, table, a, b) || Holds(c.Value, table, a, b),
+            ExpressionStatement e => Holds(e.Expression, table, a, b),
             _ => false,
         };
 
-        private bool Holds(Block? block, BindingTable table) => block is not null && block.Statements.Any(s => Holds(s, table));
+        private bool Holds(Block? block, BindingTable table, Marks a, Marks? b) => block is not null && block.Statements.Any(s => Holds(s, table, a, b));
 
-        private bool Holds(Expression? expression, BindingTable table)
+        private bool Holds(Expression? expression, BindingTable table, Marks a, Marks? b)
         {
             if (expression is null)
                 return false;
-            if (_relevant.Expressions.Contains((expression, table)) || _running.Expressions.Contains((expression, table)))
+            if (a.Expressions.Contains((expression, table)) || b is not null && b.Expressions.Contains((expression, table)))
                 return true;
             return expression switch
             {
-                MemberAccessExpression m => Holds(m.Target, table),
-                HistoryExpression h => Holds(h.Target, table) || Holds(h.Offset, table),
-                UnaryExpression u => Holds(u.Operand, table),
-                BinaryExpression b => Holds(b.Left, table) || Holds(b.Right, table),
-                ConditionalExpression c => Holds(c.Condition, table) || Holds(c.WhenTrue, table) || Holds(c.WhenFalse, table),
-                CallExpression c => Holds(c.Callee, table) || c.Arguments.Any(a => Holds(a.Value, table)),
-                TupleExpression t => t.Elements.Any(e => Holds(e, table)),
-                IfExpression i => Holds(i.Condition, table) || Holds(i.Then, table) || Holds(i.Else, table),
-                ForToExpression f => Holds(f.From, table) || Holds(f.To, table) || Holds(f.Step, table) || Holds(f.Body, table),
-                ForInExpression f => Holds(f.Iterable, table) || Holds(f.Body, table),
-                WhileExpression w => Holds(w.Condition, table) || Holds(w.Body, table),
-                SwitchExpression s => Holds(s.Subject, table) || s.Cases.Any(c => Holds(c.Pattern, table) || Holds(c.Body, table)),
-                OnceExpression o => Holds(o.Condition, table) || Holds(o.Body, table),
+                MemberAccessExpression m => Holds(m.Target, table, a, b),
+                HistoryExpression h => Holds(h.Target, table, a, b) || Holds(h.Offset, table, a, b),
+                UnaryExpression u => Holds(u.Operand, table, a, b),
+                BinaryExpression x => Holds(x.Left, table, a, b) || Holds(x.Right, table, a, b),
+                ConditionalExpression c => Holds(c.Condition, table, a, b) || Holds(c.WhenTrue, table, a, b) || Holds(c.WhenFalse, table, a, b),
+                CallExpression c => Holds(c.Callee, table, a, b) || c.Arguments.Any(x => Holds(x.Value, table, a, b)),
+                TupleExpression t => t.Elements.Any(e => Holds(e, table, a, b)),
+                IfExpression i => Holds(i.Condition, table, a, b) || Holds(i.Then, table, a, b) || Holds(i.Else, table, a, b),
+                ForToExpression f => Holds(f.From, table, a, b) || Holds(f.To, table, a, b) || Holds(f.Step, table, a, b) || Holds(f.Body, table, a, b),
+                ForInExpression f => Holds(f.Iterable, table, a, b) || Holds(f.Body, table, a, b),
+                WhileExpression w => Holds(w.Condition, table, a, b) || Holds(w.Body, table, a, b),
+                SwitchExpression s => Holds(s.Subject, table, a, b) || s.Cases.Any(c => Holds(c.Pattern, table, a, b) || Holds(c.Body, table, a, b)),
+                OnceExpression o => Holds(o.Condition, table, a, b) || Holds(o.Body, table, a, b),
                 _ => false,
             };
         }
@@ -204,7 +264,7 @@ namespace QuantroLean.Pine.Binding
             switch (statement)
             {
                 case VariableDeclaration d:
-                    _assignments.Add(new Assignment(_table.Declared(d), d.Initializer, _table, _controls.ToArray()));
+                    _assignments.Add(new Assignment(_table.Declared(d), d.Initializer, _table, _controls.ToArray(), _position, d));
                     Collect(d.Initializer);
                     break;
                 case Reassignment r:
@@ -222,9 +282,9 @@ namespace QuantroLean.Pine.Binding
         private void Assign(Expression target, Expression value)
         {
             if (_table[target]?.Target is VariableSymbol symbol && target is NameExpression)
-                _assignments.Add(new Assignment(new[] { symbol }, value, _table, _controls.ToArray()));
+                _assignments.Add(new Assignment(new[] { symbol }, value, _table, _controls.ToArray(), _position, target));
             else
-                _fieldWrites.Add(new FieldWrite(target, value, _table, _controls.ToArray()));
+                _fieldWrites.Add(new FieldWrite(target, value, _table, _controls.ToArray(), _position));
             Collect(target);
             Collect(value);
         }
@@ -259,7 +319,7 @@ namespace QuantroLean.Pine.Binding
                 case CallExpression c:
                 {
                     var instance = _table[c]?.Target as FunctionInstance;
-                    _calls.Add(new Call(c, _table, _controls.ToArray(), instance));
+                    _calls.Add(new Call(c, _table, _controls.ToArray(), instance, _position));
                     Collect(c.Callee);
                     foreach (var argument in c.Arguments)
                         Collect(argument.Value);
@@ -281,12 +341,12 @@ namespace QuantroLean.Pine.Binding
                     Collect(f.From);
                     Collect(f.To);
                     Collect(f.Step);
-                    _assignments.Add(new Assignment(_table.Declared(f), f, _table, _controls.ToArray()));
+                    _assignments.Add(new Assignment(_table.Declared(f), f, _table, _controls.ToArray(), _position, f));
                     Under(f, () => CollectBlock(f.Body));
                     break;
                 case ForInExpression f:
                     Collect(f.Iterable);
-                    _assignments.Add(new Assignment(_table.Declared(f), f, _table, _controls.ToArray()));
+                    _assignments.Add(new Assignment(_table.Declared(f), f, _table, _controls.ToArray(), _position, f));
                     Under(f, () => CollectBlock(f.Body));
                     break;
                 case WhileExpression w:
@@ -331,53 +391,334 @@ namespace QuantroLean.Pine.Binding
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // Solve: mark until nothing changes
+        // Solve: the slice of every call site, then the groups
 
-        private void Solve(IReadOnlyList<Statement> globalStatements, BindingTable global)
+        private Result Solve(IReadOnlyList<Statement> globalStatements)
         {
-            // Functions that contain a request.*() call, directly or through the functions they call.
-            foreach (var call in _calls)
-                if (IsRequest(call))
-                    foreach (var instance in Callers(call))
-                        _requesting.Add(instance.Function);
-            Spread(_requesting);
-
-            // Functions that touch the object store or the strategy's state, directly or through the functions they
-            // call: a call of one changes what other code reads, whatever its arguments and result.
-            var touchesObjects = new HashSet<UserFunction>(ReferenceEqualityComparer.Instance);
-            var touchesStrategy = new HashSet<UserFunction>(ReferenceEqualityComparer.Instance);
             foreach (var call in _calls)
                 foreach (var instance in Callers(call))
                 {
                     if (TouchesObjects(call))
-                        touchesObjects.Add(instance.Function);
+                        _touchesObjects.Add(instance.Function);
                     if (IsStrategy(call))
-                        touchesStrategy.Add(instance.Function);
+                        _touchesStrategy.Add(instance.Function);
                 }
             foreach (var w in _fieldWrites)
                 foreach (var instance in _instances)
                     if (ReferenceEquals(instance.Table, w.Table))
-                        touchesObjects.Add(instance.Function);
-            Spread(touchesObjects);
-            Spread(touchesStrategy);
+                        _touchesObjects.Add(instance.Function);
+            Spread(_touchesObjects);
+            Spread(_touchesStrategy);
 
-            // The relevant closure: what the requested expressions depend on; a feeding call adds its other
-            // arguments and conditions (Close).
+            var writes = new StatementWrites[globalStatements.Count];
+            for (int k = 0; k < writes.Length; k++)
+                writes[k] = new StatementWrites();
+            foreach (var a in _assignments)
+                if (a.Position >= 0)
+                    writes[a.Position].Variables.UnionWith(a.Targets);
+            foreach (var w in _fieldWrites)
+                if (w.Position >= 0)
+                    writes[w.Position].Objects = true;
             foreach (var call in _calls)
-                foreach (var expression in ExpressionArguments(call))
-                    Mark(expression, call.Table, _relevant);
-            Close(_relevant, touchesObjects, touchesStrategy, null, null);
+                if (call.Position >= 0)
+                {
+                    if (WritesObjects(call))
+                        writes[call.Position].Objects = true;
+                    if (WritesStrategy(call))
+                        writes[call.Position].Strategy = true;
+                }
 
-            // The running closure: a global statement that holds an expression of either closure runs as a whole in
-            // a requested context, and a user function runs with its whole body, so everything they read must have the
-            // values the whole script gives it; every request.*() call site runs there too, to record its expression's
-            // value. A request.*() call it reaches only this way does not feed a request.
-            foreach (var function in _relevant.Functions)
-                MarkFunction(function, _running);
-            foreach (var call in _calls)
-                if (IsRequest(call) || call.Instance is { } instance && _requesting.Contains(instance.Function))
-                    MarkCall(call, _running);
-            Close(_running, touchesObjects, touchesStrategy, globalStatements, global);
+            var sites = _calls.Where(IsSecurityRequest).ToList();
+            var flows = sites.Select(call => AnalyzeSite(call, globalStatements)).ToList();
+
+            // Groups: in the order of the call sites, each joins the first group it does not disturb.
+            var groups = new List<(List<int> Members, SortedSet<int> Statements)>();
+            foreach (int i in Enumerable.Range(0, flows.Count).OrderBy(i => flows[i].Position).ThenBy(i => i))
+            {
+                var flow = flows[i];
+                int chosen = -1;
+                if (!flow.Exclusive && flow.Position >= 0 && flow.Refusal is null)
+                    for (int g = 0; g < groups.Count && chosen < 0; g++)
+                        if (Compatible(groups[g].Members.Select(m => flows[m]).Append(flow), groups[g].Statements, flow.Statements, writes))
+                            chosen = g;
+                if (chosen < 0)
+                {
+                    groups.Add((new List<int>(), new SortedSet<int>()));
+                    chosen = groups.Count - 1;
+                }
+                groups[chosen].Members.Add(i);
+                groups[chosen].Statements.UnionWith(flow.Statements);
+            }
+
+            var numbers = new Dictionary<(CallExpression, BindingTable), Site>();
+            for (int i = 0; i < sites.Count; i++)
+                numbers[(sites[i].Node, sites[i].Table)] = new Site(i, flows[i].Evaluated);
+            var siteGroup = new int[sites.Count];
+            var groupFeeding = new List<int[]>();
+            for (int g = 0; g < groups.Count; g++)
+            {
+                var feeding = new SortedSet<int>();
+                foreach (int m in groups[g].Members)
+                {
+                    siteGroup[m] = g;
+                    foreach (var request in flows[m].Requests)
+                        if (numbers.TryGetValue(request, out var site))
+                            feeding.Add(site.Number);
+                }
+                groupFeeding.Add(feeding.ToArray());
+            }
+            return new Result
+            {
+                StatementCount = globalStatements.Count,
+                Sites = numbers,
+                GroupStatements = groups.Select(g => g.Statements.ToArray()).ToList(),
+                GroupSites = groups.Select(g => g.Members.OrderBy(m => m).ToArray()).ToList(),
+                GroupFeeding = groupFeeding,
+                SiteGroup = siteGroup,
+                SiteLimit = flows.Select(f => f.Limit).ToArray(),
+                SiteRefusal = flows.Select(f => f.Refusal).ToArray(),
+            };
+        }
+
+        /// <summary>True when no statement of the union that runs after a member's call site writes what that
+        /// member's slice reads.</summary>
+        private static bool Compatible(IEnumerable<SiteFlow> members, SortedSet<int> statements, SortedSet<int> added, StatementWrites[] writes)
+        {
+            var union = new SortedSet<int>(statements);
+            union.UnionWith(added);
+            foreach (var member in members)
+                foreach (int k in union.GetViewBetween(member.Limit + 1, int.MaxValue))
+                    if (Writes(writes[k], member))
+                        return false;
+            return true;
+        }
+
+        private static bool Writes(StatementWrites w, SiteFlow flow) =>
+            w.Variables.Overlaps(flow.Variables) || flow.Objects && w.Objects || flow.Strategy && w.Strategy;
+
+        /// <summary>The slice of one call site.</summary>
+        private SiteFlow AnalyzeSite(Call call, IReadOnlyList<Statement> globalStatements)
+        {
+            var result = new SiteFlow { Call = call };
+            var expression = ExpressionArguments(call).FirstOrDefault();
+            var (first, last) = Positions(call);
+            if (expression is null || last < 0)
+                return result;
+            result.Position = last;
+            bool evaluated = ReferenceEquals(call.Table, _global) && GlobalOnly(expression, call.Table);
+            while (true)
+            {
+                int limit = evaluated ? last - 1 : last;
+                var relevant = new Marks { Feeds = true, Limit = limit };
+                Mark(expression, call.Table, relevant);
+                Close(relevant, null, null);
+                var running = new Marks { Limit = limit };
+                foreach (var function in relevant.Functions)
+                    MarkFunction(function, running);
+                if (!evaluated)
+                {
+                    MarkCall(call, running);
+                    MarkChain(call.Table, running, new HashSet<BindingTable>(ReferenceEqualityComparer.Instance));
+                }
+                Close(running, globalStatements, relevant);
+
+                result.Evaluated = evaluated;
+                result.Limit = limit;
+                result.Variables = new HashSet<VariableSymbol>(relevant.Variables.Concat(running.Variables), ReferenceEqualityComparer.Instance);
+                result.Objects = relevant.Objects || running.Objects;
+                result.Strategy = relevant.Strategy || running.Strategy;
+                result.Requests = relevant.Requests;
+                result.Statements = new SortedSet<int>();
+                for (int k = 0; k <= limit && k < globalStatements.Count; k++)
+                    if (Holds(globalStatements[k], _global, relevant, running))
+                        result.Statements.Add(k);
+                // An expression evaluated before its statement cannot see what that statement writes before the call,
+                // and what it writes after the call would reach the next bar's value.
+                if (evaluated && WritesAt(result, last, last, call.Node, afterOnly: false))
+                {
+                    evaluated = false;
+                    continue;
+                }
+                break;
+            }
+            if (result.Evaluated)
+                result.Exclusive = ExpressionWrites(expression, call.Table);
+            else if (WritesAt(result, first, last, Anchor(call, first), afterOnly: true))
+                result.Refusal = first == last
+                    ? "its statement writes what the requested expression depends on after the call (TradingView evaluates only the code before the call; not supported yet)"
+                    : "its function is called from several statements, and code between them writes what the requested expression depends on (TradingView evaluates only the code before each call; not supported yet)";
+            return result;
+        }
+
+        /// <summary>True when the expression reads no variable but global ones and holds no block, so it can be
+        /// evaluated apart from its statement.</summary>
+        private static bool GlobalOnly(Expression? expression, BindingTable table) => expression switch
+        {
+            null or LiteralExpression => true,
+            NameExpression n => table[n]?.Target is not VariableSymbol v || v.IsGlobal,
+            MemberAccessExpression m => GlobalOnly(m.Target, table),
+            HistoryExpression h => GlobalOnly(h.Target, table) && GlobalOnly(h.Offset, table),
+            UnaryExpression u => GlobalOnly(u.Operand, table),
+            BinaryExpression b => GlobalOnly(b.Left, table) && GlobalOnly(b.Right, table),
+            ConditionalExpression c => GlobalOnly(c.Condition, table) && GlobalOnly(c.WhenTrue, table) && GlobalOnly(c.WhenFalse, table),
+            CallExpression c => GlobalOnly(c.Callee, table) && c.Arguments.All(a => GlobalOnly(a.Value, table)),
+            TupleExpression t => t.Elements.All(e => GlobalOnly(e, table)),
+            _ => false,
+        };
+
+        /// <summary>True when evaluating the expression changes the object store or the strategy's state.</summary>
+        private bool ExpressionWrites(Expression expression, BindingTable table)
+        {
+            var inside = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
+            CallsIn(expression, inside);
+            return _calls.Any(c => ReferenceEquals(c.Table, table) && inside.Contains(c.Node) && (WritesObjects(c) || WritesStrategy(c)));
+        }
+
+        /// <summary>The calls inside an expression (its blocks included).</summary>
+        private static void CallsIn(SyntaxNode? node, HashSet<CallExpression> calls)
+        {
+            switch (node)
+            {
+                case null:
+                    return;
+                case CallExpression c:
+                    calls.Add(c);
+                    CallsIn(c.Callee, calls);
+                    foreach (var argument in c.Arguments)
+                        CallsIn(argument.Value, calls);
+                    return;
+                case MemberAccessExpression m:
+                    CallsIn(m.Target, calls);
+                    return;
+                case HistoryExpression h:
+                    CallsIn(h.Target, calls);
+                    CallsIn(h.Offset, calls);
+                    return;
+                case UnaryExpression u:
+                    CallsIn(u.Operand, calls);
+                    return;
+                case BinaryExpression b:
+                    CallsIn(b.Left, calls);
+                    CallsIn(b.Right, calls);
+                    return;
+                case ConditionalExpression c:
+                    CallsIn(c.Condition, calls);
+                    CallsIn(c.WhenTrue, calls);
+                    CallsIn(c.WhenFalse, calls);
+                    return;
+                case TupleExpression t:
+                    foreach (var element in t.Elements)
+                        CallsIn(element, calls);
+                    return;
+            }
+        }
+
+        /// <summary>The call that anchors a call site in global statement <paramref name="position"/>: the call site
+        /// itself, or the first call there of the function that holds it (directly or through other functions).</summary>
+        private CallExpression Anchor(Call call, int position)
+        {
+            if (call.Position >= 0)
+                return call.Node;
+            CallExpression? best = null;
+            foreach (var outer in Outer(call.Table, new HashSet<BindingTable>(ReferenceEqualityComparer.Instance)))
+                if (outer.Position == position && (best is null || Before(outer.Node, best)))
+                    best = outer.Node;
+            return best ?? call.Node;
+        }
+
+        /// <summary>The calls in the global scope that reach the body with this table, through any chain of calls.</summary>
+        private IEnumerable<Call> Outer(BindingTable table, HashSet<BindingTable> seen)
+        {
+            if (!seen.Add(table))
+                yield break;
+            foreach (var owner in _instances.Where(i => ReferenceEquals(i.Table, table)))
+                foreach (var c in _calls.Where(c => ReferenceEquals(c.Instance, owner)))
+                {
+                    if (c.Position >= 0)
+                        yield return c;
+                    else
+                        foreach (var further in Outer(c.Table, seen))
+                            yield return further;
+                }
+        }
+
+        private static bool Before(SyntaxNode a, SyntaxNode b) => a.Line < b.Line || a.Line == b.Line && a.Column < b.Column;
+
+        /// <summary>True when code of the global statements <paramref name="from"/> to <paramref name="to"/> writes what
+        /// the slice reads, apart from the call <paramref name="anchor"/> and the calls inside it; with
+        /// <paramref name="afterOnly"/> only code after the anchor counts in statement <paramref name="from"/>.</summary>
+        private bool WritesAt(SiteFlow flow, int from, int to, CallExpression anchor, bool afterOnly)
+        {
+            var inside = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
+            CallsIn(anchor, inside);
+            bool Counts(int position, SyntaxNode at) =>
+                position >= from && position <= to && (!afterOnly || position > from || Before(anchor, at));
+            foreach (var a in _assignments)
+                if (Counts(a.Position, a.At) && a.Targets.Any(flow.Variables.Contains))
+                    return true;
+            if (flow.Objects)
+                foreach (var w in _fieldWrites)
+                    if (Counts(w.Position, w.Target))
+                        return true;
+            foreach (var c in _calls)
+                if (!inside.Contains(c.Node) && Counts(c.Position, c.Node)
+                    && (flow.Objects && WritesObjects(c) || flow.Strategy && WritesStrategy(c)))
+                    return true;
+            return false;
+        }
+
+        private bool WritesObjects(Call call) =>
+            TouchesObjects(call) || call.Instance is { } instance && _touchesObjects.Contains(instance.Function);
+
+        private bool WritesStrategy(Call call) =>
+            IsStrategy(call) || call.Instance is { } instance && _touchesStrategy.Contains(instance.Function);
+
+        /// <summary>The first and the last global statement that holds the call, directly or through calls of the
+        /// function that holds it; (int.MaxValue, -1) when nothing calls that function.</summary>
+        private (int First, int Last) Positions(Call call)
+        {
+            if (call.Position >= 0)
+                return (call.Position, call.Position);
+            int first = int.MaxValue, last = -1;
+            foreach (var owner in _instances.Where(i => ReferenceEquals(i.Table, call.Table)))
+            {
+                var (a, b) = Positions(owner);
+                first = Math.Min(first, a);
+                last = Math.Max(last, b);
+            }
+            return (first, last);
+        }
+
+        private (int First, int Last) Positions(FunctionInstance instance)
+        {
+            if (_instancePositions.TryGetValue(instance, out var known))
+                return known;
+            _instancePositions[instance] = (int.MaxValue, -1);
+            int first = int.MaxValue, last = -1;
+            foreach (var c in _calls)
+                if (ReferenceEquals(c.Instance, instance))
+                {
+                    var (a, b) = Positions(c);
+                    first = Math.Min(first, a);
+                    last = Math.Max(last, b);
+                }
+            return _instancePositions[instance] = (first, last);
+        }
+
+        /// <summary>Marks every call that reaches the body with this table, with the bodies on the way.</summary>
+        private void MarkChain(BindingTable table, Marks m, HashSet<BindingTable> seen)
+        {
+            if (ReferenceEquals(table, _global) || !seen.Add(table))
+                return;
+            foreach (var owner in _instances.Where(i => ReferenceEquals(i.Table, table)))
+            {
+                MarkFunction(owner.Function, m);
+                foreach (var c in _calls.Where(c => ReferenceEquals(c.Instance, owner)))
+                {
+                    MarkCall(c, m);
+                    MarkChain(c.Table, m, seen);
+                }
+            }
         }
 
         /// <summary>The instances whose body holds the call.</summary>
@@ -397,28 +738,32 @@ namespace QuantroLean.Pine.Binding
             }
         }
 
-        private void Close(Marks m, HashSet<UserFunction> touchesObjects, HashSet<UserFunction> touchesStrategy,
-            IReadOnlyList<Statement>? globalStatements, BindingTable? global)
+        /// <summary>Marks until nothing changes; with <paramref name="globalStatements"/> a global statement that holds
+        /// an expression of the closure (or of <paramref name="also"/>) is marked whole. Code after the closure's
+        /// limit is left out.</summary>
+        private void Close(Marks m, IReadOnlyList<Statement>? globalStatements, Marks? also)
         {
             int stamp = -1;
             while (stamp != m.Stamp)
             {
                 stamp = m.Stamp;
                 if (globalStatements is not null)
-                    foreach (var statement in globalStatements)
-                        if (Holds(statement, global!))
-                            MarkStatements(new[] { statement }, global!, m);
+                    for (int k = 0; k < globalStatements.Count && m.Allows(k); k++)
+                        if (Holds(globalStatements[k], _global, m, also))
+                            MarkStatements(new[] { globalStatements[k] }, _global, m);
                 foreach (var a in _assignments)
-                    if (a.Targets.Any(m.Variables.Contains))
+                    if (m.Allows(a.Position) && a.Targets.Any(m.Variables.Contains))
                     {
                         Mark(a.Value, a.Table, m, consumed: false);
                         MarkControls(a.Controls, m);
                     }
                 foreach (var call in _calls)
                 {
-                    // A feeding request.*() call is evaluated in the requested context: its symbol, timeframe and the
-                    // rest, and the conditions it runs under, must have their values there.
-                    if (m.Feeds && IsRequest(call) && _feeding.Contains(call.Node))
+                    if (!m.Allows(call.Position))
+                        continue;
+                    // A request.*() call of the relevant code is evaluated in the requested context: its symbol,
+                    // timeframe and the rest, and the conditions it runs under, must have their values there.
+                    if (m.Feeds && IsRequest(call) && m.Requests.Contains((call.Node, call.Table)))
                         MarkCall(call, m);
                     if (call.Instance is { } instance && ParameterRelevant(instance.Function, m)
                         || m.Objects && TouchesObjects(call)
@@ -427,7 +772,7 @@ namespace QuantroLean.Pine.Binding
                     // A function runs as a whole wherever it is called, so a call of one that changes a store the
                     // closure reads belongs to it.
                     if (call.Instance is { } callee
-                        && (m.Objects && touchesObjects.Contains(callee.Function) || m.Strategy && touchesStrategy.Contains(callee.Function)))
+                        && (m.Objects && _touchesObjects.Contains(callee.Function) || m.Strategy && _touchesStrategy.Contains(callee.Function)))
                     {
                         Mark(call.Node, call.Table, m);
                         MarkControls(call.Controls, m);
@@ -435,11 +780,12 @@ namespace QuantroLean.Pine.Binding
                 }
                 if (m.Objects)
                     foreach (var w in _fieldWrites)
-                    {
-                        Mark(w.Target, w.Table, m);
-                        Mark(w.Value, w.Table, m);
-                        MarkControls(w.Controls, m);
-                    }
+                        if (m.Allows(w.Position))
+                        {
+                            Mark(w.Target, w.Table, m);
+                            Mark(w.Value, w.Table, m);
+                            MarkControls(w.Controls, m);
+                        }
             }
         }
 
@@ -449,12 +795,15 @@ namespace QuantroLean.Pine.Binding
         private static bool IsRequest(Call call) =>
             call.Table[call.Node]?.Target is CatalogFunction f && f.Name.StartsWith("request.", StringComparison.Ordinal);
 
-        /// <summary>The arguments a requested context evaluates: `expression` of request.security(),
-        /// request.security_lower_tf() and request.seed() (the third parameter of each in the reference); the other
-        /// request.*() functions request no expression of the script.</summary>
+        private static bool IsSecurityRequest(Call call) =>
+            call.Table[call.Node]?.Target is CatalogFunction { Name: "request.security" or "request.security_lower_tf" };
+
+        /// <summary>The argument a requested context evaluates: `expression` of request.security() and
+        /// request.security_lower_tf() (the third parameter of each in the reference); the other request.*()
+        /// functions request no expression of the script (request.seed() is refused at run time).</summary>
         private static IEnumerable<Expression> ExpressionArguments(Call call)
         {
-            if (call.Table[call.Node]?.Target is not CatalogFunction { Name: "request.security" or "request.security_lower_tf" or "request.seed" })
+            if (!IsSecurityRequest(call))
                 yield break;
             int position = 0;
             foreach (var argument in call.Node.Arguments)
@@ -581,9 +930,9 @@ namespace QuantroLean.Pine.Binding
         }
 
         /// <summary>Adds an expression to a closure: the variables it reads, the functions it calls, the request.*()
-        /// calls in it (feeding a request when the closure is the relevant one), and whether it reads the object store
-        /// or the strategy's state. <paramref name="consumed"/> is false for the value of a declaration or `:=` and the
-        /// target of a `:=`: an object there is stored, not read (its parts are still read).</summary>
+        /// calls in it (evaluated in the requested context when the closure is a relevant one), and whether it reads the
+        /// object store or the strategy's state. <paramref name="consumed"/> is false for the value of a declaration or
+        /// `:=` and the target of a `:=`: an object there is stored, not read (its parts are still read).</summary>
         private void Mark(Expression? expression, BindingTable table, Marks m, bool consumed = true)
         {
             if (expression is null || !m.Expressions.Add((expression, table)))
@@ -626,7 +975,7 @@ namespace QuantroLean.Pine.Binding
                     {
                         case CatalogFunction f when f.Name.StartsWith("request.", StringComparison.Ordinal):
                             if (m.Feeds)
-                                _feeding.Add(c);
+                                m.Requests.Add((c, table));
                             break;
                         case CatalogFunction f when f.Name.StartsWith("strategy.", StringComparison.Ordinal):
                             m.Strategy = true;

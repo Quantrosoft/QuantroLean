@@ -206,31 +206,41 @@ source and goes to Roslyn (`CSharpCompilation`, in memory); the assembly is load
 hundreds of passes compiles once (`PineScriptCompiler.Compile`, `CompiledScript.Factory` makes a fresh instance per
 run). A C# error is a fault of the generator, never of the script.
 
-`request.security()` on another timeframe or symbol runs the whole script a second time, in a child context on the
-bars of that symbol and timeframe. They come from the run's feeds (`PineFeeds`: the chart's bars and any further bars
-the host adds, other timeframes of the chart's symbol or other symbols): the feed of that symbol and timeframe, else
-built from the feed of that symbol with the highest lower timeframe that builds it (intraday bars into any longer
-period whose length they divide, daily bars into weeks and months); what no feed serves is refused.
-`request.security_lower_tf()` runs the same child and returns, per chart bar, the values of the requested bars inside
-it. Every call site is identified by the order in which
-the instance creates its state (`CallState.Id`, the same in parent and child because both run the same code); the child
-records the value of every `request.security()` expression at every one of its bars, whatever timeframe the call's
-arguments name there (`timeframe.period` names the child's), and the parent reads it with the `lookahead` and `gaps`
-rules. TradingView evaluates in a requested context only the nested requests the requested expression depends on (user
-manual, "Nested requests"); the binder's `RequestFlow` finds the call sites whose value may reach the requested
-expression of a request (a backward slice that errs on the side of "may": assignments with the conditions they run
-under, whole user functions, the object store and the strategy's state as one value each; a request found so adds its
-other arguments and the conditions it runs under), and a child returns `na` for the others instead of requesting
-another context, so a request in a dashboard loop whose expression depends on no request does not request again inside
-its own context. A child also runs only the statements of the global scope that hold an expression of that slice, a
-`request.*()` call site (it records its expression's value there) or what the code it runs reads (a statement runs as a
-whole, a user function with its whole body, so everything they read is computed as in the whole script; the generator
-guards the other statements with `C.RunsWholeScript`), so code a requested expression does not depend on cannot stop
-the run there. The run test's `--evaluate-all-requests` turns both off, and `--fingerprints` compares
-the two runs. One child per symbol, timeframe and chart type is shared by all call sites of a context; a child may
-request a timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four
-contexts deep. The run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/PineFeeds` writes such
-feeds from Binance's published kline files.
+`request.security()` evaluates its expression in a child context: a new instance of the script on the bars of the
+requested symbol and timeframe. They come from the run's feeds (`PineFeeds`: the chart's bars and any further bars the
+host adds, other timeframes of the chart's symbol or other symbols): the feed of that symbol and timeframe, else built
+from the feed of that symbol with the highest lower timeframe that builds it (intraday bars into any longer period whose
+length they divide, daily bars into weeks and months); what no feed serves is refused. `request.security_lower_tf()`
+runs the same child and returns, per chart bar, the values of the requested bars inside it.
+
+What a child computes follows the user manual (Other timeframes and data): the call "duplicates all preceding code that
+determines the assigned value" and "cannot copy any subsequent code following the call" ("Declared variables"; its
+example requests `var int counter` on the chart's own context before `counter += 1` and gets 0 on every bar), and a call
+in a conditional structure may "activate zero, one, or several times on each script execution" ("Dynamic requests").
+So every call site's expression is a computation of its own, evaluated on every bar of the requested context with only
+the code before the call that it depends on, also when the requested context is the chart's own. The binder's
+`RequestFlow` finds that code per call site, a backward slice that errs on the side of "may": the requested expression;
+assignments of the variables it reads with the conditions they run under; whole user functions; the object store and
+the strategy's state as one value each; a nested `request.*()` call in the slice with its other arguments and
+conditions; and of the global statements only those up to the call's one (before it, for a call site evaluated apart).
+A call site in the global scope whose
+expression reads only global variables and holds no block is evaluated apart: the generator emits the expression as a
+method of the script and calls it before the call's statement on every bar of a child made for it (`C.Evaluates`,
+`C.Record`). Any other call site evaluates its expression where its call runs; a value of a bar on which it did not run
+is refused (TradingView would have one), and so is a call site whose own statement (or, for one in a user function, the
+statements between two calls of that function) writes what its slice reads after the call. Call sites whose slices do
+not disturb each other share a child per target (a group of the `RequestPlan` the generator emits). A child runs only
+the global statements of its group's slices (`C.Runs(k)`, a statement as a whole and a user function with its whole
+body, so everything they read is computed as in the whole script), records each member's expression under its call site
+number (`CallState.Id`, the same in every instance because the state is created in the same order), whatever timeframe
+the call's arguments name there (`timeframe.period` names the child's), and returns `na` for a request whose value
+reaches no member's expression instead of requesting another context (TradingView evaluates nested requests only where
+"their expression arguments depend on" them, "Nested requests"); the parent reads the values with the `lookahead` and
+`gaps` rules. The run test's `--evaluate-all-requests` gives every call site a child of its own that runs every global
+statement up to its call and every request in it, and `--fingerprints` compares the two runs. A child may request a
+timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four contexts deep. The
+run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/PineFeeds` writes such feeds from
+Binance's published kline files.
 
 ### Runtime library (`PineRuntime`, in)
 

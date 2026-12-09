@@ -205,12 +205,9 @@ namespace QuantroLean.Pine.Binding
         public StateLayout GlobalState { get; init; } = StateLayout.Empty;
         /// <summary>The script's inputs in source order: the parameters of a run.</summary>
         public IReadOnlyList<PineInput> Inputs { get; init; } = Array.Empty<PineInput>();
-        /// <summary>The request.*() call sites whose value may reach an argument of a request.*() call
-        /// (<see cref="RequestFlow"/>); null when it was not analyzed, which counts every call site as one.</summary>
-        public IReadOnlySet<Syntax.CallExpression>? FeedingRequests { get; init; }
-        /// <summary>The statements of the global scope a requested context runs (<see cref="RequestFlow"/>); null when
-        /// it was not analyzed, which runs all of them.</summary>
-        public IReadOnlySet<Syntax.Statement>? RequestedStatements { get; init; }
+        /// <summary>The plan of the requested contexts (<see cref="RequestFlow"/>): per request.security() and
+        /// request.security_lower_tf() call site the code its requested context runs; null when it was not analyzed.</summary>
+        internal RequestFlow.Result? Requests { get; init; }
 
         public bool HasErrors => Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
         public bool IsSupported => Diagnostics.All(d => d.Severity != DiagnosticSeverity.Unsupported);

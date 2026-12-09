@@ -60,18 +60,36 @@ namespace QuantroLean.Pine.Runtime
         public bool IsSecurity { get; init; }
         /// <summary>How many request.security() contexts this one is nested in (0 = the chart).</summary>
         public int SecurityDepth { get; init; }
-        /// <summary>In a request.security() context: where its request.security() calls on its own timeframe record
-        /// their values, for the context that requested it.</summary>
+        /// <summary>In a request.security() context: where the call sites it evaluates record their expressions'
+        /// values, for the context that requested it.</summary>
         internal SecurityRun? Capturing { get; init; }
-        /// <summary>The request.security() contexts this context requested, by timeframe and chart type.</summary>
+        /// <summary>The request.security() contexts this context requested, by target and group.</summary>
         internal Dictionary<string, SecurityRun>? SecurityRuns;
-        /// <summary>In a requested context, a request.security() call whose value cannot reach a requested expression
-        /// returns na without a nested request (true, TradingView's rule); false evaluates every such call, to check
-        /// the compiler's analysis against the full evaluation (the run test's <c>--evaluate-all-requests</c>).</summary>
+        /// <summary>True: a requested context runs the compiler's slice of the call sites of its group, and a request
+        /// call site whose value reaches none of their expressions returns na there without a nested request
+        /// (TradingView's rule); false: every call site has a requested context of its own that runs every global
+        /// statement before the call and every request in it, to check the compiler's analysis against the full
+        /// evaluation (the run test's <c>--evaluate-all-requests</c>).</summary>
         public bool SkipUnneededRequests { get; set; } = true;
-        /// <summary>False in a requested context that skips what no requested expression depends on: there the
-        /// generated code runs only the global statements the compiler found such an expression depends on.</summary>
-        public bool RunsWholeScript => Capturing is null || !SkipUnneededRequests;
+        /// <summary>The compiler's plan of the requested contexts of the running script (set by the runner).</summary>
+        internal RequestPlan? Plan;
+        /// <summary>In a requested context: the global statements it runs, the call sites whose expressions it records
+        /// and the request call sites that reach them (null: all of them).</summary>
+        internal bool[]? RunSet, Members, FeedSet;
+
+        /// <summary>Whether the generated code runs global statement <paramref name="statement"/> on this bar: always,
+        /// except in a requested context, which runs the statements of its slice.</summary>
+        public bool Runs(int statement) => RunSet is null || RunSet[statement];
+
+        /// <summary>Whether this context records the expression of request call site <paramref name="site"/> (a
+        /// requested context made for it).</summary>
+        public bool Evaluates(int site) => Members is { } m && site >= 0 && site < m.Length && m[site];
+
+        /// <summary>Records the value of a call site's expression, evaluated apart, on this bar.</summary>
+        public void Record<T>(CallState cs, T value) => Capturing!.Record(cs.Id, Bar, value, Bars.Count);
+
+        /// <summary>Whether a request call site's value reaches an expression this requested context records.</summary>
+        internal bool FeedsSite(int site) => FeedSet is null || site >= 0 && site < FeedSet.Length && FeedSet[site];
 
         public PineContext(TimeZoneInfo? zone = null)
         {

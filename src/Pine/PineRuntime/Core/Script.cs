@@ -24,6 +24,7 @@ SOFTWARE.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace QuantroLean.Pine.Runtime
 {
@@ -37,11 +38,72 @@ namespace QuantroLean.Pine.Runtime
     {
         public PineContext C = null!;
 
+        /// <summary>The compiler's plan of the requested contexts; null for a script without request.security() or
+        /// request.security_lower_tf() calls.</summary>
+        public virtual RequestPlan? Requests => null;
+
         public virtual void Declare() { }
 
         public abstract void OnBar();
 
         public virtual void EndBar() { }
+    }
+
+    /// <summary>
+    /// The compiler's plan of the requested contexts (RequestFlow in the compiler). TradingView evaluates the
+    /// expression of every request.security() call site on every bar of the requested context, with only the code
+    /// before the call that it depends on (user manual, Other timeframes and data: "Declared variables", "Dynamic
+    /// requests"). Call sites whose slices do not disturb each other form a group that shares one requested context
+    /// per target; that context runs the global statements of the group's slices, and every member records its
+    /// expression there.
+    /// </summary>
+    public sealed class RequestPlan
+    {
+        private readonly bool[][] _groupRuns, _groupMembers, _groupFeeds;
+        private readonly int[] _siteGroup, _siteLimit;
+        private readonly string?[] _siteRefusal;
+        private readonly bool[][] _allRuns, _allMembers;
+
+        /// <param name="statements">The number of global statements.</param>
+        /// <param name="groupStatements">Per group: the global statements its requested context runs.</param>
+        /// <param name="groupSites">Per group: its call sites.</param>
+        /// <param name="groupFeeding">Per group: the request call sites whose values reach its members' expressions.</param>
+        /// <param name="siteGroup">Per call site: its group.</param>
+        /// <param name="siteLimit">Per call site: the last global statement before (or holding) the call that its own
+        /// context runs when every request is evaluated.</param>
+        /// <param name="siteRefusal">Per call site: why it is refused, or null.</param>
+        public RequestPlan(int statements, int[][] groupStatements, int[][] groupSites, int[][] groupFeeding, int[] siteGroup,
+            int[] siteLimit, string?[] siteRefusal)
+        {
+            _siteGroup = siteGroup;
+            _siteLimit = siteLimit;
+            _siteRefusal = siteRefusal;
+            int sites = siteGroup.Length;
+            _groupRuns = groupStatements.Select(g => Flags(statements, g)).ToArray();
+            _groupMembers = groupSites.Select(g => Flags(sites, g)).ToArray();
+            _groupFeeds = groupFeeding.Select(g => Flags(sites, g)).ToArray();
+            _allRuns = siteLimit.Select(limit => Flags(statements, Enumerable.Range(0, Math.Max(0, Math.Min(limit + 1, statements))))).ToArray();
+            _allMembers = Enumerable.Range(0, sites).Select(s => Flags(sites, new[] { s })).ToArray();
+        }
+
+        private static bool[] Flags(int count, IEnumerable<int> set)
+        {
+            var flags = new bool[count];
+            foreach (int i in set)
+                flags[i] = true;
+            return flags;
+        }
+
+        internal int Sites => _siteGroup.Length;
+
+        internal string? Refusal(int site) => _siteRefusal[site];
+
+        /// <summary>The requested context of a call site: its key among the requesting context's requested contexts
+        /// (with the target), the statements it runs, the call sites it records and the request call sites that reach
+        /// them (null: all; every request is evaluated).</summary>
+        internal (string Key, bool[] Runs, bool[] Members, bool[]? Feeds) For(int site, bool all) => all
+            ? ("a" + site, _allRuns[site], _allMembers[site], null)
+            : ("g" + _siteGroup[site], _groupRuns[_siteGroup[site]], _groupMembers[_siteGroup[site]], _groupFeeds[_siteGroup[site]]);
     }
 
     /// <summary>A runtime error with the bar it happened on, as TradingView reports "Error on bar N".</summary>
@@ -151,6 +213,7 @@ namespace QuantroLean.Pine.Runtime
         internal static void Execute(PineContext c, PineScript script, Action<PineScript> perBar, Action<PineContext>? declared = null)
         {
             script.C = c;
+            c.Plan = script.Requests;
             script.Declare();
             declared?.Invoke(c);
             int i = 0;
