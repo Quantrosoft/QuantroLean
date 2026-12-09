@@ -60,7 +60,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>--any-library-version</c> also takes <c>&lt;user&gt;/&lt;library&gt;.pine</c> of unknown version (such runs are
     /// <c>unverified</c>). <c>--fingerprints &lt;file&gt;</c> writes one line per script, its file, class and the
     /// SHA-256 of everything the run produced (plots, trades, drawings, table cells, logs, alerts; empty unless the
-    /// class is ok or unverified), so that two runs can be compared; <c>--evaluate-all-requests</c> gives every
+    /// class is ok or unverified), so that two runs can be compared; <c>--trades &lt;dir&gt;</c> writes the trade list of
+    /// every strategy that ran over every bar (<c>Strategy.TradeListCsv</c>, UTC times) as
+    /// <c>&lt;parent folder&gt;__&lt;name&gt;.csv</c>, to compare it with TradingView's; <c>--evaluate-all-requests</c> gives every
     /// request.security() call site a requested context of its own that runs every global statement up to its call and
     /// evaluates every request in it, also what its expression does not depend on, which the runtime otherwise skips (a
     /// run with and one without it must have the same fingerprints).
@@ -84,7 +86,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             bool quiet = false;
             int limit = int.MaxValue, examples = 3, threads = 1;
             double timeLimit = 30;
-            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null;
+            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null, tradesDir = null;
             bool evaluateAllRequests = false;
             var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var versions = new HashSet<int>();
@@ -110,6 +112,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--libraries": libraryRoots.Add(args[++i]); break;
                     case "--any-library-version": anyLibraryVersion = true; break;
                     case "--fingerprints": fingerprints = args[++i]; break;
+                    case "--trades": tradesDir = args[++i]; break;
                     case "--evaluate-all-requests": evaluateAllRequests = true; break;
                     case "--feed": feedPaths.Add(args[++i]); break;
                     default: inputs.Add(args[i]); break;
@@ -117,7 +120,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             }
             if (barsPath is null || inputs.Count == 0)
             {
-                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...");
+                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--trades <dir>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...");
                 return 2;
             }
 
@@ -144,13 +147,15 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             Console.WriteLine($"[RUNTEST] {files.Count} files, {bars.Count} bars of {ticker} from {barsPath}");
             if (dump is not null)
                 Directory.CreateDirectory(dump);
+            if (tradesDir is not null)
+                Directory.CreateDirectory(tradesDir);
 
             var findings = new ConcurrentBag<Finding>();
             var watch = Stopwatch.StartNew();
             int done = 0;
             Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, file =>
             {
-                var finding = RunOne(file, bars, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests);
+                var finding = RunOne(file, bars, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests, tradesDir);
                 if (finding.Class == "ok" && chartSource.Length > 0 && chartSource != "TradingView")
                     finding = finding with { Class = "unverified", Message = "chart bars from outside TradingView" };
                 findings.Add(finding);
@@ -205,7 +210,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
         }
 
         private static Finding RunOne(string file, PineBars bars, PineSymbol symbol, PineFeeds? feeds, TimeSpan timeLimit, string? dump,
-            IPineLibraryResolver? libraries, bool skipUnneededRequests)
+            IPineLibraryResolver? libraries, bool skipUnneededRequests, string? tradesDir)
         {
             string text = File.ReadAllText(file, Encoding.UTF8);
             CompiledScript compiled;
@@ -239,13 +244,17 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     int trades = isStrategy ? c.Strategy!.ClosedTrades.Count + c.Strategy.OpenTrades.Count : 0;
                     var warning = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Warning);
                     string fingerprint = Fingerprint(c);
+                    if (tradesDir is not null && c.Strategy is { } strategy)
+                        File.WriteAllText(Path.ChangeExtension(DumpPath(tradesDir, file), ".csv"), strategy.TradeListCsv());
                     if (warning is not null)
                         return new Finding(file, "unverified", warning.Message, warning.Line, trades, isStrategy, fingerprint);
                     var foreign = c.FeedsRead.Where(f => f.Source != "TradingView").Select(f => f.Symbol.TickerId + " " + f.Timeframe.Period(6))
                         .OrderBy(x => x, StringComparer.Ordinal).ToList();
-                    return foreign.Count == 0
+                    if (foreign.Count > 0)
+                        return new Finding(file, "unverified", "read bars from outside TradingView: " + string.Join(", ", foreign), 0, trades, isStrategy, fingerprint);
+                    return c.Unverified.Count == 0
                         ? new Finding(file, "ok", "", 0, trades, isStrategy, fingerprint)
-                        : new Finding(file, "unverified", "read bars from outside TradingView: " + string.Join(", ", foreign), 0, trades, isStrategy, fingerprint);
+                        : new Finding(file, "unverified", string.Join("; ", c.Unverified), 0, trades, isStrategy, fingerprint);
                 }
                 catch (Exception e)
                 {

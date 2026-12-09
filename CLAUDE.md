@@ -191,7 +191,7 @@ Exit code 0 = no unexpected error and every `--expect-error` file rejected; comm
 (`src/Pine/PineCompiler/Builtins/builtins.manual.txt`, every entry with its evidence) or of the binder, never of the
 script. The run test (build it with `-c Release`; Debug runs about five times slower):
 
-    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--trades <dir>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...
 
 Exit code 0 = no script in the classes `codegen` (a fault of the generator) and `crash`; commands and expected numbers
 in `docs/TESTING.md`, step 12. `--libraries` names the folders of imported libraries (`tools/PineCorpus/libraries.py`

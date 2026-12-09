@@ -55,6 +55,9 @@ namespace QuantroLean.Pine.Runtime
         public PineFeeds? Feeds { get; set; }
         /// <summary>On the chart's context: the feeds the run's requested contexts read.</summary>
         public HashSet<PineFeeds.Feed> FeedsRead { get; } = new HashSet<PineFeeds.Feed>();
+        /// <summary>On the chart's context: what the run did without knowing what TradingView would know (a symbol
+        /// property the bars file does not name); a run with an entry is not verified.</summary>
+        public SortedSet<string> Unverified { get; } = new SortedSet<string>(StringComparer.Ordinal);
         /// <summary>request.security() evaluations suppress the side effects of the requested expression (plots,
         /// drawings, orders).</summary>
         public bool IsSecurity { get; init; }
@@ -261,9 +264,10 @@ namespace QuantroLean.Pine.Runtime
         public double syminfo_pointvalue => Symbol.PointValue;
         public double syminfo_minmove => Symbol.MinMove;
         public double syminfo_pricescale => Symbol.PriceScale;
-        /// <summary>syminfo.mincontract: the exchange's smallest tradable amount; the bars file does not carry it.</summary>
-        public double syminfo_mincontract =>
-            throw new PineNotSupportedException("syminfo.mincontract (the smallest tradable amount: the bars file does not carry it)");
+        /// <summary>syminfo.mincontract: the exchange's smallest tradable amount, from the bars file's JSON.</summary>
+        public double syminfo_mincontract => double.IsNaN(Symbol.MinContract)
+            ? throw new PineNotSupportedException("syminfo.mincontract (the smallest tradable amount: the bars file does not name it)")
+            : Symbol.MinContract;
         public string syminfo_industry => "";
         public string syminfo_sector => "";
         public double syminfo_employees => double.NaN;

@@ -235,6 +235,22 @@ Results measured on TradingView (by PyneSys, cited in the script) are checked by
 
 Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=1 ok=1 ... runtime=0 refused=0 ...`.
 
+The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
+corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,
+and the corpus's 1-minute feed. `tools/PineParity/pineforge_parity.py prepare` writes the 15-minute chart (with the
+symbol's lot, `mincontract` 0.0001), a copy per series start the probes name, one folder of probes per chart and
+`runs.txt`; every line of `runs.txt` is one run test with `--trades`; `compare` pairs the trades (same direction,
+entry and exit within an hour, entry price within 3) and prints one line per probe:
+
+    py tools/PineParity/pineforge_parity.py prepare <corpus> <work>
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest <line of runs.txt> --threads 4 --quiet --time-limit 600 --trades <work>/trades
+    py tools/PineParity/pineforge_parity.py compare <corpus> <work> --details 400
+
+The runs are `unverified` (the corpus's bars are Binance's, not TradingView's). Expected on 09.12.2026:
+`[PARITY][END] close=13 differs=101 exact=184 no run=7 skipped=7` (`exact`: every trade of TradingView's window paired
+with the same entry and exit times, prices and size; `close`: paired within the corpus's tolerances; `skipped`: a probe with the bar
+magnifier, overridden properties or inputs).
+
 ## 13. Pine Script strategy on Lean (needs step 12's bars)
 
 The Lean host runs one Pine strategy through Lean and checks Lean against TradingView's broker emulator on every bar

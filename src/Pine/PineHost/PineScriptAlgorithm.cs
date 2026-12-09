@@ -213,6 +213,8 @@ namespace QuantroLean.Pine.Host
             _strategy = _run.Strategy ?? throw new ArgumentException($"[PINEHOST] {scriptPath} is not a strategy (the host runs strategy() scripts).");
             foreach (var read in _run.FeedsRead.Where(f => f.Source != "TradingView"))
                 Log($"[PINEHOST][UNVERIFIED] the script read {read.Symbol.TickerId} {read.Timeframe.Period(6)} from {(read.Source.Length > 0 ? read.Source : "an unnamed source")}");
+            foreach (var what in _run.Unverified)
+                Log($"[PINEHOST][UNVERIFIED] {what}");
             CollectFills();
 
             // --- Lean: account, the chart as custom data, the mirror models ---

@@ -15,3 +15,5 @@ if str.length(buf) > 3800 or barstate.islast
     buf := ""
 if barstate.islast
     log.info("bars-end chunks=" + str.tostring(chunk) + " bars=" + str.tostring(bar_index + 1))
+    // The symbol's properties for the bars file's JSON sidecar, '|'-separated key=value pairs.
+    log.info("symbol prefix=" + syminfo.prefix + "|ticker=" + syminfo.ticker + "|type=" + syminfo.type + "|currency=" + syminfo.currency + "|basecurrency=" + syminfo.basecurrency + "|description=" + syminfo.description + "|timezone=" + syminfo.timezone + "|session=" + syminfo.session + "|mintick=" + str.tostring(syminfo.mintick, "#.##########") + "|pointvalue=" + str.tostring(syminfo.pointvalue, "#.##########") + "|mincontract=" + str.tostring(syminfo.mincontract, "#.##########") + "|timeframe=" + timeframe.period)

@@ -9,9 +9,9 @@ input the Pine engine of `src/Pine` runs on and is verified against.
 
 | File | What it does |
 |---|---|
-| `bar_dump.pine` | Pine v6 indicator: logs every bar as `time,open,high,low,close,volume;` (time = UNIX seconds UTC of the bar's open, prices up to 8 decimals, volume whole) in lines `bars k ...` of at most ~3800 characters and a last line `bars-end chunks=N bars=M`. |
+| `bar_dump.pine` | Pine v6 indicator: logs every bar as `time,open,high,low,close,volume;` (time = UNIX seconds UTC of the bar's open, prices up to 8 decimals, volume whole) in lines `bars k ...` of at most ~3800 characters, a line `bars-end chunks=N bars=M` and a last line `symbol prefix=...|ticker=...|...` with the chart's `syminfo` values (prefix, ticker, type, currencies, description, time zone, session, mintick, pointvalue, mincontract) and timeframe. |
 | `pinelogs_collect.js` | Browser-console script: scrolls the Pine logs panel, collects every line once, re-scrolls around gaps, then offers the text as a download (`pine_logs_bars.txt`) and on the clipboard. |
-| `pinelogs_bars_to_csv.py` | Checks the collected text (chunks 1..N without gap, M records, strictly increasing times, high/low bracket open/close, volume >= 0) and writes the CSV; prints bars, first and last bar (UTC) and the SHA-256 of both files; exit code 2 and no file on any failure. |
+| `pinelogs_bars_to_csv.py` | Checks the collected text (chunks 1..N without gap, M records, strictly increasing times, high/low bracket open/close, volume >= 0) and writes the CSV; prints bars, first and last bar (UTC) and the SHA-256 of both files; writes the `symbol` line's values into the JSON sidecar `<csv>.json` with `"source": "TradingView"` (keys it does not name, such as `session_hours`, kept from an existing sidecar); exit code 2 and no file on any failure. |
 
 ## Steps
 
@@ -19,7 +19,7 @@ input the Pine engine of `src/Pine` runs on and is verified against.
    indicator, paste `bar_dump.pine`, "Add to chart". (The Basic plan allows two indicators per chart and a strategy
    counts as one; remove another indicator first if needed and add it again afterwards.)
 2. Open the Pine logs: Pine Editor "..." menu, "Developer tools", "Pine logs". The panel lists the `bars k ...` lines
-   and the `bars-end` line.
+   and the `bars-end` and `symbol` lines.
 3. Get the lines into a text file. The panel keeps only a few lines in the page at a time, so a plain select-all misses
    most of them: paste the whole of `pinelogs_collect.js` into the browser's developer-tools console (F12, Console tab)
    and wait for the yellow button at the top left to say "click to download and copy"; the click downloads

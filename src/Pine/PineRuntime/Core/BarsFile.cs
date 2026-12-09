@@ -33,7 +33,7 @@ namespace QuantroLean.Pine.Runtime
     /// A bars file of a run: the CSV that <see cref="PineBars.LoadCsv"/> reads and the JSON next to it,
     /// <c>&lt;csv&gt;.json</c>, that names the symbol of the bars (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>,
     /// <c>type</c>, <c>currency</c>, <c>basecurrency</c>, <c>description</c>, <c>timezone</c>, <c>session</c>,
-    /// <c>session_hours</c>, <c>mintick</c>, <c>pointvalue</c>), their <c>timeframe</c> and their <c>source</c>
+    /// <c>session_hours</c>, <c>mintick</c>, <c>pointvalue</c>, <c>mincontract</c>), their <c>timeframe</c> and their <c>source</c>
     /// ("TradingView" for bars taken out of TradingView). A key that is missing takes the default of
     /// <see cref="PineSymbol"/>'s field; <c>ticker</c> is required.
     /// </summary>
@@ -68,6 +68,7 @@ namespace QuantroLean.Pine.Runtime
                 SessionHours = S("session_hours", defaults.SessionHours),
                 MinTick = D("mintick", defaults.MinTick),
                 PointValue = D("pointvalue", defaults.PointValue),
+                MinContract = D("mincontract", defaults.MinContract),
             };
             var aliases = r.TryGetProperty("aliases", out var a) ? a.EnumerateArray().Select(x => x.GetString()!).ToArray() : Array.Empty<string>();
             return new Sidecar(symbol, S("timeframe", ""), S("source", ""), aliases);

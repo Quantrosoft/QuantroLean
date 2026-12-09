@@ -312,11 +312,22 @@ names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year
 
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on
-the placing bar), gaps fill at the open, prices round to `syminfo.mintick`, slippage in ticks, commission per order /
-per contract / percent, `default_qty_type` fixed / cash / percent of equity, `pyramiding`, OCA groups, `strategy.exit`
-once per entry with its own quantity and trail, FIFO closes, margin checks, `calc_on_every_tick` and `calc_on_order_fills`
-when the host feeds intrabar data. `strategy.equity`, `strategy.netprofit`, `strategy.closedtrades.*` and the rest
-are read from the emulator's ledgers.
+the placing bar), gaps fill at the open, slippage in ticks, commission per order / per contract / percent,
+`pyramiding`, OCA groups, FIFO closes, margin checks, `calc_on_every_tick` and `calc_on_order_fills` when the host feeds
+intrabar data. The rules PyneSys measured on TradingView (PyneCore `lib/strategy`, read for the rules only) are followed
+where they apply: order prices go onto the tick grid (`_price_round`: a buy limit down, a buy stop up, an exit's target
+away from the position and its stop toward it, a level within 1e-4 tick counting as on the tick), `trail_offset` is
+truncated to whole ticks; `default_qty_type` cash / percent of equity sizes a market order at placement from the equity
+at the close and the close pushed by the slippage, a stop or limit order at its fill from the money frozen at placement
+(at the placement price when the open gapped through it), the percent-of-equity unit cost includes a percent or
+per-contract commission, the money is rounded to 10 significant digits and the quantity floored to whole lots of
+`syminfo.mincontract` (the bars sidecar's `mincontract`; without it a fractional quantity makes the run `unverified`,
+from a budget of 9e6 up TradingView judges the size again, which is refused); a `strategy.exit` covers a position of
+its entry id when it was called after the id's previous position closed, fires once per position with its own
+quantity and trail, and is spent when the position closes (`_drop_binding`). `strategy.equity`,
+`strategy.netprofit`, `strategy.closedtrades.*` and the rest are read from the emulator's ledgers. The pineforge
+corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
+`docs/TESTING.md`, step 12).
 
 ### Lean host (`PineHost`, `PineLauncher`)
 

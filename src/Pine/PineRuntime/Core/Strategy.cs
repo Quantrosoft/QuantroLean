@@ -66,6 +66,9 @@ namespace QuantroLean.Pine.Runtime
         public double MaxRunup;
         public double MaxDrawdown;
         public double Commission => EntryCommission + ExitCommission;
+        /// <summary>The position of the entry id this trade belongs to: the number given to the first fill of the id
+        /// while none of its trades was open (pyramided fills of an open id share it).</summary>
+        internal int Position;
     }
 
     internal enum OrderKind { Entry, Order, Close, CloseAll }
@@ -84,6 +87,9 @@ namespace QuantroLean.Pine.Runtime
         public string? Comment;
         public int Seq;
         public bool StopTriggered;
+        /// <summary>A default-sized (cash or percent of equity) stop or limit order: the money budget frozen when it was
+        /// placed and the price it would have executed at then; its quantity is resolved when it fills.</summary>
+        public double BudgetMoney = double.NaN, BudgetPrice = double.NaN;
     }
 
     internal sealed class ExitOrder
@@ -98,8 +104,11 @@ namespace QuantroLean.Pine.Runtime
         public int Seq;
         /// <summary>Trailing state per entry id: activated, best price.</summary>
         public readonly Dictionary<string, (bool Active, double Best)> Trail = new Dictionary<string, (bool, double)>();
-        /// <summary>Entry ids this exit already closed (an exit fires once per entry).</summary>
-        public readonly HashSet<string> Done = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>The positions (<see cref="StrategyTrade.Position"/>) this exit already closed: an exit fires once
+        /// per position.</summary>
+        public readonly HashSet<int> Done = new HashSet<int>();
+        /// <summary>The sequence number of the script's last strategy.exit call with this id.</summary>
+        public int LastCall;
     }
 
     /// <summary>
@@ -118,6 +127,8 @@ namespace QuantroLean.Pine.Runtime
         private readonly Dictionary<string, ExitOrder> _exits = new Dictionary<string, ExitOrder>(StringComparer.Ordinal);
         private PineContext _c = null!;
         private int _seq;
+        /// <summary>Per entry id the sequence number at which its last position was closed completely.</summary>
+        private readonly Dictionary<string, int> _closedAt = new Dictionary<string, int>(StringComparer.Ordinal);
         public string? AllowEntryIn;
         public double MaxPositionSize = double.NaN;
 
@@ -197,13 +208,181 @@ namespace QuantroLean.Pine.Runtime
                     Close("", comment, double.NaN, 100, false, closeAll: true);
                 return;
             }
-            Replace(new PendingOrder { Kind = OrderKind.Entry, Id = id, Direction = dir, Qty = qty, Limit = limit, Stop = stop, OcaName = ocaName, OcaType = ocaType, Comment = comment });
+            Replace(Placed(new PendingOrder { Kind = OrderKind.Entry, Id = id, Direction = dir, Qty = qty, Limit = limit, Stop = stop, OcaName = ocaName, OcaType = ocaType, Comment = comment }));
         }
 
         public void Order(string id, string direction, double qty, double limit, double stop, string? ocaName, string? ocaType, string? comment)
         {
             int dir = direction == "long" ? 1 : -1;
-            Replace(new PendingOrder { Kind = OrderKind.Order, Id = id, Direction = dir, Qty = qty, Limit = limit, Stop = stop, OcaName = ocaName, OcaType = ocaType, Comment = comment });
+            Replace(Placed(new PendingOrder { Kind = OrderKind.Order, Id = id, Direction = dir, Qty = qty, Limit = limit, Stop = stop, OcaName = ocaName, OcaType = ocaType, Comment = comment }));
+        }
+
+        /// <summary>
+        /// An entry or order as TradingView books it when the script places it (PyneSys measured, PyneCore
+        /// lib/strategy entry() and order()): the limit and stop prices on the tick grid (a buy limit down, a buy stop
+        /// up, a sell limit up, a sell stop down, see <see cref="PriceRound"/>); an explicit quantity floored to the lot
+        /// grid; a default-sized market order sized now, from the equity at the close and the close pushed the adverse
+        /// way by the slippage; a default-sized stop or limit order with its money budget frozen now and its quantity
+        /// resolved at the fill.
+        /// </summary>
+        private PendingOrder Placed(PendingOrder o)
+        {
+            o.Limit = PriceRound(o.Limit, -o.Direction);
+            o.Stop = PriceRound(o.Stop, o.Direction);
+            if (!double.IsNaN(o.Qty))
+            {
+                o.Qty = ExplicitQty(o.Qty);
+                return o;
+            }
+            if (Settings.DefaultQtyType is not ("cash" or "percent_of_equity"))
+            {
+                o.Qty = LotFloor(Settings.DefaultQtyValue);
+                return o;
+            }
+            double price = _c.close;
+            if (!double.IsNaN(o.Stop))
+                price = o.Direction > 0 ? Math.Max(o.Stop, price) : Math.Min(o.Stop, price);
+            if (!double.IsNaN(o.Limit))
+                price = o.Direction > 0 ? Math.Min(o.Limit, price) : Math.Max(o.Limit, price);
+            if (double.IsNaN(o.Limit) && double.IsNaN(o.Stop))
+            {
+                price += o.Direction * Settings.SlippageTicks * _c.Symbol.MinTick;
+                o.Qty = MoneyQty(BudgetMoney(), UnitCost(price));
+            }
+            else
+            {
+                o.BudgetMoney = BudgetMoney();
+                o.BudgetPrice = price;
+            }
+            return o;
+        }
+
+        /// <summary>
+        /// TradingView's tick rounding of an order price (PyneSys measured on BINANCE:BTCUSDT and BINANCE:ADAUSDT,
+        /// PyneCore lib/strategy _price_round): up to the next tick for a positive direction, down for a negative one, a
+        /// level within 1e-4 of a tick counting as on it; the grid is minmove / pricescale.
+        /// </summary>
+        private double PriceRound(double price, int direction)
+        {
+            if (double.IsNaN(price))
+                return price;
+            double pricescale = _c.syminfo_pricescale, minmove = _c.syminfo_minmove;
+            double ticks = price * pricescale / minmove;
+            double n = direction < 0 ? Math.Floor(ticks + 1e-4) : Math.Ceiling(ticks - 1e-4);
+            return n * minmove / pricescale;
+        }
+
+        /// <summary>The money of a default-sized order (PyneCore lib/strategy _default_entry_budget): the cash value,
+        /// or the percent of the equity, less a per-order commission.</summary>
+        private double BudgetMoney()
+        {
+            if (Settings.DefaultQtyType == "cash")
+                return Settings.DefaultQtyValue;
+            double target = Equity * Settings.DefaultQtyValue * 0.01;
+            return Settings.CommissionType == "cash_per_order" ? Math.Max(0, target - Settings.CommissionValue) : target;
+        }
+
+        /// <summary>The cost of one contract at the price for a default-sized order: a percent commission and a
+        /// commission per contract are part of it for percent-of-equity sizing, not for cash sizing (PyneCore
+        /// lib/strategy _default_entry_budget, measured on TradingView).</summary>
+        private double UnitCost(double price)
+        {
+            double unit = price * _c.Symbol.PointValue;
+            if (Settings.DefaultQtyType != "percent_of_equity")
+                return unit;
+            return Settings.CommissionType switch
+            {
+                "percent" => unit * (1.0 + Settings.CommissionValue * 0.01),
+                "cash_per_contract" => unit + Settings.CommissionValue,
+                _ => unit,
+            };
+        }
+
+        /// <summary>The quantity a money budget buys at a unit cost: the budget on 10 significant digits (half up),
+        /// divided, floored to whole lots (PyneCore lib/strategy _sig10_money and _size_floor, measured on
+        /// BINANCE:SHIBUSDT and BINANCE:BTCUSDT). From 9e6 of budget TradingView judges the size again (PyneCore
+        /// _judge_money_entry); that is not implemented and refused.</summary>
+        private double MoneyQty(double money, double unit)
+        {
+            double budget = Sig10(money);
+            if (budget >= 9e6)
+                throw new PineNotSupportedException("a default-sized order with a budget of 9e6 or more (TradingView's big-money sizing judgment)");
+            double qty = budget / unit;
+            return qty > 0 && !double.IsInfinity(qty) ? LotFloor(qty) : 0;
+        }
+
+        private static double Sig10(double money)
+        {
+            if (!(money > 0) || double.IsInfinity(money))
+                return money;
+            decimal d = decimal.Parse(money.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+            int exponent = (int)Math.Floor(Math.Log10(money));
+            decimal scale = Pow10(exponent - 9);
+            if (d / scale >= 10_000_000_000m)
+                scale *= 10;
+            else if (d / scale < 1_000_000_000m)
+                scale /= 10;
+            return (double)(Math.Round(d / scale, MidpointRounding.AwayFromZero) * scale);
+        }
+
+        private static decimal Pow10(int e)
+        {
+            decimal r = 1;
+            for (int i = 0; i < Math.Abs(e); i++)
+                r = e > 0 ? r * 10 : r / 10;
+            return r;
+        }
+
+        /// <summary>Lots per contract: 1 / syminfo.mincontract (NaN when the bars file does not name it).</summary>
+        private double LotFactor()
+        {
+            double lot = _c.Symbol.MinContract;
+            return double.IsNaN(lot) ? double.NaN : lot < 1 ? Math.Round(1 / lot) : 1 / lot;
+        }
+
+        /// <summary>A money-derived quantity floored to whole lots and materialized on TradingView's 1e-8 unit grid
+        /// (PyneCore lib/strategy _size_floor, _size_units). Without the symbol's lot a fractional quantity is kept and
+        /// the run is not verified.</summary>
+        private double LotFloor(double qty)
+        {
+            double factor = LotFactor();
+            if (double.IsNaN(factor))
+            {
+                if (qty != Math.Floor(qty))
+                    _c.Unverified.Add("order quantities not floored to the symbol's lot (syminfo.mincontract is not named in the bars file)");
+                return qty;
+            }
+            double lots = Math.Floor(Math.Abs(qty) * factor);
+            return lots == 0 ? 0 : Units(Math.Sign(qty) * lots * (1.0 / factor), factor);
+        }
+
+        /// <summary>An explicit quantity floored to whole lots through its shortest decimal (PyneCore lib/strategy
+        /// _explicit_qty_round, measured on BINANCE:BTCUSDT).</summary>
+        private double ExplicitQty(double qty)
+        {
+            double factor = LotFactor();
+            if (double.IsNaN(factor))
+            {
+                if (qty != Math.Floor(qty))
+                    _c.Unverified.Add("order quantities not floored to the symbol's lot (syminfo.mincontract is not named in the bars file)");
+                return qty;
+            }
+            if (!(qty > 0) || double.IsInfinity(qty) || Math.Abs(qty) > 1e20)
+                return LotFloor(qty);
+            decimal q = decimal.Parse(Math.Abs(qty).ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+            decimal lot = decimal.Parse((1.0 / factor).ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+            double lots = (double)Math.Floor(q / lot);
+            return Units(Math.Sign(qty) * lots * (1.0 / factor), factor);
+        }
+
+        /// <summary>A quantity as TradingView carries it: a whole number of 1e-8 units (division, not multiplication;
+        /// PyneCore lib/strategy _size_units).</summary>
+        private static double Units(double qty, double factor)
+        {
+            if (factor > 1e8)
+                return qty;
+            double units = qty / 1e-8;
+            return Math.Abs(units) < 9.223372036854776e18 ? Math.Round(units, MidpointRounding.ToEven) * 1e-8 : qty;
         }
 
         /// <summary>A new order with the id of a pending unfilled one replaces it (TradingView modifies the order).</summary>
@@ -238,6 +417,7 @@ namespace QuantroLean.Pine.Runtime
                 e = new ExitOrder { Id = id, FromEntry = string.IsNullOrEmpty(fromEntry) ? null : fromEntry, Seq = ++_seq };
                 _exits[id + "\u0001" + fromEntry] = e;
             }
+            e.LastCall = ++_seq;
             e.Qty = qty;
             e.QtyPercent = qtyPercent;
             e.ProfitTicks = profit;
@@ -246,7 +426,9 @@ namespace QuantroLean.Pine.Runtime
             e.StopPrice = stop;
             e.TrailPrice = trailPrice;
             e.TrailPoints = trailPoints;
-            e.TrailOffset = trailOffset;
+            // TradingView truncates a fractional trail_offset to whole ticks (PyneCore lib/strategy exit(), measured on
+            // BINANCE:BTCUSDT).
+            e.TrailOffset = double.IsNaN(trailOffset) ? double.NaN : Math.Truncate(trailOffset);
             e.Comment = comment;
             e.CommentProfit = commentProfit;
             e.CommentLoss = commentLoss;
@@ -388,14 +570,15 @@ namespace QuantroLean.Pine.Runtime
                                                : (atOpen && a <= o.Stop) || !up && o.Stop >= b && o.Stop <= a;
                     if (hit)
                     {
-                        double level = atOpen && (o.Direction > 0 ? a >= o.Stop : a <= o.Stop) ? a : o.Stop;
+                        bool gapped = atOpen && (o.Direction > 0 ? a >= o.Stop : a <= o.Stop);
+                        double level = gapped ? a : o.Stop;
                         var order = o;
                         Consider(level, level, p =>
                         {
                             if (double.IsNaN(order.Limit))
                             {
                                 _orders.Remove(order);
-                                Execute(order, Slip(p, order.Direction));
+                                Execute(order, Slip(p, order.Direction), gapped);
                             }
                             else
                                 order.StopTriggered = true;
@@ -408,12 +591,13 @@ namespace QuantroLean.Pine.Runtime
                                                : (atOpen && a >= o.Limit) || up && o.Limit <= b && o.Limit >= a;
                     if (hit)
                     {
-                        double level = atOpen && (o.Direction > 0 ? a <= o.Limit : a >= o.Limit) ? a : o.Limit;
+                        bool gapped = atOpen && (o.Direction > 0 ? a <= o.Limit : a >= o.Limit);
+                        double level = gapped ? a : o.Limit;
                         var order = o;
                         Consider(level, level, p =>
                         {
                             _orders.Remove(order);
-                            Execute(order, p);
+                            Execute(order, p, gapped);
                         });
                     }
                 }
@@ -422,7 +606,13 @@ namespace QuantroLean.Pine.Runtime
             {
                 foreach (var group in OpenTrades.GroupBy(t => t.EntryId).ToList())
                 {
-                    if (e.FromEntry is not null && e.FromEntry != group.Key || e.Done.Contains(group.Key))
+                    // An exit covers a position of its entry id when the script called it after the id's previous
+                    // position was closed: a position that closes takes the exits bound to it along (PyneCore
+                    // lib/strategy _drop_binding, measured on TradingView), and a call made while the id is flat waits
+                    // for its next fill.
+                    int position = group.First().Position;
+                    if (e.FromEntry is not null && e.FromEntry != group.Key || e.Done.Contains(position)
+                        || e.LastCall < _closedAt.GetValueOrDefault(group.Key))
                         continue;
                     var trades = group.ToList();
                     double size = trades.Sum(t => t.Size);
@@ -431,8 +621,12 @@ namespace QuantroLean.Pine.Runtime
                     int dir = Math.Sign(size);
                     double avg = trades.Sum(t => t.EntryPrice * Math.Abs(t.Size)) / Math.Abs(size);
                     double tick = _c.Symbol.MinTick;
-                    double tp = !double.IsNaN(e.LimitPrice) ? e.LimitPrice : !double.IsNaN(e.ProfitTicks) ? avg + dir * e.ProfitTicks * tick : double.NaN;
-                    double sl = !double.IsNaN(e.StopPrice) ? e.StopPrice : !double.IsNaN(e.LossTicks) ? avg - dir * e.LossTicks * tick : double.NaN;
+                    // On the tick grid: the target away from the position's side, the stop toward it (PyneCore
+                    // lib/strategy exit() and _resolve_tick_exit).
+                    double tp = !double.IsNaN(e.LimitPrice) ? PriceRound(e.LimitPrice, dir)
+                        : !double.IsNaN(e.ProfitTicks) ? PriceRound(avg + dir * e.ProfitTicks * tick, dir) : double.NaN;
+                    double sl = !double.IsNaN(e.StopPrice) ? PriceRound(e.StopPrice, -dir)
+                        : !double.IsNaN(e.LossTicks) ? PriceRound(avg - dir * e.LossTicks * tick, -dir) : double.NaN;
                     double trailStop = TrailStop(e, group.Key, dir, avg, a, b, up);
                     if (!double.IsNaN(trailStop) && (double.IsNaN(sl) || (dir > 0 ? trailStop > sl : trailStop < sl)))
                         sl = trailStop;
@@ -444,7 +638,7 @@ namespace QuantroLean.Pine.Runtime
                         if (hit)
                         {
                             double level = atOpen && (dir > 0 ? a >= tp : a <= tp) ? a : tp;
-                            Consider(level, level, p => ExitFill(exit, key, p, exit.CommentProfit ?? exit.Comment));
+                            Consider(level, level, p => ExitFill(exit, key, position, p, exit.CommentProfit ?? exit.Comment));
                         }
                     }
                     if (!double.IsNaN(sl))
@@ -453,7 +647,7 @@ namespace QuantroLean.Pine.Runtime
                         if (hit)
                         {
                             double level = atOpen && (dir > 0 ? a <= sl : a >= sl) ? a : sl;
-                            Consider(level, Slip(level, -dir), p => ExitFill(exit, key, p, exit.CommentLoss ?? exit.Comment));
+                            Consider(level, Slip(level, -dir), p => ExitFill(exit, key, position, p, exit.CommentLoss ?? exit.Comment));
                         }
                     }
                 }
@@ -481,17 +675,20 @@ namespace QuantroLean.Pine.Runtime
             return state.Active ? state.Best - dir * e.TrailOffset * tick : double.NaN;
         }
 
-        private void ExitFill(ExitOrder e, string entryId, double price, string? comment)
+        private void ExitFill(ExitOrder e, string entryId, int position, double price, string? comment)
         {
             var trades = OpenTrades.Where(t => t.EntryId == entryId).ToList();
             double total = Math.Abs(trades.Sum(t => t.Size));
             double qty = !double.IsNaN(e.Qty) ? Math.Min(e.Qty, total) : !double.IsNaN(e.QtyPercent) ? total * e.QtyPercent / 100 : total;
-            CloseQuantity(trades, qty, price, e.Id, comment);
-            e.Done.Add(entryId);
+            e.Done.Add(position);
             e.Trail.Remove(entryId);
+            CloseQuantity(trades, qty, price, e.Id, comment);
         }
 
-        private void Execute(PendingOrder o, double price)
+        /// <summary>Fills an order at the price. A default-sized stop or limit order buys its frozen budget at the fill
+        /// price, or at the price it would have executed at when it was placed if the open gapped through it
+        /// (<paramref name="gapped"/>; PyneCore lib/strategy _resolve_deferred_qty, measured on TradingView).</summary>
+        private void Execute(PendingOrder o, double price, bool gapped = false)
         {
             switch (o.Kind)
             {
@@ -507,7 +704,7 @@ namespace QuantroLean.Pine.Runtime
                     CloseQuantity(OpenTrades.ToList(), Math.Abs(PositionSize), price, "Close position order", o.Comment);
                     return;
             }
-            double qtyOrder = !double.IsNaN(o.Qty) ? o.Qty : DefaultQty(price);
+            double qtyOrder = !double.IsNaN(o.BudgetMoney) ? MoneyQty(o.BudgetMoney, UnitCost(gapped ? o.BudgetPrice : price)) : o.Qty;
             if (qtyOrder <= 0 || double.IsNaN(qtyOrder))
                 return;
             double position = PositionSize;
@@ -543,19 +740,9 @@ namespace QuantroLean.Pine.Runtime
                 _orders.RemoveAll(x => x.OcaName == o.OcaName);
         }
 
-        public double DefaultQty(double price)
-        {
-            double pv = _c.Symbol.PointValue;
-            switch (Settings.DefaultQtyType)
-            {
-                case "cash":
-                    return Settings.DefaultQtyValue / (price * pv);
-                case "percent_of_equity":
-                    return Equity * Settings.DefaultQtyValue / 100 / (price * pv);
-                default:
-                    return Settings.DefaultQtyValue;
-            }
-        }
+        /// <summary>The quantity of a default-sized entry filling at the price now (strategy.default_entry_qty).</summary>
+        public double DefaultQty(double price) =>
+            Settings.DefaultQtyType is "cash" or "percent_of_equity" ? MoneyQty(BudgetMoney(), UnitCost(price)) : LotFloor(Settings.DefaultQtyValue);
 
         /// <summary>The commission of a fill of <paramref name="qty"/> at <paramref name="price"/> by the strategy's
         /// commission_type and commission_value (a host estimating the cost of closing uses it too).</summary>
@@ -571,6 +758,7 @@ namespace QuantroLean.Pine.Runtime
 
         private void Open(string id, double signedQty, double price, string? comment)
         {
+            var open = OpenTrades.FirstOrDefault(t => t.EntryId == id);
             OpenTrades.Add(new StrategyTrade
             {
                 EntryId = id,
@@ -580,6 +768,7 @@ namespace QuantroLean.Pine.Runtime
                 EntryPrice = price,
                 Size = signedQty,
                 EntryCommission = Commission(signedQty, price),
+                Position = open?.Position ?? ++_seq,
             });
         }
 
@@ -633,13 +822,15 @@ namespace QuantroLean.Pine.Runtime
                 ClosedTrades.Add(closed);
                 qty -= part;
             }
-            if (OpenTrades.Count == 0)
+            // A position closed completely: the exits bound to it are spent (see NextTrigger) and their trailing
+            // state goes.
+            foreach (string entry in trades.Select(t => t.EntryId).Distinct().ToList())
             {
+                if (OpenTrades.Any(t => t.EntryId == entry))
+                    continue;
+                _closedAt[entry] = ++_seq;
                 foreach (var e in _exits.Values)
-                {
-                    e.Done.Clear();
-                    e.Trail.Clear();
-                }
+                    e.Trail.Remove(entry);
             }
         }
 

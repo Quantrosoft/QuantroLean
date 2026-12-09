@@ -32,7 +32,10 @@ timestamp: '[2023-05-17T15:30:00.000+02:00]: bars 137 1677853800,381.249,...'. T
      close) >= min(open, close) >= low and volume >= 0 on every bar,
   3. writes <out.csv> with the header 'time,open,high,low,close,Volume' (time = UNIX seconds UTC of the bar's open, or
      with --iso the ISO-8601 form 'YYYY-MM-DDTHH:MM:SSZ'; prices as logged, up to 8 decimals) and prints bars, first
-     and last bar (UTC) and the SHA-256 of both files.
+     and last bar (UTC) and the SHA-256 of both files,
+  4. with the indicator's last 'symbol prefix=...|ticker=...|...' line (the chart's syminfo values and timeframe),
+     writes them into the JSON sidecar <out.csv>.json with "source": "TradingView"; keys the line does not name
+     (session_hours, aliases) are kept from an existing sidecar.
 
     python pinelogs_bars_to_csv.py [--iso] <pine_logs.txt> <out.csv>
 
@@ -40,6 +43,7 @@ Any check that fails stops the script with a message and exit code 2; nothing is
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sys
 from datetime import datetime, timezone
@@ -114,6 +118,23 @@ def main(argv: list[str]) -> int:
     print(f"last record:  {records[-1]}")
     print(f"sha256 {src.name} {sha256(src)}")
     print(f"sha256 {dst.name} {sha256(dst)}")
+    symbols = re.findall(r"\]: symbol (.+)", text)
+    if symbols:
+        fields = dict(pair.split("=", 1) for pair in symbols[-1].strip().split("|"))
+        for key in ("mintick", "pointvalue", "mincontract"):
+            if key in fields:
+                fields[key] = float(fields[key])
+        sidecar = dst.with_name(dst.name + ".json")
+        meta = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.exists() else {}
+        meta.update(fields)
+        meta["source"] = "TradingView"
+        tmp = sidecar.with_name(sidecar.name + ".tmp")
+        tmp.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(sidecar)
+        print(f"symbol: {symbols[-1].strip()}")
+        print(f"sha256 {sidecar.name} {sha256(sidecar)}")
+    else:
+        print("no 'symbol' line (an older bar_dump.pine): no sidecar written")
     return 0
 
 

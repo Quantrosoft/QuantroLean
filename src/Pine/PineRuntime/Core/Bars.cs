@@ -228,6 +228,9 @@ namespace QuantroLean.Pine.Runtime
         public string SessionHours { get; init; } = "0930-1600";
         public double MinTick { get; init; } = 0.01;
         public double PointValue { get; init; } = 1;
+        /// <summary>syminfo.mincontract, the symbol's lot: TradingView floors every order quantity to a whole number of
+        /// lots. na when the bars file does not name it.</summary>
+        public double MinContract { get; init; } = double.NaN;
         public string Root { get; init; } = "";
         public string Country { get; init; } = "US";
         public string VolumeType { get; init; } = "base";
