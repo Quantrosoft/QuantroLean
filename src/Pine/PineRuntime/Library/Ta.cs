@@ -23,6 +23,7 @@ SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace QuantroLean.Pine.Runtime
@@ -663,28 +664,141 @@ namespace QuantroLean.Pine.Runtime
             return 100.0 * count / n;
         }
 
-        public static double ta_percentile_nearest_rank(PineContext C, CallState cs, double source, double length, double percentage)
+        /// <summary>The rolling machine of ta.percentile_nearest_rank and ta.percentile_linear_interpolation, as PyneSys
+        /// measured it on TradingView (PyneCore lib/ta.py, probes m552-m554 and m577-m580, BINANCE:BTCUSDT 30m, 22k bars
+        /// per configuration, zero mismatches): the window in bar order beside its rank order, na elements included.
+        /// Every execution of the call site advances it once (loop iterations too). An na length is na and leaves the
+        /// machine alone; a length that is not positive halts. The value goes in front of the values it ties with
+        /// (tolerance 1e-10), an evicted value takes the last of its ties; an na is transparent to the search (a
+        /// warm-up na stays in front, one arriving later goes to the back). An underfull window is topped up from the
+        /// source's history (na beyond it), the oldest first, and those values stay in the window. Before bar
+        /// length - 1 the answer is na.</summary>
+        private sealed class PercentileState
         {
-            int n = TaMath.Len(length);
-            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
-            if (buf is null)
-                return double.NaN;
-            var sorted = buf.Take(n).OrderBy(x => x).ToArray();
-            int rank = (int)Math.Ceiling(percentage / 100 * n);
-            return sorted[Math.Clamp(rank - 1, 0, n - 1)];
+            public readonly Series<double> History = new Series<double>();
+            public readonly List<double> Window = new List<double>();
+            public readonly List<double> Ranks = new List<double>();
         }
 
+        private static List<double>? PercentileRanks(PineContext C, CallState cs, string function, double source, double length)
+        {
+            var s = cs.Get<PercentileState>();
+            s.History.Set(C.Bar, source);
+            if (double.IsNaN(length))
+                return null;
+            int n = (int)length;
+            if (n <= 0)
+                throw new PineRuntimeException($"In '{function}()' function. The 'length' argument must be greater than 0, it is {n}.");
+            s.Window.Add(source);
+            s.Ranks.Insert(RankInsertPosition(s.Ranks, source), source);
+            if (s.Window.Count < n)
+            {
+                var fills = new List<double>();
+                for (int i = s.Window.Count; i < n; i++)
+                    fills.Add(s.History[i]);
+                for (int i = 0; i < fills.Count; i++)
+                    s.Window.Insert(0, fills[i]);
+                foreach (var v in fills)
+                    s.Ranks.Insert(double.IsNaN(v) ? 0 : RankInsertPosition(s.Ranks, v), v);
+            }
+            while (s.Window.Count > n)
+            {
+                double old = s.Window[0];
+                s.Window.RemoveAt(0);
+                s.Ranks.RemoveAt(RankRemovePosition(s.Ranks, old));
+            }
+            return C.Bar < n - 1 ? null : s.Ranks;
+        }
+
+        private static int RankInsertPosition(List<double> ranks, double value)
+        {
+            int lo = 0, hi = ranks.Count;
+            bool valueNa = double.IsNaN(value);
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                double other = ranks[mid];
+                if (valueNa || double.IsNaN(other) || other - value < -G.Epsilon)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        private static int RankRemovePosition(List<double> ranks, double value)
+        {
+            if (double.IsNaN(value))
+            {
+                int first = ranks.FindIndex(double.IsNaN);
+                return first >= 0 ? first : 0;
+            }
+            int lo = 0, hi = ranks.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                double other = ranks[mid];
+                if (double.IsNaN(other) || value - other >= -G.Epsilon)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            int pos = lo - 1;
+            if (pos >= 0 && pos < ranks.Count && !double.IsNaN(ranks[pos]) && Math.Abs(value - ranks[pos]) <= G.Epsilon)
+                return pos;
+            // The search steps past na slots and may walk off the value's own slot: the last of its ties then.
+            int found = -1;
+            for (int i = 0; i < ranks.Count; i++)
+                if (!double.IsNaN(ranks[i]) && Math.Abs(value - ranks[i]) <= G.Epsilon)
+                    found = i;
+            if (found >= 0)
+                return found;
+            // Tolerant equality is not transitive: a chain of ties can drift away from the evicted value.
+            return pos > 0 ? pos : 0;
+        }
+
+        private static void CheckPercentage(string function, double percentage)
+        {
+            if (!(percentage >= 0 && percentage <= 100))
+                throw new PineRuntimeException($"In '{function}()' function. The 'percentage' argument must be between 0 and 100, it is {percentage.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        /// <summary>ta.percentile_nearest_rank: rank ceil(percentage * length / 100) of the window, clamped to 1..length;
+        /// an na percentage counts as 0 (rank 1, na included).</summary>
+        public static double ta_percentile_nearest_rank(PineContext C, CallState cs, double source, double length, double percentage)
+        {
+            if (PercentileRanks(C, cs, "ta.percentile_nearest_rank", source, length) is not { } ranks)
+                return double.NaN;
+            if (double.IsNaN(percentage))
+                percentage = 0;
+            CheckPercentage("ta.percentile_nearest_rank", percentage);
+            int n = ranks.Count;
+            int rank = Math.Max(1, Math.Min((int)Math.Ceiling(percentage * n / 100), n));
+            return ranks[rank - 1];
+        }
+
+        /// <summary>ta.percentile_linear_interpolation: the 1-based position length * percentage / 100 + 0.5 (snapped to
+        /// an integer within 1e-9), clamped to the ends, else the weighted mean lower * (1 - f) + upper * f of the two
+        /// ranks around it; an na neighbour makes it na even at f = 0; an na percentage is na.</summary>
         public static double ta_percentile_linear_interpolation(PineContext C, CallState cs, double source, double length, double percentage)
         {
-            int n = TaMath.Len(length);
-            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
-            if (buf is null)
+            if (PercentileRanks(C, cs, "ta.percentile_linear_interpolation", source, length) is not { } ranks)
                 return double.NaN;
-            var sorted = buf.Take(n).OrderBy(x => x).ToArray();
-            double pos = percentage / 100 * (n - 1);
-            int lo = (int)Math.Floor(pos);
-            int hi = Math.Min(lo + 1, n - 1);
-            return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+            if (double.IsNaN(percentage))
+                return double.NaN;
+            CheckPercentage("ta.percentile_linear_interpolation", percentage);
+            int n = ranks.Count;
+            double pos = n * percentage / 100.0 + 0.5;
+            double nearest = Math.Round(pos);
+            if (Math.Abs(pos - nearest) < 1e-9)
+                pos = nearest;
+            if (pos <= 1)
+                return ranks[0];
+            if (pos >= n)
+                return ranks[n - 1];
+            int lower = (int)Math.Floor(pos);
+            double f = pos - lower;
+            return ranks[lower - 1] * (1 - f) + ranks[lower] * f;
         }
 
         public static double ta_linreg(PineContext C, CallState cs, double source, double length, double offset)

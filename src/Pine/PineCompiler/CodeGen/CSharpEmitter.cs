@@ -453,6 +453,17 @@ namespace QuantroLean.Pine.CodeGen
                 case OnceExpression o:
                     EmitOnce(o, b, sink);
                     return;
+                // `cond ? log.info(...) : na` as a statement (published scripts): a branch without a value runs as a
+                // statement, the way C#'s ?: evaluates only the chosen branch.
+                case ConditionalExpression c when sink is null
+                    && (b.Table[c.WhenTrue]?.Type.Kind == TypeKind.Void || b.Table[c.WhenFalse]?.Type.Kind == TypeKind.Void):
+                    b.W.Open($"if ({Cond(EmitExpr(c.Condition, b))})");
+                    EmitBranchStatement(c.WhenTrue, b);
+                    b.W.Close();
+                    b.W.Open("else");
+                    EmitBranchStatement(c.WhenFalse, b);
+                    b.W.Close();
+                    return;
             }
             var code = EmitExpr(expression, b);
             if (sink is not null)
@@ -461,6 +472,14 @@ namespace QuantroLean.Pine.CodeGen
                 b.W.Line(code.Text + ";");
             else
                 b.W.Line($"_ = {code.Text};");
+        }
+
+        /// <summary>A branch of a `?:` statement: nothing for an na literal, otherwise the expression as a statement.</summary>
+        private void EmitBranchStatement(Expression branch, Body b)
+        {
+            if (branch is NameExpression { Name: "na" } && b.Table[branch]?.Target is null)
+                return;
+            EmitExpressionStatement(branch, b, null);
         }
 
         /// <summary>Declares the names of a declaration and returns the value of the last one.</summary>
@@ -1239,7 +1258,12 @@ namespace QuantroLean.Pine.CodeGen
                 var field = name is null ? (position < udt.Fields.Count ? udt.Fields[position++] : null) : udt.Field(name);
                 if (field is null)
                     continue;
-                given.Add(field.Name);
+                // A field given twice (by name, or by position and by name) is not measured on TradingView.
+                if (!given.Add(field.Name))
+                {
+                    Unsupported(call, $"{udt.Name}.new() given the field '{field.Name}' twice (not measured on TradingView)");
+                    continue;
+                }
                 assignments.Add($"@{field.Name} = {Conv(EmitExpr(value, b), field.Type)}");
             }
             // The defaults of the fields new() was not given, in the global scope the type was declared in.
@@ -1389,6 +1413,33 @@ namespace QuantroLean.Pine.CodeGen
                     foreach (var (_, code) in list)
                         Unify(parameters[i].Type.Type, code.Type, bindings);
             Unify(f.Return.Type, type, bindings);
+            // Explicit type arguments win over the arguments' types: v5 `array.new<bool>(n, 0.)` is an array of bools
+            // whose initial value is the number converted (the binder bound the call's type from the type arguments).
+            if (call.TypeArguments.Count > 0 && call.TypeArguments.Count == f.TypeParameters.Count)
+            {
+                var fromCall = new Dictionary<string, PineType>(StringComparer.Ordinal);
+                Unify(f.Return.Type, type, fromCall);
+                foreach (var (parameter, bound) in fromCall)
+                    bindings[parameter] = bound;
+            }
+            // An na literal whose type nothing determines (`matrix.trace(na)`, `array.size(na)`) is not measured on
+            // TradingView: refused.
+            for (int i = 0; i < parameters.Count; i++)
+                if (assigned[i] is { } given && given.Any(a => a.Code.Type.Kind == TypeKind.Na)
+                    && Substitute(parameters[i].Type.Type, bindings) is { } expectedType
+                    && (expectedType.Kind == TypeKind.TypeParameter
+                        || expectedType.Kind is TypeKind.Array or TypeKind.Matrix or TypeKind.Map && expectedType.Arguments.Any(Undetermined)))
+                {
+                    Unsupported(call, $"{f.Name}() with an na argument '{parameters[i].Name}' whose type nothing determines (not measured on TradingView)");
+                    return new Code("default", type);
+                }
+            // The reference gives str.format()'s arguments as int/float/bool/string; the text of an untyped na literal
+            // there is not measured on TradingView.
+            if (f.Name == "str.format" && assigned.Skip(1).Any(list => list is not null && list.Any(a => a.Code.Type.Kind == TypeKind.Na)))
+            {
+                Unsupported(call, "str.format() with an na literal argument (its text on TradingView is not measured)");
+                return new Code("default", type);
+            }
 
             bool takesContext = methods.Any(mi => mi.GetParameters() is { Length: > 0 } ps && ps[0].ParameterType == typeof(PineContext));
             bool takesState = methods.Any(mi => mi.GetParameters().Any(p => p.ParameterType == typeof(CallState)));
@@ -1603,6 +1654,10 @@ namespace QuantroLean.Pine.CodeGen
 
         private static bool Concrete(PineType t) =>
             t.Kind is TypeKind.Int or TypeKind.Float or TypeKind.Bool or TypeKind.String or TypeKind.Color;
+
+        /// <summary>A type that names no single type: a type parameter, a union or any, also inside a collection.</summary>
+        private static bool Undetermined(PineType t) =>
+            t.Kind is TypeKind.TypeParameter or TypeKind.Union or TypeKind.Any || t.Arguments.Any(Undetermined);
 
         private string ScriptField(string type, string name, string? init)
         {

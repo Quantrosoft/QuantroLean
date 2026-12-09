@@ -19,12 +19,13 @@ fn@5 nz(source: series bool, replacement: series bool) -> bool
 fn fixnan<T>(source: series T) -> series T
 # input(): the result has the type of defval; the binder gives it the qualifier input (series for a source such as close)
 fn input(defval: any, title?: const string, tooltip?: const string, inline?: const string, group?: const string, display?: const plot_display, confirm?: const bool, options?: any, minval?: const int|float, maxval?: const int|float, step?: const int|float, type?: any) -> any
-# casts: the generated entries merged the overloads (int(x: series int) only); reference: each converts any value of
-# a convertible type, na included
-fn int(x: any) -> int
-fn float(x: any) -> float
-fn bool(x: any) -> bool
-fn string(x: any) -> string
+# casts: the generated entries merged the overloads (int(x: series int) only). Reference v6 (read 09.12.2026): int(x)
+# and float(x) take int/float, bool(x) int/float/bool, string(x) a string, each na included; int(true) and a string
+# passed to int() are TradingView's CE10123 (pine-tools regression tests INV016 and INV124, probed on TradingView)
+fn int(x: series int|float) -> int
+fn float(x: series int|float) -> float
+fn bool(x: series int|float|bool) -> bool
+fn string(x: series string) -> string
 fn color(x: any) -> color
 # reference: timestamp also takes year, month, day, ... without a time zone (v5 and v6)
 fn timestamp(dateString: const string) -> const int

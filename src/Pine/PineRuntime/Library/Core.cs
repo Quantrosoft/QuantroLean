@@ -545,7 +545,16 @@ namespace QuantroLean.Pine.Runtime
         /// "It's time to sell some NASDAQ:AAPL!"), else ""; an na source or regex is "".</summary>
         public static string str_match(string? source, string? regex)
         {
-            var m = Regex.Match(source ?? "", regex ?? "");
+            Match m;
+            try
+            {
+                m = Regex.Match(source ?? "", regex ?? "");
+            }
+            catch (ArgumentException e)
+            {
+                // A pattern .NET cannot parse: TradingView's handling (another regex dialect, or an error) is not measured.
+                throw new PineNotSupportedException($"str.match() with the pattern '{regex}' ({e.Message})");
+            }
             return m.Success ? m.Value : "";
         }
 
@@ -632,7 +641,7 @@ namespace QuantroLean.Pine.Runtime
             if (double.IsNaN(time))
                 time = 0;
             var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
-            var utc = DateTime.UnixEpoch.AddMilliseconds(time);
+            var utc = UtcOf(time);
             var local = TimeZoneInfo.ConvertTimeFromUtc(utc, zone);
             format ??= "yyyy-MM-dd'T'HH:mm:ssZ";
             var sb = new StringBuilder();
@@ -736,7 +745,18 @@ namespace QuantroLean.Pine.Runtime
         }
 
         private static DateTime LocalOf(PineContext C, double time, string? timezone) =>
-            TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(time), ZoneOf(C, timezone));
+            TimeZoneInfo.ConvertTimeFromUtc(UtcOf(time), ZoneOf(C, timezone));
+
+        /// <summary>A UNIX time in milliseconds as a UTC DateTime; a time outside the years 1 to 9999 is refused
+        /// (TradingView's handling of it is not measured).</summary>
+        private static DateTime UtcOf(double time)
+        {
+            double min = (DateTime.MinValue - DateTime.UnixEpoch).TotalMilliseconds;
+            double max = (DateTime.MaxValue - DateTime.UnixEpoch).TotalMilliseconds;
+            if (!(time >= min && time <= max))
+                throw new PineNotSupportedException($"the time {time.ToString(CultureInfo.InvariantCulture)} ms, outside the years 1 to 9999");
+            return DateTime.UnixEpoch.AddMilliseconds(time);
+        }
 
         public static double year(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Year;
         public static double month(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Month;

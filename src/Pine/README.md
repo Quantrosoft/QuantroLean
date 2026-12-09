@@ -263,7 +263,10 @@ relation unequal beyond the tolerance; `rising`, `falling`, `cmo`, `mfi` and `rs
 within it is zero and saturates the result; an `mfi` change within it counts on neither side, an `na` change on both);
 `ema` and `rma` skip an `na` bar whole; `variance`, `stdev` and `correlation` use the measured formulas with their
 clamps at zero; `rci` ranks values within 1e-10 of a tie group's smallest member alike and correlates the ranks with
-the bar offsets; `percentrank` counts a previous value within the tolerance above the current one. `math.round` and
+the bar offsets; `percentrank` counts a previous value within the tolerance above the current one;
+`percentile_nearest_rank` and `percentile_linear_interpolation` keep the measured rolling machine (window and tolerant
+rank order with `na` slots, an underfull window topped up from the source's history, one step per execution of the
+call site, an `na` length gives `na`, the linear position `length * percentage / 100 + 0.5`). `math.round` and
 `math.round_to_mintick` follow PyneCore `lib/math.py`: a precision of 0 or below rounds to an integer, a positive one
 rounds only the fraction, a near tie is decided on the exact product with the tolerance, the tick grid comes from
 `pricescale` and `minmove`; a fractional or `na` precision is refused (TradingView takes 10^-precision from its own
@@ -272,9 +275,12 @@ local JVM check). The `array.*` functions follow PyneCore `lib/array.py`: an `na
 nothing (`set`, `remove` on a number array) or appends (`insert`); `remove` with an `na` index on a string or
 user-defined-type array removes the head, on other element types it is refused; `slice` and `fill` take `na` bounds
 as the array's ends and halt on bounds outside it; `includes`/`indexof`/`lastindexof` compare with the tolerance (an
-`na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. `timestamp(dateString)`
-reads the
-reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
+`na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. The casts `int()`,
+`float()`, `bool()` and `string()` take the types of the v6 reference (`int(true)` and `string(42)` are TradingView's
+CE10123, as the pine-tools regression tests probed on TradingView record); a field declared twice in a `type` is
+CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)`, an argument of
+`str.format`), a field given twice to `new()`, a `str.match` pattern .NET cannot parse and a time outside the years 1
+to 9999 are refused (not measured). `timestamp(dateString)` reads the reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
 `core/datetime.py`): month words by their first three letters ("Sept", "Janv"), leading words skipped, RFC 2822 zone
 names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year-month, numeric dates month first
 ("03-04-2023" is 4 March), a zone ignored after a month name without a time; other forms are refused

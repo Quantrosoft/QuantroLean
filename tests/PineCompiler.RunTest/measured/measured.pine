@@ -127,4 +127,13 @@ if bar_index == 0
     check(not co, "ta.crossover is false on its first defined bar")
 if bar_index == 2
     check(co, "ta.crossover across an na bar")
+
+// The percentile machines: the 1-based position length * percentage / 100 + 0.5 between the ranks, the nearest rank
+// ceil(percentage * length / 100); the warm-up top-up nas leave the window by bar 2 (PyneCore lib/ta.py).
+pl = ta.percentile_linear_interpolation(bar_index, 3, 25)
+pn = ta.percentile_nearest_rank(bar_index, 3, 50)
+if bar_index < 2
+    check(na(pl) and na(pn), "the percentiles are na before bar length - 1")
+if bar_index == 2
+    check(pl == 0.25 and pn == 1, "ta.percentile_linear_interpolation(0..2, 3, 25) is 0.25, nearest rank 50 % is 1")
 plot(close)

@@ -587,6 +587,13 @@ namespace QuantroLean.Pine.Binding
                     Error(field, $"the field '{field.Name}' of '{t.Name}' needs a type");
                 if (value is not null && !Accepts(fieldType, value.Type, null))
                     Error(field, $"the default of '{t.Name}.{field.Name}' has type {value.Type}, not {fieldType}");
+                // TradingView's CE10186 at the second occurrence (pine-tools regression test INV097, probed on
+                // TradingView).
+                if (type.Field(field.Name) is not null)
+                {
+                    Error(field, $"Duplicated field: '{field.Name}'.");
+                    continue;
+                }
                 type.Fields.Add(new UserField { Name = field.Name, Type = fieldType, HasDefault = field.Default is not null, IsVarip = field.IsVarip });
             }
         }
