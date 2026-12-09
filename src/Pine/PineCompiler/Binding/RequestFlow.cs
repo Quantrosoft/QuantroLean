@@ -52,8 +52,10 @@ namespace QuantroLean.Pine.Binding
     ///   under: the conditions of the enclosing `if` blocks, the subject and every pattern of an enclosing `switch`,
     ///   the whole of an enclosing loop (its `break` and `continue` decide which iterations assign), the condition of
     ///   an enclosing `once`;
-    /// - a user function called in a relevant expression is relevant with the whole body of every instance; a
-    ///   relevant parameter makes the arguments and conditions of every call of the function relevant;
+    /// - a user function called in a relevant expression is relevant with the whole body of every instance (that call's
+    ///   arguments are part of the expression); for the functions that hold the call site, a relevant parameter of an
+    ///   instance makes its argument (or default) and the conditions of every call of that instance relevant
+    ///   (<see cref="MarkRelevantArguments"/>);
     /// - objects (arrays, matrices, maps, objects of user types, drawings, chart points) are one store: once a
     ///   relevant expression reads a value of an object type (uses it: a variable read, an argument, the target of a
     ///   member access; the value of a declaration or `:=` only stores it, and storing an object is not reading the
@@ -77,8 +79,9 @@ namespace QuantroLean.Pine.Binding
     /// bar of a requested context for it, and the call reads that value. Any other call site (in the body of a user
     /// function, or reading variables of a block) evaluates its expression where the call runs, in its statement; the
     /// runtime refuses a value of a bar on which it did not run (TradingView would have one), and the plan refuses the
-    /// call site when code after the call in that statement, or in the statements between two calls of its function,
-    /// writes what its slice reads (TradingView's copy would not have it).
+    /// call site when code after the call in that statement writes what its slice reads (TradingView's copy would not
+    /// have it); for a call site in a function, each global call of the function is checked with its own slice (its
+    /// own arguments) against the code after it up to the last call (<see cref="CallerDisturbed"/>).
     /// </para>
     /// <para>
     /// Call sites whose slices do not disturb each other share a requested context per target (a group): no statement
@@ -132,6 +135,13 @@ namespace QuantroLean.Pine.Binding
 
             /// <summary>The last global statement whose code the closure may hold; code in function bodies always.</summary>
             public int Limit { get; init; } = int.MaxValue;
+
+            /// <summary>Which calls a relevant parameter makes relevant: null for every call of the function (the code a
+            /// context runs). A relevant closure follows parameters only into the calls of the functions that hold the
+            /// call site (directly or through other functions): any other function is relevant only where relevant code
+            /// calls it, and that call's arguments are marked with it. One caller's slice
+            /// (<see cref="CallerDisturbed"/>) follows only the calls on that caller's way to the call site.</summary>
+            public Func<Call, bool>? Through { get; init; }
 
             public bool Allows(int position) => position <= Limit;
 
@@ -506,10 +516,11 @@ namespace QuantroLean.Pine.Binding
                 return result;
             result.Position = last;
             bool evaluated = ReferenceEquals(call.Table, _global) && GlobalOnly(expression, call.Table);
+            var enclosing = Enclosing(call.Table);
             while (true)
             {
                 int limit = evaluated ? last - 1 : last;
-                var relevant = new Marks { Feeds = true, Limit = limit };
+                var relevant = new Marks { Feeds = true, Limit = limit, Through = c => c.Instance is { } i && enclosing.Contains(i.Table) };
                 Mark(expression, call.Table, relevant);
                 Close(relevant, null, null);
                 var running = new Marks { Limit = limit };
@@ -546,7 +557,7 @@ namespace QuantroLean.Pine.Binding
             }
             if (result.Evaluated)
                 result.Exclusive = ExpressionWrites(expression, call.Table);
-            else if (WritesAt(result, first, last, Anchor(call, first), Part.AfterAnchor))
+            else if (call.Position >= 0 ? WritesAt(result, first, last, call.Node, Part.AfterAnchor) : CallerDisturbed(call, expression, last))
                 result.Refusal = first == last
                     ? "its statement writes what the requested expression depends on after the call (TradingView evaluates only the code before the call; not supported yet)"
                     : "its function is called from several statements, and code between them writes what the requested expression depends on (TradingView evaluates only the code before each call; not supported yet)";
@@ -672,19 +683,6 @@ namespace QuantroLean.Pine.Binding
             return calls.Contains(call);
         }
 
-        /// <summary>The call that anchors a call site in global statement <paramref name="position"/>: the call site
-        /// itself, or the first call there of the function that holds it (directly or through other functions).</summary>
-        private CallExpression Anchor(Call call, int position)
-        {
-            if (call.Position >= 0)
-                return call.Node;
-            CallExpression? best = null;
-            foreach (var outer in Outer(call.Table, new HashSet<BindingTable>(ReferenceEqualityComparer.Instance)))
-                if (outer.Position == position && (best is null || Before(outer.Node, best)))
-                    best = outer.Node;
-            return best ?? call.Node;
-        }
-
         /// <summary>The calls in the global scope that reach the body with this table, through any chain of calls.</summary>
         private IEnumerable<Call> Outer(BindingTable table, HashSet<BindingTable> seen)
         {
@@ -736,6 +734,65 @@ namespace QuantroLean.Pine.Binding
                     && (flow.Objects && WritesObjects(c) || flow.Strategy && WritesStrategy(c)))
                     return true;
             return false;
+        }
+
+        /// <summary>
+        /// For a call site in the body of a user function: true when, for one global call that reaches it, code after
+        /// that call (in its statement, and in the global statements up to <paramref name="last"/>, the last one that
+        /// reaches the call site) writes what that caller's own slice reads. Each call of the function is a request
+        /// instance of its own ("each request.*() instance in the code", user manual, "Dynamic requests"), which
+        /// TradingView evaluates with the code before that call; the shared requested context runs the code up to the
+        /// last caller, which leaves each earlier caller's value as TradingView has it as long as nothing after that
+        /// caller writes what its value depends on. A caller's slice follows only its own arguments through the
+        /// functions that lead to the call site (a parameter there takes this caller's argument, not another's).
+        /// </summary>
+        private bool CallerDisturbed(Call call, Expression expression, int last)
+        {
+            var enclosing = Enclosing(call.Table);
+            foreach (var outer in Outer(call.Table, new HashSet<BindingTable>(ReferenceEqualityComparer.Instance)))
+            {
+                var below = outer.Instance is { } callee ? Below(callee.Table) : new HashSet<BindingTable>(ReferenceEqualityComparer.Instance);
+                bool Through(Call c) =>
+                    c.Instance is { } instance && enclosing.Contains(instance.Table) && (ReferenceEquals(c, outer) || below.Contains(c.Table));
+                var own = new Marks { Feeds = true, Limit = outer.Position, Through = Through };
+                Mark(expression, call.Table, own);
+                Close(own, null, null);
+                var flow = new SiteFlow { Call = call, Variables = own.Variables, Objects = own.Objects, Strategy = own.Strategy };
+                if (WritesAt(flow, outer.Position, last, outer.Node, Part.AfterAnchor))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>The bodies whose calls lead to the body with this table (the table itself included).</summary>
+        private HashSet<BindingTable> Enclosing(BindingTable table)
+        {
+            var tables = new HashSet<BindingTable>(ReferenceEqualityComparer.Instance) { table };
+            var queue = new Queue<BindingTable>(tables);
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                foreach (var owner in _instances.Where(i => ReferenceEquals(i.Table, current)))
+                    foreach (var c in _calls.Where(c => ReferenceEquals(c.Instance, owner)))
+                        if (!ReferenceEquals(c.Table, _global) && tables.Add(c.Table))
+                            queue.Enqueue(c.Table);
+            }
+            return tables;
+        }
+
+        /// <summary>The bodies the body with this table calls, directly or through other functions (itself included).</summary>
+        private HashSet<BindingTable> Below(BindingTable table)
+        {
+            var tables = new HashSet<BindingTable>(ReferenceEqualityComparer.Instance) { table };
+            var queue = new Queue<BindingTable>(tables);
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                foreach (var c in _calls)
+                    if (ReferenceEquals(c.Table, current) && c.Instance is { } instance && tables.Add(instance.Table))
+                        queue.Enqueue(instance.Table);
+            }
+            return tables;
         }
 
         private bool WritesObjects(Call call) =>
@@ -836,10 +893,17 @@ namespace QuantroLean.Pine.Binding
                     // timeframe and the rest, and the conditions it runs under, must have their values there.
                     if (m.Feeds && IsRequest(call) && m.Requests.Contains((call.Node, call.Table)))
                         MarkCall(call, m);
-                    if (call.Instance is { } instance && ParameterRelevant(instance.Function, m)
-                        || m.Objects && TouchesObjects(call)
-                        || m.Strategy && IsStrategy(call))
+                    if (m.Objects && TouchesObjects(call) || m.Strategy && IsStrategy(call))
                         MarkCall(call, m);
+                    else if (call.Instance is { } instance && (m.Through is null || m.Through(call)))
+                    {
+                        // A relevant closure needs only the arguments its parameters take; the code a context runs
+                        // takes every argument (a whole call runs, and what it reads must be computed there).
+                        if (m.Feeds)
+                            MarkRelevantArguments(call, instance, m);
+                        else if (ParameterRelevant(instance.Function, m))
+                            MarkCall(call, m);
+                    }
                     // A function runs as a whole wherever it is called, so a call of one that changes a store the
                     // closure reads belongs to it.
                     if (call.Instance is { } callee
@@ -890,6 +954,49 @@ namespace QuantroLean.Pine.Binding
                         if (m.Variables.Contains(symbol))
                             return true;
             return false;
+        }
+
+        /// <summary>
+        /// A call of a user function instance whose parameters the closure reads: the arguments of those parameters
+        /// (a parameter the call does not give takes its default, evaluated in the global scope as the generator does),
+        /// with the conditions the call runs under. An argument of a parameter the closure does not read cannot change
+        /// what it reads: whatever in the body would carry it there (a condition, a `var`, a store) is in the closure
+        /// and makes that parameter relevant too. The callee alone marks the call's statement as one the context runs.
+        /// </summary>
+        private void MarkRelevantArguments(Call call, FunctionInstance instance, Marks m)
+        {
+            var parameters = instance.Function.Definition.Parameters;
+            var relevant = new bool[parameters.Count];
+            bool any = false;
+            for (int i = 0; i < parameters.Count; i++)
+                if (instance.Table.Declared(parameters[i]).Any(m.Variables.Contains))
+                    any = relevant[i] = true;
+            if (!any)
+                return;
+            // The arguments as the generator binds them (CSharpEmitter.Call, UserCall): a method call's receiver first.
+            var args = new List<(string? Name, Expression Value)>();
+            if (call.Node.Callee is MemberAccessExpression member && call.Table[member.Target] is not null)
+                args.Add((null, member.Target));
+            args.AddRange(call.Node.Arguments.Select(a => (a.Name, a.Value)));
+            var given = new bool[parameters.Count];
+            int next = 0;
+            foreach (var (name, value) in args)
+            {
+                int index = name is null ? next++ : parameters.FindIndex(p => p.Name == name);
+                if (index < 0 || index >= parameters.Count)
+                {
+                    Mark(value, call.Table, m);
+                    continue;
+                }
+                given[index] = true;
+                if (relevant[index])
+                    Mark(value, call.Table, m);
+            }
+            for (int i = 0; i < parameters.Count; i++)
+                if (relevant[i] && !given[i] && parameters[i].Default is { } fallback)
+                    Mark(fallback, _global, m);
+            m.Expressions.Add((call.Node.Callee, call.Table));
+            MarkControls(call.Controls, m);
         }
 
         /// <summary>

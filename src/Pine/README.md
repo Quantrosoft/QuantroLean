@@ -231,15 +231,19 @@ in a conditional structure may "activate zero, one, or several times on each scr
 So every call site's expression is a computation of its own, evaluated on every bar of the requested context with only
 the code before the call that it depends on, also when the requested context is the chart's own. The binder's
 `RequestFlow` finds that code per call site, a backward slice that errs on the side of "may": the requested expression;
-assignments of the variables it reads with the conditions they run under; whole user functions; the object store and
+assignments of the variables it reads with the conditions they run under; whole user functions with the arguments of
+the calls in the slice, and of every call of a function that holds the call site the arguments of the parameters the
+slice reads; the object store and
 the strategy's state as one value each; a nested `request.*()` call in the slice with its other arguments and
 conditions; and of the global statements only those up to the call's one (before it, for a call site evaluated apart).
 A call site in the global scope whose
 expression reads only global variables and holds no block is evaluated apart: the generator emits the expression as a
 method of the script and calls it before the call's statement on every bar of a child made for it (`C.Evaluates`,
 `C.Record`). Any other call site evaluates its expression where its call runs; a value of a bar on which it did not run
-is refused (TradingView would have one), and so is a call site whose own statement (or, for one in a user function, the
-statements between two calls of that function) writes what its slice reads after the call. Call sites whose slices do
+is refused (TradingView would have one), and so is a call site whose own statement writes what its slice reads after
+the call; a call site in a user function is a request instance per call of the function ("each request.*() instance in
+the code", section "Dynamic requests"), so each global call that reaches it is checked with its own slice (its own
+arguments) against the code after it up to the last such call. Call sites whose slices do
 not disturb each other share a child per target (a group of the `RequestPlan` the generator emits). A child runs only
 the global statements of its group's slices (`C.Runs(k)`, a statement as a whole and a user function with its whole
 body, so everything they read is computed as in the whole script; a runtime error there is refused, since it may come
