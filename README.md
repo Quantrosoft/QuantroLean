@@ -20,7 +20,7 @@ example algorithms, a data folder and extensions.
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
 | Dukascopy as free source of historical data, mainly forex and CFDs | available |
 | Monte Carlo analysis of a strategy: trade resampling (reshuffle, bootstrap, block, stationary) and synthetic price paths | available |
-| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest; Pine v1-v4 upgraded to v5, library imports linked), the C# code generator with the Roslyn driver, and the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's symbol), with a parse test, a bind test and a run test; the Lean host next (`src/Pine/README.md`) |
+| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest; Pine v1-v4 upgraded to v5, library imports linked), the C# code generator with the Roslyn driver, the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's symbol), the Lean host with the optimizer and the WfoCore walk-forward (`tools/PineLeanHost`), with a parse test, a bind test and a run test; the trade-by-trade verification against TradingView next (`src/Pine/README.md`) |
 
 ## Layout
 
@@ -49,6 +49,7 @@ example algorithms, a data folder and extensions.
 | `tools/SampleData` | fetches Lean's sample data for the examples into `data/` |
 | `tools/MonteCarlo` | Monte Carlo analysis of a strategy's closed-trade profits (resampling) |
 | `tools/MonteCarloSpp` | Monte Carlo on synthetic price paths (re-runs the backtest on resampled price series) |
+| `tools/PineLeanHost` | a Pine strategy's backtest with Quantrosoft's backtest report, and its walk-forward with Quantrosoft's WfoCore (found at build time beside this repository) |
 | `tools/TradingViewBarDump` | a TradingView chart's bars out of the Pine logs on any plan (indicator, panel collector, CSV converter): the chart data the Pine engine runs on, without the paid chart export |
 | `tools/PineFeeds` | bars feeds for the Pine run test from published exchange data (Binance kline files): CSV plus the symbol in a JSON next to it, checked bar by bar |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
@@ -225,8 +226,12 @@ Calmar, Sharpe and Sortino (CoFu) and the goal fitness (QuantroFitness) as the s
 `CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`; without it they are not available.
 Expected output in `docs/TESTING.md`, step 13. The optimizer drives the Pine launcher with the inputs as `input-<N>`;
 `src/Pine/examples/optimizer/config.json` searches the example's two inputs for the highest `Statistics.Goal Fitness`
-(run the optimizer from that folder, `docs/TESTING.md`, step 14). Design, status and the
-parse, bind and run tests: `src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 13.
+(run the optimizer from that folder, `docs/TESTING.md`, step 14). `tools/PineLeanHost` runs a backtest as a
+walk-forward child (`PineLeanHost backtest ... --report-json=<file>`, the host's parameter `report-json`: Quantrosoft's
+backtest report with the trades, the equity drawdowns and the ratios) and the walk-forward with Quantrosoft's WfoCore
+library when the build finds it beside this repository (`PineLeanHost wfo`, every pass a backtest child;
+`tools/PineLeanHost/README.md`, `docs/TESTING.md`, step 15). Design, status and the parse, bind and run tests:
+`src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 15.
 
 ## Data
 

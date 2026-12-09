@@ -36,9 +36,10 @@ See the feature table in `README.md`. In short:
   and trade-list exports. Today: lexer, parser, syntax tree and binder (checked against a built-in catalog made by
   `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest; Pine v1-v4 upgraded to v5 and
   library imports linked), the C# code generator with the Roslyn driver, the runtime library
-  (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner) and the Lean host (`src/Pine/PineHost`, launcher
-  `src/Pine/PineLauncher`: a strategy through Lean, checked against the emulator on every bar), with a parse test, a
-  bind test and a run test; design in `src/Pine/README.md`.
+  (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner), the Lean host (`src/Pine/PineHost`, launcher
+  `src/Pine/PineLauncher`: a strategy through Lean, checked against the emulator on every bar) and the WfoCore host
+  (`tools/PineLeanHost`: a backtest with Quantrosoft's report, and the walk-forward), with a parse test, a bind test
+  and a run test; design in `src/Pine/README.md`.
   `tools/TradingViewBarDump` takes a chart's bars out of the Pine logs on any TradingView plan (the chart export is
   paid): indicator, browser-console collector and CSV converter. `tools/PineFeeds` writes further bars feeds (other
   timeframes and symbols, for `request.security()`) from published exchange data. `tools/PineCorpus` collects every
@@ -216,6 +217,15 @@ Calmar, Sharpe and Sortino (CoFu) and the goal fitness (QuantroFitness) as the s
 Expected output in `docs/TESTING.md`, step 13. To optimize a Pine strategy, run the optimizer from
 `src/Pine/examples/optimizer` (its `config.json` passes the inputs as `input-<N>` and names the target with the full
 path, `Statistics.Goal Fitness`; a bare name is never found); expected output in `docs/TESTING.md`, step 14.
+For a walk-forward, `tools/PineLeanHost` (needs Quantrosoft's WfoCore library beside this repository at build time;
+without it `wfo` reports that it is not available):
+
+    dotnet build tools/PineLeanHost/PineLeanHost.csproj
+    tools/PineLeanHost/bin/Debug/PineLeanHost wfo --script=<file.pine> --bars=<chart.csv> --opt=input-1:2:4:1,... \
+        --start=DD/MM/YYYY --end=DD/MM/YYYY --wfo-is=2y --wfo-oos=6m --wfo-out=<folder> --criteria=goal
+
+Every pass is a `PineLeanHost backtest` child that writes Quantrosoft's backtest report (the host's parameter
+`report-json`); options in `tools/PineLeanHost/README.md`, expected output in `docs/TESTING.md`, step 15.
 
 ## Reporting results
 

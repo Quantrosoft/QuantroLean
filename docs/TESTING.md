@@ -280,6 +280,51 @@ the nine sets, `input-1`/`input-2`:
 The target names its statistic with the full path: a bare `Goal Fitness` is looked up at the top of the result JSON,
 never found, and the run ends with `Result was not reached` (Lean 2.5.18257, `src/Pine/README.md`, Lean host).
 
+## 15. Walk-forward of a Pine strategy (needs step 13; WfoCore beside this repository)
+
+`tools/PineLeanHost` runs one backtest as a walk-forward child and the walk-forward itself (WfoCore, Quantrosoft's
+library, found at build time in `WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`; the build prints
+`PineLeanHost: walk-forward from WfoCore in ...`). Build it and the launcher in the same configuration:
+
+    dotnet build src/Pine/PineLauncher/PineLauncher.csproj
+    dotnet build tools/PineLeanHost/PineLeanHost.csproj
+
+One backtest child, `sma_cross.pine` with its defaults on 2015 to 2019:
+
+    tools/PineLeanHost/bin/Debug/PineLeanHost backtest --script=src/Pine/examples/sma_cross.pine \
+        --bars=data/tradingview/SPY_1D.csv --ticker=SPY --prefix=AMEX --start=01/01/2015 --end=31/12/2019 \
+        --report-json=<folder>/child1.json
+
+Expected on 09.12.2026 (exit code 0, about 13 s): `[PINELEANHOST] sma_cross.pine 2015-01-01..2019-12-31 : 18 closed
+trades, net profit 20.7189 USD, max equity drawdown 0.3954 %, Calmar 0.1044, Sharpe 0.4555, Sortino 0.5946, goal
+fitness n/a`. The report has `main.testingPeriod` `02/01/2015 - 31/12/2019`, 1258 bars, `endingBalance`
+10020.71894435925, one open trade, `equity.equityDrawdownOnStart` 39.73468386866989 USD, `history.count` 18 and the
+parameters `input-1` 10 and `input-2` 30 (defaults). The goal fitness is not defined: 18 closed trades in 1303 trading
+days, at least 60 needed (one per month; `<folder>/child1.lean/lean.log`).
+
+The walk-forward, 2 years in-sample and 6 months test, rolling, 9 sets per window ranked by the goal fitness, three
+children at a time:
+
+    tools/PineLeanHost/bin/Debug/PineLeanHost wfo --script=src/Pine/examples/sma_cross.pine \
+        --bars=data/tradingview/SPY_1D.csv --ticker=SPY --prefix=AMEX --opt=input-1:2:4:1,input-2:6:10:2 \
+        --start=01/01/2016 --end=31/12/2019 --wfo-is=2y --wfo-oos=6m --wfo-out=<folder>/wfo1 \
+        --criteria=goal --optimizer=grid --parallel=3
+
+Expected on 09.12.2026 (exit code 0, about 220 s): 44 children, all with exit code 0 (per window 9 in-sample passes,
+the base and the test of the best set), and `wfo_windows.csv`:
+
+| window | test | in-sample best fitness | best `input-1`/`input-2` | test net (USD) | test trades |
+|---|---|---|---|---|---|
+| 1 | 01/01/2018..30/06/2018 | 0.5367666921357399 | 2 / 6 | 5.308868782660284 | 9 |
+| 2 | 01/07/2018..31/12/2018 | 0.9152500579563929 | 2 / 6 | -12.055673462389677 | 10 |
+| 3 | 01/01/2019..30/06/2019 | 0.9479303989425368 | 2 / 10 | 14.788129493799715 | 6 |
+| 4 | 01/07/2019..31/12/2019 | 1.0033629891700626 | 2 / 10 | 10.076868977230333 | 4 |
+
+`wfo_summary.json`: `windowsDone` 4, `oosBestNet` 18.118193791300655, `walkForwardEfficiency` 0.5142664760982623,
+`baseWindowsExcluded` 4 (the base is the script's defaults, whose provenance is the git commit that added the script,
+after every test window), `overfit` null (no trial ledger yet). Sets with fewer than one closed trade per month of
+their window show `-` as fitness (not ranked), as `input-1=3 input-2=10` and `input-1=4 input-2=10` in window 4.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

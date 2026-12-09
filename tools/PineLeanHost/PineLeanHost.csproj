@@ -1,0 +1,64 @@
+<!--
+  MIT License
+  Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PineLeanHost: backtests and walk-forwards of a Pine Script strategy on Lean. `backtest` runs one backtest through
+    the Pine launcher (src/Pine/PineLauncher) and leaves Quantrosoft's backtest report; `wfo` is Quantrosoft's
+    walk-forward engine WfoCore with this tool as its host, each of its backtests a `backtest` child. See README.md in
+    this folder.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RootNamespace>QuantroLean.Pine.LeanHost</RootNamespace>
+    <AssemblyName>PineLeanHost</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Description>QuantroLean: backtests and walk-forwards of a Pine Script strategy on Lean</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the inputs manifest of a script (the base values of a walk-forward) comes from the compiler -->
+    <ProjectReference Include="..\..\src\Pine\PineCompiler\PineCompiler.csproj" />
+  </ItemGroup>
+  <!--
+    The walk-forward is Quantrosoft's WfoCore library. It is referenced, never copied, when its project is found in
+    WfoCoreDir (default: Lib/WfoCore beside the folder that holds this repository; set it with
+    -p:WfoCoreDir=<folder>/). Without it the tool builds the same, `backtest` works and `wfo` reports that it is not
+    available.
+  -->
+  <PropertyGroup>
+    <WfoCoreDir Condition="'$(WfoCoreDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\Lib\WfoCore\</WfoCoreDir>
+    <PineLeanHostWfo Condition="Exists('$(WfoCoreDir)WfoCore.csproj')">true</PineLeanHostWfo>
+    <DefineConstants Condition="'$(PineLeanHostWfo)' == 'true'">$(DefineConstants);WFOCORE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PineLeanHostWfo)' == 'true'">
+    <ProjectReference Include="$(WfoCoreDir)WfoCore.csproj" SetTargetFramework="TargetFramework=net6.0" />
+  </ItemGroup>
+  <Target Name="ReportPineLeanHostWfo" BeforeTargets="CoreCompile">
+    <Message Importance="high" Condition="'$(PineLeanHostWfo)' == 'true'" Text="PineLeanHost: walk-forward from WfoCore in $(WfoCoreDir)" />
+    <Message Importance="high" Condition="'$(PineLeanHostWfo)' != 'true'" Text="PineLeanHost: WfoCore not found in $(WfoCoreDir): wfo not available" />
+  </Target>
+</Project>

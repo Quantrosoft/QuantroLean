@@ -11,7 +11,7 @@ written from scratch: it takes ideas from the open Pine implementations named be
 2. It runs on top of QuantroLean: Lean does the portfolio, the orders, the data and the results; the Pine engine sits on
    it the way the NinjaShim host (`src/NinjaHost`) sits on it for NinjaScript strategies.
 3. Our optimizer and our walk-forward optimizer drive it: every `input.*()` of a script is a parameter the optimizer can
-   sweep, and the engine is a WfoCore host (`backtest` / `optimize` children with `--report-json`).
+   sweep, and the engine is a WfoCore host (`backtest` children with `--report-json`, `tools/PineLeanHost`).
 4. It runs on data exported from TradingView: the chart's bars (TradingView help article 43000537255, "Export chart
    data", a CSV of what the chart shows, indicator plots included) and the strategy tester's trade list (help article
    43000613680, "Download" on the "List of Trades" tab). Both exports need a paid plan; on any plan the chart's bars
@@ -248,7 +248,10 @@ currency; default `true` for `default_qty_type=strategy.percent_of_equity`) and 
 inputs manifest's key: an unknown key stops the run; a value of the wrong type stops it, one outside the input's range
 or options is logged as `[UNVERIFIED]`) or `input-<N>` (the N-th input in source order: a name without `:`, `,` or
 spaces, which Lean's `--parameters` option splits on, `Configuration/ApplicationParser.cs`, so the optimizer passes
-inputs this way; an input set both ways stops the run). Initialize compiles the script and runs it with TradingView's
+inputs this way; an input set both ways stops the run), and `report-json`, a file the run's result is written to as
+Quantrosoft's backtest report (`PineHost/PineReport.cs`: `main`, `tradeStatistics` with `equityRatios`, `equity` with
+the drawdowns and the equity per bar, `parameters` as `input-<N>`, `history.items` with every closed trade,
+`positions`), the report WfoCore reads from a walk-forward child. Initialize compiles the script and runs it with TradingView's
 broker emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time
 value at the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
 exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18257, which shifts session bars) and, at the
@@ -300,14 +303,19 @@ TradingView. Without the paid export, `tools/TradingViewBarDump` delivers the sa
 as UNIX seconds UTC; the reader accepts the ISO-8601 form of the export as well), and the per-bar reference comes from
 golden Pine-logs captures of the script's own values instead of the export's plot columns.
 
-### Optimizer and walk-forward (`tools/PineLeanHost`, next)
+### Optimizer and walk-forward (`tools/PineLeanHost`)
 
-A console host, `PineLeanHost.exe backtest|optimize|wfo --script=<file.pine> --data=<chart.csv> [--tz=<zone>]
---<input title>=<value> ... --start=DD/MM/YYYY --end=DD/MM/YYYY --report-json=<file>`, implementing WfoCore's `IWfoHost`
-(identity keys `script` and `data`, base parameters from the inputs manifest) and writing the report in the shared
-schema WfoCore reads (`main.startingCapital/endingBalance`, `tradeStatistics`, `equity`, `history.items[]`,
-`parameters[]`), so `wfo` runs the same walk-forward as `ctrader-cli wfo` and `Nt8Cli wfo`. Each backtest is one
-process running Lean in-process, as the optimizer expects.
+`tools/PineLeanHost` (its `README.md` has every option) is a console host with two commands.
+`PineLeanHost backtest --script=<file.pine> --bars=<chart.csv> [--input-<N>=<value> ...] --start=<day> --end=<day>
+--report-json=<file>` runs one backtest through the Pine launcher: the launcher's `config.json` with this run's
+parameters and its own results folder (`<report>.lean`), so backtests run side by side, and the host's report as the
+result. `PineLeanHost wfo` is WfoCore's walk-forward with the tool as its `IWfoHost`: identity keys `script` and
+`bars`, the parameters `input-<N>` with the defaults of the inputs manifest as base values, the equity drawdown read
+from the report (no print log), and every pass a `backtest` child (`--opt-engine=backtest`: WfoCore's own grid or
+genetic optimizer searches the `--opt` space), so it runs the same walk-forward as `ctrader-cli wfo` and `Nt8Cli wfo`.
+WfoCore is Quantrosoft's library, not part of this repository: `PineLeanHost.csproj` references it at build time when
+it finds it (`WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`), else `wfo` reports that it is not available.
+Not yet: the trial ledger (`wfo_summary.json` says `"overfit": null`) and the chosen set of each window as a file.
 
 ## Verification
 
@@ -339,7 +347,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm (`PineScriptAlgorithm`) and the TradingView bar type |
 | `src/Pine/PineLauncher` | `QuantroLeanLauncher.Pine`: the Lean launcher for the host, with its `config.json` |
 | `src/Pine/examples` | example strategies for the host |
-| `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
+| `tools/PineLeanHost` | console host: a backtest with Quantrosoft's report, and the walk-forward (WfoCore `IWfoHost`) |
 | `tools/PineFeeds` | bars feeds for the run test and the host from published exchange data (Binance klines), with the symbol in a JSON next to the CSV |
 | `tools/TradingViewBarDump` | a chart's bars out of the Pine logs on any TradingView plan: indicator, panel collector, CSV converter |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub, Hugging Face) into a working folder, de-duplicates it and reports the parse test per source |
@@ -403,8 +411,12 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   with exit code 0: 141 trades, 282 fills mirrored, Lean's equity equal to the emulator's on every bar (largest
   difference 1.8e-12 USD), equity drawdown 80.10 USD measured on the intrabar path against TradingView's 80.10 USD
   (`docs/TESTING.md`, step 13).
-- The WfoCore host and the per-bar and trade-by-trade verification against TradingView's exports are design only (this
-  document).
+- Optimizer (09.12.2026): QuantroLean's optimizer searches `sma_cross.pine`'s two inputs for the highest goal
+  fitness, 9 of 9 backtests (`docs/TESTING.md`, step 14).
+- Walk-forward (09.12.2026, `tools/PineLeanHost`): `sma_cross.pine` on the daily SPY bars, 01/01/2016 to 31/12/2019,
+  2 years in-sample, 6 months test, 9 sets per window ranked by the goal fitness: 4 windows, 44 backtest children,
+  exit code 0, walk-forward efficiency 0.51 (`docs/TESTING.md`, step 15).
+- The per-bar and trade-by-trade verification against TradingView's exports is design only (this document).
 
 ## License
 

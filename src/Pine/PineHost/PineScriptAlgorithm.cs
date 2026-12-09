@@ -71,6 +71,9 @@ namespace QuantroLean.Pine.Host
     ///   input-&lt;N&gt;            the value of the script's N-th input (1 = the first in source order): a name without ':',
     ///                        ',' or spaces, which Lean's --parameters option splits on (the optimizer passes parameters
     ///                        that way); an input set both ways stops the run
+    ///   report-json          optional: a file the run's result is written to as Quantrosoft's backtest report (main,
+    ///                        tradeStatistics, equity, parameters, history; <see cref="PineReport"/>), the file a
+    ///                        walk-forward child delivers (tools/PineLeanHost)
     ///
     /// Calmar, Sharpe and Sortino are CoFu's and the goal fitness is QuantroFitness' (Quantrosoft TdsCommons, linked at
     /// build time when its sources are found, see src/Pine/README.md), on the emulator's intrabar equity path and its
@@ -95,6 +98,10 @@ namespace QuantroLean.Pine.Host
         private PineContext _run = null!;
         private StrategyEngine _strategy = null!;
         private double[] _closeEquity = Array.Empty<double>();
+        private double[] _barMinEquity = Array.Empty<double>(), _barMaxEquity = Array.Empty<double>();
+        private readonly List<RunInput> _runInputs = new List<RunInput>();
+        private RunRatios _ratios = RunRatios.None;
+        private string _reportPath = "", _scriptPath = "", _barsPath = "", _period = "";
         private Symbol _symbol = null!;
         private string _scriptName = "";
         private decimal _position;
@@ -122,6 +129,8 @@ namespace QuantroLean.Pine.Host
 
             string scriptPath = Required("script"), barsPath = Required("bars");
             _sizesProportional = Optional("sizes-proportional").Length > 0 ? Flag("sizes-proportional") : null;
+            _reportPath = Optional("report-json").Length > 0 ? Path.GetFullPath(Optional("report-json")) : "";
+            (_scriptPath, _barsPath) = (Path.GetFullPath(scriptPath), Path.GetFullPath(barsPath));
             _scriptName = Path.GetFileNameWithoutExtension(scriptPath);
 
             // --- the chart, its symbol and the other bars ---
@@ -174,11 +183,17 @@ namespace QuantroLean.Pine.Host
                 inputs[input.Key] = InputValue(input, kv.Value);
             }
             foreach (var input in manifest)
+            {
                 Log($"[PINEHOST] input-{input.Index + 1} '{input.Key}' = {(inputs.TryGetValue(input.Key, out var v) ? v : input.DefaultText + " (default)")}");
+                bool set = inputs.TryGetValue(input.Key, out var value);
+                _runInputs.Add(new RunInput($"input-{input.Index + 1}", input.Key, set ? value : input.Default, !set));
+            }
 
             // --- the Pine run ---
             double timeLimit = Optional("time-limit").Length > 0 ? double.Parse(Optional("time-limit"), CultureInfo.InvariantCulture) : double.NaN;
             _closeEquity = Enumerable.Repeat(double.NaN, _bars.Count).ToArray();
+            _barMinEquity = Enumerable.Repeat(double.NaN, _bars.Count).ToArray();
+            _barMaxEquity = Enumerable.Repeat(double.NaN, _bars.Count).ToArray();
             try
             {
                 _run = PineRunner.Run(compiled.Factory!, _bars, symbol, version: compiled.Version, inputs: inputs, recordPlots: false,
@@ -213,6 +228,7 @@ namespace QuantroLean.Pine.Host
             var security = AddData<TradingViewBar>(symbol.Ticker, properties, SecurityExchangeHours.AlwaysOpen(TimeZones.Utc),
                 _run.Timeframe.IsSeconds ? Resolution.Second : Resolution.Minute, fillForward: false, leverage: 1m);
             _symbol = security.Symbol;
+            _period = _run.Timeframe.Period(6);
             security.SetFillModel(new MirrorFillModel(this));
             security.SetFeeModel(new MirrorFeeModel(this));
             security.SetBuyingPowerModel(BuyingPowerModel.Null);
@@ -288,6 +304,10 @@ namespace QuantroLean.Pine.Host
             _cofu.Sample(equity, TradingViewBar.Utc(ms));
 #endif
             _closeEquity[bar] = equity;
+            if (!(equity >= _barMinEquity[bar]))
+                _barMinEquity[bar] = equity;
+            if (!(equity <= _barMaxEquity[bar]))
+                _barMaxEquity[bar] = equity;
         }
 
         /// <summary>Every entry and exit of the emulator's trades as a fill. A partly closed trade is split into a closed
@@ -396,6 +416,12 @@ namespace QuantroLean.Pine.Host
                 _strategy.MaxDrawdownPercent, _strategy.MaxRunup));
             Ratios(currency);
             Log($"[PINEHOST] trade list: {path}");
+            if (_reportPath.Length > 0)
+            {
+                PineReport.Write(_reportPath, _scriptPath, _barsPath, _scriptName, _run.Symbol.TickerId, _period, currency, _bars, _strategy,
+                    _watermark, _ratios, _runInputs, _closeEquity, _barMinEquity, _barMaxEquity);
+                Log($"[PINEHOST] report: {_reportPath}");
+            }
         }
 
         /// <summary>Calmar, Sharpe, Sortino and the goal fitness of the run: TdsCommons' formulas (CoFu.Ratios.cs, the equity
@@ -437,6 +463,8 @@ namespace QuantroLean.Pine.Host
             Statistic("Evenness", evenness);
             Statistic("Winners Per Month", winners);
             Statistic("Goal Fitness", goal);
+            _ratios = new RunRatios(true, proportional, drawdown, calmar, daily.Sharpe, daily.Sortino, evenness, winners, goal,
+                _cofu.TradingDays);
 #else
             Log("[PINEHOST] Calmar, Sharpe, Sortino and the goal fitness: not available, the host was built without TdsCommons (src/Pine/README.md, Lean host)");
 #endif
