@@ -40,6 +40,28 @@
     <!-- The equity watermark of the NinjaShim host, shared (linked, not copied). -->
     <Compile Include="..\..\NinjaHost\EquityWatermark.cs" Link="EquityWatermark.cs" />
   </ItemGroup>
+  <!--
+    Calmar, Sharpe, Sortino and the goal fitness are the formulas of Quantrosoft's TdsCommons library (CoFu.Ratios.cs,
+    the equity watermark with its daily return series and QuantroFitness.cs, base class library only). Its sources are
+    linked, never copied, when they are found in TdsCommonsDir (default: Lib/TdsCommons beside the folder that holds
+    this repository; set it with -p:TdsCommonsDir=<folder>/). Without them the host builds the same and reports these
+    figures as not available.
+  -->
+  <PropertyGroup>
+    <TdsCommonsDir Condition="'$(TdsCommonsDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\..\Lib\TdsCommons\</TdsCommonsDir>
+    <PineHostCoFu Condition="Exists('$(TdsCommonsDir)CoFu.Ratios.cs') And Exists('$(TdsCommonsDir)EquityDrawdownWatermark.cs') And Exists('$(TdsCommonsDir)EquityDrawdownWatermark.Ratios.cs') And Exists('$(TdsCommonsDir)QuantroFitness.cs')">true</PineHostCoFu>
+    <DefineConstants Condition="'$(PineHostCoFu)' == 'true'">$(DefineConstants);TDSCOMMONS_COFU</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PineHostCoFu)' == 'true'">
+    <Compile Include="$(TdsCommonsDir)CoFu.Ratios.cs" Link="TdsCommons\CoFu.Ratios.cs" />
+    <Compile Include="$(TdsCommonsDir)EquityDrawdownWatermark.cs" Link="TdsCommons\EquityDrawdownWatermark.cs" />
+    <Compile Include="$(TdsCommonsDir)EquityDrawdownWatermark.Ratios.cs" Link="TdsCommons\EquityDrawdownWatermark.Ratios.cs" />
+    <Compile Include="$(TdsCommonsDir)QuantroFitness.cs" Link="TdsCommons\QuantroFitness.cs" />
+  </ItemGroup>
+  <Target Name="ReportPineHostCoFu" BeforeTargets="CoreCompile">
+    <Message Importance="high" Condition="'$(PineHostCoFu)' == 'true'" Text="PineHost: Calmar, Sharpe, Sortino and the goal fitness from TdsCommons in $(TdsCommonsDir)" />
+    <Message Importance="high" Condition="'$(PineHostCoFu)' != 'true'" Text="PineHost: TdsCommons not found in $(TdsCommonsDir): Calmar, Sharpe, Sortino and the goal fitness not available" />
+  </Target>
   <ItemGroup>
     <PackageReference Include="QuantConnect.Algorithm" />
     <PackageReference Include="QuantConnect.Common" />

@@ -366,9 +366,10 @@
     "script": "../../../examples/sma_cross.pine",
     "bars": "../../../../../data/tradingview/SPY_1D.csv",
     "ticker": "SPY",
-    "prefix": "AMEX",
-    "input:Fast length": "10",
-    "input:Slow length": "30"
+    "prefix": "AMEX"
+    // The script's inputs keep their defaults unless set here, as "input:<key>" (the inputs manifest's key, e.g.
+    // "input:Fast length": "12") or as "input-<N>" (the N-th input in source order, e.g. "input-1": "12": the form the
+    // optimizer passes on the command line, which Lean splits at ':' and ','). An input set both ways stops the run.
   },
 
   // specify supported languages when running regression tests

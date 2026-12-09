@@ -63,8 +63,20 @@ namespace QuantroLean.Pine.Host
     ///   start, end           optional, yyyy-MM-dd: the chart keeps only the bars that open from start (00:00 UTC) to the
     ///                        end of end (UTC), as a chart with fewer bars - the windows of an optimization or walk-forward
     ///   time-limit           optional, seconds the Pine run may take
+    ///   sizes-proportional   optional true/false: whether the script's order sizes grow with the equity, which decides
+    ///                        the equity drawdown of Calmar (on the start balance in percent, else in currency); default
+    ///                        true for default_qty_type=strategy.percent_of_equity, else false
     ///   input:&lt;key&gt;          the value of the script's input &lt;key&gt; (the inputs manifest's key: the title, else the
     ///                        variable, else input&lt;N&gt;); an unknown key stops the run
+    ///   input-&lt;N&gt;            the value of the script's N-th input (1 = the first in source order): a name without ':',
+    ///                        ',' or spaces, which Lean's --parameters option splits on (the optimizer passes parameters
+    ///                        that way); an input set both ways stops the run
+    ///
+    /// Calmar, Sharpe and Sortino are CoFu's and the goal fitness is QuantroFitness' (Quantrosoft TdsCommons, linked at
+    /// build time when its sources are found, see src/Pine/README.md), on the emulator's intrabar equity path and its
+    /// closed trades; they are logged and set as Lean summary statistics "CoFu Calmar", "CoFu Sharpe", "CoFu Sortino",
+    /// "Evenness", "Winners Per Month" and "Goal Fitness", so an optimizer can target them. A run with fewer than one
+    /// closed trade per month of its trading days gets no goal fitness (left out, so an optimizer does not rank it).
     /// </summary>
     public class PineScriptAlgorithm : QCAlgorithm
     {
@@ -75,6 +87,10 @@ namespace QuantroLean.Pine.Host
         private readonly List<PineFill> _fills = new List<PineFill>();
         private readonly Dictionary<int, List<int>> _fillsOfBar = new Dictionary<int, List<int>>();
         private readonly EquityWatermark _watermark = new EquityWatermark();
+#if TDSCOMMONS_COFU
+        private readonly TdsCommons.EquityDrawdownWatermark _cofu = new TdsCommons.EquityDrawdownWatermark();
+#endif
+        private bool? _sizesProportional;
         private PineBars _bars = null!;
         private PineContext _run = null!;
         private StrategyEngine _strategy = null!;
@@ -105,6 +121,7 @@ namespace QuantroLean.Pine.Host
                 : DateTime.ParseExact(Optional(key), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
 
             string scriptPath = Required("script"), barsPath = Required("bars");
+            _sizesProportional = Optional("sizes-proportional").Length > 0 ? Flag("sizes-proportional") : null;
             _scriptName = Path.GetFileNameWithoutExtension(scriptPath);
 
             // --- the chart, its symbol and the other bars ---
@@ -146,8 +163,18 @@ namespace QuantroLean.Pine.Host
                         + string.Join(", ", manifest.Select(i => "'" + i.Key + "'")));
                 inputs[key] = InputValue(manifest.First(i => i.Key == key), kv.Value);
             }
+            foreach (var kv in parameters.Where(kv => kv.Key.StartsWith("input-", StringComparison.Ordinal)))
+            {
+                string number = kv.Key.Substring("input-".Length);
+                if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n < 1 || n > manifest.Count)
+                    throw new ArgumentException($"[PINEHOST] parameter '{kv.Key}': the script has the inputs input-1 to input-{manifest.Count}.");
+                var input = manifest.First(i => i.Index == n - 1);
+                if (inputs.ContainsKey(input.Key))
+                    throw new ArgumentException($"[PINEHOST] input '{input.Key}' is set twice: as 'input:{input.Key}' and as '{kv.Key}'.");
+                inputs[input.Key] = InputValue(input, kv.Value);
+            }
             foreach (var input in manifest)
-                Log($"[PINEHOST] input '{input.Key}' = {(inputs.TryGetValue(input.Key, out var v) ? v : input.DefaultText + " (default)")}");
+                Log($"[PINEHOST] input-{input.Index + 1} '{input.Key}' = {(inputs.TryGetValue(input.Key, out var v) ? v : input.DefaultText + " (default)")}");
 
             // --- the Pine run ---
             double timeLimit = Optional("time-limit").Length > 0 ? double.Parse(Optional("time-limit"), CultureInfo.InvariantCulture) : double.NaN;
@@ -257,6 +284,9 @@ namespace QuantroLean.Pine.Host
         {
             long ms = point <= 2 ? _bars.Time[bar] : _bars.TimeClose[bar];
             _watermark.Sample(equity, TradingViewBar.Utc(ms));
+#if TDSCOMMONS_COFU
+            _cofu.Sample(equity, TradingViewBar.Utc(ms));
+#endif
             _closeEquity[bar] = equity;
         }
 
@@ -364,7 +394,64 @@ namespace QuantroLean.Pine.Host
             Log("[PINEHOST] " + _watermark.Summary(currency) + " (on the emulator's intrabar path)");
             Log(string.Format(ic, "[PINEHOST] TradingView's max drawdown {0} {1} ({2} %), max run-up {3} {1}", _strategy.MaxDrawdown, currency,
                 _strategy.MaxDrawdownPercent, _strategy.MaxRunup));
+            Ratios(currency);
             Log($"[PINEHOST] trade list: {path}");
+        }
+
+        /// <summary>Calmar, Sharpe, Sortino and the goal fitness of the run: TdsCommons' formulas (CoFu.Ratios.cs, the equity
+        /// watermark's daily return series and QuantroFitness.cs, linked, never copied) on the emulator's intrabar equity
+        /// path and its closed trades.</summary>
+        private void Ratios(string currency)
+        {
+#if TDSCOMMONS_COFU
+            var ic = CultureInfo.InvariantCulture;
+            bool proportional = _sizesProportional ?? _strategy.Settings.DefaultQtyType == "percent_of_equity";
+            double drawdown = _cofu.DrawdownOnStart(proportional);
+            double calmar = TdsCommons.CoFu.Calmar(_strategy.NetProfit, _cofu.TradingDays, drawdown);
+            var daily = _cofu.DailyRatios();
+            Log(string.Format(ic, "[PINEHOST] Calmar {0}, Sharpe {1}, Sortino {2} (CoFu: net profit {3} {4} over {5} trading days of "
+                + "{6:F2} a year, equity drawdown on the start balance {7} {4} with sizes {8}; Sharpe and Sortino of the daily equity "
+                + "P&L, Mon-Fri cuts at 17:00 New York, x sqrt({6:F2}))", Text(calmar), Text(daily.Sharpe), Text(daily.Sortino),
+                _strategy.NetProfit, currency, _cofu.TradingDays, TdsCommons.CoFu.TradingDaysPerYear, drawdown,
+                proportional ? "proportional to the equity" : "fixed"));
+            Log("[PINEHOST] " + _cofu.CalmarLine(proportional, currency));
+            Log("[PINEHOST] " + _cofu.RatiosLine());
+            Statistic("CoFu Calmar", calmar);
+            Statistic("CoFu Sharpe", daily.Sharpe);
+            Statistic("CoFu Sortino", daily.Sortino);
+
+            // QuantroFitness' goal fitness: the evenness of the balance curve plus smaller terms for Calmar and winners per month
+            var trades = _strategy.ClosedTrades;
+            var entries = trades.Select(t => TradingViewBar.Utc((long)t.EntryTime)).ToArray();
+            var exits = trades.Select(t => TradingViewBar.Utc((long)t.ExitTime)).ToArray();
+            var profits = trades.Select(t => t.Profit).ToArray();
+            double evenness = TdsCommons.QuantroFitness.EvennessPearson(entries, exits, profits, _strategy.Settings.InitialCapital);
+            double winners = TdsCommons.QuantroFitness.WinnersPerMonth(entries, exits, profits);
+            double goal = TdsCommons.QuantroFitness.GoalFitness(evenness, calmar, winners, trades.Count, _cofu.TradingDays);
+            Log(string.Format(ic, "[PINEHOST] goal fitness {0} (QuantroFitness.GoalFitness: evenness {1}, Calmar {2}, winners per month {3}; "
+                + "{4} closed trades in {5} trading days, at least {6} needed, a verdict on one set needs {7})", Text(goal), Text(evenness),
+                Text(calmar), Text(winners), trades.Count, _cofu.TradingDays, TdsCommons.QuantroFitness.MinTrades(_cofu.TradingDays),
+                TdsCommons.QuantroFitness.MinVerdictTrades));
+            if (!TdsCommons.QuantroFitness.HasMinTrades(trades.Count, _cofu.TradingDays))
+                Log("[PINEHOST] " + TdsCommons.QuantroFitness.MinTradesLine(trades.Count, _cofu.TradingDays));
+            Statistic("Evenness", evenness);
+            Statistic("Winners Per Month", winners);
+            Statistic("Goal Fitness", goal);
+#else
+            Log("[PINEHOST] Calmar, Sharpe, Sortino and the goal fitness: not available, the host was built without TdsCommons (src/Pine/README.md, Lean host)");
+#endif
+        }
+
+        private static string Text(double value) => double.IsNaN(value) ? "not defined" : value.ToString("R", CultureInfo.InvariantCulture);
+
+        /// <summary>A ratio as a Lean summary statistic; a ratio that is not defined (NaN) is left out, so an optimizer
+        /// that targets it does not rank the run.</summary>
+        private void Statistic(string name, double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                Log($"[PINEHOST] summary statistic '{name}' left out: not defined");
+            else
+                SetSummaryStatistic(name, value);
         }
 
         /// <summary>Fills a mirrored market order at the emulator's price, completely, at the time Lean places it.</summary>

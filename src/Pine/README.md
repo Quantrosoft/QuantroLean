@@ -242,11 +242,15 @@ are read from the emulator's ledgers.
 `PineScriptAlgorithm : QCAlgorithm` (`src/Pine/PineHost`), configured like the NinjaShim host through Lean's
 `parameters`: `script`, `bars` (the chart's bars; the symbol from the sidecar JSON, else `ticker` and `prefix`),
 `feeds` and `libraries` (separated by `;`), `any-library-version`, `start` and `end` (`yyyy-MM-dd`, a window of the
-chart's bars, as for the windows of an optimization or walk-forward), `time-limit` and `input:<key>` for each input
-(the inputs manifest's key: an unknown key stops the run; a value of the wrong type stops it, one outside the input's
-range or options is logged as `[UNVERIFIED]`). Initialize compiles the script and runs it with TradingView's broker
-emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time value at
-the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
+chart's bars, as for the windows of an optimization or walk-forward), `time-limit`, `sizes-proportional` (whether the
+script's order sizes grow with the equity, which decides Calmar's drawdown: on the start balance in percent, else in
+currency; default `true` for `default_qty_type=strategy.percent_of_equity`) and `input:<key>` for each input (the
+inputs manifest's key: an unknown key stops the run; a value of the wrong type stops it, one outside the input's range
+or options is logged as `[UNVERIFIED]`) or `input-<N>` (the N-th input in source order: a name without `:`, `,` or
+spaces, which Lean's `--parameters` option splits on, `Configuration/ApplicationParser.cs`, so the optimizer passes
+inputs this way; an input set both ways stops the run). Initialize compiles the script and runs it with TradingView's
+broker emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time
+value at the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
 exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18257, which shifts session bars) and, at the
 end of each bar, every fill the emulator made in it as a market order tagged `pine-fill <n>`. A mirror fill model fills
 it at the emulator's price and a mirror fee model charges the emulator's commission, so Lean's portfolio, cash, equity
@@ -258,8 +262,32 @@ the nearer extreme, the other extreme, close: `StrategyEngine.EquityPath`), in a
 in % of the start equity, and the emulator's trade list is written next to Lean's results as
 `<script>-<ticker>-trades.csv` (with the entry and exit comments). `src/Pine/PineLauncher` is the Lean launcher
 (`QuantroLeanLauncher.Pine`) with `config.json` set to the example `src/Pine/examples/sma_cross.pine` on a chart
-exported with `tools/TradingViewBarDump` into `data/tradingview/` (data, not committed). Next for the host: Calmar,
-Sharpe and Sortino through CoFu on the equity including open positions, and `calc_on_every_tick` with intrabar data.
+exported with `tools/TradingViewBarDump` into `data/tradingview/` (data, not committed).
+
+Calmar, Sharpe and Sortino are computed by CoFu and the goal fitness by QuantroFitness, from Quantrosoft's TdsCommons
+library (`CoFu.Ratios.cs`, `EquityDrawdownWatermark.cs`, `EquityDrawdownWatermark.Ratios.cs`, `QuantroFitness.cs`):
+the host does not reimplement them. TdsCommons is not part of this repository; `PineHost.csproj` links those four
+files at build time when it finds them (MSBuild property `TdsCommonsDir`, default `<repository>/../../Lib/TdsCommons/`)
+and the build prints whether it did. The equity samples are the emulator's intrabar path; Calmar is the net profit
+per year over the equity drawdown on the start balance, Sharpe and Sortino come from the daily equity P&L (Monday to
+Friday, cuts at 17:00 New York, a year of 260.89 trading days), and the goal fitness is the evenness of the closed
+trades' balance curve (Pearson r against time, the better of linear and logarithmic) plus smaller, saturating terms
+for Calmar and the winning trades per month (`QuantroFitness.GoalFitness`). They are logged and set as Lean summary
+statistics `CoFu Calmar`, `CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`; a run
+with fewer than one closed trade per month of its trading days gets no goal fitness (left out, so an optimizer does
+not rank it), and a value that is not defined is left out rather than set. Without TdsCommons the host builds and runs the same and logs that these figures are not available.
+
+QuantroLean's optimizer drives the Pine launcher like any Lean launcher: `src/Pine/examples/optimizer/config.json`
+searches the two inputs of `sma_cross.pine` (`input-1`, `input-2`) for the highest `Statistics.Goal Fitness`, two
+backtests at a time; run the optimizer from that folder (it reads `config.json` from the current folder):
+
+    cd src/Pine/examples/optimizer
+    ../../../Lean/QuantroLeanOptimizer/bin/Debug/QuantConnect.Optimizer.Launcher
+
+A target or constraint names its statistic with the full path `Statistics.<name>`: Lean reads the criterion from the
+configuration through `Objective`'s parameterless constructor, which does not add the `Statistics.` prefix (Lean
+2.5.18257), so `Goal Fitness` alone is looked up at the top of the result, never found, and the optimization ends
+with "Result was not reached". Next for the host: `calc_on_every_tick` with intrabar data.
 
 ### TradingView data
 

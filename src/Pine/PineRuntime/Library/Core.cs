@@ -667,8 +667,9 @@ namespace QuantroLean.Pine.Runtime
         /// -0400, CST -0600, CDT -0500, MST -0700, MDT -0600, PST -0800, PDT -0700) and UTC = +0000. "GMT+2", "UTC-5",
         /// "GMT+0530": the sign as in the reference's time zone notation of the timezone parameter ("UTC-5" is five
         /// hours behind UTC); that a date string reads it the same is not measured yet (on the measurement list).
-        /// ISO 8601 reduced precision: "2025" = 1 January 2025. A string of another form is refused: published
-        /// scripts compile on TradingView, so it reads them, but how is not measured yet.</summary>
+        /// ISO 8601 reduced precision: "2025" = 1 January 2025, "2025-04" = 1 April 2025. "Feb 01 2020 22:10:05":
+        /// the reference's own example. A string of another form is refused: published scripts compile on
+        /// TradingView, so it reads them, but how is not measured yet.</summary>
         public static double timestamp(PineContext C, string? dateString)
         {
             if (dateString is null)
@@ -679,7 +680,7 @@ namespace QuantroLean.Pine.Runtime
                 "yyyy-M-d'T'HH:mm:ssK", "yyyy-M-d'T'HH:mmK", "yyyy-M-d'T'HH:mm:ss", "yyyy-M-d'T'HH:mm", "yyyy-M-d HH:mm:ss",
                 "yyyy-M-d HH:mm", "yyyy-M-d", "yyyy-M-d HH:mm:ss zzz", "yyyy-M-d HH:mm zzz", "d MMM yyyy HH:mm:ss zzz",
                 "d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm:ss", "d MMM yyyy HH:mm", "d MMM yyyy", "ddd, d MMM yyyy HH:mm:ss zzz",
-                "MMM d yyyy HH:mm", "MMM d yyyy", "yyyy/MM/dd", "yyyy",
+                "MMM d yyyy HH:mm:ss", "MMM d yyyy HH:mm", "MMM d yyyy", "yyyy/MM/dd", "yyyy-MM", "yyyy",
                 // the month written out ("01 April 2021 00:00 -0500" in published scripts): the RFC 2822 forms above
                 // with the long name of the same month
                 "d MMMM yyyy HH:mm:ss zzz", "d MMMM yyyy HH:mm zzz", "d MMMM yyyy HH:mm:ss", "d MMMM yyyy HH:mm", "d MMMM yyyy",

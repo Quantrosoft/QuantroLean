@@ -90,7 +90,7 @@ namespace QuantroLean.Pine.Runtime
             if (double.IsNaN(index) && id is not null)
                 return Na<T>.Value;
             // At() first: it reports an na array; `id.Items[At(...)]` would read id.Items before the call.
-            int i = At(id, index, "array.get");
+            int i = At(id!, index, "array.get");
             return id.Items[i];
         }
 

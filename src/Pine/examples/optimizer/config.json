@@ -1,0 +1,44 @@
+{
+   "_about": [
+      "Optimizes the two inputs of src/Pine/examples/sma_cross.pine with QuantroLean's optimizer through the Pine launcher.",
+      "The optimizer reads config.json from the current folder, so it runs from this one:",
+      "cd src/Pine/examples/optimizer, then ../../../Lean/QuantroLeanOptimizer/bin/Debug/QuantConnect.Optimizer.Launcher",
+      "Relative paths are relative to this folder. The launcher's own config.json (src/Pine/PineLauncher) names the script",
+      "and the chart's bars; the optimizer adds one input value per backtest as input-<N> (input-1 = 'Fast length',",
+      "input-2 = 'Slow length', the inputs in source order). Each backtest writes its results to a folder of its own under",
+      "results-destination-folder (inside the launcher's build output, which git ignores). The target is the goal fitness",
+      "the Pine host reports (QuantroFitness.GoalFitness: the evenness of the balance curve first, then Calmar, then",
+      "winners per month; it needs the host built with TdsCommons, src/Pine/README.md): a set with fewer than one closed",
+      "trade per month of the window has none and is not ranked. CoFu Calmar, CoFu Sharpe and CoFu Sortino are reported",
+      "as well. A target or constraint names its statistic with the full path, Statistics.<name>: Lean reads the criterion",
+      "from JSON through Objective's parameterless constructor, which does not add the Statistics. prefix itself",
+      "(QuantConnect.Common 2.5.18257), so 'Goal Fitness' alone would be looked up at the top of the result and never found."
+   ],
+   "lean-binaries-location": "../../PineLauncher/bin/Debug/QuantroLeanLauncher.Pine.exe",
+   "algorithm-type-name": "PineScriptAlgorithm",
+   "algorithm-language": "CSharp",
+   "algorithm-location": "QuantroLean.Pine.Host.dll",
+   "results-destination-folder": "../../PineLauncher/bin/Debug/pine-optimization",
+   "maximum-concurrent-backtests": 2,
+   "optimizer-close-automatically": true,
+   "optimization-strategy": "QuantConnect.Optimizer.Strategies.GridSearchOptimizationStrategy",
+   "optimization-criterion": {
+      "target": "Statistics.Goal Fitness",
+      "extremum": "max"
+   },
+   "constraints": [],
+   "parameters": [
+      {
+         "name": "input-1",
+         "min": 2,
+         "max": 4,
+         "step": 1
+      },
+      {
+         "name": "input-2",
+         "min": 5,
+         "max": 9,
+         "step": 2
+      }
+   ]
+}

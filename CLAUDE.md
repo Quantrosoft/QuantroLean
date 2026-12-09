@@ -206,11 +206,16 @@ Run a Pine strategy through Lean with the Pine launcher (`src/Pine/PineLauncher`
     cd src/Pine/PineLauncher/bin/Debug
     QuantroLeanLauncher.Pine
 
-The parameters (`script`, `bars`, `ticker`, `prefix`, `feeds`, `libraries`, `start`, `end`, `input:<key>`, ...) are in
-`src/Pine/README.md`, Lean host. The host runs the script with TradingView's broker emulator, mirrors every fill to
-Lean, stops on any difference of position or equity between Lean and the emulator, measures the equity drawdown on the
-emulator's intrabar path and writes the trade list as `<script>-<ticker>-trades.csv` next to Lean's results; expected
-output in `docs/TESTING.md`, step 13.
+The parameters (`script`, `bars`, `ticker`, `prefix`, `feeds`, `libraries`, `start`, `end`, `sizes-proportional`,
+`input:<key>` or `input-<N>`, ...) are in `src/Pine/README.md`, Lean host. The host runs the script with TradingView's
+broker emulator, mirrors every fill to Lean, stops on any difference of position or equity between Lean and the
+emulator, measures the equity drawdown on the emulator's intrabar path and writes the trade list as
+`<script>-<ticker>-trades.csv` next to Lean's results. Built next to Quantrosoft's TdsCommons library, it adds
+Calmar, Sharpe and Sortino (CoFu) and the goal fitness (QuantroFitness) as the summary statistics `CoFu Calmar`,
+`CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`; without it they are not available.
+Expected output in `docs/TESTING.md`, step 13. To optimize a Pine strategy, run the optimizer from
+`src/Pine/examples/optimizer` (its `config.json` passes the inputs as `input-<N>` and names the target with the full
+path, `Statistics.Goal Fitness`; a bare name is never found); expected output in `docs/TESTING.md`, step 14.
 
 ## Reporting results
 

@@ -46,8 +46,10 @@ namespace QuantConnect.Optimizer.Launcher
         /// <summary>Reads the locations and the fixed Lean arguments shared by every backtest of this run.</summary>
         public ConsoleLeanOptimizer(OptimizationNodePacket nodePacket) : base(nodePacket)
         {
-            _rootResultDirectory = Config.Get("results-destination-folder",
-                Path.Combine(Directory.GetCurrentDirectory(), $"opt-{nodePacket.OptimizationId}"));
+            // absolute: every backtest's Lean process runs in the launcher's folder, where a relative path would name
+            // another folder than the one this optimizer reads the results from
+            _rootResultDirectory = Path.GetFullPath(Config.Get("results-destination-folder",
+                Path.Combine(Directory.GetCurrentDirectory(), $"opt-{nodePacket.OptimizationId}")));
             Directory.CreateDirectory(_rootResultDirectory);
 
             _leanLocation = Config.Get("lean-binaries-location",

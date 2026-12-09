@@ -234,15 +234,51 @@ The Lean host runs one Pine strategy through Lean and checks Lean against Tradin
     QuantroLeanLauncher.Pine
 
 Expected on 09.12.2026 (exit code 0; `src/Pine/examples/sma_cross.pine` with its inputs 10 and 30):
+- `[PINEHOST] input-1 'Fast length' = 10 (default)` and `[PINEHOST] input-2 'Slow length' = 30 (default)`
 - `[PINEHOST] sma_cross on AMEX:SPY 1D: 8522 bars 1993-01-29 14:30Z to 2026-12-07 21:00Z, 282 fills to mirror, initial capital 10000 USD`
 - `[PINEHOST] 141 closed and 0 open trades, 282 fills mirrored; net profit 403.6153822033799 USD; equity 10403.61538220338 USD (Lean 10403.615382203379997685, largest difference over the bars 1.8189894035458565E-12)`
 - `[PINEHOST] max equity drawdown 80.10 USD = 0.79 % of the high = 0.80 % of the start equity 10000.00 (high 2022-01-04 14:30:00Z, low 2023-01-19 14:30:00Z); ...`
 - `[PINEHOST] TradingView's max drawdown 80.09783372083984 USD (0.7859655794727733 %), max run-up 442.64250164881014 USD`
-- Lean's statistics: `Total Orders 282`, `End Equity 10403.62`, `Total Fees $47.76`.
+- With TdsCommons found by the build (`PineHost: Calmar, Sharpe, Sortino and the goal fitness from TdsCommons in ...`):
+  `[PINEHOST] Calmar 0.14885042098371684, Sharpe 0.45024384283116653, Sortino 0.6272264227591628 (CoFu: net profit 403.6153822033799 USD over 8832 trading days of 260.89 a year, equity drawdown on the start balance 80.09783372083984 USD with sizes fixed; ...)`
+- `[PINEHOST] goal fitness not defined (QuantroFitness.GoalFitness: evenness 0.7513557034463161, Calmar 0.14885042098371684, winners per month 0.1619148457320566; 141 closed trades in 8832 trading days, at least 406 needed, a verdict on one set needs 100)`,
+  then `[PINEHOST] [MIN-TRADES] no fitness: ...` and `[PINEHOST] summary statistic 'Goal Fitness' left out: not defined`
+- Lean's statistics: `Total Orders 282`, `End Equity 10403.62`, `Total Fees $47.76`, `CoFu Calmar 0.14885042098371684`,
+  `CoFu Sharpe 0.45024384283116653`, `CoFu Sortino 0.6272264227591628`, `Evenness 0.7513557034463161`,
+  `Winners Per Month 0.1619148457320566` (no `Goal Fitness`).
+
+Built without TdsCommons (`-p:TdsCommonsDir=<a folder without it>`), the same run logs `Calmar, Sharpe, Sortino and
+the goal fitness: not available, the host was built without TdsCommons` instead, with the other lines unchanged.
 
 The trade list is `sma_cross-SPY-trades.csv` in the results folder (141 trades and the header). A difference of bar
 index, bar time, position or equity between Lean and the emulator stops the run with a `[PINEHOST]` error and a
 non-zero exit code. The two `ERROR` lines about `interest-rate.csv` and `map_files` are expected, as in step 3.
+
+## 14. Optimizing a Pine strategy (needs step 13)
+
+QuantroLean's optimizer runs the Pine launcher once per input set (`src/Pine/examples/optimizer/config.json`: the
+inputs `input-1` 2 to 4 and `input-2` 5, 7, 9 of `sma_cross.pine`, target `Statistics.Goal Fitness`, two backtests at
+a time):
+
+    dotnet build src/Lean/QuantroLeanOptimizer/QuantroLeanOptimizer.csproj
+    cd src/Pine/examples/optimizer
+    ../../../Lean/QuantroLeanOptimizer/bin/Debug/QuantConnect.Optimizer.Launcher
+
+Expected on 09.12.2026 (exit code 0, about 80 s): nine backtests, `Failed:0`, each in its own folder under
+`src/Pine/PineLauncher/bin/Debug/pine-optimization/`, and at the end
+`Optimization has ended. Result for Target: ['Statistics'].['Goal Fitness'] at: -0,028077917824745054: was reached using ParameterSet: (input-1:3,input-2:9)`.
+That set has 538 closed trades and 1 open trade, 1077 fills, net profit 20.379499205179776 USD, `CoFu Calmar
+0.004444368386674718`, `CoFu Sharpe 0.006215153705977798`, `CoFu Sortino 0.008295313776212515`. The goal fitness of
+the nine sets, `input-1`/`input-2`:
+
+| | 5 | 7 | 9 |
+|---|---|---|---|
+| 2 | -0.8790057633259817 | -0.8480485294674063 | -0.6221881816879268 |
+| 3 | -0.8806584290781045 | -0.6434123281799778 | -0.028077917824745054 |
+| 4 | -0.8590233896337801 | -0.5452134081589086 | -0.44495938448010475 |
+
+The target names its statistic with the full path: a bare `Goal Fitness` is looked up at the top of the result JSON,
+never found, and the run ends with `Result was not reached` (Lean 2.5.18257, `src/Pine/README.md`, Lean host).
 
 ## Reporting
 
