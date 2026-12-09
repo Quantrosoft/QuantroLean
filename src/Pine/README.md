@@ -315,8 +315,21 @@ day, a section without days on the weekdays no other section names; endpoints ar
 past midnight is named by the day of its last minute; a malformed string halts the script; a string that does not
 start with a digit (`"regular"`, a time zone name) is the symbol's own session. That session read in another time zone
 than the exchange's (unless the symbol trades around the clock) and `"extended"` on a chart of the regular hours are
-refused: the bars file carries neither the symbol's weekly hours nor its extended ones. Every such case is checked by
-`tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`, step 12).
+refused: the bars file carries neither the symbol's weekly hours nor its extended ones. Numbers become text as
+TradingView's two formatters do (PyneCore `lib/string.py` and its tests `t05_string` 012, 013 and 018, measured by
+PyneSys; `PineRuntime/Library/NumberText.cs`): both start from the shortest decimal that reads back as the same double,
+never from 15 significant digits (`0.1 + 0.2` under twenty places is `0.30000000000000004`). `str.tostring` without a
+format has ten optional decimals and is exponential from 1e21 on and up to 1e-21 (`1E21`, `1.2345678901E-25`); with a
+mask it rounds those digits half up and never signs a zero result (`-0.001` with `#.##` is `0`; `#.0` drops a zero
+integer part, `.5`); `format.mintick` rounds to whole ticks half away from zero, `format.percent` adds two decimals
+and `%`, `format.volume` picks K, M, B or T; an array prints its elements with the same format, a matrix one line per
+row. `str.format` is Java's DecimalFormat: `{0}` and `{0,number}` are `#,##0.###`, ties are decided on the double's
+exact value and go to the even digit (`2.675` with `#.##` is `2.67`), the sign stays on a zero result (`-0`).
+Refused, as not measured: `format.price` and `format.inherit` of a finite number, a mask mixing required and optional
+decimals or ending in a bare point for `str.tostring`, unquoted `%`, `‰`, `¤` or an exponent in a pattern, a negative
+amount in the currency style and an array of numbers in `str.format` (TradingView prints int and float elements
+differently). Every such case is checked by `tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`,
+step 12).
 
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on

@@ -131,74 +131,21 @@ namespace QuantroLean.Pine.Runtime
     {
         // --- values to text ---------------------------------------------------------------------------------------
 
+        /// <summary>A value as str.tostring() writes it without a format (numbers by <see cref="NumberText"/>).</summary>
         public static string FormatValue(object? x) => x switch
         {
             null => "NaN",
-            double d => FormatNumber(d, null),
+            double d => NumberText.ToStringDefault(d),
             bool b => b ? "true" : "false",
             string s => s,
             PineColor c => c.ToString(),
             _ => x.ToString() ?? "",
         };
 
-        /// <summary>
-        /// A number as str.tostring() writes it. The default format is '#.##########' (reference: str.tostring):
-        /// up to ten decimals, no trailing zeros, a leading zero before the point. '#' drops, '0' keeps a digit; a
-        /// value is rounded half away from zero to the format's decimals.
-        /// </summary>
-        public static string FormatNumber(double x, string? format, double mintick = double.NaN)
-        {
-            if (double.IsNaN(x))
-                return "NaN";
-            if (double.IsPositiveInfinity(x))
-                return "Infinity";
-            if (double.IsNegativeInfinity(x))
-                return "-Infinity";
-            switch (format)
-            {
-                case null or "":
-                    format = "#.##########";
-                    break;
-                case "mintick":
-                    if (!double.IsNaN(mintick) && mintick > 0)
-                    {
-                        double r = Math.Round(x / mintick, MidpointRounding.AwayFromZero) * mintick;
-                        int decimals = Math.Max(0, (int)Math.Ceiling(-Math.Log10(mintick) - 1e-9));
-                        return r.ToString("F" + decimals, CultureInfo.InvariantCulture);
-                    }
-                    format = "#.##########";
-                    break;
-                case "percent":
-                    return FormatNumber(x, "#.##") + "%";
-                case "volume":
-                    return FormatVolume(x);
-                case "price" or "inherit":
-                    format = "#.##########";
-                    break;
-            }
-            string net = format;
-            int point = net.IndexOf('.');
-            string integer = point < 0 ? net : net.Substring(0, point);
-            if (!integer.Contains('0'))
-            {
-                int lastHash = integer.LastIndexOf('#');
-                if (lastHash >= 0)
-                    net = net.Substring(0, lastHash) + "0" + net.Substring(lastHash + 1);
-            }
-            return x.ToString(net, CultureInfo.InvariantCulture);
-        }
-
-        private static string FormatVolume(double x)
-        {
-            double a = Math.Abs(x);
-            if (a >= 1e9)
-                return FormatNumber(x / 1e9, "#.###") + "B";
-            if (a >= 1e6)
-                return FormatNumber(x / 1e6, "#.###") + "M";
-            if (a >= 1e3)
-                return FormatNumber(x / 1e3, "#.###") + "K";
-            return FormatNumber(x, "#.###");
-        }
+        /// <summary>A number as str.tostring() writes it with a format (see <see cref="NumberText.ToString"/>); the na
+        /// string as the format is no format.</summary>
+        public static string FormatNumber(double x, string? format, double mintick = double.NaN) =>
+            NumberText.ToString(x, string.IsNullOrEmpty(format) ? null : format, mintick);
 
         // --- na, nz, fixnan, casts ---------------------------------------------------------------------------------
 
@@ -426,14 +373,16 @@ namespace QuantroLean.Pine.Runtime
         public static string str_tostring(PineContext C, bool value, string? format = null) => value ? "true" : "false";
         public static string str_tostring(PineContext C, string? value, string? format = null) => value ?? "";
         public static string str_tostring(PineContext C, PineColor value, string? format = null) => value.ToString();
+        // An array prints its elements with the same format, a matrix one such line per row and nothing when it is
+        // empty (PyneCore t05_string test_018, measured: matrix.new<float>(2, 2, 1.5) is "[1.5, 1.5]\n[1.5, 1.5]").
         public static string str_tostring<T>(PineContext C, PineArray<T>? value, string? format = null) =>
-            value is null ? "NaN" : "[" + string.Join(", ", value.Items.Select(x => Element(x, format))) + "]";
+            value is null ? "NaN" : "[" + string.Join(", ", value.Items.Select(x => Element(C, x, format))) + "]";
         public static string str_tostring<T>(PineContext C, PineMatrix<T>? value, string? format = null) =>
-            value is null ? "NaN" : "[" + string.Join(", ", value.Rows.Select(r => "[" + string.Join(", ", r.Select(x => Element(x, format))) + "]")) + "]";
+            value is null ? "NaN" : string.Join("\n", value.Rows.Select(r => "[" + string.Join(", ", r.Select(x => Element(C, x, format))) + "]"));
 
         // An element of an array or matrix: an na string element prints as the na string "" (see na(string)).
-        private static string Element<T>(T x, string? format) =>
-            x is double d ? FormatNumber(d, format) : x is null && typeof(T) == typeof(string) ? "" : FormatValue(x);
+        private static string Element<T>(PineContext C, T x, string? format) =>
+            x is double d ? FormatNumber(d, format, C.syminfo_mintick) : x is null && typeof(T) == typeof(string) ? "" : FormatValue(x);
         public static string str_tostring(PineContext C, object? value, string? format = null) => value is double d ? FormatNumber(d, format, C.syminfo_mintick) : FormatValue(value);
 
         // The str.* functions read the na string as "" (see na(string)), as PyneCore lib/string.py does with its
@@ -600,9 +549,11 @@ namespace QuantroLean.Pine.Runtime
                         sb.Append(formatString, i, formatString.Length - i);
                         break;
                     }
+                    // The style stays as written: MessageFormat drops only the spaces before the type, so a DecimalFormat
+                    // pattern keeps a leading space (PyneCore lib/string.py format, as Java's applyPattern).
                     var parts = formatString.Substring(i + 1, close - i - 1).Split(',', 3);
                     if (int.TryParse(parts[0].Trim(), out int n) && n >= 0 && n < args.Length)
-                        sb.Append(FormatArgument(C, args[n], parts.Length > 1 ? parts[1].Trim() : null, parts.Length > 2 ? parts[2].Trim() : null));
+                        sb.Append(FormatArgument(C, args[n], parts.Length > 1 ? parts[1].Trim() : null, parts.Length > 2 ? parts[2] : null));
                     else
                         sb.Append(formatString, i, close - i + 1);
                     i = close + 1;
@@ -616,27 +567,39 @@ namespace QuantroLean.Pine.Runtime
 
         private static string FormatArgument(PineContext C, object? value, string? type, string? style)
         {
+            // Numbers are Java's DecimalFormat (NumberText.Format): {N} and {N,number} with MessageFormat's '#,##0.###',
+            // the integer style '#,##0', percent and currency, or the pattern as written (PyneCore t05_string test_018,
+            // measured: {0} of 1234.5678 is 1,234.568, {0,number,integer} of 1234567.5 is 1,234,568).
             if (value is double d)
             {
-                switch (type)
+                switch (type?.ToLowerInvariant())
                 {
+                    case null:
+                        return NumberText.Format(d, NumberText.MessageNumber);
                     case "number":
-                        return style switch
+                        return style?.Trim().ToLowerInvariant() switch
                         {
-                            null => FormatNumber(d, "#,##0.###"),
-                            "integer" => FormatNumber(Math.Round(d, MidpointRounding.ToEven), "#,##0"),
-                            "percent" => FormatNumber(d * 100, "#,##0") + "%",
-                            "currency" => "$" + FormatNumber(d, "#,##0.00"),
-                            _ => FormatNumber(d, style),
+                            null or "" => NumberText.Format(d, NumberText.MessageNumber),
+                            "integer" => NumberText.Format(d, "#,##0"),
+                            "percent" => NumberText.FormatPercent(d),
+                            "currency" => NumberText.FormatCurrency(d),
+                            _ => NumberText.Format(d, style!),
                         };
                     case "date" or "time":
-                        return str_format_time(C, d, style, null);
+                        return str_format_time(C, d, style?.Trim(), null);
                     default:
-                        return FormatNumber(d, null);
+                        throw new PineNotSupportedException($"str.format() with the format type '{type}' (not measured)");
                 }
             }
             if (value is System.Collections.IEnumerable e && value is not string)
-                return "[" + string.Join(", ", e.Cast<object?>().Select(FormatValue)) + "]";
+            {
+                // MessageFormat prints a float element as Java's Double.toString (1.0) and an int element as its digits
+                // (PyneCore test_018, measured); the element type is not known at run time here.
+                var items = e.Cast<object?>().ToList();
+                if (items.Any(x => x is double))
+                    throw new PineNotSupportedException("str.format() of an array of numbers (int and float elements print differently)");
+                return "[" + string.Join(", ", items.Select(FormatValue)) + "]";
+            }
             return FormatValue(value);
         }
 
