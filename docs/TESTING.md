@@ -224,7 +224,9 @@ Two runs of the same scripts can be compared with `--fingerprints <file>` (one l
 of its outputs): between two runs on 09.12.2026 (02:50 and 08:53 Berlin) every script that ran in both has the same
 outputs (5322 published, 290 pineforge, 648 documentation examples); compare the paths with the same separators, as
 the file writes them as given on the command line.
-`timeout`: the run passed `--time-limit` (default 30 s). The report groups the first finding of every script by its
+`timeout`: the run passed `--time-limit` (default 30 s), or the script did not finish within twice that, at least two
+minutes, compile included (a line `[RUNTEST] hang: <file>: ... (in <phase>)` names it; it is left running in the
+background and the run test goes on). The report groups the first finding of every script by its
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 

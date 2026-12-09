@@ -46,7 +46,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>unsupported</c> (a v1-v4 construct the upgrade cannot carry over, a library that was not found, a built-in the runtime does not implement, a
     /// construct the generator does not translate), <c>codegen</c> (the generated C# does not compile: a fault of the generator),
     /// <c>runtime</c> (a Pine runtime error: runtime.error(), an index out of range, ...), <c>refused</c> (the
-    /// runtime refused a built-in it cannot execute as TradingView does), <c>timeout</c> (the run passed --time-limit),
+    /// runtime refused a built-in it cannot execute as TradingView does), <c>timeout</c> (the run passed --time-limit,
+    /// or the script did not finish within twice that, at least two minutes, compile included: then it is left
+    /// running in the background, a line <c>[RUNTEST] hang: ...</c> names it and the phase, and the run test goes on),
     /// <c>crash</c> (any other exception: a fault of the generator or the runtime). The report groups the first
     /// finding of every script by its message, most frequent first, with examples. The last line is
     /// <c>[RUNTEST][END] files=N ok=N unverified=N parse=N bind=N unsupported=N codegen=N runtime=N refused=N timeout=N
@@ -159,7 +161,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             int done = 0;
             Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, file =>
             {
-                var finding = RunOne(file, bars, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests, tradesDir);
+                var finding = RunGuarded(file, bars, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests, tradesDir);
                 if (finding.Class == "ok" && chartSource.Length > 0 && chartSource != "TradingView")
                     finding = finding with { Class = "unverified", Message = "chart bars from outside TradingView" };
                 findings.Add(finding);
@@ -213,10 +215,37 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             return 0;
         }
 
-        private static Finding RunOne(string file, PineBars bars, PineSymbol symbol, PineFeeds? feeds, TimeSpan timeLimit, string? dump,
+        /// <summary>What a script's run is doing, for the report of one that does not finish.</summary>
+        private sealed class Phase
+        {
+            public volatile string Name = "reading";
+        }
+
+        /// <summary>
+        /// <see cref="RunOne"/> on a thread of its own, waited for at most twice the time limit, at least two minutes.
+        /// The time limit stops a run between bars and loop iterations only; code that does not come back (the compiler,
+        /// one long call) would otherwise stop the whole run test (r25 of 09.12.2026 waited for one script for hours).
+        /// Such a script is left running on its background thread, which ends with the process.
+        /// </summary>
+        private static Finding RunGuarded(string file, PineBars bars, PineSymbol symbol, PineFeeds? feeds, TimeSpan timeLimit, string? dump,
             IPineLibraryResolver? libraries, bool skipUnneededRequests, string? tradesDir)
         {
+            var phase = new Phase();
+            var task = Task.Factory.StartNew(() => RunOne(file, bars, symbol, feeds, timeLimit, dump, libraries, skipUnneededRequests, tradesDir, phase),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var wait = TimeSpan.FromTicks(Math.Max(2 * timeLimit.Ticks, TimeSpan.FromMinutes(2).Ticks));
+            if (task.Wait(wait))
+                return task.GetAwaiter().GetResult();
+            string message = $"did not finish within {wait.TotalSeconds:F0} s (in {phase.Name}); left running, not waited for";
+            Console.WriteLine($"[RUNTEST] hang: {file}: {message}");
+            return new Finding(file, "timeout", message, 0, 0, false);
+        }
+
+        private static Finding RunOne(string file, PineBars bars, PineSymbol symbol, PineFeeds? feeds, TimeSpan timeLimit, string? dump,
+            IPineLibraryResolver? libraries, bool skipUnneededRequests, string? tradesDir, Phase phase)
+        {
             string text = File.ReadAllText(file, Encoding.UTF8);
+            phase.Name = "compile";
             CompiledScript compiled;
             try
             {
@@ -242,8 +271,10 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                 }
                 try
                 {
+                    phase.Name = "run";
                     var c = PineRunner.Run(compiled.Factory!, bars, symbol, version: compiled.Version, recordPlots: true, timeLimit: timeLimit,
                         skipUnneededRequests: skipUnneededRequests, feeds: feeds);
+                    phase.Name = "output";
                     bool isStrategy = c.Strategy is not null;
                     int trades = isStrategy ? c.Strategy!.ClosedTrades.Count + c.Strategy.OpenTrades.Count : 0;
                     var warning = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Warning);
