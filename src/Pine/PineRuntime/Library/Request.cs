@@ -40,9 +40,10 @@ namespace QuantroLean.Pine.Runtime
     // the value of a bar on which such a call did not run (TradingView would have one). To the requested context's
     // own code a call returns, when it names the context's own symbol and timeframe, the value its member recorded
     // (request.security_lower_tf: an array of that one value), else the value of a nested request (user manual,
-    // "Nested requests": a nested call "inherits that request.*() call's ticker ID or timeframe information"), and na
-    // when its value reaches no expression the context records: TradingView evaluates nested requests only where
-    // "their expression arguments depend on" them. A statement of the slice runs as a whole with all of its blocks,
+    // "Nested requests": a nested call "inherits that request.*() call's ticker ID or timeframe information"), and the
+    // expression's value in this context when its value reaches no expression the context records: TradingView
+    // evaluates nested requests only where "their expression arguments depend on" them, and only code TradingView does
+    // not run there reads the value. A statement of the slice runs as a whole with all of its blocks,
     // and every user function as a whole; that gives the same values for the code the expression depends on, because
     // the rest cannot change them - except through side effects, which a requested context does not have here (no
     // plots, drawings, alerts or logs reach the chart; orders go to the context's own emulator, which nothing reads
@@ -89,10 +90,11 @@ namespace QuantroLean.Pine.Runtime
             {
                 bool member = C.Evaluates(site);
                 T value = member ? capturing.Evaluate(cs, C.Bar, C.Bars.Count, expression, evaluated) : default!;
-                // A call whose value reaches no expression this context records needs no nested request: on the
-                // context's own target it returns the expression's value, else na.
+                // A call whose value reaches no expression this context records needs no nested request: it returns
+                // the expression's value in this context. Only code TradingView does not run here reads it (code after
+                // the call); an na would stop that code on what TradingView never evaluates.
                 if (!C.FeedsSite(site))
-                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C)
+                    return TryTarget(C, symbol, timeframe, currency, out _, out _)
                         ? member ? value : expression()
                         : Na<T>.Value;
                 var own = Target(C, symbol, timeframe, currency, fn);
@@ -132,7 +134,7 @@ namespace QuantroLean.Pine.Runtime
                     member = true;
                 }
                 if (!C.FeedsSite(site))
-                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C)
+                    return TryTarget(C, symbol, timeframe, currency, out _, out _)
                         ? new PineArray<T>(new[] { member ? value : expression() })
                         : null!;
             }

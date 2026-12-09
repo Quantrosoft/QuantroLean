@@ -234,9 +234,10 @@ the global statements of its group's slices (`C.Runs(k)`, a statement as a whole
 body, so everything they read is computed as in the whole script; a runtime error there is refused, since it may come
 from code TradingView does not run in that context), records each member's expression under its call site
 number (`CallState.Id`, the same in every instance because the state is created in the same order), whatever timeframe
-the call's arguments name there (`timeframe.period` names the child's), and returns `na` for a request whose value
-reaches no member's expression instead of requesting another context (TradingView evaluates nested requests only where
-"their expression arguments depend on" them, "Nested requests"); the parent reads the values with the `lookahead` and
+the call's arguments name there (`timeframe.period` names the child's), and returns the expression's value in the
+child for a request whose value reaches no member's expression instead of requesting another context (TradingView
+evaluates nested requests only where "their expression arguments depend on" them, "Nested requests"; only code
+TradingView does not run there reads that value, and an `na` would stop it); the parent reads the values with the `lookahead` and
 `gaps` rules. The run test's `--evaluate-all-requests` gives every call site a child of its own that runs every global
 statement up to its call and every request in it, and `--fingerprints` compares the two runs. A child may request a
 timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four contexts deep. The
