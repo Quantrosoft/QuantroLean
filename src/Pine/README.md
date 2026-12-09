@@ -250,8 +250,20 @@ Binance's published kline files.
 `highest`/`lowest`, `sar`, `vwap` per session), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
 `matrix.*`, `map.*`, `color.*`, time and session functions on the exchange time zone, drawings (`line`, `label`, `box`,
 `table`, `polyline`, `linefill`) kept as data, `log.*`, `runtime.error`, and the strategy namespace: the broker emulator.
-A `for` loop whose end is `na` does not iterate (user manual v5 and v6, Loops: "the header's final counter value is na,
-which prevents iteration"); an `na` start or step is refused (not measured). `timestamp(dateString)` reads the
+Numbers compare with TradingView's absolute tolerance of 1e-10, as PyneSys measured (PyneCore `core/pine_compare.py`):
+values closer than that are equal (`0.1 + 0.2 == 0.3`), the boundary counts as equal, ints stay exact
+(`G.Lt`/`Le`/`Gt`/`Ge`/`Eq`/`Ne` in `PineRuntime/Core/Generated.cs`). A comparison with `na` is false: the three-state
+bool of v4 and v5 (`na` as a bool) is not modelled yet. A `for` loop whose end is `na` does not iterate (user manual v5
+and v6, Loops: "the header's final counter value is na, which prevents iteration"); as measured in PyneCore
+`core/pine_range.py`, the counter is compared with the end under the tolerance and not truncated (`for i = 0.0 to 0.3
+by 0.1` runs 4 times), a step of 0 or below is a runtime error, an `na` step runs one iteration; an `na` start is
+refused (not measured). The `ta.*` kernels follow PyneSys' measurements where PyneCore `lib/ta.py` cites them:
+`crossover` and `crossunder` keep the relation of the last bar where both sources were defined, `cross` the last
+relation unequal beyond the tolerance; `rising`, `falling`, `cmo`, `mfi` and `rsi` apply the tolerance (an `rsi` side
+within it is zero and saturates the result; an `mfi` change within it counts on neither side, an `na` change on both);
+`ema` and `rma` skip an `na` bar whole; `variance`, `stdev` and `correlation` use the measured formulas with their
+clamps at zero; `rci` ranks values within 1e-10 of a tie group's smallest member alike and correlates the ranks with
+the bar offsets. `timestamp(dateString)` reads the
 reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
 `core/datetime.py`): month words by their first three letters ("Sept", "Janv"), leading words skipped, RFC 2822 zone
 names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year-month, numeric dates month first

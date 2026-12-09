@@ -120,11 +120,13 @@ namespace QuantroLean.Pine.Runtime
             _w.S.Set(bar, x);
             if (length <= 0)
                 return double.NaN;
+            // An na bar is skipped whole: the result is na and the state does not advance (PyneCore lib/ta.py ema and
+            // rma, matched bit for bit with TradingView, probes m558).
             if (!double.IsFinite(x))
             {
                 _prev = _prevC;
                 _n = _nC;
-                return _nC >= length ? _prevC : double.NaN;
+                return double.NaN;
             }
             _n = _nC + 1;
             if (_n < length)
@@ -313,30 +315,74 @@ namespace QuantroLean.Pine.Runtime
             return 100 * (source - past) / past;
         }
 
+        /// <summary>The relation of the two sources of ta.cross, ta.crossover and ta.crossunder on the last bar where
+        /// both were defined (<see cref="Armed"/> this bar, <see cref="ArmedC"/> as the bar began, so that a bar run
+        /// again starts from the same state).</summary>
+        private sealed class CrossState
+        {
+            public int Bar = int.MinValue;
+            public int Armed, ArmedC;
+        }
+
+        private static CrossState CrossStateOf(PineContext C, CallState cs)
+        {
+            var s = cs.Get<CrossState>();
+            if (s.Bar != C.Bar)
+            {
+                s.ArmedC = s.Armed;
+                s.Bar = C.Bar;
+            }
+            s.Armed = s.ArmedC;
+            return s;
+        }
+
+        /// <summary>ta.crossover, as PyneSys measured it on TradingView (PyneCore lib/ta.py, probes S1-S9): exact, no
+        /// tolerance; true when source1 was at or below source2 on the last bar where both were defined and is strictly
+        /// above now. A bar with an na source is false and leaves that state alone; the first defined bar is
+        /// false.</summary>
         public static bool ta_crossover(PineContext C, CallState cs, double source1, double source2)
         {
-            var s = cs.Get<H2>();
-            s.A.Set(C.Bar, source1);
-            s.B.Set(C.Bar, source2);
-            return source1 > source2 && s.A[1] <= s.B[1];
+            var s = CrossStateOf(C, cs);
+            if (double.IsNaN(source1) || double.IsNaN(source2))
+                return false;
+            bool result = source1 > source2 && s.ArmedC == 1;
+            s.Armed = source1 <= source2 ? 1 : 0;
+            return result;
         }
 
+        /// <summary>ta.crossunder: the mirror of <see cref="ta_crossover"/> (measured the same way).</summary>
         public static bool ta_crossunder(PineContext C, CallState cs, double source1, double source2)
         {
-            var s = cs.Get<H2>();
-            s.A.Set(C.Bar, source1);
-            s.B.Set(C.Bar, source2);
-            return source1 < source2 && s.A[1] >= s.B[1];
+            var s = CrossStateOf(C, cs);
+            if (double.IsNaN(source1) || double.IsNaN(source2))
+                return false;
+            bool result = source1 < source2 && s.ArmedC == 1;
+            s.Armed = source1 >= source2 ? 1 : 0;
+            return result;
         }
 
+        /// <summary>ta.cross, as PyneSys measured it on TradingView (PyneCore lib/ta.py, probes U to I): not crossover
+        /// or crossunder. It remembers the last relation that was unequal beyond the comparison tolerance (above,
+        /// below, or none yet) and is true on a strict jump out of it; a run of tolerantly equal values keeps the
+        /// remembered direction, and with none yet (an equal start) it is false. A bar with an na source is false and
+        /// leaves the state alone.</summary>
         public static bool ta_cross(PineContext C, CallState cs, double source1, double source2)
         {
-            var s = cs.Get<H2>();
-            s.A.Set(C.Bar, source1);
-            s.B.Set(C.Bar, source2);
-            return source1 > source2 && s.A[1] <= s.B[1] || source1 < source2 && s.A[1] >= s.B[1];
+            var s = CrossStateOf(C, cs);
+            if (double.IsNaN(source1) || double.IsNaN(source2))
+                return false;
+            bool result = s.ArmedC < 0 && source1 > source2 || s.ArmedC > 0 && source1 < source2;
+            double d = source1 - source2;
+            if (d < -G.Epsilon)
+                s.Armed = -1;
+            else if (d > G.Epsilon)
+                s.Armed = 1;
+            return result;
         }
 
+        /// <summary>ta.rising: the source is above every value of the last `length` bars (reference), each step
+        /// compared with Pine's tolerance (a rise of at most 1e-10 is none: PyneCore lib/ta.py, measured on TradingView,
+        /// probe m547).</summary>
         public static bool ta_rising(PineContext C, CallState cs, double source, double length)
         {
             var h = cs.Get<H1>().A;
@@ -345,11 +391,12 @@ namespace QuantroLean.Pine.Runtime
             if (h.Count <= n)
                 return false;
             for (int k = 1; k <= n; k++)
-                if (!(source > h[k]))
+                if (!G.Gt(source, h[k]))
                     return false;
             return true;
         }
 
+        /// <summary>ta.falling: the mirror of <see cref="ta_rising"/>.</summary>
         public static bool ta_falling(PineContext C, CallState cs, double source, double length)
         {
             var h = cs.Get<H1>().A;
@@ -358,7 +405,7 @@ namespace QuantroLean.Pine.Runtime
             if (h.Count <= n)
                 return false;
             for (int k = 1; k <= n; k++)
-                if (!(source < h[k]))
+                if (!G.Lt(source, h[k]))
                     return false;
             return true;
         }
@@ -506,14 +553,20 @@ namespace QuantroLean.Pine.Runtime
 
         // --- dispersion ---------------------------------------------------------------------------------------------
 
+        /// <summary>The variance of the window as TradingView computes it (PyneCore lib/ta.py, matched bit for bit
+        /// with TradingView, probes m556): with p the sum, q the sum of squares and m = p / n, biased max(0, q / n - m *
+        /// m), unbiased max(0, q / (n - 1) - p * m / (n - 1)), na for an unbiased variance of one value.</summary>
         private static double Variance(double[] buf, int n, bool biased)
         {
-            double mean = TaMath.CompSum(buf, n) / n;
+            if (!biased && n == 1)
+                return double.NaN;
+            double p = TaMath.CompSum(buf, n);
+            double m = p / n;
             var sq = new double[n];
             for (int i = 0; i < n; i++)
                 sq[i] = buf[i] * buf[i];
-            double v = TaMath.CompSum(sq, n) / n - mean * mean;
-            return biased ? v : v * n / (n - 1);
+            double q = TaMath.CompSum(sq, n);
+            return biased ? Math.Max(0, q / n - m * m) : Math.Max(0, q / (n - 1) - p * m / (n - 1));
         }
 
         public static double ta_variance(PineContext C, CallState cs, double source, double length, bool biased = true)
@@ -541,31 +594,38 @@ namespace QuantroLean.Pine.Runtime
             return s / n;
         }
 
+        private sealed class CorrelationState
+        {
+            public readonly Window X = new Window(), Y = new Window(), Xy = new Window(), X2 = new Window(), Y2 = new Window();
+        }
+
+        private static double WindowSum(Window w, int bar, double x, int n)
+        {
+            var buf = w.Last(bar, x, n);
+            return buf is null ? double.NaN : TaMath.CompSum(buf, n);
+        }
+
+        /// <summary>ta.correlation as TradingView computes it (PyneCore lib/ta.py, matched bit for bit with TradingView,
+        /// probes m557): five sums over `length` bars, each skipping its own na values (math.sum), of source1, source2,
+        /// their product and their squares; cov = sxy / n - mx * my is 0 when within 1e-10 of zero (so length 1 is 0),
+        /// else cov / sqrt(max(0, sx2 / n - mx * mx) * max(0, sy2 / n - my * my)), na when that product is 0.</summary>
         public static double ta_correlation(PineContext C, CallState cs, double source1, double source2, double length)
         {
-            var s = cs.Get<H2>();
-            s.A.Set(C.Bar, source1);
-            s.B.Set(C.Bar, source2);
+            var s = cs.Get<CorrelationState>();
             int n = TaMath.Len(length);
-            if (n <= 1 || s.A.Count < n)
+            double sx = WindowSum(s.X, C.Bar, source1, n);
+            double sy = WindowSum(s.Y, C.Bar, source2, n);
+            double sxy = WindowSum(s.Xy, C.Bar, source1 * source2, n);
+            double sx2 = WindowSum(s.X2, C.Bar, source1 * source1, n);
+            double sy2 = WindowSum(s.Y2, C.Bar, source2 * source2, n);
+            if (double.IsNaN(sx) || double.IsNaN(sy) || double.IsNaN(sxy) || double.IsNaN(sx2) || double.IsNaN(sy2))
                 return double.NaN;
-            double ma = 0, mb = 0;
-            for (int k = 0; k < n; k++)
-            {
-                ma += s.A[k];
-                mb += s.B[k];
-            }
-            ma /= n;
-            mb /= n;
-            double cov = 0, va = 0, vb = 0;
-            for (int k = 0; k < n; k++)
-            {
-                double da = s.A[k] - ma, db = s.B[k] - mb;
-                cov += da * db;
-                va += da * da;
-                vb += db * db;
-            }
-            return cov / Math.Sqrt(va * vb);
+            double mx = sx / n, my = sy / n;
+            double cov = sxy / n - mx * my;
+            if (G.Eq(cov, 0))
+                return 0;
+            double product = Math.Max(0, sx2 / n - mx * mx) * Math.Max(0, sy2 / n - my * my);
+            return product == 0 ? double.NaN : cov / Math.Sqrt(product);
         }
 
         public static double ta_median(PineContext C, CallState cs, double source, double length)
@@ -666,9 +726,11 @@ namespace QuantroLean.Pine.Runtime
             double down = s.Down.Update(C.Bar, double.IsNaN(ch) ? double.NaN : Math.Max(-ch, 0), n, true);
             if (double.IsNaN(up) || double.IsNaN(down))
                 return double.NaN;
-            if (down == 0)
+            // A side within 1e-10 of zero is zero and saturates the result, the down side tested first, so both
+            // zero is 100 (PyneCore lib/ta.py, measured on TradingView, probe rsiconst_probe).
+            if (G.Eq(down, 0))
                 return 100;
-            if (up == 0)
+            if (G.Eq(up, 0))
                 return 0;
             return 100 - 100 / (1 + up / down);
         }
@@ -742,11 +804,13 @@ namespace QuantroLean.Pine.Runtime
             int n = TaMath.Len(length);
             if (s.Ch.Count < n)
                 return double.NaN;
+            // A momentum of at most 1e-10 below zero counts as up (PyneCore lib/ta.py, measured on TradingView, probe
+            // m548); both sums zero is 0 / 0, na.
             double up = 0, down = 0;
             for (int k = 0; k < n; k++)
             {
                 double m = s.Ch[k];
-                if (m >= 0)
+                if (m >= -G.Epsilon)
                     up += m;
                 else
                     down -= m;
@@ -775,14 +839,21 @@ namespace QuantroLean.Pine.Runtime
             public readonly Series<double> Src = new Series<double>(), Up = new Series<double>(), Down = new Series<double>();
         }
 
+        /// <summary>ta.mfi as the reference's Pine equivalent computes it (`volume * (ta.change(src) &lt;= 0.0 ? 0.0 :
+        /// src)` summed over `length` bars for the upper side, the mirror for the lower: an na change, as on the first
+        /// bar, counts on both sides), with what PyneSys measured on TradingView (PyneCore lib/ta.py): the change is
+        /// compared with Pine's tolerance (probes m548, m549), a side whose sum is within 1e-10 of zero is zero (m566),
+        /// and a lower side of zero gives 100, also when both are zero (m550).</summary>
         public static double ta_mfi(PineContext C, CallState cs, double series, double length)
         {
             var s = cs.Get<MfiState>();
             s.Src.Set(C.Bar, series);
             double ch = series - s.Src[1];
             double v = C.volume;
-            s.Up.Set(C.Bar, double.IsNaN(ch) ? double.NaN : ch <= 0 ? 0 : v * series);
-            s.Down.Set(C.Bar, double.IsNaN(ch) ? double.NaN : ch >= 0 ? 0 : v * series);
+            s.Up.Set(C.Bar, double.IsNaN(series) ? double.NaN : v * (G.Le(ch, 0) ? 0 : series));
+            s.Down.Set(C.Bar, double.IsNaN(series) ? double.NaN : v * (G.Ge(ch, 0) ? 0 : series));
+            if (double.IsNaN(series))
+                return double.NaN;
             int n = TaMath.Len(length);
             if (s.Up.Count < n)
                 return double.NaN;
@@ -792,6 +863,12 @@ namespace QuantroLean.Pine.Runtime
                 up += s.Up[k];
                 down += s.Down[k];
             }
+            if (double.IsNaN(up) || double.IsNaN(down))
+                return double.NaN;
+            if (G.Eq(up, 0))
+                up = 0;
+            if (G.Eq(down, 0))
+                return 100;
             return 100 - 100 / (1 + up / down);
         }
 
@@ -814,22 +891,62 @@ namespace QuantroLean.Pine.Runtime
             return num / den;
         }
 
+        /// <summary>ta.rci as TradingView computes it (PyneCore lib/ta.py, matched bit for bit with TradingView on
+        /// synthetic and real windows with ties): na until bar_index reaches `length`; the last `length` values, newest
+        /// first, ranked 0-based by value descending, where a group of ties collects every value closer than 1e-10 to
+        /// the group's smallest member (ascending sweep) and gets the average rank; then the correlation of the ranks
+        /// with the bar offsets: moment variances (E[x^2] - mean^2), the covariance of the deviations, and (100 * cov) /
+        /// (sd_x * sd_y); na when a variance is not above 0.</summary>
         public static double ta_rci(PineContext C, CallState cs, double source, double length)
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
             int n = TaMath.Len(length);
-            if (n <= 1 || h.Count < n)
+            if (n <= 0 || double.IsNaN(source) || C.Bar < n)
                 return double.NaN;
-            var values = Enumerable.Range(0, n).Select(k => h[k]).ToArray();
-            double d2 = 0;
+            var values = new double[n];
             for (int k = 0; k < n; k++)
             {
-                double timeRank = k + 1;
-                double priceRank = 1 + values.Count(v => v > values[k]) + (values.Count(v => v == values[k]) - 1) / 2.0;
-                d2 += (timeRank - priceRank) * (timeRank - priceRank);
+                values[k] = h[k];
+                if (double.IsNaN(values[k]))
+                    return double.NaN;
             }
-            return (1 - 6 * d2 / (n * ((double)n * n - 1))) * 100;
+            var order = new int[n];
+            for (int k = 0; k < n; k++)
+                order[k] = k;
+            Array.Sort(order, (a, b) => values[a].CompareTo(values[b]) is var c && c != 0 ? c : a.CompareTo(b));
+            var ranks = new double[n];
+            int pos = 0;
+            for (int i = 0; i < n;)
+            {
+                double anchor = values[order[i]];
+                int j = i;
+                while (j < n && values[order[j]] - anchor < 1e-10)
+                    j++;
+                double rank = (n - 1) - (pos + pos + (j - i) - 1) / 2.0;
+                for (int t = i; t < j; t++)
+                    ranks[order[t]] = rank;
+                pos += j - i;
+                i = j;
+            }
+            double sumX = 0, sumY = 0, sumX2 = 0, sumY2 = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double x = i, y = ranks[i];
+                sumX += x;
+                sumY += y;
+                sumX2 += x * x;
+                sumY2 += y * y;
+            }
+            double meanX = sumX / n, meanY = sumY / n;
+            double varX = sumX2 / n - meanX * meanX, varY = sumY2 / n - meanY * meanY;
+            if (varX <= 0 || varY <= 0)
+                return double.NaN;
+            double cov = 0;
+            for (int i = 0; i < n; i++)
+                cov += (i - meanX) * (ranks[i] - meanY);
+            cov /= n;
+            return 100.0 * cov / (Math.Sqrt(varX) * Math.Sqrt(varY));
         }
 
         // --- bands --------------------------------------------------------------------------------------------------

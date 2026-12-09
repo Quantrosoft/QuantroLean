@@ -731,11 +731,15 @@ namespace QuantroLean.Pine.CodeGen
         }
 
         /// <summary>
-        /// `for i = from to to [by step]`: the counter runs toward `to` (down when `from` is above it) by the size of
-        /// the step. `to` is read once in v5 and before every iteration from v6 on (migration guide to v6, "Dynamic for
-        /// loop boundaries"). An na `to` prevents iteration (user manual v5 and v6, Language / Loops: "the header's
-        /// final counter value is na, which prevents iteration"): both comparisons with it are false. A start or step
-        /// that is na stops the run as refused (<c>C.LoopBound</c>).
+        /// `for i = from to to [by step]`: the counter runs toward `to` (down when `from` is above it) by the step,
+        /// accumulated and checked against `to` with Pine's comparison tolerance (<c>G.Le</c> / <c>G.Ge</c>). `to` is
+        /// read once in v5 and before every iteration from v6 on (migration guide to v6, "Dynamic for loop
+        /// boundaries"). An na `to` prevents iteration (user manual v5 and v6, Language / Loops: "the header's final
+        /// counter value is na, which prevents iteration"): both comparisons with it are false. Measured on
+        /// TradingView by PyneSys (PyneCore core/pine_range.py, v4 to v6): a step of zero or below is a runtime error,
+        /// also on a descending loop (the step is the size, the direction comes from `from` and `to`); an na step is no
+        /// error: the counter turns na after the first iteration and the loop ends; `for i = 1.0 to 0.1 by 0.3` runs
+        /// four times. An na start stops the run as refused (<c>C.LoopBound</c>, not measured).
         /// </summary>
         private void EmitForTo(ForToExpression f, Body b, Sink? sink)
         {
@@ -752,11 +756,11 @@ namespace QuantroLean.Pine.CodeGen
             b.W.Line($"double {from} = C.LoopBound({Num(EmitExpr(f.From, b))});");
             var toCode = EmitExpr(f.To, b);
             b.W.Line($"double {to} = {Num(toCode)};");
-            b.W.Line($"double {step} = {(f.Step is null ? "1d" : "Math.Abs(C.LoopBound(" + Num(EmitExpr(f.Step, b)) + "))")};");
-            b.W.Line($"if ({step} == 0) throw new PineRuntimeException(\"The step of a for loop is 0.\");");
+            b.W.Line($"double {step} = {(f.Step is null ? "1d" : Num(EmitExpr(f.Step, b)))};");
+            b.W.Line($"if ({step} <= 0) throw new PineRuntimeException({step} == 0 ? \"The 'by' step of a for loop is 0.\" : \"The 'by' step of a for loop is negative: \" + {step} + \".\");");
             b.W.Line($"bool {up} = {from} <= {to};");
             string bound = VersionOf(f) >= 6 ? Num(toCode) : to;
-            b.W.Open($"for (double {counter} = {from}; {up} ? {counter} <= {bound} : {counter} >= {bound}; {counter} += {up} ? {step} : -{step})");
+            b.W.Open($"for (double {counter} = {from}; {up} ? G.Le({counter}, {bound}) : G.Ge({counter}, {bound}); {counter} += {up} ? {step} : -{step})");
             b.W.Line("C.LoopStep();");
             EmitBlock(f.Body, b, sink);
             b.W.Close();
@@ -1085,7 +1089,15 @@ namespace QuantroLean.Pine.CodeGen
                     };
                     if (left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String)
                         return new Code($"(string.CompareOrdinal({left.Text}, {right.Text}) {symbol} 0)", PineType.Bool);
-                    return new Code($"({Num(left)} {symbol} {Num(right)})", PineType.Bool);
+                    // Numbers compare with TradingView's tolerance (G.Epsilon).
+                    string compare = op switch
+                    {
+                        BinaryOperator.Less => "G.Lt",
+                        BinaryOperator.LessEqual => "G.Le",
+                        BinaryOperator.Greater => "G.Gt",
+                        _ => "G.Ge",
+                    };
+                    return new Code($"{compare}({Num(left)}, {Num(right)})", PineType.Bool);
                 }
                 case BinaryOperator.Add when left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String:
                     return new Code($"Op.Concat({Conv(left, PineType.String)}, {Conv(right, PineType.String)})", PineType.String);
@@ -1108,15 +1120,15 @@ namespace QuantroLean.Pine.CodeGen
             }
         }
 
-        /// <summary>`==` / `!=`. Numbers: na equals nothing, and `!=` with a na operand is false as well (not
-        /// measured yet; the reference says comparisons with na give na, which a bool condition reads as false).</summary>
+        /// <summary>`==` / `!=`. Numbers compare with TradingView's tolerance (<c>G.Eq</c>, <c>G.Ne</c>): na equals
+        /// nothing, and `!=` with a na operand is false as well.</summary>
         private string Equal(Code left, Code right, bool negate)
         {
             var lk = left.Type.Kind;
             var rk = right.Type.Kind;
             bool numeric = (lk is TypeKind.Int or TypeKind.Float or TypeKind.Na) && (rk is TypeKind.Int or TypeKind.Float or TypeKind.Na);
             if (numeric)
-                return negate ? $"G.Ne({Num(left)}, {Num(right)})" : $"({Num(left)} == {Num(right)})";
+                return negate ? $"G.Ne({Num(left)}, {Num(right)})" : $"G.Eq({Num(left)}, {Num(right)})";
             var type = lk == TypeKind.Na ? right.Type : left.Type;
             string l = Conv(left, type), r = Conv(right, type);
             if (lk == TypeKind.Bool && rk is TypeKind.Int or TypeKind.Float || rk == TypeKind.Bool && lk is TypeKind.Int or TypeKind.Float)

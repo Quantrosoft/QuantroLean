@@ -20,7 +20,8 @@
 // SOFTWARE.
 
 // Results measured on TradingView by PyneSys (PyneCore lib/string.py, lib/array.py, lib/_timeframe_change.py,
-// types/na.py) and the reference manual's own example, checked by the run test: every check that fails stops the
+// lib/ta.py, types/na.py, core/pine_compare.py, core/pine_range.py) and the reference manual's own example, checked
+// by the run test: every check that fails stops the
 // script with "FAILED: <case>"; the run test's class "ok" is the pass (any chart of at least one bar).
 //@version=6
 indicator("Measured cases")
@@ -61,4 +62,36 @@ check(array.min(b, 3) == 30 and array.max(b, 3) == 10, "ranks past the non-na va
 newWeek = timeframe.change("W")
 if bar_index == 0
     check(not newWeek, "timeframe.change(\"W\") is false on bar 0")
+
+// Numbers closer than 1e-10 compare as equal; the tolerance is absolute (PyneCore core/pine_compare.py).
+float x = 0.1 + 0.2
+check(x == 0.3 and not (x != 0.3), "0.1 + 0.2 == 0.3")
+check(x <= 0.3 and x >= 0.3 and not (x > 0.3) and not (x < 0.3), "0.1 + 0.2 is neither above nor below 0.3")
+check(1.0 + 5e-11 == 1.0, "1 + 5e-11 == 1")
+check(1.0 + 2e-10 > 1.0 and 1.0 + 2e-10 != 1.0, "1 + 2e-10 > 1")
+check(1e15 + 0.125 != 1e15, "the tolerance is absolute")
+
+// A for loop compares its counter with the bound under the same tolerance and does not truncate it; an na step runs
+// one iteration (PyneCore core/pine_range.py).
+int up = 0
+for i = 0.0 to 0.3 by 0.1
+    up += 1
+check(up == 4, "for i = 0.0 to 0.3 by 0.1 runs 4 times")
+int down = 0
+for i = 1.0 to 0.1 by 0.3
+    down += 1
+check(down == 4, "for i = 1.0 to 0.1 by 0.3 runs 4 times")
+float naStep = na
+int once = 0
+for i = 0 to 5 by naStep
+    once += 1
+check(once == 1, "an na step runs one iteration")
+
+// ta.crossover keeps the relation of the last bar where both sources were defined (PyneCore lib/ta.py).
+float s1 = bar_index == 0 ? 1.0 : bar_index == 1 ? na : 3.0
+co = ta.crossover(s1, 2.0)
+if bar_index == 0
+    check(not co, "ta.crossover is false on its first defined bar")
+if bar_index == 2
+    check(co, "ta.crossover across an na bar")
 plot(close)

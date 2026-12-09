@@ -59,9 +59,48 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>`==` of two strings: the na string (null) is "" (see Lib.na(string)).</summary>
         public static bool StrEq(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.Ordinal);
 
-        /// <summary>`!=` of two numbers: false when either is na, as `==` is (not measured yet; the reference says a
-        /// comparison with na gives na, which a condition reads as false).</summary>
-        public static bool Ne(double a, double b) => !double.IsNaN(a) && !double.IsNaN(b) && a != b;
+        /// <summary>Pine's comparison tolerance. TradingView does not compare numbers bit-exactly: two values whose
+        /// difference is at most 1e-10 are equal at every magnitude, the boundary belonging to equality (PyneCore
+        /// core/pine_compare.py and transformers/float_tolerance.py: "Measured directly on TradingView across four
+        /// decades of operand magnitude"). The operators are written over the difference, so an na operand satisfies
+        /// none of them; an infinity is na to `==` and `!=` and a value to the orderings, as measured there: inf == inf
+        /// and inf != 1.0 are false, inf > 1e300 and -inf &lt; inf true, inf >= inf false, 1.7e308 != -1.7e308
+        /// true. Ints keep exact results, as their difference is 0 or at least 1.</summary>
+        public const double Epsilon = 1e-10;
+
+        /// <summary>`&lt;` of two numbers (see <see cref="Epsilon"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Lt(double a, double b) => -Epsilon > a - b;
+
+        /// <summary>`>` of two numbers (see <see cref="Epsilon"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Gt(double a, double b) => Epsilon < a - b;
+
+        /// <summary>`&lt;=` of two numbers (see <see cref="Epsilon"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Le(double a, double b) => Epsilon >= a - b;
+
+        /// <summary>`>=` of two numbers (see <see cref="Epsilon"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Ge(double a, double b) => -Epsilon <= a - b;
+
+        /// <summary>`==` of two numbers (see <see cref="Epsilon"/>): false when either is na or infinite.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Eq(double a, double b)
+        {
+            double d = a - b;
+            return -Epsilon <= d && d <= Epsilon;
+        }
+
+        /// <summary>`!=` of two numbers (see <see cref="Epsilon"/>): false when either is na or infinite (na != x is
+        /// false on TradingView, PyneCore's measured comparison rule); two finite values whose difference overflows
+        /// differ.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Ne(double a, double b)
+        {
+            double d = a - b;
+            return (d > Epsilon || d < -Epsilon) && a - a == b - b;
+        }
 
         /// <summary>request.security_lower_tf of a tuple expression: the reference returns a tuple of arrays, one per
         /// element of the tuple; the runtime collects an array of tuples, turned around here. An na array of tuples (a
