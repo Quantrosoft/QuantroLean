@@ -31,49 +31,70 @@ namespace QuantroLean.Pine.Runtime
     // request.security() evaluates its expression in another context. On the chart's own symbol and timeframe the
     // expression is the chart's value. Otherwise the requested timeframe (or chart type) gets one context per
     // requesting context: the chart's bars built into that timeframe and a new instance of the script that runs on
-    // them as a whole; there every request.security() call on that timeframe is a call on its own timeframe, which
-    // evaluates its expression and records the value per bar under its call site's number (CallState.Id). TradingView
-    // evaluates only the code the expression depends on; running the whole script gives the same values for that
-    // code, because the rest cannot change them - except through side effects, which a requested context does not
-    // have here (no plots, drawings, alerts or logs reach the chart; orders go to the context's own emulator, which
-    // nothing reads back). A runtime error in code the expression does not depend on stops the run, where
-    // TradingView would not run that code (not measured). A call site that did not run on a requested bar reads na
-    // there (not measured). The chart reads the values back:
+    // them as a whole. There every request.security() call evaluates its expression and records the value per bar
+    // under its call site's number (CallState.Id), whatever timeframe its arguments name there: TradingView evaluates
+    // a requested expression in the requested context, where a timeframe argument such as timeframe.period names
+    // another timeframe than in the requesting one. To the context's own code the call returns that value when it
+    // names the context's own symbol and timeframe (request.security_lower_tf: an array of that one value), else the
+    // value of a nested request (user manual, Other timeframes and data,
+    // "Nested requests": a nested call "inherits that request.*() call's ticker ID or timeframe information"), and na
+    // when its value cannot reach a requested expression (RequestFlow in the compiler): TradingView evaluates nested
+    // requests only where "their expression arguments depend on" them. TradingView evaluates only the code the
+    // expression depends on; a requested context runs the statements of the global scope that hold such code (the
+    // same RequestFlow; the others are guarded by PineContext.RunsWholeScript) with all of their blocks, and every
+    // user function it calls as a whole. That gives the same values for the code the expression depends on, because
+    // the rest cannot change them - except through side effects, which a requested context does not have here (no
+    // plots, drawings, alerts or logs reach the chart; orders go to the context's own emulator, which nothing reads
+    // back). A runtime error in the part of such a statement or function the expression does not depend on stops the
+    // run, where TradingView would not run that code (not measured). A call site that did not run on a requested bar
+    // reads na there (not measured). The chart reads the values back:
     // - lookahead_off: the value of the last requested bar that has closed by the close of the chart bar, so a
     //   higher-timeframe value changes on the chart bar that completes the period (historical bars do not repaint);
     // - lookahead_on: the value of the requested bar the chart bar opens in (it sees that bar's close in advance);
     // - gaps_on: na on chart bars where that requested bar is the same as on the previous chart bar.
     // That rule is the documented behaviour of barmerge.lookahead_on/off on historical bars; the exact timing is an
     // open point until it is compared with a TradingView export (src/Pine/README.md).
-    // Only the chart's symbol is available (the bars of a run); another symbol, a session or adjustment modifier, a
-    // currency conversion or a lower timeframe than the chart's needs data a run does not have and is refused.
+    // A requested context below the requesting context's timeframe but not below the chart's (the chart's daily bars
+    // requested inside a weekly context) is built from the chart's bars like any other; on a requesting bar it reads
+    // the first of its bars in that period with lookahead_on and the last with lookahead_off, which is what the two
+    // rules above give and what TradingView documents for lower timeframes ("When using barmerge.lookahead_on, it will
+    // return the first available intrabar from the chart period. When using barmerge.lookahead_off, it will return
+    // the last intrabar", Other timeframes and data, Lower timeframes). Where the requested bars are a lower timeframe
+    // than the requesting context's, lookahead_on reads the first of them that opens in the requesting bar (the last
+    // one before it when none does; not measured) and lookahead_off the last one that has closed by its close.
+    // The bars of a requested symbol and timeframe come from the run's feeds (PineFeeds; the chart's bars are one):
+    // the feed of that symbol and timeframe, else built from the feed of that symbol with the highest lower timeframe
+    // that builds it, never from another requested context's bars. A symbol, timeframe, session or adjustment modifier
+    // or currency conversion no feed serves is refused.
+    // request.security_lower_tf() runs the same requested context and returns, per requesting bar, the values of the
+    // requested bars that open at or after the bar's open and close by its close (TradingView: "an array containing
+    // one element for each intrabar"); TradingView's cap of the intrabars it loads (calc_bars_count, 100,000 by
+    // default) is not applied, so the first requesting bars of a long run may get intrabars TradingView would not
+    // have.
     public static partial class P
     {
         /// <summary>Contexts nested deeper than this (a request inside a requested context, and so on) are refused:
         /// a chart type that alternates would otherwise nest without end.</summary>
         private const int MaxSecurityDepth = 4;
 
+        /// <param name="feeds">False when the call's value cannot reach the expression of a request.*() call (the
+        /// compiler's RequestFlow); such a call is not evaluated in a requested context.</param>
         public static T request_security<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
             string gaps = "gaps_off", string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!,
-            double calc_bars_count = double.NaN)
+            double calc_bars_count = double.NaN, bool feeds = true)
         {
-            var (tf, chartType) = Target(C, symbol, timeframe, currency, "request.security");
-            if (tf.Seconds == C.Timeframe.Seconds && tf.Unit == C.Timeframe.Unit && chartType == C.ChartType)
+            T value = default!;
+            if (C.Capturing is not null)
             {
-                T value = expression();
-                C.Capturing?.Record(cs.Id, C.Bar, value, C.Bars.Count);
-                return value;
+                value = expression();
+                C.Capturing.Record(cs.Id, C.Bar, value, C.Bars.Count);
+                if (!feeds && C.SkipUnneededRequests)
+                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C) ? value : Na<T>.Value;
             }
-            if (tf.Seconds < C.Timeframe.Seconds)
-                throw new PineNotSupportedException($"request.security on {tf.Period(C.Version)}, a lower timeframe than the chart's {C.Timeframe.Period(C.Version)} (no lower-timeframe bars)");
-
-            string key = tf.Period(6) + "|" + chartType;
-            C.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
-            if (!C.SecurityRuns.TryGetValue(key, out var run))
-            {
-                run = RunContext(C, tf, chartType);
-                C.SecurityRuns[key] = run;
-            }
+            var target = Target(C, symbol, timeframe, currency, "request.security");
+            if (target.IsOwn(C))
+                return C.Capturing is not null ? value : expression();
+            var run = Run(C, target, "request.security");
             if (!run.Values.TryGetValue(cs.Id, out var recorded))
                 return Na<T>.Value;
             var values = (T[])recorded;
@@ -87,35 +108,94 @@ namespace QuantroLean.Pine.Runtime
             return values[j];
         }
 
-        private static int Lookup(PineContext C, PineContext child, int bar, bool ahead) =>
-            ahead
-                ? PineCalendar.LastAtOrBefore(child.Bars.Time, child.Bars.Count, C.Bars.Time[bar])
-                : PineCalendar.LastAtOrBefore(child.Bars.TimeClose, child.Bars.Count, C.Bars.TimeClose[bar]);
+        /// <summary>The values of the requested bars inside the current bar, one per bar (see the notes above).</summary>
+        public static PineArray<T> request_security_lower_tf<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
+            bool ignore_invalid_symbol = false, string currency = null!, bool ignore_invalid_timeframe = false,
+            double calc_bars_count = double.NaN, bool feeds = true)
+        {
+            T value = default!;
+            if (C.Capturing is not null)
+            {
+                value = expression();
+                C.Capturing.Record(cs.Id, C.Bar, value, C.Bars.Count);
+                if (!feeds && C.SkipUnneededRequests)
+                    return TryTarget(C, symbol, timeframe, currency, out var t, out _) && t.IsOwn(C) ? new PineArray<T>(new[] { value }) : null!;
+            }
+            var target = Target(C, symbol, timeframe, currency, "request.security_lower_tf");
+            if (target.Timeframe.Seconds > C.Timeframe.Seconds)
+            {
+                if (ignore_invalid_timeframe)
+                    return null!;
+                throw new PineRuntimeException($"request.security_lower_tf on {target.Timeframe.Period(C.Version)}, a higher timeframe than {C.Timeframe.Period(C.Version)}.");
+            }
+            if (target.IsOwn(C))
+                return new PineArray<T>(new[] { C.Capturing is not null ? value : expression() });
+            var run = Run(C, target, "request.security_lower_tf");
+            var result = new PineArray<T>();
+            if (!run.Values.TryGetValue(cs.Id, out var recorded))
+                return result;
+            var values = (T[])recorded;
+            var bars = run.Child.Bars;
+            long open = C.Bars.Time[C.Bar], close = C.Bars.TimeClose[C.Bar];
+            for (int k = Math.Max(0, PineCalendar.LastAtOrBefore(bars.Time, bars.Count, open - 1) + 1); k < bars.Count && bars.TimeClose[k] <= close; k++)
+                result.Items.Add(values[k]);
+            return result;
+        }
 
-        private static SecurityRun RunContext(PineContext C, PineTimeframe tf, string chartType)
+        private static int Lookup(PineContext C, PineContext child, int bar, bool ahead)
+        {
+            var b = child.Bars;
+            long open = C.Bars.Time[bar], close = C.Bars.TimeClose[bar];
+            int last = PineCalendar.LastAtOrBefore(b.TimeClose, b.Count, close);
+            if (!ahead)
+                return last;
+            if (child.Timeframe.Seconds < C.Timeframe.Seconds)
+            {
+                int first = PineCalendar.LastAtOrBefore(b.Time, b.Count, open - 1) + 1;
+                return first < b.Count && first <= last ? first : last;
+            }
+            return PineCalendar.LastAtOrBefore(b.Time, b.Count, open);
+        }
+
+        /// <summary>The requested context of a target, run once per requesting context.</summary>
+        private static SecurityRun Run(PineContext C, RequestTarget target, string fn)
+        {
+            string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType;
+            C.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
+            if (!C.SecurityRuns.TryGetValue(key, out var run))
+            {
+                run = RunContext(C, target, fn);
+                C.SecurityRuns[key] = run;
+            }
+            return run;
+        }
+
+        private static SecurityRun RunContext(PineContext C, RequestTarget target, string fn)
         {
             if (C.Factory is null)
-                throw new PineNotSupportedException("request.security without a script factory");
+                throw new PineNotSupportedException($"{fn} without a script factory");
             if (C.SecurityDepth >= MaxSecurityDepth)
-                throw new PineNotSupportedException($"request.security nested more than {MaxSecurityDepth} contexts deep");
-            var bars = tf.Seconds == C.Timeframe.Seconds && tf.Unit == C.Timeframe.Unit ? C.Bars : PineCalendar.Aggregate(C, tf);
-            if (chartType == "heikinashi")
+                throw new PineNotSupportedException($"{fn} nested more than {MaxSecurityDepth} contexts deep");
+            var bars = Source(C, target, fn);
+            if (target.ChartType == "heikinashi")
                 bars = PineCalendar.HeikinAshi(bars);
             var run = new SecurityRun();
-            var child = new PineContext(C.Zone)
+            var child = new PineContext(PineContext.FindZone(target.Symbol.Timezone))
             {
                 Bars = bars,
-                Timeframe = tf,
-                Symbol = C.Symbol,
+                Timeframe = target.Timeframe,
+                Symbol = target.Symbol,
                 Version = C.Version,
                 Factory = C.Factory,
-                ChartType = chartType,
+                ChartType = target.ChartType,
                 IsSecurity = true,
                 SecurityDepth = C.SecurityDepth + 1,
                 Capturing = run,
             };
             child.Chart = C.Chart;
+            child.Feeds = C.Feeds;
             child.Deadline = C.Deadline;
+            child.SkipUnneededRequests = C.SkipUnneededRequests;
             foreach (var kv in C.InputValues)
                 child.InputValues[kv.Key] = kv.Value;
             child.Out.RecordPlots = false;
@@ -125,9 +205,69 @@ namespace QuantroLean.Pine.Runtime
             return run;
         }
 
-        /// <summary>The requested timeframe and chart type; refuses what the run has no data for.</summary>
-        private static (PineTimeframe, string) Target(PineContext C, string symbol, string timeframe, string currency, string fn)
+        /// <summary>The bars of the target: a feed of its symbol and timeframe, else built from the feed of its
+        /// symbol with the highest lower timeframe that builds it (the chart's bars count as a feed).</summary>
+        private static PineBars Source(PineContext C, RequestTarget target, string fn)
         {
+            var chart = C.Chart;
+            var candidates = new List<PineFeeds.Feed>();
+            if (target.Symbol.TickerId == chart.Symbol.TickerId)
+                candidates.Add(new PineFeeds.Feed { Symbol = chart.Symbol, Timeframe = chart.Timeframe, Bars = chart.Bars });
+            if (C.Feeds is { } feeds)
+                foreach (var f in feeds.All)
+                    if (f.Symbol.TickerId == target.Symbol.TickerId)
+                        candidates.Add(f);
+            foreach (var f in candidates)
+                if (PineFeeds.Same(f.Timeframe, target.Timeframe))
+                {
+                    if (f.Bars != chart.Bars)
+                        lock (chart.FeedsRead)
+                            chart.FeedsRead.Add(f);
+                    return f.Bars;
+                }
+            PineFeeds.Feed? best = null;
+            foreach (var f in candidates)
+                if (PineFeeds.Builds(f.Timeframe, target.Timeframe) && (best is null || f.Timeframe.Seconds > best.Timeframe.Seconds))
+                    best = f;
+            if (best is null)
+            {
+                string tf = target.Timeframe.Period(C.Version);
+                if (target.Symbol.TickerId == chart.Symbol.TickerId && target.Timeframe.Seconds < chart.Timeframe.Seconds
+                    && candidates.TrueForAll(f => f.Timeframe.Seconds >= chart.Timeframe.Seconds))
+                    throw new PineNotSupportedException(fn == "request.security_lower_tf"
+                        ? "request.security_lower_tf (no lower-timeframe bars)"
+                        : $"{fn} on {tf}, a lower timeframe than the chart's {chart.Timeframe.Period(C.Version)} (no lower-timeframe bars)");
+                throw new PineNotSupportedException($"{fn} on {tf} of {target.Symbol.TickerId} (no bars of it in this run build that timeframe)");
+            }
+            if (best.Bars != chart.Bars)
+                lock (chart.FeedsRead)
+                    chart.FeedsRead.Add(best);
+            var source = new PineContext(PineContext.FindZone(best.Symbol.Timezone)) { Bars = best.Bars, Timeframe = best.Timeframe, Symbol = best.Symbol };
+            return PineCalendar.Aggregate(source, target.Timeframe);
+        }
+
+        /// <summary>What a request names: a symbol of the run, a timeframe and a chart type.</summary>
+        private sealed class RequestTarget
+        {
+            public required PineSymbol Symbol { get; init; }
+            public required PineTimeframe Timeframe { get; init; }
+            public string ChartType { get; init; } = "";
+
+            public bool IsOwn(PineContext C) =>
+                Symbol.TickerId == C.Symbol.TickerId && PineFeeds.Same(Timeframe, C.Timeframe) && ChartType == C.ChartType;
+        }
+
+        /// <summary>The requested symbol, timeframe and chart type; refuses what the run has no data for.</summary>
+        private static RequestTarget Target(PineContext C, string symbol, string timeframe, string currency, string fn)
+        {
+            if (!TryTarget(C, symbol, timeframe, currency, out var target, out var reason))
+                throw new PineNotSupportedException(fn + reason);
+            return target;
+        }
+
+        private static bool TryTarget(PineContext C, string symbol, string timeframe, string currency, out RequestTarget target, out string reason)
+        {
+            target = null!;
             string chartType = "";
             string s = symbol ?? "";
             int colon = s.IndexOf(':');
@@ -137,33 +277,58 @@ namespace QuantroLean.Pine.Runtime
                 if (prefix is "heikinashi" or "renko" or "linebreak" or "kagi" or "pointfigure")
                 {
                     if (prefix != "heikinashi")
-                        throw new PineNotSupportedException($"{fn} on {prefix} bars");
+                    {
+                        reason = $" on {prefix} bars";
+                        return false;
+                    }
                     chartType = prefix;
                     s = s.Substring(colon + 1);
                 }
             }
             var (sym, session, adjustment) = ParseTickerId(s);
-            if (!IsChartSymbol(C, sym))
-                throw new PineNotSupportedException($"{fn} of symbol '{sym}' (only the chart's symbol {C.Symbol.TickerId} has bars in this run)");
-            if (!string.IsNullOrEmpty(session) && session != C.Symbol.Session)
-                throw new PineNotSupportedException($"{fn} with session '{session}' (the chart's bars are '{C.Symbol.Session}')");
+            var resolved = Resolve(C, sym);
+            if (resolved is null)
+            {
+                reason = $" of symbol '{sym}' (only the chart's symbol {C.Chart.Symbol.TickerId}{(C.Feeds is { All.Count: > 0 } ? " and the run's feeds" : "")} have bars in this run)";
+                return false;
+            }
+            if (!string.IsNullOrEmpty(session) && session != resolved.Session)
+            {
+                reason = $" with session '{session}' (the bars of {resolved.TickerId} are '{resolved.Session}')";
+                return false;
+            }
             if (!string.IsNullOrEmpty(adjustment))
-                throw new PineNotSupportedException($"{fn} with adjustment '{adjustment}'");
-            if (!string.IsNullOrEmpty(currency) && currency != C.Symbol.Currency)
-                throw new PineNotSupportedException($"{fn} converted to {currency}");
+            {
+                reason = $" with adjustment '{adjustment}'";
+                return false;
+            }
+            if (!string.IsNullOrEmpty(currency) && currency != resolved.Currency)
+            {
+                reason = $" converted to {currency}";
+                return false;
+            }
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
-            return (tf, chartType);
+            target = new RequestTarget { Symbol = resolved, Timeframe = tf, ChartType = chartType };
+            reason = "";
+            return true;
         }
 
-        private static bool IsChartSymbol(PineContext C, string sym) =>
-            sym.Length == 0 || sym == C.Symbol.TickerId || sym == C.Symbol.Ticker
-            || (C.Symbol.Prefix.Length == 0 && syminfo_ticker(sym) == C.Symbol.Ticker);
+        /// <summary>The symbol a request names: the requesting context's, the chart's or a feed's.</summary>
+        private static PineSymbol? Resolve(PineContext C, string sym)
+        {
+            if (Names(C.Symbol, sym))
+                return C.Symbol;
+            if (Names(C.Chart.Symbol, sym))
+                return C.Chart.Symbol;
+            return C.Feeds is { } feeds && feeds.Of(sym) is { Count: > 0 } found ? found[0].Symbol : null;
+        }
+
+        private static bool Names(PineSymbol symbol, string sym) =>
+            sym.Length == 0 || sym == symbol.TickerId || sym == symbol.Ticker
+            || (symbol.Prefix.Length == 0 && syminfo_ticker(sym) == symbol.Ticker);
 
         // The other request.* functions need data a run of exported chart bars does not have (TradingView fills
         // them from its own fundamental, corporate-action and economic databases).
-        public static PineArray<T> request_security_lower_tf<T>(PineContext C, string symbol, string timeframe, T expression, bool ignore_invalid_symbol = false,
-            string currency = null!, bool ignore_invalid_timeframe = false, double calc_bars_count = double.NaN) =>
-            throw new PineNotSupportedException("request.security_lower_tf (no lower-timeframe bars)");
         public static double request_dividends(PineContext C, string ticker, string field = "gross", string gaps = "gaps_on",
             string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) =>
             throw new PineNotSupportedException("request.dividends");

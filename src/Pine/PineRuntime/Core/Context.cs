@@ -51,6 +51,10 @@ namespace QuantroLean.Pine.Runtime
         public PineDeclaration Declaration { get; set; } = new PineDeclaration();
         /// <summary>The chart's context for a request.security() context, else this context itself.</summary>
         public PineContext Chart { get; set; }
+        /// <summary>The run's bars besides the chart's (other timeframes, other symbols); null = the chart's only.</summary>
+        public PineFeeds? Feeds { get; set; }
+        /// <summary>On the chart's context: the feeds the run's requested contexts read.</summary>
+        public HashSet<PineFeeds.Feed> FeedsRead { get; } = new HashSet<PineFeeds.Feed>();
         /// <summary>request.security() evaluations suppress the side effects of the requested expression (plots,
         /// drawings, orders).</summary>
         public bool IsSecurity { get; init; }
@@ -61,6 +65,13 @@ namespace QuantroLean.Pine.Runtime
         internal SecurityRun? Capturing { get; init; }
         /// <summary>The request.security() contexts this context requested, by timeframe and chart type.</summary>
         internal Dictionary<string, SecurityRun>? SecurityRuns;
+        /// <summary>In a requested context, a request.security() call whose value cannot reach a requested expression
+        /// returns na without a nested request (true, TradingView's rule); false evaluates every such call, to check
+        /// the compiler's analysis against the full evaluation (the run test's <c>--evaluate-all-requests</c>).</summary>
+        public bool SkipUnneededRequests { get; set; } = true;
+        /// <summary>False in a requested context that skips what no requested expression depends on: there the
+        /// generated code runs only the global statements the compiler found such an expression depends on.</summary>
+        public bool RunsWholeScript => Capturing is null || !SkipUnneededRequests;
 
         public PineContext(TimeZoneInfo? zone = null)
         {
@@ -248,6 +259,8 @@ namespace QuantroLean.Pine.Runtime
         public bool chart_is_pnf => false;
         public bool chart_is_range => false;
         public bool chart_is_renko => false;
+        // The visible range is the user's chart view on TradingView, not a computed value; a run's chart shows every
+        // bar (a chart state this engine chooses, the fully zoomed-out view).
         public double chart_left_visible_bar_time => Bars.Count == 0 ? double.NaN : Bars.Time[0];
         public double chart_right_visible_bar_time => last_bar_time;
 

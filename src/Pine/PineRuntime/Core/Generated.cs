@@ -43,17 +43,28 @@ namespace QuantroLean.Pine.Runtime
         /// the end of every bar, so k = 0 is the current value and k >= 1 a recorded one.</summary>
         public static T BuiltinAt<T>(Series<T> series, double k, T current) => k == 0 ? current : series.Before(k);
 
+        /// <summary>The object of a field access (`obj.field`, read or assigned). An na object is refused: neither the
+        /// reference manual nor the user manual says what reading or assigning a field of an na object does, and it
+        /// is not measured yet.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T Obj<T>(T? obj) where T : class =>
+            obj ?? throw new PineNotSupportedException("a field of an na object (TradingView's handling is not measured yet)");
+
         /// <summary>`!=` of two numbers: false when either is na, as `==` is (not measured yet; the reference says a
         /// comparison with na gives na, which a condition reads as false).</summary>
         public static bool Ne(double a, double b) => !double.IsNaN(a) && !double.IsNaN(b) && a != b;
 
         /// <summary>request.security_lower_tf of a tuple expression: the reference returns a tuple of arrays, one per
-        /// element of the tuple; the runtime collects an array of tuples, turned around here.</summary>
-        public static TResult Unzip<TRow, TResult>(PineArray<TRow> rows)
+        /// element of the tuple; the runtime collects an array of tuples, turned around here. An na array of tuples (a
+        /// request that is not evaluated where it is read, see RequestFlow, or an ignored invalid timeframe) is a tuple
+        /// of na arrays.</summary>
+        public static TResult Unzip<TRow, TResult>(PineArray<TRow>? rows)
         {
             var arrayTypes = typeof(TResult).GetGenericArguments();
             if (arrayTypes.Length > 7)
                 throw new PineNotSupportedException("request.security_lower_tf of a tuple of more than 7 elements");
+            if (rows is null)
+                return (TResult)Activator.CreateInstance(typeof(TResult), new object?[arrayTypes.Length])!;
             var arrays = new object[arrayTypes.Length];
             for (int i = 0; i < arrays.Length; i++)
                 arrays[i] = Activator.CreateInstance(arrayTypes[i])!;

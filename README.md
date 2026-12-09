@@ -43,10 +43,14 @@ example algorithms, a data folder and extensions.
 | `src/DataSources/Dukascopy` | Dukascopy data source: free historical ticks for forex and CFDs (an `IDataDownloader`) |
 | `src/Pine` | Pine Script (TradingView) on Lean: compiler, runtime and host; design and status in `src/Pine/README.md` |
 | `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder (with the v1-v4 upgrade and the library linker) and the C# code generator with the Roslyn driver |
+| `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: the Pine built-ins, TradingView's broker emulator and the script runner |
+| `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm `PineScriptAlgorithm` that runs a Pine strategy through Lean |
+| `src/Pine/PineLauncher` | `QuantroLeanLauncher.Pine`: the Lean launcher for the Pine host, with its `config.json` |
 | `tools/SampleData` | fetches Lean's sample data for the examples into `data/` |
 | `tools/MonteCarlo` | Monte Carlo analysis of a strategy's closed-trade profits (resampling) |
 | `tools/MonteCarloSpp` | Monte Carlo on synthetic price paths (re-runs the backtest on resampled price series) |
 | `tools/TradingViewBarDump` | a TradingView chart's bars out of the Pine logs on any plan (indicator, panel collector, CSV converter): the chart data the Pine engine runs on, without the paid chart export |
+| `tools/PineFeeds` | bars feeds for the Pine run test from published exchange data (Binance kline files): CSV plus the symbol in a JSON next to it, checked bar by bar |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
 | `tools/PineBuiltinCatalog` | generates the Pine binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
@@ -201,6 +205,23 @@ Run it live with the `live-ninjatrader8` environment (the bundled gateway is the
 `NinjaTrader8LiveTicksAlgorithm` (`src/Algorithms/QuantroLeanAlgo.CSharp`) is a read-only example: it streams the live ticks of
 one futures contract (parameter `nt8-contract`, a NinjaTrader name like `MNQ 12-26`) to the console and places no
 orders.
+
+## Pine Script (TradingView) on Lean
+
+Run a Pine strategy through Lean with the Pine launcher (`src/Pine/PineLauncher`, the Lean host
+`PineScriptAlgorithm` in `src/Pine/PineHost`); its `config.json` runs `src/Pine/examples/sma_cross.pine` on the bars in
+`data/tradingview/SPY_1D.csv` (a chart taken out of TradingView with `tools/TradingViewBarDump`; data, not committed):
+
+    dotnet build src/Pine/PineLauncher/PineLauncher.csproj
+    cd src/Pine/PineLauncher/bin/Debug
+    QuantroLeanLauncher.Pine
+
+The parameters (`script`, `bars`, `ticker`, `prefix`, `feeds`, `libraries`, `start`, `end`, `input:<key>`, ...) are in
+`src/Pine/README.md`, Lean host. The host runs the script with TradingView's broker emulator, mirrors every fill to
+Lean, stops on any difference of position or equity between Lean and the emulator, measures the equity drawdown on the
+emulator's intrabar path and writes the trade list as `<script>-<ticker>-trades.csv` next to Lean's results; expected
+output in `docs/TESTING.md`, step 13. Design, status and the
+parse, bind and run tests: `src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 13.
 
 ## Data
 

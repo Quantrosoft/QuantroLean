@@ -130,6 +130,22 @@ namespace QuantroLean.Pine.Runtime
         private double _peakEquity = double.NaN, _troughEquity = double.NaN;
         public string AccountCurrency => Settings.Currency == "NONE" ? _c.Symbol.Currency : Settings.Currency;
 
+        /// <summary>
+        /// Called with the bar, the point, the price and the equity (the initial capital, the closed trades' profit and
+        /// the open trades valued at that price) at every point of the intrabar path the emulator assumes: 0 the open
+        /// after the fills there, 1 and 2 the two extremes and 3 the close after the fills on the way to them, and 4
+        /// the close again after the fills the script made at the close. Between two points the price moves one way and
+        /// the position changes only at fills at the market price, so the lowest and highest equity of the path lie on
+        /// these points: a host measures the equity drawdown on them, not on the bar's close only.
+        /// </summary>
+        public Action<int, int, double, double>? EquityPath;
+
+        private void SamplePath(int point, double price)
+        {
+            if (EquityPath is { } sample)
+                sample(_c.Bar, point, price, Settings.InitialCapital + NetProfit + OpenTrades.Sum(t => TradeProfit(t, price)));
+        }
+
         public void Attach(PineContext c)
         {
             _c = c;
@@ -257,17 +273,22 @@ namespace QuantroLean.Pine.Runtime
         {
             double o = _c.open, h = _c.high, l = _c.low, cl = _c.close;
             FillMarketOrders(o, onClose: false);
+            SamplePath(0, o);
             // The intrabar path: open, the extreme nearer to the open, the other extreme, close.
             bool highFirst = Math.Abs(h - o) < Math.Abs(o - l);
             double[] path = highFirst ? new[] { o, h, l, cl } : new[] { o, l, h, cl };
             for (int s = 0; s < 3; s++)
+            {
                 Walk(path[s], path[s + 1]);
+                SamplePath(s + 1, path[s + 1]);
+            }
             UpdateExtremes(h, l);
         }
 
         /// <summary>Called after the script ran on a bar (equity statistics at the close).</summary>
         public void EndBar()
         {
+            SamplePath(4, _c.close);
             double size = Math.Abs(PositionSize);
             MaxContractsHeldAll = Math.Max(MaxContractsHeldAll, size);
             if (PositionSize > 0)
@@ -536,7 +557,9 @@ namespace QuantroLean.Pine.Runtime
             }
         }
 
-        private double Commission(double qty, double price)
+        /// <summary>The commission of a fill of <paramref name="qty"/> at <paramref name="price"/> by the strategy's
+        /// commission_type and commission_value (a host estimating the cost of closing uses it too).</summary>
+        public double Commission(double qty, double price)
         {
             return Settings.CommissionType switch
             {
@@ -621,25 +644,32 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>The closed trades, then the trades still open at the end of the run (TradingView leaves an open
-        /// position open and lists it as an open trade), one row each.</summary>
+        /// position open and lists it as an open trade), one row each. The comments are the entry's and the exit's
+        /// <c>comment</c> arguments (TradingView's list of trades shows a fill's comment as its signal when there is one,
+        /// else the order id).</summary>
         public string TradeListCsv()
         {
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine("trade,type,entry_id,entry_time,entry_price,exit_id,exit_time,exit_price,size,profit,commission,max_runup,max_drawdown");
+            sb.AppendLine("trade,type,entry_id,entry_time,entry_price,exit_id,exit_time,exit_price,size,profit,commission,max_runup,max_drawdown,entry_comment,exit_comment");
             int n = 0;
             foreach (var t in ClosedTrades.Concat(OpenTrades))
             {
                 n++;
-                sb.Append(n).Append(',').Append(t.Size > 0 ? "long" : "short").Append(',').Append(t.EntryId).Append(',')
-                    .Append(Iso(t.EntryTime)).Append(',').Append(F(t.EntryPrice)).Append(',').Append(t.ExitId).Append(',')
+                sb.Append(n).Append(',').Append(t.Size > 0 ? "long" : "short").Append(',').Append(Csv(t.EntryId)).Append(',')
+                    .Append(Iso(t.EntryTime)).Append(',').Append(F(t.EntryPrice)).Append(',').Append(Csv(t.ExitId)).Append(',')
                     .Append(double.IsNaN(t.ExitTime) ? "" : Iso(t.ExitTime)).Append(',').Append(F(t.ExitPrice)).Append(',')
                     .Append(F(Math.Abs(t.Size))).Append(',').Append(F(t.Profit)).Append(',').Append(F(t.Commission)).Append(',')
-                    .Append(F(t.MaxRunup)).Append(',').Append(F(t.MaxDrawdown)).AppendLine();
+                    .Append(F(t.MaxRunup)).Append(',').Append(F(t.MaxDrawdown)).Append(',').Append(Csv(t.EntryComment)).Append(',')
+                    .Append(Csv(t.ExitComment)).AppendLine();
             }
             return sb.ToString();
         }
 
         private static string Iso(double ms) => DateTime.UnixEpoch.AddMilliseconds(ms).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         private static string F(double v) => double.IsNaN(v) ? "" : v.ToString("R", CultureInfo.InvariantCulture);
+
+        /// <summary>An order id as a CSV field (RFC 4180): quoted when it holds a comma, a quote or a line break.</summary>
+        private static string Csv(string? field) =>
+            string.IsNullOrEmpty(field) ? "" : field.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0 ? field : "\"" + field.Replace("\"", "\"\"") + "\"";
     }
 }

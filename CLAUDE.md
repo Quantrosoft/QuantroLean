@@ -35,12 +35,15 @@ See the feature table in `README.md`. In short:
   and a runtime, to be driven by the optimizer and the WfoCore walk-forward and verified against TradingView's chart
   and trade-list exports. Today: lexer, parser, syntax tree and binder (checked against a built-in catalog made by
   `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest; Pine v1-v4 upgraded to v5 and
-  library imports linked), the C# code generator with the Roslyn driver, and the runtime library
-  (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner), with a parse test, a bind test and a run test;
-  design in `src/Pine/README.md`.
+  library imports linked), the C# code generator with the Roslyn driver, the runtime library
+  (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner) and the Lean host (`src/Pine/PineHost`, launcher
+  `src/Pine/PineLauncher`: a strategy through Lean, checked against the emulator on every bar), with a parse test, a
+  bind test and a run test; design in `src/Pine/README.md`.
   `tools/TradingViewBarDump` takes a chart's bars out of the Pine logs on any TradingView plan (the chart export is
-  paid): indicator, browser-console collector and CSV converter. `tools/PineCorpus` collects every freely obtainable
-  Pine script (GitHub, Hugging Face) into a working folder outside the repository and reports the parse test per source.
+  paid): indicator, browser-console collector and CSV converter. `tools/PineFeeds` writes further bars feeds (other
+  timeframes and symbols, for `request.security()`) from published exchange data. `tools/PineCorpus` collects every
+  freely obtainable Pine script (GitHub, Hugging Face) into a working folder outside the repository and reports the
+  parse test per source.
 
 ## Build
 
@@ -187,11 +190,27 @@ Exit code 0 = no unexpected error and every `--expect-error` file rejected; comm
 (`src/Pine/PineCompiler/Builtins/builtins.manual.txt`, every entry with its evidence) or of the binder, never of the
 script. The run test (build it with `-c Release`; Debug runs about five times slower):
 
-    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--skip <file name>]... <file-or-directory>...
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...
 
 Exit code 0 = no script in the classes `codegen` (a fault of the generator) and `crash`; commands and expected numbers
 in `docs/TESTING.md`, step 12. `--libraries` names the folders of imported libraries (`tools/PineCorpus/libraries.py`
-builds one); a script run on a library copy of unknown version is counted as `unverified`.
+builds one); a script run on a library copy of unknown version is counted as `unverified`. `--feed` adds bars of
+another timeframe or symbol for `request.security()` (the symbol in `<csv>.json`; `tools/PineFeeds` writes them from
+Binance kline files); a run that read bars from outside TradingView is `unverified` as well.
+
+Run a Pine strategy through Lean with the Pine launcher (`src/Pine/PineLauncher`, the Lean host
+`PineScriptAlgorithm` in `src/Pine/PineHost`); its `config.json` runs `src/Pine/examples/sma_cross.pine` on the bars in
+`data/tradingview/SPY_1D.csv` (a chart taken out of TradingView with `tools/TradingViewBarDump`; data, not committed):
+
+    dotnet build src/Pine/PineLauncher/PineLauncher.csproj
+    cd src/Pine/PineLauncher/bin/Debug
+    QuantroLeanLauncher.Pine
+
+The parameters (`script`, `bars`, `ticker`, `prefix`, `feeds`, `libraries`, `start`, `end`, `input:<key>`, ...) are in
+`src/Pine/README.md`, Lean host. The host runs the script with TradingView's broker emulator, mirrors every fill to
+Lean, stops on any difference of position or equity between Lean and the emulator, measures the equity drawdown on the
+emulator's intrabar path and writes the trade list as `<script>-<ticker>-trades.csv` next to Lean's results; expected
+output in `docs/TESTING.md`, step 13.
 
 ## Reporting results
 

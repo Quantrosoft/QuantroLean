@@ -133,11 +133,16 @@ namespace QuantroLean.Pine.Runtime
         }
     }
 
-    /// <summary>The value of a for...in loop over a map: [key, value].</summary>
+    /// <summary>The value of a for...in loop over a map: [key, value]. A loop over an na array, matrix or map is
+    /// refused: the reference manual does not say what it does, and it is not measured yet.</summary>
     public static class PineIterate
     {
+        private static TCollection NotNa<TCollection>(TCollection? collection, string what) where TCollection : class =>
+            collection ?? throw new PineNotSupportedException($"a for...in loop over an na {what} (TradingView's handling is not measured yet)");
+
         public static IEnumerable<(double, T)> Indexed<T>(PineArray<T> a)
         {
+            NotNa(a, "array");
             // TradingView allows changing the array inside the loop; iterate by position over the live list.
             for (int i = 0; i < a.Items.Count; i++)
                 yield return (i, a.Items[i]);
@@ -145,24 +150,26 @@ namespace QuantroLean.Pine.Runtime
 
         public static IEnumerable<T> Values<T>(PineArray<T> a)
         {
+            NotNa(a, "array");
             for (int i = 0; i < a.Items.Count; i++)
                 yield return a.Items[i];
         }
 
         public static IEnumerable<(TKey, TValue)> Pairs<TKey, TValue>(PineMap<TKey, TValue> m) where TKey : notnull
         {
-            foreach (var p in new List<KeyValuePair<TKey, TValue>>(m.Items))
+            foreach (var p in new List<KeyValuePair<TKey, TValue>>(NotNa(m, "map").Items))
                 yield return (p.Key, p.Value);
         }
 
         public static IEnumerable<PineArray<T>> Rows<T>(PineMatrix<T> m)
         {
-            foreach (var row in m.Rows)
+            foreach (var row in NotNa(m, "matrix").Rows)
                 yield return new PineArray<T>(row);
         }
 
         public static IEnumerable<(double, PineArray<T>)> IndexedRows<T>(PineMatrix<T> m)
         {
+            NotNa(m, "matrix");
             for (int i = 0; i < m.Rows.Count; i++)
                 yield return (i, new PineArray<T>(m.Rows[i]));
         }

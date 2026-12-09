@@ -19,6 +19,8 @@ data/alternative/
 data/equity/usa/map_files/
 data/equity/readme.md
 data/equity/usa/readme.md
+# A chart's bars taken out of TradingView for the Pine launcher (tools/TradingViewBarDump): data, never committed.
+data/tradingview/
 
 # User-specific files
 *.rsuser

@@ -863,6 +863,33 @@ namespace QuantroLean.Pine.Runtime
             return v;
         }
 
+        /// <summary>input.symbol(): the reference manual describes its value as "a ticker identifier representing the
+        /// chosen symbol and exchange", so a value without an exchange prefix (the default "SPY") stands for the
+        /// symbol TradingView's symbol search finds for it. This run knows only its own symbols: a bare ticker that is
+        /// the ticker of the chart's symbol or of exactly one feed's becomes that symbol's ticker identifier
+        /// ("AMEX:SPY"); any other is refused, never guessed. Not measured on TradingView yet.</summary>
+        public string InputSymbol(string key, string defval)
+        {
+            var value = Input(key, defval);
+            if (string.IsNullOrEmpty(value) || value.Contains(':'))
+                return value;
+            var found = new List<PineSymbol>();
+            void Add(PineSymbol s)
+            {
+                if (s.Ticker == value && !found.Any(f => f.TickerId == s.TickerId))
+                    found.Add(s);
+            }
+            Add(Chart.Symbol);
+            if (Feeds is { } feeds)
+                foreach (var feed in feeds.All)
+                    Add(feed.Symbol);
+            if (found.Count == 1)
+                return found[0].TickerId;
+            throw new PineNotSupportedException($"input.symbol '{value}' without an exchange prefix ("
+                + (found.Count == 0 ? "no symbol of this run has that ticker" : "more than one symbol of this run has that ticker")
+                + "; TradingView resolves it with its symbol search)");
+        }
+
         /// <summary>input.source(): the run may name another built-in source ("open", "hl2", ...).</summary>
         public double InputSource(string key, double defval)
         {

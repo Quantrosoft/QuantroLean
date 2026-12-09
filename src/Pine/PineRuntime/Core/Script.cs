@@ -70,6 +70,13 @@ namespace QuantroLean.Pine.Runtime
 
         private long _loopSteps;
 
+        /// <summary>A bound or the step of a `for` loop. The reference manual and the user manual do not say how many
+        /// iterations a loop with an na `from`, `to` or `by` runs, and it is not measured on TradingView yet: such a
+        /// loop is refused, not run zero times.</summary>
+        public double LoopBound(double value) => double.IsNaN(value)
+            ? throw new PineNotSupportedException("a for loop with an na bound or step (TradingView's iteration count is not measured yet)")
+            : value;
+
         /// <summary>Called by the generated code at the start of every loop iteration.</summary>
         public void LoopStep()
         {
@@ -115,11 +122,14 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Runs the script from the first to the last bar and returns the context with the outputs and the
         /// strategy's trades. A runtime error stops the run with <see cref="PineRunException"/>.</summary>
         public static PineContext Run(Func<PineScript> factory, PineBars bars, PineSymbol symbol, PineTimeframe? timeframe = null,
-            int version = 6, IReadOnlyDictionary<string, object?>? inputs = null, bool recordPlots = true, TimeSpan? timeLimit = null)
+            int version = 6, IReadOnlyDictionary<string, object?>? inputs = null, bool recordPlots = true, TimeSpan? timeLimit = null,
+            bool skipUnneededRequests = true, PineFeeds? feeds = null, Action<PineContext>? declared = null)
         {
             var tf = timeframe ?? PineTimeframe.Infer(bars);
             var zone = PineContext.FindZone(symbol.Timezone);
             var c = new PineContext(zone) { Bars = bars, Timeframe = tf, Symbol = symbol, Version = version, Factory = factory };
+            c.SkipUnneededRequests = skipUnneededRequests;
+            c.Feeds = feeds;
             PineCalendar.FillTimeClose(c);
             c.Out.RecordPlots = recordPlots;
             if (timeLimit is TimeSpan limit)
@@ -129,16 +139,18 @@ namespace QuantroLean.Pine.Runtime
                     c.InputValues[kv.Key] = kv.Value;
             CallState.Restart();
             var script = factory();
-            Execute(c, script, s => s.OnBar());
+            Execute(c, script, s => s.OnBar(), declared);
             return c;
         }
 
-        /// <summary>Declares the script, then runs <paramref name="perBar"/> on every bar with the strategy's
-        /// fills before and its bookkeeping after.</summary>
-        internal static void Execute(PineContext c, PineScript script, Action<PineScript> perBar)
+        /// <summary>Declares the script, calls <paramref name="declared"/> (a host attaching itself to the strategy
+        /// the declaration made), then runs <paramref name="perBar"/> on every bar with the strategy's fills before and
+        /// its bookkeeping after.</summary>
+        internal static void Execute(PineContext c, PineScript script, Action<PineScript> perBar, Action<PineContext>? declared = null)
         {
             script.C = c;
             script.Declare();
+            declared?.Invoke(c);
             int i = 0;
             try
             {

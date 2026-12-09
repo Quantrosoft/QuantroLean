@@ -138,6 +138,15 @@ namespace QuantroLean.Pine.CodeGen
                     global.W = onBar;
                     continue;
                 }
+                // A statement no requested expression depends on does not run in a requested context.
+                if (_script.RequestedStatements is { } requested && !requested.Contains(statement)
+                    && statement is VariableDeclaration or Reassignment or CompoundAssignment or ExpressionStatement)
+                {
+                    global.W.Open("if (C.RunsWholeScript)");
+                    EmitStatement(statement, global, null);
+                    global.W.Close();
+                    continue;
+                }
                 EmitStatement(statement, global, null);
             }
             foreach (var field in global.Fields)
@@ -575,7 +584,7 @@ namespace QuantroLean.Pine.CodeGen
                 case MemberAccessExpression m when b.Table[m]?.Target is UserField field:
                 {
                     var obj = EmitExpr(m.Target, b);
-                    string access = $"{obj.Text}.@{field.Name}";
+                    string access = $"G.Obj({obj.Text}).@{field.Name}";
                     var value = EmitExpr(valueExpression, b);
                     if (op is CompoundOperator o)
                         value = Binary(ToBinary(o), new Code(access, field.Type), value, field.Type, Qualifier.Series, Qualifier.Series);
@@ -587,7 +596,7 @@ namespace QuantroLean.Pine.CodeGen
                 {
                     var fieldType = m.Member == "price" ? PineType.Float : PineType.Int;
                     var obj = EmitExpr(m.Target, b);
-                    string access = $"{obj.Text}.{m.Member}";
+                    string access = $"G.Obj({obj.Text}).{m.Member}";
                     var value = EmitExpr(valueExpression, b);
                     if (op is CompoundOperator o)
                         value = Binary(ToBinary(o), new Code(access, fieldType), value, fieldType, Qualifier.Series, Qualifier.Series);
@@ -696,8 +705,8 @@ namespace QuantroLean.Pine.CodeGen
 
         /// <summary>
         /// `for i = from to to [by step]`: the counter runs toward `to` (down when `from` is above it) by the size of
-        /// the step. Not measured yet: whether `to` is read once (v5) or before every iteration (v6 release notes); the
-        /// generator reads it before every iteration from v6 on.
+        /// the step. `to` is read once in v5 and before every iteration from v6 on (migration guide to v6, "Dynamic for
+        /// loop boundaries"). A bound or step that is na stops the run as refused (<c>C.LoopBound</c>).
         /// </summary>
         private void EmitForTo(ForToExpression f, Body b, Sink? sink)
         {
@@ -711,13 +720,13 @@ namespace QuantroLean.Pine.CodeGen
                 b.Vars[(symbol.Declaration, symbol.Name)] = info;
             }
             string from = Temp(), to = Temp(), step = Temp(), up = Temp();
-            b.W.Line($"double {from} = {Num(EmitExpr(f.From, b))};");
+            b.W.Line($"double {from} = C.LoopBound({Num(EmitExpr(f.From, b))});");
             var toCode = EmitExpr(f.To, b);
-            b.W.Line($"double {to} = {Num(toCode)};");
-            b.W.Line($"double {step} = {(f.Step is null ? "1d" : "Math.Abs(" + Num(EmitExpr(f.Step, b)) + ")")};");
+            b.W.Line($"double {to} = C.LoopBound({Num(toCode)});");
+            b.W.Line($"double {step} = {(f.Step is null ? "1d" : "Math.Abs(C.LoopBound(" + Num(EmitExpr(f.Step, b)) + "))")};");
             b.W.Line($"if ({step} == 0) throw new PineRuntimeException(\"The step of a for loop is 0.\");");
             b.W.Line($"bool {up} = {from} <= {to};");
-            string bound = _version >= 6 ? Num(toCode) : to;
+            string bound = _version >= 6 ? $"C.LoopBound({Num(toCode)})" : to;
             b.W.Open($"for (double {counter} = {from}; {up} ? {counter} <= {bound} : {counter} >= {bound}; {counter} += {up} ? {step} : -{step})");
             b.W.Line("C.LoopStep();");
             EmitBlock(f.Body, b, sink);
@@ -966,11 +975,11 @@ namespace QuantroLean.Pine.CodeGen
                 case EnumType enumType:
                     return new Code($"{EnumClass(enumType)}.@{m.Member}", type);
                 case UserField field:
-                    return new Code($"{EmitExpr(m.Target, b).Text}.@{field.Name}", field.Type);
+                    return new Code($"G.Obj({EmitExpr(m.Target, b).Text}).@{field.Name}", field.Type);
             }
             var target = b.Table[m.Target];
             if (target?.Type is { Kind: TypeKind.Named, Name: "chart.point" })
-                return new Code($"{EmitExpr(m.Target, b).Text}.{m.Member}", type);
+                return new Code($"G.Obj({EmitExpr(m.Target, b).Text}).{m.Member}", type);
             Unsupported(m, $"the member '{m.Member}' (an imported library or a value of unknown type)");
             return new Code("default", type);
         }
@@ -1246,6 +1255,8 @@ namespace QuantroLean.Pine.CodeGen
             var value = EmitExpr(defval, b);
             if (input.IsSource)
                 return new Code($"C.InputSource({Str(input.Key)}, {Num(value)})", PineType.Float);
+            if (f.Name == "input.symbol")
+                return new Code($"C.InputSymbol({Str(input.Key)}, {Conv(value, PineType.String)})", PineType.String);
             string cs = CsType(type);
             return new Code($"C.Input<{cs}>({Str(input.Key)}, {Conv(value, type)})", type);
         }
@@ -1296,8 +1307,8 @@ namespace QuantroLean.Pine.CodeGen
                         return new Code("default", type);
                     }
                 }
-                // request.security's expression runs in the requested context: it becomes a lambda.
-                Code code = f.Name == "request.security" && parameters[index].Name == "expression"
+                // A requested expression runs in the requested context: it becomes a lambda.
+                Code code = f.Name is "request.security" or "request.security_lower_tf" && parameters[index].Name == "expression"
                     ? EmitLambda(value, b)
                     : EmitExpr(value, b);
                 if (parameters[index].Variadic)
@@ -1338,6 +1349,9 @@ namespace QuantroLean.Pine.CodeGen
                 parts.Add($"@{parameters[i].Name}: {Conv(list[0].Code, expected)}");
             }
             parts.AddRange(variadic);
+            // A request whose value cannot reach a requested expression is not evaluated in a requested context.
+            if (f.Name is "request.security" or "request.security_lower_tf" && _script.FeedingRequests is { } feeding && !feeding.Contains(call))
+                parts.Add("@feeds: false");
 
             string generic = "";
             // Explicit type arguments only when every overload is generic: `nz` has typed overloads beside its generic one.
@@ -1355,8 +1369,8 @@ namespace QuantroLean.Pine.CodeGen
             return new Code(text, result) { IsStatement = true };
         }
 
-        /// <summary>The `expression` argument of request.security(): a lambda the runtime calls in the requested
-        /// context.</summary>
+        /// <summary>The `expression` argument of request.security() and request.security_lower_tf(): a lambda the
+        /// runtime calls in the requested context.</summary>
         private Code EmitLambda(Expression value, Body b)
         {
             var saved = b.W;

@@ -199,12 +199,28 @@ source and goes to Roslyn (`CSharpCompilation`, in memory); the assembly is load
 hundreds of passes compiles once (`PineScriptCompiler.Compile`, `CompiledScript.Factory` makes a fresh instance per
 run). A C# error is a fault of the generator, never of the script.
 
-`request.security()` on another timeframe of the chart's symbol runs the whole script a second time, in a child
-context on that timeframe's bars (built from the chart's bars). Every call site is identified by the order in which
+`request.security()` on another timeframe or symbol runs the whole script a second time, in a child context on the
+bars of that symbol and timeframe. They come from the run's feeds (`PineFeeds`: the chart's bars and any further bars
+the host adds, other timeframes of the chart's symbol or other symbols): the feed of that symbol and timeframe, else
+built from the feed of that symbol with the highest lower timeframe that builds it (intraday bars into any longer
+period whose length they divide, daily bars into weeks and months); what no feed serves is refused.
+`request.security_lower_tf()` runs the same child and returns, per chart bar, the values of the requested bars inside
+it. Every call site is identified by the order in which
 the instance creates its state (`CallState.Id`, the same in parent and child because both run the same code); the child
-records the value of each `request.security()` expression at every one of its bars, and the parent reads it with the
-`lookahead` and `gaps` rules. One child per timeframe and chart type is shared by all call sites of a context, and
-children nest up to four contexts deep.
+records the value of every `request.security()` expression at every one of its bars, whatever timeframe the call's
+arguments name there (`timeframe.period` names the child's), and the parent reads it with the `lookahead` and `gaps`
+rules. TradingView evaluates in a requested context only the nested requests the requested expression depends on (user
+manual, "Nested requests"); the binder's `RequestFlow` finds the call sites whose value may reach an argument of a
+request (a backward slice that errs on the side of "may": assignments with the conditions they run under, whole user
+functions, the object store and the strategy's state as one value each), and a child returns `na` for the others
+instead of requesting another context. A child also runs only the statements of the global scope that hold an
+expression of that slice or of what the code it runs reads (a statement runs as a whole, a user function with its whole
+body, so everything they read is computed as in the whole script; the generator guards the other statements with
+`C.RunsWholeScript`), so code a requested expression does not depend on cannot stop the run there. The run test's `--evaluate-all-requests` turns both off, and `--fingerprints` compares
+the two runs. One child per symbol, timeframe and chart type is shared by all call sites of a context; a child may
+request a timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four
+contexts deep. The run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/PineFeeds` writes such
+feeds from Binance's published kline files.
 
 ### Runtime library (`PineRuntime`, in)
 
@@ -221,15 +237,29 @@ once per entry with its own quantity and trail, FIFO closes, margin checks, `cal
 when the host feeds intrabar data. `strategy.equity`, `strategy.netprofit`, `strategy.closedtrades.*` and the rest
 are read from the emulator's ledgers.
 
-### Lean host (`PineHost`, next)
+### Lean host (`PineHost`, `PineLauncher`)
 
-`PineScriptAlgorithm : QCAlgorithm`, configured like the NinjaShim host through Lean's `parameters` (script file,
-inputs, data, symbol, time zone, start, end, cash): it compiles the script, subscribes the data, calls the strategy once
-per bar (and per tick when the script asks for it), and mirrors every fill of the emulator to Lean as a market order
-filled by a custom fill model at the emulator's price and time, so Lean's portfolio, cash, equity curve and statistics
-are the emulator's. The equity drawdown is measured tick-exact by the host, as the NinjaShim host does, and the trades
-are written next to Lean's results as `<script>-<symbol>-trades.csv`. A position that differs between emulator and
-Lean stops the run.
+`PineScriptAlgorithm : QCAlgorithm` (`src/Pine/PineHost`), configured like the NinjaShim host through Lean's
+`parameters`: `script`, `bars` (the chart's bars; the symbol from the sidecar JSON, else `ticker` and `prefix`),
+`feeds` and `libraries` (separated by `;`), `any-library-version`, `start` and `end` (`yyyy-MM-dd`, a window of the
+chart's bars, as for the windows of an optimization or walk-forward), `time-limit` and `input:<key>` for each input
+(the inputs manifest's key: an unknown key stops the run; a value of the wrong type stops it, one outside the input's
+range or options is logged as `[UNVERIFIED]`). Initialize compiles the script and runs it with TradingView's broker
+emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time value at
+the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
+exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18257, which shifts session bars) and, at the
+end of each bar, every fill the emulator made in it as a market order tagged `pine-fill <n>`. A mirror fill model fills
+it at the emulator's price and a mirror fee model charges the emulator's commission, so Lean's portfolio, cash, equity
+curve, orders and statistics are the emulator's (Lean's buying power and margin calls are switched off: the emulator
+applies TradingView's own margin rules). After every bar the host checks the bar index, the bar's times, Lean's
+position against the emulator's and Lean's equity against the emulator's equity at the close (relative tolerance
+1e-6); a difference stops the run. The equity drawdown is measured by the host on the emulator's intrabar path (open,
+the nearer extreme, the other extreme, close: `StrategyEngine.EquityPath`), in account currency, in % of the high and
+in % of the start equity, and the emulator's trade list is written next to Lean's results as
+`<script>-<ticker>-trades.csv` (with the entry and exit comments). `src/Pine/PineLauncher` is the Lean launcher
+(`QuantroLeanLauncher.Pine`) with `config.json` set to the example `src/Pine/examples/sma_cross.pine` on a chart
+exported with `tools/TradingViewBarDump` into `data/tradingview/` (data, not committed). Next for the host: Calmar,
+Sharpe and Sortino through CoFu on the equity including open positions, and `calc_on_every_tick` with intrabar data.
 
 ### TradingView data
 
@@ -278,8 +308,11 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `src/Pine/README.md` | this document |
 | `src/Pine/PineCompiler` | `QuantroLean.Pine.Compiler`: lexer, parser, syntax tree, built-in catalog, binder with state layouts and inputs manifest, C# code generator and Roslyn driver (`CodeGen`) |
 | `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: values and series, bars and context, built-ins (`Library/`), broker emulator, script runner and `request.security` contexts |
-| `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm and the TradingView data types (next) |
+| `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm (`PineScriptAlgorithm`) and the TradingView bar type |
+| `src/Pine/PineLauncher` | `QuantroLeanLauncher.Pine`: the Lean launcher for the host, with its `config.json` |
+| `src/Pine/examples` | example strategies for the host |
 | `tools/PineLeanHost` | console host: backtest, optimize, walk-forward (WfoCore `IWfoHost`) (next) |
+| `tools/PineFeeds` | bars feeds for the run test and the host from published exchange data (Binance klines), with the symbol in a JSON next to the CSV |
 | `tools/TradingViewBarDump` | a chart's bars out of the Pine logs on any TradingView plan: indicator, panel collector, CSV converter |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub, Hugging Face) into a working folder, de-duplicates it and reports the parse test per source |
 | `tools/PineBuiltinCatalog` | generates the binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
@@ -315,11 +348,12 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 - Runtime library (08.12.2026, `src/Pine/PineRuntime`): values, `Series<T>`,
   bars and timeframes, the context with every built-in variable, `math.*`, `str.*`, `color.*`, time functions, `ta.*`
   functions and variables, `array.*`, `map.*`, `matrix.*`, drawings, plots, the declaration statements, the
-  `strategy.*` namespace with the broker emulator, the script runner and `request.security()` on the chart's symbol
-  (higher timeframes built from the chart's bars, Heikin Ashi, the whole script run in a child context). Every semantic
+  `strategy.*` namespace with the broker emulator, the script runner, `request.security()` and
+  `request.security_lower_tf()` on the run's feeds (the chart's bars and further feeds of other timeframes or symbols,
+  higher timeframes built from them, Heikin Ashi, the whole script run in a child context). Every semantic
   that is not documented in the reference
-  manual names its evidence or says it is not measured yet; data a run does not have (other symbols, lower timeframes,
-  fundamentals) is refused, never approximated.
+  manual names its evidence or says it is not measured yet; data a run does not have (a symbol or lower timeframe
+  without a feed, fundamentals) is refused, never approximated.
 - Binder, third part (09.12.2026): Pine v1-v4 scripts are upgraded to v5 and library imports linked (above).
   `tests/PineCompiler.BindTest` binds 6,455 of the 7,019 published scripts without a finding and
   440 more with a library copy of unknown version; 124 are unsupported (most import a
@@ -337,7 +371,11 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   (80,539 trades), 30 are refused (lower timeframes, the bar magnifier, `calc_on_order_fills`, `strategy.risk.*` limits).
   Documentation examples: 647 of 761 run. No script ends in a generator fault or a crash (`docs/TESTING.md`, step 12).
   Trade-by-trade verification against TradingView's own lists is the next step.
-- The Lean host, the WfoCore host and the per-bar and trade-by-trade verification are design only (this
+- Lean host (09.12.2026): `src/Pine/examples/sma_cross.pine` on TradingView's 8522 daily SPY bars runs through Lean
+  with exit code 0: 141 trades, 282 fills mirrored, Lean's equity equal to the emulator's on every bar (largest
+  difference 1.8e-12 USD), equity drawdown 80.10 USD measured on the intrabar path against TradingView's 80.10 USD
+  (`docs/TESTING.md`, step 13).
+- The WfoCore host and the per-bar and trade-by-trade verification against TradingView's exports are design only (this
   document).
 
 ## License

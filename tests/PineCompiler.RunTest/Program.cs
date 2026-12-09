@@ -58,26 +58,39 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// takes only the scripts whose <c>//@version=</c> annotation is N, <c>--libraries &lt;dir&gt;</c> (repeatable) the
     /// folders of imported libraries (<c>&lt;user&gt;/&lt;library&gt;/&lt;version&gt;.pine</c>), and
     /// <c>--any-library-version</c> also takes <c>&lt;user&gt;/&lt;library&gt;.pine</c> of unknown version (such runs are
-    /// <c>unverified</c>).
+    /// <c>unverified</c>). <c>--fingerprints &lt;file&gt;</c> writes one line per script, its file, class and the
+    /// SHA-256 of everything the run produced (plots, trades, drawings, table cells, logs, alerts; empty unless the
+    /// class is ok or unverified), so that two runs can be compared; <c>--evaluate-all-requests</c> evaluates every
+    /// request.security() call and runs every statement in a requested context, also what no requested expression depends on,
+    /// which the runtime otherwise skips (a run with and one without it must have the same fingerprints).
+    /// <c>--feed &lt;csv&gt;</c> (repeatable) adds bars of another timeframe or symbol for request.security() and
+    /// request.security_lower_tf(), in the CSV form of <c>--bars</c>, with the symbol in <c>&lt;csv&gt;.json</c>
+    /// (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>, <c>type</c>, <c>currency</c>, <c>basecurrency</c>,
+    /// <c>timezone</c>, <c>session</c>, <c>session_hours</c>, <c>mintick</c>, <c>pointvalue</c>, <c>timeframe</c>,
+    /// <c>source</c>); a run that read a feed whose source is not TradingView is <c>unverified</c>. A
+    /// <c>&lt;csv&gt;.json</c> next to the <c>--bars</c> file names the chart's symbol the same way (it replaces
+    /// <c>--ticker</c>); when its source is not TradingView every run is <c>unverified</c>.
     /// Test inputs that are not ours are passed by path and never copied into the repository.
     /// </summary>
     internal static class Program
     {
         private static readonly string[] Classes = { "ok", "unverified", "parse", "bind", "unsupported", "codegen", "runtime", "refused", "timeout", "crash" };
 
-        private sealed record Finding(string File, string Class, string Message, int Line, int Trades, bool IsStrategy);
+        private sealed record Finding(string File, string Class, string Message, int Line, int Trades, bool IsStrategy, string Fingerprint = "");
 
         private static int Main(string[] args)
         {
             bool quiet = false;
             int limit = int.MaxValue, examples = 3, threads = 1;
             double timeLimit = 30;
-            string? barsPath = null, dump = null, only = null, ticker = "SPY";
+            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null;
+            bool evaluateAllRequests = false;
             var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var versions = new HashSet<int>();
             var libraryRoots = new List<string>();
             bool anyLibraryVersion = false;
             var inputs = new List<string>();
+            var feedPaths = new List<string>();
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i])
@@ -95,18 +108,32 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--version": versions.Add(int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture)); break;
                     case "--libraries": libraryRoots.Add(args[++i]); break;
                     case "--any-library-version": anyLibraryVersion = true; break;
+                    case "--fingerprints": fingerprints = args[++i]; break;
+                    case "--evaluate-all-requests": evaluateAllRequests = true; break;
+                    case "--feed": feedPaths.Add(args[++i]); break;
                     default: inputs.Add(args[i]); break;
                 }
             }
             if (barsPath is null || inputs.Count == 0)
             {
-                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--skip <file name>]... <file-or-directory>...");
+                Console.Error.WriteLine("usage: PineCompiler.RunTest --bars <csv> [--ticker T] [--quiet] [--limit N] [--threads N] [--time-limit S] [--examples N] [--dump <dir>] [--only <class>] [--version N]... [--libraries <dir>]... [--any-library-version] [--fingerprints <file>] [--evaluate-all-requests] [--feed <csv>]... [--skip <file name>]... <file-or-directory>...");
                 return 2;
             }
 
             var bars = PineBars.LoadCsv(barsPath);
             var libraries = libraryRoots.Count > 0 ? new PineLibraryFolder(libraryRoots, anyLibraryVersion) : null;
             var symbol = new PineSymbol { Prefix = "AMEX", Ticker = ticker!, Type = "fund", Description = ticker! };
+            string chartSource = "";
+            if (PineBarsFile.TryLoadSidecar(barsPath) is { } chart)
+                (symbol, chartSource) = (chart.Symbol, chart.Source);
+            ticker = symbol.TickerId;
+            PineFeeds? feeds = null;
+            foreach (var path in feedPaths)
+            {
+                feeds ??= new PineFeeds();
+                var feed = PineBarsFile.AddFeed(feeds, path);
+                Console.WriteLine($"[RUNTEST] feed {feed.Symbol.TickerId} {feed.Timeframe.Period(6)}: {feed.Bars.Count} bars from {path} ({(feed.Source.Length > 0 ? feed.Source : "source not named")})");
+            }
             var files = inputs.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.pine", SearchOption.AllDirectories) : new[] { p })
                 .Where(f => !skip.Contains(Path.GetFileName(f)))
                 .Where(f => versions.Count == 0 || versions.Contains(AnnotatedVersion(f)))
@@ -122,7 +149,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             int done = 0;
             Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, file =>
             {
-                var finding = RunOne(file, bars, symbol, TimeSpan.FromSeconds(timeLimit), dump, libraries);
+                var finding = RunOne(file, bars, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests);
+                if (finding.Class == "ok" && chartSource.Length > 0 && chartSource != "TradingView")
+                    finding = finding with { Class = "unverified", Message = "chart bars from outside TradingView" };
                 findings.Add(finding);
                 int n = Interlocked.Increment(ref done);
                 if (!quiet && finding.Class is not "ok" and not "unverified")
@@ -150,6 +179,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                 foreach (var f in all.Where(f => f.Class == only).OrderBy(f => f.File, StringComparer.Ordinal))
                     Console.WriteLine($"[{only}] {f.File}");
 
+            if (fingerprints is not null)
+                File.WriteAllLines(fingerprints, all.OrderBy(f => f.File, StringComparer.Ordinal).Select(f => $"{f.File}\t{f.Class}\t{f.Fingerprint}"));
+
             var counts = Classes.ToDictionary(c => c, c => all.Count(f => f.Class == c));
             int strategies = all.Count(f => f.Class == "ok" && f.IsStrategy);
             int trades = all.Where(f => f.Class == "ok").Sum(f => f.Trades);
@@ -171,7 +203,8 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             return 0;
         }
 
-        private static Finding RunOne(string file, PineBars bars, PineSymbol symbol, TimeSpan timeLimit, string? dump, IPineLibraryResolver? libraries)
+        private static Finding RunOne(string file, PineBars bars, PineSymbol symbol, PineFeeds? feeds, TimeSpan timeLimit, string? dump,
+            IPineLibraryResolver? libraries, bool skipUnneededRequests)
         {
             string text = File.ReadAllText(file, Encoding.UTF8);
             CompiledScript compiled;
@@ -199,13 +232,19 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                 }
                 try
                 {
-                    var c = PineRunner.Run(compiled.Factory!, bars, symbol, version: compiled.Version, recordPlots: true, timeLimit: timeLimit);
+                    var c = PineRunner.Run(compiled.Factory!, bars, symbol, version: compiled.Version, recordPlots: true, timeLimit: timeLimit,
+                        skipUnneededRequests: skipUnneededRequests, feeds: feeds);
                     bool isStrategy = c.Strategy is not null;
                     int trades = isStrategy ? c.Strategy!.ClosedTrades.Count + c.Strategy.OpenTrades.Count : 0;
                     var warning = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Warning);
-                    return warning is null
-                        ? new Finding(file, "ok", "", 0, trades, isStrategy)
-                        : new Finding(file, "unverified", warning.Message, warning.Line, trades, isStrategy);
+                    string fingerprint = Fingerprint(c);
+                    if (warning is not null)
+                        return new Finding(file, "unverified", warning.Message, warning.Line, trades, isStrategy, fingerprint);
+                    var foreign = c.FeedsRead.Where(f => f.Source != "TradingView").Select(f => f.Symbol.TickerId + " " + f.Timeframe.Period(6))
+                        .OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    return foreign.Count == 0
+                        ? new Finding(file, "ok", "", 0, trades, isStrategy, fingerprint)
+                        : new Finding(file, "unverified", "read bars from outside TradingView: " + string.Join(", ", foreign), 0, trades, isStrategy, fingerprint);
                 }
                 catch (Exception e)
                 {
@@ -226,6 +265,55 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             {
                 compiled.Unload();
             }
+        }
+
+        /// <summary>The SHA-256 of what a run produced: every plot value, every trade, the drawings that are still on
+        /// the chart, the table cells, the logs and the alerts.</summary>
+        private static string Fingerprint(PineContext c)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            void N(double v) => sb.Append(BitConverter.DoubleToInt64Bits(v).ToString(inv)).Append(',');
+            void S(object? v) => sb.Append(Convert.ToString(v, inv)).Append('|');
+            foreach (var plot in c.Out.Plots)
+            {
+                S(plot.Title);
+                S(plot.Kind);
+                foreach (var v in plot.Values)
+                    N(v);
+                sb.Append('\n');
+            }
+            if (c.Strategy is { } strategy)
+                foreach (var t in strategy.ClosedTrades.Concat(strategy.OpenTrades))
+                {
+                    S(t.EntryBar);
+                    S(t.ExitBar);
+                    foreach (var v in new[] { t.EntryTime, t.EntryPrice, t.Size, t.ExitTime, t.ExitPrice, t.Profit })
+                        N(v);
+                    sb.Append('\n');
+                }
+            foreach (var l in c.Out.Labels)
+            {
+                N(l.X);
+                N(l.Y);
+                S(l.Text);
+            }
+            foreach (var l in c.Out.Lines)
+                foreach (var v in new[] { l.X1, l.Y1, l.X2, l.Y2 })
+                    N(v);
+            foreach (var b in c.Out.Boxes)
+                foreach (var v in new[] { b.Left, b.Top, b.Right, b.Bottom })
+                    N(v);
+            foreach (var table in c.Out.Tables)
+                foreach (var cell in table.Cells.OrderBy(kv => kv.Key))
+                {
+                    S(cell.Key);
+                    foreach (var prop in cell.Value.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                        S(prop.Key + "=" + Convert.ToString(prop.Value, inv));
+                }
+            foreach (var line in c.Out.Logs.Concat(c.Out.Alerts))
+                S(line);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
         }
 
         /// <summary>The dump file of a script: its parent folder and name, since corpora name many files alike.</summary>

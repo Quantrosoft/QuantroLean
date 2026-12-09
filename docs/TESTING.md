@@ -223,6 +223,27 @@ use a setting or a case whose TradingView behaviour is not measured yet (`indica
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
+## 13. Pine Script strategy on Lean (needs step 12's bars)
+
+The Lean host runs one Pine strategy through Lean and checks Lean against TradingView's broker emulator on every bar
+(`src/Pine/README.md`, Lean host). Copy step 12's `<bars>` to `data/tradingview/SPY_1D.csv` (the launcher's
+`config.json` points there; or set the parameter `bars` to its path), then:
+
+    dotnet build src/Pine/PineLauncher/PineLauncher.csproj
+    cd src/Pine/PineLauncher/bin/Debug
+    QuantroLeanLauncher.Pine
+
+Expected on 09.12.2026 (exit code 0; `src/Pine/examples/sma_cross.pine` with its inputs 10 and 30):
+- `[PINEHOST] sma_cross on AMEX:SPY 1D: 8522 bars 1993-01-29 14:30Z to 2026-12-07 21:00Z, 282 fills to mirror, initial capital 10000 USD`
+- `[PINEHOST] 141 closed and 0 open trades, 282 fills mirrored; net profit 403.6153822033799 USD; equity 10403.61538220338 USD (Lean 10403.615382203379997685, largest difference over the bars 1.8189894035458565E-12)`
+- `[PINEHOST] max equity drawdown 80.10 USD = 0.79 % of the high = 0.80 % of the start equity 10000.00 (high 2022-01-04 14:30:00Z, low 2023-01-19 14:30:00Z); ...`
+- `[PINEHOST] TradingView's max drawdown 80.09783372083984 USD (0.7859655794727733 %), max run-up 442.64250164881014 USD`
+- Lean's statistics: `Total Orders 282`, `End Equity 10403.62`, `Total Fees $47.76`.
+
+The trade list is `sma_cross-SPY-trades.csv` in the results folder (141 trades and the header). A difference of bar
+index, bar time, position or equity between Lean and the emulator stops the run with a `[PINEHOST]` error and a
+non-zero exit code. The two `ERROR` lines about `interest-rate.csv` and `map_files` are expected, as in step 3.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

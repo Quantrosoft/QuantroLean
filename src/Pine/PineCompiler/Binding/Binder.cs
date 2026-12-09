@@ -190,6 +190,7 @@ namespace QuantroLean.Pine.Binding
         {
             bool supported = _version is >= 5 and <= 6;
             var analysis = supported ? StateAnalyzer.Analyze(_script, _globalTable, _instances) : null;
+            var requests = supported ? RequestFlow.Analyze(_script, _globalTable, _instances) : null;
             return new BoundScript
             {
                 Syntax = _script,
@@ -201,6 +202,8 @@ namespace QuantroLean.Pine.Binding
                 Enums = _enums,
                 GlobalState = analysis?.Global ?? StateLayout.Empty,
                 Inputs = analysis?.Inputs ?? Array.Empty<PineInput>(),
+                FeedingRequests = requests?.Feeding,
+                RequestedStatements = requests?.Statements,
             };
         }
 

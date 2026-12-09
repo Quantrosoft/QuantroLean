@@ -103,15 +103,30 @@ namespace QuantroLean.Pine.Runtime
                 if (line.Length == 0)
                     continue;
                 var f = line.Split(',');
-                long t = long.Parse(f[iTime], CultureInfo.InvariantCulture);
-                if (t < 100_000_000_000L)
-                    t *= 1000;
+                long t = ParseTime(f[iTime]);
                 double V(int i) => i < 0 || i >= f.Length || f[i].Length == 0 ? double.NaN : double.Parse(f[i], NumberStyles.Float, CultureInfo.InvariantCulture);
                 if (bars.Count > 0 && t <= bars.Time[bars.Count - 1])
                     throw new InvalidDataException($"{path}({lineNumber}): bar time {t} is not after the previous bar's");
                 bars.Add(t, 0, V(iOpen), V(iHigh), V(iLow), V(iClose), iVolume < 0 ? double.NaN : V(iVolume));
             }
             return bars;
+        }
+
+        /// <summary>
+        /// The time field of a bars CSV in UNIX milliseconds UTC: UNIX seconds (TradingView's chart export and the
+        /// Pine-logs dump) or milliseconds, or an ISO-8601 time that names its offset (`Z` or `+hh:mm`/`-hh:mm`, the
+        /// export's ISO form). An ISO time without an offset is refused: its time zone would be a guess.
+        /// </summary>
+        public static long ParseTime(string field)
+        {
+            string s = field.Trim().Trim('"');
+            if (long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long t))
+                return Math.Abs(t) < 100_000_000_000L ? t * 1000 : t;
+            int tee = s.IndexOf('T');
+            bool hasOffset = tee > 0 && (s.EndsWith("Z", StringComparison.Ordinal) || s.IndexOf('+', tee) > 0 || s.IndexOf('-', tee) > 0);
+            if (hasOffset && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+                return iso.ToUnixTimeMilliseconds();
+            throw new FormatException($"bar time '{s}' is neither UNIX time nor an ISO-8601 time with its offset");
         }
     }
 
@@ -158,8 +173,11 @@ namespace QuantroLean.Pine.Runtime
                 i++;
             int multiplier = i == 0 ? 1 : int.Parse(text.Substring(0, i), CultureInfo.InvariantCulture);
             string unit = text.Substring(i).ToUpperInvariant();
+            // The user manual's timeframe string specification: a multiplier and one of the units S, D, W, M, T, none
+            // for minutes. What TradingView does with another unit ("4H", built by some published scripts) is not
+            // measured: refused, not guessed.
             if (unit is not ("" or "S" or "D" or "W" or "M" or "T"))
-                throw new FormatException($"'{text}' is not a timeframe");
+                throw new PineNotSupportedException($"the timeframe string '{text}' (the documented units are S, D, W, M, T and none for minutes; TradingView's handling of others is not measured yet)");
             return new PineTimeframe { Multiplier = multiplier, Unit = unit };
         }
 

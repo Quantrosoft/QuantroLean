@@ -89,10 +89,16 @@ namespace QuantroLean.Pine.Runtime
         {
             if (double.IsNaN(index) && id is not null)
                 return Na<T>.Value;
-            return id!.Items[At(id, index, "array.get")];
+            // At() first: it reports an na array; `id.Items[At(...)]` would read id.Items before the call.
+            int i = At(id, index, "array.get");
+            return id.Items[i];
         }
 
-        public static void array_set<T>(PineArray<T> id, double index, T value) => id.Items[At(id, index, "array.set")] = value;
+        public static void array_set<T>(PineArray<T> id, double index, T value)
+        {
+            int i = At(id, index, "array.set");
+            id.Items[i] = value;
+        }
 
         public static T array_first<T>(PineArray<T> id)
         {
