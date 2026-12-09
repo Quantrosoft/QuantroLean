@@ -49,8 +49,9 @@ namespace QuantroLean.Pine.Binding
     }
 
     /// <summary>
-    /// Libraries in folders: <c>&lt;root&gt;/&lt;user&gt;/&lt;library&gt;/&lt;version&gt;.pine</c> is exactly that
-    /// version. With <see cref="AllowUnversioned"/> a source of unknown version, <c>&lt;root&gt;/&lt;user&gt;/&lt;library&gt;.pine</c>
+    /// Libraries in folders: <c>&lt;root&gt;/&lt;user&gt;/&lt;library&gt;/&lt;version&gt;.pine</c> or
+    /// <c>&lt;root&gt;/&lt;user&gt;/&lt;library&gt;/v&lt;version&gt;.pine</c> (the layout of the pynecore-strategies
+    /// corpus' <c>assets/lib</c>) is exactly that version. With <see cref="AllowUnversioned"/> a source of unknown version, <c>&lt;root&gt;/&lt;user&gt;/&lt;library&gt;.pine</c>
     /// (what <c>tools/PineCorpus</c> collects: the library as it was published when it was collected), stands in for any
     /// version, marked as not exact. User and library names compare case-insensitively, as TradingView's do.
     /// </summary>
@@ -68,11 +69,15 @@ namespace QuantroLean.Pine.Binding
 
         public PineLibrarySource? Resolve(string user, string library, int version)
         {
+            string number = version.ToString(System.Globalization.CultureInfo.InvariantCulture);
             foreach (var root in _roots)
             {
-                string exact = Path.Combine(root, user, library, version.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".pine");
-                if (File.Exists(exact))
-                    return new PineLibrarySource { Text = File.ReadAllText(exact, Encoding.UTF8), FileName = exact, ExactVersion = true };
+                foreach (var name in new[] { number + ".pine", "v" + number + ".pine" })
+                {
+                    string exact = Path.Combine(root, user, library, name);
+                    if (File.Exists(exact))
+                        return new PineLibrarySource { Text = File.ReadAllText(exact, Encoding.UTF8), FileName = exact, ExactVersion = true };
+                }
             }
             if (!AllowUnversioned)
                 return null;
@@ -98,10 +103,12 @@ namespace QuantroLean.Pine.Binding
     /// alias is known wherever it is used. A library imported twice (by the script and by another library) is copied once, so values of its
     /// types pass between them. Exported methods keep their names: they are called on values (`p.area()`), and
     /// `alias.method(p)` becomes `method(p)`. The copies remember their library's file (<see cref="SyntaxNode.SourceFile"/>),
-    /// so a finding in library code points into the library.
+    /// so a finding in library code points into the library, and the library's version is recorded for that file
+    /// (<see cref="ScriptNode.LibraryVersions"/>): the binder and the code generator apply the rules of each library's
+    /// own version to its code, as TradingView compiles a library on its own.
     /// <para>
-    /// Refused: a library in another Pine version than the importing script (the binder applies one version's rules
-    /// to the whole tree), import cycles, and a library that is not found. A library source of unknown version is used
+    /// Refused: a library outside v5 and v6 (library() exists from v5), import cycles, and a library that is not
+    /// found. A library source of unknown version is used
     /// only when the resolver allows it, and is reported as a warning: the run then rests on a version that is not
     /// verified to be the imported one.
     /// </para>
@@ -117,6 +124,8 @@ namespace QuantroLean.Pine.Binding
             var linker = new Linker(script, resolver, diagnostics, catalog ?? BuiltinCatalog.Default);
             var result = new ScriptNode { FileName = script.FileName, Version = script.Version, UpgradedFrom = script.UpgradedFrom, Line = script.Line, Column = script.Column };
             linker.LinkScript(script, null, null, result.Statements);
+            foreach (var (file, version) in linker.Versions)
+                result.LibraryVersions[file] = version;
             return result;
         }
 
@@ -142,6 +151,9 @@ namespace QuantroLean.Pine.Binding
             // the libraries being linked, with whether their source is exactly the imported version
             private readonly Dictionary<string, bool> _inProgress = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             private readonly BuiltinCatalog _catalog;
+
+            /// <summary>The version of every linked library, by its file.</summary>
+            public Dictionary<string, int> Versions { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
 
             public Linker(ScriptNode main, IPineLibraryResolver? resolver, List<PineDiagnostic> diagnostics, BuiltinCatalog catalog)
             {
@@ -319,13 +331,14 @@ namespace QuantroLean.Pine.Binding
                     _linked[key] = null;
                     return null;
                 }
-                if ((syntax.Version ?? 1) != (_main.Version ?? 1))
+                if (syntax.Version is not (5 or 6))
                 {
                     Report(at, DiagnosticSeverity.Unsupported,
-                        $"the library {key} is Pine v{syntax.Version ?? 1}, the script v{_main.Version ?? 1} (one version's rules apply to the whole linked script)");
+                        $"the library {key} is Pine v{syntax.Version ?? 1} (libraries exist from v5; v5 and v6 are supported)");
                     _linked[key] = null;
                     return null;
                 }
+                Versions[source.FileName] = syntax.Version.Value;
                 if (!source.ExactVersion)
                     Report(at, DiagnosticSeverity.Warning, $"the library {key} is taken from {source.FileName}, whose version is not known to be {i.Version}");
 

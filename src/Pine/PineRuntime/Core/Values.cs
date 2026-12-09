@@ -36,9 +36,34 @@ namespace QuantroLean.Pine.Runtime
     //   color           -> PineColor (default = na)
     //   line, label, box, table, linefill, polyline, chart.point -> the drawing classes (na = null)
     //   other built-in named types (plot_style, shape, location, size, xloc, ...) -> string: the constant's name
+    //   a label, box or table text size (v6: a size constant or an int, the size in typographic points) -> PineSize
     //   array<T>, matrix<T>, map<K,V> -> PineArray<T>, PineMatrix<T>, PineMap<K,V> (na = null)
     //   tuples          -> ValueTuple
     //   user types      -> generated classes (na = null); enums -> generated classes, one instance per member
+
+    /// <summary>
+    /// The size of a label's text, or the text size of a box or a table cell. Up to v5 a size constant (its name as a
+    /// string); in v6 also an int, the size in typographic points (reference v6: label.new size, box.new text_size,
+    /// table.cell text_size: "series int/string"). The default value is "not given": the function's own default applies.
+    /// </summary>
+    public readonly struct PineSize
+    {
+        private readonly object? _value;
+        private readonly bool _given;
+
+        private PineSize(object? value)
+        {
+            _value = value;
+            _given = true;
+        }
+
+        public static implicit operator PineSize(string? size) => new PineSize(size);
+        public static implicit operator PineSize(double points) => new PineSize(points);
+
+        /// <summary>The size as recorded on the drawing: the constant's name, the points, or na (null); the default when
+        /// the argument was not given.</summary>
+        public object? Or(string defaultSize) => _given ? _value : defaultSize;
+    }
 
     /// <summary>A Pine color: red, green, blue 0-255 and transparency 0-100; the default value is na.</summary>
     public readonly struct PineColor : IEquatable<PineColor>
@@ -169,7 +194,8 @@ namespace QuantroLean.Pine.Runtime
 
         public T this[int offset] => offset < 0 || offset >= _count ? Na<T>.Value : _values[_count - 1 - offset];
 
-        /// <summary>The value <paramref name="offset"/> entries back; a non-whole or na offset gives na.</summary>
+        /// <summary>The value <paramref name="offset"/> entries back; an na offset gives na, a fractional one is
+        /// truncated (see TaMath.Len).</summary>
         public T Get(double offset)
         {
             if (double.IsNaN(offset))

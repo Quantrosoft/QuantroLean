@@ -131,6 +131,17 @@ namespace QuantroLean.Pine.Runtime
         public double hlc3_h(double k) => (high_h(k) + low_h(k) + close_h(k)) / 3;
         public double ohlc4_h(double k) => (open_h(k) + high_h(k) + low_h(k) + close_h(k)) / 4;
         public double hlcc4_h(double k) => (high_h(k) + low_h(k) + 2 * close_h(k)) / 4;
+
+        /// <summary>bid and ask: reference v6, "This information is available only on the "1T" timeframe. On other
+        /// timeframes, the variable's value is na" (read 09.12.2026). A 1T chart's bars file has no bid and ask.</summary>
+        public double bid => BidAsk("bid");
+        public double ask => BidAsk("ask");
+        public double bid_h(double k) => BidAsk("bid");
+        public double ask_h(double k) => BidAsk("ask");
+
+        private double BidAsk(string name) => Timeframe.IsTicks && Timeframe.Multiplier == 1
+            ? throw new PineNotSupportedException($"{name} on a 1T chart (the bars file has no bid and ask)")
+            : double.NaN;
         public double time_h(double k) => AtTime(Bars.Time, k);
         public double time_close_h(double k) => AtTime(Bars.TimeClose, k);
         public double bar_index_h(double k) => double.IsNaN(k) || Bar - (int)k < 0 ? double.NaN : Bar - (int)k;
@@ -213,6 +224,9 @@ namespace QuantroLean.Pine.Runtime
         public double syminfo_pointvalue => Symbol.PointValue;
         public double syminfo_minmove => Symbol.MinMove;
         public double syminfo_pricescale => Symbol.PriceScale;
+        /// <summary>syminfo.mincontract: the exchange's smallest tradable amount; the bars file does not carry it.</summary>
+        public double syminfo_mincontract =>
+            throw new PineNotSupportedException("syminfo.mincontract (the smallest tradable amount: the bars file does not carry it)");
         public string syminfo_industry => "";
         public string syminfo_sector => "";
         public double syminfo_employees => double.NaN;
@@ -238,8 +252,13 @@ namespace QuantroLean.Pine.Runtime
         public double earnings_future_revenue => double.NaN;
         public double earnings_future_time => double.NaN;
 
-        public string timeframe_period => Timeframe.Period(Version);
-        public string timeframe_main_period => Chart.Timeframe.Period(Version);
+        public string timeframe_period => TimeframePeriod(Version);
+        public string timeframe_main_period => MainTimeframePeriod(Version);
+
+        /// <summary>timeframe.period and timeframe.main_period in the form of a Pine version: the code of an imported
+        /// library follows its own version, which may differ from the script's.</summary>
+        public string TimeframePeriod(int version) => Timeframe.Period(version);
+        public string MainTimeframePeriod(int version) => Chart.Timeframe.Period(version);
         public double timeframe_multiplier => Timeframe.Multiplier;
         public bool timeframe_isseconds => Timeframe.IsSeconds;
         public bool timeframe_isminutes => Timeframe.IsMinutes;

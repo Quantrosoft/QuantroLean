@@ -70,11 +70,13 @@ namespace QuantroLean.Pine.Runtime
 
         private long _loopSteps;
 
-        /// <summary>A bound or the step of a `for` loop. The reference manual and the user manual do not say how many
-        /// iterations a loop with an na `from`, `to` or `by` runs, and it is not measured on TradingView yet: such a
-        /// loop is refused, not run zero times.</summary>
+        /// <summary>The start or the step of a `for` loop. An na `to` prevents iteration (user manual v5 and v6,
+        /// Language / Loops: "the header's final counter value is na, which prevents iteration", read 09.12.2026; the
+        /// generated code compares the counter with it, which is false for na). How many iterations a loop with an na
+        /// `from` or `by` runs is not documented and not measured on TradingView yet: such a loop is refused, not run
+        /// zero times.</summary>
         public double LoopBound(double value) => double.IsNaN(value)
-            ? throw new PineNotSupportedException("a for loop with an na bound or step (TradingView's iteration count is not measured yet)")
+            ? throw new PineNotSupportedException("a for loop with an na start or step (TradingView's iteration count is not measured yet)")
             : value;
 
         /// <summary>Called by the generated code at the start of every loop iteration.</summary>

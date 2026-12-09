@@ -67,6 +67,15 @@ namespace QuantroLean.Pine.Runtime
             return t + c;
         }
 
+        /// <summary>
+        /// A length as a whole number, truncated toward zero. An "int" can hold a fraction: an int division keeps its
+        /// remainder (migration guide to v6, "Fractional division of constants": `5 / inputNum` is 2.5 in v5 and v6),
+        /// and published scripts pass `len / 2` as a length. TradingView truncates it: PyneCore converts every length
+        /// with Python's int() (PyneSys/pynecore src/pynecore/lib/ta.py, read 09.12.2026) and matched TradingView on
+        /// every compared bar of scripts that do this ("Pyne in the Wild", bit-exact: hull_suite_hg92pFwS, whose
+        /// default length 55 gives ta.wma(src, 27.5)). History offsets and array indexes are truncated the same way
+        /// (PyneCore core/series.py and lib/array.py: "A float index is truncated to an integer").
+        /// </summary>
         public static int Len(double length) => double.IsNaN(length) ? 0 : (int)length;
     }
 

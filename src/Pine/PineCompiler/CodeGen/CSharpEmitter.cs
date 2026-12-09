@@ -61,7 +61,6 @@ namespace QuantroLean.Pine.CodeGen
         public const string ClassName = "PineScriptImpl";
 
         private readonly BoundScript _script;
-        private readonly int _version;
         private readonly string _file;
         private readonly List<PineDiagnostic> _diagnostics = new List<PineDiagnostic>();
         private readonly HashSet<(SyntaxNode, string)> _historic = new HashSet<(SyntaxNode, string)>();
@@ -91,7 +90,6 @@ namespace QuantroLean.Pine.CodeGen
         private CSharpEmitter(BoundScript script)
         {
             _script = script;
-            _version = script.Version;
             _file = Path.GetFileName(script.Syntax.FileName).Replace("\"", "'");
             foreach (var input in script.Inputs)
                 _inputs[input.Call] = input;
@@ -577,7 +575,7 @@ namespace QuantroLean.Pine.CodeGen
                     }
                     var value = EmitExpr(valueExpression, b);
                     if (op is CompoundOperator o)
-                        value = Binary(ToBinary(o), new Code(Read(info), info.Type), value, symbol.Type, b.Table[n]?.Qualifier ?? Qualifier.Series, Qualifier.Series);
+                        value = Binary(ToBinary(o), new Code(Read(info), info.Type), value, symbol.Type, b.Table[n]?.Qualifier ?? Qualifier.Series, Qualifier.Series, VersionOf(target));
                     Store(info, Conv(value, info.Type), b);
                     return new Code(Read(info), info.Type);
                 }
@@ -587,7 +585,7 @@ namespace QuantroLean.Pine.CodeGen
                     string access = $"G.Obj({obj.Text}).@{field.Name}";
                     var value = EmitExpr(valueExpression, b);
                     if (op is CompoundOperator o)
-                        value = Binary(ToBinary(o), new Code(access, field.Type), value, field.Type, Qualifier.Series, Qualifier.Series);
+                        value = Binary(ToBinary(o), new Code(access, field.Type), value, field.Type, Qualifier.Series, Qualifier.Series, VersionOf(target));
                     b.W.Line($"{access} = {Conv(value, field.Type)};");
                     return new Code(access, field.Type);
                 }
@@ -599,7 +597,7 @@ namespace QuantroLean.Pine.CodeGen
                     string access = $"G.Obj({obj.Text}).{m.Member}";
                     var value = EmitExpr(valueExpression, b);
                     if (op is CompoundOperator o)
-                        value = Binary(ToBinary(o), new Code(access, fieldType), value, fieldType, Qualifier.Series, Qualifier.Series);
+                        value = Binary(ToBinary(o), new Code(access, fieldType), value, fieldType, Qualifier.Series, Qualifier.Series, VersionOf(target));
                     b.W.Line($"{access} = {Conv(value, fieldType)};");
                     return new Code(access, fieldType);
                 }
@@ -706,7 +704,9 @@ namespace QuantroLean.Pine.CodeGen
         /// <summary>
         /// `for i = from to to [by step]`: the counter runs toward `to` (down when `from` is above it) by the size of
         /// the step. `to` is read once in v5 and before every iteration from v6 on (migration guide to v6, "Dynamic for
-        /// loop boundaries"). A bound or step that is na stops the run as refused (<c>C.LoopBound</c>).
+        /// loop boundaries"). An na `to` prevents iteration (user manual v5 and v6, Language / Loops: "the header's
+        /// final counter value is na, which prevents iteration"): both comparisons with it are false. A start or step
+        /// that is na stops the run as refused (<c>C.LoopBound</c>).
         /// </summary>
         private void EmitForTo(ForToExpression f, Body b, Sink? sink)
         {
@@ -722,11 +722,11 @@ namespace QuantroLean.Pine.CodeGen
             string from = Temp(), to = Temp(), step = Temp(), up = Temp();
             b.W.Line($"double {from} = C.LoopBound({Num(EmitExpr(f.From, b))});");
             var toCode = EmitExpr(f.To, b);
-            b.W.Line($"double {to} = C.LoopBound({Num(toCode)});");
+            b.W.Line($"double {to} = {Num(toCode)};");
             b.W.Line($"double {step} = {(f.Step is null ? "1d" : "Math.Abs(C.LoopBound(" + Num(EmitExpr(f.Step, b)) + "))")};");
             b.W.Line($"if ({step} == 0) throw new PineRuntimeException(\"The step of a for loop is 0.\");");
             b.W.Line($"bool {up} = {from} <= {to};");
-            string bound = _version >= 6 ? $"C.LoopBound({Num(toCode)})" : to;
+            string bound = VersionOf(f) >= 6 ? Num(toCode) : to;
             b.W.Open($"for (double {counter} = {from}; {up} ? {counter} <= {bound} : {counter} >= {bound}; {counter} += {up} ? {step} : -{step})");
             b.W.Line("C.LoopStep();");
             EmitBlock(f.Body, b, sink);
@@ -880,7 +880,7 @@ namespace QuantroLean.Pine.CodeGen
                 {
                     var left = EmitExpr(bin.Left, b);
                     var right = EmitExpr(bin.Right, b);
-                    return Binary(bin.Operator, left, right, type, b.Table[bin.Left]?.Qualifier ?? Qualifier.Series, b.Table[bin.Right]?.Qualifier ?? Qualifier.Series);
+                    return Binary(bin.Operator, left, right, type, b.Table[bin.Left]?.Qualifier ?? Qualifier.Series, b.Table[bin.Right]?.Qualifier ?? Qualifier.Series, VersionOf(bin));
                 }
                 case ConditionalExpression c:
                 {
@@ -955,6 +955,10 @@ namespace QuantroLean.Pine.CodeGen
         private Code BuiltinVariable(string path, PineType type, SyntaxNode node)
         {
             string name = path.Replace('.', '_');
+            // timeframe.period is "D" up to v5 and "1D" in v6 (Bars.cs, Timeframe.Period): library code of another
+            // version than the script's reads it with its own version's form.
+            if (name is "timeframe_period" or "timeframe_main_period" && VersionOf(node) != _script.Version)
+                return new Code($"C.{(name == "timeframe_period" ? "TimeframePeriod" : "MainTimeframePeriod")}({VersionOf(node)})", type);
             if (s_constants.Contains(name))
                 return new Code("K." + name, type);
             if (s_contextMembers.Contains(name))
@@ -1022,14 +1026,18 @@ namespace QuantroLean.Pine.CodeGen
 
         // --- operators ----------------------------------------------------------------------------------------------
 
-        private Code Binary(BinaryOperator op, Code left, Code right, PineType type, Qualifier leftQualifier, Qualifier rightQualifier)
+        /// <summary>The Pine version whose rules apply to <paramref name="node"/>: a linked library's own version for
+        /// its code, else the script's (<see cref="ScriptNode.LibraryVersions"/>).</summary>
+        private int VersionOf(SyntaxNode node) => _script.Syntax.VersionOf(node);
+
+        private Code Binary(BinaryOperator op, Code left, Code right, PineType type, Qualifier leftQualifier, Qualifier rightQualifier, int version)
         {
             switch (op)
             {
                 case BinaryOperator.And:
-                    return new Code($"({Cond(left)} {(_version >= 6 ? "&&" : "&")} {Cond(right)})", PineType.Bool);
+                    return new Code($"({Cond(left)} {(version >= 6 ? "&&" : "&")} {Cond(right)})", PineType.Bool);
                 case BinaryOperator.Or:
-                    return new Code($"({Cond(left)} {(_version >= 6 ? "||" : "|")} {Cond(right)})", PineType.Bool);
+                    return new Code($"({Cond(left)} {(version >= 6 ? "||" : "|")} {Cond(right)})", PineType.Bool);
                 case BinaryOperator.Equal:
                     return new Code(Equal(left, right, negate: false), PineType.Bool);
                 case BinaryOperator.NotEqual:
@@ -1052,7 +1060,7 @@ namespace QuantroLean.Pine.CodeGen
                 }
                 case BinaryOperator.Add when left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String:
                     return new Code($"Op.Concat({Conv(left, PineType.String)}, {Conv(right, PineType.String)})", PineType.String);
-                case BinaryOperator.Divide when _version <= 5 && left.Type.Kind == TypeKind.Int && right.Type.Kind == TypeKind.Int
+                case BinaryOperator.Divide when version <= 5 && left.Type.Kind == TypeKind.Int && right.Type.Kind == TypeKind.Int
                                                 && leftQualifier == Qualifier.Const && rightQualifier == Qualifier.Const:
                     return new Code($"Op.IntDiv({left.Text}, {right.Text})", PineType.Int);
                 default:

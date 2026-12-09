@@ -12,6 +12,10 @@ fn na(x: any) -> bool
 # reference: nz(source, replacement) and nz(source); the result has the source's type
 fn nz<T>(source: series T, replacement: series T) -> T
 fn nz<T>(source: series T) -> T
+# reference v5 (read 09.12.2026): nz() also has the overloads `nz(source, replacement) -> series bool`; v5 takes a
+# number as a bool (a published v5 strategy calls `nz(volume, false)`, pynecore-strategies
+# kitchen_ilovealgotrading_T2juFbHt.pine:173, compiled on TradingView); a number pair stays the cheaper generic overload
+fn@5 nz(source: series bool, replacement: series bool) -> bool
 fn fixnan<T>(source: series T) -> series T
 # input(): the result has the type of defval; the binder gives it the qualifier input (series for a source such as close)
 fn input(defval: any, title?: const string, tooltip?: const string, inline?: const string, group?: const string, display?: const plot_display, confirm?: const bool, options?: any, minval?: const int|float, maxval?: const int|float, step?: const int|float, type?: any) -> any
@@ -36,6 +40,16 @@ fn ta.pivotlow(source: series int|float, leftbars: series int|float, rightbars: 
 fn ta.rci(source: series int|float, length: series int) -> series float
 fn input.enum<T>(defval: const T, title?: const string, options?: any, tooltip?: const string, inline?: const string, group?: const string, confirm?: const bool, display?: const plot_display) -> input T
 var timeframe.main_period: simple string
+# reference v6 (read 09.12.2026): "timeframe.isticks Returns true if current resolution is a ticks resolution" (simple
+# bool); "syminfo.mincontract The smallest amount of the current symbol that can be traded" (simple float). Corpus:
+# pynecore-strategies auto_trend_channels_afd_G6jOJB1L.pine:708, macd_pullback_sniper_trend_adx_filtered_strategy
+# _V87nRt9v.pine:66 (compiled on TradingView)
+var timeframe.isticks: simple bool
+# reference v6 (read 09.12.2026): bid and ask, "series float", na on timeframes other than "1T"; corpus: pynecore-strategies
+# adk_cvd_mxwilY1g.pine:566 (compiled on TradingView)
+var bid: series float
+var ask: series float
+var syminfo.mincontract: simple float
 
 optional array.new_linefill.size
 # corpus: `array.join(array.new<string>(_len, _str))` without a separator in a published script
@@ -52,7 +66,10 @@ param@5 strategy.close.when@2: series bool
 param@5 strategy.close_all.when@1: series bool
 param@5 strategy.cancel.when: series bool
 param@5 strategy.cancel_all.when: series bool
-param@5 plot.transp: input int
+# corpus: a published v4 script passes a series (`plot(out1, ..., color=col, transp=iff(shc, 0, 100))`,
+# pynecore-strategies itg_scalper_AcrZjl6Q.pine:75, compiled on TradingView); the v4 reference names no qualifier
+# ("transp (integer)", read 09.12.2026); the runtime records no plot color, so the value changes no output
+param@5 plot.transp: series int
 param@5 plotshape.transp: input int
 param@5 plotchar.transp: input int
 param@5 plotarrow.transp: input int
@@ -75,7 +92,9 @@ optional hline.title
 # ...)`), a fill with `show_last=500`, and a plot style that depends on a simple condition
 # (`plotStyle = if timeframe.isweekly or timeframe.ismonthly` ... `plot(x, "C", c, 3, plotStyle)`)
 optional fill.bottom_color
-param@5 fill.show_last: input int
+# reference v6: fill(plot1, plot2, color, title, editable, show_last, fillgaps, display); corpus: v6 scripts call
+# `fill(..., show_last = ...)` (pynecore-strategies macd_impulse_macd_normalized_momentum_scale_qU6UVlA3.pine:1014)
+param@5+ fill.show_last: input int
 retype plot.style: simple plot_style
 
 # corpus: a published script calls these undocumented built-ins with a ticker id (`__dividends_tickerid(syminfo.tickerid)`);
@@ -123,8 +142,12 @@ param@5+ label.new.force_overlay: const bool
 param@5+ line.new.force_overlay: const bool
 param@5+ polyline.new.force_overlay: const bool
 param@5+ table.new.force_overlay: const bool
-param@5+ time.bars_back: series int
-param@5+ time_close.bars_back: series int
+# bars_back is also the second positional argument: the user manual's page Time says "Replacing the time_close[1]
+# variable in the example script with a time_close("", 1) call achieves the same result" (read 09.12.2026), and
+# published v6 scripts call `time("", -15)` (pynecore-strategies cumulative_volume_delta_strategy_flux_charts_95Wwe7ry
+# .pine:1398, compiled on TradingView)
+param@5+ time.bars_back@2: series int
+param@5+ time_close.bars_back@2: series int
 param@5+ strategy.close.disable_alert: series bool
 param@5+ strategy.close_all.disable_alert: series bool
 param@5+ ticker.new.backadjustment: simple backadjustment
@@ -185,8 +208,10 @@ fn str.trim(source: series string) -> string
 fn str.repeat(source: series string, repeat: series int, separator?: series string) -> string
 # reference (v6 only, 2025): text formatting, plot line styles, `behind_chart`, `active` inputs, `timeframe_bars_back`
 param@6 indicator.behind_chart: const bool
-param@6 strategy.behind_chart: const bool
-param@6 strategy.fill_orders_on_standard_ohlc: const bool
+# reference v5 (read 09.12.2026): strategy() lists `fill_orders_on_standard_ohlc` and `behind_chart` in v5 too (a
+# published v5 strategy passes `fill_orders_on_standard_ohlc=true`, pynecore-strategies freedx_grid_backtest_4J80gPhd.pine:5)
+param@5+ strategy.behind_chart: const bool
+param@5+ strategy.fill_orders_on_standard_ohlc: const bool
 param@6 request.seed.ignore_invalid_symbol: input bool
 param@6 plot.linestyle: input plot_line_style
 param@6 time.timeframe_bars_back: series int

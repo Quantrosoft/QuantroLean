@@ -277,6 +277,9 @@ namespace QuantroLean.Pine.Binding
             // top-level statement that reads one (its `x = na` goes before it)
             private readonly Dictionary<string, int> _hoisted = new Dictionary<string, int>(StringComparer.Ordinal);
             private readonly Func<string, bool> _isBuiltinVariable;
+            // v4: top-level variables that hold an input type constant (`bool_ = input.bool`), declared once, with the
+            // constant's kind ("bool"); see Run
+            private readonly Dictionary<string, string> _inputTypeAliases = new Dictionary<string, string>(StringComparer.Ordinal);
             private Statement? _topStatement;
             private int _topIndex;
 
@@ -307,9 +310,25 @@ namespace QuantroLean.Pine.Binding
                 }
                 foreach (var name in repeated)
                     _hoistable.Remove(name);
+                // A v4 script that stores an input type constant in a variable and passes the variable as the `type`
+                // of input() (`bool_ = input.bool` ... `input(true, type=bool_, ...)`, pynecore-strategies
+                // volume_profile_free_ultra_sli_100_levels_value_area_vwap_rrb_W5N54CeR.pine:169, compiled on
+                // TradingView) passes the constant itself: a variable declared once with a constant carries it. The
+                // declaration is dropped; any other use of the variable is refused (the constants' v4 values are not
+                // documented, see Member()).
+                var declaredCount = _script.Statements.OfType<VariableDeclaration>().SelectMany(v => v.Names)
+                    .GroupBy(n => n, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                foreach (var statement in _script.Statements)
+                    if (statement is VariableDeclaration { IsTuple: false, Type: null, Mode: DeclarationMode.None, Names.Count: 1 } alias
+                        && alias.Initializer is MemberAccessExpression { Target: NameExpression { Name: "input" }, Member: var kind }
+                        && s_inputFunctions.ContainsKey(kind) && declaredCount[alias.Names[0]] == 1)
+                        _inputTypeAliases[alias.Names[0]] = kind;
                 _scopes.Add(new HashSet<string>(StringComparer.Ordinal));
                 foreach (var statement in _script.Statements)
                 {
+                    if (statement is VariableDeclaration { Names.Count: 1 } a && _inputTypeAliases.ContainsKey(a.Names[0])
+                        && a.Initializer is MemberAccessExpression { Target: NameExpression { Name: "input" } })
+                        continue;
                     _topStatement = statement;
                     _topIndex = result.Statements.Count;
                     result.Statements.Add(Stmt(statement));
@@ -578,6 +597,11 @@ namespace QuantroLean.Pine.Binding
             {
                 if (IsDeclared(n.Name))
                     return s_protected.Contains(n.Name) ? At(new NameExpression { Name = UserName(n.Name) }, n) : n;
+                if (_inputTypeAliases.TryGetValue(n.Name, out var aliased))
+                {
+                    Unsupported(n, $"'{n.Name}', which holds the input type constant 'input.{aliased}', used other than as the `type` argument of input()");
+                    return At(new LiteralExpression { Kind = LiteralKind.String, Text = "" }, n);
+                }
                 if (_version <= 2 && _topLevelNames.Contains(n.Name))
                     Unsupported(n, $"'{n.Name}' is read before its declaration ends other than as `{n.Name}[n]` with a literal n of at least 1 (a self- or forward-referenced variable, removed in v3; what v2 gave there is not documented)");
                 if (_version <= 3 && s_v3Variables.TryGetValue(n.Name, out var v4Name))
@@ -800,6 +824,7 @@ namespace QuantroLean.Pine.Binding
                     kind = typeValue switch
                     {
                         MemberAccessExpression { Target: NameExpression { Name: "input" }, Member: var m } => m,
+                        NameExpression { Name: var alias } when !IsDeclared(alias) && _inputTypeAliases.TryGetValue(alias, out var aliased) => aliased,
                         NameExpression { Name: var v3 } when _version <= 3 && !IsDeclared(v3) => v3,
                         _ => null,
                     };

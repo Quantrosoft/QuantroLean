@@ -48,6 +48,18 @@ namespace QuantroLean.Pine.Syntax
         /// rewrote it into this v5 tree; null for a tree as parsed.</summary>
         public int? UpgradedFrom { get; init; }
         public List<Statement> Statements { get; } = new List<Statement>();
+
+        /// <summary>The `//@version` of every library whose code <see cref="Binding.ImportLinker"/> copied in, by the
+        /// library's file (the <see cref="SyntaxNode.SourceFile"/> of the copies). A library is published, and so
+        /// compiled, on its own in its own version: v6 scripts that TradingView compiles import v5 libraries
+        /// (pynecore-strategies, the TradingView-verified scripts importing TradingView/ta/5 and others), so its code
+        /// is bound and generated with its own version's rules.</summary>
+        public Dictionary<string, int> LibraryVersions { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        /// <summary>The Pine version whose rules apply to <paramref name="node"/>: its library's for linked library
+        /// code, else the script's.</summary>
+        public int VersionOf(SyntaxNode node) =>
+            node.SourceFile is { } file && LibraryVersions.TryGetValue(file, out int version) ? version : Version ?? 1;
     }
 
     /// <summary>An indented block of statements, or the single statement of a one-line body.</summary>

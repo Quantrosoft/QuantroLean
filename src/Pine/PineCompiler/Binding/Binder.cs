@@ -235,8 +235,15 @@ namespace QuantroLean.Pine.Binding
                 return;
             }
             _dynamicRequests = DynamicRequests();
+            // Linked library code follows its own version's rules (ScriptNode.LibraryVersions); so do the bodies of
+            // its functions, bound per call (Instantiate).
+            int scriptVersion = _version;
             foreach (var statement in _script.Statements)
+            {
+                _version = _script.VersionOf(statement);
                 BindStatement(statement, valueUsed: false);
+            }
+            _version = scriptVersion;
             // A function no call reaches is not bound: its body is checked per call, as an instance. TradingView
             // compiled published libraries whose uncalled exported functions pass a float where the reference takes
             // an int (`export oda(float val)` calls `ta.atr(val)`, `export iadx(float len = 21, float smooth = 21)`
@@ -399,7 +406,12 @@ namespace QuantroLean.Pine.Binding
             if (d.Qualifier != TypeQualifier.None)
             {
                 var written = ToQualifier(d.Qualifier);
-                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written)
+                // A `var` drawing or collection keeps its first object: TradingView compiles `var const table
+                // announceTable = table.new(position = position, ...)` in a published v6 library (jason5480/
+                // string_utils/6, line 265, imported by pynecore-strategies template_trailing_strategy_backtester
+                // _n8bgynWl.pine). The qualifier changes no value at run time.
+                bool keptObject = d.Mode != DeclarationMode.None && type.Kind is TypeKind.Named or TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
+                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written && !keptObject)
                     Error(d, $"'{variable}' is declared {Name(written)} but its value is {Name(init.Qualifier)}");
                 qualifier = written;
             }
@@ -783,10 +795,11 @@ namespace QuantroLean.Pine.Binding
         {
             var target = BindExpression(h.Target);
             var offset = BindExpression(h.Offset);
-            // v5 takes a float offset: 39 published v5 scripts index with a float variable (`close[shfBr]` with
-            // `shfBr = cond ? lngVN1 : 0`). How TradingView turns it into a bar count is to be measured before the
-            // runtime executes it.
-            bool floatOffset = _version <= 5 && offset.Type.Kind == TypeKind.Float;
+            // A float offset is taken: 39 published v5 scripts index with a float variable (`close[shfBr]` with
+            // `shfBr = cond ? lngVN1 : 0`), and so does a v6 script TradingView compiles (`close[init]` with
+            // `init = bar_index - bear_potential.get(1) + 1` of an array.new_float(), pynecore-strategies
+            // change_in_state_of_delivery_cisd_algoalpha_DNxCFCO1.pine:114). The runtime truncates it (TaMath.Len).
+            bool floatOffset = offset.Type.Kind == TypeKind.Float;
             if (offset.Type.Kind != TypeKind.Int && offset.Type.Kind != TypeKind.Any && !floatOffset)
                 Error(h.Offset, $"the history offset must be an int, not {offset.Type}");
             if (target.Type.Kind == TypeKind.Void || target.Type.Kind == TypeKind.Tuple)
@@ -863,6 +876,10 @@ namespace QuantroLean.Pine.Binding
             }
             if ((op == BinaryOperator.Add || op == BinaryOperator.Subtract) && IsDisplay(l) && IsDisplay(r))
                 return new ExpressionInfo(PineType.Named("plot_display"), q);
+            // reference v6, label.new text_formatting: "Formatting options support addition. For example,
+            // text.format_bold + text.format_italic will make the text both bold and italicized" (read 09.12.2026)
+            if (op == BinaryOperator.Add && l is { Kind: TypeKind.Named, Name: "text_format" } && r is { Kind: TypeKind.Named, Name: "text_format" })
+                return new ExpressionInfo(l, q);
             bool numeric = (l.IsNumeric || l.Kind == TypeKind.Na) && (r.IsNumeric || r.Kind == TypeKind.Na);
             // v1/v2 converted a bool operand of arithmetic to a number: migration guide to v3, "Math operations with
             // booleans are forbidden": "Booleans were implicitly converted to numbers (true values to 1.0 and false
@@ -877,11 +894,13 @@ namespace QuantroLean.Pine.Binding
                 result = PineType.Na;
             else if (l.Kind == TypeKind.Float || r.Kind == TypeKind.Float)
                 result = PineType.Float;
-            else if (op == BinaryOperator.Divide)
-                // v5 truncates int / int (published v5 scripts assign `len / 2` to int variables and pass it as
-                // a length); v6 divides fractionally.
-                result = _version <= 5 ? PineType.Int : PineType.Float;
             else
+                // int / int is an "int" in every version: published v5 scripts assign `len / 2` to int variables and
+                // pass it as a length, and so do v6 scripts TradingView compiles (pynecore-strategies' bit-exact corpus:
+                // `int s = timeInMs / 1000`, `int midIdx = (startIdx + endIdx) / 2`, `ta.wma(src, len / 2)`). Its value
+                // keeps the fractional remainder (migration guide to v6, "Fractional division of constants"), except
+                // for two const ints up to v5 (the code generator truncates those); where a whole number is needed (a
+                // length, a history offset, an array index) the runtime truncates it, as TradingView does (TaMath.Len).
                 result = PineType.Int;
             return new ExpressionInfo(result, q);
         }
@@ -1202,6 +1221,13 @@ namespace QuantroLean.Pine.Binding
                             return CallTypeMember(c, udt, m.Member, args);
                         if (_types.ContainsKey(path) || _enums.ContainsKey(root))
                             return Error(c, $"'{path}' is not a function");
+                        // reference v6: request.footprint() returns volume footprint data ("Only accounts with Premium or
+                        // Ultimate plans can use scripts that call this function", read 09.12.2026); no bars file has it.
+                        if (path == "request.footprint")
+                        {
+                            Report(c, DiagnosticSeverity.Unsupported, "request.footprint() (volume footprint data: no bars file carries it)");
+                            return ExpressionInfo.Any;
+                        }
                         if (_catalog.IsNamespace(Root(path)) && !_catalog.TryGetVariable(DottedPath(m.Target)!, out _))
                             return Error(c, $"could not find function '{path}'");
                     }
@@ -1223,6 +1249,12 @@ namespace QuantroLean.Pine.Binding
                     }
                     if (receiver.Type.Kind == TypeKind.Any)
                         return ExpressionInfo.Any;
+                    // footprint.*() and volume_row.*() read the data of request.footprint(), which no run has (see there).
+                    if (receiver.Type is { Kind: TypeKind.Named, Name: "footprint" or "volume_row" })
+                    {
+                        Report(c, DiagnosticSeverity.Unsupported, $"{receiver.Type.Name}.{m.Member}() (volume footprint data: no bars file carries it)");
+                        return ExpressionInfo.Any;
+                    }
                     // Every object of a user type has the method copy() (published: `sr.state.copy()`).
                     if (receiver.Type.Kind == TypeKind.Udt && m.Member == "copy" && args.Count == 0)
                         return new ExpressionInfo(receiver.Type, Qualifier.Series, receiver.Type.Udt);
@@ -1700,6 +1732,8 @@ namespace QuantroLean.Pine.Binding
             var savedLoops = _loops;
             var savedContext = _context;
             var savedInstance = _currentInstance;
+            int savedVersion = _version;
+            _version = _script.VersionOf(function.Definition);
             _scope = new Scope(_global, isFunction: true, visibleGlobals: function.VisibleGlobals);
             _table = instance.Table;
             _loops = new List<SyntaxNode>();
@@ -1722,6 +1756,7 @@ namespace QuantroLean.Pine.Binding
                 _loops = savedLoops;
                 _context = savedContext;
                 _currentInstance = savedInstance;
+                _version = savedVersion;
             }
             return instance;
         }

@@ -39,8 +39,12 @@ namespace QuantroLean.Pine.Binding
     /// request.
     /// <para>
     /// It is a backward slice over the whole script that keeps everything that may matter:
-    /// - the arguments of every request.*() call are relevant, and so are the conditions such a call runs under, and
-    ///   the arguments and conditions of every call of a user function that contains one;
+    /// - the expression argument of every request.*() call is relevant (what a requested context evaluates); a
+    ///   request.*() call in the relevant closure feeds a request, and then its other arguments and the conditions it
+    ///   runs under are relevant too, since the requested context evaluates the call itself (the dashboard loop of
+    ///   pynecore-strategies atr_fibonacci_trend_envelopes_bigbeluga_16toJPAD.pine requests four timeframes under
+    ///   `barstate.islast`; the expression `[trend, inPocket]` depends on no request, so a requested context does not
+    ///   request again);
     /// - a variable a relevant expression reads is relevant; every value assigned to it (declaration, `:=`, compound
     ///   assignment, tuple declaration, loop counter) is relevant, and so is every condition the assignment runs
     ///   under: the conditions of the enclosing `if` blocks, the subject and every pattern of an enclosing `switch`,
@@ -65,7 +69,9 @@ namespace QuantroLean.Pine.Binding
     /// <para>
     /// A requested context runs the statements of the global scope that hold an expression of the running closure;
     /// the others do not run there (TradingView does not evaluate them, so a runtime error in them must not stop the
-    /// run). The running closure is built by the same rules from the relevant one: a statement of the global scope
+    /// run). The running closure is built by the same rules from the relevant one and from every request.*() call site
+    /// and every call of a user function that contains one, with their arguments and the conditions they run under, so
+    /// that a call site runs in a requested context and records its expression's value there: a statement of the global scope
     /// that holds one of its expressions runs as a whole (all its expressions and blocks), a user function with its
     /// whole body, so everything that code reads belongs to it too, and so on until nothing changes. Code that runs
     /// there therefore computes what the whole script computes, except that a request.*() call reached only through
@@ -355,17 +361,22 @@ namespace QuantroLean.Pine.Binding
             Spread(touchesObjects);
             Spread(touchesStrategy);
 
-            // The relevant closure.
+            // The relevant closure: what the requested expressions depend on; a feeding call adds its other
+            // arguments and conditions (Close).
             foreach (var call in _calls)
-                if (IsRequest(call) || call.Instance is { } instance && _requesting.Contains(instance.Function))
-                    MarkCall(call, _relevant);
+                foreach (var expression in ExpressionArguments(call))
+                    Mark(expression, call.Table, _relevant);
             Close(_relevant, touchesObjects, touchesStrategy, null, null);
 
             // The running closure: a global statement that holds an expression of either closure runs as a whole in
             // a requested context, and a user function runs with its whole body, so everything they read must have the
-            // values the whole script gives it. A request.*() call it reaches only this way does not feed a request.
+            // values the whole script gives it; every request.*() call site runs there too, to record its expression's
+            // value. A request.*() call it reaches only this way does not feed a request.
             foreach (var function in _relevant.Functions)
                 MarkFunction(function, _running);
+            foreach (var call in _calls)
+                if (IsRequest(call) || call.Instance is { } instance && _requesting.Contains(instance.Function))
+                    MarkCall(call, _running);
             Close(_running, touchesObjects, touchesStrategy, globalStatements, global);
         }
 
@@ -405,6 +416,10 @@ namespace QuantroLean.Pine.Binding
                     }
                 foreach (var call in _calls)
                 {
+                    // A feeding request.*() call is evaluated in the requested context: its symbol, timeframe and the
+                    // rest, and the conditions it runs under, must have their values there.
+                    if (m.Feeds && IsRequest(call) && _feeding.Contains(call.Node))
+                        MarkCall(call, m);
                     if (call.Instance is { } instance && ParameterRelevant(instance.Function, m)
                         || m.Objects && TouchesObjects(call)
                         || m.Strategy && IsStrategy(call))
@@ -433,6 +448,19 @@ namespace QuantroLean.Pine.Binding
 
         private static bool IsRequest(Call call) =>
             call.Table[call.Node]?.Target is CatalogFunction f && f.Name.StartsWith("request.", StringComparison.Ordinal);
+
+        /// <summary>The arguments a requested context evaluates: `expression` of request.security(),
+        /// request.security_lower_tf() and request.seed() (the third parameter of each in the reference); the other
+        /// request.*() functions request no expression of the script.</summary>
+        private static IEnumerable<Expression> ExpressionArguments(Call call)
+        {
+            if (call.Table[call.Node]?.Target is not CatalogFunction { Name: "request.security" or "request.security_lower_tf" or "request.seed" })
+                yield break;
+            int position = 0;
+            foreach (var argument in call.Node.Arguments)
+                if (argument.Name is null ? position++ == 2 : argument.Name == "expression")
+                    yield return argument.Value;
+        }
 
         private static bool ParameterRelevant(UserFunction function, Marks m)
         {

@@ -651,56 +651,36 @@ namespace QuantroLean.Pine.Runtime
             // (and for the months and days that roll into one) is not measured yet: refused, never approximated.
             if (year < 1 || year > 9999)
                 throw new PineNotSupportedException($"timestamp() with the year {year} (TradingView's value outside the years 1 to 9999 is not measured yet)");
-            var local = new DateTime((int)year, 1, 1, 0, 0, 0, DateTimeKind.Unspecified)
-                .AddMonths((int)month - 1).AddDays((int)day - 1).AddHours((int)hour).AddMinutes((int)minute).AddSeconds((int)second);
             var zone = ZoneOf(C, timezone);
-            var utc = zone.IsInvalidTime(local) ? TimeZoneInfo.ConvertTimeToUtc(local.AddHours(1), zone) : TimeZoneInfo.ConvertTimeToUtc(local, zone);
+            DateTime utc;
+            try
+            {
+                var local = new DateTime((int)year, 1, 1, 0, 0, 0, DateTimeKind.Unspecified)
+                    .AddMonths((int)month - 1).AddDays((int)day - 1).AddHours((int)hour).AddMinutes((int)minute).AddSeconds((int)second);
+                utc = zone.IsInvalidTime(local) ? TimeZoneInfo.ConvertTimeToUtc(local.AddHours(1), zone) : TimeZoneInfo.ConvertTimeToUtc(local, zone);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // a published v4 strategy's default end date is timestamp(9999, 31, 12, 23, 59): month 31 rolls past
+                // the year 9999, which no date of this runtime can hold
+                throw new PineNotSupportedException($"timestamp({year}, {month}, {day}, {hour}, {minute}, {second}) rolls past the year 9999 "
+                    + "(TradingView's value there is not measured yet)");
+            }
             return (utc - DateTime.UnixEpoch).TotalMilliseconds;
         }
 
         public static double timestamp(PineContext C, double year, double month, double day, double hour = 0, double minute = 0, double second = 0) =>
             timestamp(C, null, year, month, day, hour, minute, second);
 
-        /// <summary>timestamp(dateString): an RFC 2822 or ISO 8601 date, as the reference's examples show
-        /// ("2020-02-20T15:30:00+02:00", "20 Feb 2020 15:30 +0200"); without a zone, UTC (the reference: "If no time
-        /// zone is supplied, GMT+0 will be used"). Zone names: RFC 2822 section 4.3 (UT, GMT = +0000, EST -0500, EDT
-        /// -0400, CST -0600, CDT -0500, MST -0700, MDT -0600, PST -0800, PDT -0700) and UTC = +0000. "GMT+2", "UTC-5",
-        /// "GMT+0530": the sign as in the reference's time zone notation of the timezone parameter ("UTC-5" is five
-        /// hours behind UTC); that a date string reads it the same is not measured yet (on the measurement list).
-        /// ISO 8601 reduced precision: "2025" = 1 January 2025, "2025-04" = 1 April 2025. "Feb 01 2020 22:10:05":
-        /// the reference's own example. A string of another form is refused: published scripts compile on
-        /// TradingView, so it reads them, but how is not measured yet.</summary>
+        /// <summary>timestamp(dateString): the forms of <see cref="DateString"/> (the reference's RFC 2822 and ISO 8601
+        /// forms and the readings PyneSys measured on TradingView); a string of another form is refused.</summary>
         public static double timestamp(PineContext C, string? dateString)
         {
             if (dateString is null)
                 return double.NaN;
-            string s = dateString.Trim();
-            string[] formats =
-            {
-                "yyyy-M-d'T'HH:mm:ssK", "yyyy-M-d'T'HH:mmK", "yyyy-M-d'T'HH:mm:ss", "yyyy-M-d'T'HH:mm", "yyyy-M-d HH:mm:ss",
-                "yyyy-M-d HH:mm", "yyyy-M-d", "yyyy-M-d HH:mm:ss zzz", "yyyy-M-d HH:mm zzz", "d MMM yyyy HH:mm:ss zzz",
-                "d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm:ss", "d MMM yyyy HH:mm", "d MMM yyyy", "ddd, d MMM yyyy HH:mm:ss zzz",
-                "MMM d yyyy HH:mm:ss", "MMM d yyyy HH:mm", "MMM d yyyy", "yyyy/MM/dd", "yyyy-MM", "yyyy",
-                // the month written out ("01 April 2021 00:00 -0500" in published scripts): the RFC 2822 forms above
-                // with the long name of the same month
-                "d MMMM yyyy HH:mm:ss zzz", "d MMMM yyyy HH:mm zzz", "d MMMM yyyy HH:mm:ss", "d MMMM yyyy HH:mm", "d MMMM yyyy",
-                "MMMM d yyyy HH:mm", "MMMM d yyyy",
-            };
-            var named = Regex.Match(s, @"\s(UT|UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)$");
-            if (named.Success)
-            {
-                string offset = named.Groups[1].Value switch
-                {
-                    "EST" => "-05:00", "EDT" => "-04:00", "CST" => "-06:00", "CDT" => "-05:00",
-                    "MST" => "-07:00", "MDT" => "-06:00", "PST" => "-08:00", "PDT" => "-07:00", _ => "+00:00",
-                };
-                s = s.Substring(0, named.Index) + " " + offset;
-            }
-            s = Regex.Replace(s, @"\s(GMT|UTC)?([+-])(\d{2})(\d{2})$", " $2$3:$4");
-            s = Regex.Replace(s, @"\s(GMT|UTC)([+-])(\d{1,2})$", m => " " + m.Groups[2].Value + m.Groups[3].Value.PadLeft(2, '0') + ":00");
-            if (DateTimeOffset.TryParseExact(s, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out var dto))
-                return dto.ToUnixTimeMilliseconds();
-            throw new PineNotSupportedException($"timestamp() of the date '{dateString}' (TradingView's reading of this form is not measured yet)");
+            return DateString.Parse(dateString) is { } time
+                ? time.ToUnixTimeMilliseconds()
+                : throw new PineNotSupportedException($"timestamp() of the date '{dateString}' (TradingView's reading of this form is not measured yet)");
         }
 
         // --- timeframes and tickers ----------------------------------------------------------------------------------

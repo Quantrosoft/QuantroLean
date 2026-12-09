@@ -119,7 +119,7 @@ namespace QuantroLean.Pine.Runtime
         // ---- label ----
 
         public static PineLabel label_new(PineContext C, double x, double y, string text = "", string xloc = "bar_index", string yloc = "price",
-            PineColor color = default, string style = "style_label_down", PineColor textcolor = default, string size = "normal",
+            PineColor color = default, string style = "style_label_down", PineColor textcolor = default, PineSize size = default,
             string textalign = "center", string tooltip = null!, string text_font_family = "default", bool force_overlay = false,
             double text_formatting = 0)
         {
@@ -127,7 +127,7 @@ namespace QuantroLean.Pine.Runtime
             l.Set("color", color);
             l.Set("style", style);
             l.Set("textcolor", textcolor);
-            l.Set("size", size);
+            l.Set("size", size.Or("normal"));
             l.Set("textalign", textalign);
             l.Set("tooltip", tooltip);
             l.Set("text_font_family", text_font_family);
@@ -136,7 +136,7 @@ namespace QuantroLean.Pine.Runtime
         }
 
         public static PineLabel label_new(PineContext C, PineChartPoint point, string text = "", string xloc = "bar_index", string yloc = "price",
-            PineColor color = default, string style = "style_label_down", PineColor textcolor = default, string size = "normal",
+            PineColor color = default, string style = "style_label_down", PineColor textcolor = default, PineSize size = default,
             string textalign = "center", string tooltip = null!, string text_font_family = "default", bool force_overlay = false,
             double text_formatting = 0) =>
             label_new(C, X(point, xloc), point?.price ?? double.NaN, text, xloc, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family);
@@ -165,7 +165,7 @@ namespace QuantroLean.Pine.Runtime
         public static void label_set_color(PineLabel id, PineColor color) => Edit(id, l => l.Set("color", color));
         public static void label_set_textcolor(PineLabel id, PineColor textcolor) => Edit(id, l => l.Set("textcolor", textcolor));
         public static void label_set_style(PineLabel id, string style) => Edit(id, l => l.Set("style", style));
-        public static void label_set_size(PineLabel id, string size = "normal") => Edit(id, l => l.Set("size", size));
+        public static void label_set_size(PineLabel id, PineSize size = default) => Edit(id, l => l.Set("size", size.Or("normal")));
         public static void label_set_textalign(PineLabel id, string textalign) => Edit(id, l => l.Set("textalign", textalign));
         public static void label_set_tooltip(PineLabel id, string tooltip = null!) => Edit(id, l => l.Set("tooltip", tooltip));
         public static void label_set_text_font_family(PineLabel id, string text_font_family) => Edit(id, l => l.Set("text_font_family", text_font_family));
@@ -175,7 +175,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineBox box_new(PineContext C, double left, double top, double right, double bottom, PineColor border_color = default,
             double border_width = 1, string border_style = "style_solid", string extend = "none", string xloc = "bar_index",
-            PineColor bgcolor = default, string text = "", string text_size = "auto", PineColor text_color = default,
+            PineColor bgcolor = default, string text = "", PineSize text_size = default, PineColor text_color = default,
             string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default",
             bool force_overlay = false, double text_formatting = 0)
         {
@@ -186,7 +186,7 @@ namespace QuantroLean.Pine.Runtime
             b.Set("extend", extend);
             b.Set("bgcolor", bgcolor);
             b.Set("text", text);
-            b.Set("text_size", text_size);
+            b.Set("text_size", text_size.Or("auto"));
             b.Set("text_color", text_color);
             b.Set("text_halign", text_halign);
             b.Set("text_valign", text_valign);
@@ -198,7 +198,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineBox box_new(PineContext C, PineChartPoint top_left, PineChartPoint bottom_right, PineColor border_color = default,
             double border_width = 1, string border_style = "style_solid", string extend = "none", string xloc = "bar_index",
-            PineColor bgcolor = default, string text = "", string text_size = "auto", PineColor text_color = default,
+            PineColor bgcolor = default, string text = "", PineSize text_size = default, PineColor text_color = default,
             string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default",
             bool force_overlay = false, double text_formatting = 0) =>
             box_new(C, X(top_left, xloc), top_left?.price ?? double.NaN, X(bottom_right, xloc), bottom_right?.price ?? double.NaN,
@@ -236,7 +236,7 @@ namespace QuantroLean.Pine.Runtime
         public static void box_set_extend(PineBox id, string extend) => Edit(id, b => b.Set("extend", extend));
         public static void box_set_text(PineBox id, string text) => Edit(id, b => b.Set("text", text));
         public static void box_set_text_color(PineBox id, PineColor text_color) => Edit(id, b => b.Set("text_color", text_color));
-        public static void box_set_text_size(PineBox id, string text_size) => Edit(id, b => b.Set("text_size", text_size));
+        public static void box_set_text_size(PineBox id, PineSize text_size) => Edit(id, b => b.Set("text_size", text_size.Or("auto")));
         public static void box_set_text_halign(PineBox id, string text_halign) => Edit(id, b => b.Set("text_halign", text_halign));
         public static void box_set_text_valign(PineBox id, string text_valign) => Edit(id, b => b.Set("text_valign", text_valign));
         public static void box_set_text_wrap(PineBox id, string text_wrap) => Edit(id, b => b.Set("text_wrap", text_wrap));
@@ -272,7 +272,7 @@ namespace QuantroLean.Pine.Runtime
         }
 
         public static void table_cell(PineTable table_id, double column, double row, string text = "", double width = 0, double height = 0,
-            PineColor text_color = default, string text_halign = "center", string text_valign = "center", string text_size = "normal",
+            PineColor text_color = default, string text_halign = "center", string text_valign = "center", PineSize text_size = default,
             PineColor bgcolor = default, string tooltip = null!, string text_font_family = "default", double text_formatting = 0)
         {
             var cell = Cell(table_id, column, row, "table.cell");
@@ -284,7 +284,7 @@ namespace QuantroLean.Pine.Runtime
             cell["text_color"] = text_color;
             cell["text_halign"] = text_halign;
             cell["text_valign"] = text_valign;
-            cell["text_size"] = text_size;
+            cell["text_size"] = text_size.Or("normal");
             cell["bgcolor"] = bgcolor;
             cell["tooltip"] = tooltip;
             cell["text_font_family"] = text_font_family;
@@ -304,7 +304,7 @@ namespace QuantroLean.Pine.Runtime
         public static void table_cell_set_height(PineTable table_id, double column, double row, double height = 0) => SetCell(table_id, column, row, "height", height, "table.cell_set_height");
         public static void table_cell_set_text_halign(PineTable table_id, double column, double row, string text_halign) => SetCell(table_id, column, row, "text_halign", text_halign, "table.cell_set_text_halign");
         public static void table_cell_set_text_valign(PineTable table_id, double column, double row, string text_valign) => SetCell(table_id, column, row, "text_valign", text_valign, "table.cell_set_text_valign");
-        public static void table_cell_set_text_size(PineTable table_id, double column, double row, string text_size = "normal") => SetCell(table_id, column, row, "text_size", text_size, "table.cell_set_text_size");
+        public static void table_cell_set_text_size(PineTable table_id, double column, double row, PineSize text_size = default) => SetCell(table_id, column, row, "text_size", text_size.Or("normal"), "table.cell_set_text_size");
         public static void table_cell_set_tooltip(PineTable table_id, double column, double row, string tooltip = null!) => SetCell(table_id, column, row, "tooltip", tooltip, "table.cell_set_tooltip");
         public static void table_cell_set_text_font_family(PineTable table_id, double column, double row, string text_font_family) => SetCell(table_id, column, row, "text_font_family", text_font_family, "table.cell_set_text_font_family");
         public static void table_cell_set_text_formatting(PineTable table_id, double column, double row, double text_formatting) => SetCell(table_id, column, row, "text_formatting", text_formatting, "table.cell_set_text_formatting");
