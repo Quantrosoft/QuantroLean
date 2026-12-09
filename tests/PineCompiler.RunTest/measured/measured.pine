@@ -173,4 +173,14 @@ array.push(svView, 77)
 check(array.size(svSrc) == 5 and array.get(svSrc, 3) == 77 and array.get(svSrc, 4) == 40, "a push to a slice inserts at the slice end")
 array.set(svSrc, 2, 55)
 check(array.size(svView) == 3 and array.get(svView, 1) == 55, "a change of the source shows in the slice")
+
+// Session strings of time() (PyneCore lib/__init__.py _parse_session_string and _parse_session_string_cached; the
+// reference v6, time(): "1000-1100,1400-1500:23456" highlights both ranges on workdays only): a string that does not
+// start with a digit is the symbol's own session, which holds every bar of the chart; a lone range runs every day;
+// several ranges without days run Monday to Friday; the days of a section apply to all its ranges.
+check(time(timeframe.period, "regular") == time and time(timeframe.period, "invalid") == time, "a session name is the symbol's session")
+check(not na(time(timeframe.period, "0000-0000")), "a lone range runs every day")
+weekend = dayofweek == dayofweek.saturday or dayofweek == dayofweek.sunday
+check(na(time(timeframe.period, "0000-0000,0000-0000")) == weekend, "ranges without days run Monday to Friday")
+check(na(time(timeframe.period, "0000-0000,0000-0000:1")) == (dayofweek != dayofweek.sunday), "the days apply to every range of the section")
 plot(close)

@@ -489,58 +489,175 @@ namespace QuantroLean.Pine.Runtime
             return s.Changed;
         }
 
-        /// <summary>Whether the bar's open time lies in a session string "HHMM-HHMM[:days],..." (days 1 = Sunday ...
-        /// 7 = Saturday; without days every day) in the given time zone, else the exchange's. Evidence: the user
-        /// manual, Concepts / Sessions ("Creating time-based sessions": the syntax, "0000-0000" = a 24-hour session
-        /// beginning at midnight, "1700-1700:23456" = the Monday session starts Sunday at 17:00, "24x7" = "0000-0000:1234567").
-        /// A named session ("regular", "extended") and a string of another form are not documented for time() and
-        /// time_close(); TradingView's handling is not measured yet, so they are refused.</summary>
+        /// <summary>
+        /// Whether the bar's open time lies in a session string (time(), time_close()), read in the given time zone,
+        /// else the exchange's. Evidence: the user manual, Concepts / Sessions (the syntax "HHMM-HHMM:days", days 1 =
+        /// Sunday ... 7 = Saturday, "0000-0000" a 24-hour session from midnight, "1700-1700:23456" the Monday session
+        /// starting Sunday at 17:00, "24x7"), and PyneCore lib/__init__.py (_parse_session_string,
+        /// _parse_session_ranges, _parse_session_days, _session_occurrences_opening_on), measured by PyneSys on
+        /// TradingView (CAPITALCOM:AAPL, BTCUSD and GOLD 10m, NASDAQ:AAPL 60m regular and extended, BINANCE:BTCUSDT
+        /// 30m and 60m, CAPITALCOM:BTCUSD with "UTC", 2025 and 2026):
+        /// - A string that is empty, blank or does not start with a digit ("regular", "invalid", "x", a time zone name)
+        ///   is the symbol's own session read in the time zone argument; "regular" names the regular hours and
+        ///   "extended" the extended ones. A bar of the chart lies in its own session; the regular hours on a chart of
+        ///   the extended ones are the symbol's session hours; the extended hours on a chart of the regular ones and
+        ///   the symbol's session read in another time zone are refused (the bars file carries neither).
+        /// - Sections joined by "|" (a trailing one ends the list), each "range[,range...][:days]" (a trailing comma
+        ///   ends the list). A lone range (no ":", "," or "|") runs every day; otherwise a section without days is the
+        ///   default section, which runs on the weekdays (2 to 6) no section names, and a later section naming a day
+        ///   replaces the earlier ones on that day. Two default sections, more than one ":" in a section, a range other
+        ///   than "DDDD-DDDD" and a day other than 1 to 7 halt the script.
+        /// - Both endpoints are minute counts (hours and minutes up to 99) taken modulo a day; a start at 24:00 or
+        ///   later is accepted only when, moved back a day, it opens a run of at most a day ending at the given end
+        ///   (00:00 read as 24:00).
+        /// - A run whose end is at or before its start (also "0000-0000") closes on the next day; its days name the day
+        ///   its last minute falls on (a run ending at 00:00 is its opening day's). A bar is in the session when its
+        ///   open lies in a run, [open, close).
+        /// </summary>
         private static bool InSession(PineContext C, string session, string timezone)
         {
-            if (string.IsNullOrEmpty(session))
-                return true;
-            if (session.Trim() == "24x7")
-                session = "0000-0000:1234567";
+            string spec = (session ?? "").Trim();
+            if (spec.Length == 0 || !char.IsAsciiDigit(spec[0]))
+            {
+                if (spec == "regular" && C.Symbol.Session == "extended")
+                    spec = C.Symbol.SessionHours;
+                else if (spec == "extended" && C.Symbol.Session != "extended")
+                    throw new PineNotSupportedException("the session \"extended\" on a chart of the regular hours (the run has no extended hours of the symbol)");
+                else
+                {
+                    // A symbol trading around the clock every day is in session in any time zone.
+                    if (!string.IsNullOrEmpty(timezone) && !ZoneOf(C, timezone).HasSameRules(C.Zone)
+                        && !(SessionRuns(C.Symbol.SessionHours) is [var all] && all.Start == all.End && all.Days == AllSessionDays))
+                        throw new PineNotSupportedException($"the symbol's own session read in the time zone \"{timezone}\" (the bars file does not carry the symbol's weekly hours)");
+                    return true;
+                }
+            }
+            var runs = SessionRuns(spec);
             var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
             var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(C.Bars.Time[C.Bar]), zone);
             int minute = local.Hour * 60 + local.Minute;
-            int dow = (int)local.DayOfWeek + 1;
-            foreach (var part in session.Split(','))
+            int dow = (int)local.DayOfWeek + 1, next = dow % 7 + 1;
+            foreach (var r in runs)
             {
-                var p = part.Trim();
-                string range = p, days = "";
-                int colon = p.IndexOf(':');
-                if (colon >= 0)
+                if (r.End > r.Start)
                 {
-                    range = p.Substring(0, colon);
-                    days = p.Substring(colon + 1);
-                }
-                if (range.Length != 9 || range[4] != '-' || !int.TryParse(range.AsSpan(0, 4), out int a)
-                    || !int.TryParse(range.AsSpan(5, 4), out int b) || a < 0 || b < 0 || a % 100 > 59 || b % 100 > 59)
-                    throw new PineNotSupportedException($"the session string \"{session}\" (only \"HHmm-HHmm:days\" and \"24x7\" "
-                        + "are documented for time() and time_close(); TradingView's handling of others is not measured yet)");
-                int start = a / 100 * 60 + a % 100, end = b / 100 * 60 + b % 100;
-                bool dayOk(int d) => days.Length == 0 || days.Contains((char)('0' + d));
-                if (start == 0 && end == 0)
-                {
-                    // "0000-0000": the whole day from midnight, on its own day.
-                    if (dayOk(dow))
+                    if (minute >= r.Start && minute < r.End && r.On(dow))
                         return true;
                 }
-                else if (start < end)
-                {
-                    if (minute >= start && minute < end && dayOk(dow))
-                        return true;
-                }
-                else
-                {
-                    // An overnight session ("1700-1700", "2200-0300") belongs to the day it ends on.
-                    if (minute >= start && dayOk(dow % 7 + 1) || minute < end && dayOk(dow))
-                        return true;
-                }
+                // A run past midnight: the one opening today (its day is tomorrow, unless it ends at 00:00) and the
+                // one that opened yesterday.
+                else if (minute >= r.Start && r.On(r.End == 0 ? dow : next) || minute < r.End && r.On(dow))
+                    return true;
             }
             return false;
         }
+
+        private const int AllSessionDays = 0b1111_1110;
+
+        private readonly record struct SessionRun(int Start, int End, int Days)
+        {
+            public bool On(int day) => (Days & (1 << day)) != 0;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SessionRun[]> s_sessionRuns = new(StringComparer.Ordinal);
+
+        private static SessionRun[] SessionRuns(string spec)
+        {
+            if (s_sessionRuns.TryGetValue(spec, out var cached))
+                return cached;
+            const int allDays = AllSessionDays, weekdays = 0b0111_1100; // bit d = day d (1 Sunday ... 7 Saturday)
+            var runs = new List<SessionRun>();
+            if (spec == "24x7")
+                runs.Add(new SessionRun(0, 0, allDays));
+            else if (spec.IndexOfAny(new[] { ':', ',', '|' }) < 0)
+            {
+                foreach (var (a, b) in SessionRanges(spec, spec))
+                    runs.Add(new SessionRun(a, b, allDays));
+            }
+            else
+            {
+                var sections = new List<string>(spec.Split('|'));
+                if (sections[^1].Length == 0)
+                    sections.RemoveAt(sections.Count - 1);
+                var parsed = new List<((int, int)[] Ranges, int Days)>();
+                bool hasDefault = false;
+                foreach (var section in sections)
+                {
+                    var parts = section.Split(':');
+                    if (parts.Length > 2)
+                        throw InvalidSession(spec);
+                    var ranges = SessionRanges(parts[0], spec);
+                    int days = 0;
+                    if (parts.Length == 1 || parts[1].Length == 0)
+                    {
+                        if (hasDefault)
+                            throw InvalidSession(spec);
+                        hasDefault = true;
+                    }
+                    else
+                    {
+                        foreach (char ch in parts[1])
+                        {
+                            if (ch < '1' || ch > '7')
+                                throw InvalidSession(spec);
+                            days |= 1 << (ch - '0');
+                        }
+                    }
+                    parsed.Add((ranges, days));
+                }
+                var own = new int[parsed.Count];
+                int claimed = 0;
+                for (int i = parsed.Count - 1; i >= 0; i--)
+                {
+                    if (parsed[i].Days != 0)
+                    {
+                        own[i] = parsed[i].Days & ~claimed;
+                        claimed |= parsed[i].Days;
+                    }
+                }
+                for (int i = 0; i < parsed.Count; i++)
+                {
+                    if (parsed[i].Days == 0)
+                        own[i] = weekdays & ~claimed;
+                    if (own[i] != 0)
+                        foreach (var (a, b) in parsed[i].Ranges)
+                            runs.Add(new SessionRun(a, b, own[i]));
+                }
+            }
+            return s_sessionRuns[spec] = runs.ToArray();
+        }
+
+        private static (int Start, int End)[] SessionRanges(string text, string spec)
+        {
+            if (text.Length == 0)
+                return Array.Empty<(int, int)>();
+            var entries = new List<string>(text.Split(','));
+            if (entries[^1].Length == 0)
+                entries.RemoveAt(entries.Count - 1);
+            var ranges = new (int, int)[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var e = entries[i];
+                if (e.Length != 9 || e[4] != '-')
+                    throw InvalidSession(spec);
+                for (int k = 0; k < 9; k++)
+                    if (k != 4 && !char.IsAsciiDigit(e[k]))
+                        throw InvalidSession(spec);
+                int start = (e[0] - '0') * 600 + (e[1] - '0') * 60 + (e[2] - '0') * 10 + (e[3] - '0');
+                int end = (e[5] - '0') * 600 + (e[6] - '0') * 60 + (e[7] - '0') * 10 + (e[8] - '0');
+                if (start >= 1440)
+                {
+                    int endOfRun = end == 0 ? 1440 : end;
+                    if (!(start - 1440 < endOfRun && endOfRun <= start && start < 2880))
+                        throw InvalidSession(spec);
+                }
+                ranges[i] = (start % 1440, end % 1440);
+            }
+            return ranges;
+        }
+
+        // TradingView halts the script on a malformed session (measured by PyneSys); its message is not recorded.
+        private static PineRuntimeException InvalidSession(string spec) => new($"Invalid session specification: \"{spec}\".");
     }
 
     // The ta.* variables, each computed over all bars when first read (they depend only on the bars).

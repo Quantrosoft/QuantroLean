@@ -308,7 +308,14 @@ names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year
 (`PineRuntime/Library/DateString.cs`). The na string is `""`, as PyneSys measured on TradingView (PyneCore
 `types/na.py`, `lib/string.py`): `na("")` is true, `na == ""`, and the `str.*` functions read an na argument as `""`
 (`str.contains("abc", na)` is true); `str.substring`, `str.replace`, `str.split` with an empty separator and
-`str.format_time(na)` follow the cases measured there. Every such case is checked by
+`str.format_time(na)` follow the cases measured there. The session strings of `time()` and `time_close()` follow the
+reference manual and PyneSys's measurements (PyneCore `lib/__init__.py`, `_parse_session_string` and
+`_session_occurrences_opening_on`): sections joined by `|`, each `range[,range...][:days]`; a lone range runs every
+day, a section without days on the weekdays no other section names; endpoints are minute counts modulo a day; a run
+past midnight is named by the day of its last minute; a malformed string halts the script; a string that does not
+start with a digit (`"regular"`, a time zone name) is the symbol's own session. That session read in another time zone
+than the exchange's (unless the symbol trades around the clock) and `"extended"` on a chart of the regular hours are
+refused: the bars file carries neither the symbol's weekly hours nor its extended ones. Every such case is checked by
 `tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`, step 12).
 
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open

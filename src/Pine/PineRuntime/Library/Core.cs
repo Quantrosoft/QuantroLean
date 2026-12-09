@@ -523,9 +523,11 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>str.split. The reference manual says only that the string is divided into the substrings
         /// between the separators; whether TradingView keeps an empty substring (two separators in a row, or one at
-        /// either end) is not measured yet, so a split that gives one is refused. A published script whose input
-        /// defaults all end with the separator and that reads fields of every part (bb9bb5712ba7) suggests that
-        /// TradingView drops them, which is not proof.</summary>
+        /// either end) is not settled, so a split that gives one is refused. PyneCore's tests
+        /// (tests/t01_lib/t05_string/test_001_str.py:125-133) keep them and give [""] for split("", ","), noted as
+        /// matching TradingView; a published script whose input defaults all end with the separator and that reads
+        /// field 1 of every part behind a size check (bb9bb5712ba7) could not run on TradingView under both of those
+        /// rules. The two sources disagree, so it stays refused until it is measured on TradingView.</summary>
         public static PineArray<string?> str_split(string? @string, string? separator)
         {
             @string ??= "";
