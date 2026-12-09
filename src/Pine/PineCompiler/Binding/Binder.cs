@@ -218,7 +218,9 @@ namespace QuantroLean.Pine.Binding
             {
                 if (statement is not ExpressionStatement { Expression: CallExpression { Callee: NameExpression { Name: "indicator" or "strategy" or "library" } } call })
                     continue;
-                if (call.Arguments.FirstOrDefault(a => a.Name == "dynamic_requests")?.Value is LiteralExpression { Kind: LiteralKind.Bool } literal)
+                // The last one when it is given twice by name (the generator takes the last value for a v5
+                // strategy() and refuses any other declaration whose two values differ).
+                if (call.Arguments.LastOrDefault(a => a.Name == "dynamic_requests")?.Value is LiteralExpression { Kind: LiteralKind.Bool } literal)
                     return literal.Text == "true";
                 break;
             }

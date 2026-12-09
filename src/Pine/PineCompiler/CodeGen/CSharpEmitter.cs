@@ -1394,6 +1394,7 @@ namespace QuantroLean.Pine.CodeGen
             }
             var parameters = f.Parameters;
             var assigned = new List<(Expression Value, Code Code)>?[parameters.Count];
+            var byName = new bool[parameters.Count];
             int next = 0;
             RequestFlow.Site? site = null;
             if (f.Name is "request.security" or "request.security_lower_tf")
@@ -1430,9 +1431,16 @@ namespace QuantroLean.Pine.CodeGen
                         return new Code("default", type);
                     }
                 }
-                // An argument given twice (by position and by name, or twice by name) compiles on TradingView, but
-                // which of the two values it uses is not measured: the call runs only when both are the same code.
+                // An argument given twice (by position and by name, or twice by name) compiles on TradingView. Measured:
+                // a v5 strategy() given an argument twice by name takes the last value. PyneSys' "Pyne in the Wild"
+                // report verified the strategies "AI Volume Supertrend - Strategy [presentTrading]" (eaTIyEty) and
+                // "Double AI Super Trend Trading - Strategy [PresentTrading]" (hLZPT7it) trade by trade and bit-exact
+                // against TradingView; both pass default_qty_type = strategy.cash and then default_qty_type =
+                // strategy.percent_of_equity (default_qty_value = 10), and PyneComp compiled them with percent of
+                // equity. Which value any other call uses is not measured: it runs only when both are the same code.
                 bool twice = !parameters[index].Variadic && assigned[index] is not null;
+                bool lastWins = twice && argName is not null && byName[index] && f.Name == "strategy" && VersionOf(call) == 5;
+                byName[index] = argName is not null;
                 if (twice && site is not null && parameters[index].Name == "expression")
                 {
                     Unsupported(call, $"'{f.Name}' given the argument 'expression' twice (which one TradingView requests is not measured)");
@@ -1443,7 +1451,7 @@ namespace QuantroLean.Pine.CodeGen
                 Code code = site is not null && parameters[index].Name == "expression"
                     ? site.Evaluated ? EmitRequestMethod(value, b, site.Number) : EmitLambda(value, b)
                     : EmitExpr(value, b);
-                if (twice && assigned[index]![0].Code.Text != code.Text)
+                if (twice && !lastWins && assigned[index]![0].Code.Text != code.Text)
                 {
                     Unsupported(call, $"'{f.Name}' given the argument '{parameters[index].Name}' twice with different values (which one TradingView uses is not measured)");
                     return new Code("default", type);

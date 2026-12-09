@@ -308,7 +308,12 @@ reference multiplies by 100, the v5 reference does not; PyneCore multiplies), `n
 CE10123, as the pine-tools regression tests probed on TradingView record); a field declared twice in a `type` is
 CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)`, an argument of
 `str.format`), a field given twice to `new()`, a `str.match` pattern .NET cannot parse and a time outside the years 1
-to 9999 are refused (not measured). The v6 names newer than the generated catalog bind as the reference types them:
+to 9999 are refused (not measured). An argument given twice (by position and by name, or twice by name) with two
+different values is refused as well, except in a v5 `strategy()` given an argument twice by name: it takes the last
+value (PyneSys' "Pyne in the Wild" report verified two such strategies trade by trade and bit-exact against TradingView,
+"AI Volume Supertrend - Strategy [presentTrading]" and "Double AI Super Trend Trading - Strategy [PresentTrading]",
+which pass `default_qty_type = strategy.cash` and then `default_qty_type = strategy.percent_of_equity`).
+The v6 names newer than the generated catalog bind as the reference types them:
 `aggressor_side` is `na` (refused on a tick chart, where TradingView knows the aggressor), `syminfo.main_tickerid` is
 the chart's ticker also inside a requested context, `syminfo.current_contract` is `na` (refused on a continuous
 futures symbol), `strategy.closedtrades.first_index` is 0 below the manual's trade limit of 9000 and a closed trade
