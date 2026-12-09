@@ -263,7 +263,17 @@ relation unequal beyond the tolerance; `rising`, `falling`, `cmo`, `mfi` and `rs
 within it is zero and saturates the result; an `mfi` change within it counts on neither side, an `na` change on both);
 `ema` and `rma` skip an `na` bar whole; `variance`, `stdev` and `correlation` use the measured formulas with their
 clamps at zero; `rci` ranks values within 1e-10 of a tie group's smallest member alike and correlates the ranks with
-the bar offsets. `timestamp(dateString)` reads the
+the bar offsets; `percentrank` counts a previous value within the tolerance above the current one. `math.round` and
+`math.round_to_mintick` follow PyneCore `lib/math.py`: a precision of 0 or below rounds to an integer, a positive one
+rounds only the fraction, a near tie is decided on the exact product with the tolerance, the tick grid comes from
+`pricescale` and `minmove`; a fractional or `na` precision is refused (TradingView takes 10^-precision from its own
+runtime's `pow`, which matched .NET's at every integral precision and differed at one of 1601 fractional ones in a
+local JVM check). The `array.*` functions follow PyneCore `lib/array.py`: an `na` index reads `na` (`get`), changes
+nothing (`set`, `remove` on a number array) or appends (`insert`); `remove` with an `na` index on a string or
+user-defined-type array removes the head, on other element types it is refused; `slice` and `fill` take `na` bounds
+as the array's ends and halt on bounds outside it; `includes`/`indexof`/`lastindexof` compare with the tolerance (an
+`na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. `timestamp(dateString)`
+reads the
 reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
 `core/datetime.py`): month words by their first three letters ("Sept", "Janv"), leading words skipped, RFC 2822 zone
 names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year-month, numeric dates month first

@@ -91,13 +91,17 @@ namespace QuantroLean.Pine.Runtime
                 return Na<T>.Value;
             // At() first: it reports an na array; `id.Items[At(...)]` would read id.Items before the call.
             int i = At(id!, index, "array.get");
-            return id.Items[i];
+            return id!.Items[i];
         }
 
+        /// <summary>array.set; an na index is a no-op, on an empty array too (measured on TradingView by PyneSys,
+        /// PyneCore lib/array.py set(): "set([10, 20, 30, 40], na, 99) -> 10,20,30,40").</summary>
         public static void array_set<T>(PineArray<T> id, double index, T value)
         {
-            int i = At(id, index, "array.set");
-            id.Items[i] = value;
+            if (double.IsNaN(index) && id is not null)
+                return;
+            int i = At(id!, index, "array.set");
+            id!.Items[i] = value;
         }
 
         public static T array_first<T>(PineArray<T> id)
@@ -125,8 +129,13 @@ namespace QuantroLean.Pine.Runtime
         {
             Need(id, "array.insert");
             int n = id.Items.Count;
+            // An na index appends (measured on TradingView by PyneSys, PyneCore lib/array.py insert():
+            // "insert([10, 20, 30, 40], na, 77) -> 10,20,30,40,77", "insert(array.new_int(), na, 77) -> 77").
             if (double.IsNaN(index))
-                throw new PineNotSupportedException("array.insert() with an na index (TradingView's handling is not measured yet)");
+            {
+                id.Items.Add(value);
+                return;
+            }
             int i = (int)index;
             int j = i < 0 ? i + n : i;
             if (j < 0 || j > n)
@@ -152,21 +161,45 @@ namespace QuantroLean.Pine.Runtime
             return v;
         }
 
+        /// <summary>array.remove. An na index, as PyneSys measured it on TradingView (PyneCore lib/array.py remove()):
+        /// on a number array it removes nothing and returns na ("remove([10, 20, 30, 40], na) -> NaN, array
+        /// unchanged"), on a string or user-defined-type array it is index 0 and removes the head. Other element types
+        /// with an na index are refused (not measured).</summary>
         public static T array_remove<T>(PineArray<T> id, double index)
         {
-            int i = At(id, index, "array.remove");
-            var v = id.Items[i];
+            if (double.IsNaN(index) && id is not null)
+            {
+                if (typeof(T) == typeof(double))
+                    return Na<T>.Value;
+                if (typeof(T) == typeof(string) || IsUserType(typeof(T)))
+                    index = 0;
+                else
+                    throw new PineNotSupportedException($"array.remove() with an na index on an array of {typeof(T).Name} (not measured on TradingView)");
+            }
+            int i = At(id!, index, "array.remove");
+            var v = id!.Items[i];
             id.Items.RemoveAt(i);
             return v;
         }
 
         public static void array_clear<T>(PineArray<T> id) => Need(id, "array.clear").Items.Clear();
 
+        /// <summary>A class the code generator made for a user-defined type (it has the generated copy method).</summary>
+        private static bool IsUserType(Type t) => t.IsClass && t.GetMethod("__Copy") is not null;
+
+        /// <summary>array.fill with the bounds PyneSys measured on TradingView (PyneCore lib/array.py fill(), array [10,
+        /// 20, 30, 40]): an na index_from is 0 and an na index_to the size; index_from must address an element and
+        /// index_to lie in 0..size, else the script halts ("fill(a, 5, 0, 99)", "fill(a, 5, 4, 4)", an empty array);
+        /// a negative bound is not counted from the end; reversed bounds are a silent no-op.</summary>
         public static void array_fill<T>(PineArray<T> id, T value, double index_from = 0, double index_to = double.NaN)
         {
             int n = Need(id, "array.fill").Items.Count;
-            int from = double.IsNaN(index_from) ? 0 : Math.Clamp((int)index_from, 0, n);
-            int to = double.IsNaN(index_to) ? n : Math.Clamp((int)index_to, 0, n);
+            int from = double.IsNaN(index_from) ? 0 : (int)index_from;
+            int to = double.IsNaN(index_to) ? n : (int)index_to;
+            if (from < 0 || from >= n)
+                throw new PineRuntimeException($"In 'array.fill()' function. Index {from} is out of bounds, array size is {n}.");
+            if (to < 0 || to > n)
+                throw new PineRuntimeException($"In 'array.fill()' function. Index {to} is out of bounds, array size is {n}.");
             for (int i = from; i < to; i++)
                 id.Items[i] = value;
         }
@@ -179,12 +212,21 @@ namespace QuantroLean.Pine.Runtime
             return id1;
         }
 
+        /// <summary>array.slice with the bounds PyneSys measured on TradingView (PyneCore lib/array.py slice(), array
+        /// [10, 20, 30, 40]): an na index_from is 0 and an na index_to the size; index_from must address an element and
+        /// index_to lie in 0..size ("slice(a, 4, 4)" and an empty array halt, "slice(a, 1, 1)" is empty); index_to
+        /// below index_from halts with its own error.</summary>
         public static PineArray<T> array_slice<T>(PineArray<T> id, double index_from, double index_to)
         {
             int n = Need(id, "array.slice").Items.Count;
-            int from = (int)index_from, to = (int)index_to;
-            if (from < 0 || to > n || from > to)
+            int from = double.IsNaN(index_from) ? 0 : (int)index_from;
+            int to = double.IsNaN(index_to) ? n : (int)index_to;
+            if (from < 0 || from >= n)
                 throw new PineRuntimeException($"In 'array.slice()' function. Index {from} is out of bounds, array size is {n}.");
+            if (to < 0 || to > n)
+                throw new PineRuntimeException($"In 'array.slice()' function. Index {to} is out of bounds, array size is {n}.");
+            if (to < from)
+                throw new PineRuntimeException($"In 'array.slice()' function. The index_from ({from}) is greater than the index_to ({to}).");
             // TradingView documents the slice as a shallow copy; a copy is taken here (writes through a slice into
             // the source are not reproduced).
             return new PineArray<T>(id.Items.GetRange(from, to - from));
@@ -192,8 +234,11 @@ namespace QuantroLean.Pine.Runtime
 
         // ---- search ----
 
+        /// <summary>The equality of array.includes / indexof / lastindexof: numbers under Pine's comparison tolerance,
+        /// so na and an infinity are never found (measured on TradingView by PyneSys, PyneCore lib/array.py, probes
+        /// m548/m551, and core/pine_compare.py equal()).</summary>
         static bool Same<T>(T a, T b) => a is double x && b is double y
-            ? x == y || double.IsNaN(x) && double.IsNaN(y)
+            ? G.Eq(x, y)
             : EqualityComparer<T>.Default.Equals(a, b);
 
         public static bool array_includes<T>(PineArray<T> id, T value) => Need(id, "array.includes").Items.Any(x => Same(x, value));
@@ -387,12 +432,27 @@ namespace QuantroLean.Pine.Runtime
             return v < 0 ? double.NaN : Math.Sqrt(v);
         }
 
+        /// <summary>array.covariance as PyneSys measured it on TradingView (PyneCore lib/array.py, BINANCE:BTCUSDT 30m,
+        /// every bar bit-identical): a pair with an na on either side is dropped and the divisor counts the pairs left;
+        /// both means first, then the co-moment summed front to back; one pair is 0 biased and na unbiased. Arrays of
+        /// different sizes are refused (not measured).</summary>
         public static double array_covariance(PineArray<double> id1, PineArray<double> id2, bool biased = true)
         {
-            var a = Num(id1, "array.covariance");
-            var b = Num(id2, "array.covariance");
+            var all1 = Num(id1, "array.covariance");
+            var all2 = Num(id2, "array.covariance");
+            if (all1.Count != all2.Count)
+                throw new PineNotSupportedException("array.covariance() of arrays of different sizes (not measured on TradingView)");
+            var a = new List<double>();
+            var b = new List<double>();
+            for (int i = 0; i < all1.Count; i++)
+            {
+                if (double.IsNaN(all1[i]) || double.IsNaN(all2[i]))
+                    continue;
+                a.Add(all1[i]);
+                b.Add(all2[i]);
+            }
             int n = a.Count;
-            if (n == 0 || n != b.Count || !biased && n < 2)
+            if (n == 0 || !biased && n < 2)
                 return double.NaN;
             double ma = Sum(a) / n, mb = Sum(b) / n, s = 0;
             for (int i = 0; i < n; i++)
@@ -409,19 +469,27 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineArray<double> array_abs(PineArray<double> id) => new(Num(id, "array.abs").Select(Math.Abs));
 
-        // Documented: the percentage of elements less than or equal to the element at index (the element itself
-        // excluded from the count base, as ta.percentrank does over its window).
+        /// <summary>array.percentrank as PyneSys measured it on TradingView (PyneCore lib/array.py, FX:EURUSD 240): an
+        /// na index is index 0; an empty array is na; an index outside 0..size-1 halts (no counting from the end); a
+        /// one-element array is na, an na element at the index too; otherwise (count - 1) * 100 / (size - 1) with count
+        /// the non-na elements at or below it, compared with the tolerance (measured through ta.percentrank, probe
+        /// m548), na elements still counting toward the size.</summary>
         public static double array_percentrank(PineArray<double> id, double index)
         {
             var a = Num(id, "array.percentrank");
-            double v = a[At(id, index, "array.percentrank")];
-            if (a.Count < 2)
+            int i = double.IsNaN(index) ? 0 : (int)index;
+            if (a.Count == 0)
                 return double.NaN;
-            int le = 0;
-            for (int i = 0; i < a.Count; i++)
-                if (i != (int)index && a[i] <= v)
-                    le++;
-            return 100.0 * le / (a.Count - 1);
+            if (i < 0 || i >= a.Count)
+                throw new PineRuntimeException($"In 'array.percentrank()' function. Index {i} is out of bounds, array size is {a.Count}.");
+            double v = a[i];
+            if (a.Count == 1 || double.IsNaN(v))
+                return double.NaN;
+            int count = 0;
+            foreach (var x in a)
+                if (!double.IsNaN(x) && (x <= v || x - v <= G.Epsilon))
+                    count++;
+            return (count - 1) * 100.0 / (a.Count - 1);
         }
 
         public static double array_percentile_nearest_rank(PineArray<double> id, double percentage)

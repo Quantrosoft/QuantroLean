@@ -654,9 +654,11 @@ namespace QuantroLean.Pine.Runtime
             int n = TaMath.Len(length);
             if (n <= 0 || h.Count <= n || double.IsNaN(source))
                 return double.NaN;
+            // A previous value at most 1e-10 above the current one counts as at or below it (measured on TradingView by
+            // PyneSys, PyneCore lib/array.py percentrank, probe m548).
             int count = 0;
             for (int k = 1; k <= n; k++)
-                if (h[k] <= source)
+                if (h[k] <= source || h[k] - source <= G.Epsilon)
                     count++;
             return 100.0 * count / n;
         }

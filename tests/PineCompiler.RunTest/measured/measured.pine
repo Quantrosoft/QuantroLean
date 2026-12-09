@@ -87,6 +87,39 @@ for i = 0 to 5 by naStep
     once += 1
 check(once == 1, "an na step runs one iteration")
 
+// math.round: a precision of 0 or below rounds to an integer, ties away from zero, the fraction compared exactly; a
+// positive precision rounds only the fraction, a near tie decided on the exact product with the tolerance
+// (PyneCore lib/math.py).
+check(math.round(1234.5678, -2) == 1235, "math.round(1234.5678, -2) is 1235")
+check(math.round(2.5, -3) == 3 and math.round(-2.5) == -3, "ties go away from zero")
+check(math.round(452523.49999999994) == 452523, "math.round(452523.49999999994) is 452523")
+check(math.round(1.005, 2) == 1.01, "math.round(1.005, 2) is 1.01")
+check(str.tostring(math.round(13.887175, 5)) == "13.88718", "math.round(13.887175, 5) rounds up")
+check(str.tostring(math.round(63.986275, 5)) == "63.98627", "math.round(63.986275, 5) rounds down")
+
+// Array indexes and searches (PyneCore lib/array.py): an na index reads na, sets nothing, removes nothing from a number
+// array and appends on insert; slice and fill take na bounds as the ends; searches compare with the tolerance.
+c = array.from(10.0, 20.0, 30.0, 40.0)
+check(na(array.get(c, na)), "array.get(a, na) is na")
+array.set(c, na, 99)
+check(array.sum(c) == 100, "array.set(a, na, 99) sets nothing")
+check(na(array.remove(c, na)) and array.size(c) == 4, "array.remove(a, na) removes nothing")
+array.insert(c, na, 77)
+check(array.size(c) == 5 and array.last(c) == 77, "array.insert(a, na, 77) appends")
+array.pop(c)
+check(array.size(array.slice(c, na, 2)) == 2 and array.size(array.slice(c, 1, na)) == 3, "array.slice with na bounds")
+check(array.size(array.slice(c, 1, 1)) == 0, "array.slice(a, 1, 1) is empty")
+array.fill(c, 5, 1, na)
+check(array.get(c, 0) == 10 and array.get(c, 3) == 5, "array.fill(a, 5, 1, na) fills to the end")
+d = array.from(1.0, 2.0 + 5e-11, 3.0)
+check(array.indexof(d, 2.0) == 1 and array.includes(d, 2.0), "array.indexof finds within the tolerance")
+e = array.from(na, 1.0)
+check(array.indexof(e, na) == -1, "array.indexof does not find na")
+check(array.percentrank(array.from(10.0, 20.0, 30.0, 40.0), na) == 0, "array.percentrank(a, na) is index 0")
+check(na(array.percentrank(array.new_float(0), 0)), "array.percentrank of an empty array is na")
+check(array.percentrank(array.from(5.0, 5.0 + 5e-11, 5.0 + 5e-11), 0) == 100, "array.percentrank compares with the tolerance")
+check(array.covariance(array.from(1.0, na, 3.0), array.from(2.0, 7.0, 6.0)) == 2, "array.covariance drops na pairs")
+
 // ta.crossover keeps the relation of the last bar where both sources were defined (PyneCore lib/ta.py).
 float s1 = bar_index == 0 ? 1.0 : bar_index == 1 ? na : 3.0
 co = ta.crossover(s1, 2.0)

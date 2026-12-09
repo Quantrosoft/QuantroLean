@@ -287,25 +287,82 @@ namespace QuantroLean.Pine.Runtime
         public static double math_todegrees(double radians) => radians * 180 / Math.PI;
         public static double math_toradians(double degrees) => degrees * Math.PI / 180;
 
-        /// <summary>math.round(): half away from zero; with a precision, to that many decimals.</summary>
+        /// <summary>math.round(): to an integer, ties away from zero, the fraction compared exactly (measured on
+        /// TradingView by PyneSys, PyneCore lib/math.py: 452523.49999999994 is 452523, 2.5 is 3, -2.5 is -3).</summary>
         public static double math_round(double number) =>
             double.IsFinite(number) ? Math.Round(number, MidpointRounding.AwayFromZero) : double.NaN;
 
-        public static double math_round(double number, double precision)
+        /// <summary>The tolerance of a tie when rounding to decimals or ticks (<see cref="G.Epsilon"/>).</summary>
+        private const double RoundTieTolerance = 1e-10;
+
+        /// <summary>Whether a non-negative value rounds up from <paramref name="units"/> (its floor): above the tie,
+        /// or at most 1e-10 below it, measured on the exact value <paramref name="scaled"/> + <paramref name="error"/>
+        /// (the double product and its rounding error). Away from the tie the double decides.</summary>
+        private static bool RoundsUp(double scaled, double error, double units)
         {
-            if (!double.IsFinite(number) || double.IsNaN(precision))
-                return double.NaN;
-            int p = (int)precision;
-            if (p <= 15 && p >= 0)
-                return Math.Round(number, p, MidpointRounding.AwayFromZero);
-            double f = Math.Pow(10, p);
-            return Math.Round(number * f, MidpointRounding.AwayFromZero) / f;
+            double offset = scaled - units - 0.5;
+            double slack = 1e-9 + scaled * 1.8e-15;
+            if (offset > -slack && offset < slack)
+                return offset + error >= -RoundTieTolerance;
+            return offset > 0;
         }
 
+        /// <summary>math.round(number, precision) as PyneSys measured it on TradingView (PyneCore lib/math.py, probes
+        /// mr1-mr14, mrp1, mrp2): a precision of 0 or below rounds to an integer (1234.5678 at -2 is 1235); a positive
+        /// one keeps the integer part and rounds only the fraction, i + round(f * s) / s with s = 1 / 10^-precision,
+        /// the tie decided on the exact product with the 1e-10 tolerance (13.887175 at 5 rounds up, 63.986275 at 5
+        /// down); above 16 the precision is 16; a negative result rounded to nothing is 0. A fractional precision is
+        /// refused: TradingView takes 10^-precision from its runtime's pow, which this runtime's pow matches at every
+        /// integral precision but not at every fractional one. An na precision is refused (not measured).</summary>
+        public static double math_round(double number, double precision)
+        {
+            if (double.IsNaN(precision))
+                throw new PineNotSupportedException("math.round() with an na precision (not measured on TradingView)");
+            if (precision > 0 && precision < 16 && precision != Math.Floor(precision))
+                throw new PineNotSupportedException("math.round() with a fractional precision (TradingView's runtime pow is not reproduced)");
+            if (!double.IsFinite(number))
+                return double.NaN;
+            bool negative = number < 0;
+            double magnitude = negative ? -number : number;
+            if (precision <= 0)
+                return math_round(number);
+            double p = Math.Min(precision, 16);
+            double scale = 1.0 / Math.Pow(10.0, -p);
+            double fraction = magnitude % 1.0;
+            double scaled = fraction * scale;
+            double units = Math.Floor(scaled);
+            if (RoundsUp(scaled, Math.FusedMultiplyAdd(fraction, scale, -scaled), units))
+                units += 1;
+            double value = magnitude - fraction + units / scale;
+            return negative ? 0.0 - value : value;
+        }
+
+        /// <summary>math.round_to_mintick as PyneSys measured it on TradingView (PyneCore lib/math.py, BINANCE:BTCUSDT
+        /// 30m): the position on the tick grid is number * pricescale / minmove (the integer pair, not the double
+        /// mintick), rounded half away from zero with the tie decided on the exact product with the 1e-10 tolerance
+        /// (19999.585 rounds up at 8.7e-11 below the tie, 16384.245 down at 1.0e-10), and the result is units *
+        /// minmove / pricescale.</summary>
         public static double math_round_to_mintick(PineContext C, double number)
         {
-            double t = C.syminfo_mintick;
-            return double.IsFinite(number) ? Math.Round(number / t, MidpointRounding.AwayFromZero) * t : double.NaN;
+            if (!double.IsFinite(number))
+                return double.NaN;
+            double pricescale = C.syminfo_pricescale, minmove = C.syminfo_minmove;
+            bool negative = number < 0;
+            double magnitude = negative ? -number : number;
+            double product = magnitude * pricescale;
+            double error = Math.FusedMultiplyAdd(magnitude, pricescale, -product);
+            double scaled = product / minmove;
+            double units = Math.Floor(scaled);
+            // The exact position is (product + error) / minmove; near the tie (product - (units + 0.5) * minmove) is
+            // exact, so the offset in grid units is that plus the error, over minmove.
+            double offset = scaled - units - 0.5;
+            double slack = 1e-6 + scaled * 1.8e-15;
+            bool up = offset > -slack && offset < slack
+                ? (product - (units + 0.5) * minmove + error) / minmove >= -RoundTieTolerance
+                : offset > 0;
+            if (up)
+                units += 1;
+            return (negative ? -units : units) * minmove / pricescale;
         }
 
         /// <summary>math.max/min: na if any argument is na. Evidence: OpenPineScript's TradingView golden log
