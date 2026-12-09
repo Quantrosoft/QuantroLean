@@ -33,12 +33,8 @@ namespace QuantroLean.Pine.Runtime
         public bool Deleted;
         public Dictionary<string, object?>? Props;
 
-        public void Set(string name, object? value)
-        {
-            if (Deleted)
-                return;
+        public void Set(string name, object? value) =>
             (Props ??= new Dictionary<string, object?>(StringComparer.Ordinal))[name] = value;
-        }
 
         public object? Get(string name) => Props is not null && Props.TryGetValue(name, out var v) ? v : null;
 

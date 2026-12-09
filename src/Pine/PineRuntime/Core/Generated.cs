@@ -113,15 +113,19 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineNotSupportedException("request.security_lower_tf of a tuple of more than 7 elements");
             if (rows is null)
                 return (TResult)Activator.CreateInstance(typeof(TResult), new object?[arrayTypes.Length])!;
-            var arrays = new object[arrayTypes.Length];
-            for (int i = 0; i < arrays.Length; i++)
-                arrays[i] = Activator.CreateInstance(arrayTypes[i])!;
+            var lists = new IList[arrayTypes.Length];
+            for (int i = 0; i < lists.Length; i++)
+                lists[i] = (IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>).MakeGenericType(arrayTypes[i].GetGenericArguments()[0]))!;
             foreach (var row in rows.Items)
             {
                 var tuple = (ITuple)row!;
-                for (int i = 0; i < arrays.Length; i++)
-                    ((IList)arrayTypes[i].GetField("Items")!.GetValue(arrays[i])!).Add(tuple[i]);
+                for (int i = 0; i < lists.Length; i++)
+                    lists[i].Add(tuple[i]);
             }
+            // Each array is built from its finished list (PineArray(IEnumerable<T>)), not filled through Items.
+            var arrays = new object[arrayTypes.Length];
+            for (int i = 0; i < arrays.Length; i++)
+                arrays[i] = Activator.CreateInstance(arrayTypes[i], lists[i])!;
             return (TResult)Activator.CreateInstance(typeof(TResult), arrays)!;
         }
     }

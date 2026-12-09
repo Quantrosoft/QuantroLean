@@ -28,13 +28,16 @@ stays outside this repository and is passed by path.
     pineforge_parity.py prepare <corpus> <work>
         writes the 15-minute chart (900-second buckets of the 1-minute bars: first open, highest high, lowest low,
         last close, summed volume) as run-test bars with their symbol (<csv>.json), the copies the probes start from
-        (a probe's `inputs.json` `ohlcv_start_ms`; a Deep Backtesting capture from 2025-04-01 that names none starts
-        on 2025-03-31 00:00 UTC like those that do), the 1-minute feed for the probes that read a lower timeframe, one
-        folder of probes per chart (<work>/probes/<chart>/<probe>/strategy.pine) and <work>/runs.txt, one run-test
-        argument list per chart (--bars, --feed, the folder).
+        (series_starts: a probe's `inputs.json` `ohlcv_start_ms` when it is a capture start, else each of the corpus's
+        capture starts that lies before TradingView's first entry, or the whole feed where none does, and the UTC
+        midnight of that entry's day), the 1-minute feed for the probes that read a lower
+        timeframe, one folder of probes per chart and start (<work>/probes/<key>/<probe>/strategy.pine) and
+        <work>/runs.txt, one run-test argument list per folder (--bars, --trades <work>/trades/<key>, --feed, the
+        folder).
     pineforge_parity.py compare <corpus> <work> [--details N]
-        reads <work>/trades/<probe>__strategy.csv (the run test's --trades) and every probe's TradingView list, and
-        prints one line per probe and a summary.
+        reads <work>/trades/<key>/<probe>__strategy.csv (the run test's --trades) and every probe's TradingView list,
+        takes per probe the start under which the run has the fewest trades before TradingView's first entry (the
+        earliest on a tie), and prints one line per probe with that start and a summary.
 
 Matching: TradingView's times are the chart's wall clock (the probe's `tv_trades_csv_tz`, else UTC+8, as the corpus
 documents); the window is TradingView's first entry to its last time, trades of ours outside it are counted apart.
@@ -50,7 +53,6 @@ import bisect
 import csv
 import decimal
 import json
-import re
 import shutil
 import statistics
 import sys
@@ -83,21 +85,45 @@ def probes(corpus):
             yield d, meta
 
 
-# The corpus's Deep Backtesting captures from 2025-04-01: the probes that say so in their notes and name their series
-# start in inputs.json all name 2025-03-31 00:00 UTC (ohlcv_start_ms 1743379200000, 19 probes); the others with the
-# same note start there too.
-DEEP_FROM_20250401 = re.compile(r"Deep Backtesting (custom range |from |range: )2025-04-01")
-DEEP_FROM_20250401_MS = 1743379200000
+# The series starts of the corpus's TradingView captures that the probes name (inputs.json ohlcv_start_ms):
+# 2025-03-31 00:00 UTC (38 probes) and 2025-04-05 00:00 UTC (7 probes).
+CAPTURE_STARTS = (1743379200000, 1743811200000)
 
 
-def series_start(d, meta):
-    """The first bar TradingView ran the probe on (UNIX ms), or None for the whole feed."""
-    if meta.get("ohlcv_start_ms"):
-        return meta["ohlcv_start_ms"]
-    notes = meta.get("_comment", "")
-    if (d / "README.md").exists():
-        notes += " " + (d / "README.md").read_text(encoding="utf-8")
-    return DEEP_FROM_20250401_MS if DEEP_FROM_20250401.search(notes) else None
+def tv_first_entry_ms(d, meta):
+    tv_csv = d / meta.get("tv_trades_csv", "tv_trades.csv")
+    if not tv_csv.exists():
+        return None
+    tv = tv_trades(tv_csv, ZONES[meta.get("tv_trades_csv_tz", "utc_plus_8")])
+    entries = [t["entry_time"] for t in tv if "entry_time" in t]
+    return int(min(entries).timestamp() * 1000) if entries else None
+
+
+def series_starts(d, meta):
+    """The first bars TradingView may have run the probe on (UNIX ms; None = the whole feed): the probe's own
+    ohlcv_start_ms when it is a capture start, else every capture start before TradingView's first entry, or the whole
+    feed where none is, and the UTC midnight of that entry's day (with the probe's own ohlcv_start_ms, if it names
+    another one). Of several the comparison takes the one under which the run has the fewest trades before
+    TradingView's first entry (TradingView did not run on bars where the script trades and it shows no trade), the
+    earliest on a tie (the whole feed first).
+
+    The capture starts the corpus names are UTC midnights; the probe ta-stochastic-rsi-cross-01 names none and its
+    list begins with a trade the whole feed does not make (the indicators of a series begun years earlier have settled):
+    from the UTC midnight of its first entry's day, 2025-02-04, the run makes that trade and every one after it.
+
+    An ohlcv_start_ms that is no capture start is pineforge's fit of its own engine, not a capture: the probe
+    ta-momentum-roc-zero-cross-01 names 2025-04-05 00:15 UTC, a start that reproduces TradingView's list only with
+    pineforge's ta.crossunder firing on a bar whose previous value is na; with the capture start 00:00 and
+    ta.crossunder as the reference defines it (the previous value greater or equal) the run reproduces the list."""
+    first = tv_first_entry_ms(d, meta)
+    if first is None:
+        return [meta["ohlcv_start_ms"]] if meta.get("ohlcv_start_ms") else [None]
+    captures = [s for s in CAPTURE_STARTS if s <= first]
+    starts = sorted(set(captures) | {first - first % 86_400_000})
+    own = meta.get("ohlcv_start_ms")
+    if own:
+        return [own] if own in CAPTURE_STARTS else sorted(set(starts + [own]))
+    return starts if captures else [None] + starts
 
 
 def skip_reason(meta):
@@ -166,10 +192,10 @@ def prepare(corpus, work):
     print(f"[PARITY] 15m chart: {len(chart)} bars")
     groups = {}
     for d, meta in probes(corpus):
-        start = series_start(d, meta)
         lower = meta.get("input_tf") == "1" or "ohlcv_ETH-USDT-USDT_1m" in meta.get("ohlcv_csv", "")
-        key = ("from" + str(start) if start else "full") + ("_1m" if lower else "")
-        groups.setdefault(key, []).append(d)
+        for start in series_starts(d, meta):
+            key = ("from" + str(start) if start else "full") + ("_1m" if lower else "")
+            groups.setdefault(key, []).append(d)
     if any(k.endswith("_1m") for k in groups):
         write_bars(feeds / "ETHUSDT_1.csv", list(read_minutes(minutes_csv)), "1", source)
     runs = []
@@ -185,7 +211,7 @@ def prepare(corpus, work):
         for d in dirs:
             (folder / d.name).mkdir(parents=True)
             shutil.copy2(d / "strategy.pine", folder / d.name / "strategy.pine")
-        args = ["--bars", str(bars)]
+        args = ["--bars", str(bars), "--trades", str(work / "trades" / key)]
         if key.endswith("_1m"):
             args += ["--feed", str(feeds / "ETHUSDT_1.csv")]
         runs.append(" ".join(args + [str(folder)]))
@@ -295,26 +321,31 @@ def compare(corpus, work, details):
     for d, meta in probes(corpus):
         reason = skip_reason(meta)
         name = d.name
-        ours_csv = work / "trades" / f"{name}__strategy.csv"
+        candidates = sorted(work.glob(f"trades/*/{name}__strategy.csv"))
         tv_csv = d / meta.get("tv_trades_csv", "tv_trades.csv")
         if reason:
             tier, text = "skipped", reason
         elif not tv_csv.exists():
             tier, text = "skipped", "no TradingView list"
-        elif not ours_csv.exists():
+        elif not candidates:
             tier, text = "no run", "the run test wrote no trade list (see its log)"
         else:
             zone = meta.get("tv_trades_csv_tz", "utc_plus_8")
             tv = tv_trades(tv_csv, ZONES[zone])
-            ours = our_trades(ours_csv)
             if not tv:
                 tier, text = "skipped", "TradingView list is empty"
             else:
                 trail = "trail_" in (d / "strategy.pine").read_text(encoding="utf-8")
-                g = grade(tv, ours, trail)
+                # Of several series starts the one with the fewest of our trades before TradingView's first entry,
+                # the earliest on a tie (series_starts).
+                graded = [(grade(tv, our_trades(p), trail), p.parent.name) for p in candidates]
+                g, key = min(graded, key=lambda x: (x[0]["before"], "" if x[1].startswith("full") else x[1]))
+                start = (datetime.fromtimestamp(int(key[4:].split("_")[0]) / 1000, timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+                         if key.startswith("from") else "whole feed")
                 tier = g["tier"]
                 text = (f"tv={g['tv']} ours={g['ours']} paired={g['paired']} before={g['before']} after={g['after']} "
-                        f"entry_p90={g['entry_p90']:.2e} exit_p90={g['exit_p90']:.2e} pnl_p90={g['pnl_p90']:.2e}")
+                        f"entry_p90={g['entry_p90']:.2e} exit_p90={g['exit_p90']:.2e} pnl_p90={g['pnl_p90']:.2e} "
+                        f"start={start}")
                 if details:
                     def show(t):
                         s = f"{'long' if t['long'] else 'short'} {t['entry_time']:%Y-%m-%d %H:%M}Z {t['entry_price']} x{t['size']:g}"

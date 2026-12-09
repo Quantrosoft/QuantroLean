@@ -96,9 +96,12 @@ namespace QuantroLean.Pine.Runtime
             return id.Y1 + (x - id.X1) * (id.Y2 - id.Y1) / (id.X2 - id.X1);
         }
 
+        /// <summary>A setter: a deleted drawing is only off the chart, its fields still take values and read back
+        /// (TradingView's list of the pineforge probe drawing-delete-halt, whose level is read from a deleted line, 2522
+        /// trades; PyneCore lib/line.py, label.py, box.py delete() only drop the object from the chart's list).</summary>
         static void Edit<T>(T id, Action<T> set) where T : PineDrawing
         {
-            if (id is not null && !id.Deleted)
+            if (id is not null)
                 set(id);
         }
 

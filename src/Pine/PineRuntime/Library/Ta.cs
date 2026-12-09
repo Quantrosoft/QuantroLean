@@ -98,11 +98,12 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>A count that may be zero (ta.pivothigh/pivotlow's leftbars and rightbars, ta.valuewhen's
         /// occurrence): RE10001 "Invalid value of the 'leftbars' argument (-1) in the 'pivothigh' function. It must
-        /// be >= 0." (banner as above); PyneCore raises for na as well.</summary>
+        /// be >= 0." (banner as above). What TradingView does with a na count is not measured (PyneCore fails only
+        /// because Python's int() of NaN does): refused.</summary>
         public static int Count(double value, string function, string parameter)
         {
             if (!double.IsFinite(value))
-                throw new PineRuntimeException($"Invalid value of the '{parameter}' argument in the '{function}' function. It must not be na");
+                throw new PineNotSupportedException($"a na '{parameter}' argument of ta.{function} (not measured on TradingView)");
             int n = (int)value;
             if (n < 0)
                 throw new PineRuntimeException($"Invalid value of the '{parameter}' argument ({n}) in the '{function}' function. It must be >= 0.");
@@ -1343,27 +1344,32 @@ namespace QuantroLean.Pine.Runtime
 
         // --- pivots ---------------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// ta.pivothigh / ta.pivotlow: the extreme of the window of the last left + right + 1 values when it lies
+        /// exactly `right` bars back (PyneCore lib/ta.py pivothigh/pivotlow over _series_window_extreme, measured on
+        /// TradingView, BINANCE:BTCUSDT 30m and 1D, 2026-12-03): na values hold no entry of the window, and of equal
+        /// extremes the newest counts, so a bar before the pivot may equal it and a bar after it may not.
+        /// </summary>
         private static double Pivot(Series<double> h, int left, int right, bool high)
         {
-            if (left < 0 || right < 0 || h.Count < left + right + 1)
+            int length = left + right + 1;
+            if (left < 0 || right < 0 || h.Count < length || double.IsNaN(h[0]))
                 return double.NaN;
-            double center = h[right];
-            if (double.IsNaN(center))
-                return double.NaN;
-            for (int k = 0; k < left + right + 1; k++)
+            double best = double.NaN;
+            int at = -1;
+            for (int k = 0, entries = 0; k < h.Count && entries < length; k++)
             {
-                if (k == right)
-                    continue;
                 double v = h[k];
                 if (double.IsNaN(v))
-                    return double.NaN;
-                // Every other bar of the window must be strictly below (pivot high) or above (pivot low) the
-                // center. TradingView's handling of equal values is not measured yet.
-                bool ok = high ? v < center : v > center;
-                if (!ok)
-                    return double.NaN;
+                    continue;
+                entries++;
+                if (at < 0 || (high ? v > best : v < best))
+                {
+                    best = v;
+                    at = k;
+                }
             }
-            return center;
+            return at == right ? best : double.NaN;
         }
 
         public static double ta_pivothigh(PineContext C, CallState cs, double source, double leftbars, double rightbars)

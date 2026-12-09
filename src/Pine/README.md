@@ -177,7 +177,8 @@ Rules the corpora forced, each with its evidence in the code comment:
   A `ta.*` length that is `na` or below 1 after truncation stops the script with TradingView's runtime errors RE10003
   ("It must not be na") and RE10001 ("It must be > 0."), and `leftbars`/`rightbars` of `ta.pivothigh`/`ta.pivotlow` and
   the `occurrence` of `ta.valuewhen` below 0 with RE10001 ("It must be >= 0."): the texts of TradingView's chart banners
-  (pine-tools `scripts/probes/re-class-runtime-errors`), the functions and parameters PyneCore `lib/ta.py` checks.
+  (pine-tools `scripts/probes/re-class-runtime-errors`), the functions and parameters PyneCore `lib/ta.py` checks. An
+  `na` count of those three is not measured and refused.
   The percentile functions, `ta.median` and `ta.mode` give `na` for an `na` length (measured by PyneSys). The ceiling
   of 5000 historical candles (RE10004) is one data point and not enforced.
 - `request.*()` calls are dynamic in v6 unless the declaration says `dynamic_requests = false`, and in v5 when it says
@@ -324,7 +325,39 @@ per-contract commission, the money is rounded to 10 significant digits and the q
 `syminfo.mincontract` (the bars sidecar's `mincontract`; without it a fractional quantity makes the run `unverified`,
 from a budget of 9e6 up TradingView judges the size again, which is refused); a `strategy.exit` covers a position of
 its entry id when it was called after the id's previous position closed, fires once per position with its own
-quantity and trail, and is spent when the position closes (`_drop_binding`). `strategy.equity`,
+quantity and trail, and is spent when the position closes (`_drop_binding`). The exits of one position take
+first-come slices of its filled quantity in the order the script called them (`qty_percent` floored to the lot, at
+least one lot; an exit without `qty` or `qty_percent` takes the rest; a zero slice never fills). Measured on the
+pineforge corpus's TradingView lists (the probe named in each comment of `PineRuntime/Core/Strategy.cs`): a buy stop
+on the open fills before a sell stop there; the walk goes on from the level an order triggered at, the slippage only
+moves the fill; a stop-limit whose limit is marketable at its trigger fills at the trigger level without slippage; a
+trail whose activation the issuing bar's close reached is armed there, and with offset 0 fills at the next open;
+`strategy.close(immediately=true)` fills at the close pushed by the slippage; `strategy.close_all` closes the size it
+saw when placed and places nothing while flat; an OCA group is the pair of name and type, and an `oca.reduce` fill
+takes its quantity off the group's other orders; a stop or limit entry against the position reverses the size frozen
+at placement (also when a market entry earlier on the bar made it nonzero); with `process_orders_on_close` the stop and
+limit entries the close reached on their placing bar fill at the close; `line`, `label` and `box` `delete()` only
+removes the drawing from the chart; an explicit entry quantity below one lot is zero lots and still closes an
+opposite position. Margin (PyneSys measured, PyneCore `entry()`, `_entry_exceeds_margin_after_fill`,
+`_margin_call_at`, `_margin_call_stage2`): a `strategy.entry` is refused when it is placed if its own quantity cannot
+be margined at the bar's close (a market entry's close pushed by the slippage) with the equity at the close, also
+when its fill price would fit; a refused market entry against the position still closes it; from 1e7 of equity the
+check is TradingView's big-money gate on its tick grid, refused as unsupported where the gate's float32 inflation
+would decide. An entry filling at the open (a market order or one the open gapped
+through) or at the close is rejected whole when the position it leaves cannot be margined at its fill price, unless
+it reverses the bar-start position after a close earlier in the batch or fits against the bar-start position;
+`strategy.order` likewise at any fill that opens exposure. A position the equity no longer margins is cut by a margin
+call at the open, at both extremes and at the close: four times the shortfall in lots, FIFO, at the checkpoint's price
+pushed by the slippage (one contract when the shortfall is below a lot), a one-lot call at the bar's first extreme
+deferred to the close when the close is short of margin too (stopping the bar's walk), and a second stage at the
+bar's next checkpoint; when one lot is worth less than one unit of the currency, the requirement is compared on
+TradingView's 10-significant-digit money ladder (pineforge engine `source_margin_money`; it reproduces the margin call
+of the probe anomaly-equity-mirror-strategy-equity-01, a long of all the equity 0.00013 above its margin). Refused: a margin call under `close_entries_rule="ANY"`, a deferred call while a trailing
+exit is placed (TradingView still fills the trail on the closing leg), and from 1e7 of equity a margin check of a lot
+worth less than one currency unit where the money ladder and PyneSys' tick comparison disagree. Not reproduced: TradingView lists two exits of
+one position that both gap through the open with the higher target first on one bar (pineforge probe
+bracket-compass-partial-ladder-01, graded `close`), where we fill them in the order they were called,
+as on its 179 bars where both exits hit their shared stop. `strategy.equity`,
 `strategy.netprofit`, `strategy.closedtrades.*` and the rest are read from the emulator's ledgers. The pineforge
 corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
 `docs/TESTING.md`, step 12).

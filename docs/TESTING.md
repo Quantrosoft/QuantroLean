@@ -238,7 +238,9 @@ Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=1 ok=1 ... runtime=0
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,
 and the corpus's 1-minute feed. `tools/PineParity/pineforge_parity.py prepare` writes the 15-minute chart (with the
-symbol's lot, `mincontract` 0.0001), a copy per series start the probes name, one folder of probes per chart and
+symbol's lot, `mincontract` 0.0001), a copy per series start (the corpus's capture starts or the whole feed, and the
+UTC midnight of TradingView's first entry; `compare` takes the one with the fewest of our trades before that entry),
+one folder of probes per chart and
 `runs.txt`; every line of `runs.txt` is one run test with `--trades`; `compare` pairs the trades (same direction,
 entry and exit within an hour, entry price within 3) and prints one line per probe:
 
@@ -247,9 +249,13 @@ entry and exit within an hour, entry price within 3) and prints one line per pro
     py tools/PineParity/pineforge_parity.py compare <corpus> <work> --details 400
 
 The runs are `unverified` (the corpus's bars are Binance's, not TradingView's). Expected on 09.12.2026:
-`[PARITY][END] close=13 differs=101 exact=184 no run=7 skipped=7` (`exact`: every trade of TradingView's window paired
+`[PARITY][END] close=1 differs=1 exact=296 no run=7 skipped=7` (`exact`: every trade of TradingView's window paired
 with the same entry and exit times, prices and size; `close`: paired within the corpus's tolerances; `skipped`: a probe with the bar
-magnifier, overridden properties or inputs).
+magnifier, overridden properties or inputs). The `close` probe is bracket-compass-partial-ladder-01 (`src/Pine/README.md`,
+broker emulator, "Not reproduced"); the one that `differs`, order-stop-entry-cancel-opposite-01, pairs all 1747 trades
+of TradingView's list and has one more: the list ends with a close at the open of 2026-05-03 22:15 UTC and lacks the
+reversing stop entry that gapped at the same open, the pair it lists at every earlier reversal of the probe; the list
+was taken on that bar.
 
 ## 13. Pine Script strategy on Lean (needs step 12's bars)
 
