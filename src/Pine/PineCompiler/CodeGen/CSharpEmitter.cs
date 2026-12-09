@@ -233,7 +233,11 @@ namespace QuantroLean.Pine.CodeGen
         /// <summary>
         /// The global declarations the declaration statement reads, directly or through other globals, in their order:
         /// it runs before the first bar (Declare), so their constant values are assigned there first. TradingView takes
-        /// only constants there (the arguments are const); a global that is not a plain constant declaration is refused.
+        /// only constants there (the arguments are const); a global that is not a declaration of a constant is refused.
+        /// A `var` or `varip` one counts when its value is const and nothing assigns it a value that is not (the
+        /// binder's qualifier stays const then): TradingView compiles the published v5 indicator "Pivot Parallel
+        /// Channel by [livetrend]", which declares `var MAX_BARS_BACK = 5000` and passes it as `max_bars_back`. Declare
+        /// assigns its value under a guard of its own, and the declaration on the first bar assigns the same constant.
         /// </summary>
         private List<VariableDeclaration> DeclarationConstants(Statement statement)
         {
@@ -245,14 +249,14 @@ namespace QuantroLean.Pine.CodeGen
                 {
                     if (child is NameExpression name && _script.Global[name]?.Target is VariableSymbol { IsGlobal: true } s && seen.Add(s))
                     {
-                        if (s.Declaration is VariableDeclaration d && _script.Syntax.Statements.Contains(d) && d.Mode == DeclarationMode.None
+                        if (s.Declaration is VariableDeclaration d && _script.Syntax.Statements.Contains(d)
                             && !d.IsTuple && s.Qualifier == Qualifier.Const && _script.Global[d.Initializer]?.Qualifier == Qualifier.Const)
                         {
                             found[d] = s.DeclarationOrder;
                             Scan(d);
                         }
                         else
-                            Unsupported(child, $"the declaration statement reads '{s.Name}', which is not a plain constant");
+                            Unsupported(child, $"the declaration statement reads '{s.Name}', which is not a declared constant");
                     }
                     Scan(child);
                 }
