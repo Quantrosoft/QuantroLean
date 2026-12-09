@@ -181,6 +181,15 @@ namespace QuantroLean.Pine.Runtime
         public bool MaxDrawdownInPercent;
         /// <summary>The highest realized equity (initial capital plus net profit) seen so far.</summary>
         private double _ddPeak = double.NegativeInfinity;
+        /// <summary>strategy.risk.max_intraday_loss: the limit (NaN without it), in percent of the day's anchor or in
+        /// money; strategy.risk.max_cons_loss_days: the limit, 0 without it.</summary>
+        public double MaxIntradayLossValue = double.NaN;
+        public bool MaxIntradayLossInPercent;
+        public int MaxConsLossDays;
+        /// <summary>The equity at the last bar's close, the day's anchor, the previous day's equity and the run of
+        /// loss days (see RollDay).</summary>
+        private double _lastCloseEquity, _dayAnchor, _lastDayEquity;
+        private int _consLossDays;
         /// <summary>True when the day's filled orders reached strategy.risk.max_intraday_filled_orders.</summary>
         private bool DayCapReached => MaxIntradayFilledOrders > 0 && _dayFills >= MaxIntradayFilledOrders;
 
@@ -918,7 +927,8 @@ namespace QuantroLean.Pine.Runtime
                 FillMarketOrders(_c.close, onClose: true);
                 ClosePass();
             }
-            CheckDrawdownLimit();
+            CheckRiskLimits();
+            _lastCloseEquity = Equity;
             SamplePath(4, _c.close);
             double size = Math.Abs(PositionSize);
             MaxContractsHeldAll = Math.Max(MaxContractsHeldAll, size);
@@ -1177,17 +1187,67 @@ namespace QuantroLean.Pine.Runtime
             CloseQuantity(OpenTrades.ToList(), size, price, null, "Margin call");
         }
 
-        /// <summary>The day strategy.risk.max_intraday_filled_orders counts in: the exchange's calendar day of the bar's
-        /// open (a chart bar above one day counts by itself, as the reference manual says). TradingView's list of the
-        /// pineforge probe cap-max-intraday-filled-orders-isolate-01 (BINANCE:ETHUSDT.P 15m, limit 5) closes the
-        /// position at the fifth filled order of the UTC day 385 times of 385 and fills no sixth.</summary>
+        /// <summary>
+        /// The trading day of the strategy.risk rules: the exchange's calendar day of the bar's open (a chart bar of a
+        /// day or more is a day by itself). TradingView's list of the pineforge probe
+        /// cap-max-intraday-filled-orders-isolate-01 (BINANCE:ETHUSDT.P 15m, limit 5) closes the position at the fifth
+        /// filled order of the UTC day 385 times of 385 and fills no sixth. A new day resets the filled-order count and
+        /// takes the equity at the previous bar's close as the anchor of strategy.risk.max_intraday_loss and the day's
+        /// equity of strategy.risk.max_cons_loss_days, which counts a day whose equity is below the previous day's as a
+        /// loss day and resets on any other (PyneCore lib/strategy _roll_trading_day). The halt of max_cons_loss_days is
+        /// not implemented: the run is refused when a wider count (a day within float noise of the previous one counts
+        /// as a loss, an unchanged one does not) reaches the limit.
+        /// </summary>
         private void RollDay()
         {
             long day = _c.Timeframe.IsDwm ? _c.Bar : (long)(_c.Local(_c.Bars.Time[_c.Bar]).Date - DateTime.UnixEpoch).TotalDays;
-            if (day != _fillDay)
+            if (day == _fillDay)
+                return;
+            bool first = _fillDay == long.MinValue;
+            double equity = first ? Settings.InitialCapital : _lastCloseEquity;
+            if (!first && MaxConsLossDays > 0)
             {
-                _fillDay = day;
-                _dayFills = 0;
+                bool loss = equity != _lastDayEquity && equity < _lastDayEquity + 1e-9 * Math.Abs(_lastDayEquity);
+                _consLossDays = loss ? _consLossDays + 1 : 0;
+                if (_consLossDays >= MaxConsLossDays)
+                    throw new PineNotSupportedException($"strategy.risk.max_cons_loss_days({MaxConsLossDays}) can be reached on bar {_c.Bar}; its halt is not implemented");
+            }
+            _lastDayEquity = equity;
+            _dayAnchor = equity;
+            _fillDay = day;
+            _dayFills = 0;
+        }
+
+        /// <summary>
+        /// The risk rules whose halt is not implemented; a run is refused as soon as a wider test than TradingView's can
+        /// reach one of them, so a run that never reaches them is the run TradingView makes. Called before every close
+        /// of trades (with the position before it), after every fill and at every bar's end, with the position marked
+        /// at the bar's worse extreme.
+        /// strategy.risk.max_drawdown halts trading at a closing fill whose equity, marked at the fill price, lies the
+        /// limit below the realized peak (initial capital and the realized equity after closes; percent of that peak or
+        /// money) and closes the rest (PyneCore lib/strategy _check_drawdown_at_fill, measured by PyneSys on
+        /// CAPITALCOM:EURUSD 60m and BINANCE:BTCUSDT 30m); the wider test takes the highest realized equity ever seen
+        /// as the peak. strategy.risk.max_intraday_loss halts the day when the equity on the bar's path or at its close
+        /// lies the limit below the day's anchor (percent of the anchor or money; enforced while the anchor is
+        /// positive; PyneCore _is_max_intraday_loss_breached, measured); the wider test ignores the sign of the anchor.
+        /// </summary>
+        private void CheckRiskLimits()
+        {
+            if (double.IsNaN(MaxDrawdownValue) && double.IsNaN(MaxIntradayLossValue))
+                return;
+            double worst = Math.Min(EquityAt(_c.high), EquityAt(_c.low));
+            if (!double.IsNaN(MaxDrawdownValue))
+            {
+                _ddPeak = Math.Max(_ddPeak, Math.Max(Settings.InitialCapital, Settings.InitialCapital + NetProfit));
+                double limit = MaxDrawdownInPercent ? _ddPeak * MaxDrawdownValue / 100 : MaxDrawdownValue;
+                if (_ddPeak - worst >= limit * (1 - 1e-9))
+                    throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture, $"strategy.risk.max_drawdown({MaxDrawdownValue}{(MaxDrawdownInPercent ? "%" : "")}) can be reached on bar {_c.Bar} (peak {_ddPeak}, equity down to {worst}); its halt is not implemented"));
+            }
+            if (!double.IsNaN(MaxIntradayLossValue))
+            {
+                double limit = MaxIntradayLossInPercent ? Math.Abs(_dayAnchor) * MaxIntradayLossValue / 100 : MaxIntradayLossValue;
+                if (_dayAnchor - worst >= limit * (1 - 1e-9))
+                    throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture, $"strategy.risk.max_intraday_loss({MaxIntradayLossValue}{(MaxIntradayLossInPercent ? "%" : "")}) can be reached on bar {_c.Bar} (day anchor {_dayAnchor}, equity down to {worst}); its halt is not implemented"));
             }
         }
 
@@ -1200,29 +1260,9 @@ namespace QuantroLean.Pine.Runtime
         /// price and time). An entry that filled beyond the bar's open in the position's favor closes at the bar's
         /// extreme in that direction (PyneCore _close_position_at_intraday_cap).
         /// </summary>
-        /// <summary>
-        /// strategy.risk.max_drawdown halts trading at a closing fill whose equity, marked at the fill price, lies the
-        /// limit below the realized peak (initial capital and the realized equity after closes; percent of that peak or
-        /// money), and closes the rest (PyneCore lib/strategy _check_drawdown_at_fill, measured by PyneSys on
-        /// CAPITALCOM:EURUSD 60m and BINANCE:BTCUSDT 30m). The halt is not implemented: the run is refused as soon as a
-        /// wider test can reach the limit, after every fill and at every bar's end, with the highest realized equity
-        /// ever seen as the peak and the position marked at the bar's worse extreme. A run that never reaches it is the
-        /// run TradingView makes.
-        /// </summary>
-        private void CheckDrawdownLimit()
-        {
-            if (double.IsNaN(MaxDrawdownValue))
-                return;
-            _ddPeak = Math.Max(_ddPeak, Math.Max(Settings.InitialCapital, Settings.InitialCapital + NetProfit));
-            double worst = Math.Min(EquityAt(_c.high), EquityAt(_c.low));
-            double limit = MaxDrawdownInPercent ? _ddPeak * MaxDrawdownValue / 100 : MaxDrawdownValue;
-            if (_ddPeak - worst >= limit * (1 - 1e-9))
-                throw new PineNotSupportedException($"strategy.risk.max_drawdown({MaxDrawdownValue}{(MaxDrawdownInPercent ? "%" : "")}) can be reached on bar {_c.Bar} (peak {_ddPeak}, equity down to {worst}); its halt is not implemented");
-        }
-
         private void Filled(double price, PendingOrder? o)
         {
-            CheckDrawdownLimit();
+            CheckRiskLimits();
             _dayFills++;
             if (!DayCapReached)
                 return;
@@ -1802,6 +1842,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Closes qty of the given trades, oldest first (FIFO), splitting a trade that is closed in part.</summary>
         private void CloseQuantity(List<StrategyTrade> trades, double qty, double price, string? exitId, string? comment)
         {
+            CheckRiskLimits();
             foreach (var t in trades)
             {
                 if (qty <= 1e-12)

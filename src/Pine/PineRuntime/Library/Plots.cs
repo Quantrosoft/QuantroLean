@@ -270,24 +270,47 @@ namespace QuantroLean.Pine.Runtime
         public static void strategy_risk_max_position_size(PineContext C, double contracts) =>
             S(C, "strategy.risk.max_position_size").MaxPositionSize = contracts;
 
-        /// <summary>strategy.risk.max_drawdown: a run that can reach the limit is refused when it can (the halt is not
-        /// implemented), so a run that never can is exact (StrategyEngine.CheckDrawdownLimit). A value of zero or below
-        /// and a type other than percent_of_equity and cash are not measured.</summary>
+        // strategy.risk.max_drawdown, max_intraday_loss and max_cons_loss_days: their halts are not implemented; a run
+        // that can reach one is refused when it can, so a run that never can is exact (StrategyEngine.CheckRiskLimits
+        // and RollDay). A value or count of zero or below, a type other than percent_of_equity and cash, and for the two
+        // daily rules a session over midnight (its trading day is not measured) are refused.
         public static void strategy_risk_max_drawdown(PineContext C, double value, string type, string alert_message = null!)
         {
             var s = S(C, "strategy.risk.max_drawdown");
-            if (double.IsNaN(value) || value <= 0 || type is not ("percent_of_equity" or "cash"))
-                throw new PineNotSupportedException($"strategy.risk.max_drawdown({value}, {type}) (not measured)");
+            RiskAmount("strategy.risk.max_drawdown", value, type);
             s.MaxDrawdownValue = value;
             s.MaxDrawdownInPercent = type == "percent_of_equity";
         }
 
-        // The remaining risk rules stop trading on conditions the emulator does not evaluate yet; refused rather than
-        // ignored, because ignoring them changes the trades.
-        public static void strategy_risk_max_intraday_loss(PineContext C, double value, string type, string alert_message = null!) =>
-            throw new PineNotSupportedException("strategy.risk.max_intraday_loss");
-        public static void strategy_risk_max_cons_loss_days(PineContext C, double count, string alert_message = null!) =>
-            throw new PineNotSupportedException("strategy.risk.max_cons_loss_days");
+        public static void strategy_risk_max_intraday_loss(PineContext C, double value, string type, string alert_message = null!)
+        {
+            var s = S(C, "strategy.risk.max_intraday_loss");
+            RiskAmount("strategy.risk.max_intraday_loss", value, type);
+            RiskDay(C, "strategy.risk.max_intraday_loss");
+            s.MaxIntradayLossValue = value;
+            s.MaxIntradayLossInPercent = type == "percent_of_equity";
+        }
+
+        public static void strategy_risk_max_cons_loss_days(PineContext C, double count, string alert_message = null!)
+        {
+            var s = S(C, "strategy.risk.max_cons_loss_days");
+            if (double.IsNaN(count) || count < 1)
+                throw new PineNotSupportedException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"strategy.risk.max_cons_loss_days({count}) (a count below one is not measured)"));
+            RiskDay(C, "strategy.risk.max_cons_loss_days");
+            s.MaxConsLossDays = (int)count;
+        }
+
+        static void RiskAmount(string fn, double value, string type)
+        {
+            if (double.IsNaN(value) || value <= 0 || type is not ("percent_of_equity" or "cash"))
+                throw new PineNotSupportedException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{fn}({value}, {type}) (not measured)"));
+        }
+
+        static void RiskDay(PineContext C, string fn)
+        {
+            if (!C.Timeframe.IsDwm && C.SessionMinutes.End > 1440)
+                throw new PineNotSupportedException($"{fn} on a session over midnight ({C.Symbol.SessionHours}; its trading day is not measured)");
+        }
 
         /// <summary>strategy.risk.max_intraday_filled_orders (StrategyEngine.Filled): the day is the exchange's
         /// calendar day, so a session over midnight is refused (its day is not measured), and so are a count below one
@@ -296,9 +319,8 @@ namespace QuantroLean.Pine.Runtime
         {
             var s = S(C, "strategy.risk.max_intraday_filled_orders");
             if (double.IsNaN(count) || count < 1)
-                throw new PineNotSupportedException($"strategy.risk.max_intraday_filled_orders({count}) (a count below one is not measured)");
-            if (!C.Timeframe.IsDwm && C.SessionMinutes.End > 1440)
-                throw new PineNotSupportedException($"strategy.risk.max_intraday_filled_orders on a session over midnight ({C.Symbol.SessionHours}; its day is not measured)");
+                throw new PineNotSupportedException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"strategy.risk.max_intraday_filled_orders({count}) (a count below one is not measured)"));
+            RiskDay(C, "strategy.risk.max_intraday_filled_orders");
             if (s.Magnifier is not null)
                 throw new PineNotSupportedException("strategy.risk.max_intraday_filled_orders with the bar magnifier (not measured)");
             s.MaxIntradayFilledOrders = (int)count;

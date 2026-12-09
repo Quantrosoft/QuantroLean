@@ -369,9 +369,13 @@ to the room left and drops it when there is none (cutting an order against the p
 reversal is one order): the fill that reaches the limit cancels every order, closes the position at its own price (as
 a separate trade, "Close Position (Max number of filled orders in one day)") and no order is placed or filled for the
 rest of the day (385 of 385 capped days of cap-max-intraday-filled-orders-isolate-01; a session over midnight and the
-bar magnifier with it are refused); `strategy.risk.max_drawdown` is refused at the first bar where a wider test than
-TradingView's can reach the limit (its halt is not implemented), so a run that never reaches it is exact;
-`strategy.risk.max_intraday_loss` and `strategy.risk.max_cons_loss_days` are refused. `strategy.equity`,
+bar magnifier with it are refused); `strategy.risk.max_drawdown` (below the realized peak),
+`strategy.risk.max_intraday_loss` (below the equity at the previous day's last close, the day's anchor) and
+`strategy.risk.max_cons_loss_days` (days whose equity at the last close is below the previous day's) are refused at the
+first point where a wider test than TradingView's can reach the limit (their halts are not implemented): before every
+close of trades, after every fill and at every bar's end, with the position marked at the bar's worse extreme, so a run
+that never reaches them is exact; a limit of zero or below and, for the two daily rules, a session over midnight are
+refused. `strategy.equity`,
 `strategy.netprofit`, `strategy.closedtrades.*` and the rest are read from the emulator's ledgers. The pineforge
 corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
 `docs/TESTING.md`, step 12).
