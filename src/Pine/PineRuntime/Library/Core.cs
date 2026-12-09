@@ -414,13 +414,21 @@ namespace QuantroLean.Pine.Runtime
             return string.Join(separator ?? "", Enumerable.Repeat(source, Math.Max(0, (int)repeat)));
         }
 
+        /// <summary>str.split. The reference manual says only that the string is divided into the substrings
+        /// between the separators; whether TradingView keeps an empty substring (two separators in a row, or one at
+        /// either end) is not measured yet, so a split that gives one is refused. A published script whose input
+        /// defaults all end with the separator and that reads fields of every part (bb9bb5712ba7) suggests that
+        /// TradingView drops them, which is not proof.</summary>
         public static PineArray<string?> str_split(string? @string, string? separator)
         {
             if (@string is null)
                 return new PineArray<string?>();
             if (string.IsNullOrEmpty(separator))
                 return new PineArray<string?>(@string.Select(ch => (string?)ch.ToString()));
-            return new PineArray<string?>(@string.Split(separator));
+            var parts = @string.Split(separator);
+            if (parts.Length > 1 && Array.IndexOf(parts, "") >= 0)
+                throw new PineNotSupportedException("str.split() with an empty part (TradingView's handling of empty parts is not measured yet)");
+            return new PineArray<string?>(parts);
         }
 
         public static double str_tonumber(string? @string)
