@@ -609,18 +609,38 @@ namespace QuantroLean.Pine.Runtime
         public static PineMatrix<T> matrix_new<T>(double rows = 0, double columns = 0, T initial_value = default!) =>
             new PineMatrix<T>(Size(rows), Size(columns), initial_value is null && typeof(T) == typeof(double) ? Na<T>.Value : initial_value);
 
-        public static T matrix_get<T>(PineMatrix<T> id, double row, double column) => NeedM(id, "matrix.get")[row, column];
-        public static void matrix_set<T>(PineMatrix<T> id, double row, double column, T value) => NeedM(id, "matrix.set")[row, column] = value;
+        // An na row or column index (measured on TradingView by PyneSys, FX:EURUSD 240, PyneCore
+        // tests/t01_lib/t08_matrix/test_002_matrix_na_index.py): matrix.get returns na, matrix.set changes nothing,
+        // matrix.row and matrix.col return an na array. The other matrix functions refuse it (PineMatrix.RowIndex).
+        public static T matrix_get<T>(PineMatrix<T> id, double row, double column)
+        {
+            NeedM(id, "matrix.get");
+            return double.IsNaN(row) || double.IsNaN(column) ? Na<T>.Value : id[row, column];
+        }
+
+        public static void matrix_set<T>(PineMatrix<T> id, double row, double column, T value)
+        {
+            NeedM(id, "matrix.set");
+            if (!double.IsNaN(row) && !double.IsNaN(column))
+                id[row, column] = value;
+        }
         public static double matrix_rows<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count;
         public static double matrix_columns<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count == 0 ? 0 : id.Columns;
         public static double matrix_elements_count<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count * id.Columns;
         public static PineMatrix<T> matrix_copy<T>(PineMatrix<T> id) => NeedM(id, "matrix.copy").Copy();
 
-        public static PineArray<T> matrix_row<T>(PineMatrix<T> id, double row) => new(NeedM(id, "matrix.row").Rows[id.RowIndex(row)]);
+        public static PineArray<T> matrix_row<T>(PineMatrix<T> id, double row)
+        {
+            NeedM(id, "matrix.row");
+            return double.IsNaN(row) ? null! : new(id.Rows[id.RowIndex(row)]);
+        }
 
         public static PineArray<T> matrix_col<T>(PineMatrix<T> id, double column)
         {
-            int c = NeedM(id, "matrix.col").ColumnIndex(column);
+            NeedM(id, "matrix.col");
+            if (double.IsNaN(column))
+                return null!;
+            int c = id.ColumnIndex(column);
             return new PineArray<T>(id.Rows.Select(r => r[c]));
         }
 

@@ -165,7 +165,8 @@ namespace QuantroLean.Pine.Runtime
         public int RowCount => Rows.Count;
 
         // An na row or column index: for arrays OpenPineScript's TradingView probe records that get returns na and set
-        // fails (see Arrays.cs); for matrices nothing is measured yet, so it is refused.
+        // fails (see Arrays.cs); for matrices PyneSys measured matrix.get, set, row and col (handled there before these
+        // are called); for the other matrix functions nothing is measured yet, so it is refused.
         public int RowIndex(double r)
         {
             if (double.IsNaN(r))

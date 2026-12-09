@@ -183,4 +183,13 @@ check(not na(time(timeframe.period, "0000-0000")), "a lone range runs every day"
 weekend = dayofweek == dayofweek.saturday or dayofweek == dayofweek.sunday
 check(na(time(timeframe.period, "0000-0000,0000-0000")) == weekend, "ranges without days run Monday to Friday")
 check(na(time(timeframe.period, "0000-0000,0000-0000:1")) == (dayofweek != dayofweek.sunday), "the days apply to every range of the section")
+// An na matrix index (PyneCore tests/t01_lib/t08_matrix/test_002_matrix_na_index.py, FX:EURUSD 240): get gives na,
+// set changes nothing, row and col give an na array.
+mna = matrix.new<float>(2, 2, 7.0)
+check(na(matrix.get(mna, na, 0)) and na(matrix.get(mna, 0, na)) and na(matrix.get(mna, na, na)), "matrix.get with an na index is na")
+matrix.set(mna, na, 0, 5.0)
+matrix.set(mna, 0, na, 5.0)
+check(matrix.get(mna, 0, 0) == 7 and matrix.get(mna, 1, 0) == 7 and matrix.rows(mna) == 2 and matrix.columns(mna) == 2, "matrix.set with an na index changes nothing")
+check(na(matrix.row(mna, na)) and na(matrix.col(mna, na)), "matrix.row and matrix.col with an na index are na")
+
 plot(close)
