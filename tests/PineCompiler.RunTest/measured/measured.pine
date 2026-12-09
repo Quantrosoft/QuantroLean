@@ -1,0 +1,64 @@
+// MIT License
+// Copyright (c) 2025 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// Results measured on TradingView by PyneSys (PyneCore lib/string.py, lib/array.py, lib/_timeframe_change.py,
+// types/na.py) and the reference manual's own example, checked by the run test: every check that fails stops the
+// script with "FAILED: <case>"; the run test's class "ok" is the pass (any chart of at least one bar).
+//@version=6
+indicator("Measured cases")
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+// The na string is "": it prints empty, concatenates as nothing and na("") is true.
+string s = na
+check(str.contains("abc", s), "str.contains(\"abc\", na) is true")
+check(na(""), "na(\"\") is true")
+check(s == "", "na == \"\"")
+check(str.length(s) == 0, "str.length(na) is 0")
+check(str.substring("hello", na) == "hello", "str.substring(\"hello\", na) is \"hello\"")
+check(str.substring("hello", 3, na) == "lo", "str.substring(\"hello\", 3, na) is \"lo\"")
+check(str.replace("aaa", "a", "-", na) == "-aa", "str.replace(\"aaa\", \"a\", \"-\", na) is \"-aa\"")
+check(str.replace("abc", "", "-", na) == "-abc", "str.replace(\"abc\", \"\", \"-\", na) is \"-abc\"")
+check(str.replace("abc", "", "-", 2) == "ab-c", "str.replace(\"abc\", \"\", \"-\", 2) is \"ab-c\"")
+check(str.replace("abc", "", "-", 4) == "abc-", "str.replace(\"abc\", \"\", \"-\", 4) is \"abc-\"")
+check(str.replace("aaa", "aa", "-", 1) == "a-", "str.replace(\"aaa\", \"aa\", \"-\", 1) is \"a-\"")
+check(array.size(str.split("", "")) == 1, "str.split(\"\", \"\") is [\"\"]")
+check(array.size(str.split("abc", "")) == 3, "str.split(\"abc\", \"\") is [\"a\", \"b\", \"c\"]")
+check(str.format(str.repeat("\n", 0) + "{0}", 5) == "5", "str.format(str.repeat(\"\\n\", 0) + \"{0}\", 5) is \"5\"")
+check(str.format_time(na, "yyyy-MM-dd HH:mm:ss.SSS", "UTC") == "1970-01-01 00:00:00.000", "str.format_time(na) is the epoch")
+// The reference manual's example of str.match finds the match anywhere in the source.
+check(str.match("It's time to sell some NASDAQ:AAPL!", "[\\w]+:[\\w]+") == "NASDAQ:AAPL", "str.match finds anywhere")
+
+// array.max/min(id, nth): na elements ignored, an na nth is 0, a rank outside the array's size is na.
+a = array.from(10.0, 20.0, 30.0, 40.0)
+check(array.min(a, na) == 10 and array.max(a, na) == 40, "array.min/max(a, na) rank 0")
+check(array.min(a, 1) == 20 and array.max(a, 1) == 30, "array.min/max(a, 1)")
+check(na(array.min(a, 4)) and na(array.max(a, 4)), "array.min/max(a, size) is na")
+b = array.from(30.0, na, 10.0, na)
+check(array.min(b, 3) == 30 and array.max(b, 3) == 10, "ranks past the non-na values repeat the last one")
+
+// timeframe.change is false on its first evaluation.
+newWeek = timeframe.change("W")
+if bar_index == 0
+    check(not newWeek, "timeframe.change(\"W\") is false on bar 0")
+plot(close)

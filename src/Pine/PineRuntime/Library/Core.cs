@@ -200,9 +200,13 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>na(): true for na and for an infinite number (see <see cref="Op.IntDiv"/>).</summary>
         public static bool na(double x) => !double.IsFinite(x);
         public static bool na(bool x) => false;
-        public static bool na(string? x) => x is null;
+        /// <summary>A string is na when it is empty: TradingView does not tell the na string from "" (PyneCore
+        /// types/na.py and lib/string.py: "it prints empty, concatenates as nothing and na("") is true"; measured there:
+        /// str.contains("abc", na) is true, str.format(na pattern) is ""). The runtime keeps null for the na string and
+        /// reads it as "" everywhere.</summary>
+        public static bool na(string? x) => string.IsNullOrEmpty(x);
         public static bool na(PineColor x) => x.IsNa;
-        public static bool na(object? x) => x is null || x is double d && !double.IsFinite(d) || x is PineColor c && c.IsNa;
+        public static bool na(object? x) => x is null || x is double d && !double.IsFinite(d) || x is PineColor c && c.IsNa || x is string { Length: 0 };
 
         public static double nz(double source) => double.IsFinite(source) ? source : 0;
         public static double nz(double source, double replacement) => double.IsFinite(source) ? source : replacement;
@@ -358,60 +362,101 @@ namespace QuantroLean.Pine.Runtime
 
         public static string str_tostring(PineContext C, double value, string? format = null) => FormatNumber(value, format, C.syminfo_mintick);
         public static string str_tostring(PineContext C, bool value, string? format = null) => value ? "true" : "false";
-        public static string str_tostring(PineContext C, string? value, string? format = null) => value ?? "NaN";
+        public static string str_tostring(PineContext C, string? value, string? format = null) => value ?? "";
         public static string str_tostring(PineContext C, PineColor value, string? format = null) => value.ToString();
         public static string str_tostring<T>(PineContext C, PineArray<T>? value, string? format = null) =>
-            value is null ? "NaN" : "[" + string.Join(", ", value.Items.Select(x => x is double d ? FormatNumber(d, format) : FormatValue(x))) + "]";
+            value is null ? "NaN" : "[" + string.Join(", ", value.Items.Select(x => Element(x, format))) + "]";
         public static string str_tostring<T>(PineContext C, PineMatrix<T>? value, string? format = null) =>
-            value is null ? "NaN" : "[" + string.Join(", ", value.Rows.Select(r => "[" + string.Join(", ", r.Select(x => x is double d ? FormatNumber(d, format) : FormatValue(x))) + "]")) + "]";
+            value is null ? "NaN" : "[" + string.Join(", ", value.Rows.Select(r => "[" + string.Join(", ", r.Select(x => Element(x, format))) + "]")) + "]";
+
+        // An element of an array or matrix: an na string element prints as the na string "" (see na(string)).
+        private static string Element<T>(T x, string? format) =>
+            x is double d ? FormatNumber(d, format) : x is null && typeof(T) == typeof(string) ? "" : FormatValue(x);
         public static string str_tostring(PineContext C, object? value, string? format = null) => value is double d ? FormatNumber(d, format, C.syminfo_mintick) : FormatValue(value);
 
-        public static double str_length(string? @string) => @string is null ? double.NaN : @string.Length;
-        public static string? str_lower(string? source) => source?.ToLowerInvariant();
-        public static string? str_upper(string? source) => source?.ToUpperInvariant();
-        public static string? str_trim(string? source) => source?.Trim();
-        public static bool str_contains(string? source, string? str) => source is not null && str is not null && source.Contains(str, StringComparison.Ordinal);
-        public static bool str_startswith(string? source, string? str) => source is not null && str is not null && source.StartsWith(str, StringComparison.Ordinal);
-        public static bool str_endswith(string? source, string? str) => source is not null && str is not null && source.EndsWith(str, StringComparison.Ordinal);
+        // The str.* functions read the na string as "" (see na(string)), as PyneCore lib/string.py does with its
+        // measured cases: str.contains("abc", na) is true.
+        public static double str_length(string? @string) => (@string ?? "").Length;
+        public static string str_lower(string? source) => (source ?? "").ToLowerInvariant();
+        public static string str_upper(string? source) => (source ?? "").ToUpperInvariant();
+        public static string str_trim(string? source) => (source ?? "").Trim();
+        public static bool str_contains(string? source, string? str) => (source ?? "").Contains(str ?? "", StringComparison.Ordinal);
+        public static bool str_startswith(string? source, string? str) => (source ?? "").StartsWith(str ?? "", StringComparison.Ordinal);
+        public static bool str_endswith(string? source, string? str) => (source ?? "").EndsWith(str ?? "", StringComparison.Ordinal);
         public static double str_pos(string? source, string? str)
         {
-            if (source is null || str is null)
-                return double.NaN;
-            int i = source.IndexOf(str, StringComparison.Ordinal);
+            int i = (source ?? "").IndexOf(str ?? "", StringComparison.Ordinal);
             return i < 0 ? double.NaN : i;
         }
 
-        public static string? str_substring(string? source, double begin_pos, double end_pos = double.NaN)
+        /// <summary>str.substring(): positions truncated; an na begin_pos is 0 and an na end_pos the end of the source
+        /// (PyneCore lib/string.py, measured on TradingView: substring("hello", na) is "hello", substring("hello", 3,
+        /// na) is "lo"); a negative begin_pos or an end_pos before it stops the script (PyneCore's
+        /// ArgumentNegativeError and ArgumentOrderError; TradingView's wording is not known).</summary>
+        public static string str_substring(string? source, double begin_pos, double end_pos = double.NaN)
         {
-            if (source is null || double.IsNaN(begin_pos))
-                return null;
-            int b = Math.Clamp((int)begin_pos, 0, source.Length);
-            int e = double.IsNaN(end_pos) ? source.Length : Math.Clamp((int)end_pos, b, source.Length);
+            source ??= "";
+            double b0 = double.IsNaN(begin_pos) ? 0 : Math.Truncate(begin_pos);
+            if (b0 < 0)
+                throw new PineRuntimeException($"In 'str.substring()' function. The 'begin_pos' argument ({b0}) is negative.");
+            double e0 = double.IsNaN(end_pos) ? source.Length : Math.Truncate(end_pos);
+            if (e0 < b0)
+                throw new PineRuntimeException($"In 'str.substring()' function. The 'end_pos' argument ({e0}) is less than 'begin_pos' ({b0}).");
+            int b = (int)Math.Min(b0, source.Length), e = (int)Math.Min(e0, source.Length);
             return source.Substring(b, e - b);
         }
 
-        public static string? str_replace_all(string? source, string? target, string? replacement) =>
-            source is null || string.IsNullOrEmpty(target) ? source : source.Replace(target, replacement ?? "", StringComparison.Ordinal);
-
-        public static string? str_replace(string? source, string? target, string? replacement, double occurrence = 0)
+        /// <summary>str.replace_all(): an empty target is an insertion point before every character and at the end, as
+        /// in Java, JavaScript and Python ("abc" with "" by "-" gives "-a-b-c-"; PyneCore lib/string.py).</summary>
+        public static string str_replace_all(string? source, string? target, string? replacement)
         {
-            if (source is null || string.IsNullOrEmpty(target))
-                return source;
-            int index = -1;
-            for (int k = 0; k <= (int)occurrence; k++)
+            source ??= "";
+            replacement ??= "";
+            if (string.IsNullOrEmpty(target))
             {
-                index = source.IndexOf(target, index + 1, StringComparison.Ordinal);
-                if (index < 0)
-                    return source;
+                var sb = new StringBuilder(replacement);
+                foreach (char ch in source)
+                    sb.Append(ch).Append(replacement);
+                return sb.ToString();
             }
-            return source.Substring(0, index) + (replacement ?? "") + source.Substring(index + target.Length);
+            return source.Replace(target, replacement, StringComparison.Ordinal);
         }
 
-        public static string? str_repeat(string? source, double repeat, string? separator = "")
+        /// <summary>str.replace(): the occurrence-th match of an overlapping left-to-right scan; an na occurrence is the
+        /// first; an empty target is the insertion point at character position occurrence, clamped to the end (PyneCore
+        /// lib/string.py, measured on TradingView: replace("aaa", "a", "-", na) is "-aa", replace("abc", "", "-", 2) is
+        /// "ab-c", replace("abc", "", "-", 4) is "abc-", replace("aaa", "aa", "-", 1) is "a-").</summary>
+        public static string str_replace(string? source, string? target, string? replacement, double occurrence = 0)
         {
-            if (source is null || double.IsNaN(repeat))
-                return null;
-            return string.Join(separator ?? "", Enumerable.Repeat(source, Math.Max(0, (int)repeat)));
+            source ??= "";
+            target ??= "";
+            replacement ??= "";
+            double n = double.IsNaN(occurrence) ? 0 : Math.Truncate(occurrence);
+            if (n < 0)
+                return source;
+            int index;
+            if (target.Length == 0)
+                index = (int)Math.Min(n, source.Length);
+            else
+            {
+                index = -1;
+                for (double k = 0; k <= n; k++)
+                {
+                    index = source.IndexOf(target, index + 1, StringComparison.Ordinal);
+                    if (index < 0)
+                        return source;
+                }
+            }
+            return source.Substring(0, index) + replacement + source.Substring(index + target.Length);
+        }
+
+        /// <summary>str.repeat(): an na source or count, and a count of zero or less, give the na string ""; an na
+        /// separator is "" (PyneCore lib/string.py).</summary>
+        public static string str_repeat(string? source, double repeat, string? separator = "")
+        {
+            if (source is null || double.IsNaN(repeat) || repeat < 1)
+                return "";
+            return string.Join(separator ?? "", Enumerable.Repeat(source, (int)repeat));
         }
 
         /// <summary>str.split. The reference manual says only that the string is divided into the substrings
@@ -421,10 +466,11 @@ namespace QuantroLean.Pine.Runtime
         /// TradingView drops them, which is not proof.</summary>
         public static PineArray<string?> str_split(string? @string, string? separator)
         {
-            if (@string is null)
-                return new PineArray<string?>();
+            @string ??= "";
+            // An empty separator gives the characters, an empty string one empty part (PyneCore lib/string.py,
+            // measured on TradingView: split("abc", "") is ["a", "b", "c"], split("", "") is [""]).
             if (string.IsNullOrEmpty(separator))
-                return new PineArray<string?>(@string.Select(ch => (string?)ch.ToString()));
+                return @string.Length == 0 ? new PineArray<string?>(new string?[] { "" }) : new PineArray<string?>(@string.Select(ch => (string?)ch.ToString()));
             var parts = @string.Split(separator);
             if (parts.Length > 1 && Array.IndexOf(parts, "") >= 0)
                 throw new PineNotSupportedException("str.split() with an empty part (TradingView's handling of empty parts is not measured yet)");
@@ -438,11 +484,11 @@ namespace QuantroLean.Pine.Runtime
             return double.TryParse(@string.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN;
         }
 
-        public static string? str_match(string? source, string? regex)
+        /// <summary>str.match(): the first match anywhere in the source (the reference's example finds "NASDAQ:AAPL" in
+        /// "It's time to sell some NASDAQ:AAPL!"), else ""; an na source or regex is "".</summary>
+        public static string str_match(string? source, string? regex)
         {
-            if (source is null || regex is null)
-                return null;
-            var m = Regex.Match(source, regex);
+            var m = Regex.Match(source ?? "", regex ?? "");
             return m.Success ? m.Value : "";
         }
 
@@ -451,8 +497,10 @@ namespace QuantroLean.Pine.Runtime
         /// reference describes).</summary>
         public static string str_format(PineContext C, string? formatString, params object?[] args)
         {
+            // An na pattern is the na string "" (PyneCore lib/string.py, measured on TradingView: the Technical Ratings
+            // idiom str.format(str.repeat("\n", 0) + "{0}", 5) is "5").
             if (formatString is null)
-                return "NaN";
+                return "";
             var sb = new StringBuilder();
             int i = 0;
             bool quoted = false;
@@ -520,12 +568,13 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>str.format_time(): Java's SimpleDateFormat letters in the exchange time zone (or the given
-        /// one).</summary>
+        /// one). An na time formats as 0, the epoch (PyneCore lib/string.py, measured on TradingView in v5 and v6:
+        /// "1970-01-01 00:00:00.000" in UTC, and the result is not na).</summary>
         public static string str_format_time(PineContext C, double time, string? format = "yyyy-MM-dd'T'HH:mm:ssZ", string? timezone = null)
         {
             if (double.IsNaN(time))
-                return "NaN";
-            var zone = timezone is null ? C.Zone : ZoneOf(C, timezone);
+                time = 0;
+            var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
             var utc = DateTime.UnixEpoch.AddMilliseconds(time);
             var local = TimeZoneInfo.ConvertTimeFromUtc(utc, zone);
             format ??= "yyyy-MM-dd'T'HH:mm:ssZ";

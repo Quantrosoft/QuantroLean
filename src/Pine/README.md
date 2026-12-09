@@ -256,7 +256,11 @@ reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on Tra
 `core/datetime.py`): month words by their first three letters ("Sept", "Janv"), leading words skipped, RFC 2822 zone
 names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year-month, numeric dates month first
 ("03-04-2023" is 4 March), a zone ignored after a month name without a time; other forms are refused
-(`PineRuntime/Library/DateString.cs`).
+(`PineRuntime/Library/DateString.cs`). The na string is `""`, as PyneSys measured on TradingView (PyneCore
+`types/na.py`, `lib/string.py`): `na("")` is true, `na == ""`, and the `str.*` functions read an na argument as `""`
+(`str.contains("abc", na)` is true); `str.substring`, `str.replace`, `str.split` with an empty separator and
+`str.format_time(na)` follow the cases measured there. Every such case is checked by
+`tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`, step 12).
 
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on

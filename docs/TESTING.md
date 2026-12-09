@@ -228,6 +228,13 @@ the file writes them as given on the command line.
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
+Results measured on TradingView (by PyneSys, cited in the script) are checked by one script that stops with
+`FAILED: <case>` at the first case that differs:
+
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured/measured.pine
+
+Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=1 ok=1 ... runtime=0 refused=0 ...`.
+
 ## 13. Pine Script strategy on Lean (needs step 12's bars)
 
 The Lean host runs one Pine strategy through Lean and checks Lean against TradingView's broker emulator on every bar

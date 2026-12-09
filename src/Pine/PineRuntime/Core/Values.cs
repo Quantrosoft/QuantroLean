@@ -136,13 +136,14 @@ namespace QuantroLean.Pine.Runtime
     {
         public static bool Is(double x) => double.IsNaN(x);
         public static bool Is(bool x) => false;
-        public static bool Is(string? x) => x is null;
+        public static bool Is(string? x) => string.IsNullOrEmpty(x);
         public static bool Is(PineColor x) => x.IsNa;
         public static bool Is(object? x) => x switch
         {
             null => true,
             double d => double.IsNaN(d),
             PineColor c => c.IsNa,
+            string { Length: 0 } => true,
             _ => false,
         };
 

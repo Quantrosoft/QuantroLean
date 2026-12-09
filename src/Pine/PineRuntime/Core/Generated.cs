@@ -56,6 +56,9 @@ namespace QuantroLean.Pine.Runtime
         public static T Copied<T>(T? obj) where T : class =>
             obj ?? throw new PineRuntimeException("An na object cannot be copied.");
 
+        /// <summary>`==` of two strings: the na string (null) is "" (see Lib.na(string)).</summary>
+        public static bool StrEq(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.Ordinal);
+
         /// <summary>`!=` of two numbers: false when either is na, as `==` is (not measured yet; the reference says a
         /// comparison with na gives na, which a condition reads as false).</summary>
         public static bool Ne(double a, double b) => !double.IsNaN(a) && !double.IsNaN(b) && a != b;

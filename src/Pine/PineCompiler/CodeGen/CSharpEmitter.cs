@@ -1124,6 +1124,9 @@ namespace QuantroLean.Pine.CodeGen
                 l = Num(left);
                 r = Num(right);
             }
+            // The na string is "" (see Lib.na(string)), so it equals "" and itself.
+            if (type.Kind == TypeKind.String)
+                return negate ? $"!G.StrEq({l}, {r})" : $"G.StrEq({l}, {r})";
             return $"({l} {(negate ? "!=" : "==")} {r})";
         }
 
