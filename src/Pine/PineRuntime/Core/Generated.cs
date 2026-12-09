@@ -43,12 +43,18 @@ namespace QuantroLean.Pine.Runtime
         /// the end of every bar, so k = 0 is the current value and k >= 1 a recorded one.</summary>
         public static T BuiltinAt<T>(Series<T> series, double k, T current) => k == 0 ? current : series.Before(k);
 
-        /// <summary>The object of a field access (`obj.field`, read or assigned). An na object is refused: neither the
-        /// reference manual nor the user manual says what reading or assigning a field of an na object does, and it
-        /// is not measured yet.</summary>
+        /// <summary>The object of a field access (`obj.field`, read or assigned). A field of an na object stops the
+        /// script, as PyneSys measured on TradingView (PyneCore types/na.py: "A field of an na object stops the script
+        /// (measured on TradingView: the read, a method reading it, na(t.v) and a nested field alike)"; its code R0043
+        /// covers a written field too). TradingView's wording of the error is not known.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T Obj<T>(T? obj) where T : class =>
-            obj ?? throw new PineNotSupportedException("a field of an na object (TradingView's handling is not measured yet)");
+            obj ?? throw new PineRuntimeException("A field of an na object was read or written.");
+
+        /// <summary>The object of `copy()`: copying an na object stops the script (PyneCore code R0044, "An `na`
+        /// object cannot be copied": a copy reads every field, see <see cref="Obj{T}"/>).</summary>
+        public static T Copied<T>(T? obj) where T : class =>
+            obj ?? throw new PineRuntimeException("An na object cannot be copied.");
 
         /// <summary>`!=` of two numbers: false when either is na, as `==` is (not measured yet; the reference says a
         /// comparison with na gives na, which a condition reads as false).</summary>

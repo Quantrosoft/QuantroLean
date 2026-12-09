@@ -524,17 +524,20 @@ namespace QuantroLean.Pine.Binding
 
                 result.Evaluated = evaluated;
                 result.Limit = limit;
-                result.Variables = new HashSet<VariableSymbol>(relevant.Variables.Concat(running.Variables), ReferenceEqualityComparer.Instance);
-                result.Objects = relevant.Objects || running.Objects;
-                result.Strategy = relevant.Strategy || running.Strategy;
+                // What the expression's value depends on is the relevant closure; the rest of the code the context
+                // runs (whole statements and function bodies) cannot change it, so only writes of the relevant
+                // closure disturb it.
+                result.Variables = relevant.Variables;
+                result.Objects = relevant.Objects;
+                result.Strategy = relevant.Strategy;
                 result.Requests = relevant.Requests;
                 result.Statements = new SortedSet<int>();
                 for (int k = 0; k <= limit && k < globalStatements.Count; k++)
                     if (Holds(globalStatements[k], _global, relevant, running))
                         result.Statements.Add(k);
-                // An expression evaluated before its statement cannot see what that statement writes before the call,
-                // and what it writes after the call would reach the next bar's value.
-                if (evaluated && WritesAt(result, last, last, call.Node, afterOnly: false))
+                // An expression evaluated before its statement cannot see what that statement writes before the call
+                // (what it writes after the call TradingView's copy does not have either).
+                if (evaluated && WritesAt(result, last, last, call.Node, Part.BeforeAnchor))
                 {
                     evaluated = false;
                     continue;
@@ -543,7 +546,7 @@ namespace QuantroLean.Pine.Binding
             }
             if (result.Evaluated)
                 result.Exclusive = ExpressionWrites(expression, call.Table);
-            else if (WritesAt(result, first, last, Anchor(call, first), afterOnly: true))
+            else if (WritesAt(result, first, last, Anchor(call, first), Part.AfterAnchor))
                 result.Refusal = first == last
                     ? "its statement writes what the requested expression depends on after the call (TradingView evaluates only the code before the call; not supported yet)"
                     : "its function is called from several statements, and code between them writes what the requested expression depends on (TradingView evaluates only the code before each call; not supported yet)";
@@ -610,7 +613,63 @@ namespace QuantroLean.Pine.Binding
                     foreach (var element in t.Elements)
                         CallsIn(element, calls);
                     return;
+                case IfExpression i:
+                    CallsIn(i.Condition, calls);
+                    CallsIn(i.Then, calls);
+                    CallsIn(i.Else, calls);
+                    return;
+                case ForToExpression f:
+                    CallsIn(f.From, calls);
+                    CallsIn(f.To, calls);
+                    CallsIn(f.Step, calls);
+                    CallsIn(f.Body, calls);
+                    return;
+                case ForInExpression f:
+                    CallsIn(f.Iterable, calls);
+                    CallsIn(f.Body, calls);
+                    return;
+                case WhileExpression w:
+                    CallsIn(w.Condition, calls);
+                    CallsIn(w.Body, calls);
+                    return;
+                case SwitchExpression s:
+                    CallsIn(s.Subject, calls);
+                    foreach (var switchCase in s.Cases)
+                    {
+                        CallsIn(switchCase.Pattern, calls);
+                        CallsIn(switchCase.Body, calls);
+                    }
+                    return;
+                case OnceExpression o:
+                    CallsIn(o.Condition, calls);
+                    CallsIn(o.Body, calls);
+                    return;
+                case Block block:
+                    foreach (var statement in block.Statements)
+                        CallsIn(statement, calls);
+                    return;
+                case VariableDeclaration d:
+                    CallsIn(d.Initializer, calls);
+                    return;
+                case Reassignment r:
+                    CallsIn(r.Target, calls);
+                    CallsIn(r.Value, calls);
+                    return;
+                case CompoundAssignment c:
+                    CallsIn(c.Target, calls);
+                    CallsIn(c.Value, calls);
+                    return;
+                case ExpressionStatement e:
+                    CallsIn(e.Expression, calls);
+                    return;
             }
+        }
+
+        private static bool Contains(SyntaxNode? node, CallExpression call)
+        {
+            var calls = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
+            CallsIn(node, calls);
+            return calls.Contains(call);
         }
 
         /// <summary>The call that anchors a call site in global statement <paramref name="position"/>: the call site
@@ -644,24 +703,36 @@ namespace QuantroLean.Pine.Binding
 
         private static bool Before(SyntaxNode a, SyntaxNode b) => a.Line < b.Line || a.Line == b.Line && a.Column < b.Column;
 
+        private enum Part { BeforeAnchor, AfterAnchor }
+
         /// <summary>True when code of the global statements <paramref name="from"/> to <paramref name="to"/> writes what
-        /// the slice reads, apart from the call <paramref name="anchor"/> and the calls inside it; with
-        /// <paramref name="afterOnly"/> only code after the anchor counts in statement <paramref name="from"/>.</summary>
-        private bool WritesAt(SiteFlow flow, int from, int to, CallExpression anchor, bool afterOnly)
+        /// the slice reads, apart from the call <paramref name="anchor"/> and the calls inside it: in statement
+        /// <paramref name="from"/> only the code before the anchor (<see cref="Part.BeforeAnchor"/>, with
+        /// <paramref name="to"/> = <paramref name="from"/>) or after it (<see cref="Part.AfterAnchor"/>).</summary>
+        private bool WritesAt(SiteFlow flow, int from, int to, CallExpression anchor, Part part)
         {
             var inside = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
             CallsIn(anchor, inside);
-            bool Counts(int position, SyntaxNode at) =>
-                position >= from && position <= to && (!afterOnly || position > from || Before(anchor, at));
+            // A write runs after the anchor when it follows it in the source or when the anchor is part of the value
+            // it writes (`x := f(request.security(...))`).
+            bool Counts(int position, SyntaxNode at, SyntaxNode? value)
+            {
+                if (position < from || position > to)
+                    return false;
+                if (position > from)
+                    return true;
+                bool after = Before(anchor, at) || Contains(value, anchor);
+                return part == Part.AfterAnchor ? after : !after;
+            }
             foreach (var a in _assignments)
-                if (Counts(a.Position, a.At) && a.Targets.Any(flow.Variables.Contains))
+                if (a.Targets.Any(flow.Variables.Contains) && Counts(a.Position, a.At, a.Value))
                     return true;
             if (flow.Objects)
                 foreach (var w in _fieldWrites)
-                    if (Counts(w.Position, w.Target))
+                    if (Counts(w.Position, w.Target, w.Value))
                         return true;
             foreach (var c in _calls)
-                if (!inside.Contains(c.Node) && Counts(c.Position, c.Node)
+                if (!inside.Contains(c.Node) && Counts(c.Position, c.Node, c.Node)
                     && (flow.Objects && WritesObjects(c) || flow.Strategy && WritesStrategy(c)))
                     return true;
             return false;

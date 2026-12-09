@@ -49,7 +49,7 @@ namespace QuantroLean.Pine.Runtime
         public static PineChartPoint chart_point_from_time(double time, double price) => new() { time = time, price = price };
         public static PineChartPoint chart_point_now(PineContext C, double price = double.NaN) =>
             new() { time = C.time, index = C.bar_index, price = double.IsNaN(price) ? C.close : price };
-        public static PineChartPoint chart_point_copy(PineChartPoint id) => id?.Copy()!;
+        public static PineChartPoint chart_point_copy(PineChartPoint id) => G.Copied(id).Copy();
 
         // ---- line ----
 

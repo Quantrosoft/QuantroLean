@@ -231,7 +231,8 @@ is refused (TradingView would have one), and so is a call site whose own stateme
 statements between two calls of that function) writes what its slice reads after the call. Call sites whose slices do
 not disturb each other share a child per target (a group of the `RequestPlan` the generator emits). A child runs only
 the global statements of its group's slices (`C.Runs(k)`, a statement as a whole and a user function with its whole
-body, so everything they read is computed as in the whole script), records each member's expression under its call site
+body, so everything they read is computed as in the whole script; a runtime error there is refused, since it may come
+from code TradingView does not run in that context), records each member's expression under its call site
 number (`CallState.Id`, the same in every instance because the state is created in the same order), whatever timeframe
 the call's arguments name there (`timeframe.period` names the child's), and returns `na` for a request whose value
 reaches no member's expression instead of requesting another context (TradingView evaluates nested requests only where

@@ -321,42 +321,28 @@ namespace QuantroLean.Pine.Runtime
             return a.Count == 0 ? double.NaN : Sum(a) / a.Count;
         }
 
-        public static double array_max(PineArray<double> id, double nth = 0)
-        {
-            var a = Num(id, "array.max");
-            if (a.Count == 0)
-                return double.NaN;
-            int k = double.IsNaN(nth) ? 0 : (int)nth;
-            if (k == 0)
-            {
-                double m = a[0];
-                foreach (var x in a)
-                    m = double.IsNaN(m) || x > m ? x : m;
-                return m;
-            }
-            var s = a.OrderByDescending(x => x).ToList();
-            if (k < 0 || k >= s.Count)
-                throw new PineRuntimeException($"In 'array.max()' function. Index {k} is out of bounds, array size is {s.Count}.");
-            return s[k];
-        }
+        // array.max/min(id, nth) as PyneSys measured them on TradingView (PyneCore lib/array.py, max() and min():
+        // "FX:EURUSD 240, bar 100, array [10, 20, 30, 40]: max(a, na) -> 40", "[30, na, 10, na] every rank from the
+        // non-na count up to the array's size repeats the last ranked value"): na elements are ignored, an na nth is
+        // 0, a fractional one is truncated, a rank outside the array's size gives na (no error).
+        public static double array_max(PineArray<double> id, double nth = 0) => Ranked(Num(id, "array.max"), nth, descending: true);
 
-        public static double array_min(PineArray<double> id, double nth = 0)
+        public static double array_min(PineArray<double> id, double nth = 0) => Ranked(Num(id, "array.min"), nth, descending: false);
+
+        private static double Ranked(List<double> all, double nth, bool descending)
         {
-            var a = Num(id, "array.min");
+            int k = double.IsNaN(nth) ? 0 : (int)nth;
+            var a = all.Where(x => !double.IsNaN(x)).ToList();
             if (a.Count == 0)
                 return double.NaN;
-            int k = double.IsNaN(nth) ? 0 : (int)nth;
             if (k == 0)
-            {
-                double m = a[0];
-                foreach (var x in a)
-                    m = double.IsNaN(m) || x < m ? x : m;
-                return m;
-            }
-            var s = a.OrderBy(x => x).ToList();
-            if (k < 0 || k >= s.Count)
-                throw new PineRuntimeException($"In 'array.min()' function. Index {k} is out of bounds, array size is {s.Count}.");
-            return s[k];
+                return descending ? a.Max() : a.Min();
+            if (k < 0 || k >= all.Count)
+                return double.NaN;
+            a.Sort();
+            if (descending)
+                a.Reverse();
+            return a[Math.Min(k, a.Count - 1)];
         }
 
         public static double array_range(PineArray<double> id) => array_max(id) - array_min(id);

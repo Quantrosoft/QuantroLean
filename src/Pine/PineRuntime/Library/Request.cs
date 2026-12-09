@@ -46,8 +46,8 @@ namespace QuantroLean.Pine.Runtime
     // and every user function as a whole; that gives the same values for the code the expression depends on, because
     // the rest cannot change them - except through side effects, which a requested context does not have here (no
     // plots, drawings, alerts or logs reach the chart; orders go to the context's own emulator, which nothing reads
-    // back). A runtime error in the part of such a statement or function the expression does not depend on stops the
-    // run, where TradingView would not run that code (not measured). The chart reads the values back:
+    // back). A runtime error in a requested context is refused: it may come from the part of such a statement or
+    // function the expression does not depend on, which TradingView does not run there. The chart reads the values back:
     // - lookahead_off: the value of the last requested bar that has closed by the close of the chart bar, so a
     //   higher-timeframe value changes on the chart bar that completes the period (historical bars do not repaint);
     // - lookahead_on: the value of the requested bar the chart bar opens in (it sees that bar's close in advance);
@@ -224,7 +224,17 @@ namespace QuantroLean.Pine.Runtime
             child.Out.RecordPlots = false;
             run.Child = child;
             CallState.Restart();
-            PineRunner.Execute(child, C.Factory(), s => s.OnBar());
+            try
+            {
+                PineRunner.Execute(child, C.Factory(), s => s.OnBar());
+            }
+            catch (PineRunException e)
+            {
+                // The context runs whole statements and whole user functions, also code the requested expressions do
+                // not depend on, which TradingView does not run there; a runtime error cannot be told apart.
+                throw new PineNotSupportedException(
+                    $"{fn}: a runtime error in the requested context on its bar {e.Bar} ({e.InnerException?.Message}); TradingView runs there only the code the requested expression depends on, which is not separated from the rest of its statement or function yet");
+            }
             return run;
         }
 
@@ -429,6 +439,7 @@ namespace QuantroLean.Pine.Runtime
         private sealed class PeriodState
         {
             public int Bar = -1;
+            public int Started = -1; // the bar of timeframe.change()'s first evaluation
             public long Key = long.MinValue;
             public double Open = double.NaN, Close = double.NaN;
             public bool Changed;
@@ -449,14 +460,29 @@ namespace QuantroLean.Pine.Runtime
             s.Bar = C.Bar;
         }
 
-        /// <summary>timeframe.change(timeframe): true on the first bar of a new period of the timeframe (and on the
-        /// first bar of the run).</summary>
+        /// <summary>timeframe.change(timeframe): true on the first bar of a new period of the timeframe, false on the
+        /// call's first evaluation (the period it starts in has no predecessor) and on bar 0. Evidence: PyneCore
+        /// lib/_timeframe_change.py (the first call only remembers the period; with the chart's own timeframe every bar
+        /// starts a period), and the TradingView-verified script orb_heikin_ashi_spy_5min_correlation_strategy, whose
+        /// TradingView/RelativeValue library reads the last value of an empty array on bar 0 if the call is true there.
+        /// A timeframe below the chart's is refused: TradingView's result is not measured.</summary>
         public static bool timeframe_change(PineContext C, CallState cs, string timeframe)
         {
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
-            if (tf.Seconds <= C.Timeframe.Seconds)
-                return true;
+            if (tf.Seconds < C.Timeframe.Seconds)
+                throw new PineNotSupportedException(
+                    $"timeframe.change(\"{timeframe}\") below the chart's timeframe {C.Timeframe}: TradingView's result is not measured");
             var s = cs.Get<PeriodState>();
+            if (s.Started < 0)
+                s.Started = C.Bar;
+            if (s.Started == C.Bar)
+            {
+                Advance(C, s, tf);
+                return false;
+            }
+            // Every chart bar starts a period of the chart's own timeframe.
+            if (tf.Seconds == C.Timeframe.Seconds)
+                return true;
             Advance(C, s, tf);
             return s.Changed;
         }

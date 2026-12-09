@@ -1214,7 +1214,7 @@ namespace QuantroLean.Pine.CodeGen
             if (member == "copy")
             {
                 var source = EmitExpr(args[0].Value, b);
-                return new Code($"{source.Text}?.__Copy()", type);
+                return new Code($"G.Copied({source.Text}).__Copy()", type);
             }
             var assignments = new List<string>();
             var given = new HashSet<string>(StringComparer.Ordinal);
