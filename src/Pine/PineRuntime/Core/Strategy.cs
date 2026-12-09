@@ -44,6 +44,9 @@ namespace QuantroLean.Pine.Runtime
         public double MarginLong = 100;
         public double MarginShort = 100;
         public double BacktestFillLimitsAssumption;
+        /// <summary>strategy(calc_on_order_fills=true): the script runs again after the fills inside a bar
+        /// (<see cref="StrategyEngine.ProcessPass"/>).</summary>
+        public bool CalcOnOrderFills;
     }
 
     public sealed class StrategyTrade
@@ -160,6 +163,11 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>The fills booked so far and the price of the last one (a margin checkpoint's leg fill mark).</summary>
         private int _fillCount;
         private double _lastFillPrice = double.NaN;
+        /// <summary>The point of the bar's assumed path the emulator fills at (0 the open, 1 the extreme nearer to it, 2
+        /// the other one, 3 the close) and the one of the last fill (calc_on_order_fills).</summary>
+        private int _walkNode, _pathNode;
+        /// <summary>The price an execution that calc_on_order_fills repeats inside the bar is marked at; NaN otherwise.</summary>
+        private double _passMark = double.NaN;
         /// <summary>A margin call deferred from the bar's first extreme to its close: the side it judges (true: short).</summary>
         private bool? _deferredMarginCall;
         /// <summary>The second margin-call stage a liquidation armed: its bar, deficit, checkpoint price, side and the
@@ -407,7 +415,7 @@ namespace QuantroLean.Pine.Runtime
                 return true;
             double tick = _c.Symbol.MinTick;
             bool market = double.IsNaN(o.Limit) && double.IsNaN(o.Stop);
-            double price = market ? _c.close + o.Direction * Settings.SlippageTicks * tick : _c.close;
+            double price = market ? PlacementClose + o.Direction * Settings.SlippageTicks * tick : PlacementClose;
             double unitMargin = price * _c.Symbol.PointValue * percent / 100, equity = Equity;
             if (equity >= 1e7 && tick > 0)
             {
@@ -528,7 +536,7 @@ namespace QuantroLean.Pine.Runtime
                 o.Qty = LotFloor(Settings.DefaultQtyValue);
                 return o;
             }
-            double price = _c.close;
+            double price = PlacementClose;
             if (!double.IsNaN(o.Stop))
                 price = o.Direction > 0 ? Math.Max(o.Stop, price) : Math.Min(o.Stop, price);
             if (!double.IsNaN(o.Limit))
@@ -873,6 +881,9 @@ namespace QuantroLean.Pine.Runtime
         {
             double o = _open = BarPrice(_c.open), h = _high = BarPrice(_c.high), l = _low = BarPrice(_c.low), cl = _close = BarPrice(_c.close);
             _barCloseMarginChecked = false;
+            _passMark = double.NaN;
+            _walkNode = _pathNode = 0;
+            int fills = _fillCount;
             RollDay();
             FillMarketOrders(o, onClose: false);
             // The margin checkpoints (PyneCore lib/strategy _process_at_bar_open, _process_limit_stop_orders): at the
@@ -881,6 +892,17 @@ namespace QuantroLean.Pine.Runtime
             // the far extreme before the second leg; after the second leg both sides at the far extreme.
             if (PositionSize != 0)
                 CheckMarginCall(o, PositionSize < 0, atOpen: true);
+            if (Settings.CalcOnOrderFills)
+            {
+                // The stops and limits the open has passed fill there first; a fill at the open ends this walk, the
+                // script runs again there (see ProcessPass).
+                _legOpen = o;
+                Walk(o, o);
+                SamplePath(0, o);
+                WalkLegs(o, h, l, cl, 1, _fillCount != fills ? 0 : 3, stepwise: true);
+                UpdateExtremes(h, l);
+                return;
+            }
             SamplePath(0, o);
             _legOpen = o;
             if (Magnifier is { } magnifier)
@@ -953,7 +975,15 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>Walks the stop, limit and exit orders along one bar's assumed path and checks the margin on the
         /// way; true when a margin call was deferred to the close, which stops the walk.</summary>
-        private bool WalkPath(double o, double h, double l, double cl)
+        private bool WalkPath(double o, double h, double l, double cl) => WalkLegs(o, h, l, cl, 1, 3, stepwise: false);
+
+        /// <summary>
+        /// The legs <paramref name="firstLeg"/> to <paramref name="lastLeg"/> of the bar's assumed path (1 the open to
+        /// the extreme nearer to it, 2 to the other extreme, 3 to the close); the margin checkpoints between them run
+        /// whichever legs are walked (PyneCore lib/strategy _process_limit_stop_orders). Stepwise
+        /// (calc_on_order_fills) the walk ends with the first leg that fills something, where the script runs again.
+        /// </summary>
+        private bool WalkLegs(double o, double h, double l, double cl, int firstLeg, int lastLeg, bool stepwise)
         {
             // The intrabar path: open, the extreme nearer to the open, the other extreme, close.
             bool highFirst = Math.Abs(h - o) < Math.Abs(o - l);
@@ -961,8 +991,14 @@ namespace QuantroLean.Pine.Runtime
             // highFirst: the high is adverse to a short (forShort = highFirst); else the low is adverse to a long.
             bool adverseShort = highFirst;
             int legFills = _fillCount;
-            Walk(o, near);
-            SamplePath(1, near);
+            if (firstLeg <= 1 && lastLeg >= 1)
+            {
+                _walkNode = 1;
+                Walk(o, near);
+                if (stepwise && _fillCount != legFills)
+                    lastLeg = 1;
+                SamplePath(1, near);
+            }
             bool deferred = (adverseShort ? PositionSize < 0 : PositionSize > 0) && CheckMarginCall(near, adverseShort);
             if (!deferred)
             {
@@ -971,7 +1007,13 @@ namespace QuantroLean.Pine.Runtime
                 if (adverseShort ? PositionSize < 0 : PositionSize > 0)
                     CheckMarginCall(far, adverseShort, canDefer: false);
                 legFills = _fillCount;
-                Walk(near, far);
+                if (firstLeg <= 2 && lastLeg >= 2)
+                {
+                    _walkNode = 2;
+                    Walk(near, far);
+                    if (stepwise && _fillCount != legFills)
+                        lastLeg = 2;
+                }
                 if (adverseShort ? PositionSize > 0 : PositionSize < 0)
                     CheckMarginCall(far, !adverseShort, canDefer: false);
                 else if (PositionSize != 0)
@@ -981,10 +1023,90 @@ namespace QuantroLean.Pine.Runtime
             // (PyneCore lib/strategy _process_limit_stop_orders, trail_close_leg): not implemented.
             if (deferred && _exits.Values.Any(IsTrailing))
                 throw new PineNotSupportedException("a margin call deferred to the bar's close while a trailing exit is placed");
-            SamplePath(2, far);
-            if (!deferred)
+            if (firstLeg <= 2 && lastLeg >= 2)
+                SamplePath(2, far);
+            if (!deferred && firstLeg <= 3 && lastLeg >= 3)
+            {
+                _walkNode = 3;
                 Walk(far, cl);
+                if (stepwise)
+                    SamplePath(3, cl);
+            }
             return deferred;
+        }
+
+        // --- calc_on_order_fills ------------------------------------------------------------------------------------
+
+        /// <summary>The fills booked so far (one per trade opened or closed in part).</summary>
+        public int FillCount => _fillCount;
+
+        /// <summary>The point of the bar's assumed path of the last fill: 0 the open, 1 the extreme nearer to it, 2 the
+        /// other extreme, 3 the close (PyneCore lib/strategy _path_node).</summary>
+        public int PathNode => _pathNode;
+
+        /// <summary>The price of a point of the bar's assumed path, on the tick grid.</summary>
+        private double PathPrice(int node)
+        {
+            if (node <= 0)
+                return _open;
+            if (node >= 3)
+                return BarPrice(_c.close);
+            bool highFirst = Math.Abs(_high - _open) < Math.Abs(_open - _low);
+            return (node == 1) == highFirst ? _high : _low;
+        }
+
+        /// <summary>The close an order placed now is sized and checked at: the bar's close, or the price an execution
+        /// that calc_on_order_fills repeats inside the bar is marked at.</summary>
+        private double PlacementClose => double.IsNaN(_passMark) ? _c.close : _passMark;
+
+        /// <summary>
+        /// Before an execution of the script that calc_on_order_fills repeats at point <paramref name="cursor"/> of the
+        /// bar's path: the open position is marked there and an order the script places is sized there (PyneCore
+        /// lib/strategy _mark_to_last_fill, measured by PyneSys on TradingView: the pass a stop entry's fill triggers
+        /// marks the position at the extreme that ends the leg of the fill, 1087 of 1087 entries on BINANCE:BTCUSDT 30m;
+        /// a market entry the pass places is sized at the price it fills at). The script itself sees the whole bar:
+        /// TradingView hands a repeated execution the bar's final open, high, low and close (PyneCore core/script_runner
+        /// _set_path_bar, measured: a varip probe of the first execution against the last one, zero difference on all
+        /// 296 fill bars of BINANCE:BTCUSDT 30m).
+        /// </summary>
+        public void MarkPass(int cursor) => _close = _passMark = PathPrice(cursor);
+
+        /// <summary>
+        /// After an execution of the script that calc_on_order_fills repeated at point <paramref name="cursor"/> of the
+        /// bar's path (PyneCore lib/strategy process_orders(coof=True)): the market orders it placed fill at that point
+        /// and so do its stops and limits that point has already passed (the four fill moments of Hull Moving Average
+        /// Swing Trader price at open, open, near and far extreme on all 590 four-entry bars of BINANCE:BTCUSDT 30m,
+        /// measured by PyneSys); without such a fill the walk goes on from that point and ends with the first leg that
+        /// fills something, otherwise it walks the next leg only. Its closes with immediately=true are dropped with it,
+        /// and the margin is checked at the open again as on every pass of PyneCore's emulator.
+        /// </summary>
+        public void ProcessPass(int cursor)
+        {
+            double o = _open, h = _high, l = _low, cl = _close = BarPrice(_c.close);
+            _passMark = double.NaN;
+            _immediateCloses.Clear();
+            double node = PathPrice(cursor);
+            _walkNode = cursor;
+            int fills = _fillCount;
+            FillMarketOrders(node, onClose: false);
+            _legOpen = node;
+            Walk(node, node);
+            _legOpen = o;
+            if (PositionSize != 0)
+                CheckMarginCall(o, PositionSize < 0, atOpen: true);
+            bool atNode = _fillCount != fills;
+            if (atNode)
+                SamplePath(cursor, node);
+            WalkLegs(o, h, l, cl, cursor + 1, atNode ? cursor + 1 : 3, stepwise: true);
+            UpdateExtremes(h, l);
+        }
+
+        /// <summary>A margin call of a strategy with calc_on_order_fills: its liquidation is a fill that makes the
+        /// script run again, which is not measured on TradingView.</summary>
+        private void RefuseOrderFillsMarginCall()
+        {
+            if (Settings.CalcOnOrderFills)
+                throw new PineNotSupportedException("a margin call with strategy(calc_on_order_fills=true) (not measured)");
         }
 
         /// <summary>
@@ -1181,6 +1303,7 @@ namespace QuantroLean.Pine.Runtime
                 double closeProfit = forShort ? moneySpent - closeValue : closeValue - moneySpent;
                 if (Settings.InitialCapital + NetProfit + closeProfit - MarginMoney(closeValue * ratio, _close) < 0)
                 {
+                    RefuseOrderFillsMarginCall();
                     _deferredMarginCall = forShort;
                     return true;
                 }
@@ -1261,6 +1384,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>A margin-call liquidation: FIFO under close_entries_rule FIFO, comment "Margin call", no exit id.</summary>
         private void FillMarginCall(double size, double price)
         {
+            RefuseOrderFillsMarginCall();
             // Under ANY TradingView cuts every open trade and keeps the call live for later trades (PyneCore
             // lib/strategy _fill_margin_call, _apply_mc_ghosts): not implemented.
             if (Settings.CloseEntriesRule == "ANY")
@@ -2029,6 +2153,7 @@ namespace QuantroLean.Pine.Runtime
             });
             _minEntryEquity = Math.Min(_minEntryEquity, Settings.InitialCapital + NetProfit + Math.Max(heldMark, 0));
             _fillCount++;
+            _pathNode = _walkNode;
             _lastFillPrice = price;
         }
 
@@ -2095,6 +2220,7 @@ namespace QuantroLean.Pine.Runtime
                 closedNow.Add((closed, gross));
                 closedSize += part;
                 _fillCount++;
+                _pathNode = _walkNode;
                 _lastFillPrice = price;
                 qty -= part;
             }

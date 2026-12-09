@@ -353,8 +353,8 @@ digits for some subnormals) or an `na` int element. Every such case is checked b
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on
 the placing bar), gaps fill at the open, slippage in ticks, commission per order / per contract / percent,
-`pyramiding`, OCA groups, FIFO closes, margin checks and the risk rules below (`calc_on_order_fills`, the script run
-again at every fill, is refused; `calc_on_every_tick` acts on realtime bars only). The rules PyneSys measured on TradingView (PyneCore `lib/strategy`, read for the rules only) are followed
+`pyramiding`, OCA groups, FIFO closes, margin checks, the risk rules below and `calc_on_order_fills`, the script run
+again after the fills inside a bar (below; `calc_on_every_tick` acts on realtime bars only). The rules PyneSys measured on TradingView (PyneCore `lib/strategy`, read for the rules only) are followed
 where they apply: order prices go onto the tick grid (`_price_round`: a buy limit down, a buy stop up, an exit's target
 away from the position and its stop toward it, a level within 1e-4 tick counting as on the tick), `trail_offset` is
 truncated to whole ticks; `default_qty_type` cash / percent of equity sizes a market order at placement from the equity
@@ -431,6 +431,27 @@ including the entry fee. Turn of the Month on TradingView's BATS:SPY 1D (405 tra
 digit). The pineforge
 corpus's TradingView trade lists check the emulator trade for trade (`tools/PineParity/pineforge_parity.py`,
 `docs/TESTING.md`, step 12).
+
+`strategy(calc_on_order_fills=true)` runs the script again after the fills inside a bar, as PyneSys measured it
+(PyneCore `core/script_runner` `_coof_loop`, `lib/strategy` `process_orders`; `PineRunner.Execute`,
+`StrategyEngine.ProcessPass`). The bar's path has four points: the open, the extreme nearer to it, the other extreme
+and the close. When the walk from the open fills something, it stops at the point of that fill and the script runs
+there, from its state at the bar's start, seeing the whole bar's open, high, low, close and volume (TradingView's
+measured behaviour, PyneCore `compatibility.md`), while the strategy marks its position at that point
+(`strategy.openprofit`, `strategy.equity`, and the sizing and margin check of an order the run places; PyneCore
+`_mark_to_last_fill`); its market orders fill at that point, and the walk goes on from there and stops again at the next
+point that fills. Each further run stands at least one point further on, and a fill on the leg to the close runs
+nothing more, so a bar runs at most four times. Before the bar's definitive run the script's state goes back to the
+bar's start: every `var` variable, call-site state and history value, every drawing and `alertcondition()` hit of the
+repeated runs (`PineRuntime/Core/StateSnapshot.cs`); a `varip` variable or field keeps what each run wrote. The
+broker emulator keeps what the repeated runs did. Checked: TradingView's 270 trades of PyneCore's probe of this walk
+(CAPITALCOM:BTCUSD 30, PyneCore `tests/data/coof_stepwise_*`) and the 541 of the pineforge probe
+bracket-rivet-calc-on-fill-01 are reproduced trade for trade, and PyneCore's checks of the rollback (var and varip,
+drawings), of a reversal the fill's own run places (a short round trip) and of a partial close hold
+(`tests/PineCompiler.RunTest/measured/order_fills.pine`, `docs/TESTING.md`, step 12). Refused, since not measured: the
+bar magnifier with it, a margin call or its deferral, `log.*()` and `math.random()` in a repeated run, a fill in a
+requested context; an `alert()` of a repeated run (TradingView fires no alert on a historical bar) is kept in the
+run's record and marked.
 
 The bar magnifier (`strategy(use_bar_magnifier=true)`, `PineRuntime/Core/Magnifier.cs`) walks each chart bar's bars of
 the lower timeframe from TradingView's Help Center table ("What is bar magnifier backtesting mode": 15 to 29 minutes
@@ -621,11 +642,12 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   (919 strategies with 186,606 trades); 1,578 are refused for data this run does not have
   (another symbol, a lower timeframe, financial data) or a setting whose effect is not measured yet;
   49 stop on a Pine runtime error, 36 of them the script's own `runtime.error()`; 126 are unsupported
-  (libraries, as in the binder); 2 pass the time limit. pineforge: 290 of 320 run
-  (80,539 trades), 30 are refused (lower timeframes, the bar magnifier, `calc_on_order_fills`, `strategy.risk.*` limits;
-  the bar magnifier runs since 09.12.2026 where a feed builds its lower timeframe).
-  Documentation examples: 647 of 761 run. No script ends in a generator fault or a crash (`docs/TESTING.md`, step 12).
-  Trade-by-trade verification against TradingView's own lists is the next step.
+  (libraries, as in the binder); 2 pass the time limit. pineforge on the same bars: 297 of 320 run
+  (85,544 trades); the 23 refused need bars of a lower timeframe this run does not have (16 `request.security` on a
+  lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`). Documentation examples: 651 of 761 run. No
+  script ends in a generator fault or a crash (`docs/TESTING.md`, step 12). On the bars of their own TradingView export
+  the pineforge probes are checked trade for trade against TradingView's lists: 307 exact, 1 close, 1 differs, 3
+  skipped (`docs/TESTING.md`, step 12).
 - Lean host (09.12.2026): `src/Pine/examples/sma_cross.pine` on TradingView's 8522 daily SPY bars runs through Lean
   with exit code 0: 141 trades, 282 fills mirrored, Lean's equity equal to the emulator's on every bar (largest
   difference 1.8e-12 USD), equity drawdown 80.10 USD measured on the intrabar path against TradingView's 80.10 USD

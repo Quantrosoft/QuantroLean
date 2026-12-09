@@ -164,7 +164,7 @@ namespace QuantroLean.Pine.Runtime
     /// overwrites (a loop, a reassignment after the declaration); the first set on a new bar appends. Offset 0 is the
     /// newest entry, an offset past the oldest gives na.
     /// </summary>
-    public sealed class Series<T>
+    public sealed class Series<T> : IPineSeriesState
     {
         private T[] _values = new T[64];
         private int _count;
@@ -205,6 +205,23 @@ namespace QuantroLean.Pine.Runtime
         }
 
         public T Current => _count == 0 ? Na<T>.Value : _values[_count - 1];
+
+        // The entries below the count do not change once a later bar has begun (a set on a new bar appends), so the
+        // count, the bar and the buffer are what an execution of the bar can change (PineStateSnapshot).
+        Action IPineSeriesState.Snapshot(Action<object?>? visit)
+        {
+            var values = _values;
+            int count = _count, bar = _bar;
+            if (visit is not null)
+                for (int i = 0; i < count; i++)
+                    visit(values[i]);
+            return () =>
+            {
+                _values = values;
+                _count = count;
+                _bar = bar;
+            };
+        }
 
         /// <summary>For a value recorded at the end of every bar (a built-in variable's history): during bar n the
         /// entries are those of bars 0 .. n-1, so offset k (k >= 1) is the entry k-1 back.</summary>

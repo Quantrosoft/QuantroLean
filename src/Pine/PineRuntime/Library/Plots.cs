@@ -106,8 +106,11 @@ namespace QuantroLean.Pine.Runtime
             bool use_bar_magnifier = false, bool fill_orders_on_standard_ohlc = false, double calc_bars_count = 0, bool dynamic_requests = false,
             bool behind_chart = false)
         {
-            if (calc_on_order_fills)
-                throw new PineNotSupportedException("strategy(calc_on_order_fills=true)");
+            // calc_on_order_fills: the script runs again after the fills inside a bar (PineRunner.Execute,
+            // StrategyEngine.ProcessPass). With the bar magnifier TradingView marks such an execution at the last fill of
+            // a lower-timeframe bar (PyneCore lib/strategy _mark_to_last_fill): not implemented.
+            if (calc_on_order_fills && use_bar_magnifier)
+                throw new PineNotSupportedException("strategy(calc_on_order_fills=true) with the bar magnifier");
             CheckCalcBarsCount("strategy", calc_bars_count);
             Declare(C, "strategy", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
             var e = new StrategyEngine();
@@ -129,6 +132,7 @@ namespace QuantroLean.Pine.Runtime
             s.CommissionType = commission_type ?? "percent";
             s.CommissionValue = double.IsNaN(commission_value) ? 0 : commission_value;
             s.ProcessOrdersOnClose = process_orders_on_close;
+            s.CalcOnOrderFills = calc_on_order_fills;
             s.CloseEntriesRule = close_entries_rule ?? "FIFO";
             double defaultMargin = C.Version >= 6 ? 100 : 0;
             s.MarginLong = double.IsNaN(margin_long) ? defaultMargin : margin_long;

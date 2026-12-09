@@ -895,8 +895,11 @@ namespace QuantroLean.Pine.Runtime
 
         public static void alert(PineContext C, string? message, string? freq = "once_per_bar")
         {
-            if (!C.IsSecurity)
-                C.Out.Alerts.Add(C.Stamp() + " " + message);
+            if (C.IsSecurity)
+                return;
+            // TradingView fires no alert on a historical bar, so this list is the run's own record of the calls; a call
+            // in an execution calc_on_order_fills repeats after a fill (PineRunner.Execute) is kept and marked as such.
+            C.Out.Alerts.Add(C.Stamp() + (C.InOrderFillPass ? " (execution after an order fill) " : " ") + message);
         }
 
         public static void alertcondition(PineContext C, bool condition, string? title = null, string? message = null, string? freq = null)
@@ -914,8 +917,21 @@ namespace QuantroLean.Pine.Runtime
         private Random? _rng;
         private readonly Dictionary<double, Random> _seeded = new Dictionary<double, Random>();
 
+        /// <summary>True while an execution of the bar runs that calc_on_order_fills repeats after a fill and
+        /// TradingView then discards (PineRunner.Execute).</summary>
+        internal bool InOrderFillPass;
+
+        /// <summary>What such an execution does outside the script's own state (a log line, an alert, the random
+        /// sequence) is not rolled back, and what TradingView keeps of it is not measured: refused.</summary>
+        internal void RefuseInOrderFillPass(string what)
+        {
+            if (InOrderFillPass)
+                throw new PineNotSupportedException($"{what} in an execution that strategy(calc_on_order_fills=true) repeats after a fill (not measured)");
+        }
+
         public Random Rng(double seed)
         {
+            RefuseInOrderFillPass("math.random()");
             if (double.IsNaN(seed))
                 return _rng ??= new Random(0x5EED);
             if (!_seeded.TryGetValue(seed, out var r))
@@ -929,6 +945,7 @@ namespace QuantroLean.Pine.Runtime
         {
             if (IsSecurity)
                 return;
+            RefuseInOrderFillPass($"log.{level}()");
             string line = $"[{Stamp()}] [{level}] {message}";
             Out.Logs.Add(line);
             Out.LogSink?.Invoke(line);

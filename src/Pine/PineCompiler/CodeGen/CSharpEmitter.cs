@@ -276,7 +276,8 @@ namespace QuantroLean.Pine.CodeGen
                     foreach (var field in udt.Fields)
                     {
                         string cs = CsType(field.Type);
-                        sb.AppendLine($"            public {cs} @{field.Name} = {NaOf(cs)};");
+                        // A `varip` field keeps what an execution TradingView discards wrote (PineVaripAttribute).
+                        sb.AppendLine($"            {(field.IsVarip ? "[PineVarip] " : "")}public {cs} @{field.Name} = {NaOf(cs)};");
                     }
                     sb.AppendLine($"            public {cls} __Copy() => ({cls})MemberwiseClone();");
                     sb.AppendLine($"            public override string ToString() => \"{udt.Name}\";");
@@ -346,7 +347,8 @@ namespace QuantroLean.Pine.CodeGen
                 stateClasses.AppendLine($"        private sealed class {info.StateClass}");
                 stateClasses.AppendLine("        {");
                 foreach (var field in body.Fields)
-                    stateClasses.AppendLine("            public " + field);
+                    stateClasses.AppendLine("            " + (field.StartsWith(VaripMark, StringComparison.Ordinal)
+                        ? VaripMark + "public " + field.Substring(VaripMark.Length) : "public " + field));
                 stateClasses.AppendLine("        }");
                 parameters.Insert(0, info.StateClass + " st");
             }
@@ -545,7 +547,7 @@ namespace QuantroLean.Pine.CodeGen
             string? flag = null;
             if (d.Mode != DeclarationMode.None)
             {
-                flag = b.Field("bool", "i_" + d.Names[0], null);
+                flag = b.Field("bool", "i_" + d.Names[0], null, d.Mode == DeclarationMode.Varip);
                 b.W.Open($"if (!{b.Owner}{flag})");
             }
             Code? tuple = null;
@@ -598,19 +600,19 @@ namespace QuantroLean.Pine.CodeGen
                 return existing;
             string cs = CsType(symbol.Type);
             bool historic = _historic.Contains(key);
-            bool persistent = symbol.Mode != DeclarationMode.None;
+            bool persistent = symbol.Mode != DeclarationMode.None, varip = symbol.Mode == DeclarationMode.Varip;
             var info = new VarInfo { CsType = cs, Type = symbol.Type, IsSeries = historic };
             if (symbol.IsGlobal || b.Instance is null && (persistent || historic))
             {
                 string name = ScriptField(historic ? $"Series<{cs}>" : cs, (symbol.IsGlobal ? "g_" : "b_") + symbol.Name,
-                    historic ? $"new Series<{cs}>()" : NaOf(cs));
+                    historic ? $"new Series<{cs}>()" : NaOf(cs), varip);
                 info.Access = name;
                 (symbol.IsGlobal ? _globals : b.Vars)[key] = info;
                 return info;
             }
             if (persistent || historic)
             {
-                string name = b.Field(historic ? $"Series<{cs}>" : cs, "v_" + symbol.Name, historic ? $"new Series<{cs}>()" : NaOf(cs));
+                string name = b.Field(historic ? $"Series<{cs}>" : cs, "v_" + symbol.Name, historic ? $"new Series<{cs}>()" : NaOf(cs), varip);
                 info.Access = b.Owner + name;
             }
             else
@@ -1714,7 +1716,11 @@ namespace QuantroLean.Pine.CodeGen
         private static bool Undetermined(PineType t) =>
             t.Kind is TypeKind.TypeParameter or TypeKind.Union or TypeKind.Any || t.Arguments.Any(Undetermined);
 
-        private string ScriptField(string type, string name, string? init)
+        /// <summary>The attribute of a field a `varip` declaration owns: an execution of a bar that TradingView
+        /// discards (calc_on_order_fills) does not roll it back (PineVaripAttribute).</summary>
+        private const string VaripMark = "[PineVarip] ";
+
+        private string ScriptField(string type, string name, string? init, bool varip = false)
         {
             // A parameter may be named like a built-in (`is_newbar(timeframe.period) => ...` compiles on TradingView: a
             // published script); the dot is not valid in a C# name.
@@ -1722,7 +1728,7 @@ namespace QuantroLean.Pine.CodeGen
             string unique = name;
             for (int k = 2; !_scriptFieldNames.Add(unique); k++)
                 unique = name + "_" + k;
-            _scriptFields.Add($"private {type} {unique}{(init is null ? "" : " = " + init)};");
+            _scriptFields.Add($"{(varip ? VaripMark : "")}private {type} {unique}{(init is null ? "" : " = " + init)};");
             return unique;
         }
 
@@ -1796,12 +1802,12 @@ namespace QuantroLean.Pine.CodeGen
             private HashSet<string> _locals = new HashSet<string>(StringComparer.Ordinal);
 
             /// <summary>Adds a state field; returns its unique name.</summary>
-            public string Field(string type, string name, string? init)
+            public string Field(string type, string name, string? init, bool varip = false)
             {
                 string unique = name;
                 for (int k = 2; !_fieldNames.Add(unique); k++)
                     unique = name + "_" + k;
-                Fields.Add($"{type} {unique}{(init is null ? "" : " = " + init)};");
+                Fields.Add($"{(varip ? VaripMark : "")}{type} {unique}{(init is null ? "" : " = " + init)};");
                 return unique;
             }
 

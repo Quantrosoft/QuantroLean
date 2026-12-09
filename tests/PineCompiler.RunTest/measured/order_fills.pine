@@ -1,0 +1,98 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// strategy(calc_on_order_fills=true) as PyneSys measured it on TradingView (PyneCore tests test_030, test_032,
+// test_128 and test_146, cited at each case), checked by the run test: every check that fails stops the script with
+// "FAILED: <case>"; the run test's class "ok" is the pass. Every order is a market order, so the cases hold on any
+// chart of at least 25 bars.
+//@version=6
+strategy("Measured order-fill executions", overlay=true, initial_capital=1000000, default_qty_type=strategy.fixed,
+     default_qty_value=1, calc_on_order_fills=true, max_lines_count=500)
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+type Counter
+    int bars = 0
+    varip int runs = 0
+
+counted() =>
+    varip int k = 0
+    k += 1
+    k
+
+// test_030 / test_032: the market entry of bar 0 fills at bar 1's open, the execution that fill runs places a market
+// close, which fills at the same point, and one more execution stands on the next point of the path. A var variable,
+// a call-site state and the drawings go back to the bar's start before every execution; a varip variable (also one
+// in a function or a varip field of a type) counts every execution.
+varip int runs = 0
+runs += 1
+var int bars = 0
+bars += 1
+var counter = Counter.new()
+counter.bars += 1
+counter.runs += 1
+calls = counted()
+line.new(bar_index, 0.0, bar_index, 1.0)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if strategy.position_size > 0 and bar_index < 10
+    strategy.close("L")
+if bar_index == 5
+    check(runs == 8 and calls == 8 and counter.runs == 8, "a varip counts the three executions of bar 1")
+    check(bars == 6 and counter.bars == 6, "a var counts bars")
+    check(array.size(line.all) == 6, "one line per bar")
+    check(strategy.closedtrades == 1 and strategy.closedtrades.entry_bar_index(0) == 1
+         and strategy.closedtrades.exit_bar_index(0) == 1
+         and strategy.closedtrades.exit_price(0) == strategy.closedtrades.entry_price(0), "the close fills at the entry's fill")
+
+// test_128 (measured on BINANCE:BTCUSDT 30m): a long entry that the execution after a short's fill places fills at
+// that point and books a short round trip, SA to LA.
+varip bool armed = false
+if bar_index == 10
+    strategy.entry("SA", strategy.short, comment="sa")
+if bar_index == 11 and strategy.position_size < 0 and not armed
+    armed := true
+    strategy.entry("LA", strategy.long, comment="la")
+if bar_index == 16
+    strategy.close_all()
+if bar_index == 18
+    check(strategy.closedtrades == 3, "three closed trades after the reversal")
+    check(strategy.closedtrades.entry_id(1) == "SA" and strategy.closedtrades.exit_id(1) == "LA"
+         and strategy.closedtrades.entry_comment(1) == "sa" and strategy.closedtrades.size(1) < 0, "a short round trip SA to LA")
+    check(strategy.closedtrades.entry_bar_index(1) == 11 and strategy.closedtrades.exit_bar_index(1) == 11
+         and strategy.closedtrades.entry_price(1) == strategy.closedtrades.exit_price(1), "both at the short's fill")
+    check(strategy.closedtrades.entry_id(2) == "LA" and strategy.closedtrades.size(2) > 0, "then the long")
+
+// test_146 (measured on CAPITALCOM:EURUSD 60): a partial close placed by the execution after the entry's fill fills on
+// the entry's bar; it fills no more afterwards, so the close_all two bars later fills at the next bar's open.
+if bar_index == 20
+    strategy.entry("G", strategy.short, qty=10)
+if bar_index == 21 and strategy.position_size <= -10
+    strategy.close("G", comment="part", qty=3)
+if bar_index == 23
+    strategy.close_all("flat")
+if bar_index == 24
+    check(strategy.closedtrades == 5, "two closes of G")
+    check(strategy.closedtrades.exit_comment(3) == "part" and strategy.closedtrades.size(3) == -3
+         and strategy.closedtrades.exit_bar_index(3) == 21, "the partial close fills on the entry's bar")
+    check(strategy.closedtrades.exit_comment(4) == "flat" and strategy.closedtrades.size(4) == -7
+         and strategy.closedtrades.exit_bar_index(4) == 24 and strategy.closedtrades.exit_price(4) == math.round_to_mintick(open), "close_all at the next open")

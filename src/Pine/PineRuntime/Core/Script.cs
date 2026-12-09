@@ -230,7 +230,10 @@ namespace QuantroLean.Pine.Runtime
                     c.Bar = i;
                     c.StartBarSteps();
                     c.Out.BeginBar();
-                    c.Strategy?.ProcessBar();
+                    if (c.Strategy is { Settings.CalcOnOrderFills: true } strategy)
+                        ProcessOrderFills(c, script, perBar, strategy);
+                    else
+                        c.Strategy?.ProcessBar();
                     perBar(script);
                     script.EndBar();
                     c.Strategy?.EndBar();
@@ -240,6 +243,52 @@ namespace QuantroLean.Pine.Runtime
             {
                 throw new PineRunException(i, e);
             }
+        }
+
+        /// <summary>
+        /// The fills of a bar before its definitive execution with strategy(calc_on_order_fills=true) (PyneCore
+        /// core/script_runner _coof_loop, from PyneSys' measurements on TradingView). When the walk from the open fills
+        /// something, the script runs at the point of the bar's path it stopped at, from its state at the bar's start,
+        /// and its orders are processed from there (StrategyEngine.MarkPass, ProcessPass); each further execution
+        /// stands at least one point further on, and a fill on the leg to the close runs nothing more, so a bar runs at
+        /// most four times (measured). The script's state goes back to the bar's start before the definitive execution;
+        /// the strategy keeps what the repeated executions did.
+        /// </summary>
+        private static void ProcessOrderFills(PineContext c, PineScript script, Action<PineScript> perBar, StrategyEngine strategy)
+        {
+            int before = strategy.FillCount;
+            strategy.ProcessBar();
+            int fills = strategy.FillCount;
+            if (fills == before)
+                return;
+            if (c.Capturing is not null)
+                throw new PineNotSupportedException("strategy(calc_on_order_fills=true) with fills in a requested context");
+            var snapshot = PineStateSnapshot.Save(script, c.Out);
+            bool fresh = true;
+            for (int cursor = strategy.PathNode; fills > before && cursor <= 2; cursor = Math.Max(cursor + 1, strategy.PathNode))
+            {
+                if (!fresh)
+                    snapshot.Restore();
+                fresh = false;
+                strategy.MarkPass(cursor);
+                c.StartBarSteps();
+                c.Out.BeginBar();
+                c.InOrderFillPass = true;
+                try
+                {
+                    perBar(script);
+                }
+                finally
+                {
+                    c.InOrderFillPass = false;
+                }
+                before = fills;
+                strategy.ProcessPass(cursor);
+                fills = strategy.FillCount;
+            }
+            snapshot.Restore();
+            c.StartBarSteps();
+            c.Out.BeginBar();
         }
     }
 

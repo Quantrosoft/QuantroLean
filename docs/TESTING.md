@@ -201,8 +201,8 @@ five times slower), then:
 Expected on 09.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
 - `[RUNTEST][END] files=7019 ok=4958 unverified=364 parse=0 bind=0 unsupported=126 codegen=0 runtime=43 refused=1523 timeout=5 crash=0 strategies=921 trades=187697 ms=...`
-- `[RUNTEST][END] files=320 ok=290 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=30 timeout=0 crash=0 strategies=290 trades=80539 ms=...`
-- `[RUNTEST][END] files=761 ok=648 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=18 refused=79 timeout=1 crash=0 strategies=81 trades=63038 ms=...`
+- `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
+- `[RUNTEST][END] files=761 ok=651 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=75 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
@@ -228,12 +228,14 @@ the file writes them as given on the command line.
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
-Results measured on TradingView (by PyneSys, cited in the script) are checked by one script that stops with
-`FAILED: <case>` at the first case that differs:
+Results measured on TradingView (by PyneSys, cited in the scripts) are checked by two scripts that stop with
+`FAILED: <case>` at the first case that differs: `measured.pine` (built-ins) and `order_fills.pine` (the executions
+`strategy(calc_on_order_fills=true)` adds after a fill: what goes back to the bar's start, a reversal and a partial
+close placed by such an execution):
 
-    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured/measured.pine
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured
 
-Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=1 ok=1 ... runtime=0 refused=0 ...`.
+Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=2 ok=2 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,
@@ -249,10 +251,10 @@ entry and exit within an hour, entry price within 3) and prints one line per pro
     py tools/PineParity/pineforge_parity.py compare <corpus> <work> --details 400
 
 The runs are `unverified` (the corpus's bars are Binance's, not TradingView's). Expected on 09.12.2026:
-`[PARITY][END] close=1 differs=1 exact=306 no run=1 skipped=3` (`exact`: every trade of TradingView's window paired
+`[PARITY][END] close=1 differs=1 exact=307 skipped=3` (`exact`: every trade of TradingView's window paired
 with the same entry and exit times, prices and size; `close`: paired within the corpus's tolerances; `skipped`: a probe
-whose list was taken with overridden properties or inputs; `no run`: bracket-rivet-calc-on-fill-01, whose
-`calc_on_order_fills` is refused). The four probes of `strategy.risk.max_intraday_filled_orders` and the one of
+whose list was taken with overridden properties or inputs; a probe whose script is refused would be counted as
+`no run`). The `calc_on_order_fills` probe bracket-rivet-calc-on-fill-01 is `exact` (541 trades). The four probes of `strategy.risk.max_intraday_filled_orders` and the one of
 `strategy.risk.max_drawdown` are `exact`. The probes that declare the bar magnifier get the 1-minute feed and
 `--bar-magnifier-bars` (the whole chart magnified); all five are `exact`. The `close` probe is bracket-compass-partial-ladder-01 (`src/Pine/README.md`,
 broker emulator, "Not reproduced"); the one that `differs`, order-stop-entry-cancel-opposite-01, pairs all 1747 trades
