@@ -337,8 +337,9 @@ The v6 names newer than the generated catalog bind as the reference types them:
 the chart's ticker also inside a requested context, `syminfo.current_contract` is `na` (refused on a continuous
 futures symbol), `strategy.closedtrades.first_index` is 0 below the manual's trade limit of 9000 and a closed trade
 that limit may have trimmed is refused (whether open trades count is not measured); `syminfo.isin`,
-`runtime.calculation.mode` and every volume footprint call (`request.footprint()`, `footprint.*`, `volume_row.*`) are
-refused, since no bars file carries their data. `timestamp(dateString)` reads the reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
+`runtime.calculation.mode` and every volume footprint call (`request.footprint()`, `footprint.*`, `volume_row.*`, also
+called as methods, as the User Manual's "Methods" page lists them) are refused when they run, since no bars file carries
+their data; a second `request.footprint()` call site is an error, as the reference allows one per script. `timestamp(dateString)` reads the reference's RFC 2822 and ISO 8601 forms and the readings PyneSys measured on TradingView (comments of PyneCore
 `core/datetime.py`): month words by their first three letters ("Sept", "Janv"), leading words skipped, RFC 2822 zone
 names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year-month, numeric dates month first
 ("03-04-2023" is 4 March), a zone ignored after a month name without a time; other forms are refused

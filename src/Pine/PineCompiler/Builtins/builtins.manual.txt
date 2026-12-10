@@ -417,7 +417,8 @@ type chart.point
 type footprint
 type volume_row
 # reference v6 (read 09.12.2026): the volume footprint functions, newer than the generated source. They bind as on
-# TradingView; the binder refuses every call (volume footprint data: no bars file carries it).
+# TradingView; the runtime refuses every call (volume footprint data: no bars file carries it,
+# PineRuntime/Library/Request.cs).
 fn request.footprint(ticks_per_row: simple int, va_percent?: simple int|float, imbalance_percent?: simple int|float) -> series footprint
 fn footprint.buy_volume(id: series footprint) -> series float
 fn footprint.sell_volume(id: series footprint) -> series float
@@ -436,6 +437,26 @@ fn volume_row.up_price(id: series volume_row) -> series float
 fn volume_row.down_price(id: series volume_row) -> series float
 fn volume_row.has_buy_imbalance(id: series volume_row) -> series bool
 fn volume_row.has_sell_imbalance(id: series volume_row) -> series bool
+# User Manual v6 "Methods" (read 10.12.2026): "Pine Script features built-in methods for most special types, including
+# ..., footprint, and volume_row"; its "Other timeframes and data" page calls them so (`reqFootprint.rows()`,
+# `row.up_price()`, `poc.total_volume()`).
+method footprint.buy_volume
+method footprint.sell_volume
+method footprint.total_volume
+method footprint.delta
+method footprint.get_row_by_price
+method footprint.poc
+method footprint.vah
+method footprint.val
+method footprint.rows
+method volume_row.buy_volume
+method volume_row.sell_volume
+method volume_row.total_volume
+method volume_row.delta
+method volume_row.up_price
+method volume_row.down_price
+method volume_row.has_buy_imbalance
+method volume_row.has_sell_imbalance
 
 # The v4 built-ins whose v4 meaning differs from every v5 function; only Binding/LegacyUpgrader writes these names
 # (migration guide to v5): iff() evaluated both values (the ternary is lazy); rsi(x, y) with a float or series y was

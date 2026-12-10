@@ -395,6 +395,33 @@ namespace QuantroLean.Pine.Runtime
         public static string __splits_tickerid(PineContext C, string symbol) =>
             throw new PineNotSupportedException("__splits_tickerid (a ticker id of TradingView's split data, not documented)");
 
+        // Volume footprints (reference v6, read 09.12.2026: request.footprint() and the footprint.* / volume_row.*
+        // functions, "Only accounts with Premium or Ultimate plans can use scripts that call this function"): no bars
+        // file carries a bar's volume per price row, so request.footprint() refuses the run. A footprint or a row is
+        // therefore always na, and what TradingView returns for an na one is not measured: every function refuses too.
+        private const string NoFootprint = "(volume footprint data: no bars file carries it)";
+        public static PineFootprint request_footprint(PineContext C, double ticks_per_row, double va_percent = 70,
+            double imbalance_percent = 300) =>
+            throw new PineNotSupportedException("request.footprint() " + NoFootprint);
+        public static double footprint_buy_volume(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.buy_volume() " + NoFootprint);
+        public static double footprint_sell_volume(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.sell_volume() " + NoFootprint);
+        public static double footprint_total_volume(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.total_volume() " + NoFootprint);
+        public static double footprint_delta(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.delta() " + NoFootprint);
+        public static PineVolumeRow footprint_get_row_by_price(PineContext C, PineFootprint id, double price) =>
+            throw new PineNotSupportedException("footprint.get_row_by_price() " + NoFootprint);
+        public static PineVolumeRow footprint_poc(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.poc() " + NoFootprint);
+        public static PineVolumeRow footprint_vah(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.vah() " + NoFootprint);
+        public static PineVolumeRow footprint_val(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.val() " + NoFootprint);
+        public static PineArray<PineVolumeRow> footprint_rows(PineContext C, PineFootprint id) => throw new PineNotSupportedException("footprint.rows() " + NoFootprint);
+        public static double volume_row_buy_volume(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.buy_volume() " + NoFootprint);
+        public static double volume_row_sell_volume(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.sell_volume() " + NoFootprint);
+        public static double volume_row_total_volume(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.total_volume() " + NoFootprint);
+        public static double volume_row_delta(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.delta() " + NoFootprint);
+        public static double volume_row_up_price(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.up_price() " + NoFootprint);
+        public static double volume_row_down_price(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.down_price() " + NoFootprint);
+        public static bool volume_row_has_buy_imbalance(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.has_buy_imbalance() " + NoFootprint);
+        public static bool volume_row_has_sell_imbalance(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.has_sell_imbalance() " + NoFootprint);
+
         public static double request_currency_rate(PineContext C, string from, string to, bool ignore_invalid_currency = false) =>
             from == to ? 1 : throw new PineNotSupportedException($"request.currency_rate from {from} to {to}");
 

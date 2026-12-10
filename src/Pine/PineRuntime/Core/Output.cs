@@ -108,6 +108,19 @@ namespace QuantroLean.Pine.Runtime
         public double Price { get; init; }
     }
 
+    /// <summary>The volume footprint of a bar (Pine's `footprint`). No run has its data: request.footprint() refuses
+    /// the run, so a value of this type is always na.</summary>
+    public sealed class PineFootprint
+    {
+        private PineFootprint() { }
+    }
+
+    /// <summary>A row of a volume footprint (Pine's `volume_row`); always na, see <see cref="PineFootprint"/>.</summary>
+    public sealed class PineVolumeRow
+    {
+        private PineVolumeRow() { }
+    }
+
     /// <summary>The values one plot() call site produced, one per bar.</summary>
     public sealed class PlotRecord
     {

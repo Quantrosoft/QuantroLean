@@ -1691,6 +1691,8 @@ namespace QuantroLean.Pine.CodeGen
                         "chart.point" => "PineChartPoint",
                         "plot" => "PinePlot",
                         "hline" => "PineHline",
+                        "footprint" => "PineFootprint",
+                        "volume_row" => "PineVolumeRow",
                         "plot_display" or "plot_simple_display" or "text_format" => "double",
                         _ => "string",
                     };

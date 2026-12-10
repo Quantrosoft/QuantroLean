@@ -68,6 +68,7 @@ namespace QuantroLean.Pine.Binding
         private readonly Dictionary<string, UserType> _types = new Dictionary<string, UserType>(StringComparer.Ordinal);
         private readonly Dictionary<string, EnumType> _enums = new Dictionary<string, EnumType>(StringComparer.Ordinal);
         private readonly HashSet<string> _libraries = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<CallExpression> _footprintCalls = new HashSet<CallExpression>();
         private readonly List<FunctionInstance> _instances = new List<FunctionInstance>();
         private readonly BindingTable _globalTable = new BindingTable();
         private readonly Scope _global = new Scope(null);
@@ -1229,13 +1230,6 @@ namespace QuantroLean.Pine.Binding
                             return CallTypeMember(c, udt, m.Member, args);
                         if (_types.ContainsKey(path) || _enums.ContainsKey(root))
                             return Error(c, $"'{path}' is not a function");
-                        // reference v6: request.footprint() returns volume footprint data ("Only accounts with Premium or
-                        // Ultimate plans can use scripts that call this function", read 09.12.2026); no bars file has it.
-                        if (path == "request.footprint" || Root(path) is "footprint" or "volume_row")
-                        {
-                            Report(c, DiagnosticSeverity.Unsupported, $"{path}() (volume footprint data: no bars file carries it)");
-                            return ExpressionInfo.Any;
-                        }
                         if (_catalog.IsNamespace(Root(path)) && !_catalog.TryGetVariable(DottedPath(m.Target)!, out _))
                             return Error(c, $"could not find function '{path}'");
                     }
@@ -1257,12 +1251,6 @@ namespace QuantroLean.Pine.Binding
                     }
                     if (receiver.Type.Kind == TypeKind.Any)
                         return ExpressionInfo.Any;
-                    // footprint.*() and volume_row.*() read the data of request.footprint(), which no run has (see there).
-                    if (receiver.Type is { Kind: TypeKind.Named, Name: "footprint" or "volume_row" })
-                    {
-                        Report(c, DiagnosticSeverity.Unsupported, $"{receiver.Type.Name}.{m.Member}() (volume footprint data: no bars file carries it)");
-                        return ExpressionInfo.Any;
-                    }
                     // Every object of a user type has the method copy() (published: `sr.state.copy()`).
                     if (receiver.Type.Kind == TypeKind.Udt && m.Member == "copy" && args.Count == 0)
                         return new ExpressionInfo(receiver.Type, Qualifier.Series, receiver.Type.Udt);
@@ -1363,6 +1351,10 @@ namespace QuantroLean.Pine.Binding
                     ? $"cannot call '{name}' with ({shown}): {reason}"
                     : $"no overload of '{name}' takes ({shown}); first mismatch: {reason}");
             }
+            // reference v6, request.footprint() (read 10.12.2026): "A single script cannot include more than one
+            // request.footprint() call." Counted by call site, as a function body is bound once per instance.
+            if (name == "request.footprint" && _footprintCalls.Add(c) && _footprintCalls.Count > 1)
+                return Error(c, "a script cannot include more than one request.footprint() call");
             return best;
         }
 
