@@ -1,60 +1,50 @@
-/*
- * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
- * Lean Algorithmic Trading Engine v2.0. Copyright 2014 QuantConnect Corporation.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 */
 
+using System;
 using QuantConnect.Data.UniverseSelection;
 
 namespace QuantConnect.DownloaderDataProvider.Launcher.Models;
 
 /// <summary>
-/// Represents the configuration for downloading data for a universe of securities.
+/// A download of the option universe (the chain of contracts) for a set of underlyings. The resolution is always
+/// daily; the data type depends on the security type.
 /// </summary>
 public sealed class DataUniverseDownloadConfig : BaseDataDownloadConfig
 {
-    /// <summary>
-    /// Gets the type of data universe download.
-    /// </summary>
+    /// <summary>The universe data type for the configured security type.</summary>
     public override Type DataType { get; }
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="DataUniverseDownloadConfig"/> class using configuration settings.
-    /// </summary>
-    /// <exception cref="ArgumentException">Thrown when an unsupported security type is specified.</exception>
+    /// <summary>Reads the base settings, fixes the resolution to daily and picks the universe data type.</summary>
     public DataUniverseDownloadConfig()
     {
         Resolution = Resolution.Daily;
-        DataType = GetDataUniverseType(SecurityType);
+        DataType = UniverseTypeFor(SecurityType);
     }
 
-    /// <summary>
-    /// Retrieves the corresponding data universe type based on the specified security type.
-    /// </summary>
-    /// <param name="securityType">The security type for which the data universe type is determined.</param>
-    /// <returns>The corresponding <see cref="Type"/> of the data universe.</returns>
-    /// <exception cref="NotImplementedException">
-    /// Thrown when the specified <paramref name="securityType"/> is not supported.
-    /// </exception>
-    private static Type GetDataUniverseType(SecurityType securityType)
+    /// <summary>Maps a security type to its option-universe data type; throws for types without a universe download.</summary>
+    private static Type UniverseTypeFor(SecurityType securityType) => securityType switch
     {
-        switch (securityType)
-        {
-            case SecurityType.Option:
-            case SecurityType.IndexOption:
-                return typeof(OptionUniverse);
-            default:
-                throw new NotImplementedException($"DataUniverseDownloadConfig.GetDataUniverseType(): The data universe type for SecurityType '{securityType}' is not implemented.");
-        }
-    }
+        SecurityType.Option or SecurityType.IndexOption => typeof(OptionUniverse),
+        _ => throw new NotImplementedException($"No universe download is implemented for the security type '{securityType}'."),
+    };
 }

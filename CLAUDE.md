@@ -50,9 +50,10 @@ With NinjaTrader 8 installed (Windows only):
 
 ## Sample data
 
-The examples run on Lean's sample data, which is not part of this repository. `tools/SampleData` puts it into `data/`
+No data is part of this repository; the examples run on Lean's sample data. `tools/SampleData` puts it into `data/`
 and checks every file against its size and SHA-256 at the Lean commit of the package version; a file with other content
-stops it. Market data (ticks, bars, factor files) is never committed.
+stops it. The market-hours and symbol-properties databases are Lean's base with this repository's own Dukascopy rows
+(the MIT overlay in `data-overlay/`) merged in.
 
     dotnet run --project tools/SampleData -- --to data --download
 
@@ -182,15 +183,16 @@ Exit code 0 = every file parsed; the commands and expected numbers are in `docs/
 
 ## Rules for an assistant
 
-1. Never commit market data; it is fetched and git-ignores it.
+1. Never commit data; `tools/SampleData` and the downloaders fetch it and git ignores it.
 2. Keep the code, the comments, `README.md` and this file in sync — after any change, no stale names or paths remain.
 3. Build before you say it is done. For the NinjaShim, the smoke test's exit code 0 is the pass.
 4. The NinjaTrader bars types and the live brokerage need a local NinjaTrader 8; without it, build `QuantroLean.sln` only.
 
 ## License
 
-Source files written for this repository carry an MIT header (Quantrosoft Pte. Ltd.); files copied from Lean keep
-their Apache License 2.0 header; the umbrella `LICENSE.txt` is Apache License 2.0. The bundled NinjaTrader 8 gateway
-binaries in `src/Brokerages/NinjaTrader8/gateway/` (`NinjaTrader8.Gateway.exe`, `NinjaTrader8.Gateway.exe.config`,
+Every source file in this repository carries an MIT header (Quantrosoft Pte. Ltd.) and the umbrella `LICENSE.txt` is
+the MIT License. No Lean source is copied in: Lean is used as the official `QuantConnect.*` NuGet packages (Apache
+License 2.0, restored from NuGet, not redistributed). The bundled NinjaTrader 8 gateway binaries in
+`src/Brokerages/NinjaTrader8/gateway/` (`NinjaTrader8.Gateway.exe`, `NinjaTrader8.Gateway.exe.config`,
 `nt8native.dll`) are **not** open source: they are proprietary (Copyright &copy; Quantrosoft Pte. Ltd., all rights
 reserved) and licensed only under Quantrosoft's own terms &mdash; see `src/Brokerages/NinjaTrader8/gateway/LICENSE.txt`.

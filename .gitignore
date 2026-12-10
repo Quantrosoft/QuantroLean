@@ -3,7 +3,9 @@
 ##
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
-# market data is never part of the repository: tools/SampleData and the downloaders put it into data/
+# no QuantConnect data is part of the repository: tools/SampleData and the downloaders put it into data/.
+# Lean's base config databases are fetched at setup and QuantroLean's own Dukascopy overlay is merged in
+# (see tools/SampleData); only data/cfd/dukascopy/Placeholder.txt (this repository's own) is tracked.
 **/*.zip
 data/**/tick/
 data/**/second/
@@ -11,6 +13,12 @@ data/**/minute/
 data/**/hour/
 data/**/daily/
 data/**/factor_files/
+data/market-hours/
+data/symbol-properties/
+data/alternative/
+data/equity/usa/map_files/
+data/equity/readme.md
+data/equity/usa/readme.md
 
 # User-specific files
 *.rsuser

@@ -25,23 +25,31 @@ using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace QuantroLean.Tools.SampleData
 {
-   /// <summary>Puts the Lean sample data the examples of this repository run on into a Lean data folder. The data is
-   /// not part of the repository; this tool takes it from Lean, bit-exact: every file is checked against its size and
-   /// SHA-256 at Lean commit <see cref="LeanCommit"/>, the commit the Lean NuGet packages of Directory.Packages.props
-   /// were built from. CSV files are compared with LF line ends (git may check them out with CRLF).
+   /// <summary>Puts the data the examples of this repository run on into a Lean data folder. None of it is part of the
+   /// repository; this tool takes it from Lean, bit-exact: every file is checked against its size and SHA-256 at Lean
+   /// commit <see cref="LeanCommit"/>, the commit the Lean NuGet packages of Directory.Packages.props were built from.
+   /// Text files are compared with LF line ends (git may check them out with CRLF).
+   ///
+   /// Two of the files - the market-hours and symbol-properties databases - are Lean's base plus QuantroLean's own
+   /// Dukascopy rows. The tool fetches Lean's base (SHA-256 checked), then merges in the Dukascopy overlay shipped next
+   /// to this tool (data-overlay/, which is this repository's own MIT content), and writes the result.
    ///
    /// Usage:
    ///   SampleData --to &lt;data folder&gt; --from &lt;Data folder of a Lean clone&gt;   copy from a local Lean clone
    ///   SampleData --to &lt;data folder&gt; --download                           download from github.com/QuantConnect/Lean
-   /// A file already in the target with the right content is kept; one with other content stops the tool (exit 2)
-   /// without touching it.</summary>
+   /// A plain file already in the target with the right content is kept; one with other content stops the tool
+   /// (exit 2) without touching it. The two merged databases are always (re)written from Lean's base and the overlay.</summary>
    internal static class Program
    {
       private const string LeanCommit = "530072ee159c591b31b14e45843bb59226f7ce60";
 
+      // Bit-exact Lean files: fetched and checked against size and SHA-256, then written unchanged.
       private static readonly (string Path, long Size, string Sha256)[] Files =
       {
          // SmaCrossoverAlgorithm (C#, Python): SPY minute bars 2013-10-04 to 2013-10-11
@@ -61,87 +69,194 @@ namespace QuantroLean.Tools.SampleData
          // NinjaScript example (SmaCrossoverStrategy): SPY ticks 2013-10-07, trades and quotes
          ("equity/usa/tick/spy/20131007_trade.zip", 905882, "1d966532ad3e9d4fcf835d4dec182f06cff970937ca97b4fcae8bac65e85688e"),
          ("equity/usa/tick/spy/20131007_quote.zip", 6671973, "e3186f734f51b27fbe75632c54bc6d30e00ff742d4dd15949a86d40e0bab62fc"),
+         // security identifier database
+         ("symbol-properties/security-database.csv", 158, "f44be6a97ccd3ea4e89574b3982f053f0a0dac418c0096447805058be755dd66"),
       };
+
+      private enum Merge { CsvAppend, JsonEntries }
+
+      // Lean base + QuantroLean Dukascopy overlay: the base is fetched and SHA-256 checked, the overlay is merged in.
+      private static readonly (string Path, long BaseSize, string BaseSha256, string Overlay, Merge Kind)[] Merged =
+      {
+         ("symbol-properties/symbol-properties-database.csv", 713026,
+            "53072f5a5ac4ff1b0d6f14a28fb93c43b633c0713635539fda0c2695089e236a", "symbol-properties-dukascopy.csv", Merge.CsvAppend),
+         ("market-hours/market-hours-database.json", 3397460,
+            "f44effe21e7937a76a426bdb6a0de427b6440160b811b33bb6ed28c0f04ea1f0", "market-hours-dukascopy.json", Merge.JsonEntries),
+      };
+
+      private static HttpClient _http;
+      private static bool _download;
+      private static string _from;
 
       private static int Main(string[] args)
       {
-         string to = null, from = null;
-         bool download = false;
+         string to = null;
          for (int i = 0; i < args.Length; i++)
          {
             switch (args[i])
             {
                case "--to" when i + 1 < args.Length: to = args[++i]; break;
-               case "--from" when i + 1 < args.Length: from = args[++i]; break;
-               case "--download": download = true; break;
+               case "--from" when i + 1 < args.Length: _from = args[++i]; break;
+               case "--download": _download = true; break;
                default:
                   return Usage($"unknown argument '{args[i]}'");
             }
          }
          if (to == null) return Usage("--to is missing");
-         if ((from == null) == !download) return Usage("give exactly one of --from <folder> and --download");
-         if (from != null && !Directory.Exists(from)) return Usage($"--from folder '{from}' does not exist");
+         if ((_from == null) == !_download) return Usage("give exactly one of --from <folder> and --download");
+         if (_from != null && !Directory.Exists(_from)) return Usage($"--from folder '{_from}' does not exist");
 
-         using var http = download ? new HttpClient { Timeout = TimeSpan.FromMinutes(5) } : null;
-         int fetched = 0, kept = 0;
-         foreach (var (path, size, sha256) in Files)
+         using (_http = _download ? new HttpClient { Timeout = TimeSpan.FromMinutes(5) } : null)
          {
-            var target = Path.Combine(to, path.Replace('/', Path.DirectorySeparatorChar));
-            if (File.Exists(target))
+            int fetched = 0, kept = 0;
+            try
             {
-               var have = Hash(Content(File.ReadAllBytes(target), path));
-               if (have != sha256)
+               foreach (var (path, size, sha256) in Files)
                {
-                  Console.Error.WriteLine($"ERROR {target} exists with other content (SHA-256 {have}, Lean has {sha256}). "
-                                          + "Not touched - move it away and run again.");
-                  return 2;
+                  var state = WritePlain(to, path, size, sha256);
+                  if (state < 0) return -state;
+                  fetched += state;
+                  kept += 1 - state;
                }
-               kept++;
-               Console.WriteLine($"ok    {path}");
-               continue;
-            }
 
-            byte[] data;
-            string source;
-            if (download)
-            {
-               source = $"https://raw.githubusercontent.com/QuantConnect/Lean/{LeanCommit}/Data/{path}";
-               data = http.GetByteArrayAsync(source).GetAwaiter().GetResult();
-            }
-            else
-            {
-               source = Path.Combine(from, path.Replace('/', Path.DirectorySeparatorChar));
-               if (!File.Exists(source))
+               foreach (var m in Merged)
                {
-                  Console.Error.WriteLine($"ERROR {source} does not exist in the Lean data folder.");
-                  return 3;
+                  var state = WriteMerged(to, m.Path, m.BaseSize, m.BaseSha256, m.Overlay, m.Kind);
+                  if (state < 0) return -state;
+                  fetched += state;
                }
-               data = File.ReadAllBytes(source);
             }
-            data = Content(data, path);
-            var got = Hash(data);
-            if (data.LongLength != size || got != sha256)
+            catch (Exception ex)
             {
-               Console.Error.WriteLine($"ERROR {source}: {data.LongLength} bytes, SHA-256 {got}; Lean commit {LeanCommit} has "
-                                       + $"{size} bytes, SHA-256 {sha256}. Nothing written.");
+               Console.Error.WriteLine("ERROR " + ex.Message);
                return 3;
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(target));
-            var tmp = target + ".tmp";
-            File.WriteAllBytes(tmp, data);
-            File.Move(tmp, target, overwrite: false);
-            fetched++;
-            Console.WriteLine($"got   {path} ({size} bytes)");
+
+            Console.WriteLine($"{fetched} file(s) fetched/merged, {kept} already present; Lean commit {LeanCommit}.");
+            return 0;
          }
-         Console.WriteLine($"{fetched} file(s) fetched, {kept} already present, all {Files.Length} match Lean commit {LeanCommit}.");
-         return 0;
       }
 
-      /// <summary>The bytes to compare: CSV files with LF line ends, everything else unchanged.</summary>
+      /// <summary>Fetches a bit-exact Lean file. Returns 1 if written, 0 if an equal file was already there, or a
+      /// negative exit code on error.</summary>
+      private static int WritePlain(string to, string path, long size, string sha256)
+      {
+         var target = Path.Combine(to, path.Replace('/', Path.DirectorySeparatorChar));
+         if (File.Exists(target))
+         {
+            var have = Hash(Content(File.ReadAllBytes(target), path));
+            if (have != sha256)
+            {
+               Console.Error.WriteLine($"ERROR {target} exists with other content (SHA-256 {have}, Lean has {sha256}). "
+                                       + "Not touched - move it away and run again.");
+               return -2;
+            }
+            Console.WriteLine($"ok    {path}");
+            return 0;
+         }
+
+         var data = Content(Get(path, out var source), path);
+         var got = Hash(data);
+         if (data.LongLength != size || got != sha256)
+         {
+            Console.Error.WriteLine($"ERROR {source}: {data.LongLength} bytes, SHA-256 {got}; Lean commit {LeanCommit} has "
+                                    + $"{size} bytes, SHA-256 {sha256}. Nothing written.");
+            return -3;
+         }
+         WriteFile(target, data);
+         Console.WriteLine($"got   {path} ({size} bytes)");
+         return 1;
+      }
+
+      /// <summary>Fetches Lean's base of a database, checks it, merges the Dukascopy overlay and writes the result.
+      /// Returns 1 on success or a negative exit code on error.</summary>
+      private static int WriteMerged(string to, string path, long baseSize, string baseSha, string overlayFile, Merge kind)
+      {
+         var baseData = Content(Get(path, out var source), path);
+         var got = Hash(baseData);
+         if (baseData.LongLength != baseSize || got != baseSha)
+         {
+            Console.Error.WriteLine($"ERROR {source}: {baseData.LongLength} bytes, SHA-256 {got}; Lean commit {LeanCommit} "
+                                    + $"has {baseSize} bytes, SHA-256 {baseSha}. Nothing written.");
+            return -3;
+         }
+
+         var overlayPath = Path.Combine(AppContext.BaseDirectory, "data-overlay", overlayFile);
+         if (!File.Exists(overlayPath))
+         {
+            Console.Error.WriteLine($"ERROR overlay '{overlayPath}' not found (it ships next to this tool). Nothing written.");
+            return -4;
+         }
+
+         var merged = kind == Merge.CsvAppend
+            ? MergeCsv(baseData, File.ReadAllBytes(overlayPath))
+            : MergeJsonEntries(baseData, File.ReadAllText(overlayPath, Encoding.UTF8));
+
+         var target = Path.Combine(to, path.Replace('/', Path.DirectorySeparatorChar));
+         WriteFile(target, merged);
+         Console.WriteLine($"merged {path} (Lean base {baseSize} bytes + {overlayFile})");
+         return 1;
+      }
+
+      /// <summary>Appends the overlay rows to Lean's base CSV, both with LF line ends and a single trailing newline.</summary>
+      private static byte[] MergeCsv(byte[] baseData, byte[] overlay)
+      {
+         var baseText = Encoding.UTF8.GetString(baseData).TrimEnd('\n');
+         var overlayText = Encoding.UTF8.GetString(Content(overlay, ".csv")).Trim('\n');
+         return Encoding.UTF8.GetBytes(baseText + "\n" + overlayText + "\n");
+      }
+
+      /// <summary>Adds the overlay's entries to the "entries" object of Lean's base market-hours database.</summary>
+      private static byte[] MergeJsonEntries(byte[] baseData, string overlayJson)
+      {
+         var root = JsonNode.Parse(Encoding.UTF8.GetString(baseData)).AsObject();
+         var entries = root["entries"].AsObject();
+         var overlay = JsonNode.Parse(overlayJson).AsObject();
+         foreach (var kv in overlay)
+         {
+            entries[kv.Key] = kv.Value?.DeepClone();
+         }
+
+         var options = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+         return Encoding.UTF8.GetBytes(root.ToJsonString(options) + "\n");
+      }
+
+      /// <summary>Downloads the Lean file or reads it from the --from folder; returns its raw bytes.</summary>
+      private static byte[] Get(string path, out string source)
+      {
+         if (_download)
+         {
+            source = $"https://raw.githubusercontent.com/QuantConnect/Lean/{LeanCommit}/Data/{path}";
+            return _http.GetByteArrayAsync(source).GetAwaiter().GetResult();
+         }
+         source = Path.Combine(_from, path.Replace('/', Path.DirectorySeparatorChar));
+         if (!File.Exists(source))
+         {
+            throw new FileNotFoundException($"{source} does not exist in the Lean data folder.");
+         }
+         return File.ReadAllBytes(source);
+      }
+
+      private static void WriteFile(string target, byte[] data)
+      {
+         Directory.CreateDirectory(Path.GetDirectoryName(target));
+         var tmp = target + ".tmp";
+         File.WriteAllBytes(tmp, data);
+         File.Move(tmp, target, overwrite: true);
+      }
+
+      /// <summary>The bytes to hash/write: text files with LF line ends, everything else unchanged.</summary>
       private static byte[] Content(byte[] data, string path)
-         => path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
-            ? Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("\r\n", "\n"))
-            : data;
+      {
+         foreach (var ext in new[] { ".csv", ".json", ".md", ".txt" })
+         {
+            if (path.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+            {
+               return Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("\r\n", "\n"));
+            }
+         }
+         return data;
+      }
 
       private static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 

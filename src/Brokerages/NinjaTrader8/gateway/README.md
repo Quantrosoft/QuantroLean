@@ -30,7 +30,7 @@ network access to the channel and an authenticated `gh` with access to the gatew
 
 The binaries in this folder &mdash; `NinjaTrader8.Gateway.exe`, `NinjaTrader8.Gateway.exe.config` and `nt8native.dll`
 &mdash; are **proprietary software, Copyright &copy; Quantrosoft Pte. Ltd., all rights reserved.** They are **not**
-open source and are **not** covered by the MIT or Apache License 2.0 that applies to the source code of this
+open source and are **not** covered by the MIT License that applies to the source code of this
 repository (the top-level [`LICENSE.txt`](../../../../LICENSE.txt)). They are a separate, licensed build, bundled only
 as a convenience so a clone can connect out of the box; their use is governed by Quantrosoft's own licence terms.
 Redistribution outside this repository, modification, decompilation and reverse engineering are not permitted. See

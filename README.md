@@ -52,7 +52,7 @@ example algorithms, a data folder and extensions.
 | `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic |
 | `tests/Nt8GatewayContractTest` | test of the NinjaTrader 8 gateway wire protocol (needs the gateway companion) |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths with the Pine front end; exit code 0 = all parsed |
-| `data` | Lean data folder: market hours, symbol properties, map files; market data is fetched, never committed |
+| `data` | Lean data folder layout; `tools/SampleData` and the downloaders put the data here, none of it is committed (only `cfd/dukascopy/Placeholder.txt`) |
 
 ## Build
 
@@ -68,9 +68,12 @@ With NinjaTrader 8 installed (Windows):
 
 ## Sample data
 
-The examples run on Lean's sample data, which is not part of this repository. `tools/SampleData` puts it into
-`data/` and checks every file against its size and SHA-256 at the Lean commit of the package version; a file with
-other content stops it. Take the data from a local clone of Lean, or download it from Lean's GitHub repository:
+No data is part of this repository; the examples run on Lean's sample data, which `tools/SampleData` puts into
+`data/`. It fetches each file from Lean at the exact commit the `QuantConnect.*` packages were built from and checks
+it against that commit's size and SHA-256; a file already present with other content stops it. Two of the files, the
+market-hours and symbol-properties databases, are Lean's base plus this repository's own Dukascopy rows: the tool
+fetches Lean's base (SHA-256 checked) and merges in the MIT overlay shipped in `data-overlay/`. Take the data from a
+local clone of Lean, or download it from Lean's GitHub repository:
 
     dotnet run --project tools/SampleData -- --to data --from <Lean clone>/Data
     dotnet run --project tools/SampleData -- --to data --download
@@ -198,10 +201,12 @@ orders.
 
 ## Data
 
-`data/` has Lean's data folder layout. `market-hours/market-hours-database.json` and
-`symbol-properties/symbol-properties-database.csv` are Lean's files at the package version, extended by entries for
-the market `dukascopy`: the CFD market hours `Cfd-dukascopy-[*]` and 1,148 CFD symbol definitions. Market data (bars,
-ticks, factor files) comes from `tools/SampleData` or the downloader and is ignored by git.
+`data/` has Lean's data folder layout, but none of it is committed (only `cfd/dukascopy/Placeholder.txt`);
+`tools/SampleData` and the downloaders put it there (see "Sample data"). `market-hours/market-hours-database.json`
+and `symbol-properties/symbol-properties-database.csv` are Lean's files at the package version with this repository's
+own entries for the market `dukascopy` merged in: the CFD market hours `Cfd-dukascopy-[*]` and 1,148 CFD symbol
+definitions (the MIT overlay in `data-overlay/`). Market data (bars, ticks, factor files) comes from `tools/SampleData`
+or the downloader and is ignored by git.
 
 ## Dukascopy
 
@@ -247,38 +252,45 @@ daily returns. The Monte Carlo is an independent implementation written from the
    (`.github/dependabot.yml`) opens a pull request for new versions once a week.
 2. Look up the Lean commit the packages were built from: the `<repository ... commit="...">` element in the
    `.nuspec` of `QuantConnect.Lean.Engine`.
-3. Merge Lean's changes between the old and the new commit into the copied files in `src/Lean` and the data files
-   in `data/` (three-way: this repository / Lean at the old commit / Lean at the new commit).
-4. Set the new commit and the files' sizes and SHA-256 in `tools/SampleData/Program.cs`.
+3. Set the new commit and every fetched file's size and SHA-256 in `tools/SampleData/Program.cs` (the market data,
+   the security database, and the Lean base of the two merged databases), then run `tools/SampleData` and confirm it
+   fetches and merges without a mismatch. If Lean changed the schema of the market-hours or symbol-properties
+   database, update this repository's Dukascopy overlay in `data-overlay/` to match.
+4. The launcher, optimizer and downloader entry points (`src/Lean`) are this repository's own thin wrappers over
+   Lean's public API; adjust them only if that API changed. No Lean source is copied into the repository.
 
 Current: `2.5.18257` = Lean commit `530072ee159c591b31b14e45843bb59226f7ce60`.
 
-## Changes to Lean files
+## Relationship to Lean
 
-Files copied from Lean and changed here say so in their header (Apache License 2.0, section 4(b)):
+Lean is used only as the official `QuantConnect.*` NuGet packages; no Lean source code is copied into this
+repository. The launcher, optimizer and downloader (`src/Lean`) are this repository's own entry points written
+against Lean's public API, and do the little this repository adds on top:
 
-| File | Change |
+| File | What it adds |
 |---|---|
-| `src/Lean/QuantroLeanDownloader/Program.cs` | ticks are also aggregated to minute, hour and daily quote bars; data is written with UTC as data and exchange time zone |
-| `src/Lean/QuantroLeanDownloader/Models/BrokerageDataDownloader.cs` | the live node packet carries only the brokerage name and the deployment target |
-| `src/Lean/QuantroLeanLauncher/config.json`, `src/Lean/QuantroLeanLauncher.NinjaTrader/config.json` | algorithm selection, parameters and data folder |
-| `src/Algorithms/QuantroLeanAlgo.Python/AlgorithmImports.py` | the imports of `QuantConnect.Research`, `QuantConnect.Securities.IndexOption` and `QuantConnect.Indicators.CandlestickPatterns` are removed |
-| `data/market-hours/market-hours-database.json`, `data/symbol-properties/symbol-properties-database.csv` | Dukascopy entries added (the formats have no comments, so the notice is here) |
+| `src/Lean/QuantroLeanLauncher/Program.cs`, `src/Lean/QuantroLeanOptimizer/Program.cs` | start Lean's engine / optimizer and clean up on exit |
+| `src/Lean/QuantroLeanDownloader/Program.cs` | aggregates downloaded ticks to minute, hour and daily quote bars, with UTC as data and exchange time zone |
+| `src/Lean/QuantroLeanDownloader/Models/BrokerageDataDownloader.cs` | an `IDataDownloader` over a brokerage's history |
+| `src/Algorithms/QuantroLeanAlgo.Python/AlgorithmImports.py` | bootstraps the Python algorithm API from the installed `QuantConnect.*` assemblies |
 
-`src/Lean/QuantroLeanOptimizer/config.json` and `src/Lean/QuantroLeanDownloader/config.json` are this repository's settings, written
-after Lean's `config.example.json` of the same tools.
+The `config.json` files (`src/Lean/*/config.json`) are this repository's own settings, modelled on Lean's
+`config.example.json` of the same tools. The data in `data/` is fetched, not committed (see "Sample data"); its
+`dukascopy` entries are this repository's own MIT overlay (`data-overlay/`).
 
 ## License
 
-Files written for this repository carry the MIT License header of Quantrosoft Pte. Ltd. Files copied from Lean keep
-their Apache License 2.0 header (Lean is Copyright QuantConnect Corporation). NinjaTrader's own NinjaScript sources
-are not part of this repository; the build links them from the local NinjaTrader 8 installation. All other source
-files: Apache License 2.0, see [LICENSE.txt](LICENSE.txt).
+Every source file in this repository carries the MIT License header of Quantrosoft Pte. Ltd., and the umbrella
+[LICENSE.txt](LICENSE.txt) is the MIT License. No Lean source code is copied in: Lean is used as the official
+`QuantConnect.*` NuGet packages, which QuantConnect Corporation licenses under the Apache License 2.0 and which are
+restored from NuGet, not redistributed here. NinjaTrader's own NinjaScript sources are not part of this repository
+either; the build links them from the local NinjaTrader 8 installation. The LZMA SDK compiled into the Dukascopy data
+source (`src/DataSources/Dukascopy/Lzma`) is public domain.
 
 **The bundled NinjaTrader 8 gateway binaries are not open source.** The files in
 `src/Brokerages/NinjaTrader8/gateway/` &mdash; `NinjaTrader8.Gateway.exe`, `NinjaTrader8.Gateway.exe.config` and
 `nt8native.dll` &mdash; are proprietary software, Copyright &copy; Quantrosoft Pte. Ltd., all rights reserved. They
-are **not** covered by the MIT or Apache License above; they are a separate, licensed build bundled for convenience,
-and their use is governed by Quantrosoft's own licence terms (see
+are **not** covered by the MIT License above; they are a separate, licensed build bundled for convenience, and their
+use is governed by Quantrosoft's own licence terms (see
 [`src/Brokerages/NinjaTrader8/gateway/LICENSE.txt`](src/Brokerages/NinjaTrader8/gateway/LICENSE.txt)). Redistribution,
 modification and reverse engineering are not permitted.

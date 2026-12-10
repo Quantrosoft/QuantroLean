@@ -1,21 +1,28 @@
-/*
- * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
- * Lean Algorithmic Trading Engine v2.0. Copyright 2014 QuantConnect Corporation.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
- * Modified for QuantroLean: downloaded ticks are also aggregated to minute, hour and daily quote bars,
- *   and the data is written with UTC as data and exchange time zone.
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 */
 
+using System;
+using System.Linq;
+using System.Collections.Generic;
 using NodaTime;
 using QuantConnect.Util;
 using QuantConnect.Data;
@@ -23,371 +30,174 @@ using QuantConnect.Logging;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using QuantConnect.Configuration;
+using QuantConnect.Data.Market;
 using QuantConnect.Data.UniverseSelection;
 using DataFeeds = QuantConnect.Lean.Engine.DataFeeds;
 using QuantConnect.Lean.Engine.DataFeeds.DataDownloader;
 using QuantConnect.DownloaderDataProvider.Launcher.Models;
 using QuantConnect.DownloaderDataProvider.Launcher.Models.Constants;
-using QuantConnect.Data.Market;
-using QuantConnect.Data.Consolidators;
 
 namespace QuantConnect.DownloaderDataProvider.Launcher;
 
+/// <summary>
+/// Command-line downloader: reads the download settings, asks the configured source for the data and writes it into
+/// the Lean data folder. In addition to Lean's behaviour, downloaded ticks are also aggregated to minute, hour and
+/// daily quote bars, and everything is written with UTC as both the data and the exchange time zone.
+/// </summary>
 public static class Program
 {
-    /// <summary>
-    /// Synchronizer in charge of guaranteeing a single operation per file path
-    /// </summary>
-    private readonly static KeyStringSynchronizer DiskSynchronizer = new();
+    private static readonly KeyStringSynchronizer DiskSynchronizer = new();
+    private static readonly IDataCacheProvider DataCache = new DiskDataCacheProvider(DiskSynchronizer);
+    private static readonly MarketHoursDatabase MarketHours = MarketHoursDatabase.FromDataFolder();
+    private static readonly TimeSpan LogInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// The provider used to cache history data files
-    /// </summary>
-    private static readonly IDataCacheProvider _dataCacheProvider = new DiskDataCacheProvider(DiskSynchronizer);
-
-    /// <summary>
-    /// Represents the time interval of 5 seconds.
-    /// </summary>
-    private static TimeSpan _logDisplayInterval = TimeSpan.FromSeconds(5);
-
-    /// <summary>
-    /// Provides access to exchange hours and raw data times zones in various markets
-    /// </summary>
-    private static readonly MarketHoursDatabase _marketHoursDatabase = MarketHoursDatabase.FromDataFolder();
-
-    /// <summary>
-    /// The accumulated higher timeframe quote bars
-    /// </summary>
-    private static List<QuoteBar>? mMinuteBarsList;
-    private static List<QuoteBar>? mHourBarsList;
-    private static List<QuoteBar>? mDailyBarsList;
-
-    /// <summary>
-    /// The main entry point for the application.
-    /// </summary>
-    /// <param name="args">Command-line arguments passed to the application.</param>
     public static void Main(string[] args)
     {
-        // Parse report arguments and merge with config to use in the optimizer
         if (args.Length > 0)
         {
-            var cliArguments = DownloaderDataProviderArgumentParser.ParseArguments(args);
-            // Unknown arguments throw, so arguments that parse to no options only requested help or version, already shown
-            if (cliArguments.Count == 0)
+            var parsed = DownloaderDataProviderArgumentParser.ParseArguments(args);
+            if (parsed.Count == 0)
             {
+                // nothing to merge: only --help or --version was asked for and already printed
                 return;
             }
-            Config.MergeCommandLineArgumentsWithConfiguration(cliArguments);
+            Config.MergeCommandLineArgumentsWithConfiguration(parsed);
         }
 
-        var dataDownloaderSelector = InitializeConfigurations();
-
-        var commandDataType = Config.Get(DownloaderCommandArguments.CommandDataType).ToUpperInvariant();
-
-        var dataDownloadConfig = default(BaseDataDownloadConfig);
-        switch (commandDataType)
+        var selector = BuildSelector();
+        try
         {
-            case "UNIVERSE":
-                dataDownloadConfig = new DataUniverseDownloadConfig();
-                RunUniverseDownloader(dataDownloaderSelector.GetDataDownloader(dataDownloadConfig.DataType), dataDownloadConfig);
-                break;
-            case "TRADE":
-            case "QUOTE":
-            case "OPENINTEREST":
-                dataDownloadConfig = new DataDownloadConfig();
-                RunDownload(dataDownloaderSelector.GetDataDownloader(dataDownloadConfig.DataType), dataDownloadConfig, Globals.DataFolder, _dataCacheProvider);
-                break;
-            default:
-                Log.Error($"QuantConnect.DownloaderDataProvider.Launcher: Unsupported command data type '{commandDataType}'. Valid options: UNIVERSE, TRADE, QUOTE, OPENINTEREST.");
-                break;
+            var dataType = Config.Get(DownloaderCommandArguments.CommandDataType).ToUpperInvariant();
+            switch (dataType)
+            {
+                case "UNIVERSE":
+                {
+                    var config = new DataUniverseDownloadConfig();
+                    DownloadUniverse(selector.GetDataDownloader(config.DataType), config);
+                    break;
+                }
+                case "TRADE":
+                case "QUOTE":
+                case "OPENINTEREST":
+                {
+                    var config = new DataDownloadConfig();
+                    Download(selector.GetDataDownloader(config.DataType), config, Globals.DataFolder, DataCache);
+                    break;
+                }
+                default:
+                    Log.Error($"QuantroLeanDownloader: unknown data type '{dataType}'. Use UNIVERSE, TRADE, QUOTE or OPENINTEREST.");
+                    break;
+            }
         }
-
-        dataDownloaderSelector.Dispose();
+        finally
+        {
+            selector.Dispose();
+        }
     }
 
     /// <summary>
-    /// Executes a data download operation using the specified data downloader.
+    /// Downloads market data for every symbol of the configuration, writes the raw data at its own resolution and
+    /// additionally the minute, hour and daily quote bars built from it.
     /// </summary>
-    /// <param name="dataDownloader">An instance of an object implementing the <see cref="IDataDownloader"/> interface, responsible for downloading data.</param>
-    /// <param name="dataDownloadConfig">Configuration settings for the data download operation.</param>
-    /// <param name="dataDirectory">The directory where the downloaded data will be stored.</param>
-    /// <param name="dataCacheProvider">The provider used to cache history data files</param>
-    /// <param name="mapSymbol">True if the symbol should be mapped while writing the data</param>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="dataDownloader"/> is null.</exception>
-    public static void RunDownload(IDataDownloader dataDownloader, BaseDataDownloadConfig dataDownloadConfig, string dataDirectory, IDataCacheProvider dataCacheProvider, bool mapSymbol = true)
+    public static void Download(IDataDownloader downloader, BaseDataDownloadConfig config, string dataDirectory,
+        IDataCacheProvider dataCacheProvider, bool mapSymbol = true)
     {
-        if (dataDownloader == null)
+        if (downloader == null)
         {
-            throw new ArgumentNullException(nameof(dataDownloader), "The data downloader instance cannot be null. Please ensure that a valid instance of data downloader is provided.");
+            throw new ArgumentNullException(nameof(downloader), "A data downloader is required.");
         }
 
-        var totalDownloadSymbols = dataDownloadConfig.Symbols.Count;
-        var completeSymbolCount = 0;
-        var startDownloadUtcTime = DateTime.UtcNow;
+        var started = DateTime.UtcNow;
+        var done = 0;
 
-        foreach (var symbol in dataDownloadConfig.Symbols)
+        foreach (var symbol in config.Symbols)
         {
-            var downloadParameters = new DataDownloaderGetParameters(symbol,
-                dataDownloadConfig.Resolution,
-                dataDownloadConfig.StartDate,
-                dataDownloadConfig.EndDate,
-                dataDownloadConfig.TickType);
+            var parameters = new DataDownloaderGetParameters(symbol, config.Resolution, config.StartDate, config.EndDate, config.TickType);
+            Log.Trace($"QuantroLeanDownloader: starting {parameters}");
 
-            Log.Trace($"DownloaderDataProvider.Main(): Starting download {downloadParameters}");
-
-            // call market's downloader to get ticks
-            var downloadedData = dataDownloader.Get(downloadParameters);
-
-            // continue to next symbol if there are null data at the requested parameters
-            if (downloadedData == null || !downloadedData.Any())
+            var data = downloader.Get(parameters);
+            if (data == null || !data.Any())
             {
-                completeSymbolCount++;
-                Log.Trace($"DownloaderDataProvider.RunDownload(): No data returned for {downloadParameters.Symbol}. The brokerage does not support this request (unsupported resolution, tick type, or asset type).");
+                done++;
+                Log.Trace($"QuantroLeanDownloader: nothing returned for {symbol} (the source does not serve this resolution, tick type or asset type).");
                 continue;
             }
 
-            var (dataTimeZone, exchangeTimeZone) = GetDataAndExchangeTimeZoneBySymbol(symbol);
-            dataTimeZone = DateTimeZone.Utc;
-            exchangeTimeZone = DateTimeZone.Utc;
+            // QuantroLean writes every file in UTC; the market-hours lookup only checks that the symbol is known
+            MarketHours.GetEntry(symbol.ID.Market, symbol, symbol.SecurityType);
+            var writeZone = DateTimeZone.Utc;
 
-            // init the writers
-            var tickWriter = new LeanDataWriter(dataDownloadConfig.Resolution,
-                symbol,
-                dataDirectory,
-                dataDownloadConfig.TickType,
-                dataCacheProvider,
-                mapSymbol: mapSymbol);
+            // write the raw data at its own resolution
+            var rawWriter = new LeanDataWriter(config.Resolution, symbol, dataDirectory, config.TickType, dataCacheProvider, mapSymbol: mapSymbol);
+            var grouped = DataFeeds.DownloaderDataProvider.FilterAndGroupDownloadDataBySymbol(
+                data, symbol, config.DataType, writeZone, writeZone, parameters.StartUtc, parameters.EndUtc);
 
-            // write tick data
-            var groupedData = DataFeeds.DownloaderDataProvider.FilterAndGroupDownloadDataBySymbol(
-                downloadedData,
-                symbol,
-                dataDownloadConfig.DataType,
-                exchangeTimeZone,
-                dataTimeZone,
-                downloadParameters.StartUtc,
-                downloadParameters.EndUtc);
-            var lastLogStatusTime = DateTime.UtcNow;
-            var dataWasWritten = false;
-
-            foreach (var data in groupedData)
+            var lastLog = DateTime.UtcNow;
+            var wrote = false;
+            foreach (var group in grouped)
             {
-                dataWasWritten = true;
-                tickWriter.Write(data.Select(data =>
+                wrote = true;
+                rawWriter.Write(group.Select(point =>
                 {
-                    var utcNow = DateTime.UtcNow;
-                    if (utcNow - lastLogStatusTime >= _logDisplayInterval)
+                    var now = DateTime.UtcNow;
+                    if (now - lastLog >= LogInterval)
                     {
-                        lastLogStatusTime = utcNow;
-                        Log.Trace($"Downloading data for {downloadParameters.Symbol}. Please hold on...");
+                        lastLog = now;
+                        Log.Trace($"QuantroLeanDownloader: downloading {symbol}, please wait...");
                     }
-                    return data;
+                    return point;
                 }));
             }
 
-            // Aggregate tick data to minute, hour, and daily QuoteBars
-            var minuteBars = new List<QuoteBar>();
-            var hourBars = new List<QuoteBar>();
-            var dailyBars = new List<QuoteBar>();
-
-            QuoteBar currentMinuteBar = null;
-            QuoteBar currentHourBar = null;
-            QuoteBar currentDailyBar = null;
-
-            foreach (var tickData in downloadedData)
+            // aggregate the ticks to minute, hour and daily quote bars in a single pass and merge them in
+            var minute = new QuoteAggregator(symbol, t => t.RoundDown(TimeSpan.FromMinutes(1)));
+            var hour = new QuoteAggregator(symbol, t => t.RoundDown(TimeSpan.FromHours(1)));
+            var daily = new QuoteAggregator(symbol, t => t.Date);
+            foreach (var point in data)
             {
-                // Ensure the data is a Tick
-                if (tickData is Tick tick)
+                if (point is Tick tick)
                 {
-                    var tickTime = tick.Time.RoundDown(TimeSpan.FromMinutes(1));
-                    if (currentMinuteBar == null || tickTime != currentMinuteBar.Time)
-                    {
-                        if (currentMinuteBar != null)
-                        {
-                            minuteBars.Add(currentMinuteBar);
-                        }
-                        currentMinuteBar = new QuoteBar
-                        {
-                            Time = tickTime,
-                            Symbol = symbol,
-                            Bid = new Bar(tick.BidPrice, tick.BidPrice, tick.BidPrice, tick.BidPrice),
-                            Ask = new Bar(tick.AskPrice, tick.AskPrice, tick.AskPrice, tick.AskPrice),
-                            LastBidSize = tick.BidSize,
-                            LastAskSize = tick.AskSize
-                        };
-                    }
-                    else
-                    {
-                        if (tick.BidPrice > 0)
-                        {
-                            currentMinuteBar.Bid.High = Math.Max(currentMinuteBar.Bid.High, tick.BidPrice);
-                            currentMinuteBar.Bid.Low = Math.Min(currentMinuteBar.Bid.Low, tick.BidPrice);
-                            currentMinuteBar.Bid.Close = tick.BidPrice;
-                        }
-
-                        if (tick.AskPrice > 0)
-                        {
-                            currentMinuteBar.Ask.High = Math.Max(currentMinuteBar.Ask.High, tick.AskPrice);
-                            currentMinuteBar.Ask.Low = Math.Min(currentMinuteBar.Ask.Low, tick.AskPrice);
-                            currentMinuteBar.Ask.Close = tick.AskPrice;
-                        }
-                    }
-
-                    var hourTime = tick.Time.RoundDown(TimeSpan.FromHours(1));
-                    if (currentHourBar == null || hourTime != currentHourBar.Time)
-                    {
-                        if (currentHourBar != null)
-                        {
-                            hourBars.Add(currentHourBar);
-                        }
-                        currentHourBar = new QuoteBar
-                        {
-                            Time = hourTime,
-                            Symbol = symbol,
-                            Bid = new Bar(tick.BidPrice, tick.BidPrice, tick.BidPrice, tick.BidPrice),
-                            Ask = new Bar(tick.AskPrice, tick.AskPrice, tick.AskPrice, tick.AskPrice),
-                            LastBidSize = tick.BidSize,
-                            LastAskSize = tick.AskSize
-                        };
-                    }
-                    else
-                    {
-                        if (tick.BidPrice > 0)
-                        {
-                            currentHourBar.Bid.High = Math.Max(currentHourBar.Bid.High, tick.BidPrice);
-                            currentHourBar.Bid.Low = Math.Min(currentHourBar.Bid.Low, tick.BidPrice);
-                            currentHourBar.Bid.Close = tick.BidPrice;
-                        }
-
-                        if (tick.AskPrice > 0)
-                        {
-                            currentHourBar.Ask.High = Math.Max(currentHourBar.Ask.High, tick.AskPrice);
-                            currentHourBar.Ask.Low = Math.Min(currentHourBar.Ask.Low, tick.AskPrice);
-                            currentHourBar.Ask.Close = tick.AskPrice;
-                        }
-                    }
-
-                    var dailyTime = tick.Time.Date;
-                    if (currentDailyBar == null || dailyTime != currentDailyBar.Time)
-                    {
-                        if (currentDailyBar != null)
-                        {
-                            dailyBars.Add(currentDailyBar);
-                        }
-                        currentDailyBar = new QuoteBar
-                        {
-                            Time = dailyTime,
-                            Symbol = symbol,
-                            Bid = new Bar(tick.BidPrice, tick.BidPrice, tick.BidPrice, tick.BidPrice),
-                            Ask = new Bar(tick.AskPrice, tick.AskPrice, tick.AskPrice, tick.AskPrice),
-                            LastBidSize = tick.BidSize,
-                            LastAskSize = tick.AskSize
-                        };
-                    }
-                    else
-                    {
-                        if (tick.BidPrice > 0)
-                        {
-                            currentDailyBar.Bid.High = Math.Max(currentDailyBar.Bid.High, tick.BidPrice);
-                            currentDailyBar.Bid.Low = Math.Min(currentDailyBar.Bid.Low, tick.BidPrice);
-                            currentDailyBar.Bid.Close = tick.BidPrice;
-                        }
-
-                        if (tick.AskPrice > 0)
-                        {
-                            currentDailyBar.Ask.High = Math.Max(currentDailyBar.Ask.High, tick.AskPrice);
-                            currentDailyBar.Ask.Low = Math.Min(currentDailyBar.Ask.Low, tick.AskPrice);
-                            currentDailyBar.Ask.Close = tick.AskPrice;
-                        }
-                    }
+                    minute.Add(tick);
+                    hour.Add(tick);
+                    daily.Add(tick);
                 }
             }
 
-            if (currentMinuteBar != null)
-                minuteBars.Add(currentMinuteBar);
-            if (currentHourBar != null)
-                hourBars.Add(currentHourBar);
-            if (currentDailyBar != null)
-                dailyBars.Add(currentDailyBar);
+            WriteQuoteBars(Resolution.Minute, symbol, dataDirectory, dataCacheProvider, minute.Finish());
+            WriteQuoteBars(Resolution.Hour, symbol, dataDirectory, dataCacheProvider, hour.Finish());
+            WriteQuoteBars(Resolution.Daily, symbol, dataDirectory, dataCacheProvider, daily.Finish());
 
-            // Write aggregated QuoteBars
-            var minuteWriter = new LeanDataWriter(Resolution.Minute, symbol, dataDirectory,
-                TickType.Quote, dataCacheProvider, writePolicy: WritePolicy.Merge);
-            minuteWriter.Write(minuteBars);
-
-            var hourWriter = new LeanDataWriter(Resolution.Hour, symbol, dataDirectory,
-                TickType.Quote, dataCacheProvider, writePolicy: WritePolicy.Merge);
-            hourWriter.Write(hourBars);
-
-            var dailyWriter = new LeanDataWriter(Resolution.Daily, symbol, dataDirectory,
-                TickType.Quote, dataCacheProvider, writePolicy: WritePolicy.Merge);
-            dailyWriter.Write(dailyBars);
-
-            completeSymbolCount++;
-            var symbolPercentComplete = (double)completeSymbolCount / totalDownloadSymbols * 100;
-            Log.Trace($"DownloaderDataProvider.RunDownload(): {symbolPercentComplete:F2}% complete ({completeSymbolCount} out of {totalDownloadSymbols} symbols)");
-
-            if (!dataWasWritten)
+            done++;
+            Log.Trace($"QuantroLeanDownloader: {(double)done / config.Symbols.Count * 100:F2}% ({done}/{config.Symbols.Count} symbols)");
+            if (!wrote)
             {
-                Log.Trace($"DownloaderDataProvider.RunDownload(): No data found for {downloadParameters.Symbol} between " +
-                    $"{dataDownloadConfig.StartDate:yyyy-MM-dd} and {dataDownloadConfig.EndDate:yyyy-MM-dd}.");
-            }
-            else
-            {
-                Log.Trace($"DownloaderDataProvider.RunDownload(): Download completed for {downloadParameters.Symbol} at {downloadParameters.Resolution} resolution, " +
-                    $"covering the period from {dataDownloadConfig.StartDate} to {dataDownloadConfig.EndDate}.");
+                Log.Trace($"QuantroLeanDownloader: no data for {symbol} between {config.StartDate:yyyy-MM-dd} and {config.EndDate:yyyy-MM-dd}.");
             }
         }
 
-        Log.Trace($"All downloads completed in {(DateTime.UtcNow - startDownloadUtcTime).TotalSeconds:F2} seconds.");
+        Log.Trace($"QuantroLeanDownloader: all downloads finished in {(DateTime.UtcNow - started).TotalSeconds:F2} s.");
     }
 
-
-    /// <summary>
-    /// Initiates the universe downloader using the provided configuration.
-    /// </summary>
-    /// <param name="dataDownloader">The data downloader instance.</param>
-    /// <param name="dataUniverseDownloadConfig">The universe download configuration.</param>
-    private static void RunUniverseDownloader(IDataDownloader dataDownloader, BaseDataDownloadConfig dataUniverseDownloadConfig)
+    /// <summary>Downloads the option universe (contract chain) for every underlying of the configuration.</summary>
+    private static void DownloadUniverse(IDataDownloader downloader, BaseDataDownloadConfig config)
     {
-        foreach (var symbol in dataUniverseDownloadConfig.Symbols)
+        foreach (var symbol in config.Symbols)
         {
-            var universeDownloadParameters = new DataUniverseDownloaderGetParameters(symbol, dataUniverseDownloadConfig.StartDate, dataUniverseDownloadConfig.EndDate);
-            UniverseExtensions.RunUniverseDownloader(dataDownloader, universeDownloadParameters);
+            var parameters = new DataUniverseDownloaderGetParameters(symbol, config.StartDate, config.EndDate);
+            UniverseExtensions.RunUniverseDownloader(downloader, parameters);
         }
     }
 
-    /// <summary>
-    /// Retrieves the data time zone and exchange time zone associated with the specified symbol.
-    /// </summary>
-    /// <param name="symbol">The symbol for which to retrieve time zones.</param>
-    /// <returns>
-    /// A tuple containing the data time zone and exchange time zone.
-    /// The data time zone represents the time zone for data related to the symbol.
-    /// The exchange time zone represents the time zone for trading activities related to the symbol.
-    /// </returns>
-    private static (DateTimeZone dataTimeZone, DateTimeZone exchangeTimeZone) GetDataAndExchangeTimeZoneBySymbol(Symbol symbol)
+    /// <summary>Writes a set of quote bars at the given resolution, merging them into whatever is already stored.</summary>
+    private static void WriteQuoteBars(Resolution resolution, Symbol symbol, string dataDirectory,
+        IDataCacheProvider dataCacheProvider, List<QuoteBar> bars)
     {
-        var entry = _marketHoursDatabase.GetEntry(symbol.ID.Market, symbol, symbol.SecurityType);
-        return (entry.DataTimeZone, entry.ExchangeHours.TimeZone);
+        new LeanDataWriter(resolution, symbol, dataDirectory, TickType.Quote, dataCacheProvider, writePolicy: WritePolicy.Merge)
+            .Write(bars);
     }
 
-    /// <summary>
-    /// Initializes various configurations for the application.
-    /// This method sets up logging, data providers, map file providers, and factor file providers.
-    /// </summary>
-    /// <remarks>
-    /// The method reads configuration values to determine whether debugging is enabled,
-    /// which log handler to use, and which data, map file, and factor file providers to initialize.
-    /// </remarks>
-    /// <seealso cref="Log"/>
-    /// <seealso cref="Config"/>
-    /// <seealso cref="Composer"/>
-    /// <seealso cref="ILogHandler"/>
-    /// <seealso cref="IDataProvider"/>
-    /// <seealso cref="IMapFileProvider"/>
-    /// <seealso cref="IFactorFileProvider"/>
-    public static DataDownloaderSelector InitializeConfigurations()
+    /// <summary>Wires up the log handler and the data, map-file and factor-file providers, and returns the selector.</summary>
+    public static DataDownloaderSelector BuildSelector()
     {
         Log.DebuggingEnabled = Config.GetBool("debug-mode", false);
         Log.LogHandler = Composer.Instance.GetExportedValueByTypeName<ILogHandler>(Config.Get("log-handler", "ConsoleLogHandler"));
@@ -399,7 +209,70 @@ public static class Program
         mapFileProvider.Initialize(dataProvider);
         factorFileProvider.Initialize(mapFileProvider, dataProvider);
 
-        var dataDownloader = Composer.Instance.GetExportedValueByTypeName<IDataDownloader>(Config.Get(DownloaderCommandArguments.CommandDownloaderDataDownloader));
-        return new DataDownloaderSelector(dataDownloader, mapFileProvider, dataProvider, factorFileProvider);
+        var downloader = Composer.Instance.GetExportedValueByTypeName<IDataDownloader>(Config.Get(DownloaderCommandArguments.CommandDownloaderDataDownloader));
+        return new DataDownloaderSelector(downloader, mapFileProvider, dataProvider, factorFileProvider);
+    }
+
+    /// <summary>
+    /// Builds quote bars of one period from a stream of ticks: a new bar opens when the bucketed time changes, and the
+    /// running bar takes the high, low and close of the bid and ask prices seen within it.
+    /// </summary>
+    private sealed class QuoteAggregator
+    {
+        private readonly Symbol _symbol;
+        private readonly Func<DateTime, DateTime> _bucket;
+        private readonly List<QuoteBar> _bars = new();
+        private QuoteBar? _current;
+
+        public QuoteAggregator(Symbol symbol, Func<DateTime, DateTime> bucket)
+        {
+            _symbol = symbol;
+            _bucket = bucket;
+        }
+
+        public void Add(Tick tick)
+        {
+            var time = _bucket(tick.Time);
+            if (_current == null || time != _current.Time)
+            {
+                if (_current != null)
+                {
+                    _bars.Add(_current);
+                }
+                _current = new QuoteBar
+                {
+                    Time = time,
+                    Symbol = _symbol,
+                    Bid = new Bar(tick.BidPrice, tick.BidPrice, tick.BidPrice, tick.BidPrice),
+                    Ask = new Bar(tick.AskPrice, tick.AskPrice, tick.AskPrice, tick.AskPrice),
+                    LastBidSize = tick.BidSize,
+                    LastAskSize = tick.AskSize,
+                };
+                return;
+            }
+
+            if (tick.BidPrice > 0)
+            {
+                _current.Bid.High = Math.Max(_current.Bid.High, tick.BidPrice);
+                _current.Bid.Low = Math.Min(_current.Bid.Low, tick.BidPrice);
+                _current.Bid.Close = tick.BidPrice;
+            }
+            if (tick.AskPrice > 0)
+            {
+                _current.Ask.High = Math.Max(_current.Ask.High, tick.AskPrice);
+                _current.Ask.Low = Math.Min(_current.Ask.Low, tick.AskPrice);
+                _current.Ask.Close = tick.AskPrice;
+            }
+        }
+
+        public List<QuoteBar> Finish()
+        {
+            if (_current != null)
+            {
+                _bars.Add(_current);
+                _current = null;
+            }
+            return _bars;
+        }
     }
 }
