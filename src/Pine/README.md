@@ -100,7 +100,8 @@ The parser accepts the whole language surface of Pine v6 and the older versions 
 Contextual words (`to`, `by`, `in`, `as`, `type`, `method`, `enum`, `once`, the qualifiers and the type names) are
 identifiers everywhere except in the position that gives them a meaning, as on TradingView (`syminfo.type`,
 `string method = "x"`, `color.new`); `switch` is a name where neither a subject nor the end of the line follows it
-(`switch = input(false)` in scripts written before the structure existed).
+(`switch = input(false)` in scripts written before the structure existed); `var` and `varip`, which came with Pine v4,
+are names in a v1 to v3 script (`var = variance(value, len)`), where they still declare when a name follows them.
 
 ### Binder (`PineCompiler/Binding`, in)
 

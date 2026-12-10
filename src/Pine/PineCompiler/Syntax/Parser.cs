@@ -32,7 +32,8 @@ namespace QuantroLean.Pine.Syntax
     /// `&lt; &lt;= &gt; &gt;=`, `+ -`, `* / %`, unary `+ - not`, `[]` history, then member access, calls and type
     /// arguments. Keywords are recognised by position, so `type`, `method`, `enum`, `import`, `export`, `once`, the
     /// qualifiers and the type names stay usable as names elsewhere, as on TradingView; `switch` is a name where no
-    /// subject or line end follows it (scripts from before the structure existed declare `switch = input(...)`).
+    /// subject or line end follows it (scripts from before the structure existed declare `switch = input(...)`), and
+    /// `var` / `varip` are names in v1 to v3 scripts, which predate them.
     /// Statements may share a line separated by commas, also in one-line bodies, with a trailing comma tolerated; a
     /// `for` loop variable may carry a type (`for int i = 0 to 9`).
     /// </summary>
@@ -122,7 +123,13 @@ namespace QuantroLean.Pine.Syntax
             _ => $"'{token.Text}'",
         };
 
-        private static bool IsName(Token token) => token.Kind == TokenKind.Identifier && !HardKeywords.Contains(token.Text);
+        private bool IsName(Token token) => token.Kind == TokenKind.Identifier && !IsHardKeyword(token.Text);
+
+        /// <summary>A word that is never a plain name in this script's version. `var` and `varip` came with Pine v4
+        /// (OpenPineScript's grammar adds them in its v4 lexer, `grammar/common/README.md`): v1 to v3 scripts, and a
+        /// script without a version line (v1), name variables `var` (`var = variance(zscore, p1)`).</summary>
+        private bool IsHardKeyword(string word) =>
+            HardKeywords.Contains(word) && !(word is "var" or "varip" && (_version ?? 1) <= 3);
 
         /// <summary>The current token can be declared as a name: a plain name, or `switch` where it is not the keyword
         /// (scripts from before the switch structure use it as a variable name: `switch = input(false, ...)`).</summary>
@@ -921,7 +928,7 @@ namespace QuantroLean.Pine.Syntax
                         Advance();
                         return new LiteralExpression { Kind = LiteralKind.Bool, Text = t.Text, Line = t.Line, Column = t.Column };
                     }
-                    if (HardKeywords.Contains(t.Text) && !(t.Text == "switch" && !IsSwitchStart()))
+                    if (IsHardKeyword(t.Text) && !(t.Text == "switch" && !IsSwitchStart()))
                         throw Error(t, $"unexpected keyword '{t.Text}'");
                     Advance();
                     return new NameExpression { Name = t.Text, Line = t.Line, Column = t.Column };
