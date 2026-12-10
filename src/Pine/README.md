@@ -250,7 +250,10 @@ is refused (TradingView would have one), and so is a call site whose own stateme
 the call; a call site in a user function is a request instance per call of the function ("each request.*() instance in
 the code", section "Dynamic requests"), so each global call that reaches it is checked with its own slice (its own
 arguments) against the code after it up to the last such call. Call sites whose slices do
-not disturb each other share a child per target (a group of the `RequestPlan` the generator emits). A child runs only
+not disturb each other share a child per target (a group of the `RequestPlan` the generator emits); when their slices
+evaluate other request call sites, the members and those call sites must all name one fixed target (a string literal,
+`syminfo.tickerid`, `syminfo.ticker` or `timeframe.period`), since a daily request feeding a daily member and a weekly
+request feeding a weekly member in one group would request each other without end. A child runs only
 the global statements of its group's slices (`C.Runs(k)`, a statement as a whole and a user function with its whole
 body, so everything they read is computed as in the whole script; a runtime error there is refused, since it may come
 from code TradingView does not run in that context), records each member's expression under its call site
@@ -260,7 +263,9 @@ child for a request whose value reaches no member's expression instead of reques
 evaluates nested requests only where "their expression arguments depend on" them, "Nested requests"; only code
 TradingView does not run there reads that value, and an `na` would stop it); the parent reads the values with the `lookahead` and
 `gaps` rules. The run test's `--evaluate-all-requests` gives every call site a child of its own that runs every global
-statement up to its call and every request in it, and `--fingerprints` compares the two runs. A child may request a
+statement up to its call and every request in it, and `--fingerprints` compares the two runs (that reference grows
+with every earlier request call site, since each child evaluates all of them, so it serves scripts with a few of them).
+A child may request a
 timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four contexts deep. The
 run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/PineFeeds` writes such feeds from
 Binance's published kline files.

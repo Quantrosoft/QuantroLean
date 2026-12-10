@@ -86,7 +86,8 @@ namespace QuantroLean.Pine.Binding
     /// <para>
     /// Call sites whose slices do not disturb each other share a requested context per target (a group): no statement
     /// the group runs after a member's call site writes what that member's slice reads, and no member's expression
-    /// changes a store. The run test's --evaluate-all-requests gives every call site a context of its own that runs
+    /// changes a store; and when the slices evaluate request call sites, those and the members name one fixed target
+    /// (<see cref="OneTarget"/>). The run test's --evaluate-all-requests gives every call site a context of its own that runs
     /// every global statement before its call, and every request in it; its outputs must be the same.
     /// </para>
     /// </summary>
@@ -441,7 +442,12 @@ namespace QuantroLean.Pine.Binding
             var sites = _calls.Where(IsSecurityRequest).ToList();
             var flows = sites.Select(call => AnalyzeSite(call, globalStatements)).ToList();
 
-            // Groups: in the order of the call sites, each joins the first group it does not disturb.
+            // Groups: in the order of the call sites, each joins the first group it does not disturb and whose target it
+            // keeps (OneTarget).
+            var index = new Dictionary<(CallExpression, BindingTable), int>();
+            for (int i = 0; i < sites.Count; i++)
+                index[(sites[i].Node, sites[i].Table)] = i;
+            var targets = sites.Select(FixedTarget).ToArray();
             var groups = new List<(List<int> Members, SortedSet<int> Statements)>();
             foreach (int i in Enumerable.Range(0, flows.Count).OrderBy(i => flows[i].Position).ThenBy(i => i))
             {
@@ -449,7 +455,8 @@ namespace QuantroLean.Pine.Binding
                 int chosen = -1;
                 if (!flow.Exclusive && flow.Position >= 0 && flow.Refusal is null)
                     for (int g = 0; g < groups.Count && chosen < 0; g++)
-                        if (Compatible(groups[g].Members.Select(m => flows[m]).Append(flow), groups[g].Statements, flow.Statements, writes))
+                        if (Compatible(groups[g].Members.Select(m => flows[m]).Append(flow), groups[g].Statements, flow.Statements, writes)
+                            && OneTarget(groups[g].Members.Append(i).ToList(), flows, index, targets))
                             chosen = g;
                 if (chosen < 0)
                 {
@@ -505,6 +512,63 @@ namespace QuantroLean.Pine.Binding
 
         private static bool Writes(StatementWrites w, SiteFlow flow) =>
             w.Variables.Overlaps(flow.Variables) || flow.Objects && w.Objects || flow.Strategy && w.Strategy;
+
+        /// <summary>
+        /// True when the members' slices evaluate no request.*() call site, or when the members and every call site
+        /// their slices evaluate all name the same fixed target (<see cref="FixedTarget"/>). A group's context runs the
+        /// statements of all its members' slices, so a request a slice evaluates is evaluated in every context of the
+        /// group; with one target the group's contexts are only of that target, where such a request that is a member
+        /// returns its own value. Two such requests of different targets in one group nest without end: in
+        /// 2bc3d3b9dfae `day_adr` (on "D") and `week_adr` (on "W") feed other members, so the group's "W" context
+        /// requested "D" for `day_adr`, whose context requested "W" for `week_adr`, and so on. A group is a way to
+        /// share contexts only (--evaluate-all-requests must give the same values), so a stricter rule changes no value.
+        /// </summary>
+        private static bool OneTarget(List<int> members, List<SiteFlow> flows, Dictionary<(CallExpression, BindingTable), int> index,
+            string?[] targets)
+        {
+            var feeding = members.SelectMany(m => flows[m].Requests).Where(index.ContainsKey).Select(r => index[r]).ToList();
+            if (feeding.Count == 0)
+                return true;
+            string? target = null;
+            foreach (int s in members.Concat(feeding))
+            {
+                if (targets[s] is not { } t || target is not null && target != t)
+                    return false;
+                target = t;
+            }
+            return true;
+        }
+
+        /// <summary>The target of a request call site when its symbol and timeframe arguments are fixed in the source (a
+        /// string literal, `syminfo.tickerid`, `syminfo.ticker` or `timeframe.period`), as their text; null otherwise.
+        /// Two different texts may name the same target ("D" and "1D"); that only keeps two groups apart.</summary>
+        private static string? FixedTarget(Call call)
+        {
+            Expression? symbol = null, timeframe = null;
+            int position = 0;
+            foreach (var argument in call.Node.Arguments)
+                if (argument.Name is null)
+                {
+                    if (position == 0)
+                        symbol = argument.Value;
+                    else if (position == 1)
+                        timeframe = argument.Value;
+                    position++;
+                }
+                else if (argument.Name == "symbol")
+                    symbol = argument.Value;
+                else if (argument.Name == "timeframe")
+                    timeframe = argument.Value;
+            return Fixed(symbol) is { } s && Fixed(timeframe) is { } t ? s + "|" + t : null;
+        }
+
+        private static string? Fixed(Expression? e) => e switch
+        {
+            LiteralExpression { Kind: LiteralKind.String } literal => "\"" + literal.Text + "\"",
+            MemberAccessExpression { Target: NameExpression { Name: "syminfo" }, Member: "tickerid" or "ticker" } m => "syminfo." + m.Member,
+            MemberAccessExpression { Target: NameExpression { Name: "timeframe" }, Member: "period" } => "timeframe.period",
+            _ => null,
+        };
 
         /// <summary>The slice of one call site.</summary>
         private SiteFlow AnalyzeSite(Call call, IReadOnlyList<Statement> globalStatements)
