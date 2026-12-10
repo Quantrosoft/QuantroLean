@@ -252,7 +252,8 @@ the code", section "Dynamic requests"), so each global call that reaches it is c
 arguments) against the code after it up to the last such call. Call sites whose slices do
 not disturb each other share a child per target (a group of the `RequestPlan` the generator emits); when their slices
 evaluate other request call sites, the members and those call sites must all name one fixed target (a string literal,
-`syminfo.tickerid`, `syminfo.ticker` or `timeframe.period`), since a daily request feeding a daily member and a weekly
+`syminfo.tickerid`, `syminfo.ticker`, `timeframe.period`, or a global variable declared with an `input.*()` call and
+never assigned again), since a daily request feeding a daily member and a weekly
 request feeding a weekly member in one group would request each other without end. A child runs only
 the global statements of its group's slices (`C.Runs(k)`, a statement as a whole and a user function with its whole
 body, so everything they read is computed as in the whole script; a runtime error there is refused, since it may come

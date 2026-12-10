@@ -540,9 +540,13 @@ namespace QuantroLean.Pine.Binding
         }
 
         /// <summary>The target of a request call site when its symbol and timeframe arguments are fixed in the source (a
-        /// string literal, `syminfo.tickerid`, `syminfo.ticker` or `timeframe.period`), as their text; null otherwise.
-        /// Two different texts may name the same target ("D" and "1D"); that only keeps two groups apart.</summary>
-        private static string? FixedTarget(Call call)
+        /// string literal, `syminfo.tickerid`, `syminfo.ticker`, `timeframe.period`, or a global variable declared with
+        /// an input.*() call and never assigned again, whose value a requested context takes from the chart's), as their
+        /// text; null otherwise. Two different texts may name the same target ("D" and "1D"); that only keeps two groups
+        /// apart. 7499495900c1 requests `syminfo.tickerid, _timeframe` (`_timeframe = input.timeframe("")`) twice in one
+        /// function, and each slice evaluates the other call (both return a user type, so the object store links them):
+        /// apart, the two contexts request each other without end.</summary>
+        private string? FixedTarget(Call call)
         {
             Expression? symbol = null, timeframe = null;
             int position = 0;
@@ -559,16 +563,34 @@ namespace QuantroLean.Pine.Binding
                     symbol = argument.Value;
                 else if (argument.Name == "timeframe")
                     timeframe = argument.Value;
-            return Fixed(symbol) is { } s && Fixed(timeframe) is { } t ? s + "|" + t : null;
+            return Fixed(symbol, call.Table) is { } s && Fixed(timeframe, call.Table) is { } t ? s + "|" + t : null;
         }
 
-        private static string? Fixed(Expression? e) => e switch
+        private string? Fixed(Expression? e, BindingTable table) => e switch
         {
             LiteralExpression { Kind: LiteralKind.String } literal => "\"" + literal.Text + "\"",
             MemberAccessExpression { Target: NameExpression { Name: "syminfo" }, Member: "tickerid" or "ticker" } m => "syminfo." + m.Member,
             MemberAccessExpression { Target: NameExpression { Name: "timeframe" }, Member: "period" } => "timeframe.period",
+            NameExpression n when table[n]?.Target is VariableSymbol { IsGlobal: true } v && IsInput(v) => "input " + v.Name,
             _ => null,
         };
+
+        /// <summary>True when the global variable has one assignment, its declaration in the global scope with an
+        /// input() or input.*() call.</summary>
+        private bool IsInput(VariableSymbol v)
+        {
+            Assignment? only = null;
+            foreach (var a in _assignments)
+                if (a.Targets.Any(t => ReferenceEquals(t, v)))
+                {
+                    if (only is not null)
+                        return false;
+                    only = a;
+                }
+            return only is { Position: >= 0, Controls.Length: 0, Targets.Count: 1, Value: CallExpression c }
+                && only.Table[c]?.Target is CatalogFunction f
+                && (f.Name == "input" || f.Name.StartsWith("input.", StringComparison.Ordinal));
+        }
 
         /// <summary>The slice of one call site.</summary>
         private SiteFlow AnalyzeSite(Call call, IReadOnlyList<Statement> globalStatements)
