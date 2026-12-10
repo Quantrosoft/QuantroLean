@@ -40,7 +40,11 @@ version (with --any-library-version; a script bound that way is reported as unve
   its publisher had then: the dataset names HeWhoMustNotBeNamed's libraries with the account's later name Trendoscope,
   while the scripts import `HeWhoMustNotBeNamed/...` and the libraries' own `// (c)` line (the copyright sign)
   names HeWhoMustNotBeNamed. So a library whose copyright line names another user than the dataset's author is also
-  written under that user, unless a dataset row of that user has the same title.
+  written under that user, unless a dataset row of that user has the same title. Not every library of a renamed
+  account names the earlier user: DrawingTypes of Trendoscope names "Trendoscope Pty Ltd", and 16 scripts of the
+  dataset import it as `HeWhoMustNotBeNamed/DrawingTypes/2`. So when the copyright lines of at least two libraries of
+  one author name the same other user and that user authors no row of the dataset (the account no longer has that
+  name), the author's other libraries are written under that user as well (`rename_aliases` in the manifest).
 
 A title that is not a valid import name (letters, digits and underscores, not starting with a digit) cannot be
 imported and is skipped; so is a second source of the same user, title and version (case-insensitive, as TradingView
@@ -143,7 +147,9 @@ def main() -> int:
 
     # copies of unknown version from a dataset
     written: dict[str, dict] = {}
+    texts: dict[str, str] = {}
     aliases: dict[str, dict] = {}
+    renames: dict[str, dict] = {}
     duplicates, bad_names, no_author, alias_skipped = [], [], 0, []
     if table is not None:
         candidates = []
@@ -167,6 +173,7 @@ def main() -> int:
                 continue
             text = normalized(source)
             written[key] = {"row": row, "author": author, "title": title, "sha256": write(out / author / f"{title}.pine", text)}
+            texts[key] = text
             c = COPYRIGHT_RE.search("\n".join(text.split("\n")[:40]))
             if c is not None and c.group(1).lower() != author.lower():
                 candidates.append((row, c.group(1), title, author, text))
@@ -177,6 +184,24 @@ def main() -> int:
                 continue
             aliases[key] = {"row": row, "user": user, "title": title, "author": author,
                             "sha256": write(out / user / f"{title}.pine", text)}
+        # account renames: an earlier user named in the copyright line of at least two libraries of one author, and
+        # author of no row of the dataset (the account no longer has that name); every other library of the author is
+        # written under the earlier user too
+        row_authors = {a.strip().lower() for a in table[args.author_column].tolist() if isinstance(a, str) and a.strip()}
+        named: dict[tuple[str, str], int] = {}
+        for a in aliases.values():
+            named[(a["user"], a["author"])] = named.get((a["user"], a["author"]), 0) + 1
+        earlier: dict[str, list[str]] = {}
+        for (user, author), n in named.items():
+            if n >= 2 and user.lower() not in row_authors:
+                earlier.setdefault(author.lower(), []).append(user)
+        for key, entry in list(written.items()):
+            for user in earlier.get(entry["author"].lower(), []):
+                alias = f"{user.lower()}/{entry['title'].lower()}"
+                if alias in written or alias in aliases or alias in renames:
+                    continue
+                renames[alias] = {"row": entry["row"], "user": user, "title": entry["title"], "author": entry["author"],
+                                  "sha256": write(out / user / f"{entry['title']}.pine", texts[key])}
 
     manifest = {
         "vendored": [{"root": r} for r in args.vendored],
@@ -187,11 +212,12 @@ def main() -> int:
         "libraries": sorted(written.values(), key=lambda e: (e["author"].lower(), e["title"].lower())),
         "copyright_aliases": sorted(aliases.values(), key=lambda e: (e["user"].lower(), e["title"].lower())),
         "copyright_aliases_skipped": alias_skipped,
+        "rename_aliases": sorted(renames.values(), key=lambda e: (e["user"].lower(), e["title"].lower())),
         "duplicates": duplicates, "not_importable_names": bad_names, "rows_without_author": no_author,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print(f"exact={len(exact)} exact_skipped={len(exact_skipped)} exact_duplicates={len(exact_duplicates)} "
-          f"libraries={len(written)} copyright_aliases={len(aliases)} duplicates={len(duplicates)} "
+          f"libraries={len(written)} copyright_aliases={len(aliases)} rename_aliases={len(renames)} duplicates={len(duplicates)} "
           f"not_importable_names={len(bad_names)} rows_without_author={no_author} -> {out}", flush=True)
     return 0
 
