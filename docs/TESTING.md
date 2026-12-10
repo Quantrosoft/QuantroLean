@@ -225,14 +225,15 @@ need other bars (a `for` loop with an na start 21, `str.tostring()` masks with a
 digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...)` on a lower timeframe 10, a
 `request.security()` call site that did not run on a bar of its requested context 7, date strings and years of
 `timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part, ...). The `timeout` count depends on the
-machine's load (two to five of the published scripts in four runs on 09.12.2026, none in two runs on 10.12.2026; the
+machine's load (two to five of the published scripts in four runs on 09.12.2026, none in three runs on 10.12.2026; the
 two that passed the limit in an earlier run take 6.2 s and 5.0 s alone with the build of 10.12.2026, against the 30 s
 limit); the documentation run's one is `v5-error-messages-08`, TradingView's example of a loop past its time limit.
 Two runs of the same scripts can be compared with `--fingerprints <file>` (one line per script: path, class and a hash
 of its outputs, a number by its bits and every NaN as one): between two runs on 09.12.2026 (02:50 and 08:53 Berlin)
 every script that ran in both has the same outputs (5322 published, 290 pineforge, 648 documentation examples), and
 so between the runs of the builds 8a059c9 and af94e3f on 10.12.2026 (5395 published, 297 pineforge, 652
-documentation examples, 767 PyneSys scripts and 35,066 scripts of the flat corpus). On
+documentation examples, 767 PyneSys scripts and 35,066 scripts of the flat corpus) and between the builds af94e3f
+and f2c7d98 (5396 published, 297 pineforge, 652 documentation examples, 767 PyneSys scripts, 35,067 flat). On
 10.12.2026 the PyneSys indicator `auto_fib_retracement_alerts` gave a plot's na values as a NaN of either sign bit in
 two runs of the same build on four threads (Pine cannot tell them apart); since then every NaN counts as one. Compare
 the paths with the same separators, as the file writes them as given on the command line.
