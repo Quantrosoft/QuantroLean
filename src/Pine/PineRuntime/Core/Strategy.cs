@@ -1950,9 +1950,22 @@ namespace QuantroLean.Pine.Runtime
                     }
                 }
             }
-            foreach (var e in _exits.Values.OrderBy(x => x.Seq))
+            // The open trades per entry id, in the order of their first trade, built once: an exit bound to an entry id
+            // (from_entry) is checked against that id's trades only, and an exit whose id has none is passed over. The
+            // exits and groups are visited in the same order as by checking every exit against every group, so a tie
+            // goes to the same one; a script that names every entry and exit anew keeps one exit per signal, since an
+            // exit stays after its position closed (758c5b9830b1: 342 to 406 s on SPY 1D when every exit went through every
+            // group, 7.3 s now).
+            if (OpenTrades.Count == 0)
+                return best;
+            var groups = OpenTrades.GroupBy(t => t.EntryId).ToList();
+            var byEntry = new Dictionary<string, IGrouping<string, StrategyTrade>>(StringComparer.Ordinal);
+            foreach (var g in groups)
+                if (g.Key is not null)
+                    byEntry[g.Key] = g;
+            foreach (var e in _exits.Values.Where(x => x.FromEntry is null || byEntry.ContainsKey(x.FromEntry)).OrderBy(x => x.Seq))
             {
-                foreach (var group in OpenTrades.GroupBy(t => t.EntryId).ToList())
+                foreach (var group in e.FromEntry is null ? groups : new List<IGrouping<string, StrategyTrade>> { byEntry[e.FromEntry] })
                 {
                     // An exit covers a position of its entry id when the script called it after the id's previous
                     // position was closed: a position that closes takes the exits bound to it along (PyneCore
