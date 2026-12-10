@@ -40,12 +40,12 @@
    // if it doesn't comply just drop the backtest
    "constraints": [
       {
-         "target": "Drawdown",
+         "target": "Statistics.Drawdown",
          "operator": "lessOrEqual", // less, greaterOrEqual, greater, notEqual, equals
          "target-value": 0.15
       },
       {
-         "target": "Total Trades",
+         "target": "Statistics.Total Trades",
          "operator": "greater",
          "target-value": 2
       }
