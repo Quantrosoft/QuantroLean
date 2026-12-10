@@ -45,9 +45,10 @@ namespace QuantroLean.Pine.Runtime
         public static bool LastFinite(Series<double> s, int n, double[] buf)
         {
             int found = 0;
-            for (int k = 0; k < s.Count && found < n; k++)
+            var values = s.Values;
+            for (int i = values.Length - 1; i >= 0 && found < n; i--)
             {
-                double v = s[k];
+                double v = values[i];
                 if (double.IsFinite(v))
                     buf[n - 1 - found++] = v;
             }
@@ -182,7 +183,11 @@ namespace QuantroLean.Pine.Runtime
         private sealed class W1 { public readonly Window A = new Window(); }
         private sealed class W2 { public readonly Window A = new Window(); public readonly Window B = new Window(); }
         private sealed class S1 { public readonly Smoother A = new Smoother(); }
-        private sealed class H1 { public readonly Series<double> A = new Series<double>(); }
+        private sealed class H1
+        {
+            public readonly Series<double> A = new Series<double>();
+            public readonly ExtremeCache Hi = new ExtremeCache(), Lo = new ExtremeCache();
+        }
         private sealed class H2 { public readonly Series<double> A = new Series<double>(); public readonly Series<double> B = new Series<double>(); }
         private sealed class HB { public readonly Series<bool> A = new Series<bool>(); }
 
@@ -447,51 +452,90 @@ namespace QuantroLean.Pine.Runtime
             return true;
         }
 
+        /// <summary>The extreme of the entries before the newest one of a series, for one length: valid while the
+        /// series has the same entry count and last bar, which change only when a bar appends (a set on the same bar
+        /// overwrites only the newest entry). A call site run many times on one bar (inside a loop) scans its older
+        /// entries once per bar.</summary>
+        private sealed class ExtremeCache
+        {
+            public int Count = -1, Bar, N;
+            public double Value;
+            public int At;
+        }
+
         /// <summary>The extreme of the last `length` values (na values ignored), and its offset (0 = this bar,
-        /// negative into the past, as ta.highestbars returns it).</summary>
-        private static (double Value, int Offset) Extreme(Series<double> h, int n, bool highest)
+        /// negative into the past, as ta.highestbars returns it). Scanned from the newest entry, the first strictly
+        /// better value wins: the newest value is the extreme unless an older one is strictly better, and then the
+        /// newest of the best older values is; the older part comes from <paramref name="older"/> when it holds it.</summary>
+        private static (double Value, int Offset) Extreme(Series<double> h, int n, bool highest, ExtremeCache? older = null)
         {
             if (n <= 0 || h.Count < n)
                 return (double.NaN, 0);
-            double best = double.NaN;
-            int at = 0;
-            for (int k = 0; k < n; k++)
+            var values = h.Values;
+            int newest = values.Length - 1;
+            double best;
+            int at;
+            if (older is not null && older.Count == h.Count && older.Bar == h.LastBar && older.N == n)
             {
-                double v = h[k];
-                if (double.IsNaN(v))
-                    continue;
-                if (double.IsNaN(best) || (highest ? v > best : v < best))
+                best = older.Value;
+                at = older.At;
+            }
+            else
+            {
+                best = double.NaN;
+                at = 0;
+                for (int k = 1; k < n; k++)
                 {
-                    best = v;
-                    at = k;
+                    double v = values[newest - k];
+                    if (double.IsNaN(v))
+                        continue;
+                    if (double.IsNaN(best) || (highest ? v > best : v < best))
+                    {
+                        best = v;
+                        at = k;
+                    }
                 }
+                if (older is not null)
+                {
+                    older.Count = h.Count;
+                    older.Bar = h.LastBar;
+                    older.N = n;
+                    older.Value = best;
+                    older.At = at;
+                }
+            }
+            double v0 = values[newest];
+            if (!double.IsNaN(v0) && (double.IsNaN(best) || !(highest ? best > v0 : best < v0)))
+            {
+                best = v0;
+                at = 0;
             }
             return (best, double.IsNaN(best) ? 0 : -at);
         }
 
         public static double ta_highest(PineContext C, CallState cs, double source, double length)
         {
-            var h = cs.Get<H1>().A;
-            h.Set(C.Bar, source);
-            return Extreme(h, TaMath.Length(length, "highest"), true).Value;
+            var s = cs.Get<H1>();
+            s.A.Set(C.Bar, source);
+            return Extreme(s.A, TaMath.Length(length, "highest"), true, s.Hi).Value;
         }
 
         public static double ta_highest(PineContext C, CallState cs, double length) => ta_highest(C, cs, C.high, length);
 
         public static double ta_lowest(PineContext C, CallState cs, double source, double length)
         {
-            var h = cs.Get<H1>().A;
-            h.Set(C.Bar, source);
-            return Extreme(h, TaMath.Length(length, "lowest"), false).Value;
+            var s = cs.Get<H1>();
+            s.A.Set(C.Bar, source);
+            return Extreme(s.A, TaMath.Length(length, "lowest"), false, s.Lo).Value;
         }
 
         public static double ta_lowest(PineContext C, CallState cs, double length) => ta_lowest(C, cs, C.low, length);
 
         public static double ta_highestbars(PineContext C, CallState cs, double source, double length)
         {
-            var h = cs.Get<H1>().A;
-            h.Set(C.Bar, source);
-            var e = Extreme(h, TaMath.Length(length, "highestbars"), true);
+            var s = cs.Get<H1>();
+            s.A.Set(C.Bar, source);
+            var e = Extreme(s.A, TaMath.Length(length, "highestbars"), true, s.Hi);
             return double.IsNaN(e.Value) ? double.NaN : e.Offset;
         }
 
@@ -499,9 +543,9 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_lowestbars(PineContext C, CallState cs, double source, double length)
         {
-            var h = cs.Get<H1>().A;
-            h.Set(C.Bar, source);
-            var e = Extreme(h, TaMath.Length(length, "lowestbars"), false);
+            var s = cs.Get<H1>();
+            s.A.Set(C.Bar, source);
+            var e = Extreme(s.A, TaMath.Length(length, "lowestbars"), false, s.Lo);
             return double.IsNaN(e.Value) ? double.NaN : e.Offset;
         }
 
@@ -509,10 +553,10 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_range(PineContext C, CallState cs, double source, double length)
         {
-            var h = cs.Get<H1>().A;
-            h.Set(C.Bar, source);
+            var s = cs.Get<H1>();
+            s.A.Set(C.Bar, source);
             int n = TaMath.Length(length, "range");
-            return Extreme(h, n, true).Value - Extreme(h, n, false).Value;
+            return Extreme(s.A, n, true, s.Hi).Value - Extreme(s.A, n, false, s.Lo).Value;
         }
 
         private sealed class AllTime
@@ -593,13 +637,18 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>The variance of the window as TradingView computes it (PyneCore lib/ta.py, matched bit for bit
         /// with TradingView, probes m556): with p the sum, q the sum of squares and m = p / n, biased max(0, q / n - m *
         /// m), unbiased max(0, q / (n - 1) - p * m / (n - 1)), na for an unbiased variance of one value.</summary>
+        [ThreadStatic]
+        private static double[]? _squares;
+
         private static double Variance(double[] buf, int n, bool biased)
         {
             if (!biased && n == 1)
                 return double.NaN;
             double p = TaMath.CompSum(buf, n);
             double m = p / n;
-            var sq = new double[n];
+            // One scratch array per thread for the squares (a new one per call was most of the cost of a stdev
+            // called hundreds of times per bar); CompSum reads only its first n entries.
+            var sq = _squares is { } s && s.Length >= n ? s : _squares = new double[Math.Max(n, 64)];
             for (int i = 0; i < n; i++)
                 sq[i] = buf[i] * buf[i];
             double q = TaMath.CompSum(sq, n);

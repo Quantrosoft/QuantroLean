@@ -195,6 +195,10 @@ namespace QuantroLean.Pine.Runtime
 
         public T this[int offset] => offset < 0 || offset >= _count ? Na<T>.Value : _values[_count - 1 - offset];
 
+        /// <summary>The stored entries, oldest first: offset k is <c>Values[Count - 1 - k]</c>. For the window
+        /// built-ins that walk many offsets per call.</summary>
+        internal ReadOnlySpan<T> Values => new ReadOnlySpan<T>(_values, 0, _count);
+
         /// <summary>The value <paramref name="offset"/> entries back; an na offset gives na, a fractional one is
         /// truncated (see TaMath.Len).</summary>
         public T Get(double offset)
