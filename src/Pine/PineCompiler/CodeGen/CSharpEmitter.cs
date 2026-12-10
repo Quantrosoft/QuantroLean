@@ -413,6 +413,10 @@ namespace QuantroLean.Pine.CodeGen
             }
         }
 
+        /// <summary>The node and every node below it.</summary>
+        private static IEnumerable<SyntaxNode> Descendants(SyntaxNode node) =>
+            new[] { node }.Concat(Children(node).SelectMany(Descendants));
+
         // --- statements -------------------------------------------------------------------------------------------
 
         private void EmitBlock(Block block, Body b, Sink? sink)
@@ -905,16 +909,28 @@ namespace QuantroLean.Pine.CodeGen
             b.W.Close();
         }
 
+        // reference v6, `once` (read 10.12.2026): the block executes when the condition (default true) is true; "After
+        // the local block executes for the first time on a closed bar, it does not execute again on any subsequent
+        // bars, regardless of the condition", and every bar of a run is closed (an execution after an order fill is
+        // rolled back with the script's state, as the reference says for an open bar). The condition is evaluated on
+        // every bar; one that calls a function is refused, since whether TradingView still evaluates it after the
+        // block ran is not documented. Whether the block can run a second time on the bar it ran on (a `once` in a
+        // loop) is not documented either: that refuses the run.
         private void EmitOnce(OnceExpression o, Body b, Sink? sink)
         {
-            if (o.Condition is not null)
+            if (o.Condition is not null && Descendants(o.Condition).Any(n => n is CallExpression))
             {
-                Unsupported(o, "`once` with a condition");
+                Unsupported(o, "`once` with a condition that calls a function (whether TradingView evaluates it after the block ran is not documented)");
                 return;
             }
-            string flag = b.Field("bool", "once", null);
-            b.W.Open($"if (!{b.Owner}{flag})");
-            b.W.Line($"{b.Owner}{flag} = true;");
+            string ran = b.Field("int", "once", "-1");
+            string condition = Temp();
+            b.W.Line($"bool {condition} = {(o.Condition is null ? "true" : Cond(EmitExpr(o.Condition, b)))};");
+            b.W.Open($"if ({condition} && {b.Owner}{ran} == C.Bar)");
+            b.W.Line("throw new PineNotSupportedException(\"`once` with a true condition again on the bar its block ran on (whether it runs again there is not documented)\");");
+            b.W.Close();
+            b.W.Open($"if ({condition} && {b.Owner}{ran} < 0)");
+            b.W.Line($"{b.Owner}{ran} = C.Bar;");
             EmitBlock(o.Body, b, sink);
             b.W.Close();
             if (sink is not null)

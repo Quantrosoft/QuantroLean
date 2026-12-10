@@ -213,7 +213,11 @@ for division and formatting), `bool` is `bool` (`na` is false), `string` is `str
 objects are references with `null` as `na`. Operators go through small static helpers (`Op`) so that `na` propagates the
 way TradingView propagates it (`na == na` is not true). A variable whose history is read is a `Series<T>`; `var` is a
 guarded initializer; `if`/`switch`/loops in expression position become local functions; every stateful built-in call
-site has its own `CallState` allocated with the instance. Built-ins are static methods of `P` named after the Pine name
+site has its own `CallState` allocated with the instance. A `once` block keeps the bar its block ran on: it runs on the
+first bar its condition (default true) is true and never after, as the reference describes for closed bars; its
+condition is evaluated on every bar, one that calls a function is unsupported (whether TradingView still evaluates it
+after the block ran is not documented), and a true condition again on the bar the block ran on (a `once` in a loop)
+refuses the run. Built-ins are static methods of `P` named after the Pine name
 (`ta.sma` is `P.ta_sma`), called with the catalog's parameter names; the generator finds them by reflection and reports
 a built-in without a method as unsupported. A construct the generator cannot translate as TradingView executes it is
 reported as unsupported with file, line and column (for example a collection of numbers passed where one of bools is
