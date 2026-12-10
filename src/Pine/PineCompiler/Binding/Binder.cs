@@ -509,7 +509,17 @@ namespace QuantroLean.Pine.Binding
                 Record(n, targetInfo);
             }
             else if (target is MemberAccessExpression m)
+            {
+                // A built-in variable or constant (`color.red := color.blue`) is not a variable the script declared;
+                // User Manual v6, "Variable declarations": `:=` reassigns declared variables only.
+                if (DottedPath(m) is { } dotted && _scope.Lookup(Root(dotted)) is null && _catalog.TryGetVariable(dotted, out _))
+                {
+                    targetInfo = Error(m, $"the built-in variable '{dotted}' cannot be modified");
+                    Record(m, targetInfo);
+                    return value;
+                }
                 targetInfo = BindExpression(m);
+            }
             else
             {
                 Error(target, "the left side of an assignment must be a variable or a field");
