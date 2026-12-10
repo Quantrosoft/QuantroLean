@@ -171,12 +171,21 @@ namespace QuantroLean.Pine.Runtime
             all.Wrote();
         }
 
+        /// <summary>Deletes a drawing. A deleted drawing is in no list any more (<see cref="Track{T}"/> and this method
+        /// take it out where they mark it, and a state snapshot puts both back together), so its list is not searched
+        /// again; the search starts at the newest drawing (a published script deleted the same linefill nine times per
+        /// bar while its list grew to tens of thousands).</summary>
         public static void Remove<T>(PineArray<T> all, T? drawing) where T : PineDrawing
         {
             if (drawing is null)
                 return;
-            drawing.Deleted = true;
-            all.Items.Remove(drawing);
+            if (!drawing.Deleted)
+            {
+                drawing.Deleted = true;
+                int k = all.Items.LastIndexOf(drawing);
+                if (k >= 0)
+                    all.Items.RemoveAt(k);
+            }
             all.Wrote();
         }
     }

@@ -371,7 +371,10 @@ namespace QuantroLean.Pine.Runtime
         /// numbers, first for strings), or descending with every na last; values that compare equal keep their order
         /// (a stable sort). One index sort with the position as the last key: the same order as LINQ's stable
         /// OrderBy / ThenByDescending, about thirty times faster on 10,000 elements (an array sorted on every bar of a
-        /// published script took 22 ms per bar).</summary>
+        /// published script took 22 ms per bar). An array that is almost in order (sorted on the bar before, one value
+        /// set since, as that script does) is put in order by insertion, a few comparisons per element; past a budget
+        /// of comparisons the index sort finishes the job. The order is total (the position breaks every tie), so both
+        /// end in the same order.</summary>
         static int[] SortedPositions<T>(T[] values, bool descending)
         {
             var positions = new int[values.Length];
@@ -391,7 +394,22 @@ namespace QuantroLean.Pine.Runtime
                     int c = Compare(values[i], values[j]);
                     return c != 0 ? c : i.CompareTo(j);
                 };
-            Array.Sort(positions, by);
+            long budget = 4L * positions.Length + 64;
+            for (int i = 1; i < positions.Length; i++)
+            {
+                int p = positions[i], k = i;
+                while (k > 0 && --budget >= 0 && by(positions[k - 1], p) > 0)
+                {
+                    positions[k] = positions[k - 1];
+                    k--;
+                }
+                positions[k] = p;
+                if (budget < 0)
+                {
+                    Array.Sort(positions, by);
+                    break;
+                }
+            }
             return positions;
         }
 
