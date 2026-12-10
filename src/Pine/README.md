@@ -182,6 +182,11 @@ Rules the corpora forced, each with its evidence in the code comment:
   `na` count of those three is not measured and refused.
   The percentile functions, `ta.median` and `ta.mode` give `na` for an `na` length (measured by PyneSys). The ceiling
   of 5000 historical candles (RE10004) is one data point and not enforced.
+- An array or a matrix holds at most 100,000 elements and a map 50,000 key-value pairs (user manual v6, Writing /
+  Limitations, Collections); a script that would store more stops with a runtime error, as the manual's FAQ (Alerts,
+  "Debug script errors") describes (`array.new`, `matrix.new`, `matrix.mult` and `matrix.kron` check the size before
+  they allocate). TradingView's message is not recorded, so the text is the engine's (`PineLimits` in
+  `PineRuntime/Core/Collections.cs`).
 - `request.*()` calls are dynamic in v6 unless the declaration says `dynamic_requests = false`, and in v5 when it says
   `dynamic_requests = true`; dynamic calls take series symbols, timeframes and the other parameters the reference lists.
 

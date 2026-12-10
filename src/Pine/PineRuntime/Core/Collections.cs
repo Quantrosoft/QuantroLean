@@ -27,6 +27,24 @@ using System.Collections.Generic;
 
 namespace QuantroLean.Pine.Runtime
 {
+    /// <summary>TradingView's limit on the size of a collection: "Pine Script collections (arrays, matrices, and maps)
+    /// can have a maximum of 100,000 elements. Each key-value pair in a map contains two elements, meaning maps can
+    /// contain a maximum of 50,000 key-value pairs" (user manual v6, Writing / Limitations, Collections, read
+    /// 10.12.2026), and storing more stops the script with a runtime error ("Attempting to store more than 100,000
+    /// elements within a collection", user manual v6, FAQ / Alerts, "Debug script errors"). TradingView's message is not
+    /// recorded, so the text is this engine's.</summary>
+    public static class PineLimits
+    {
+        public const int MaxCollectionElements = 100_000;
+
+        /// <summary>Stops the script when a collection would hold more elements than the limit.</summary>
+        internal static void Elements(long count, string what)
+        {
+            if (count > MaxCollectionElements)
+                throw new PineRuntimeException($"{what} would hold {count} elements; a collection can hold at most {MaxCollectionElements}.");
+        }
+    }
+
     /// <summary>A Pine array: a reference to a resizable list (na = null). The result of array.slice is a view of its
     /// source over the index range [from, to), as the user manual describes and shows it (v6, Language / Arrays,
     /// "Slicing arrays", read 10.12.2026, with TradingView's table of its v6 demo; the v5 manual's "Slicing" the same for
@@ -67,6 +85,7 @@ namespace QuantroLean.Pine.Runtime
         public PineArray(IEnumerable<T> items) => _items = new List<T>(items);
         public PineArray(int size, T value)
         {
+            PineLimits.Elements(size, "An array");
             _items = new List<T>(Math.Max(size, 0));
             for (int i = 0; i < size; i++)
                 _items.Add(value);
@@ -106,11 +125,12 @@ namespace QuantroLean.Pine.Runtime
             Writes++;
         }
 
-        /// <summary>After a change of the elements or the size: counts it, and writes a slice through to its source
-        /// (the elements the slice showed are replaced by its elements, and the range widens or narrows by the
-        /// change of its size).</summary>
+        /// <summary>After a change of the elements or the size: checks the size against <see cref="PineLimits"/>,
+        /// counts the change, and writes a slice through to its source (the elements the slice showed are replaced by
+        /// its elements, and the range widens or narrows by the change of its size).</summary>
         internal void Wrote()
         {
+            PineLimits.Elements(_items.Count, "An array");
             Writes++;
             if (_source is null)
                 return;
@@ -175,6 +195,7 @@ namespace QuantroLean.Pine.Runtime
         public PineMatrix() { }
         public PineMatrix(int rows, int columns, T value)
         {
+            PineLimits.Elements((long)Math.Max(rows, 0) * Math.Max(columns, 0), "A matrix");
             Columns = Math.Max(columns, 0);
             for (int r = 0; r < rows; r++)
             {

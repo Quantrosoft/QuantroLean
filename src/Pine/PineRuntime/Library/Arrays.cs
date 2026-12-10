@@ -602,9 +602,11 @@ namespace QuantroLean.Pine.Runtime
             if (key is null)
                 throw new PineRuntimeException("In 'map.put()' function. The key cannot be na.");
             var items = NeedMap(id, "map.put").Items;
-            var old = items.TryGetValue(key, out var v) ? v : Na<TValue>.Value;
+            bool had = items.TryGetValue(key, out var v);
+            if (!had)
+                PineLimits.Elements(2L * (items.Count + 1), "A map");   // a key-value pair counts as two elements
             items[key] = value;
-            return old;
+            return had ? v : Na<TValue>.Value;
         }
 
         public static bool map_contains<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull =>
@@ -638,7 +640,9 @@ namespace QuantroLean.Pine.Runtime
         public static void map_put_all<TKey, TValue>(PineMap<TKey, TValue> id, PineMap<TKey, TValue> id2) where TKey : notnull
         {
             var items = NeedMap(id, "map.put_all").Items;
-            foreach (var p in NeedMap(id2, "map.put_all").Items.ToList())
+            var pairs = NeedMap(id2, "map.put_all").Items.ToList();
+            PineLimits.Elements(2L * (items.Count + pairs.Count(p => !items.ContainsKey(p.Key))), "A map");
+            foreach (var p in pairs)
                 items[p.Key] = p.Value;
         }
 
@@ -693,6 +697,7 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineRuntimeException($"In 'matrix.add_row()' function. Row index {r} is out of bounds.");
             if (array_id is null)
             {
+                PineLimits.Elements((long)(id.Rows.Count + 1) * id.Columns, "A matrix");
                 id.Rows.Insert(r, Enumerable.Repeat(Na<T>.Value, id.Columns).ToList());
                 return;
             }
@@ -700,6 +705,7 @@ namespace QuantroLean.Pine.Runtime
                 id.Columns = array_id.Count;
             if (array_id.Count != id.Columns)
                 throw new PineRuntimeException($"In 'matrix.add_row()' function. The array size {array_id.Count} does not match the {id.Columns} columns.");
+            PineLimits.Elements((long)(id.Rows.Count + 1) * id.Columns, "A matrix");
             id.Rows.Insert(r, new List<T>(array_id.Items));
         }
 
@@ -714,6 +720,7 @@ namespace QuantroLean.Pine.Runtime
                     id.Rows.Add(new List<T>(Enumerable.Repeat(Na<T>.Value, id.Columns)));
             if (array_id is not null && array_id.Count != id.Rows.Count)
                 throw new PineRuntimeException($"In 'matrix.add_col()' function. The array size {array_id.Count} does not match the {id.Rows.Count} rows.");
+            PineLimits.Elements((long)id.Rows.Count * (id.Columns + 1), "A matrix");
             for (int i = 0; i < id.Rows.Count; i++)
                 id.Rows[i].Insert(c, array_id is null ? Na<T>.Value : array_id.Items[i]);
             id.Columns++;
@@ -783,6 +790,7 @@ namespace QuantroLean.Pine.Runtime
                 id1.Columns = id2.Columns;
             if (id2.Rows.Count > 0 && id1.Columns != id2.Columns)
                 throw new PineRuntimeException("In 'matrix.concat()' function. The matrices have different numbers of columns.");
+            PineLimits.Elements((long)(id1.Rows.Count + id2.Rows.Count) * id1.Columns, "A matrix");
             foreach (var r in id2.Rows.ToList())
                 id1.Rows.Add(new List<T>(r));
             return id1;
@@ -878,6 +886,7 @@ namespace QuantroLean.Pine.Runtime
         {
             if (NeedM(id1, "matrix.mult").Columns != NeedM(id2, "matrix.mult").Rows.Count)
                 throw new PineRuntimeException("In 'matrix.mult()' function. The number of columns of the first matrix must equal the number of rows of the second.");
+            PineLimits.Elements((long)id1.Rows.Count * id2.Columns, "A matrix");
             var m = new PineMatrix<double> { Columns = id2.Columns };
             for (int r = 0; r < id1.Rows.Count; r++)
             {
@@ -1069,6 +1078,7 @@ namespace QuantroLean.Pine.Runtime
         {
             NeedM(id1, "matrix.kron");
             NeedM(id2, "matrix.kron");
+            PineLimits.Elements((long)id1.Rows.Count * id2.Rows.Count * id1.Columns * id2.Columns, "A matrix");
             var m = new PineMatrix<double> { Columns = id1.Columns * id2.Columns };
             for (int r1 = 0; r1 < id1.Rows.Count; r1++)
                 for (int r2 = 0; r2 < id2.Rows.Count; r2++)

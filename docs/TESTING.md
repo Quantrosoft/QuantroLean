@@ -228,8 +228,9 @@ every script that ran in both has the same outputs (5322 published, 290 pineforg
 10.12.2026 the PyneSys indicator `auto_fib_retracement_alerts` gave a plot's na values as a NaN of either sign bit in
 two runs of the same build on four threads (Pine cannot tell them apart); since then every NaN counts as one. Compare
 the paths with the same separators, as the file writes them as given on the command line.
-`timeout`: the run's thread used more CPU time than `--time-limit` (default 30 s; CPU time, so that a busy machine does
-not change the class), or the script did not finish within four times that on the clock, at least two minutes, compile
+`timeout`: the run's thread used more CPU time than `--time-limit` (default 30 s; CPU time, so that waiting for a
+processor does not count, though the CPU time itself still grows on a busy machine), or the script did not finish
+within four times that on the clock, at least two minutes, compile
 included (a line `[RUNTEST] hang: <file>: ... (in <phase>)` names it; it is left running in the
 background and the run test goes on). The report groups the first finding of every script by its
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated

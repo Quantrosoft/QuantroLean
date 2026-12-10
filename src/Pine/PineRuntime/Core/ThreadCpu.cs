@@ -30,7 +30,9 @@ namespace QuantroLean.Pine.Runtime
     /// <summary>The CPU time the calling thread has used so far (user and kernel): GetThreadTimes on Windows,
     /// clock_gettime(CLOCK_THREAD_CPUTIME_ID) on Linux and macOS; elsewhere, or when the call fails, the time since the
     /// process started on a monotonic clock. The time limit of a run (<see cref="PineContext.Deadline"/>) counts it, so
-    /// that the same run passes or misses its limit whatever else the machine does.</summary>
+    /// that time spent waiting for a processor does not count. The CPU time itself still grows when the machine is busy:
+    /// two published scripts that took 19.3 s and 13.7 s alone used more than 30 s in a run test beside other work on
+    /// 10.12.2026, so a script near the limit can still change its class with the load.</summary>
     public static class ThreadCpu
     {
         private static readonly Stopwatch Clock = Stopwatch.StartNew();

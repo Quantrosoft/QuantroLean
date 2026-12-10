@@ -128,8 +128,9 @@ namespace QuantroLean.Pine.Runtime
         public long MaxLoopSteps { get; set; } = 10_000_000;
 
         /// <summary>When set, a run whose thread has used that much CPU time (<see cref="ThreadCpu"/>) stops with
-        /// <see cref="PineTimeLimitException"/>. CPU time rather than the clock, so that a busy machine does not turn a
-        /// run into a timeout; a requested context runs on the same thread and shares it.</summary>
+        /// <see cref="PineTimeLimitException"/>. CPU time rather than the clock, so that waiting for a processor does not
+        /// count (the CPU time itself still grows on a busy machine, see <see cref="ThreadCpu"/>); a requested context
+        /// runs on the same thread and shares it.</summary>
         public TimeSpan? Deadline { get; set; }
 
         private long _loopSteps;
