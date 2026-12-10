@@ -286,7 +286,8 @@ namespace QuantroLean.Pine.Runtime
         /// / pricescale (PyneCore lib/strategy process_orders, "to get the same results as in TradingView"; sub-bars of
         /// the bar magnifier the same way). Measured on a chart whose prices lie off the grid, the dividend-adjusted
         /// BATS:SPY 1D: all 405 trades of TradingView's run of a strategy filled at the close reproduce to 1e-4 on the
-        /// rounded closes and none on the chart's own (KEEP_GABY_tom_20261130 tv_exports README).
+        /// rounded closes and none on the chart's own (the chart's bars and the strategy's trade list as exported from
+        /// TradingView; the comparison is described in src/Pine/README.md, runtime library).
         /// </summary>
         private double BarPrice(double price)
         {
