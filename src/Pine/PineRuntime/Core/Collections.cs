@@ -28,17 +28,24 @@ using System.Collections.Generic;
 namespace QuantroLean.Pine.Runtime
 {
     /// <summary>A Pine array: a reference to a resizable list (na = null). The result of array.slice is a view of its
-    /// source: "If an object from the slice changes, the changes are applied to both the new and the original arrays"
-    /// (reference v6, array.slice, read 09.12.2026), and PyneSys measured that a push to a slice inserts at the slice
-    /// end inside the source (PyneCore lib/array.py slice()). A change of the slice is written through to its source;
-    /// a change of the source's elements shows in the slice. A source whose size changes after the slice was taken
-    /// (other than through the slice itself) is refused when the slice is used next: how TradingView's view follows
-    /// that is not measured.</summary>
+    /// source over the index range [from, to), as the user manual describes and shows it (v6, Language / Arrays,
+    /// "Slicing arrays", read 10.12.2026, with TradingView's table of its v6 demo; the v5 manual's "Slicing" the same for
+    /// a source that still covers the range): the slice's element i is the source's element from + i, the elements the
+    /// source holds in the range whatever changes the source; an element the slice changes is changed in the source, and
+    /// one it inserts or removes is inserted into or removed from the source, widening or narrowing the range ("The
+    /// maximum index range covered by a slice changes only if the script explicitly inserts new elements into the slice
+    /// or removes existing ones"). A source that ends before the range shows an empty slice in a v6 script, which fills
+    /// again as the source grows (rows 3 and 4 of the table). Refused when the slice is used: a source that ends inside
+    /// the range (the error section of both manuals describes "Slice is out of bounds of the parent array" for it, while
+    /// the v6 table shows that the source ending before the range is no error, so the text is not taken as measured), a
+    /// source that ends before the range in a v1 to v5 script (the v5 manual describes that error, the v6 table an empty
+    /// slice; which one v5 has is not measured), and a slice that inserts or removes elements while its source holds
+    /// fewer elements than its range.</summary>
     public sealed class PineArray<T> : IEnumerable<T>
     {
         private readonly List<T> _items;
         private PineArray<T>? _source;
-        private int _from, _count, _sourceWrites, _sourceCount;
+        private int _from, _to, _shown, _sourceWrites, _version;
 
         /// <summary>The changes of the elements or the size so far; a slice compares it with the count it saw
         /// last.</summary>
@@ -65,44 +72,60 @@ namespace QuantroLean.Pine.Runtime
                 _items.Add(value);
         }
 
-        /// <summary>The view source[from..to) of array.slice.</summary>
-        internal static PineArray<T> Slice(PineArray<T> source, int from, int to)
+        /// <summary>The view source[from..to) of array.slice in a script of the given Pine version.</summary>
+        internal static PineArray<T> Slice(PineArray<T> source, int from, int to, int version)
         {
             var slice = new PineArray<T>(source.Items.GetRange(from, to - from));
             slice._source = source;
             slice._from = from;
-            slice._count = to - from;
+            slice._to = to;
+            slice._shown = to - from;
             slice._sourceWrites = source.Writes;
-            slice._sourceCount = source._items.Count;
+            slice._version = version;
             return slice;
         }
 
+        /// <summary>Brings a slice up to date with its source after the source changed: the source's elements in the
+        /// range (see the class summary for a source that holds fewer). A new view counts as a change of the slice (a
+        /// slice of this slice follows it).</summary>
         private void Sync()
         {
             var source = _source!.Items;
             if (_source.Writes == _sourceWrites)
                 return;
-            if (source.Count != _sourceCount)
-                throw new PineNotSupportedException("array.slice(): the source array changed its size after the slice was taken (how TradingView's view follows that is not measured)");
+            int shown = Math.Max(0, Math.Min(_to, source.Count) - _from);
+            if (shown > 0 && shown < _to - _from)
+                throw new PineNotSupportedException("array.slice(): the source array ends inside the slice's range (both manuals describe the error 'Slice is out of bounds of the parent array' for it, which TradingView's v6 table contradicts for a source ending before the range; not measured)");
+            if (shown == 0 && _version < 6)
+                throw new PineNotSupportedException($"array.slice() in a v{_version} script: the source array ends before the slice's range (the v5 manual describes a runtime error, TradingView's v6 table an empty slice; not measured for v{_version})");
             _items.Clear();
-            _items.AddRange(source.GetRange(_from, _count));
+            if (shown > 0)
+                _items.AddRange(source.GetRange(_from, shown));
+            _shown = shown;
             _sourceWrites = _source.Writes;
+            Writes++;
         }
 
         /// <summary>After a change of the elements or the size: counts it, and writes a slice through to its source
-        /// (the slice's range in the source is replaced by the slice's elements).</summary>
+        /// (the elements the slice showed are replaced by its elements, and the range widens or narrows by the
+        /// change of its size).</summary>
         internal void Wrote()
         {
             Writes++;
             if (_source is null)
                 return;
             var source = _source._items;
-            source.RemoveRange(_from, _count);
+            int delta = _items.Count - _shown;
+            if (delta != 0 && _shown < _to - _from)
+                throw new PineNotSupportedException("array.slice(): a slice that inserts or removes elements while its source holds fewer elements than its range (where TradingView puts them then is not shown)");
+            if (_shown == 0 && _items.Count == 0)
+                return;
+            source.RemoveRange(_from, _shown);
             source.InsertRange(_from, _items);
-            _count = _items.Count;
+            _to += delta;
+            _shown = _items.Count;
             _source.Wrote();
             _sourceWrites = _source.Writes;
-            _sourceCount = source.Count;
         }
 
         public int Count => Items.Count;

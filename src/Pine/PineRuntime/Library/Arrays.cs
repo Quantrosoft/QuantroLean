@@ -241,7 +241,7 @@ namespace QuantroLean.Pine.Runtime
         /// [10, 20, 30, 40]): an na index_from is 0 and an na index_to the size; index_from must address an element and
         /// index_to lie in 0..size ("slice(a, 4, 4)" and an empty array halt, "slice(a, 1, 1)" is empty); index_to
         /// below index_from halts with its own error.</summary>
-        public static PineArray<T> array_slice<T>(PineArray<T> id, double index_from, double index_to)
+        public static PineArray<T> array_slice<T>(PineContext C, PineArray<T> id, double index_from, double index_to)
         {
             int n = Need(id, "array.slice").Items.Count;
             int from = double.IsNaN(index_from) ? 0 : (int)index_from;
@@ -253,7 +253,7 @@ namespace QuantroLean.Pine.Runtime
             if (to < from)
                 throw new PineRuntimeException($"In 'array.slice()' function. Index 'from' should be less than index 'to'.");
             // A view of the source (PineArray: changes go both ways).
-            return PineArray<T>.Slice(id, from, to);
+            return PineArray<T>.Slice(id, from, to, C.Version);
         }
 
         // ---- search ----

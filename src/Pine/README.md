@@ -304,9 +304,12 @@ local JVM check). The `array.*` functions follow PyneCore `lib/array.py`: an `na
 nothing (`set`, `remove` on a number array) or appends (`insert`); `remove` with an `na` index on a string or
 user-defined-type array removes the head, on other element types it is refused; `slice` and `fill` take `na` bounds
 as the array's ends and halt on bounds outside it (an inverted slice with TradingView's RE10044 text); a slice is a view
-of its source as the reference says: its changes are written into the source (a push inserts at the slice end), the
-source's element changes show in it, and a source whose size changed otherwise is refused at the slice's next use (not
-measured); `includes`/`indexof`/`lastindexof` compare with the tolerance (an
+of its source over its index range as the user manual describes and its v6 table shows ("Slicing arrays"): its element
+`i` is the source's element `from + i` whatever the source does, its changes are written into the source and an
+insertion or removal widens or narrows the range; a source that ends before the range shows an empty slice in a v6
+script (filled again as the source grows), while a source that ends inside the range, one that ends before it in a v1
+to v5 script, and an insertion into such a slice are refused at the slice's next use (the manuals' error text and
+TradingView's v6 table disagree; not measured); `includes`/`indexof`/`lastindexof` compare with the tolerance (an
 `na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. `ta.bbw` follows the reference of the script's version: in percent from v6 on (the v6
 reference multiplies by 100, the v5 reference does not; PyneCore multiplies), `na` for a zero basis. The casts `int()`,
 `float()`, `bool()` and `string()` take the types of the v6 reference (`int(true)` and `string(42)` are TradingView's

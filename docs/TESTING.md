@@ -202,7 +202,7 @@ Expected on 10.12.2026 (exit code 0 for all three; `ms` varies with the machine,
 folder):
 - `[RUNTEST][END] files=7019 ok=5005 unverified=374 parse=0 bind=0 unsupported=142 codegen=0 runtime=45 refused=1449 timeout=4 crash=0 strategies=950 trades=206027 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
-- `[RUNTEST][END] files=761 ok=651 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=75 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
+- `[RUNTEST][END] files=761 ok=653 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
