@@ -508,7 +508,8 @@ chart bar of 2025-04-01 02:15 UTC to the end of their lists; the Help Center nam
 `PineScriptAlgorithm : QCAlgorithm` (`src/Pine/PineHost`), configured like the NinjaShim host through Lean's
 `parameters`: `script`, `bars` (the chart's bars; the symbol from the sidecar JSON, else `ticker` and `prefix`),
 `feeds` and `libraries` (separated by `;`), `any-library-version`, `start` and `end` (`yyyy-MM-dd`, a window of the
-chart's bars, as for the windows of an optimization or walk-forward), `time-limit`, `sizes-proportional` (whether the
+chart's bars, as for the windows of an optimization or walk-forward), `time-limit` (seconds of CPU time of the run's
+thread), `sizes-proportional` (whether the
 script's order sizes grow with the equity, which decides Calmar's drawdown: on the start balance in percent, else in
 currency; default `true` for `default_qty_type=strategy.percent_of_equity`) and `input:<key>` for each input (the
 inputs manifest's key: an unknown key stops the run; a value of the wrong type stops it, one outside the input's range

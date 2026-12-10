@@ -271,7 +271,8 @@ namespace QuantroLean.Pine.Runtime
         public PineRuntimeException(string message) : base(message) { }
     }
 
-    /// <summary>A run stopped at the time limit its host set (<see cref="PineContext.Deadline"/>); not a Pine error.</summary>
+    /// <summary>A run stopped at the time limit its host set (<see cref="PineContext.Deadline"/>, CPU time of the run's
+    /// thread); not a Pine error.</summary>
     public sealed class PineTimeLimitException : Exception
     {
         public PineTimeLimitException(string message) : base(message) { }

@@ -127,8 +127,10 @@ namespace QuantroLean.Pine.Runtime
         /// net against endless loops, not TradingView's rule (not measured yet).</summary>
         public long MaxLoopSteps { get; set; } = 10_000_000;
 
-        /// <summary>When set, a run still going at that time (UTC) stops with <see cref="PineTimeLimitException"/>.</summary>
-        public DateTime? Deadline { get; set; }
+        /// <summary>When set, a run whose thread has used that much CPU time (<see cref="ThreadCpu"/>) stops with
+        /// <see cref="PineTimeLimitException"/>. CPU time rather than the clock, so that a busy machine does not turn a
+        /// run into a timeout; a requested context runs on the same thread and shares it.</summary>
+        public TimeSpan? Deadline { get; set; }
 
         private long _loopSteps;
 
@@ -158,8 +160,8 @@ namespace QuantroLean.Pine.Runtime
 
         private void CheckDeadline()
         {
-            if (Deadline is DateTime d && DateTime.UtcNow > d)
-                throw new PineTimeLimitException($"The run passed its time limit on bar {Bar}.");
+            if (Deadline is TimeSpan d && ThreadCpu.Now() > d)
+                throw new PineTimeLimitException($"The run passed its time limit (CPU time of its thread) on bar {Bar}.");
         }
 
         // Exchange-session bounds in minutes after local midnight, from syminfo.session hours ("0930-1600").
@@ -197,7 +199,7 @@ namespace QuantroLean.Pine.Runtime
             PineCalendar.FillTimeClose(c);
             c.Out.RecordPlots = recordPlots;
             if (timeLimit is TimeSpan limit)
-                c.Deadline = DateTime.UtcNow + limit;
+                c.Deadline = ThreadCpu.Now() + limit;
             if (inputs is not null)
                 foreach (var kv in inputs)
                     c.InputValues[kv.Key] = kv.Value;

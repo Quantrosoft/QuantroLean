@@ -62,7 +62,7 @@ namespace QuantroLean.Pine.Host
     ///   any-library-version  true/false, default false: also take &lt;user&gt;/&lt;library&gt;.pine of unknown version
     ///   start, end           optional, yyyy-MM-dd: the chart keeps only the bars that open from start (00:00 UTC) to the
     ///                        end of end (UTC), as a chart with fewer bars - the windows of an optimization or walk-forward
-    ///   time-limit           optional, seconds the Pine run may take
+    ///   time-limit           optional, seconds of CPU time the Pine run's thread may use
     ///   sizes-proportional   optional true/false: whether the script's order sizes grow with the equity, which decides
     ///                        the equity drawdown of Calmar (on the start balance in percent, else in currency); default
     ///                        true for default_qty_type=strategy.percent_of_equity, else false

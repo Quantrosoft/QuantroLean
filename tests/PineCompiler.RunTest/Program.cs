@@ -46,8 +46,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>unsupported</c> (a v1-v4 construct the upgrade cannot carry over, a library that was not found, a built-in the runtime does not implement, a
     /// construct the generator does not translate), <c>codegen</c> (the generated C# does not compile: a fault of the generator),
     /// <c>runtime</c> (a Pine runtime error: runtime.error(), an index out of range, ...), <c>refused</c> (the
-    /// runtime refused a built-in it cannot execute as TradingView does), <c>timeout</c> (the run passed --time-limit,
-    /// or the script did not finish within twice that, at least two minutes, compile included: then it is left
+    /// runtime refused a built-in it cannot execute as TradingView does), <c>timeout</c> (the run's thread used more CPU
+    /// time than --time-limit, or the script did not finish within four times that on the clock, at least two minutes,
+    /// compile included: then it is left
     /// running in the background, a line <c>[RUNTEST] hang: ...</c> names it and the phase, and the run test goes on),
     /// <c>crash</c> (any other exception: a fault of the generator or the runtime). The report groups the first
     /// finding of every script by its message, most frequent first, with examples. The last line is
@@ -55,7 +56,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// crash=N strategies=N trades=N ms=N</c> (strategies and trades of the ok scripts); exit code 0 when no script is in codegen, crash and there was a script.
     /// Options: <c>--bars &lt;csv&gt;</c> (required), <c>--ticker</c> (default SPY), <c>--quiet</c>, <c>--limit N</c>
     /// first N files, <c>--skip &lt;file name&gt;</c>, <c>--examples N</c> (default 3), <c>--threads N</c> (default 1),
-    /// <c>--time-limit S</c> seconds per run (default 30), <c>--dump &lt;dir&gt;</c> writes the generated C# of
+    /// <c>--time-limit S</c> seconds of CPU time per run (default 30),<c>--dump &lt;dir&gt;</c> writes the generated C# of
     /// every script that is not ok, <c>--only &lt;class&gt;</c> lists the files of one class, <c>--version N</c> (repeatable)
     /// takes only the scripts whose <c>//@version=</c> annotation is N, <c>--libraries &lt;dir&gt;</c> (repeatable) the
     /// folders of imported libraries (<c>&lt;user&gt;/&lt;library&gt;/&lt;version&gt;.pine</c>), and
@@ -222,9 +223,10 @@ namespace QuantroLean.Tests.PineCompilerRunTest
         }
 
         /// <summary>
-        /// <see cref="RunOne"/> on a thread of its own, waited for at most twice the time limit, at least two minutes.
-        /// The time limit stops a run between bars and loop iterations only; code that does not come back (the compiler,
-        /// one long call) would otherwise stop the whole run test (r25 of 09.12.2026 waited for one script for hours).
+        /// <see cref="RunOne"/> on a thread of its own, waited for at most four times the time limit on the clock, at least
+        /// two minutes (the limit counts the run's CPU time, which a busy machine stretches on the clock). The time limit
+        /// stops a run between bars and loop iterations only; code that does not come back (the compiler, one long call)
+        /// would otherwise stop the whole run test (r25 of 09.12.2026 waited for one script for hours).
         /// Such a script is left running on its background thread, which ends with the process.
         /// </summary>
         private static Finding RunGuarded(string file, PineBars bars, PineSymbol symbol, PineFeeds? feeds, TimeSpan timeLimit, string? dump,
@@ -233,7 +235,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             var phase = new Phase();
             var task = Task.Factory.StartNew(() => RunOne(file, bars, symbol, feeds, timeLimit, dump, libraries, skipUnneededRequests, tradesDir, phase),
                 CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            var wait = TimeSpan.FromTicks(Math.Max(2 * timeLimit.Ticks, TimeSpan.FromMinutes(2).Ticks));
+            var wait = TimeSpan.FromTicks(Math.Max(4 * timeLimit.Ticks, TimeSpan.FromMinutes(2).Ticks));
             if (task.Wait(wait))
                 return task.GetAwaiter().GetResult();
             string message = $"did not finish within {wait.TotalSeconds:F0} s (in {phase.Name}); left running, not waited for";
