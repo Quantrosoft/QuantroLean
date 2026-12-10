@@ -198,9 +198,9 @@ five times slower), then:
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 ../pineforge-corpus
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine ../OpenPineScript/examples
 
-Expected on 09.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
+Expected on 10.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
-- `[RUNTEST][END] files=7019 ok=4958 unverified=364 parse=0 bind=0 unsupported=126 codegen=0 runtime=43 refused=1523 timeout=5 crash=0 strategies=921 trades=187697 ms=...`
+- `[RUNTEST][END] files=7019 ok=5005 unverified=374 parse=0 bind=0 unsupported=142 codegen=0 runtime=45 refused=1449 timeout=4 crash=0 strategies=950 trades=206027 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
 - `[RUNTEST][END] files=761 ok=651 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=75 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 
@@ -209,21 +209,25 @@ them and their trades). `unverified`: the same, with a library source of unknown
 end rejects it (in the documentation run the ten examples TradingView shows as compilation errors). `unsupported`: as in
 step 11, or a construct the generator does not translate. `codegen`: the generated C# does not compile, a fault of the
 generator; `crash`: any other exception, a fault of the generator or the runtime; one of either fails the run.
-`runtime`: a Pine runtime error. Of the published scripts' 43, 36 are the scripts' own
-`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 7 are errors of
-built-ins (an array index out of range), each one still to be examined against TradingView. `refused`: the runtime
-refused what it cannot execute as TradingView does: of the published scripts' 1523, 816 request another symbol (148
+`runtime`: a Pine runtime error. Of the published scripts' 45, 33 are the scripts' own
+`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 12 are errors of
+built-ins (an array index out of range, a length of 0 or na, a loop past the iteration limit, a session or a lower
+timeframe the built-in rejects), each one still to be examined against TradingView. `refused`: the runtime
+refused what it cannot execute as TradingView does: of the published scripts' 1449, 830 request another symbol (152
 of them through an `input.symbol` without an exchange prefix, which TradingView resolves with its symbol search) and
-362 a lower timeframe than the chart's (this run has only the chart's daily bars), 109 request financial, earnings,
-dividend or other non-price data, and 236 use a setting or a case whose TradingView behaviour is not measured yet (a
-`for` loop with an na bound or step 56, date strings of `timestamp()` 36, `indicator(timeframe=...)` 27,
-`calc_on_order_fills` and other strategy settings 25, nested `request.security` contexts, sessions, multi-day
-timeframes, `strategy.risk.*` limits, an na array or matrix index, `str.split` with an empty part, ...).
-The `timeout` count depends on the machine's load (two to five of the published scripts in three runs on 09.12.2026).
+363 a lower timeframe than the chart's (this run has only the chart's daily bars), 112 request financial, earnings,
+dividend or other non-price data, and 144 use a setting or a case whose TradingView behaviour is not measured yet or
+need other bars (a `for` loop with an na start 20, `str.tostring()` masks with an unquoted '%' or without an integer
+digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...)` on a lower timeframe 10, date
+strings and years of `timestamp()`, nested `request.security` contexts, `strategy.risk.*` limits, `str.split` with
+an empty part, ...). The `timeout` count depends on the machine's load (two to five of the published scripts in four
+runs on 09.12.2026; two that finished in the run before take 28 s and 14 s alone against the 30 s limit).
 Two runs of the same scripts can be compared with `--fingerprints <file>` (one line per script: path, class and a hash
-of its outputs): between two runs on 09.12.2026 (02:50 and 08:53 Berlin) every script that ran in both has the same
-outputs (5322 published, 290 pineforge, 648 documentation examples); compare the paths with the same separators, as
-the file writes them as given on the command line.
+of its outputs, a number by its bits and every NaN as one): between two runs on 09.12.2026 (02:50 and 08:53 Berlin)
+every script that ran in both has the same outputs (5322 published, 290 pineforge, 648 documentation examples). On
+10.12.2026 the PyneSys indicator `auto_fib_retracement_alerts` gave a plot's na values as a NaN of either sign bit in
+two runs of the same build on four threads (Pine cannot tell them apart); since then every NaN counts as one. Compare
+the paths with the same separators, as the file writes them as given on the command line.
 `timeout`: the run passed `--time-limit` (default 30 s), or the script did not finish within twice that, at least two
 minutes, compile included (a line `[RUNTEST] hang: <file>: ... (in <phase>)` names it; it is left running in the
 background and the run test goes on). The report groups the first finding of every script by its

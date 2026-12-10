@@ -411,8 +411,12 @@ on a tick other than 0.01 (where neither the gate's start nor its grid is told a
 outcome within twice the gate's grid and inflation of a lot boundary; `strategy.default_entry_qty()` (which PyneCore
 does not judge) is refused where the judgment would change its value, and a stop or limit entry against the position
 that the gate refuses, or that resolves to no quantity at its fill, is refused (PyneCore keeps its closing part; not
-measured). A default-sized stop or limit order whose `oca.reduce` reductions exceed its money-sized part has the rest
-taken off the reversal it froze (PyneSys measured on BINANCE:ETHUSDT.P 15m). An entry filling at the open (a market
+measured); so is a gate whose cost is 2^53 grid steps or more (a double no longer counts the steps; not measured). A
+number setting of `strategy()` given as `na` (`pyramiding`, `default_qty_value`, `initial_capital`, `slippage`,
+`commission_value`, `backtest_fill_limits_assumption`) is refused: TradingView's handling is not measured, and the
+pineforge probe `control_na_declarations` carries only that engine's own expectation. A default-sized stop or limit
+order whose `oca.reduce` reductions exceed its money-sized part has the rest taken off the reversal it froze (PyneSys
+measured on BINANCE:ETHUSDT.P 15m). An entry filling at the open (a market
 order or one the open gapped
 through) or at the close is rejected whole when the position it leaves cannot be margined at its fill price, unless
 it reverses the bar-start position after a close earlier in the batch or fits against the bar-start position;
@@ -663,15 +667,16 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   strategies bind, and 746 of the 761 documentation examples, the other 5 importing libraries that are not
   published or not collected, plus the ten examples TradingView shows as compilation errors, which the binder rejects
   (`docs/TESTING.md`, step 11).
-- Code generator, Roslyn and run test (09.12.2026): every script that binds is translated to C#, compiled with Roslyn
+- Code generator, Roslyn and run test (10.12.2026): every script that binds is translated to C#, compiled with Roslyn
   and run on TradingView's 8522 daily SPY bars (`tests/PineCompiler.RunTest`). Of the 7,019 published scripts
-  4,895 run over every bar and 369 more with a library copy of unknown version
-  (919 strategies with 186,606 trades); 1,578 are refused for data this run does not have
+  5,005 run over every bar and 374 more with a library copy of unknown version
+  (950 strategies with 206,027 trades); 1,449 are refused for data this run does not have
   (another symbol, a lower timeframe, financial data) or a setting whose effect is not measured yet;
-  49 stop on a Pine runtime error, 36 of them the script's own `runtime.error()`; 126 are unsupported
-  (libraries, as in the binder); 2 pass the time limit. pineforge on the same bars: 297 of 320 run
-  (85,544 trades); the 23 refused need bars of a lower timeframe this run does not have (16 `request.security` on a
-  lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`). Documentation examples: 651 of 761 run. No
+  45 stop on a Pine runtime error, 33 of them the script's own `runtime.error()`; 142 are unsupported
+  (libraries, as in the binder, and an argument given twice); 4 pass the time limit. pineforge on the same bars: 297
+  of 320 run (85,544 trades); the 23 refused need bars of a lower timeframe this run does not have (16
+  `request.security` on a lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`). Documentation
+  examples: 651 of 761 run. No
   script ends in a generator fault or a crash (`docs/TESTING.md`, step 12). On the bars of their own TradingView export
   the pineforge probes are checked trade for trade against TradingView's lists: 307 exact, 1 close, 1 differs, 3
   skipped (`docs/TESTING.md`, step 12).

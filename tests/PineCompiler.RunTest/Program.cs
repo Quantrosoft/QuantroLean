@@ -317,12 +317,15 @@ namespace QuantroLean.Tests.PineCompilerRunTest
         }
 
         /// <summary>The SHA-256 of what a run produced: every plot value, every trade, the drawings that are still on
-        /// the chart, the table cells, the logs and the alerts.</summary>
+        /// the chart, the table cells, the logs and the alerts. A number counts by its bits, except that every NaN counts
+        /// as <see cref="double.NaN"/>: Pine cannot tell NaNs apart (each is na), and the sign bit of a NaN depends on how
+        /// the machine code made it (a run of the PyneSys indicator auto_fib_retracement_alerts gave a plot's first
+        /// values as 0x7FF8000000000000 or 0xFFF8000000000000 from run to run).</summary>
         private static string Fingerprint(PineContext c)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
-            void N(double v) => sb.Append(BitConverter.DoubleToInt64Bits(v).ToString(inv)).Append(',');
+            void N(double v) => sb.Append(BitConverter.DoubleToInt64Bits(double.IsNaN(v) ? double.NaN : v).ToString(inv)).Append(',');
             void S(object? v) => sb.Append(Convert.ToString(v, inv)).Append('|');
             foreach (var plot in c.Out.Plots)
             {

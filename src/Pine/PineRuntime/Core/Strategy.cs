@@ -744,10 +744,15 @@ namespace QuantroLean.Pine.Runtime
         private static double GateGrid(double costTicks) => costTicks >= 1e11 ? 50 : costTicks >= 1e10 ? 5 : 0.5;
 
         /// <summary>The smallest multiple of <paramref name="grid"/> at or above <paramref name="value"/>, exact (the
-        /// quotient alone can round across an integer near a grid point): its count and value.</summary>
+        /// quotient alone can round across an integer near a grid point): its count and value. A count of 2^53 grid steps
+        /// or more (or no finite count) is refused: there a double no longer holds every integer, k - 1 equals k and the
+        /// count cannot be stepped, and TradingView's gate is not measured on such costs.</summary>
         private static (double K, double M) CeilToGrid(double value, double grid)
         {
             double k = Math.Ceiling(value / grid);
+            if (!(Math.Abs(k) < 9007199254740992.0))
+                throw new PineNotSupportedException(
+                    $"the big-money gate of an order whose cost is 2^53 grid steps or more (cost {(double.IsFinite(value) ? value.ToString("R", CultureInfo.InvariantCulture) + " ticks" : "not finite")}; TradingView's gate is not measured there)");
             while ((k - 1) * grid >= value)
                 k--;
             while (k * grid < value)

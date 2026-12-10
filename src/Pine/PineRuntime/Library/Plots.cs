@@ -112,6 +112,14 @@ namespace QuantroLean.Pine.Runtime
             if (calc_on_order_fills && use_bar_magnifier)
                 throw new PineNotSupportedException("strategy(calc_on_order_fills=true) with the bar magnifier");
             CheckCalcBarsCount("strategy", calc_bars_count);
+            // A number setting given as na: TradingView's handling is not measured (pineforge's probe
+            // control_na_declarations carries only that engine's own expectation), so it is refused, neither read as the
+            // default nor run as NaN. margin_long / margin_short take na as "not given" (their default depends on the
+            // version).
+            foreach (var (name, value) in new[] { ("pyramiding", pyramiding), ("backtest_fill_limits_assumption", backtest_fill_limits_assumption),
+                         ("default_qty_value", default_qty_value), ("initial_capital", initial_capital), ("slippage", slippage), ("commission_value", commission_value) })
+                if (double.IsNaN(value))
+                    throw new PineNotSupportedException($"strategy({name}=na) (TradingView's handling of an na setting is not measured)");
             Declare(C, "strategy", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
             var e = new StrategyEngine();
             // The broker emulator walks the chart bars' lower-timeframe bars (PineBarMagnifier); without bars of that
@@ -122,15 +130,15 @@ namespace QuantroLean.Pine.Runtime
             else if (use_bar_magnifier)
                 e.Magnifier = PineBarMagnifier.Build(C);
             var s = e.Settings;
-            s.Pyramiding = double.IsNaN(pyramiding) ? 1 : Math.Max(1, (int)pyramiding);
-            s.BacktestFillLimitsAssumption = double.IsNaN(backtest_fill_limits_assumption) ? 0 : backtest_fill_limits_assumption;
+            s.Pyramiding = Math.Max(1, (int)pyramiding);
+            s.BacktestFillLimitsAssumption = backtest_fill_limits_assumption;
             s.DefaultQtyType = default_qty_type ?? "fixed";
             s.DefaultQtyValue = default_qty_value;
             s.InitialCapital = initial_capital;
             s.Currency = string.IsNullOrEmpty(currency) ? "NONE" : currency;
-            s.SlippageTicks = double.IsNaN(slippage) ? 0 : slippage;
+            s.SlippageTicks = slippage;
             s.CommissionType = commission_type ?? "percent";
-            s.CommissionValue = double.IsNaN(commission_value) ? 0 : commission_value;
+            s.CommissionValue = commission_value;
             s.ProcessOrdersOnClose = process_orders_on_close;
             s.CalcOnOrderFills = calc_on_order_fills;
             s.CloseEntriesRule = close_entries_rule ?? "FIFO";
