@@ -685,14 +685,17 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   (`docs/TESTING.md`, step 11).
 - Code generator, Roslyn and run test (10.12.2026): every script that binds is translated to C#, compiled with Roslyn
   and run on TradingView's 8522 daily SPY bars (`tests/PineCompiler.RunTest`). Of the 7,019 published scripts
-  5,005 run over every bar and 374 more with a library copy of unknown version
-  (950 strategies with 206,027 trades); 1,449 are refused for data this run does not have
+  5,008 run over every bar and 388 more with a library copy of unknown version
+  (950 strategies with 206,027 trades); 1,446 are refused for data this run does not have
   (another symbol, a lower timeframe, financial data) or a setting whose effect is not measured yet;
-  45 stop on a Pine runtime error, 33 of them the script's own `runtime.error()`; 142 are unsupported
-  (libraries, as in the binder, and an argument given twice); 4 pass the time limit. pineforge on the same bars: 297
+  51 stop on a Pine runtime error, 34 of them the script's or its library's own `runtime.error()`, 17 an error of a
+  built-in (a length of 0 or na, an array index, TradingView's collection limit, ...); 126 are unsupported (101 import
+  a library that no corpus holds or whose copy is another version, as in the binder; 15 give an argument twice with
+  different values; the rest are Pine v4 corners and other cases not measured on TradingView); none passes the time
+  limit. pineforge on the same bars: 297
   of 320 run (85,544 trades); the 23 refused need bars of a lower timeframe this run does not have (16
   `request.security` on a lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`). Documentation
-  examples: 651 of 761 run. No
+  examples: 652 of 761 run. No
   script ends in a generator fault or a crash (`docs/TESTING.md`, step 12). On the bars of their own TradingView export
   the pineforge probes are checked trade for trade against TradingView's lists: 307 exact, 1 close, 1 differs, 3
   skipped (`docs/TESTING.md`, step 12).

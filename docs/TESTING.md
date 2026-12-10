@@ -200,31 +200,39 @@ five times slower), then:
 
 Expected on 10.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
-- `[RUNTEST][END] files=7019 ok=5005 unverified=374 parse=0 bind=0 unsupported=142 codegen=0 runtime=45 refused=1449 timeout=4 crash=0 strategies=950 trades=206027 ms=...`
+- `[RUNTEST][END] files=7019 ok=5008 unverified=388 parse=0 bind=0 unsupported=126 codegen=0 runtime=51 refused=1446 timeout=0 crash=0 strategies=950 trades=206027 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
-- `[RUNTEST][END] files=761 ok=653 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=19 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
+- `[RUNTEST][END] files=761 ok=652 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=20 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
 end rejects it (in the documentation run the ten examples TradingView shows as compilation errors). `unsupported`: as in
 step 11, or a construct the generator does not translate. `codegen`: the generated C# does not compile, a fault of the
 generator; `crash`: any other exception, a fault of the generator or the runtime; one of either fails the run.
-`runtime`: a Pine runtime error. Of the published scripts' 45, 33 are the scripts' own
-`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 12 are errors of
-built-ins (an array index out of range, a length of 0 or na, a loop past the iteration limit, a session or a lower
-timeframe the built-in rejects), each one still to be examined against TradingView. `refused`: the runtime
-refused what it cannot execute as TradingView does: of the published scripts' 1449, 830 request another symbol (152
+`runtime`: a Pine runtime error. Of the published scripts' 51, 34 are the scripts' or their libraries' own
+`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 17 are errors of built-ins: a
+length of 0 or na in `ta.highest` / `ta.lowest` 5 (TradingView's runtime errors RE10001 and RE10003), an array index
+out of range 3, a collection past TradingView's limit of 100,000 elements 6 (TradingView's wording of that error is not
+recorded, the text is our own), a session string the built-in rejects 1, and 2 scripts that wait for clicks on the
+chart (`input.time(confirm=true)`) and with their default times run a loop past the safety net of 10,000,000
+iterations on one bar. In the documentation run one of the 20 is TradingView's own example of the collection limit
+(`indicator("Matrix too large demo")`). `refused`: the runtime
+refused what it cannot execute as TradingView does: of the published scripts' 1446, 830 request another symbol (152
 of them through an `input.symbol` without an exchange prefix, which TradingView resolves with its symbol search) and
 363 a lower timeframe than the chart's (this run has only the chart's daily bars), 112 request financial, earnings,
-dividend or other non-price data, and 144 use a setting or a case whose TradingView behaviour is not measured yet or
-need other bars (a `for` loop with an na start 20, `str.tostring()` masks with an unquoted '%' or without an integer
-digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...)` on a lower timeframe 10, date
-strings and years of `timestamp()`, nested `request.security` contexts, `strategy.risk.*` limits, `str.split` with
-an empty part, ...). The `timeout` count depends on the machine's load (two to five of the published scripts in four
-runs on 09.12.2026; two that finished in the run before take 28 s and 14 s alone against the 30 s limit).
+dividend or other non-price data, and 141 use a setting or a case whose TradingView behaviour is not measured yet or
+need other bars (a `for` loop with an na start 21, `str.tostring()` masks with an unquoted '%' or without an integer
+digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...)` on a lower timeframe 10, a
+`request.security()` call site that did not run on a bar of its requested context 7, date strings and years of
+`timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part, ...). The `timeout` count depends on the
+machine's load (two to five of the published scripts in four runs on 09.12.2026, none in two runs on 10.12.2026; the
+two that passed the limit in an earlier run take 6.2 s and 5.0 s alone with the build of 10.12.2026, against the 30 s
+limit); the documentation run's one is `v5-error-messages-08`, TradingView's example of a loop past its time limit.
 Two runs of the same scripts can be compared with `--fingerprints <file>` (one line per script: path, class and a hash
 of its outputs, a number by its bits and every NaN as one): between two runs on 09.12.2026 (02:50 and 08:53 Berlin)
-every script that ran in both has the same outputs (5322 published, 290 pineforge, 648 documentation examples). On
+every script that ran in both has the same outputs (5322 published, 290 pineforge, 648 documentation examples), and
+so between the runs of the builds 8a059c9 and af94e3f on 10.12.2026 (5395 published, 297 pineforge, 652
+documentation examples, 767 PyneSys scripts and 35,066 scripts of the flat corpus). On
 10.12.2026 the PyneSys indicator `auto_fib_retracement_alerts` gave a plot's na values as a NaN of either sign bit in
 two runs of the same build on four threads (Pine cannot tell them apart); since then every NaN counts as one. Compare
 the paths with the same separators, as the file writes them as given on the command line.
