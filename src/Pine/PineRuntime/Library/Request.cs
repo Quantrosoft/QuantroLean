@@ -385,6 +385,16 @@ namespace QuantroLean.Pine.Runtime
             double calc_bars_count = double.NaN) =>
             throw new PineNotSupportedException("request.seed");
 
+        // Undocumented built-ins a published script calls with a ticker id (`__dividends_tickerid(syminfo.tickerid)`) to
+        // request TradingView's corporate-action and earnings data through request.security(): neither the ticker id
+        // they return nor that data is available to a run of exported chart bars, so a call refuses the run.
+        public static string __dividends_tickerid(PineContext C, string symbol) =>
+            throw new PineNotSupportedException("__dividends_tickerid (a ticker id of TradingView's dividend data, not documented)");
+        public static string __earnings_tickerid(PineContext C, string symbol) =>
+            throw new PineNotSupportedException("__earnings_tickerid (a ticker id of TradingView's earnings data, not documented)");
+        public static string __splits_tickerid(PineContext C, string symbol) =>
+            throw new PineNotSupportedException("__splits_tickerid (a ticker id of TradingView's split data, not documented)");
+
         public static double request_currency_rate(PineContext C, string from, string to, bool ignore_invalid_currency = false) =>
             from == to ? 1 : throw new PineNotSupportedException($"request.currency_rate from {from} to {to}");
 

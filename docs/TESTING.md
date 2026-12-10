@@ -200,7 +200,7 @@ five times slower), then:
 
 Expected on 10.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
-- `[RUNTEST][END] files=7019 ok=5008 unverified=388 parse=0 bind=0 unsupported=126 codegen=0 runtime=51 refused=1446 timeout=0 crash=0 strategies=950 trades=206027 ms=...`
+- `[RUNTEST][END] files=7019 ok=5009 unverified=388 parse=0 bind=0 unsupported=125 codegen=0 runtime=51 refused=1446 timeout=0 crash=0 strategies=950 trades=206027 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
 - `[RUNTEST][END] files=761 ok=652 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=20 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 

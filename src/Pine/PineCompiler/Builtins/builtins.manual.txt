@@ -114,7 +114,8 @@ param@5+ fill.show_last: input int
 retype plot.style: simple plot_style
 
 # corpus: a published script calls these undocumented built-ins with a ticker id (`__dividends_tickerid(syminfo.tickerid)`);
-# their result is not documented, so `any`
+# their result is not documented, so `any`; the runtime refuses a call (TradingView's corporate-action and earnings
+# data are not part of a run, PineRuntime/Library/Request.cs)
 fn __dividends_tickerid(symbol: series string) -> any
 fn __earnings_tickerid(symbol: series string) -> any
 fn __splits_tickerid(symbol: series string) -> any
