@@ -44,27 +44,24 @@
     <ProjectReference Include="..\..\src\Pine\PineCompiler\PineCompiler.csproj" />
   </ItemGroup>
   <!--
-    The walk-forward is Quantrosoft's WfoCore library. It is referenced, never copied, when its project is found in
-    WfoCoreDir (default: Lib/WfoCore beside the folder that holds this repository; set it with
-    -p:WfoCoreDir=<folder>/). Without it the tool builds the same, `backtest` works and `wfo` reports that it is not
-    available.
+    The walk-forward is Quantrosoft's WfoCore library, an in-repo project at src/Lib/WfoCore. It is referenced, never
+    copied, from WfoCoreDir (default: src/Lib/WfoCore in this repository; override it with -p:WfoCoreDir=<folder>/).
   -->
   <PropertyGroup>
-    <WfoCoreDir Condition="'$(WfoCoreDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\Lib\WfoCore\</WfoCoreDir>
+    <WfoCoreDir Condition="'$(WfoCoreDir)' == ''">$(MSBuildThisFileDirectory)..\..\src\Lib\WfoCore\</WfoCoreDir>
     <PineLeanHostWfo Condition="Exists('$(WfoCoreDir)WfoCore.csproj')">true</PineLeanHostWfo>
     <DefineConstants Condition="'$(PineLeanHostWfo)' == 'true'">$(DefineConstants);WFOCORE</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(PineLeanHostWfo)' == 'true'">
-    <ProjectReference Include="$(WfoCoreDir)WfoCore.csproj" SetTargetFramework="TargetFramework=net6.0" />
+    <ProjectReference Include="$(WfoCoreDir)WfoCore.csproj" />
   </ItemGroup>
   <!--
     The walk-forward's trial ledger and its overfitting measures (Deflated Sharpe ratio and the rest) are Quantrosoft's
-    TdsCommons (OosTrialLedger, CoFu): the three files are linked, never copied, when WfoCore is there and they are found
-    in TdsCommonsDir (default: Lib/TdsCommons beside the folder that holds this repository; set it with
-    -p:TdsCommonsDir=<folder>/). Without them the walk-forward runs the same and its summary says "overfit": null.
+    TdsCommons (OosTrialLedger, CoFu): the three files are linked, never copied, from TdsCommonsDir (default:
+    src/Lib/TdsCommons in this repository; override it with -p:TdsCommonsDir=<folder>/).
   -->
   <PropertyGroup>
-    <TdsCommonsDir Condition="'$(TdsCommonsDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\Lib\TdsCommons\</TdsCommonsDir>
+    <TdsCommonsDir Condition="'$(TdsCommonsDir)' == ''">$(MSBuildThisFileDirectory)..\..\src\Lib\TdsCommons\</TdsCommonsDir>
     <PineLeanHostLedger Condition="'$(PineLeanHostWfo)' == 'true' And Exists('$(TdsCommonsDir)OosTrialLedger.cs') And Exists('$(TdsCommonsDir)CoFu.Ratios.cs') And Exists('$(TdsCommonsDir)CoFu.Overfit.cs')">true</PineLeanHostLedger>
     <DefineConstants Condition="'$(PineLeanHostLedger)' == 'true'">$(DefineConstants);TDSCOMMONS_LEDGER</DefineConstants>
   </PropertyGroup>

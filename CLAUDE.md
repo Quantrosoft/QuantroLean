@@ -212,14 +212,13 @@ The parameters (`script`, `bars`, `ticker`, `prefix`, `feeds`, `libraries`, `sta
 `input:<key>` or `input-<N>`, ...) are in `src/Pine/README.md`, Lean host. The host runs the script with TradingView's
 broker emulator, mirrors every fill to Lean, stops on any difference of position or equity between Lean and the
 emulator, measures the equity drawdown on the emulator's intrabar path and writes the trade list as
-`<script>-<ticker>-trades.csv` next to Lean's results. Built next to Quantrosoft's TdsCommons library, it adds
+`<script>-<ticker>-trades.csv` next to Lean's results. Built with Quantrosoft's in-repo TdsCommons library (`src/Lib/TdsCommons`), it adds
 Calmar, Sharpe and Sortino (CoFu) and the goal fitness (QuantroFitness) as the summary statistics `CoFu Calmar`,
-`CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`; without it they are not available.
+`CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`.
 Expected output in `docs/TESTING.md`, step 13. To optimize a Pine strategy, run the optimizer from
 `src/Pine/examples/optimizer` (its `config.json` passes the inputs as `input-<N>` and names the target with the full
 path, `Statistics.Goal Fitness`; a bare name is never found); expected output in `docs/TESTING.md`, step 14.
-For a walk-forward, `tools/PineLeanHost` (needs Quantrosoft's WfoCore library beside this repository at build time;
-without it `wfo` reports that it is not available):
+For a walk-forward, `tools/PineLeanHost` (uses Quantrosoft's in-repo WfoCore library, `src/Lib/WfoCore`):
 
     dotnet build tools/PineLeanHost/PineLeanHost.csproj
     tools/PineLeanHost/bin/Debug/PineLeanHost wfo --script=<file.pine> --bars=<chart.csv> --opt=input-1:2:4:1,... \
@@ -227,7 +226,7 @@ without it `wfo` reports that it is not available):
 
 Every pass is a `PineLeanHost backtest` child that writes Quantrosoft's backtest report (the host's parameter
 `report-json`). Each window's chosen set is written as `w<NN>_winner.json`, a launcher configuration that runs with
-`QuantroLeanLauncher.Pine --config <file>`; built with Quantrosoft's TdsCommons beside the repository too, every
+`QuantroLeanLauncher.Pine --config <file>`; built with the in-repo Quantrosoft TdsCommons, every
 evaluated set is a row of the script's trial ledger and `wfo_summary.json` gets `overfit` (Deflated Sharpe ratio and the
 rest). Options in `tools/PineLeanHost/README.md`, expected output in `docs/TESTING.md`, step 15.
 

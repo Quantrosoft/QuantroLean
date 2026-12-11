@@ -49,7 +49,7 @@ example algorithms, a data folder and extensions.
 | `tools/SampleData` | fetches Lean's sample data for the examples into `data/` |
 | `tools/MonteCarlo` | Monte Carlo analysis of a strategy's closed-trade profits (resampling) |
 | `tools/MonteCarloSpp` | Monte Carlo on synthetic price paths (re-runs the backtest on resampled price series) |
-| `tools/PineLeanHost` | a Pine strategy's backtest with Quantrosoft's backtest report, and its walk-forward with Quantrosoft's WfoCore (found at build time beside this repository) |
+| `tools/PineLeanHost` | a Pine strategy's backtest with Quantrosoft's backtest report, and its walk-forward with Quantrosoft's WfoCore (the in-repo library at `src/Lib/WfoCore`) |
 | `tools/TradingViewBarDump` | a TradingView chart's bars out of the Pine logs on any plan (indicator, panel collector, CSV converter): the chart data the Pine engine runs on, without the paid chart export |
 | `tools/PineFeeds` | bars feeds for the Pine run test from published exchange data (Binance kline files): CSV plus the symbol in a JSON next to it, checked bar by bar |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
@@ -222,17 +222,17 @@ The parameters (`script`, `bars`, `ticker`, `prefix`, `feeds`, `libraries`, `sta
 `input:<key>` or `input-<N>`, ...) are in `src/Pine/README.md`, Lean host. The host runs the script with TradingView's
 broker emulator, mirrors every fill to Lean, stops on any difference of position or equity between Lean and the
 emulator, measures the equity drawdown on the emulator's intrabar path and writes the trade list as
-`<script>-<ticker>-trades.csv` next to Lean's results. Built next to Quantrosoft's TdsCommons library, it adds
+`<script>-<ticker>-trades.csv` next to Lean's results. Built with Quantrosoft's in-repo TdsCommons library (`src/Lib/TdsCommons`), it adds
 Calmar, Sharpe and Sortino (CoFu) and the goal fitness (QuantroFitness) as the summary statistics `CoFu Calmar`,
-`CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`; without it they are not available.
+`CoFu Sharpe`, `CoFu Sortino`, `Evenness`, `Winners Per Month` and `Goal Fitness`.
 Expected output in `docs/TESTING.md`, step 13. The optimizer drives the Pine launcher with the inputs as `input-<N>`;
 `src/Pine/examples/optimizer/config.json` searches the example's two inputs for the highest `Statistics.Goal Fitness`
 (run the optimizer from that folder, `docs/TESTING.md`, step 14). `tools/PineLeanHost` runs a backtest as a
 walk-forward child (`PineLeanHost backtest ... --report-json=<file>`, the host's parameter `report-json`: Quantrosoft's
-backtest report with the trades, the equity drawdowns and the ratios) and the walk-forward with Quantrosoft's WfoCore
-library when the build finds it beside this repository (`PineLeanHost wfo`, every pass a backtest child;
+backtest report with the trades, the equity drawdowns and the ratios) and the walk-forward with Quantrosoft's in-repo
+WfoCore library (`src/Lib/WfoCore`) (`PineLeanHost wfo`, every pass a backtest child;
 `tools/PineLeanHost/README.md`, `docs/TESTING.md`, step 15; each window's chosen set as a launcher configuration, and,
-with TdsCommons beside it too, the trial ledger and the Deflated Sharpe ratio). Design, status and the parse, bind and
+with the in-repo TdsCommons, the trial ledger and the Deflated Sharpe ratio). Design, status and the parse, bind and
 run tests: `src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 15.
 
 ## Data

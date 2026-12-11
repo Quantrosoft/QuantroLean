@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shared, engine-agnostic walk-forward optimization orchestrator. The orchestration
+       (window geometry, child optimize/backtest spawning, report reading, walk-forward
+       efficiency and the summary) lives here ONCE; each host supplies only its platform
+       specifics through IWfoHost. See WfoEngine.cs. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>WfoCore</RootNamespace>
+    <AssemblyName>WfoCore</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <!-- System.Text.Json (JsonDocument, JsonSerializer) comes from the shared framework on
+       net6.0 and later, so no package reference is needed. -->
+
+</Project>
