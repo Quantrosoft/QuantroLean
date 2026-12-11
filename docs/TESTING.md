@@ -162,9 +162,10 @@ Then over the two clones of step 10 and the published scripts of the large corpu
     tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet ../pineforge-corpus
     tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine --expect-error v5-concepts-colors-04.pine --expect-error v5-faq-programming-00.pine --expect-error v5-faq-programming-02.pine --expect-error v5-language-enums-05.pine --expect-error v5-language-loops-04.pine --expect-error v5-language-operators-00.pine --expect-error v5-language-type-system-01.pine --expect-error v5-language-type-system-03.pine --expect-error v5-language-type-system-36.pine --expect-error v4-language-type-system-15.pine ../OpenPineScript/examples
 
-Expected on 09.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
-machine, the library counts with the library folder):
-- `[BINDTEST][END] files=7019 ok=6455 unverified=440 error=0 expected_error=0 missed_expected=0 unsupported=124 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=84693 inputs_unfolded=5 state_slots=176792 stateful_instances=12684 ms=...`
+Expected on 11.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
+machine, the library counts with the library folder: with the folder built on 10.12.2026, 16 published scripts more
+bind with a library copy than with the earlier one, the binder of 09.12.2026 gives the same line):
+- `[BINDTEST][END] files=7019 ok=6455 unverified=456 error=0 expected_error=0 missed_expected=0 unsupported=108 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=84693 inputs_unfolded=5 state_slots=176858 stateful_instances=12695 ms=...`
 - `[BINDTEST][END] files=320 ok=320 unverified=0 error=0 expected_error=0 missed_expected=0 unsupported=0 parse_failed=0 internal=0 skipped=0 expressions=... any_pct=... inputs=674 inputs_unfolded=0 state_slots=1336 stateful_instances=11 ms=...`
 - `[BINDTEST][END] files=761 ok=746 unverified=0 error=0 expected_error=10 missed_expected=0 unsupported=5 parse_failed=0 internal=0 skipped=7 expressions=... any_pct=... inputs=422 inputs_unfolded=0 state_slots=1490 stateful_instances=92 ms=...`
 
