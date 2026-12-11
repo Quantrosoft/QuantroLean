@@ -21,7 +21,7 @@ SOFTWARE.
 */
 
 // Shim — NinjaTrader.Gui* namespaces (chart, tools, drawing).
-// All no-ops in Lean (headless backtest). Stubs exist so that NT8 source code
+// All no-ops in Lean (GUI-less backtest). Stubs exist so that NT8 source code
 // referencing them compiles without modification.
 
 using System;

@@ -66,7 +66,7 @@ namespace NinjaTrader.NinjaScript
          => OnDataPoint(bars, open, high, low, close, time, volume, isBar, bid, ask);
 
       // ---- Cosmetics from OnStateChange (NT8 property grid) -----------------
-      // Headless there is no property grid; the calls only have to compile
+      // With no GUI there is no property grid; the calls only have to compile
       // and must do nothing.
       public PropertyBag Properties { get; } = new PropertyBag();
       public void SetPropertyName(string propertyName, string displayName) { }
@@ -125,7 +125,7 @@ namespace NinjaTrader.NinjaScript
 
    /// <summary>Replacement for NT8's PropertyDescriptorCollection in the
    /// OnStateChange cosmetics block (`Properties.Remove(Properties.Find(name, true))`).
-   /// Headless there is no property grid — Find returns the name back,
+   /// With no GUI there is no property grid — Find returns the name back,
    /// Remove drops it. Deliberately without effect, not merely unimplemented.</summary>
    public sealed class PropertyBag
    {

@@ -123,7 +123,7 @@ namespace NinjaTrader.NinjaScript
    public abstract partial class BarsType
    {
       // How much history NinjaTrader loads for a chart of the type. The bar
-      // types assign them in OnStateChange; headless nothing reads them.
+      // types assign them in OnStateChange; with no GUI nothing reads them.
       public int WeeksToLoad  { get; set; }
       public int MonthsToLoad { get; set; }
       public int YearsToLoad  { get; set; }

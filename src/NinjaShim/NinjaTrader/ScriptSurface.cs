@@ -72,7 +72,7 @@ namespace SharpDX.Direct2D1
    // LinearGradientBrush(RenderTarget, LinearGradientBrushProperties,
    // GradientStopCollection) in a `using`, RenderTarget.FillRectangle(rect,
    // brush) (FillRectangle already exists in GraphicsStubs.cs). OnRender never
-   // runs headless (RenderTarget stays null).
+   // runs with no render surface (RenderTarget stays null).
    public struct GradientStop
    {
       public float Position;
