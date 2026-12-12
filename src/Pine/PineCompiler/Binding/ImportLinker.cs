@@ -126,6 +126,8 @@ namespace QuantroLean.Pine.Binding
             linker.LinkScript(script, null, null, result.Statements);
             foreach (var (file, version) in linker.Versions)
                 result.LibraryVersions[file] = version;
+            foreach (var (linked, builtin) in linker.BuiltinNames)
+                result.LibraryBuiltinNames[linked] = builtin;
             return result;
         }
 
@@ -154,6 +156,9 @@ namespace QuantroLean.Pine.Binding
 
             /// <summary>The version of every linked library, by its file.</summary>
             public Dictionary<string, int> Versions { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            /// <summary>The built-in named like a linked library's own function, by that function's linked name.</summary>
+            public Dictionary<string, string> BuiltinNames { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
             public Linker(ScriptNode main, IPineLibraryResolver? resolver, List<PineDiagnostic> diagnostics, BuiltinCatalog catalog)
             {
@@ -193,8 +198,9 @@ namespace QuantroLean.Pine.Binding
                         if (keep is not null && !keep.Contains(statement))
                             continue;
                         collector.Names.Clear();
+                        collector.Qualifiers.Clear();
                         collector.Statement(statement);
-                        if (collector.Names.Overlaps(aliasNames))
+                        if (collector.Names.Overlaps(aliasNames) || collector.Qualifiers.Overlaps(aliasNames))
                         {
                             linkAt = statement;
                             break;
@@ -232,8 +238,9 @@ namespace QuantroLean.Pine.Binding
             /// their bodies, parameter defaults, field defaults and initializers, every top-level function, method,
             /// type, enum and variable they use, transitively. A method is reached by any `.name` of its name (it is
             /// called on values); a `.name` reaches nothing else (`strategy.exit()` does not reach a global `exit`). The `library()` declaration, the demonstration code and the globals only it uses
-            /// stay out. <paramref name="used"/> gets every name the reachable part refers to, so only the imports it
-            /// needs are linked.
+            /// stay out. <paramref name="used"/> gets every name the reachable part refers to and the first name of each
+            /// dotted path it calls (also a local one, see <see cref="NameCollector.Qualifiers"/>), so only the imports
+            /// it needs are linked.
             /// </summary>
             private static HashSet<Statement> Reachable(ScriptNode library, out HashSet<string> used)
             {
@@ -270,7 +277,9 @@ namespace QuantroLean.Pine.Binding
                         continue;
                     collector.Names.Clear();
                     collector.Members.Clear();
+                    collector.Qualifiers.Clear();
                     collector.Statement(statement);
+                    used.UnionWith(collector.Qualifiers);
                     foreach (var name in collector.Names)
                     {
                         used.Add(name);
@@ -356,6 +365,8 @@ namespace QuantroLean.Pine.Binding
                             library.Functions.Add(f.Name);
                             if (f.IsExport)
                                 library.Exported.Add(f.Name);
+                            if (_catalog.HasFunction(f.Name))
+                                BuiltinNames[library.Prefix + f.Name] = f.Name;
                             break;
                         case TypeDefinition t:
                             library.Types.Add(t.Name);
@@ -422,10 +433,22 @@ namespace QuantroLean.Pine.Binding
                 return base.Name(n);
             }
 
+            /// <summary>The first name of every called dotted path (`a.f()`, `a.T.new()`), also a local one: the linker
+            /// calls an imported library's function through its alias where a local variable has the alias's name.</summary>
+            public HashSet<string> Qualifiers { get; } = new HashSet<string>(StringComparer.Ordinal);
+
             protected override Expression Callee(Expression callee)
             {
-                if (callee is NameExpression n && !IsLocal(n.Name))
+                // a called name is a function, also where a local variable has its name (Pine has no function
+                // values): a published library declares `__(int _len, string _str)` and calls `__(t.ws, __.sws)`
+                // beside a local `var __ = brackets.new(' ')`
+                if (callee is NameExpression n)
                     Names.Add(n.Name);
+                var root = callee;
+                while (root is MemberAccessExpression m)
+                    root = m.Target;
+                if (root is NameExpression q && !ReferenceEquals(q, callee))
+                    Qualifiers.Add(q.Name);
                 return base.Callee(callee);
             }
 
@@ -477,10 +500,51 @@ namespace QuantroLean.Pine.Binding
                 return base.Name(n);
             }
 
+            // As in the binder, a type's constructor wins over a variable of the same name, also over a local one:
+            // published libraries declare `__tableStyle(_printer printer, tableStyle tableStyle=na)` and call
+            // `tableStyle.new()` in it, and a method with the parameter `float val` calls `val.new(floatValue = val)`.
+            protected override Expression Call(CallExpression c)
+            {
+                if (c.Callee is MemberAccessExpression { Target: NameExpression type } m && _own is not null && IsLocal(type.Name)
+                    && _own.Types.Contains(type.Name) && (m.Member == "new" || m.Member == "copy" && c.Arguments.Count == 1))
+                    return Constructor(c, m, At(new NameExpression { Name = _own.Prefix + type.Name }, type));
+                // So does an imported type's: a published script imports `reees/Pattern/1 as p`, and its method with
+                // the parameter `xabcd_harmonic p` writes `p.point.new()`.
+                if (c.Callee is MemberAccessExpression { Target: MemberAccessExpression { Target: NameExpression { Name: var alias } } qualified } m2
+                    && _aliases.TryGetValue(alias, out var library) && library.Types.Contains(qualified.Member) && library.Exported.Contains(qualified.Member)
+                    && (m2.Member == "new" || m2.Member == "copy" && c.Arguments.Count == 1))
+                    return Constructor(c, m2, At(new NameExpression { Name = library.Prefix + qualified.Member }, qualified));
+                return base.Call(c);
+            }
+
+            private Expression Constructor(CallExpression c, MemberAccessExpression m, NameExpression type)
+            {
+                var callee = At(new MemberAccessExpression { Target = type, Member = m.Member }, m);
+                var call = At(new CallExpression { Callee = callee, TypeArguments = c.TypeArguments.Select(Type).ToList() }, c);
+                foreach (var a in c.Arguments)
+                    call.Arguments.Add(At(new Argument { Name = a.Name, Value = Expression(a.Value) }, a));
+                return call;
+            }
+
             protected override Expression Callee(Expression callee)
             {
                 if (callee is NameExpression n && _own is not null && _own.Functions.Contains(n.Name))
                     return At(new NameExpression { Name = _own.Prefix + n.Name }, n);
+                if (callee is MemberAccessExpression m && m.Target is NameExpression { Name: var alias }
+                    && _aliases.TryGetValue(alias, out var library) && library.Exported.Contains(m.Member))
+                {
+                    // `alias.method(object, ...)` calls an exported method by its bare name, like `object.method(...)`
+                    if (library.Methods.Contains(m.Member))
+                    {
+                        if (!IsLocal(alias))
+                            return At(new NameExpression { Name = m.Member }, m);
+                    }
+                    // An exported function is called through its alias also where a local variable has the alias's
+                    // name: a published library imports `RicardoSantos/MathOperator/1 as op` and its function with
+                    // the parameter `string op` calls `op.add(left, right)` after `switch op`.
+                    else if (library.Functions.Contains(m.Member))
+                        return At(new NameExpression { Name = library.Prefix + m.Member }, m);
+                }
                 return base.Callee(callee);
             }
 
@@ -493,7 +557,11 @@ namespace QuantroLean.Pine.Binding
                     // (`import TradingView/ta/7` has the alias `ta`), else the binder reports the unknown name
                     if (!library.Exported.Contains(member))
                         return base.Member(m);
-                    return At(new NameExpression { Name = library.Methods.Contains(member) ? member : library.Prefix + member }, m);
+                    // Not called, the name is the library's type or value, also where an exported method has the same
+                    // name: a published library exports `type log` and `method log(log this, ...)`, and its users
+                    // write `logger.log.new()`.
+                    bool method = library.Methods.Contains(member) && !library.Types.Contains(member) && !library.Values.Contains(member);
+                    return At(new NameExpression { Name = method ? member : library.Prefix + member }, m);
                 }
                 // As in the binder, a built-in wins over a variable named like its namespace: a library with a top-level
                 // `str = input.timeframe(...)` or `line line = na` still calls `str.tostring()` and reads `line.style_solid`.

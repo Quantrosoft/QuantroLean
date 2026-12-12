@@ -1201,13 +1201,15 @@ namespace QuantroLean.Pine.Binding
                 {
                     // User functions overload a built-in of the same name without hiding it: a published script
                     // declares `nz(string _src, string _replacement)` and still calls `nz(this.execution, _autoplay)`
-                    // with bools.
-                    bool builtinToo = _catalog.HasFunction(n.Name);
+                    // with bools. So does a linked library's function, known by its linked name (ScriptNode.
+                    // LibraryBuiltinNames): a published library declares that `nz` and calls the built-in with bools.
+                    string builtinName = _script.LibraryBuiltinNames.TryGetValue(n.Name, out var hidden) ? hidden : n.Name;
+                    bool builtinToo = _catalog.HasFunction(builtinName);
                     if (_functions.TryGetValue(n.Name, out var user) && Visible(user) is { Count: > 0 } visible
                         && CallUser(c, n.Name, visible, args, report: !builtinToo) is { } called)
                         return called;
                     if (builtinToo)
-                        return CallBuiltin(c, n.Name, args, typeArguments)!;
+                        return CallBuiltin(c, builtinName, args, typeArguments)!;
                     if (_libraries.Contains(n.Name))
                         return ExpressionInfo.Any;
                     if (_types.ContainsKey(n.Name))

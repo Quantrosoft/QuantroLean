@@ -56,6 +56,11 @@ namespace QuantroLean.Pine.Syntax
         /// is bound and generated with its own version's rules.</summary>
         public Dictionary<string, int> LibraryVersions { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
 
+        /// <summary>The built-in function a linked library's own function hides only in part, by the name the linker
+        /// gave that function (its library prefix and its name): as in a script, a user function named like a built-in
+        /// overloads it, and the library's calls with other arguments reach the built-in.</summary>
+        public Dictionary<string, string> LibraryBuiltinNames { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
         /// <summary>The Pine version whose rules apply to <paramref name="node"/>: its library's for linked library
         /// code, else the script's.</summary>
         public int VersionOf(SyntaxNode node) =>
