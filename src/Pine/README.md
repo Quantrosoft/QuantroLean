@@ -144,7 +144,11 @@ constants and the declarations they reach are copied, never the library's demo c
 globals): TradingView's "Libraries" page says that scripts importing a library "can access only the exported
 components" and that all other code "is available only to the library itself". The imports are hoisted to the first
 import, an import the script never uses is not linked, `alias.f()` / `alias.T` resolve to the copies and exported
-methods keep their names (they are called on values). A library is published, and so compiled, on its own in its own
+methods keep their names (they are called on values). Names follow what TradingView compiled in published code: a
+called `alias.f()` reaches the library also where a local variable has the alias's name, `T.new()` is the type's
+constructor also beside a variable named `T`, a called name is a function also beside a variable of that name, an
+uncalled `alias.name` is the type where a type and a method share the name, and a library's own function named like a
+built-in overloads it, so its calls with other arguments reach the built-in. A library is published, and so compiled, on its own in its own
 Pine version, and v6 scripts that TradingView compiles import v5 libraries: the linker records every library's version
 for its file, and the binder and the code generator apply that version's rules to the library's code (division,
 `and` / `or`, `for` bounds, `timeframe.period`, the catalog's version-specific signatures). A library missing from the
