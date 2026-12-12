@@ -207,11 +207,11 @@ five times slower), then:
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 ../pineforge-corpus
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine ../OpenPineScript/examples
 
-Expected on 10.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
+Expected on 12.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
-- `[RUNTEST][END] files=7019 ok=5009 unverified=388 parse=0 bind=0 unsupported=125 codegen=0 runtime=51 refused=1446 timeout=0 crash=0 strategies=950 trades=206027 ms=...`
+- `[RUNTEST][END] files=7019 ok=5468 unverified=1 parse=0 bind=0 unsupported=37 codegen=0 runtime=51 refused=1462 timeout=0 crash=0 strategies=961 trades=207151 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
-- `[RUNTEST][END] files=761 ok=652 unverified=0 parse=0 bind=10 unsupported=5 codegen=0 runtime=20 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
+- `[RUNTEST][END] files=761 ok=653 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
@@ -226,15 +226,17 @@ recorded, the text is our own), a session string the built-in rejects 1, and 2 s
 chart (`input.time(confirm=true)`) and with their default times run a loop past the safety net of 10,000,000
 iterations on one bar. In the documentation run one of the 20 is TradingView's own example of the collection limit
 (`indicator("Matrix too large demo")`). `refused`: the runtime
-refused what it cannot execute as TradingView does: of the published scripts' 1446, 830 request another symbol (152
+refused what it cannot execute as TradingView does: of the published scripts' 1462, 837 request another symbol (154
 of them through an `input.symbol` without an exchange prefix, which TradingView resolves with its symbol search) and
-363 a lower timeframe than the chart's (this run has only the chart's daily bars), 112 request financial, earnings,
-dividend or other non-price data, and 141 use a setting or a case whose TradingView behaviour is not measured yet or
+366 a lower timeframe than the chart's (this run has only the chart's daily bars), 113 request financial, earnings,
+dividend or other non-price data, and 146 use a setting or a case whose TradingView behaviour is not measured yet or
 need other bars (a `for` loop with an na start 21, `str.tostring()` masks with an unquoted '%' or without an integer
 digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...)` on a lower timeframe 10, a
 `request.security()` call site that did not run on a bar of its requested context 7, date strings and years of
-`timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part, ...). The `timeout` count depends on the
-machine's load (two to five of the published scripts in four runs on 09.12.2026, none in three runs on 10.12.2026; the
+`timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part 6, a `matrix.add_col()` / `add_row()` of na
+values on an empty matrix, ...). The `timeout` count depends on the
+machine's load (two to five of the published scripts in four runs on 09.12.2026, none in three runs on 10.12.2026 and in two on
+12.12.2026; of the flat corpus `ba33903238de` takes 31.5 s alone and gives the same outputs when it finishes; the
 two that passed the limit in an earlier run take 6.2 s and 5.0 s alone with the build of 10.12.2026, against the 30 s
 limit); the documentation run's one is `v5-error-messages-08`, TradingView's example of a loop past its time limit.
 Two runs of the same scripts can be compared with `--fingerprints <file>` (one line per script: path, class and a hash
@@ -242,7 +244,11 @@ of its outputs, a number by its bits and every NaN as one): between two runs on 
 every script that ran in both has the same outputs (5322 published, 290 pineforge, 648 documentation examples), and
 so between the runs of the builds 8a059c9 and af94e3f on 10.12.2026 (5395 published, 297 pineforge, 652
 documentation examples, 767 PyneSys scripts and 35,066 scripts of the flat corpus) and between the builds af94e3f
-and f2c7d98 (5396 published, 297 pineforge, 652 documentation examples, 767 PyneSys scripts, 35,067 flat). On
+and f2c7d98 (5396 published, 297 pineforge, 652 documentation examples, 767 PyneSys scripts, 35,067 flat). Between
+f2c7d98 and 3ff0cb5 (12.12.2026) only scripts that import a library changed their outputs (13 published, 32 flat):
+they ran on a library copy of unknown version before and on the exact version from TradingView after (step 11);
+between 3ff0cb5 and 04a47e4 no script did (5468 published, 297 pineforge, 653 documentation examples, 767 PyneSys
+scripts, 35,253 flat). On
 10.12.2026 the PyneSys indicator `auto_fib_retracement_alerts` gave a plot's na values as a NaN of either sign bit in
 two runs of the same build on four threads (Pine cannot tell them apart); since then every NaN counts as one. Compare
 the paths with the same separators, as the file writes them as given on the command line.
