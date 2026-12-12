@@ -697,6 +697,11 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineRuntimeException($"In 'matrix.add_row()' function. Row index {r} is out of bounds.");
             if (array_id is null)
             {
+                // A row of na values in a matrix without columns: the reference and the user manual do not say what
+                // rows() and columns() give afterwards (a published library loops on `while matrix.columns(m) < n`
+                // with `matrix.add_col(m, 0)` after `matrix.new<float>()`), so it is refused, never guessed.
+                if (id.Columns == 0)
+                    throw new PineNotSupportedException("matrix.add_row() of na values on a matrix without columns (not measured on TradingView)");
                 PineLimits.Elements((long)(id.Rows.Count + 1) * id.Columns, "A matrix");
                 id.Rows.Insert(r, Enumerable.Repeat(Na<T>.Value, id.Columns).ToList());
                 return;
@@ -715,6 +720,9 @@ namespace QuantroLean.Pine.Runtime
             int c = double.IsNaN(column) ? id.Columns : (int)column;
             if (c < 0 || c > id.Columns)
                 throw new PineRuntimeException($"In 'matrix.add_col()' function. Column index {c} is out of bounds.");
+            // a column of na values in a matrix without rows: not measured, as in matrix_add_row
+            if (array_id is null && id.Rows.Count == 0)
+                throw new PineNotSupportedException("matrix.add_col() of na values on a matrix without rows (not measured on TradingView)");
             if (array_id is not null && id.Rows.Count == 0)
                 for (int i = 0; i < array_id.Count; i++)
                     id.Rows.Add(new List<T>(Enumerable.Repeat(Na<T>.Value, id.Columns)));

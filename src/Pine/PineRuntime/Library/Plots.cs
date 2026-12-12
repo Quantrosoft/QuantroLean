@@ -209,15 +209,17 @@ namespace QuantroLean.Pine.Runtime
         public static void fill(PineContext C, PinePlot plot1, PinePlot plot2, PineColor color = default, string title = null!, bool editable = true,
             bool fillgaps = false, double display = 31, double transp = double.NaN, double show_last = double.NaN) { }
 
+        // bottom_color is optional (builtins.manual.txt `optional fill.bottom_color`: published scripts give only
+        // top_color); omitted, it is na.
         public static void fill(PineContext C, PinePlot plot1, PinePlot plot2, double top_value, double bottom_value, PineColor top_color,
-            PineColor bottom_color, string title = null!, double display = 31, bool fillgaps = false, bool editable = true,
+            PineColor bottom_color = default, string title = null!, double display = 31, bool fillgaps = false, bool editable = true,
             double transp = double.NaN, double show_last = double.NaN) { }
 
         public static void fill(PineContext C, PineHline hline1, PineHline hline2, PineColor color = default, string title = null!,
             bool editable = true, bool fillgaps = false, double display = 31, double transp = double.NaN, double show_last = double.NaN) { }
 
         public static void fill(PineContext C, PineHline hline1, PineHline hline2, double top_value, double bottom_value, PineColor top_color,
-            PineColor bottom_color, string title = null!, double display = 31, bool fillgaps = false, bool editable = true,
+            PineColor bottom_color = default, string title = null!, double display = 31, bool fillgaps = false, bool editable = true,
             double transp = double.NaN, double show_last = double.NaN) { }
 
         public static void bgcolor(PineContext C, PineColor color, double offset = 0, bool editable = true, double show_last = double.NaN,

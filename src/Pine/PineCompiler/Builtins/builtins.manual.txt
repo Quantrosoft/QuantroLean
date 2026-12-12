@@ -171,6 +171,24 @@ param@5+ ticker.new.backadjustment: simple backadjustment
 param@5+ ticker.new.settlement_as_close: simple settlement
 param@5+ ticker.modify.backadjustment: simple backadjustment
 param@5+ ticker.modify.settlement_as_close: simple settlement
+# reference v6 (read 12.12.2026): every ticker.*() has two overloads, `→ simple string` and `→ series string`; the v5
+# reference has only the simple one. The argument list shows the simple overload's types only, so only the parameter
+# that names the symbol takes a series string here (the result then follows it); session, adjustment and the numeric
+# parameters stay simple until a measurement shows more. Corpus: the published v6 library
+# fstarcapital/AssetCorrelationUtils/12 (served by TradingView) passes a UDT field to
+# `ticker.modify(tickerStr, session = sessionType, backadjustment = backadjustment.on)` (line 692)
+fn ticker.inherit(from_tickerid: simple string, symbol: simple string) -> string
+retype@6+ ticker.heikinashi.symbol: series string
+retype@6+ ticker.inherit.from_tickerid: series string
+retype@6+ ticker.inherit.symbol: series string
+retype@6+ ticker.kagi.symbol: series string
+retype@6+ ticker.linebreak.symbol: series string
+retype@6+ ticker.modify.tickerid: series string
+retype@6+ ticker.new.prefix: series string
+retype@6+ ticker.new.ticker: series string
+retype@6+ ticker.pointfigure.symbol: series string
+retype@6+ ticker.renko.symbol: series string
+retype@6+ ticker.standard.symbol: series string
 const backadjustment.inherit: backadjustment
 const backadjustment.off: backadjustment
 const backadjustment.on: backadjustment
@@ -233,9 +251,10 @@ param@6 request.seed.ignore_invalid_symbol: input bool
 param@6 plot.linestyle: input plot_line_style
 param@6 time.timeframe_bars_back: series int
 param@6 time_close.timeframe_bars_back: series int
-param@6 box.new.text_formatting: const text_format
-param@6 label.new.text_formatting: const text_format
-param@6 table.cell.text_formatting: const text_format
+# reference v6 (read 12.12.2026): text_formatting is a `series text_format` in all six functions
+param@6 box.new.text_formatting: series text_format
+param@6 label.new.text_formatting: series text_format
+param@6 table.cell.text_formatting: series text_format
 param@6 input.active: input bool
 param@6 input.bool.active: input bool
 param@6 input.color.active: input bool
@@ -265,9 +284,14 @@ retype@6 box.set_text_size.text_size: series int|string
 retype@6 table.cell.text_size: series int|string
 retype@6 table.cell_set_text_size.text_size: series int|string
 fn box.set_xloc(id: series box, left: series int, right: series int, xloc: series string) -> void
-fn box.set_text_formatting(id: series box, text_formatting: const text_format) -> void
-fn label.set_text_formatting(id: series label, text_formatting: const text_format) -> void
-fn table.cell_set_text_formatting(table_id: series table, column: series int, row: series int, text_formatting: const text_format) -> void
+fn box.set_text_formatting(id: series box, text_formatting: series text_format) -> void
+fn label.set_text_formatting(id: series label, text_formatting: series text_format) -> void
+fn table.cell_set_text_formatting(table_id: series table, column: series int, row: series int, text_formatting: series text_format) -> void
+# user manual, Language / Methods (read 12.12.2026): "built-in methods for most special types, including ... box,
+# polyline, label, table"
+method box.set_text_formatting
+method label.set_text_formatting
+method table.cell_set_text_formatting
 
 # --- math -------------------------------------------------------------------------------------------------------------
 fn math.abs(number: series int|float) -> int|float

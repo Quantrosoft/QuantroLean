@@ -152,6 +152,8 @@ namespace QuantroLean.Pine.Binding
             private readonly Dictionary<string, Library?> _linked = new Dictionary<string, Library?>(StringComparer.OrdinalIgnoreCase);
             // the libraries being linked, with whether their source is exactly the imported version
             private readonly Dictionary<string, bool> _inProgress = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            // the methods each imported library exports, read before it is linked (null: no source, or it does not parse)
+            private readonly Dictionary<string, HashSet<string>?> _exportedMethods = new Dictionary<string, HashSet<string>?>(StringComparer.OrdinalIgnoreCase);
             private readonly BuiltinCatalog _catalog;
 
             /// <summary>The version of every linked library, by its file.</summary>
@@ -177,7 +179,9 @@ namespace QuantroLean.Pine.Binding
             /// <summary>Copies the statements of a script (the main one, or a library under its prefix) into output.
             /// All imports are linked where the first one stands, each bringing in its library on its first import; of
             /// a library only what its importers can reach is copied (<see cref="Reachable"/>), and only the imports
-            /// that part uses are linked. A statement above the first import that already uses an import's alias moves
+            /// that part uses are linked: by their alias, or by calling a method they export (TradingView compiled the
+            /// published library Trendoscope/Zigzag/10, which imports `Trendoscope/arrays/2` without an alias and
+            /// only calls its method `flush()`). A statement above the first import that already uses an import's alias moves
             /// the linking up to it: TradingView compiled published scripts that do this (functions calling
             /// `ROI.MsgDoLongMKT()` above `import HPotter/RouterOrdersIron/1 as ROI`), so an alias is known in the
             /// whole script.</summary>
@@ -185,8 +189,8 @@ namespace QuantroLean.Pine.Binding
             {
                 var aliases = new Dictionary<string, Library>(StringComparer.Ordinal);
                 var rewriter = new LinkRewriter(aliases, own, file, _catalog);
-                HashSet<string>? used = null;
-                var keep = own is null ? null : Reachable(script, out used);
+                HashSet<string>? used = null, usedMembers = null;
+                var keep = own is null ? null : Reachable(script, out used, out usedMembers);
                 var imports = script.Statements.OfType<ImportStatement>().ToList();
                 Statement? linkAt = imports.FirstOrDefault();
                 if (linkAt is not null)
@@ -214,7 +218,8 @@ namespace QuantroLean.Pine.Binding
                         foreach (var i in imports)
                         {
                             string alias = i.Alias ?? i.Library;
-                            if (used is not null && !used.Contains(alias))
+                            if (used is not null && !used.Contains(alias)
+                                && !(usedMembers!.Count > 0 && ExportedMethods(i)?.Overlaps(usedMembers) == true))
                                 continue;
                             var library = Import(i, file, output);
                             if (library is null)
@@ -239,10 +244,11 @@ namespace QuantroLean.Pine.Binding
             /// type, enum and variable they use, transitively. A method is reached by any `.name` of its name (it is
             /// called on values); a `.name` reaches nothing else (`strategy.exit()` does not reach a global `exit`). The `library()` declaration, the demonstration code and the globals only it uses
             /// stay out. <paramref name="used"/> gets every name the reachable part refers to and the first name of each
-            /// dotted path it calls (also a local one, see <see cref="NameCollector.Qualifiers"/>), so only the imports
-            /// it needs are linked.
+            /// dotted path it calls (also a local one, see <see cref="NameCollector.Qualifiers"/>), and
+            /// <paramref name="usedMembers"/> every `.name` in it (a method of an import, maybe), so only the imports it
+            /// needs are linked.
             /// </summary>
-            private static HashSet<Statement> Reachable(ScriptNode library, out HashSet<string> used)
+            private static HashSet<Statement> Reachable(ScriptNode library, out HashSet<string> used, out HashSet<string> usedMembers)
             {
                 var declarations = new Dictionary<string, List<Statement>>(StringComparer.Ordinal);
                 var work = new Stack<Statement>();
@@ -269,6 +275,7 @@ namespace QuantroLean.Pine.Binding
                 }
                 var keep = new HashSet<Statement>(ReferenceEqualityComparer.Instance);
                 used = new HashSet<string>(StringComparer.Ordinal);
+                usedMembers = new HashSet<string>(StringComparer.Ordinal);
                 var collector = new NameCollector();
                 while (work.Count > 0)
                 {
@@ -288,6 +295,7 @@ namespace QuantroLean.Pine.Binding
                                 if (!keep.Contains(s))
                                     work.Push(s);
                     }
+                    usedMembers.UnionWith(collector.Members);
                     foreach (var name in collector.Members)
                         if (declarations.TryGetValue(name, out var list))
                             foreach (var s in list)
@@ -295,6 +303,30 @@ namespace QuantroLean.Pine.Binding
                                     work.Push(s);
                 }
                 return keep;
+            }
+
+            /// <summary>The methods the imported library exports, read from its source without linking it; null when
+            /// there is no source or it does not parse (linking it reports that where it is needed).</summary>
+            private HashSet<string>? ExportedMethods(ImportStatement i)
+            {
+                string key = $"{i.User}/{i.Library}/{i.Version}";
+                if (_exportedMethods.TryGetValue(key, out var known))
+                    return known;
+                HashSet<string>? methods = null;
+                var source = _resolver?.Resolve(i.User, i.Library, i.Version);
+                if (source is not null)
+                {
+                    try
+                    {
+                        methods = new HashSet<string>(Parser.Parse(source.Text, source.FileName).Statements.OfType<FunctionDefinition>()
+                            .Where(f => f.IsMethod && f.IsExport).Select(f => f.Name), StringComparer.Ordinal);
+                    }
+                    catch (PineSyntaxException)
+                    {
+                    }
+                }
+                _exportedMethods[key] = methods;
+                return methods;
             }
 
             private static bool IsLibraryDeclaration(Statement s) =>
