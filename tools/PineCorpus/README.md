@@ -8,7 +8,8 @@ differ, so nothing of the collected data goes into this repository: every tool w
 ## Pipeline
 
 Python 3.10 or newer; `hf.py` also needs `pandas` and `pyarrow`; `discover.py` needs the GitHub CLI (`gh`, logged in);
-`fetch.py` needs `git`. Run the Python tools with `-I` (isolated mode): they read files that are not ours.
+`fetch.py` needs `git`; `facade.py` needs network access to TradingView. Run the Python tools with `-I` (isolated
+mode): they read files that are not ours.
 
     python -I discover.py --out <dir> [--skip-repo-search] [--skip-code-search] [--skip-trees]
     python -I fetch.py    --out <dir> [--min-pine 1] [--include-txt --txt-min 3] [--include-forks]
@@ -21,6 +22,13 @@ Python 3.10 or newer; `hf.py` also needs `pandas` and `pyarrow`; `discover.py` n
     python -I libraries.py --data <dir>/huggingface/mrmegatelo__PineScripts-Permissive/data/train-00000-of-00001.parquet \
                           --vendored <dir>/github/folknor__pine-tools/vendor \
                           --vendored <dir>/github/theonetrade__pynecore-strategies/assets/lib --out <dir>/libraries
+    python -I facade.py   --libraries <dir>/libraries --out <dir>/facade <dir>/flat
+    python -I libraries.py --data <dir>/huggingface/mrmegatelo__PineScripts-Permissive/data/train-00000-of-00001.parquet \
+                          --vendored <dir>/github/folknor__pine-tools/vendor \
+                          --vendored <dir>/github/theonetrade__pynecore-strategies/assets/lib \
+                          --vendored <dir>/facade --out <dir>/libraries
+
+The second `libraries.py` run rebuilds the library folder with the libraries `facade.py` fetched from TradingView.
 
 | Tool | Does | Writes into `<dir>` |
 |---|---|---|
@@ -29,7 +37,8 @@ Python 3.10 or newer; `hf.py` also needs `pandas` and `pyarrow`; `discover.py` n
 | `hf.py` | downloads the data files of the given Hugging Face datasets and takes the Pine code out of every cell (fenced blocks, whole scripts, or the text from the `//@version` line on) | `huggingface/<owner>__<name>/{data,scripts,manifest.json}` |
 | `index.py` | every file that is Pine (`//@version=N` in the first 4 KB, or a first code line calling `study(`, `strategy(`, `indicator(` or `library(`), de-duplicated by SHA-256 of the LF-normalised text; paths matching a line of `exclude.txt` are left out | `flat/<sha12>.pine`, `index.csv` |
 | `report.py` | joins the parse log with `index.csv`: parse rate per origin, Pine version, declaration kind and source, and the failure classes with an example each | `parse_report.md` |
-| `libraries.py` | the folder the compiler resolves `import <user>/<library>/<version>` from. Exact versions from the folders given with `--vendored`, laid out as `<user>/<library>/[v]<version>.pine` by repositories that fetched each library at the version its import names (folknor/pine-tools `vendor/`, theonetrade/pynecore-strategies `assets/lib/`; a file counts only when its `library()` title is the folder's name): `<user>/<library>/<version>.pine`. Copies of unknown version from a dataset that keeps each script's author (`author`, `source` columns): `<user>/<title>.pine`, served for any version and reported as unverified (`--any-library-version`); a library whose `// ©` line names another user than the dataset's author (an account renamed after publishing: HeWhoMustNotBeNamed is now Trendoscope, and scripts import the old name) is also written under that user, and when at least two libraries of an author name the same such user and that user authors no row of the dataset, the author's other libraries are too (`rename_aliases`) | `libraries/<user>/<library>/<version>.pine`, `libraries/<user>/<library>.pine`, `libraries/manifest.json` |
+| `libraries.py` | the folder the compiler resolves `import <user>/<library>/<version>` from. Exact versions from the folders given with `--vendored`, laid out as `<user>/<library>/[v]<version>.pine` by repositories that fetched each library at the version its import names (folknor/pine-tools `vendor/`, theonetrade/pynecore-strategies `assets/lib/`) and by `facade.py` (`facade/`; a file counts only when its `library()` title is the folder's name): `<user>/<library>/<version>.pine`. Copies of unknown version from a dataset that keeps each script's author (`author`, `source` columns): `<user>/<title>.pine`, served for any version and reported as unverified (`--any-library-version`); a library whose `// ©` line names another user than the dataset's author (an account renamed after publishing: HeWhoMustNotBeNamed is now Trendoscope, and scripts import the old name) is also written under that user, and when at least two libraries of an author name the same such user and that user authors no row of the dataset, the author's other libraries are too (`rename_aliases`) | `libraries/<user>/<library>/<version>.pine`, `libraries/<user>/<library>.pine`, `libraries/manifest.json` |
+| `facade.py` | every `import <user>/<library>/<version>` of the scripts (and of the libraries it fetches) that the library folder does not hold as that exact version, fetched from TradingView's pine-facade service, which TradingView's editor reads published libraries from: `lib_list` finds the publication whose id is the import's user and library (an import under another name, such as a renamed account's earlier name the id does not keep, is reported, not matched by guess), `get` returns the source of that version as TradingView serves it; open-source libraries only (`open_no_auth`), and only a source whose `library()` title is the import's name. Paced to one request per second (`--delay`); a library already fetched is kept | `facade/<user>/<library>/<version>.pine`, `facade/manifest.json` |
 
 `exclude.txt` names what is not meant to parse: OpenPineScript's intentional parse-error cases and broken examples, and
 the seven TradingView documentation extracts that are not complete Pine code.

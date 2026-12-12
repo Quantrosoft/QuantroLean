@@ -31,8 +31,9 @@ version (with --any-library-version; a script bound that way is reported as unve
   library's source from TV pine-facade into vendor/<Author>/<Lib>/<Major>.pine", AGENTS.md), and
   theonetrade/pynecore-strategies, `assets/lib/` ("Libraries keep the path of their Pine import ... `import
   Trading-IQ/ICTlibrary/1` is assets/lib/Trading-IQ/ICTlibrary/v1.pine", README.md; the sources "byte-identical to what
-  TradingView's Source code tab shows", assets/README.md). A file is taken only when its `library()` title is the folder's
-  library name; it is written as <out>/<user>/<library>/<version>.pine, an exact version.
+  TradingView's Source code tab shows", assets/README.md). The folder facade.py writes has the same layout: each library
+  fetched from TradingView at the version its import names. A file is taken only when its `library()` title is the
+  folder's library name; it is written as <out>/<user>/<library>/<version>.pine, an exact version.
 - `--data <file>`: a dataset collected from TradingView's script pages (the Hugging Face dataset
   mrmegatelo/PineScripts-Permissive, fetched by hf.py) that keeps each script's author and source, but not the
   version. Every row whose source declares a library is written as <out>/<author>/<title>.pine, a copy of unknown
