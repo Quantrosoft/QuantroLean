@@ -199,7 +199,9 @@ The run test compiles every `.pine` file under the given paths to C# with Roslyn
 bars: TradingView's daily SPY bars (`AMEX:SPY`, dividend-adjusted, 8522 bars from 1993-01-29 to 2026-12-07) taken out
 of the Pine logs with `tools/TradingViewBarDump` (its README; on any TradingView plan), saved as a CSV `<bars>` with
 the columns `time,open,high,low,close,Volume` (SHA-256 of the file used here
-`f0dbdbd7b961236dfcf65ed22a6dfd6e9a6cd0b2f1255cc8f30e87ab4bccbd41`). Build the run test in Release (Debug runs about
+`f0dbdbd7b961236dfcf65ed22a6dfd6e9a6cd0b2f1255cc8f30e87ab4bccbd41`) and the converter's sidecar `<bars>.json` next to it
+(`"prefix": "AMEX"`, `"ticker": "SPY"`, `"type": "fund"`, `"timeframe": "1D"`, `"mincontract": 1`; without it a
+fractional quantity is not floored to whole shares and makes the run `unverified`). Build the run test in Release (Debug runs about
 five times slower), then:
 
     dotnet build tests/PineCompiler.RunTest/PineCompiler.RunTest.csproj -c Release
@@ -305,11 +307,12 @@ of TradingView's list and has one more: the list ends with a close at the open o
 reversing stop entry that gapped at the same open, the pair it lists at every earlier reversal of the probe; the list
 was taken on that bar.
 
-## 13. Pine Script strategy on Lean (needs step 12's bars)
+## 13. Pine Script strategy on Lean (needs step 2's data and step 12's bars)
 
 The Lean host runs one Pine strategy through Lean and checks Lean against TradingView's broker emulator on every bar
-(`src/Pine/README.md`, Lean host). Copy step 12's `<bars>` to `data/tradingview/SPY_1D.csv` (the launcher's
-`config.json` points there; or set the parameter `bars` to its path), then:
+(`src/Pine/README.md`, Lean host). Copy step 12's `<bars>` to `data/tradingview/SPY_1D.csv` and its sidecar
+`<bars>.json` to `data/tradingview/SPY_1D.csv.json` (the launcher's `config.json` points there; or set the parameter
+`bars` to its path), then:
 
     dotnet build src/Pine/PineLauncher/PineLauncher.csproj
     cd src/Pine/PineLauncher/bin/Debug

@@ -548,7 +548,8 @@ walk-forward child. Initialize compiles the script and runs it with TradingView'
 broker emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time
 value at the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
 exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18257, which shifts session bars) and, at the
-end of each bar, every fill the emulator made in it as a market order tagged `pine-fill <n>`. A mirror fill model fills
+end of each bar, every fill the emulator made in it as a market order tagged `pine-fill <n>` (Lean's lot size is
+10^-s, s the most decimals of a fill's quantity, so Lean takes every quantity whole). A mirror fill model fills
 it at the emulator's price and a mirror fee model charges the emulator's commission, so Lean's portfolio, cash, equity
 curve, orders and statistics are the emulator's (Lean's buying power and margin calls are switched off: the emulator
 applies TradingView's own margin rules). After every bar the host checks the bar index, the bar's times, Lean's
@@ -558,7 +559,8 @@ the nearer extreme, the other extreme, close: `StrategyEngine.EquityPath`), in a
 in % of the start equity, and the emulator's trade list is written next to Lean's results as
 `<script>-<ticker>-trades.csv` (with the entry and exit comments). `src/Pine/PineLauncher` is the Lean launcher
 (`QuantroLeanLauncher.Pine`) with `config.json` set to the example `src/Pine/examples/sma_cross.pine` on a chart
-exported with `tools/TradingViewBarDump` into `data/tradingview/` (data, not committed).
+exported with `tools/TradingViewBarDump` into `data/tradingview/` (data, not committed); Lean reads its market-hours
+and symbol-properties databases from the same `data/` folder, put there once by `tools/SampleData`.
 
 Calmar, Sharpe and Sortino are computed by CoFu and the goal fitness by QuantroFitness, from Quantrosoft's TdsCommons
 library (`CoFu.Ratios.cs`, `EquityDrawdownWatermark.cs`, `EquityDrawdownWatermark.Ratios.cs`, `QuantroFitness.cs`):

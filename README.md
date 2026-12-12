@@ -236,8 +236,9 @@ with the in-repo TdsCommons, the trial ledger and the Deflated Sharpe ratio). De
 run tests: `src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 15.
 
 Your own strategy, without editing a configuration: take the chart's bars out of TradingView with
-`tools/TradingViewBarDump` (the same symbol, interval and adjustments as on the chart), build the launcher and
-`tools/PineLeanHost`, then
+`tools/TradingViewBarDump` (the same symbol, interval and adjustments as on the chart), put Lean's data-folder files
+into `data/` once (`tools/SampleData`, see "Sample data"; Lean reads its market-hours and symbol-properties databases
+there), build the launcher and `tools/PineLeanHost`, then
 
     tools/PineLeanHost/bin/Debug/PineLeanHost backtest --script=<my_strategy.pine> --bars=<bars.csv> \
         --ticker=<symbol> --prefix=<exchange> --report-json=<folder>/report.json

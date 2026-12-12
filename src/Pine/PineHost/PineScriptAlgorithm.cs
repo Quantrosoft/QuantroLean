@@ -226,7 +226,7 @@ namespace QuantroLean.Pine.Host
             SetEndDate(TradingViewBar.Utc(_bars.TimeClose[_bars.Count - 1]).Date);
             TradingViewBar.Register(symbol.Ticker, barsPath, _bars, symbol.MinTick);
             var properties = new SymbolProperties(symbol.Description.Length > 0 ? symbol.Description : symbol.Ticker, currency,
-                TradingViewBar.Exact(symbol.PointValue), TradingViewBar.Exact(symbol.MinTick), LotSize, symbol.TickerId, null, 1m, 1m);
+                TradingViewBar.Exact(symbol.PointValue), TradingViewBar.Exact(symbol.MinTick), LotSizeOfFills(), symbol.TickerId, null, 1m, 1m);
             var security = AddData<TradingViewBar>(symbol.Ticker, properties, SecurityExchangeHours.AlwaysOpen(TimeZones.Utc),
                 _run.Timeframe.IsSeconds ? Resolution.Second : Resolution.Minute, fillForward: false, leverage: 1m);
             _symbol = security.Symbol;
@@ -276,9 +276,29 @@ namespace QuantroLean.Pine.Host
             return value;
         }
 
-        /// <summary>Lean's lot size for the chart symbol: small enough for every quantity the emulator trades (TradingView
-        /// sizes orders in fractions, e.g. with default_qty_type=strategy.percent_of_equity).</summary>
-        private const decimal LotSize = 0.000000000001m;
+        /// <summary>Lean's lot size for the chart symbol: 10^-s, s the most decimals of a mirrored fill's quantity (the
+        /// emulator's double as its shortest round-trip text), so every quantity is a whole number of lots. Lean cuts an
+        /// order towards zero to a multiple of the lot (its BrokerageTransactionHandler.RoundOffOrder): a fixed lot of
+        /// 1e-12 cut TurnOfTheMonth's 417.7314392153951 shares (stake 10000 USD on adjusted SPY bars without a lot) to
+        /// 417.731439215395 (measured 12.12.2026). Lean also divides positions by the lot (its PositionGroup), so a
+        /// quantity that needs more lots than a decimal holds stops the run.</summary>
+        private decimal LotSizeOfFills()
+        {
+            int scale = 0;
+            decimal position = 0, largest = 0;
+            foreach (var f in _fills)
+            {
+                scale = Math.Max(scale, f.Quantity.Scale);
+                position += f.Quantity;
+                largest = Math.Max(largest, Math.Max(Math.Abs(f.Quantity), Math.Abs(position)));
+            }
+            var lot = new decimal(1, 0, 0, false, (byte)scale);
+            if (largest >= 1e27m * lot)
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "[PINEHOST] the emulator trades quantities of {0} decimals up to {1}: more lots of {2} than Lean's decimal holds. No fallback.",
+                    scale, largest, lot));
+            return lot;
+        }
 
         /// <summary>The bars that open in [start 00:00 UTC, end + 1 day 00:00 UTC); all bars without a window.</summary>
         private static PineBars Window(PineBars all, DateTime? start, DateTime? end)

@@ -22,7 +22,9 @@ sub-project (`src/Pine/README.md`); MIT licensed.
     dotnet build src/Pine/PineLauncher/PineLauncher.csproj
 
 The tool finds the launcher of the same build configuration in this repository
-(`src/Pine/PineLauncher/bin/<configuration>/QuantroLeanLauncher.Pine`); `--launcher=<file>` names another one.
+(`src/Pine/PineLauncher/bin/<configuration>/QuantroLeanLauncher.Pine`); `--launcher=<file>` names another one. Lean
+reads its market-hours and symbol-properties databases from the repository's `data/` folder: put them there once with
+`tools/SampleData` (`README.md`, "Sample data"; `docs/TESTING.md`, step 2).
 
 WfoCore is Quantrosoft's walk-forward library, in this repository at `src/Lib/WfoCore` (MIT). `PineLeanHost.csproj`
 references its project from the MSBuild property `WfoCoreDir` (default `src/Lib/WfoCore/` of this repository) and the
