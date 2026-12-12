@@ -356,8 +356,23 @@ namespace QuantroLean.Pine.Runtime
             return s / number.Length;
         }
 
-        public static double math_avg(double number0, params double[] number1) =>
-            math_avg(new[] { number0 }.Concat(number1).ToArray());
+        // Without an array per call (math.avg runs in loops); the sum starts at 0 and adds in order, as above (0 + -0 is 0).
+        public static double math_avg(double number0, double number1)
+        {
+            double s = 0;
+            s += number0;
+            s += number1;
+            return s / 2;
+        }
+
+        public static double math_avg(double number0, params double[] number1)
+        {
+            double s = 0;
+            s += number0;
+            foreach (var x in number1)
+                s += x;
+            return s / (number1.Length + 1);
+        }
 
         /// <summary>math.random(): a pseudo-random number in [min, max); the same seed gives the same sequence. Without
         /// a seed the run uses a fixed seed so that a backtest is repeatable.</summary>
@@ -706,10 +721,16 @@ namespace QuantroLean.Pine.Runtime
 
         // --- time --------------------------------------------------------------------------------------------------
 
-        internal static TimeZoneInfo ZoneOf(PineContext C, string? timezone)
+        /// <summary>The time zone a time zone argument names: empty, the chart's; otherwise the same for every
+        /// context, so it is resolved once per string (an IANA name costs Windows a lookup through ICU on every
+        /// TimeZoneInfo.FindSystemTimeZoneById: a published session indicator spent most of its 30 s there).</summary>
+        internal static TimeZoneInfo ZoneOf(PineContext C, string? timezone) =>
+            string.IsNullOrEmpty(timezone) ? C.Zone : s_zones.GetOrAdd(timezone, ParseZone);
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TimeZoneInfo> s_zones = new(StringComparer.Ordinal);
+
+        private static TimeZoneInfo ParseZone(string timezone)
         {
-            if (string.IsNullOrEmpty(timezone))
-                return C.Zone;
             string tz = timezone.Trim();
             var m = Regex.Match(tz, @"^(?:UTC|GMT)?\s*([+-])(\d{1,2}):?(\d{2})?$");
             if (m.Success || tz is "UTC" or "GMT")

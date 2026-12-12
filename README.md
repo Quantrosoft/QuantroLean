@@ -20,7 +20,7 @@ example algorithms, a data folder and extensions.
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
 | Dukascopy as free source of historical data, mainly forex and CFDs | available |
 | Monte Carlo analysis of a strategy: trade resampling (reshuffle, bootstrap, block, stationary) and synthetic price paths | available |
-| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | in progress: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest; Pine v1-v4 upgraded to v5, library imports linked), the C# code generator with the Roslyn driver, the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's symbol), the Lean host with the optimizer and the WfoCore walk-forward (`tools/PineLeanHost`), with a parse test, a bind test and a run test; the trade-by-trade verification against TradingView next (`src/Pine/README.md`) |
+| Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | works: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest; Pine v1-v4 upgraded to v5, library imports linked), the C# code generator with the Roslyn driver, the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's bars and further feeds), the Lean host with the optimizer and the WfoCore walk-forward (`tools/PineLeanHost`), with a parse test, a bind test and a run test; checked trade for trade against TradingView's own trade lists; the per-bar check of plots against TradingView's chart export is not built yet (`src/Pine/README.md`) |
 
 ## Layout
 
@@ -234,6 +234,21 @@ WfoCore library (`src/Lib/WfoCore`) (`PineLeanHost wfo`, every pass a backtest c
 `tools/PineLeanHost/README.md`, `docs/TESTING.md`, step 15; each window's chosen set as a launcher configuration, and,
 with the in-repo TdsCommons, the trial ledger and the Deflated Sharpe ratio). Design, status and the parse, bind and
 run tests: `src/Pine/README.md` and `docs/TESTING.md`, steps 10 to 15.
+
+Your own strategy, without editing a configuration: take the chart's bars out of TradingView with
+`tools/TradingViewBarDump` (the same symbol, interval and adjustments as on the chart), build the launcher and
+`tools/PineLeanHost`, then
+
+    tools/PineLeanHost/bin/Debug/PineLeanHost backtest --script=<my_strategy.pine> --bars=<bars.csv> \
+        --ticker=<symbol> --prefix=<exchange> --report-json=<folder>/report.json
+
+prints one line with the closed trades, net profit, equity drawdown, Calmar, Sharpe, Sortino and goal fitness, and
+writes the report; `--input-<N>=<value>` sets the N-th input, `--start`/`--end` a window. The same options with
+`PineLeanHost wfo --opt=input-<N>:<min>:<max>:<step>,...` run the walk-forward (`tools/PineLeanHost/README.md`). A
+construct the engine cannot run as TradingView does stops the run with its reason (file, line, column); bars of
+another symbol or a lower timeframe that `request.security()` needs come with `--feeds`. Orders follow TradingView's
+margin rules: with Pine v6's default margin of 100 %, an entry whose position costs more than the equity is not
+filled (`sma_cross.pine`'s fixed quantity of 1 on Binance's BTCUSDT bars with 10,000 USDT fills nothing).
 
 ## Data
 

@@ -30,17 +30,37 @@ namespace QuantroLean.Pine.Runtime
     /// the styling is kept as named properties.</summary>
     public abstract class PineDrawing
     {
+        [ThreadStatic] private static long t_made;
+
+        /// <summary>While a bar of a strategy(calc_on_order_fills=true) runs its further executions on this thread: the
+        /// snapshot that records a drawing before its first change (<see cref="PineStateSnapshot.Record"/>).</summary>
+        [ThreadStatic] internal static PineStateSnapshot? Journal;
+
+        /// <summary>How many drawings this thread has made.</summary>
+        internal static long Made => t_made;
+
+        /// <summary>The drawing's number on its thread, in the order drawings are made: a snapshot puts back only the
+        /// drawings made before it.</summary>
+        internal long Serial = ++t_made;
+
         public bool Deleted;
         public Dictionary<string, object?>? Props;
 
-        public void Set(string name, object? value) =>
+        /// <summary>Called before every change of the drawing: a field, a property, a table cell, its deletion.</summary>
+        internal void Changing() => Journal?.Record(this);
+
+        public void Set(string name, object? value)
+        {
+            Changing();
             (Props ??= new Dictionary<string, object?>(StringComparer.Ordinal))[name] = value;
+        }
 
         public object? Get(string name) => Props is not null && Props.TryGetValue(name, out var v) ? v : null;
 
         public PineDrawing CloneDrawing()
         {
             var c = (PineDrawing)MemberwiseClone();
+            c.Serial = ++t_made;
             c.Deleted = false;
             if (Props is not null)
                 c.Props = new Dictionary<string, object?>(Props, StringComparer.Ordinal);
@@ -178,6 +198,7 @@ namespace QuantroLean.Pine.Runtime
             all.Items.Add(drawing);
             while (all.Items.Count > Math.Max(max, 1))
             {
+                all.Items[0].Changing();
                 all.Items[0].Deleted = true;
                 all.Items.RemoveAt(0);
             }
@@ -194,6 +215,7 @@ namespace QuantroLean.Pine.Runtime
                 return;
             if (!drawing.Deleted)
             {
+                drawing.Changing();
                 drawing.Deleted = true;
                 int k = all.Items.LastIndexOf(drawing);
                 if (k >= 0)

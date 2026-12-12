@@ -25,6 +25,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 
 namespace QuantroLean.Pine.Runtime
@@ -51,14 +52,18 @@ namespace QuantroLean.Pine.Runtime
     /// start, `varip` ones do not, and the broker emulator is not rolled back (PyneCore core/script_runner _coof_loop,
     /// its var, function-instance and drawing snapshots, from PyneSys' measurements on TradingView). This snapshot
     /// reaches every object of the instance: its fields, the call states of the built-ins and their states, function
-    /// instances, objects of user-defined types, arrays, maps, matrices and drawings, and records each one's fields or
-    /// entries. <see cref="Restore"/> writes them back into the same objects, so references stay what they were and
-    /// objects made by a discarded execution are dropped. The context, the bars, the strategy and the requested
-    /// contexts are not part of it. A state of a type this class does not know is refused, never skipped.
+    /// instances, objects of user-defined types, arrays, maps and matrices, and records each one's fields or entries.
+    /// Drawings are not visited: every change of a drawing goes through the runtime, which tells the snapshot first
+    /// (<see cref="PineDrawing.Changing"/>), and the snapshot records a drawing made before it on its first change
+    /// (<see cref="Record"/>); a strategy whose line variables keep a new line every bar reached tens of thousands of
+    /// old lines on every bar with a fill. <see cref="Restore"/> writes everything back into the same objects, so
+    /// references stay what they were and objects made by a discarded execution are dropped. The context, the bars, the
+    /// strategy and the requested contexts are not part of it. A state of a type this class does not know is refused,
+    /// never skipped.
     /// </summary>
     internal sealed class PineStateSnapshot
     {
-        private enum Kind { Value, Opaque, Struct, Array, Collection, Series, Object, Unsupported }
+        private enum Kind { Value, Opaque, Journaled, Struct, Array, Collection, Series, Object, Unsupported }
 
         private static readonly ConcurrentDictionary<Type, Kind> s_kinds = new ConcurrentDictionary<Type, Kind>();
         private static readonly ConcurrentDictionary<Type, FieldInfo[]> s_fields = new ConcurrentDictionary<Type, FieldInfo[]>();
@@ -76,10 +81,13 @@ namespace QuantroLean.Pine.Runtime
         private readonly List<Action> _restore = new List<Action>();
         private readonly HashSet<object> _seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         private readonly Assembly _script;
+        private readonly long _made = PineDrawing.Made;
 
         private PineStateSnapshot(Assembly script) => _script = script;
 
-        /// <summary>The state of <paramref name="script"/> and of the drawings in <paramref name="output"/>.</summary>
+        /// <summary>The state of <paramref name="script"/> and of the drawing lists of <paramref name="output"/>; the
+        /// drawings themselves are recorded by <see cref="Record"/> while the snapshot is
+        /// <see cref="PineDrawing.Journal"/>.</summary>
         public static PineStateSnapshot Save(PineScript script, PineOutput output)
         {
             var s = new PineStateSnapshot(script.GetType().Assembly);
@@ -108,6 +116,33 @@ namespace QuantroLean.Pine.Runtime
                 restore();
         }
 
+        /// <summary>Records a drawing about to change, the first time it changes after <see cref="Save"/> (a drawing made
+        /// since is dropped by the restore, or kept unchanged by a `varip` variable). Its properties and table cells are
+        /// copied again on every restore, since the next execution changes the restored ones.</summary>
+        internal void Record(PineDrawing d)
+        {
+            if (d.Serial > _made || !_seen.Add(d))
+                return;
+            var copy = s_shallowCopy(d);
+            var props = d.Props is null ? null : new Dictionary<string, object?>(d.Props, StringComparer.Ordinal);
+            var cells = d is PineTable table
+                ? table.Cells.Select(kv => (kv.Key, new Dictionary<string, object?>(kv.Value, StringComparer.Ordinal))).ToArray()
+                : null;
+            var copyBack = s_plans.GetOrAdd(d.GetType(), BuildPlan).CopyBack!;
+            _restore.Add(() =>
+            {
+                copyBack(d, copy);
+                d.Props = props is null ? null : new Dictionary<string, object?>(props, StringComparer.Ordinal);
+                if (cells is not null)
+                {
+                    var live = ((PineTable)d).Cells;
+                    live.Clear();
+                    foreach (var (key, cell) in cells)
+                        live.Add(key, new Dictionary<string, object?>(cell, StringComparer.Ordinal));
+                }
+            });
+        }
+
         private void Visit(object? o)
         {
             if (o is null)
@@ -118,6 +153,7 @@ namespace QuantroLean.Pine.Runtime
             {
                 case Kind.Value:
                 case Kind.Opaque:
+                case Kind.Journaled:
                     return;
                 case Kind.Struct:
                     // A struct is copied with the field that holds it; what it refers to is visited here.
@@ -158,6 +194,21 @@ namespace QuantroLean.Pine.Runtime
 
         private void SaveObject(object o, Type type)
         {
+            // An object of the runtime (an array, a matrix, a call state) goes through its compiled plan: a shallow copy
+            // and direct field access instead of reflection per field, which allocated for every field of every object
+            // on every bar with a fill. The script's own types live in a collectible assembly and keep the reflection
+            // below.
+            if (type.Assembly == typeof(PineStateSnapshot).Assembly)
+            {
+                var plan = s_plans.GetOrAdd(type, BuildPlan);
+                plan.Visit?.Invoke(o, this);
+                if (plan.CopyBack is { } copyBack)
+                {
+                    var copy = s_shallowCopy(o);
+                    _restore.Add(() => copyBack(o, copy));
+                }
+                return;
+            }
             var fields = FieldsOf(type);
             var kept = new List<(FieldInfo, object?)>(fields.Length);
             foreach (var f in fields)
@@ -176,6 +227,52 @@ namespace QuantroLean.Pine.Runtime
                 });
         }
 
+        /// <summary>How an object of a runtime type is saved: <see cref="Visit"/> visits the fields that can refer to
+        /// an object the script owns, <see cref="CopyBack"/> writes the fields a restore puts back (those of
+        /// <see cref="FieldsOf"/> that are not readonly) from a shallow copy taken at the save into the object.</summary>
+        private sealed class ObjectPlan
+        {
+            public Action<object, PineStateSnapshot>? Visit;
+            public Action<object, object>? CopyBack;
+        }
+
+        private static readonly ConcurrentDictionary<Type, ObjectPlan> s_plans = new ConcurrentDictionary<Type, ObjectPlan>();
+
+        private static readonly Func<object, object> s_shallowCopy = (Func<object, object>)Delegate.CreateDelegate(
+            typeof(Func<object, object>), typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!);
+
+        private static ObjectPlan BuildPlan(Type type)
+        {
+            var fields = FieldsOf(type);
+            var plan = new ObjectPlan();
+            var o = Expression.Parameter(typeof(object), "o");
+            var s = Expression.Parameter(typeof(PineStateSnapshot), "s");
+            var typed = Expression.Variable(type, "t");
+            var visit = typeof(PineStateSnapshot).GetMethod(nameof(Visit), BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var visits = new List<Expression>();
+            foreach (var f in fields)
+                if (MayHoldReferences(f.FieldType))
+                    visits.Add(Expression.Call(s, visit, Expression.Convert(Expression.Field(typed, f), typeof(object))));
+            if (visits.Count > 0)
+            {
+                visits.Insert(0, Expression.Assign(typed, Expression.Convert(o, type)));
+                plan.Visit = Expression.Lambda<Action<object, PineStateSnapshot>>(Expression.Block(new[] { typed }, visits), o, s).Compile();
+            }
+            var writable = fields.Where(f => !f.IsInitOnly).ToArray();
+            if (writable.Length > 0)
+            {
+                var dst = Expression.Parameter(typeof(object), "dst");
+                var src = Expression.Parameter(typeof(object), "src");
+                var d = Expression.Variable(type, "d");
+                var c = Expression.Variable(type, "c");
+                var body = new List<Expression> { Expression.Assign(d, Expression.Convert(dst, type)), Expression.Assign(c, Expression.Convert(src, type)) };
+                foreach (var f in writable)
+                    body.Add(Expression.Assign(Expression.Field(d, f), Expression.Field(c, f)));
+                plan.CopyBack = Expression.Lambda<Action<object, object>>(Expression.Block(new[] { d, c }, body), dst, src).Compile();
+            }
+            return plan;
+        }
+
         private Kind KindOf(Type t)
         {
             if (t.Assembly == _script && !t.IsValueType && !typeof(Delegate).IsAssignableFrom(t))
@@ -191,6 +288,8 @@ namespace QuantroLean.Pine.Runtime
             if (typeof(Delegate).IsAssignableFrom(t) || typeof(MemberInfo).IsAssignableFrom(t) || typeof(PineScript).IsAssignableFrom(t)
                 || s_opaque.Contains(t))
                 return Kind.Opaque;
+            if (typeof(PineDrawing).IsAssignableFrom(t))
+                return Kind.Journaled;
             if (t.IsArray)
                 return t.GetArrayRank() == 1 ? Kind.Array : Kind.Unsupported;
             if (t.IsGenericType)
@@ -211,7 +310,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Whether a value of a field or element of type <paramref name="t"/> can refer to an object the
         /// script owns (object and interface types are judged by each value's own type).</summary>
         private static bool MayHoldReferences(Type t) =>
-            !(t.IsValueType || t.IsSealed) || Classify(t) is not (Kind.Value or Kind.Opaque);
+            !(t.IsValueType || t.IsSealed) || Classify(t) is not (Kind.Value or Kind.Opaque or Kind.Journaled);
 
         private static FieldInfo[] FieldsOf(Type type) => s_fields.GetOrAdd(type, t =>
         {

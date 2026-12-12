@@ -166,6 +166,7 @@ namespace QuantroLean.Pine.Runtime
     /// </summary>
     public sealed class Series<T> : IPineSeriesState
     {
+        private static readonly bool s_valueType = typeof(T).IsValueType;
         private T[] _values = new T[64];
         private int _count;
         private int _bar = int.MinValue;
@@ -216,9 +217,13 @@ namespace QuantroLean.Pine.Runtime
         {
             var values = _values;
             int count = _count, bar = _bar;
+            // An object a variable keeps over many bars fills a run of entries; the visitor records it once, so the run
+            // is visited by its first entry (a `var` array or object would be visited once per bar of history on every
+            // bar with a fill).
             if (visit is not null)
                 for (int i = 0; i < count; i++)
-                    visit(values[i]);
+                    if (s_valueType || i == 0 || !ReferenceEquals(values[i], values[i - 1]))
+                        visit(values[i]);
             return () =>
             {
                 _values = values;

@@ -39,11 +39,14 @@ namespace QuantroLean.Pine.Host
     /// names its bar by its time: open, high, low, close and volume come from the <see cref="PineBars"/> the script ran
     /// on, so Lean's prices are the script's to the bit (converted to decimal through the shortest round-trip text of
     /// the double). Volume na becomes 0 (Lean's volume is a decimal). Bars outside the run (a window the host cut) are
-    /// skipped.
+    /// skipped. The bar's value, the price Lean marks the holdings at, is the close on the symbol's tick grid, the price
+    /// the broker emulator marks the open position at (<see cref="StrategyEngine.TickSnap(double, double)"/>): on bars
+    /// off the grid (dividend-adjusted prices) Lean's equity differed from the emulator's by the fraction of a tick
+    /// (measured 12.12.2026, TurnOfTheMonth on adjusted SPY 1D: 0.49 USD on 417 shares at bar 15).
     ///
     /// The bar is a point in time at its close (<see cref="BaseData.Time"/> = <see cref="BaseData.EndTime"/> = the
     /// run's <c>time_close</c>, when Lean emits it) with its open time in <see cref="OpenTime"/>, and plain custom data
-    /// (<see cref="BaseData"/>, the value being the close), not a <see cref="TradeBar"/>. Lean rounds the time of data
+    /// (<see cref="BaseData"/>, the value being the close on the tick grid), not a <see cref="TradeBar"/>. Lean rounds the time of data
     /// with a span down to a multiple of that span in the exchange time zone (Lean Engine/DataFeeds/SubscriptionData.cs,
     /// <c>ExchangeRoundDownInTimeZone(barSpan, ...)</c>): a session bar of 14:30-21:00 UTC arrived as 14:00-20:30,
     /// 13:30-20:00 and 09:00-15:30 (measured 09.12.2026, Lean 2.5.18257); and a TradeBar subclass was left out of
@@ -56,18 +59,19 @@ namespace QuantroLean.Pine.Host
         public decimal Open { get; set; }
         public decimal High { get; set; }
         public decimal Low { get; set; }
-        public decimal Close { get => Value; set => Value = value; }
+        public decimal Close { get; set; }
         public decimal Volume { get; set; }
 
-        private sealed record Chart(string Path, int TimeColumn, string Header, PineBars Bars, Dictionary<long, int> Index);
+        private sealed record Chart(string Path, int TimeColumn, string Header, PineBars Bars, double MinTick, Dictionary<long, int> Index);
 
         private static readonly ConcurrentDictionary<string, Chart> Charts = new ConcurrentDictionary<string, Chart>(StringComparer.Ordinal);
 
         /// <summary>The index of the bar in the Pine run.</summary>
         public int BarIndex { get; set; } = -1;
 
-        /// <summary>Makes the bars of <paramref name="csv"/> that the run uses Lean data of <paramref name="ticker"/>.</summary>
-        internal static void Register(string ticker, string csv, PineBars bars)
+        /// <summary>Makes the bars of <paramref name="csv"/> that the run uses Lean data of <paramref name="ticker"/>, a
+        /// symbol with minimum tick <paramref name="minTick"/>.</summary>
+        internal static void Register(string ticker, string csv, PineBars bars, double minTick)
         {
             string header;
             using (var reader = new StreamReader(csv))
@@ -78,7 +82,7 @@ namespace QuantroLean.Pine.Host
             var index = new Dictionary<long, int>(bars.Count);
             for (int i = 0; i < bars.Count; i++)
                 index[bars.Time[i]] = i;
-            Charts[ticker] = new Chart(Path.GetFullPath(csv), timeColumn, header, bars, index);
+            Charts[ticker] = new Chart(Path.GetFullPath(csv), timeColumn, header, bars, minTick, index);
         }
 
         private static Chart Of(SubscriptionDataConfig config) =>
@@ -111,6 +115,7 @@ namespace QuantroLean.Pine.Host
                 High = Exact(bars.High[i]),
                 Low = Exact(bars.Low[i]),
                 Close = Exact(bars.Close[i]),
+                Value = Exact(StrategyEngine.TickSnap(bars.Close[i], chart.MinTick)),
                 Volume = double.IsNaN(bars.Volume[i]) ? 0m : Exact(bars.Volume[i]),
                 BarIndex = i,
             };
@@ -118,7 +123,7 @@ namespace QuantroLean.Pine.Host
 
         public override BaseData Clone() => new TradingViewBar
         {
-            Symbol = Symbol, Time = Time, OpenTime = OpenTime, Open = Open, High = High, Low = Low, Close = Close, Volume = Volume,
+            Symbol = Symbol, Time = Time, OpenTime = OpenTime, Open = Open, High = High, Low = Low, Close = Close, Value = Value, Volume = Volume,
             BarIndex = BarIndex, DataType = DataType,
         };
 

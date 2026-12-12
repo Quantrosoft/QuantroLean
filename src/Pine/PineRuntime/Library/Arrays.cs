@@ -265,12 +265,16 @@ namespace QuantroLean.Pine.Runtime
             ? G.Eq(x, y)
             : EqualityComparer<T>.Default.Equals(a, b);
 
-        public static bool array_includes<T>(PineArray<T> id, T value) => Need(id, "array.includes").Items.Any(x => Same(x, value));
+        public static bool array_includes<T>(PineArray<T> id, T value) => IndexOf(Need(id, "array.includes"), value) >= 0;
 
-        public static double array_indexof<T>(PineArray<T> id, T value)
+        public static double array_indexof<T>(PineArray<T> id, T value) => IndexOf(Need(id, "array.indexof"), value);
+
+        // Over the list's span: a published script searched a growing array of up to 100,000 prices for every price
+        // step of every lower-timeframe bar.
+        static int IndexOf<T>(PineArray<T> id, T value)
         {
-            var items = Need(id, "array.indexof").Items;
-            for (int i = 0; i < items.Count; i++)
+            var items = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(id.Items);
+            for (int i = 0; i < items.Length; i++)
                 if (Same(items[i], value))
                     return i;
             return -1;
@@ -278,8 +282,8 @@ namespace QuantroLean.Pine.Runtime
 
         public static double array_lastindexof<T>(PineArray<T> id, T value)
         {
-            var items = Need(id, "array.lastindexof").Items;
-            for (int i = items.Count - 1; i >= 0; i--)
+            var items = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Need(id, "array.lastindexof").Items);
+            for (int i = items.Length - 1; i >= 0; i--)
                 if (Same(items[i], value))
                     return i;
             return -1;
@@ -460,11 +464,38 @@ namespace QuantroLean.Pine.Runtime
 
         public static double array_median(PineArray<double> id)
         {
-            var s = Num(id, "array.median").Where(double.IsFinite).OrderBy(x => x).ToList();
-            if (s.Count == 0)
+            var s = SortedFinite(Num(id, "array.median"));
+            if (s.Length == 0)
                 return double.NaN;
-            int m = s.Count / 2;
-            return s.Count % 2 == 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+            int m = s.Length / 2;
+            return s.Length % 2 == 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+        }
+
+        /// <summary>The finite values of <paramref name="a"/> in ascending order, the order LINQ's stable OrderBy gives
+        /// them (which these built-ins used on every call: a published script spent most of its run time sorting there).
+        /// Array.Sort is not stable, and of two finite numbers only 0 and -0 compare equal and still differ, so their run
+        /// is put back in the order of the input.</summary>
+        static double[] SortedFinite(List<double> a)
+        {
+            var items = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(a);
+            int n = 0;
+            foreach (double x in items)
+                if (double.IsFinite(x))
+                    n++;
+            var s = new double[n];
+            n = 0;
+            foreach (double x in items)
+                if (double.IsFinite(x))
+                    s[n++] = x;
+            Array.Sort(s);
+            int zero = 0;
+            while (zero < s.Length && s[zero] < 0)
+                zero++;
+            if (zero + 1 < s.Length && s[zero] == 0 && s[zero + 1] == 0)
+                foreach (double x in items)
+                    if (x == 0)
+                        s[zero++] = x;
+            return s;
         }
 
         // Documented: the most frequent value; on a tie the smallest.
@@ -560,21 +591,21 @@ namespace QuantroLean.Pine.Runtime
 
         public static double array_percentile_nearest_rank(PineArray<double> id, double percentage)
         {
-            var s = Num(id, "array.percentile_nearest_rank").Where(double.IsFinite).OrderBy(x => x).ToList();
-            if (s.Count == 0 || double.IsNaN(percentage))
+            var s = SortedFinite(Num(id, "array.percentile_nearest_rank"));
+            if (s.Length == 0 || double.IsNaN(percentage))
                 return double.NaN;
-            int rank = (int)Math.Ceiling(percentage / 100.0 * s.Count);
-            return s[Math.Clamp(rank - 1, 0, s.Count - 1)];
+            int rank = (int)Math.Ceiling(percentage / 100.0 * s.Length);
+            return s[Math.Clamp(rank - 1, 0, s.Length - 1)];
         }
 
         public static double array_percentile_linear_interpolation(PineArray<double> id, double percentage)
         {
-            var s = Num(id, "array.percentile_linear_interpolation").Where(double.IsFinite).OrderBy(x => x).ToList();
-            if (s.Count == 0 || double.IsNaN(percentage))
+            var s = SortedFinite(Num(id, "array.percentile_linear_interpolation"));
+            if (s.Length == 0 || double.IsNaN(percentage))
                 return double.NaN;
-            double pos = percentage / 100.0 * (s.Count - 1);
+            double pos = percentage / 100.0 * (s.Length - 1);
             int lo = (int)Math.Floor(pos);
-            if (lo >= s.Count - 1)
+            if (lo >= s.Length - 1)
                 return s[^1];
             if (lo < 0)
                 return s[0];

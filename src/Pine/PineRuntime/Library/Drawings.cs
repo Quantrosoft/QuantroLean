@@ -102,7 +102,10 @@ namespace QuantroLean.Pine.Runtime
         static void Edit<T>(T id, Action<T> set) where T : PineDrawing
         {
             if (id is not null)
+            {
+                id.Changing();
                 set(id);
+            }
         }
 
         public static void line_set_x1(PineLine id, double x) => Edit(id, l => l.X1 = x);
@@ -271,6 +274,8 @@ namespace QuantroLean.Pine.Runtime
             int c = double.IsNaN(column) ? -1 : (int)column, r = double.IsNaN(row) ? -1 : (int)row;
             if (c < 0 || c >= t.Columns || r < 0 || r >= t.Rows)
                 throw new PineRuntimeException($"In '{fn}()' function. Cell ({c}, {r}) is out of the table's {t.Columns} columns and {t.Rows} rows.");
+            // Every caller changes the cell it gets.
+            t.Changing();
             if (!t.Cells.TryGetValue((c, r), out var cell))
                 t.Cells[(c, r)] = cell = new Dictionary<string, object?>(StringComparer.Ordinal);
             return cell;
@@ -318,6 +323,7 @@ namespace QuantroLean.Pine.Runtime
         {
             if (table_id is null)
                 return;
+            table_id.Changing();
             int c0 = (int)start_column, r0 = (int)start_row;
             int c1 = double.IsNaN(end_column) ? c0 : (int)end_column, r1 = double.IsNaN(end_row) ? r0 : (int)end_row;
             for (int c = c0; c <= c1; c++)

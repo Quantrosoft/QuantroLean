@@ -24,13 +24,14 @@ sub-project (`src/Pine/README.md`); MIT licensed.
 The tool finds the launcher of the same build configuration in this repository
 (`src/Pine/PineLauncher/bin/<configuration>/QuantroLeanLauncher.Pine`); `--launcher=<file>` names another one.
 
-WfoCore is Quantrosoft's library, not part of this repository. `PineLeanHost.csproj` references its project when it
-finds it (MSBuild property `WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`) and the build prints whether it
-did. Without it the tool builds the same, `backtest` works and `wfo` ends with exit code 2 and "wfo is not available".
+WfoCore is Quantrosoft's walk-forward library, in this repository at `src/Lib/WfoCore` (MIT). `PineLeanHost.csproj`
+references its project from the MSBuild property `WfoCoreDir` (default `src/Lib/WfoCore/` of this repository) and the
+build prints whether it found it. Without it the tool builds the same, `backtest` works and `wfo` ends with exit code
+2 and "wfo is not available".
 The figures from TdsCommons (Calmar, Sharpe, Sortino, goal fitness and the daily equity P&L of the report) come from
 the Pine launcher's own build: see `src/Pine/README.md`, Lean host. The walk-forward's trial ledger and overfitting
 measures are TdsCommons as well: with WfoCore present, `PineLeanHost.csproj` links `OosTrialLedger.cs`,
-`CoFu.Ratios.cs` and `CoFu.Overfit.cs` from `TdsCommonsDir` (default `<repository>/../../Lib/TdsCommons/`), never copied,
+`CoFu.Ratios.cs` and `CoFu.Overfit.cs` from `TdsCommonsDir` (default `src/Lib/TdsCommons/` of this repository), never copied,
 and the build prints whether it did; without them the walk-forward runs the same and its summary says
 `"overfit": null`.
 

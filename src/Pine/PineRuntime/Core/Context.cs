@@ -66,7 +66,8 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>In a request.security() context: where the call sites it evaluates record their expressions'
         /// values, for the context that requested it.</summary>
         internal SecurityRun? Capturing { get; init; }
-        /// <summary>The request.security() contexts this context requested, by target and group.</summary>
+        /// <summary>On the chart's context: the run's request.security() contexts, by target, group and nesting depth
+        /// (see P.Run in Request.cs).</summary>
         internal Dictionary<string, SecurityRun>? SecurityRuns;
         /// <summary>True: a requested context runs the compiler's slice of the call sites of its group, and a request
         /// call site whose value reaches none of their expressions returns na there without a nested request

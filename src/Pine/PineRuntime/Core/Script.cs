@@ -159,9 +159,20 @@ namespace QuantroLean.Pine.Runtime
             CheckDeadline();
         }
 
+        private long _deadlineCheckAt;
+
+        // The thread's CPU time is a system call, which cost more than the bars themselves in the requested contexts
+        // of a published script (nested requests on 1-minute bars): it is read at most every 10 ms of the clock. A
+        // thread's CPU time grows no faster than the clock, so the limit is passed by at most that much.
         private void CheckDeadline()
         {
-            if (Deadline is TimeSpan d && ThreadCpu.Now() > d)
+            if (Deadline is not TimeSpan d)
+                return;
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (now < _deadlineCheckAt)
+                return;
+            _deadlineCheckAt = now + System.Diagnostics.Stopwatch.Frequency / 100;
+            if (ThreadCpu.Now() > d)
                 throw new PineTimeLimitException($"The run passed its time limit (CPU time of its thread) on bar {Bar}.");
         }
 
@@ -267,29 +278,39 @@ namespace QuantroLean.Pine.Runtime
             if (c.Capturing is not null)
                 throw new PineNotSupportedException("strategy(calc_on_order_fills=true) with fills in a requested context");
             var snapshot = PineStateSnapshot.Save(script, c.Out);
-            bool fresh = true;
-            for (int cursor = strategy.PathNode; fills > before && cursor <= 2; cursor = Math.Max(cursor + 1, strategy.PathNode))
+            // Drawings are recorded on their first change (PineStateSnapshot.Record).
+            var outer = PineDrawing.Journal;
+            PineDrawing.Journal = snapshot;
+            try
             {
-                if (!fresh)
-                    snapshot.Restore();
-                fresh = false;
-                strategy.MarkPass(cursor);
-                c.StartBarSteps();
-                c.Out.BeginBar();
-                c.InOrderFillPass = true;
-                try
+                bool fresh = true;
+                for (int cursor = strategy.PathNode; fills > before && cursor <= 2; cursor = Math.Max(cursor + 1, strategy.PathNode))
                 {
-                    perBar(script);
+                    if (!fresh)
+                        snapshot.Restore();
+                    fresh = false;
+                    strategy.MarkPass(cursor);
+                    c.StartBarSteps();
+                    c.Out.BeginBar();
+                    c.InOrderFillPass = true;
+                    try
+                    {
+                        perBar(script);
+                    }
+                    finally
+                    {
+                        c.InOrderFillPass = false;
+                    }
+                    before = fills;
+                    strategy.ProcessPass(cursor);
+                    fills = strategy.FillCount;
                 }
-                finally
-                {
-                    c.InOrderFillPass = false;
-                }
-                before = fills;
-                strategy.ProcessPass(cursor);
-                fills = strategy.FillCount;
+                snapshot.Restore();
             }
-            snapshot.Restore();
+            finally
+            {
+                PineDrawing.Journal = outer;
+            }
             c.StartBarSteps();
             c.Out.BeginBar();
         }

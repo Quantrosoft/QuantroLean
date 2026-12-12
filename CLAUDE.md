@@ -31,9 +31,10 @@ See the feature table in `README.md`. In short:
   (`src/DataSources/Dukascopy`), referenced by the launcher and downloader, so a clone downloads out of the box.
 - **Monte Carlo** analysis of a strategy: resampling the closed trades (`tools/MonteCarlo`), and re-running the
   backtest on synthetic price paths (`tools/MonteCarloSpp`).
-- **Pine Script (TradingView) strategies on Lean** (`src/Pine`, in progress): an own compiler with a Roslyn back end
-  and a runtime, to be driven by the optimizer and the WfoCore walk-forward and verified against TradingView's chart
-  and trade-list exports. Today: lexer, parser, syntax tree and binder (checked against a built-in catalog made by
+- **Pine Script (TradingView) strategies on Lean** (`src/Pine`): an own compiler with a Roslyn back end and a
+  runtime, driven by the optimizer and the WfoCore walk-forward and checked trade for trade against TradingView's own
+  trade lists (the per-bar check of plots against the chart export is not built yet). It has: lexer, parser, syntax
+  tree and binder (checked against a built-in catalog made by
   `tools/PineBuiltinCatalog`; state layouts per call site and the inputs manifest; Pine v1-v4 upgraded to v5 and
   library imports linked), the C# code generator with the Roslyn driver, the runtime library
   (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner), the Lean host (`src/Pine/PineHost`, launcher

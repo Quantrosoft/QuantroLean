@@ -171,7 +171,11 @@ namespace QuantroLean.Pine.Runtime
             return PineCalendar.LastAtOrBefore(b.Time, b.Count, open);
         }
 
-        /// <summary>The requested context of a call site's group on a target, run once per requesting context.</summary>
+        /// <summary>The requested context of a call site's group on a target, run once per run and nesting depth. What a
+        /// requested context computes depends only on the script, its inputs, the run's bars and feeds, the target, the
+        /// group and its depth (RunContext; its bars are the target's whoever requests it), so every requesting
+        /// context at the same depth reads the same one: nested requests in a function called with several timeframes
+        /// ran the same contexts again under each requesting context of a published script.</summary>
         private static SecurityRun Run(PineContext C, RequestTarget target, int site, string fn)
         {
             var plan = C.Plan;
@@ -180,12 +184,13 @@ namespace QuantroLean.Pine.Runtime
             if (plan.Refusal(site) is { } reason)
                 throw new PineNotSupportedException($"{fn}: {reason}");
             var (group, runs, members, feeds) = plan.For(site, !C.SkipUnneededRequests);
-            string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType + "|" + group;
-            C.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
-            if (!C.SecurityRuns.TryGetValue(key, out var run))
+            string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType + "|" + group
+                + "|" + (C.SecurityDepth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var all = C.Chart.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
+            if (!all.TryGetValue(key, out var run))
             {
                 run = RunContext(C, target, fn, runs, members, feeds);
-                C.SecurityRuns[key] = run;
+                all[key] = run;
             }
             return run;
         }

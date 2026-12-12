@@ -224,7 +224,7 @@ namespace QuantroLean.Pine.Host
             SetCash(TradingViewBar.Exact(_strategy.Settings.InitialCapital));
             SetStartDate(TradingViewBar.Utc(_bars.Time[0]).Date);
             SetEndDate(TradingViewBar.Utc(_bars.TimeClose[_bars.Count - 1]).Date);
-            TradingViewBar.Register(symbol.Ticker, barsPath, _bars);
+            TradingViewBar.Register(symbol.Ticker, barsPath, _bars, symbol.MinTick);
             var properties = new SymbolProperties(symbol.Description.Length > 0 ? symbol.Description : symbol.Ticker, currency,
                 TradingViewBar.Exact(symbol.PointValue), TradingViewBar.Exact(symbol.MinTick), LotSize, symbol.TickerId, null, 1m, 1m);
             var security = AddData<TradingViewBar>(symbol.Ticker, properties, SecurityExchangeHours.AlwaysOpen(TimeZones.Utc),

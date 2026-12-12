@@ -86,8 +86,8 @@ namespace QuantroLean.Pine.Binding
     /// <para>
     /// Call sites whose slices do not disturb each other share a requested context per target (a group): no statement
     /// the group runs after a member's call site writes what that member's slice reads, and no member's expression
-    /// changes a store; and when the slices evaluate request call sites, those and the members name one fixed target
-    /// (<see cref="OneTarget"/>). The run test's --evaluate-all-requests gives every call site a context of its own that runs
+    /// changes a store; no two members name different fixed targets (<see cref="SameFixedTarget"/>); and when the slices
+    /// evaluate request call sites, those and the members name one fixed target (<see cref="OneTarget"/>). The run test's --evaluate-all-requests gives every call site a context of its own that runs
     /// every global statement before its call, and every request in it; its outputs must be the same.
     /// </para>
     /// </summary>
@@ -442,8 +442,8 @@ namespace QuantroLean.Pine.Binding
             var sites = _calls.Where(IsSecurityRequest).ToList();
             var flows = sites.Select(call => AnalyzeSite(call, globalStatements)).ToList();
 
-            // Groups: in the order of the call sites, each joins the first group it does not disturb and whose target it
-            // keeps (OneTarget).
+            // Groups: in the order of the call sites, each joins the first group it does not disturb, whose target it
+            // keeps (OneTarget) and none of whose members names another fixed target (SameFixedTarget).
             var index = new Dictionary<(CallExpression, BindingTable), int>();
             for (int i = 0; i < sites.Count; i++)
                 index[(sites[i].Node, sites[i].Table)] = i;
@@ -455,7 +455,8 @@ namespace QuantroLean.Pine.Binding
                 int chosen = -1;
                 if (!flow.Exclusive && flow.Position >= 0 && flow.Refusal is null)
                     for (int g = 0; g < groups.Count && chosen < 0; g++)
-                        if (Compatible(groups[g].Members.Select(m => flows[m]).Append(flow), groups[g].Statements, flow.Statements, writes)
+                        if (SameFixedTarget(groups[g].Members, i, targets)
+                            && Compatible(groups[g].Members.Select(m => flows[m]).Append(flow), groups[g].Statements, flow.Statements, writes)
                             && OneTarget(groups[g].Members.Append(i).ToList(), flows, index, targets))
                             chosen = g;
                 if (chosen < 0)
@@ -496,6 +497,17 @@ namespace QuantroLean.Pine.Binding
                 SiteRefusal = flows.Select(f => f.Refusal).ToArray(),
             };
         }
+
+        /// <summary>
+        /// False when the site and a member both name fixed targets (<see cref="FixedTarget"/>) of different texts. A
+        /// group's context on a target runs the statements of all its members' slices, also of members that request
+        /// other targets, so a group of different targets makes every one of its contexts run the slices of all of
+        /// them: in a PyneSys indicator (intraday_pullback_sniper) `high` requested on the lower timeframe shared a group
+        /// with structure requests on "15", "60" and "240" and ran their 358 statements on every 1-minute bar. Two texts
+        /// that name the same target ("D" and "1D") only get two contexts; a site without a fixed target shares as before.
+        /// </summary>
+        private static bool SameFixedTarget(List<int> members, int site, string?[] targets) =>
+            targets[site] is not { } t || members.TrueForAll(m => targets[m] is not { } u || u == t);
 
         /// <summary>True when no statement of the union that runs after a member's call site writes what that
         /// member's slice reads.</summary>

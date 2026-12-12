@@ -235,10 +235,12 @@ digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...
 `request.security()` call site that did not run on a bar of its requested context 7, date strings and years of
 `timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part 6, a `matrix.add_col()` / `add_row()` of na
 values on an empty matrix, ...). The `timeout` count depends on the
-machine's load (two to five of the published scripts in four runs on 09.12.2026, none in three runs on 10.12.2026 and in two on
-12.12.2026; of the flat corpus `ba33903238de` takes 31.5 s alone and gives the same outputs when it finishes; the
-two that passed the limit in an earlier run take 6.2 s and 5.0 s alone with the build of 10.12.2026, against the 30 s
-limit); the documentation run's one is `v5-error-messages-08`, TradingView's example of a loop past its time limit.
+machine's load (two to five of the published scripts in four runs on 09.12.2026, none in the runs since
+10.12.2026); the documentation run's one is `v5-error-messages-08`, TradingView's example of a loop past its time
+limit. Of the flat corpus 7 passed the limit on 12.12.2026: three loop without end or for hundreds of millions of
+steps (`37029b9c1fac`, `b455a6bc623b`, and `8822c9108b57`, TradingView's example of a loop that runs too long), and
+four finish alone in 28 s (`8a5d8fd30200`, 54,572 trades of `strategy.order`) and 13 to 19 s (`0178b2d105f9`,
+`5dc05babb514`, `5f01d940bde0`), but passed the limit while four threads ran.
 Two runs of the same scripts can be compared with `--fingerprints <file>` (one line per script: path, class and a hash
 of its outputs, a number by its bits and every NaN as one): between two runs on 09.12.2026 (02:50 and 08:53 Berlin)
 every script that ran in both has the same outputs (5322 published, 290 pineforge, 648 documentation examples), and
@@ -248,7 +250,8 @@ and f2c7d98 (5396 published, 297 pineforge, 652 documentation examples, 767 Pyne
 f2c7d98 and 3ff0cb5 (12.12.2026) only scripts that import a library changed their outputs (13 published, 32 flat):
 they ran on a library copy of unknown version before and on the exact version from TradingView after (step 11);
 between 3ff0cb5 and 04a47e4 no script did (5468 published, 297 pineforge, 653 documentation examples, 767 PyneSys
-scripts, 35,253 flat). On
+scripts, 35,253 flat), and none between 04a47e4 and the speedups of 12.12.2026 (two runs, 5469 published, 297
+pineforge, 653 documentation examples, 767 PyneSys scripts, 35,270 flat, and the runs on Binance's BTCUSDT bars). On
 10.12.2026 the PyneSys indicator `auto_fib_retracement_alerts` gave a plot's na values as a NaN of either sign bit in
 two runs of the same build on four threads (Pine cannot tell them apart); since then every NaN counts as one. Compare
 the paths with the same separators, as the file writes them as given on the command line.
@@ -312,19 +315,25 @@ The Lean host runs one Pine strategy through Lean and checks Lean against Tradin
     cd src/Pine/PineLauncher/bin/Debug
     QuantroLeanLauncher.Pine
 
-Expected on 09.12.2026 (exit code 0; `src/Pine/examples/sma_cross.pine` with its inputs 10 and 30):
+Expected on 12.12.2026 (exit code 0; `src/Pine/examples/sma_cross.pine` with its inputs 10 and 30):
 - `[PINEHOST] input-1 'Fast length' = 10 (default)` and `[PINEHOST] input-2 'Slow length' = 30 (default)`
 - `[PINEHOST] sma_cross on AMEX:SPY 1D: 8522 bars 1993-01-29 14:30Z to 2026-12-07 21:00Z, 282 fills to mirror, initial capital 10000 USD`
-- `[PINEHOST] 141 closed and 0 open trades, 282 fills mirrored; net profit 403.6153822033799 USD; equity 10403.61538220338 USD (Lean 10403.615382203379997685, largest difference over the bars 1.8189894035458565E-12)`
-- `[PINEHOST] max equity drawdown 80.10 USD = 0.79 % of the high = 0.80 % of the start equity 10000.00 (high 2022-01-04 14:30:00Z, low 2023-01-19 14:30:00Z); ...`
-- `[PINEHOST] TradingView's max drawdown 80.09783372083984 USD (0.7859655794727733 %), max run-up 442.64250164881014 USD`
+- `[PINEHOST] 141 closed and 0 open trades, 282 fills mirrored; net profit 403.63732 USD; equity 10403.63732 USD (Lean 10403.637319999999917, largest difference over the bars 3.637978807091713E-12)`
+- `[PINEHOST] max equity drawdown 80.09 USD = 0.79 % of the high = 0.80 % of the start equity 10000.00 (high 2022-01-04 14:30:00Z, low 2023-01-19 14:30:00Z); ...`
+- `[PINEHOST] TradingView's max drawdown 63.22803000000107 USD (0.6214580273169956 %), max run-up 442.8055799999984 USD`
 - With TdsCommons found by the build (`PineHost: Calmar, Sharpe, Sortino and the goal fitness from TdsCommons in ...`):
-  `[PINEHOST] Calmar 0.14885042098371684, Sharpe 0.45024384283116653, Sortino 0.6272264227591628 (CoFu: net profit 403.6153822033799 USD over 8832 trading days of 260.89 a year, equity drawdown on the start balance 80.09783372083984 USD with sizes fixed; ...)`
-- `[PINEHOST] goal fitness not defined (QuantroFitness.GoalFitness: evenness 0.7513557034463161, Calmar 0.14885042098371684, winners per month 0.1619148457320566; 141 closed trades in 8832 trading days, at least 406 needed, a verdict on one set needs 100)`,
+  `[PINEHOST] Calmar 0.1488640939840594, Sharpe 0.4502427862971638, Sortino 0.6272297772471436 (CoFu: net profit 403.63732 USD over 8832 trading days of 260.89 a year, equity drawdown on the start balance 80.09482999999818 USD with sizes fixed; ...)`
+- `[PINEHOST] goal fitness not defined (QuantroFitness.GoalFitness: evenness 0.7513313349142895, Calmar 0.1488640939840594, winners per month 0.1619148457320566; 141 closed trades in 8832 trading days, at least 406 needed, a verdict on one set needs 100)`,
   then `[PINEHOST] [MIN-TRADES] no fitness: ...` and `[PINEHOST] summary statistic 'Goal Fitness' left out: not defined`
-- Lean's statistics: `Total Orders 282`, `End Equity 10403.62`, `Total Fees $47.76`, `CoFu Calmar 0.14885042098371684`,
-  `CoFu Sharpe 0.45024384283116653`, `CoFu Sortino 0.6272264227591628`, `Evenness 0.7513557034463161`,
+- Lean's statistics: `Total Orders 282`, `End Equity 10403.64`, `Total Fees $47.76`, `CoFu Calmar 0.1488640939840594`,
+  `CoFu Sharpe 0.4502427862971638`, `CoFu Sortino 0.6272297772471436`, `Evenness 0.7513313349142895`,
   `Winners Per Month 0.1619148457320566` (no `Goal Fitness`).
+
+The emulator books every fill on the symbol's tick grid and Lean values the holdings at the close on that grid (the
+bars are dividend-adjusted, most closes lie between two ticks). TradingView's max drawdown runs from the highest
+realized equity down to the open trades marked at the bar's adverse extreme (TradingView's rule as PyneSys measured
+it, `src/Pine/README.md`, broker emulator); the host's equity drawdown is the largest drop of the equity on the whole
+intrabar path, open positions included, so the two differ.
 
 Built without TdsCommons (`-p:TdsCommonsDir=<a folder without it>`), the same run logs `Calmar, Sharpe, Sortino and
 the goal fitness: not available, the host was built without TdsCommons` instead, with the other lines unchanged.
@@ -343,27 +352,27 @@ a time):
     cd src/Pine/examples/optimizer
     ../../../Lean/QuantroLeanOptimizer/bin/Debug/QuantConnect.Optimizer.Launcher
 
-Expected on 09.12.2026 (exit code 0, about 80 s): nine backtests, `Failed:0`, each in its own folder under
+Expected on 12.12.2026 (exit code 0, about 80 s): nine backtests, `Failed:0`, each in its own folder under
 `src/Pine/PineLauncher/bin/Debug/pine-optimization/`, and at the end
-`Optimization has ended. Result for Target: ['Statistics'].['Goal Fitness'] at: -0,028077917824745054: was reached using ParameterSet: (input-1:3,input-2:9)`.
-That set has 538 closed trades and 1 open trade, 1077 fills, net profit 20.379499205179776 USD, `CoFu Calmar
-0.004444368386674718`, `CoFu Sharpe 0.006215153705977798`, `CoFu Sortino 0.008295313776212515`. The goal fitness of
+`Optimization has ended. Result for Target: ['Statistics'].['Goal Fitness'] at: -0,02731356656507239: was reached using ParameterSet: (input-1:3,input-2:9)`.
+That set has 538 closed trades and 1 open trade, 1077 fills, net profit 19.753110000000106 USD, `CoFu Calmar
+0.004308946153392606`, `CoFu Sharpe 0.0063439171400230055`, `CoFu Sortino 0.008466963017468288`. The goal fitness of
 the nine sets, `input-1`/`input-2`:
 
 | | 5 | 7 | 9 |
 |---|---|---|---|
-| 2 | -0.8790057633259817 | -0.8480485294674063 | -0.6221881816879268 |
-| 3 | -0.8806584290781045 | -0.6434123281799778 | -0.028077917824745054 |
-| 4 | -0.8590233896337801 | -0.5452134081589086 | -0.44495938448010475 |
+| 2 | -0.8790438102056506 | -0.8480085375002591 | -0.6219566655017003 |
+| 3 | -0.8803105861780589 | -0.6430050696488282 | -0.02731356656507239 |
+| 4 | -0.8586167904536204 | -0.5449869518595775 | -0.4443000640146695 |
 
 The target names its statistic with the full path: a bare `Goal Fitness` is looked up at the top of the result JSON,
 never found, and the run ends with `Result was not reached` (Lean 2.5.18257, `src/Pine/README.md`, Lean host).
 
-## 15. Walk-forward of a Pine strategy (needs step 13; WfoCore beside this repository)
+## 15. Walk-forward of a Pine strategy (needs step 13)
 
 `tools/PineLeanHost` runs one backtest as a walk-forward child and the walk-forward itself (WfoCore, Quantrosoft's
-library, found at build time in `WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`; the build prints
-`PineLeanHost: walk-forward from WfoCore in ...`, and with TdsCommons in `TdsCommonsDir`
+library, in this repository at `src/Lib/WfoCore`, found at build time in `WfoCoreDir`; the build prints
+`PineLeanHost: walk-forward from WfoCore in ...`, and with TdsCommons in `TdsCommonsDir`, default `src/Lib/TdsCommons`,
 `PineLeanHost: trial ledger and overfitting measures from TdsCommons in ...`). Build it and the launcher in the same
 configuration:
 
@@ -376,50 +385,53 @@ One backtest child, `sma_cross.pine` with its defaults on 2015 to 2019:
         --bars=data/tradingview/SPY_1D.csv --ticker=SPY --prefix=AMEX --start=01/01/2015 --end=31/12/2019 \
         --report-json=<folder>/child1.json
 
-Expected on 09.12.2026 (exit code 0, about 13 s): `[PINELEANHOST] sma_cross.pine 2015-01-01..2019-12-31 : 18 closed
-trades, net profit 20.7189 USD, max equity drawdown 0.3954 %, Calmar 0.1044, Sharpe 0.4555, Sortino 0.5946, goal
-fitness n/a`. The report has `main.testingPeriod` `02/01/2015 - 31/12/2019`, 1258 bars, `endingBalance`
-10020.71894435925, one open trade, `equity.equityDrawdownOnStart` 39.73468386866989 USD, `history.count` 18 and the
-parameters `input-1` 10 and `input-2` 30 (defaults). The goal fitness is not defined: 18 closed trades in 1303 trading
+Expected on 12.12.2026 (exit code 0, about 10 s): `[PINELEANHOST] sma_cross.pine 2015-01-01..2019-12-31 : 18 closed
+trades, net profit 20.721 USD, max equity drawdown 0.3952 %, Calmar 0.1031, Sharpe 0.4554, Sortino 0.5945, goal
+fitness n/a`. The report has `main.testingPeriod` `02/01/2015 - 31/12/2019`, 1258 bars, `endingBalance` 10020.72105,
+one open trade, `equity.equityDrawdownOnStart` 39.71783000000141 USD, `history.count` 18 and the parameters `input-1`
+10 and `input-2` 30 (defaults). The report's `main.netProfit` counts the closed trades (`endingBalance` less the
+initial balance); TradingView's `strategy.netprofit` in the host's log also takes the open trade's entry fee. The goal fitness is not defined: 18 closed trades in 1303 trading
 days, at least 60 needed (one per month; `<folder>/child1.lean/lean.log`).
 
 The walk-forward, 2 years in-sample and 6 months test, rolling, 9 sets per window ranked by the goal fitness, a last
-window without a test (the set to trade), three children at a time. The overfitting figures below hold for the first
-walk-forward of `sma_cross` on `AMEX:SPY`, an empty ledger (no folder
-`%LOCALAPPDATA%\Quantrosoft\OosGuard\trials\sma_cross`); every further procedure counts as one more trial.
+window without a test (the set to trade), three children at a time. The trial ledger is
+`%LOCALAPPDATA%\Quantrosoft\OosGuard\trials\sma_cross`: every further procedure (other windows, inputs or criteria)
+counts as one more trial and changes the overfitting figures below; running the same command again only adds its 55
+rows (measured 12.12.2026: the third run found 165 rows in 3 files and the same figures).
 
     tools/PineLeanHost/bin/Debug/PineLeanHost wfo --script=src/Pine/examples/sma_cross.pine \
         --bars=data/tradingview/SPY_1D.csv --ticker=SPY --prefix=AMEX --opt=input-1:2:4:1,input-2:6:10:2 \
         --start=01/01/2016 --end=31/12/2019 --wfo-is=2y --wfo-oos=6m --wfo-out=<folder>/wfo1 \
         --criteria=goal --optimizer=grid --parallel=3 --wfo-final
 
-Expected on 09.12.2026 (exit code 0; 506 s with `--parallel=1`, 162 to 220 s with `--parallel=3` without
-`--wfo-final`): 54 children, all with exit
+Expected on 12.12.2026 (exit code 0; 250 s with `--parallel=3`; 506 s with `--parallel=1` on 09.12.2026): 54
+children, all with exit
 code 0 (per window 9 in-sample passes and the base, and the test of the best set in windows 1 to 4), and
 `wfo_windows.csv`:
 
 | window | test | in-sample best fitness | best `input-1`/`input-2` | test net (USD) | test trades |
 |---|---|---|---|---|---|
-| 1 | 01/01/2018..30/06/2018 | 0.5367666921357399 | 2 / 6 | 5.308868782660284 | 9 |
-| 2 | 01/07/2018..31/12/2018 | 0.9152500579563929 | 2 / 6 | -12.055673462389677 | 10 |
-| 3 | 01/01/2019..30/06/2019 | 0.9479303989425368 | 2 / 10 | 14.788129493799715 | 6 |
-| 4 | 01/07/2019..31/12/2019 | 1.0033629891700626 | 2 / 10 | 10.076868977230333 | 4 |
-| 5 | none (in-sample 01/01/2018..31/12/2019) | 0.9873960737132885 | 2 / 10 | - | - |
+| 1 | 01/01/2018..30/06/2018 | 0.5352639101319779 | 2 / 6 | 5.317240000000311 | 9 |
+| 2 | 01/07/2018..31/12/2018 | 0.9151992004364782 | 2 / 6 | -12.040510000000722 | 10 |
+| 3 | 01/01/2019..30/06/2019 | 0.9479853269931297 | 2 / 10 | 14.798109999999724 | 6 |
+| 4 | 01/07/2019..31/12/2019 | 1.003382100477411 | 2 / 10 | 10.074640000000727 | 4 |
+| 5 | none (in-sample 01/01/2018..31/12/2019) | 0.9874320770943689 | 2 / 10 | - | - |
 
-`wfo_summary.json`: `windowsDone` 5, `oosBestNet` 18.118193791300655, `walkForwardEfficiency` 0.5142664760982623,
+`wfo_summary.json`: `windowsDone` 5, `oosBestNet` 18.14948000000004, `walkForwardEfficiency` 0.5151321584258624,
 `baseWindowsExcluded` 4 (the base is the script's defaults, whose provenance is the git commit that added the script,
 after every test window). Sets with fewer than one closed trade per month of their window show `-` as fitness (not
 ranked), as `input-1=3 input-2=10` and `input-1=4 input-2=10` in window 4. `overfit` (built with TdsCommons):
-`trialsProcedures` 1, `trialsSets` 10, `sharpeVariance` null, `periods` 520, `sharpeDaily` 0.04248386752808432,
-`skew` -1.0073697612921424, `kurt` 12.629271625843145, `expectedMaxSharpe` 0, `psr0` and `dsr` 0.8277739278673177,
-`minTrackRecordLength` 1572.035759614246, `pbo` null, `ledger.rows` 55 (54 evaluated sets and the stitched path) in
-one file. Every window has `w<NN>_winner.json` and `w<NN>_winner.json.provenance.json`; the last one runs from any
+`trialsProcedures` 1, `trialsSets` 10, `sharpeVariance` null, `periods` 520, `sharpeDaily` 0.04253465108783356,
+`skew` -1.0056382413298937, `kurt` 12.62592522571753, `expectedMaxSharpe` 0, `psr0` and `dsr` 0.8280634573176344,
+`minTrackRecordLength` 1568.2694464600384, `pbo` null, `ledger.rows` 55 per run (54 evaluated sets and the stitched
+path). Every window has `w<NN>_winner.json` and `w<NN>_winner.json.provenance.json`; the last one runs from any
 folder:
 
     src/Pine/PineLauncher/bin/Debug/QuantroLeanLauncher.Pine --config <folder>/wfo1/run_<...>/w05_winner.json
 
 Expected: exit code 0, the log has `[PINEHOST] input-1 'Fast length' = 2` and `input-2 'Slow length' = 10` and
-`572 closed and 1 open trades, 1145 fills mirrored; net profit 3.239437718199458 USD` over all 8522 bars.
+`572 closed and 1 open trades, 1145 fills mirrored; net profit 2.5167600000003176 USD` over all 8522 bars. Lean writes
+its results to the current folder.
 
 ## Reporting
 

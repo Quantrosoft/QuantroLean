@@ -297,11 +297,12 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>A booked price on the tick grid: floor(price / mintick + 0.5) * mintick (PyneCore lib/strategy
         /// _tick_snap, measured on BINANCE:BTCUSDT: every fill's entry and exit price and every open profit).</summary>
-        private double TickSnap(double price)
-        {
-            double tick = _c.Symbol.MinTick;
-            return double.IsNaN(price) || !(tick > 0) ? price : Math.Floor(price / tick + 0.5) * tick;
-        }
+        private double TickSnap(double price) => TickSnap(price, _c.Symbol.MinTick);
+
+        /// <summary><see cref="TickSnap(double)"/> for a symbol with minimum tick <paramref name="minTick"/>: the price
+        /// the emulator books a fill at and marks an open position at (the Lean host values Lean's holdings with it).</summary>
+        public static double TickSnap(double price, double minTick) =>
+            double.IsNaN(price) || !(minTick > 0) ? price : Math.Floor(price / minTick + 0.5) * minTick;
 
         public double AvgTradePercent(Func<StrategyTrade, bool> filter)
         {
@@ -1839,11 +1840,20 @@ namespace QuantroLean.Pine.Runtime
         /// more than float noise; from 1e7 up the integer tick count of the margin is compared with the equity rounded
         /// to a tick.
         /// </summary>
-        private bool ExceedsMargin(int dir, double qty, double price, double equity)
+        private bool ExceedsMargin(int dir, double qty, double price, double equity) => ExceedsMargin(dir, qty, price, equity, false);
+
+        /// <summary><see cref="ExceedsMargin(int, double, double, double)"/> against the equity at
+        /// <paramref name="price"/>, summed over the open trades only when a margin applies (a script whose orders stack
+        /// thousands of open trades summed them for every order).</summary>
+        private bool ExceedsMarginAtPrice(int dir, double qty, double price) => ExceedsMargin(dir, qty, price, 0, true);
+
+        private bool ExceedsMargin(int dir, double qty, double price, double equity, bool equityAtPrice)
         {
             double percent = dir < 0 ? Settings.MarginShort : Settings.MarginLong;
             if (percent <= 0 || qty <= 1e-12)
                 return false;
+            if (equityAtPrice)
+                equity = EquityAt(price);
             double needed = qty * price * _c.Symbol.PointValue * percent / 100;
             double tick = _c.Symbol.MinTick;
             if (equity >= 1e7 && tick > 0)
@@ -1957,7 +1967,10 @@ namespace QuantroLean.Pine.Runtime
             // goes to the same one; a script that names every entry and exit anew keeps one exit per signal, since an
             // exit stays after its position closed (758c5b9830b1: 342 to 406 s on SPY 1D when every exit went through every
             // group, 7.3 s now).
-            if (OpenTrades.Count == 0)
+            // Without an exit order nothing below can trigger: the grouping is skipped (a strategy that only adds
+            // entries keeps thousands of open trades, and grouping them on every call of a bar's walk was most of its
+            // run time).
+            if (OpenTrades.Count == 0 || _exits.Count == 0)
                 return best;
             var groups = OpenTrades.GroupBy(t => t.EntryId).ToList();
             var byEntry = new Dictionary<string, IGrouping<string, StrategyTrade>>(StringComparer.Ordinal);
@@ -2190,7 +2203,7 @@ namespace QuantroLean.Pine.Runtime
                 // (and its margin call trims it) when it reverses the bar-start position after a same-batch close, or
                 // when it fits against the bar-start position and only a same-bar fill pushed it over (PyneCore
                 // lib/strategy _process_at_bar_open, measured). Intrabar stop and limit entries are not judged at the fill.
-                if ((_marginBatch || gapped) && ExceedsMargin(o.Direction, Math.Abs(position + o.Direction * traded), price, EquityAt(price)))
+                if ((_marginBatch || gapped) && ExceedsMarginAtPrice(o.Direction, Math.Abs(position + o.Direction * traded), price))
                 {
                     bool reversalLeg = _batchCloseFilled && _barStartSize != 0 && o.Direction == -Math.Sign(_barStartSize);
                     bool stacks = position != _barStartSize
@@ -2227,7 +2240,7 @@ namespace QuantroLean.Pine.Runtime
                 // measured on TradingView, 512 cycles each, PyneCore lib/strategy _process_order).
                 double after = position + o.Direction * qtyOrder;
                 bool opens = position * o.Direction >= 0 || Math.Abs(after) > 1e-12 && Math.Sign(after) != Math.Sign(position);
-                if (opens && ExceedsMargin(o.Direction, Math.Abs(after), price, EquityAt(price))
+                if (opens && ExceedsMarginAtPrice(o.Direction, Math.Abs(after), price)
                     && (position == _barStartSize || ExceedsMargin(o.Direction, Math.Abs(_barStartSize + o.Direction * qtyOrder), price, _barStartEquity)))
                     return;
                 // One order, one commission over its quantity, also when it turns the position over.

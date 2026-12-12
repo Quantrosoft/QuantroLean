@@ -259,7 +259,9 @@ is refused (TradingView would have one), and so is a call site whose own stateme
 the call; a call site in a user function is a request instance per call of the function ("each request.*() instance in
 the code", section "Dynamic requests"), so each global call that reaches it is checked with its own slice (its own
 arguments) against the code after it up to the last such call. Call sites whose slices do
-not disturb each other share a child per target (a group of the `RequestPlan` the generator emits); when their slices
+not disturb each other and that name no different fixed targets share a child per target (a group of the
+`RequestPlan` the generator emits; a child runs the slices of all its group's members, so a group of different targets
+made each of its children run all of them); when their slices
 evaluate other request call sites, the members and those call sites must all name one fixed target (a string literal,
 `syminfo.tickerid`, `syminfo.ticker`, `timeframe.period`, or a global variable declared with an `input.*()` call and
 never assigned again), since a daily request feeding a daily member and a weekly
@@ -276,7 +278,9 @@ TradingView does not run there reads that value, and an `na` would stop it); the
 statement up to its call and every request in it, and `--fingerprints` compares the two runs (that reference grows
 with every earlier request call site, since each child evaluates all of them, so it serves scripts with a few of them).
 A child may request a
-timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four contexts deep. The
+timeframe below its own (the chart's daily bars inside a weekly child), and children nest up to four contexts deep. A
+child is run once per run, target, group and depth, whichever context requests it (what it computes depends on nothing
+else). The
 run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/PineFeeds` writes such feeds from
 Binance's published kline files.
 
@@ -558,9 +562,9 @@ exported with `tools/TradingViewBarDump` into `data/tradingview/` (data, not com
 
 Calmar, Sharpe and Sortino are computed by CoFu and the goal fitness by QuantroFitness, from Quantrosoft's TdsCommons
 library (`CoFu.Ratios.cs`, `EquityDrawdownWatermark.cs`, `EquityDrawdownWatermark.Ratios.cs`, `QuantroFitness.cs`):
-the host does not reimplement them. TdsCommons is not part of this repository; `PineHost.csproj` links those four
-files at build time when it finds them (MSBuild property `TdsCommonsDir`, default `<repository>/../../Lib/TdsCommons/`)
-and the build prints whether it did. The equity samples are the emulator's intrabar path; Calmar is the net profit
+the host does not reimplement them. Those files are in this repository at `src/Lib/TdsCommons` (MIT);
+`PineHost.csproj` links them at build time from the MSBuild property `TdsCommonsDir` (default `src/Lib/TdsCommons/`
+of this repository) and the build prints whether it found them. The equity samples are the emulator's intrabar path; Calmar is the net profit
 per year over the equity drawdown on the start balance, Sharpe and Sortino come from the daily equity P&L (Monday to
 Friday, cuts at 17:00 New York, a year of 260.89 trading days), and the goal fitness is the evenness of the closed
 trades' balance curve (Pearson r against time, the better of linear and logarithmic) plus smaller, saturating terms
@@ -602,12 +606,12 @@ result. `PineLeanHost wfo` is WfoCore's walk-forward with the tool as its `IWfoH
 `bars`, the parameters `input-<N>` with the defaults of the inputs manifest as base values, the equity drawdown read
 from the report (no print log), and every pass a `backtest` child (`--opt-engine=backtest`: WfoCore's own grid or
 genetic optimizer searches the `--opt` space), so it runs the same walk-forward as `ctrader-cli wfo` and `Nt8Cli wfo`.
-WfoCore is Quantrosoft's library, not part of this repository: `PineLeanHost.csproj` references it at build time when
-it finds it (`WfoCoreDir`, default `<repository>/../../Lib/WfoCore/`), else `wfo` reports that it is not available.
+WfoCore is Quantrosoft's walk-forward library, in this repository at `src/Lib/WfoCore` (MIT): `PineLeanHost.csproj`
+references it at build time (`WfoCoreDir`, default `src/Lib/WfoCore/`), else `wfo` reports that it is not available.
 Each window's chosen set becomes a file (`IWfoConfigWriter`, `PineWfoHost.ConfigWriter.cs`): the launcher's
 `config.json` with that set and absolute paths, `w<NN>_winner.json`, runnable from any folder with
 `QuantroLeanLauncher.Pine --config <file>`, next to WfoCore's provenance sidecar. Built with Quantrosoft's TdsCommons
-(`TdsCommonsDir`, linked, never copied), the host keeps the trial ledger (`IWfoTrialLedger`, `PineWfoHost.Ledger.cs`,
+(`TdsCommonsDir`, default `src/Lib/TdsCommons/`, linked, never copied), the host keeps the trial ledger (`IWfoTrialLedger`, `PineWfoHost.Ledger.cs`,
 TdsCommons `OosTrialLedger`): every evaluated set and the stitched test path are rows of the script's ledger, and
 `wfo_summary.json` gets `overfit` from TdsCommons CoFu (trials, Sharpe variance, expected maximum Sharpe, probabilistic
 and Deflated Sharpe ratio, minimum track record length; the probability of backtest overfitting is not computed).
@@ -686,41 +690,45 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   that is not documented in the reference
   manual names its evidence or says it is not measured yet; data a run does not have (a symbol or lower timeframe
   without a feed, fundamentals) is refused, never approximated.
-- Binder, third part (09.12.2026): Pine v1-v4 scripts are upgraded to v5 and library imports linked (above).
-  `tests/PineCompiler.BindTest` binds 6,455 of the 7,019 published scripts without a finding and
-  440 more with a library copy of unknown version; 124 are unsupported (most import a
-  library that is not in the library folder or whose copy is another version), none is an error. All 320 pineforge
-  strategies bind, and 746 of the 761 documentation examples, the other 5 importing libraries that are not
-  published or not collected, plus the ten examples TradingView shows as compilation errors, which the binder rejects
-  (`docs/TESTING.md`, step 11).
-- Code generator, Roslyn and run test (10.12.2026): every script that binds is translated to C#, compiled with Roslyn
-  and run on TradingView's 8522 daily SPY bars (`tests/PineCompiler.RunTest`). Of the 7,019 published scripts
-  5,009 run over every bar and 388 more with a library copy of unknown version
-  (950 strategies with 206,027 trades); 1,446 are refused for data this run does not have
-  (another symbol, a lower timeframe, financial data) or a setting whose effect is not measured yet;
-  51 stop on a Pine runtime error, 34 of them the script's or its library's own `runtime.error()`, 17 an error of a
-  built-in (a length of 0 or na, an array index, TradingView's collection limit, ...); 125 are unsupported (101 import
-  a library that no corpus holds or whose copy is another version, as in the binder; 15 give an argument twice with
-  different values; the rest are Pine v4 corners and other cases not measured on TradingView); none passes the time
-  limit. pineforge on the same bars: 297
-  of 320 run (85,544 trades); the 23 refused need bars of a lower timeframe this run does not have (16
-  `request.security` on a lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`). Documentation
-  examples: 652 of 761 run. No
-  script ends in a generator fault or a crash (`docs/TESTING.md`, step 12). On the bars of their own TradingView export
+- Binder, third part (09.12.2026; numbers of 12.12.2026): Pine v1-v4 scripts are upgraded to v5 and library imports
+  linked (above), with the library versions the scripts name fetched from TradingView (`tools/PineCorpus/facade.py`).
+  `tests/PineCompiler.BindTest` binds 6,998 of the 7,019 published scripts without a finding and 1 more with a
+  library copy of unknown version; 20 are unsupported (libraries TradingView does not serve, and Pine v4 constructs
+  it does not document), none is an error. All 320 pineforge strategies bind, and 747 of the 761 documentation
+  examples; 4 import libraries that are not published, and the ten examples TradingView shows as compilation errors
+  are rejected as expected (`docs/TESTING.md`, step 11).
+- Code generator, Roslyn and run test (numbers of 12.12.2026): every script that binds is translated to C#, compiled
+  with Roslyn and run on TradingView's 8522 daily SPY bars (`tests/PineCompiler.RunTest`). Of the 7,019 published
+  scripts 5,468 run over every bar and 1 more with a library copy of unknown version (961 strategies with 207,151
+  trades); 1,462 are refused for data this run does not have (another symbol 837, a lower timeframe 366, financial
+  and other non-price data 113) or a setting whose effect is not measured on TradingView yet (146); 51 stop on a Pine
+  runtime error, 34 of them the script's or its library's own `runtime.error()`, 17 an error of a built-in (a length
+  of 0 or na, an array index, TradingView's collection limit, ...); 37 are unsupported (libraries TradingView does
+  not serve, an argument given twice with different values, Pine v4 corners); none passes the time limit. pineforge
+  on the same bars: 297 of 320 run (85,544 trades); the 23 refused need bars of a lower timeframe this run does not
+  have (16 `request.security` on a lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`).
+  Documentation examples: 653 of 761 run; the one past the time limit is TradingView's own example of a loop that
+  runs too long. No script ends in a generator fault or a crash. Before a change of the generator or the runtime is
+  committed, every script's outputs are compared with the previous build's (`--fingerprints`; `docs/TESTING.md`,
+  step 12). On the bars of their own TradingView export
   the pineforge probes are checked trade for trade against TradingView's lists: 307 exact, 1 close, 1 differs, 3
   skipped (`docs/TESTING.md`, step 12).
-- Lean host (09.12.2026): `src/Pine/examples/sma_cross.pine` on TradingView's 8522 daily SPY bars runs through Lean
-  with exit code 0: 141 trades, 282 fills mirrored, Lean's equity equal to the emulator's on every bar (largest
-  difference 1.8e-12 USD), equity drawdown 80.10 USD measured on the intrabar path against TradingView's 80.10 USD
-  (`docs/TESTING.md`, step 13).
-- Optimizer (09.12.2026): QuantroLean's optimizer searches `sma_cross.pine`'s two inputs for the highest goal
+- Lean host (numbers of 12.12.2026): `src/Pine/examples/sma_cross.pine` on TradingView's 8522 daily SPY bars runs
+  through Lean with exit code 0: 141 trades, 282 fills mirrored, Lean's equity equal to the emulator's on every bar
+  (largest difference 3.6e-12 USD), equity drawdown 80.09 USD measured on the intrabar path (`docs/TESTING.md`, step
+  13). Quantrosoft's Turn of the Month strategy on the same bars: 406 trades, 812 fills mirrored, largest difference
+  5.5e-11 USD, goal fitness 0.9987.
+- Optimizer (12.12.2026): QuantroLean's optimizer searches `sma_cross.pine`'s two inputs for the highest goal
   fitness, 9 of 9 backtests (`docs/TESTING.md`, step 14).
-- Walk-forward (09.12.2026, `tools/PineLeanHost`): `sma_cross.pine` on the daily SPY bars, 01/01/2016 to 31/12/2019,
+- Walk-forward (12.12.2026, `tools/PineLeanHost`): `sma_cross.pine` on the daily SPY bars, 01/01/2016 to 31/12/2019,
   2 years in-sample, 6 months test, 9 sets per window ranked by the goal fitness, and a last window without a test: 5
   windows, 54 backtest children, exit code 0, walk-forward efficiency 0.51, Deflated Sharpe ratio 0.83 of the stitched
   test path (one procedure, 520 daily periods); the last window's file runs from another folder with the chosen set
   over all 8522 bars, exit code 0 (`docs/TESTING.md`, step 15).
-- The per-bar and trade-by-trade verification against TradingView's exports is design only (this document).
+- Against TradingView itself: the pineforge probes trade for trade (above), and Quantrosoft's Turn of the Month
+  strategy on TradingView's BATS:SPY 1D chart, whose 405 trades and the 42 lines of its Pine log (net profit
+  21314.83528, max drawdown 2375.966635, the sums of squares of its daily results) are identical to TradingView's
+  (09.12.2026). The per-bar check of plots against TradingView's chart export is design only (this document).
 
 ## License
 
