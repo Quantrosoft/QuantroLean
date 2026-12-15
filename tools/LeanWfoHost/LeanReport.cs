@@ -71,7 +71,19 @@ namespace QuantroLean.Lean.WfoHost
             List<LeanResult.ClosedTrade> closed = result.Trades;
             double initial = !double.IsNaN(result.StartEquity) ? result.StartEquity
                 : (result.Equity.Count > 0 ? result.Equity[0].Open : 10000.0);
-            double net = closed.Sum(t => t.ProfitLoss);
+            // Net of fees: Lean's per-trade profitLoss is gross (fees apart), so the realized net is the sum of each
+            // trade's NetProfit (gross minus its fees). Lean writes each profitLoss rounded to 2 decimals, so that sum
+            // drifts over many trades; when the account is flat at the end, endEquity - startEquity is the exact net
+            // (no drift), so use it there. A real open position moves endEquity far more than the rounding, so then
+            // keep the realized sum.
+            double realizedNet = closed.Sum(t => t.NetProfit);
+            double net = realizedNet;
+            if (!double.IsNaN(result.StartEquity) && !double.IsNaN(result.EndEquity))
+            {
+                double equityNet = result.EndEquity - result.StartEquity;
+                if (Math.Abs(equityNet - realizedNet) <= Math.Max(1.0, closed.Count * 0.01))
+                    net = equityNet;
+            }
             double endingBalance = initial + net;
             double endingEquity = result.Equity.Count > 0 ? result.Equity[^1].Close : endingBalance;
 
@@ -86,7 +98,7 @@ namespace QuantroLean.Lean.WfoHost
             double balance = initial, high = initial, balanceFall = 0, balanceFallPercent = 0;
             foreach (var t in closed.OrderBy(t => t.ExitUtc))
             {
-                balance += t.ProfitLoss;
+                balance += t.NetProfit;
                 high = Math.Max(high, balance);
                 double fall = high - balance;
                 balanceFall = Math.Max(balanceFall, fall);
@@ -119,8 +131,8 @@ namespace QuantroLean.Lean.WfoHost
                 Number(w, "endingEquity", endingEquity);
                 Number(w, "netProfit", net);
                 w.WriteNumber("totalTrades", closed.Count);
-                w.WriteNumber("winningTrades", closed.Count(t => t.ProfitLoss > 0));
-                w.WriteNumber("losingTrades", closed.Count(t => t.ProfitLoss < 0));
+                w.WriteNumber("winningTrades", closed.Count(t => t.NetProfit > 0));
+                w.WriteNumber("losingTrades", closed.Count(t => t.NetProfit < 0));
                 Number(w, "profitFactor", ProfitFactor(closed));
                 w.WriteNumber("openTrades", 0);
                 w.WriteNumber("barsCount", result.Equity.Count);
@@ -130,11 +142,11 @@ namespace QuantroLean.Lean.WfoHost
                 var longs = closed.Where(t => t.DirectionLong).ToList();
                 var shorts = closed.Where(t => !t.DirectionLong).ToList();
                 AllLongShort(w, "totalTrades", closed.Count, longs.Count, shorts.Count);
-                AllLongShort(w, "winningTrades", closed.Count(t => t.ProfitLoss > 0), longs.Count(t => t.ProfitLoss > 0), shorts.Count(t => t.ProfitLoss > 0));
-                AllLongShort(w, "losingTrades", closed.Count(t => t.ProfitLoss < 0), longs.Count(t => t.ProfitLoss < 0), shorts.Count(t => t.ProfitLoss < 0));
+                AllLongShort(w, "winningTrades", closed.Count(t => t.NetProfit > 0), longs.Count(t => t.NetProfit > 0), shorts.Count(t => t.NetProfit > 0));
+                AllLongShort(w, "losingTrades", closed.Count(t => t.NetProfit < 0), longs.Count(t => t.NetProfit < 0), shorts.Count(t => t.NetProfit < 0));
                 AllLongShort(w, "profitFactor", ProfitFactor(closed), ProfitFactor(longs), ProfitFactor(shorts));
                 AllLongShort(w, "averageTrade", Average(closed), Average(longs), Average(shorts));
-                AllLongShort(w, "netProfit", net, longs.Sum(t => t.ProfitLoss), shorts.Sum(t => t.ProfitLoss));
+                AllLongShort(w, "netProfit", net, longs.Sum(t => t.NetProfit), shorts.Sum(t => t.NetProfit));
                 AllLongShort(w, "commission", closed.Sum(t => t.TotalFees), longs.Sum(t => t.TotalFees), shorts.Sum(t => t.TotalFees));
                 if (ratios.Available)
                 {
@@ -174,7 +186,7 @@ namespace QuantroLean.Lean.WfoHost
                 foreach (LeanResult.EquityPoint pt in result.Equity)
                 {
                     while (exitIdx < exits.Count && exits[exitIdx].ExitUtc <= pt.Utc)
-                        runningBalance += exits[exitIdx++].ProfitLoss;
+                        runningBalance += exits[exitIdx++].NetProfit;
                     w.WriteStartObject();
                     w.WriteNumber("timestamp", ToMs(pt.Utc));
                     Number(w, "balance", runningBalance);
@@ -232,8 +244,8 @@ namespace QuantroLean.Lean.WfoHost
                     Number(w, "volume", t.Quantity);
                     Number(w, "entryPrice", t.EntryPrice);
                     Number(w, "closePrice", t.ExitPrice);
-                    Number(w, "net", t.ProfitLoss);
-                    Number(w, "gross", t.ProfitLoss + t.TotalFees);
+                    Number(w, "net", t.NetProfit);
+                    Number(w, "gross", t.ProfitLoss);
                     Number(w, "commissions", t.TotalFees);
                     w.WriteString("label", n.ToString(ic));
                     w.WriteEndObject();
@@ -282,7 +294,7 @@ namespace QuantroLean.Lean.WfoHost
 
             DateTime[] entries = result.Trades.Select(t => t.EntryUtc).ToArray();
             DateTime[] exits = result.Trades.Select(t => t.ExitUtc).ToArray();
-            double[] pnls = result.Trades.Select(t => t.ProfitLoss).ToArray();
+            double[] pnls = result.Trades.Select(t => t.NetProfit).ToArray();
             double evenness = QuantroFitness.EvennessPearson(entries, exits, pnls, initial);
             double winners = QuantroFitness.WinnersPerMonth(entries, exits, pnls);
             double goal = QuantroFitness.GoalFitness(evenness, calmar, winners, result.Trades.Count, tradingDays);
@@ -305,13 +317,13 @@ namespace QuantroLean.Lean.WfoHost
 
         private static double ProfitFactor(IReadOnlyCollection<LeanResult.ClosedTrade> trades)
         {
-            double won = trades.Where(t => t.ProfitLoss > 0).Sum(t => t.ProfitLoss);
-            double lost = -trades.Where(t => t.ProfitLoss < 0).Sum(t => t.ProfitLoss);
+            double won = trades.Where(t => t.NetProfit > 0).Sum(t => t.NetProfit);
+            double lost = -trades.Where(t => t.NetProfit < 0).Sum(t => t.NetProfit);
             return lost > 0 ? won / lost : double.NaN;
         }
 
         private static double Average(IReadOnlyCollection<LeanResult.ClosedTrade> trades) =>
-            trades.Count > 0 ? trades.Sum(t => t.ProfitLoss) / trades.Count : double.NaN;
+            trades.Count > 0 ? trades.Sum(t => t.NetProfit) / trades.Count : double.NaN;
 
         private static void WriteParamValue(Utf8JsonWriter w, string value, CultureInfo ic)
         {

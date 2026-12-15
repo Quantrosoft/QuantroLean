@@ -464,13 +464,16 @@ One backtest, the C# example (paths are relative to the launcher folder, so `--a
         --algorithm-language=CSharp --algorithm-location=QuantroLeanAlgo.CSharp.dll \
         --report-json=<folder>/csharp.json --start=07/10/2013 --end=11/10/2013
 
-Expected on 15.12.2026 (exit code 0, about 7 s): `[LEANWFOHOST] SmaCrossoverAlgorithm (CSharp) 2013-10-07..2013-10-11:
-42 closed trades, net profit 176.88 USD, equity drawdown on start 1792.8125 USD, Calmar 5.148, Sharpe -0.5362, Sortino
--0.8451, goal fitness -0.0408`. The report has `main.netProfit` 176.88 (symbol SPY, currency USD),
-`tradeStatistics.equityRatios` with `calmar` 5.147970417590076, `sharpeDaily` -0.5361637148992114, `sortinoDaily`
--0.8451181793802518, `drawdownOnStart` 1792.8125, `tradingDays` 5 and `periods.daily` (5 days), `equity` with 396
-`points`, `maxEquityDrawdownAbsolute` 1792.8125, `maxEquityDrawdownPercent` 1.7860838933137526 and `equitySamples`
-1584, `parameters` `wfo-start` 2013-10-07 / `wfo-end` 2013-10-11, and `history.count` 42. The Python example gives the
+Expected on 15.12.2026 (exit code 0, about 4 s): `[LEANWFOHOST] SmaCrossoverAlgorithm (CSharp) 2013-10-07..2013-10-11:
+42 closed trades, net profit -110.8033 USD, equity drawdown on start 1792.8125 USD, Calmar -3.2249, Sharpe -0.5362,
+Sortino -0.8451, goal fitness -0.3443`. The net profit is net of fees: the 42 trades' gross profit/loss sums to 176.88
+USD and the commission to 287.68 USD, so the net is -110.80 — this example is a loser once fees are paid, and Calmar is
+negative. The report has `main.netProfit` -110.8033 (symbol SPY, currency USD), `tradeStatistics.netProfit.all`
+-110.8033 and `commission.all` 287.68, `tradeStatistics.equityRatios` with `calmar` -3.22485363280957, `sharpeDaily`
+-0.5361637148992114, `sortinoDaily` -0.8451181793802518, `drawdownOnStart` 1792.8125, `tradingDays` 5 and
+`periods.daily` (5 days), `equity` with 396 `points`, `maxEquityDrawdownAbsolute` 1792.8125, `maxEquityDrawdownPercent`
+1.7860838933137526 and `equitySamples` 1584, `parameters` `wfo-start` 2013-10-07 / `wfo-end` 2013-10-11, and
+`history.count` 42. The Python example gives the
 same figures (set `PYTHONNET_PYDLL` first, about 20 s):
 
     tools/LeanWfoHost/bin/Debug/LeanWfoHost backtest --algorithm-type-name=SmaCrossoverAlgorithm \
@@ -490,9 +493,12 @@ Expected on 15.12.2026 (exit code 0; C# about 55 s, Python about 230 s with `--p
 exit code 0 (per window 2 in-sample passes; the test of the best set in windows 1 to 3; the in-sample base is recycled
 from the matching in-sample pass, and the out-of-sample base is excluded because the C# DLL has no git provenance, so
 its "seen" interval overlaps every test), `w01_winner.json` to `w04_winner.json` each with a `.provenance.json`
-sidecar, and the window table:
+sidecar, and the window table. The window structure and the eleven child backtests do not depend on fees, but the `test
+best net` column and the `overfit` figures below were measured on 15.12.2026 before the net-of-fees fix and are gross;
+after the fix the per-window net and the goal fitness are net of fees, so the chosen set per window and these numbers
+are to be re-measured on the next walk-forward run (this maintenance session runs none):
 
-| window | test | best parameters | test best net (USD) |
+| window | test | best parameters | test best net (USD, gross — see note above) |
 |---|---|---|---|
 | 1 | 09/10/2013..09/10/2013 | fast-period=10 | -347.05 |
 | 2 | 10/10/2013..10/10/2013 | fast-period=5 | 462.54 |

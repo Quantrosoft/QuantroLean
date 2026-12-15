@@ -90,9 +90,15 @@ namespace QuantroLean.Lean.WfoHost
             public double ExitPrice { get; }
             public double Quantity { get; }
             public bool DirectionLong { get; }
-            /// <summary>The net profit of the trade (Lean's profitLoss is net of fees).</summary>
+            /// <summary>Lean's gross profit/loss of the trade: the price result only, fees NOT taken out (Lean keeps the
+            /// fees apart, in <see cref="TotalFees"/>, and documents Trade.ProfitLoss as the gross figure). The net
+            /// result is <see cref="NetProfit"/>.</summary>
             public double ProfitLoss { get; }
+            /// <summary>The trade's total fees (commission and the rest), as Lean's totalFees, a cost.</summary>
             public double TotalFees { get; }
+            /// <summary>The net profit of the trade: the gross <see cref="ProfitLoss"/> with its <see cref="TotalFees"/>
+            /// taken out. This is the figure the report, the ratios (Calmar) and the fitness use.</summary>
+            public double NetProfit => ProfitLoss - TotalFees;
         }
 
         /// <summary>Reads the result JSON at <paramref name="path"/>. Throws when the file is missing or not JSON.</summary>
