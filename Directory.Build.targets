@@ -1,0 +1,52 @@
+<!--
+  MIT License
+  Copyright (c) 2026 Quantrosoft Pte. Ltd.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<Project>
+  <!--
+    Repository-wide MSBuild targets.
+
+    Ship QuantroLean's trimmed AlgorithmImports.py in every output folder, overwriting Lean's own.
+
+    A Python algorithm begins with "from AlgorithmImports import *". The QuantConnect.Common NuGet package carries Lean's
+    own AlgorithmImports.py as a content file and copies it into every project's output folder; that file imports
+    QuantConnect.Research, QuantConnect.Securities.IndexOption and QuantConnect.Indicators.CandlestickPatterns, which
+    QuantroLean does not ship. An algorithm inside src/Algorithms/QuantroLeanAlgo.Python finds the trimmed copy next to
+    it, but a Python algorithm loaded from OUTSIDE the repository has no AlgorithmImports.py in its own folder and so
+    falls back to the one in the launcher's output folder - Lean's - and fails with "No module named 'QuantConnect.Research'".
+
+    So after every build, where the NuGet package placed an AlgorithmImports.py in the output, replace it with the
+    trimmed one (src/Algorithms/QuantroLeanAlgo.Python/AlgorithmImports.py, the single source, MIT). The Exists condition
+    limits this to the output folders that actually received Lean's file, and it runs after Build (so after the package's
+    own content-file copy). Then any Lean Python algorithm - the examples and a user's own, in Kita or elsewhere - runs
+    on QuantroLean.
+  -->
+  <Target Name="QuantroLeanShipTrimmedAlgorithmImports"
+          AfterTargets="Build"
+          Condition="Exists('$(OutDir)AlgorithmImports.py')">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)src\Algorithms\QuantroLeanAlgo.Python\AlgorithmImports.py"
+          DestinationFiles="$(OutDir)AlgorithmImports.py"
+          OverwriteReadOnlyFiles="true"
+          SkipUnchangedFiles="true"
+          Retries="3"
+          RetryDelayMilliseconds="300" />
+  </Target>
+</Project>

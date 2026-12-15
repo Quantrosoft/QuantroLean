@@ -108,7 +108,10 @@ interest-rate curve, so the results are unaffected.
 
 Python algorithms: set `"algorithm-language"` to `"Python"` and `"algorithm-location"` to the `.py` file; both
 lines are prepared in `config.json`. Lean needs Python 3.11 and the environment variable `PYTHONNET_PYDLL`, see
-Lean's [Algorithm.Python/readme.md](https://github.com/QuantConnect/Lean/blob/master/Algorithm.Python/readme.md).
+Lean's [Algorithm.Python/readme.md](https://github.com/QuantConnect/Lean/blob/master/Algorithm.Python/readme.md). A
+Python algorithm begins with `from AlgorithmImports import *`; QuantroLean ships its own trimmed `AlgorithmImports.py`
+in every output folder (it leaves out `QuantConnect.Research` and two more namespaces this repository does not ship),
+so a Python algorithm located anywhere — the examples, or your own `.py` outside the repository — runs the same.
 
 Optimization:
 

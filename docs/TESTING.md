@@ -450,9 +450,13 @@ overfitting measures ...`). Build it and the launcher in the same configuration:
 A Lean algorithm sets its own backtest period in `Initialize`, so `--start` / `--end` reach it as the parameters
 `wfo-start` / `wfo-end` (`yyyy-MM-dd`); both example algorithms read them (`SmaCrossoverAlgorithm` in C# and Python). A
 Python run also needs Lean's embedded Python runtime: Python 3.11 with `pandas`/`numpy`, and `PYTHONNET_PYDLL` set to its
-`python311.dll` (a C# run needs neither). The sample data (step 2) has SPY minute bars for 07.10.2013 to 11.10.2013
-only, so these smokes use that span with tiny windows; they prove the mechanism end to end, not meaningful figures (the
-`tools/LeanWfoHost/README.md` example shows a realistic 2y/6m run on your own data).
+`python311.dll` (a C# run needs neither). A Python algorithm located outside the repository runs the same: QuantroLean
+ships its trimmed `AlgorithmImports.py` in every output folder (`Directory.Build.targets`), so a `.py` whose own folder
+has no `AlgorithmImports.py` does not fall back to Lean's (which imports `QuantConnect.Research`, not shipped) — to
+check, run the C# command with `--algorithm-language=Python` and `--algorithm-location=<absolute path to a .py outside
+the repo>`. The sample data (step 2) has SPY minute bars for 07.10.2013 to 11.10.2013 only, so these smokes use that
+span with tiny windows; they prove the mechanism end to end, not meaningful figures (the `tools/LeanWfoHost/README.md`
+example shows a realistic 2y/6m run on your own data).
 
 One backtest, the C# example (paths are relative to the launcher folder, so `--algorithm-location` is the bare DLL name):
 
