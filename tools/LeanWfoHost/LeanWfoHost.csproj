@@ -1,0 +1,86 @@
+<!--
+  MIT License
+  Copyright (c) 2026 Quantrosoft Pte. Ltd.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    LeanWfoHost: backtests and walk-forwards of ANY C# or Python Lean algorithm through QuantroLeanLauncher.
+    `backtest` runs one backtest and leaves Quantrosoft's backtest report, built from Lean's own result JSON
+    (Calmar, Sharpe, Sortino via CoFu, goal fitness via QuantroFitness, the equity drawdown on the start balance);
+    `wfo` is Quantrosoft's walk-forward engine WfoCore with this tool as its host, each of its backtests a
+    `backtest` child. The sibling of tools/PineLeanHost for Lean's own algorithms. See README.md in this folder.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RootNamespace>QuantroLean.Lean.WfoHost</RootNamespace>
+    <AssemblyName>LeanWfoHost</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Description>QuantroLean: backtests and walk-forwards of a C# or Python Lean algorithm</Description>
+  </PropertyGroup>
+  <!--
+    The walk-forward is Quantrosoft's WfoCore library, an in-repo project at src/Lib/WfoCore. It is referenced, never
+    copied, from WfoCoreDir (default: src/Lib/WfoCore in this repository; override it with -p:WfoCoreDir=<folder>/).
+  -->
+  <PropertyGroup>
+    <WfoCoreDir Condition="'$(WfoCoreDir)' == ''">$(MSBuildThisFileDirectory)..\..\src\Lib\WfoCore\</WfoCoreDir>
+    <LeanWfoHostWfo Condition="Exists('$(WfoCoreDir)WfoCore.csproj')">true</LeanWfoHostWfo>
+    <DefineConstants Condition="'$(LeanWfoHostWfo)' == 'true'">$(DefineConstants);WFOCORE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LeanWfoHostWfo)' == 'true'">
+    <ProjectReference Include="$(WfoCoreDir)WfoCore.csproj" />
+  </ItemGroup>
+  <!--
+    Quantrosoft's report figures (Calmar, Sharpe, Sortino, goal fitness, the daily equity P&L and the equity drawdown
+    on the start balance) are TdsCommons: the files are linked, never copied, from TdsCommonsDir (default:
+    src/Lib/TdsCommons in this repository; override it with -p:TdsCommonsDir=<folder>/). Without them `backtest`
+    still writes the report (trades and the equity curve), only the equityRatios are left out.
+  -->
+  <PropertyGroup>
+    <TdsCommonsDir Condition="'$(TdsCommonsDir)' == ''">$(MSBuildThisFileDirectory)..\..\src\Lib\TdsCommons\</TdsCommonsDir>
+    <LeanWfoHostCofu Condition="Exists('$(TdsCommonsDir)EquityDrawdownWatermark.cs') And Exists('$(TdsCommonsDir)EquityDrawdownWatermark.Ratios.cs') And Exists('$(TdsCommonsDir)CoFu.Ratios.cs') And Exists('$(TdsCommonsDir)QuantroFitness.cs')">true</LeanWfoHostCofu>
+    <DefineConstants Condition="'$(LeanWfoHostCofu)' == 'true'">$(DefineConstants);TDSCOMMONS_COFU</DefineConstants>
+    <LeanWfoHostLedger Condition="'$(LeanWfoHostWfo)' == 'true' And '$(LeanWfoHostCofu)' == 'true' And Exists('$(TdsCommonsDir)OosTrialLedger.cs') And Exists('$(TdsCommonsDir)CoFu.Overfit.cs')">true</LeanWfoHostLedger>
+    <DefineConstants Condition="'$(LeanWfoHostLedger)' == 'true'">$(DefineConstants);TDSCOMMONS_LEDGER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LeanWfoHostCofu)' == 'true'">
+    <Compile Include="$(TdsCommonsDir)EquityDrawdownWatermark.cs" Link="TdsCommons\EquityDrawdownWatermark.cs" />
+    <Compile Include="$(TdsCommonsDir)EquityDrawdownWatermark.Ratios.cs" Link="TdsCommons\EquityDrawdownWatermark.Ratios.cs" />
+    <Compile Include="$(TdsCommonsDir)CoFu.Ratios.cs" Link="TdsCommons\CoFu.Ratios.cs" />
+    <Compile Include="$(TdsCommonsDir)QuantroFitness.cs" Link="TdsCommons\QuantroFitness.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LeanWfoHostLedger)' == 'true'">
+    <Compile Include="$(TdsCommonsDir)OosTrialLedger.cs" Link="TdsCommons\OosTrialLedger.cs" />
+    <Compile Include="$(TdsCommonsDir)CoFu.Overfit.cs" Link="TdsCommons\CoFu.Overfit.cs" />
+  </ItemGroup>
+  <Target Name="ReportLeanWfoHost" BeforeTargets="CoreCompile">
+    <Message Importance="high" Condition="'$(LeanWfoHostWfo)' == 'true'" Text="LeanWfoHost: walk-forward from WfoCore in $(WfoCoreDir)" />
+    <Message Importance="high" Condition="'$(LeanWfoHostWfo)' != 'true'" Text="LeanWfoHost: WfoCore not found in $(WfoCoreDir): wfo not available" />
+    <Message Importance="high" Condition="'$(LeanWfoHostCofu)' == 'true'" Text="LeanWfoHost: report ratios (Calmar, Sharpe, Sortino, goal fitness) from TdsCommons in $(TdsCommonsDir)" />
+    <Message Importance="high" Condition="'$(LeanWfoHostCofu)' != 'true'" Text="LeanWfoHost: TdsCommons not found in $(TdsCommonsDir): the report carries no equityRatios" />
+    <Message Importance="high" Condition="'$(LeanWfoHostLedger)' == 'true'" Text="LeanWfoHost: trial ledger and overfitting measures from TdsCommons in $(TdsCommonsDir)" />
+    <Message Importance="high" Condition="'$(LeanWfoHostWfo)' == 'true' And '$(LeanWfoHostLedger)' != 'true'" Text="LeanWfoHost: no trial ledger (needs TdsCommons OosTrialLedger.cs and CoFu.Overfit.cs), overfit not measured" />
+  </Target>
+</Project>

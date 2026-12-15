@@ -436,6 +436,72 @@ Expected: exit code 0, the log has `[PINEHOST] input-1 'Fast length' = 2` and `i
 `572 closed and 1 open trades, 1145 fills mirrored; net profit 2.5167600000003176 USD` over all 8522 bars. Lean writes
 its results to the current folder.
 
+## 16. Walk-forward of a C# or Python Lean algorithm (needs step 2's data)
+
+`tools/LeanWfoHost` is the Lean sibling of `tools/PineLeanHost` (step 15): `backtest` runs one backtest of a C# or
+Python Lean algorithm through `QuantroLeanLauncher` and writes Quantrosoft's report; `wfo` is the same WfoCore
+walk-forward with this tool as its host, every pass a `LeanWfoHost backtest` child (the build prints `LeanWfoHost:
+walk-forward from WfoCore in ...` and, with `TdsCommonsDir`, `... report ratios ...` and `... trial ledger and
+overfitting measures ...`). Build it and the launcher in the same configuration:
+
+    dotnet build src/Lean/QuantroLeanLauncher/QuantroLeanLauncher.csproj
+    dotnet build tools/LeanWfoHost/LeanWfoHost.csproj
+
+A Lean algorithm sets its own backtest period in `Initialize`, so `--start` / `--end` reach it as the parameters
+`wfo-start` / `wfo-end` (`yyyy-MM-dd`); both example algorithms read them (`SmaCrossoverAlgorithm` in C# and Python). A
+Python run also needs Lean's embedded Python runtime: Python 3.11 with `pandas`/`numpy`, and `PYTHONNET_PYDLL` set to its
+`python311.dll` (a C# run needs neither). The sample data (step 2) has SPY minute bars for 07.10.2013 to 11.10.2013
+only, so these smokes use that span with tiny windows; they prove the mechanism end to end, not meaningful figures (the
+`tools/LeanWfoHost/README.md` example shows a realistic 2y/6m run on your own data).
+
+One backtest, the C# example (paths are relative to the launcher folder, so `--algorithm-location` is the bare DLL name):
+
+    tools/LeanWfoHost/bin/Debug/LeanWfoHost backtest --algorithm-type-name=SmaCrossoverAlgorithm \
+        --algorithm-language=CSharp --algorithm-location=QuantroLeanAlgo.CSharp.dll \
+        --report-json=<folder>/csharp.json --start=07/10/2013 --end=11/10/2013
+
+Expected on 15.12.2026 (exit code 0, about 7 s): `[LEANWFOHOST] SmaCrossoverAlgorithm (CSharp) 2013-10-07..2013-10-11:
+42 closed trades, net profit 176.88 USD, equity drawdown on start 1792.8125 USD, Calmar 5.148, Sharpe -0.5362, Sortino
+-0.8451, goal fitness -0.0408`. The report has `main.netProfit` 176.88 (symbol SPY, currency USD),
+`tradeStatistics.equityRatios` with `calmar` 5.147970417590076, `sharpeDaily` -0.5361637148992114, `sortinoDaily`
+-0.8451181793802518, `drawdownOnStart` 1792.8125, `tradingDays` 5 and `periods.daily` (5 days), `equity` with 396
+`points`, `maxEquityDrawdownAbsolute` 1792.8125, `maxEquityDrawdownPercent` 1.7860838933137526 and `equitySamples`
+1584, `parameters` `wfo-start` 2013-10-07 / `wfo-end` 2013-10-11, and `history.count` 42. The Python example gives the
+same figures (set `PYTHONNET_PYDLL` first, about 20 s):
+
+    tools/LeanWfoHost/bin/Debug/LeanWfoHost backtest --algorithm-type-name=SmaCrossoverAlgorithm \
+        --algorithm-language=Python --algorithm-location=../../../../Algorithms/QuantroLeanAlgo.Python/SmaCrossoverAlgorithm.py \
+        --report-json=<folder>/python.json --start=07/10/2013 --end=11/10/2013
+
+The walk-forward, 2 days in-sample and 1 day test, rolling, 2 sets per window (`fast-period` 5 and 10) ranked by the
+goal fitness, a last window without a test (the set to trade). Add `--algorithm-language=Python` and the `.py` location
+for the Python run (its figures are identical):
+
+    tools/LeanWfoHost/bin/Debug/LeanWfoHost wfo --algorithm-type-name=SmaCrossoverAlgorithm \
+        --algorithm-language=CSharp --algorithm-location=QuantroLeanAlgo.CSharp.dll --opt=fast-period:5:10:5 \
+        --start=07/10/2013 --end=11/10/2013 --wfo-is=2d --wfo-oos=1d --wfo-step=1d --wfo-final \
+        --criteria=goal --optimizer=grid --parallel=1 --wfo-out=<folder>/wfo1
+
+Expected on 15.12.2026 (exit code 0; C# about 55 s, Python about 230 s with `--parallel=1`): 11 child backtests, all
+exit code 0 (per window 2 in-sample passes; the test of the best set in windows 1 to 3; the in-sample base is recycled
+from the matching in-sample pass, and the out-of-sample base is excluded because the C# DLL has no git provenance, so
+its "seen" interval overlaps every test), `w01_winner.json` to `w04_winner.json` each with a `.provenance.json`
+sidecar, and the window table:
+
+| window | test | best parameters | test best net (USD) |
+|---|---|---|---|
+| 1 | 09/10/2013..09/10/2013 | fast-period=10 | -347.05 |
+| 2 | 10/10/2013..10/10/2013 | fast-period=5 | 462.54 |
+| 3 | 11/10/2013..11/10/2013 | fast-period=5 | 18.15 |
+| 4 | live (no test) | fast-period=10 | - |
+
+The in-sample fitness of windows 1 and 2 is a huge negative number: one trading day of returns makes Sharpe and the goal
+fitness degenerate — an artefact of the one-day windows, not a fault. `overfit` on the stitched test path (TdsCommons
+CoFu, first run of this algorithm): `trialsProcedures` 1, `trialsSets` 11, Sharpe 0.0987 per period over 3 periods,
+`expectedMaxSharpe` 0, `psr0` and `dsr` 0.5550, `minTrackRecordLength` 283.9561, `pbo` null, `ledger` 12 rows in 1 file
+(11 evaluated sets and the stitched path). A second run of either language adds another procedure (the C# and Python
+smokes together show `trialsProcedures` 2, `ledger` 24 rows in 2 files, the same `dsr` 0.5550).
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

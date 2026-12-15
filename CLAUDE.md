@@ -47,6 +47,10 @@ See the feature table in `README.md`. In short:
   timeframes and symbols, for `request.security()`) from published exchange data. `tools/PineCorpus` collects every
   freely obtainable Pine script (GitHub, Hugging Face) into a working folder outside the repository and reports the
   parse test per source.
+- **Walk-forward and backtests of a C# or Python Lean algorithm with Quantrosoft's report** (`tools/LeanWfoHost`): one
+  backtest or a WfoCore walk-forward of any Lean algorithm, every pass driven through `QuantroLeanLauncher`, with the
+  trades/equity-drawdown report, Calmar/Sharpe/Sortino (CoFu), goal fitness (QuantroFitness), per-window winner configs
+  and the trial ledger with the Deflated Sharpe ratio — the Lean sibling of `tools/PineLeanHost`.
 
 ## Build
 
@@ -230,6 +234,29 @@ Every pass is a `PineLeanHost backtest` child that writes Quantrosoft's backtest
 `QuantroLeanLauncher.Pine --config <file>`; built with the in-repo Quantrosoft TdsCommons, every
 evaluated set is a row of the script's trial ledger and `wfo_summary.json` gets `overfit` (Deflated Sharpe ratio and the
 rest). Options in `tools/PineLeanHost/README.md`, expected output in `docs/TESTING.md`, step 15.
+
+## Walk-forward of a C# or Python algorithm (LeanWfoHost)
+
+`tools/LeanWfoHost` is the Lean sibling of `tools/PineLeanHost`: `backtest` runs one backtest of a C# or Python Lean
+algorithm through `QuantroLeanLauncher` and writes Quantrosoft's report (`report-json`) from Lean's own result JSON;
+`wfo` is Quantrosoft's WfoCore walk-forward with this tool as its host (uses the in-repo `src/Lib/WfoCore` and
+`src/Lib/TdsCommons`), every pass a `LeanWfoHost backtest` child.
+
+    dotnet build tools/LeanWfoHost/LeanWfoHost.csproj
+    cd src/Lean/QuantroLeanLauncher/bin/Debug   # the launcher and the C# algorithm are built here
+    tools/LeanWfoHost/bin/Debug/LeanWfoHost backtest --algorithm-type-name=SmaCrossoverAlgorithm \
+        --algorithm-language=CSharp --algorithm-location=QuantroLeanAlgo.CSharp.dll \
+        --report-json=<report.json> --start=07/10/2013 --end=11/10/2013
+    tools/LeanWfoHost/bin/Debug/LeanWfoHost wfo --algorithm-type-name=SmaCrossoverAlgorithm \
+        --algorithm-language=CSharp --algorithm-location=QuantroLeanAlgo.CSharp.dll \
+        --opt=fast-period:5:15:5 --start=01/01/2016 --end=31/12/2019 --wfo-is=2y --wfo-oos=6m \
+        --wfo-out=<folder> --criteria=goal
+
+Because a Lean algorithm sets its own backtest period in `Initialize`, `--start` / `--end` reach the algorithm as the
+parameters `wfo-start` / `wfo-end` (`yyyy-MM-dd`); a walk-forward-ready algorithm reads them (both example algorithms
+do). A Python algorithm needs Lean's embedded Python runtime: install Python 3.11 with `pandas`/`numpy` and set
+`PYTHONNET_PYDLL` to its `python311.dll` (a C# algorithm needs nothing of this). Options and the expected output are in
+`tools/LeanWfoHost/README.md` and `docs/TESTING.md`, step 16.
 
 ## Reporting results
 
