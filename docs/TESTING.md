@@ -493,16 +493,13 @@ Expected on 15.12.2026 (exit code 0; C# about 55 s, Python about 230 s with `--p
 exit code 0 (per window 2 in-sample passes; the test of the best set in windows 1 to 3; the in-sample base is recycled
 from the matching in-sample pass, and the out-of-sample base is excluded because the C# DLL has no git provenance, so
 its "seen" interval overlaps every test), `w01_winner.json` to `w04_winner.json` each with a `.provenance.json`
-sidecar, and the window table. The window structure and the eleven child backtests do not depend on fees, but the `test
-best net` column and the `overfit` figures below were measured on 15.12.2026 before the net-of-fees fix and are gross;
-after the fix the per-window net and the goal fitness are net of fees, so the chosen set per window and these numbers
-are to be re-measured on the next walk-forward run (this maintenance session runs none):
+sidecar, and the window table (the `test best net` column is net of fees):
 
-| window | test | best parameters | test best net (USD, gross — see note above) |
+| window | test | best parameters | test best net (USD) |
 |---|---|---|---|
-| 1 | 09/10/2013..09/10/2013 | fast-period=10 | -347.05 |
-| 2 | 10/10/2013..10/10/2013 | fast-period=5 | 462.54 |
-| 3 | 11/10/2013..11/10/2013 | fast-period=5 | 18.15 |
+| 1 | 09/10/2013..09/10/2013 | fast-period=10 | -437.44 |
+| 2 | 10/10/2013..10/10/2013 | fast-period=5 | 400.79 |
+| 3 | 11/10/2013..11/10/2013 | fast-period=5 | -42.97 |
 | 4 | live (no test) | fast-period=10 | - |
 
 The in-sample fitness of windows 1 and 2 is a huge negative number: one trading day of returns makes Sharpe and the goal
