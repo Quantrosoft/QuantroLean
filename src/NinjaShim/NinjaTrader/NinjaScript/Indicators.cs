@@ -398,6 +398,15 @@ namespace NinjaTrader.NinjaScript.Indicators
       }
    }
 
+   public class DataSeries : Series<double> { }
+}
+
+// NT8 declares Series<T> in NinjaTrader.NinjaScript (NinjaTrader.Core.xml: T:NinjaTrader.NinjaScript.Series`1), beside
+// ISeries<T>; a script needs no `using NinjaTrader.NinjaScript.Indicators;` to declare one.
+namespace NinjaTrader.NinjaScript
+{
+   using NinjaTrader.NinjaScript.Indicators;
+
    internal interface IAdvanceableSeries
    {
       void AppendDefault();
@@ -417,9 +426,12 @@ namespace NinjaTrader.NinjaScript.Indicators
       public void SetAnchor(int absIndex) { _anchor = absIndex; }
       public void ClearAnchor() { _anchor = -1; }
       private int Head => _anchor >= 0 ? _anchor : _buf.Count - 1;
+      /// <summary>The absolute index barsAgo 0 reads ([CATCHUP-ANCHOR] aware).</summary>
+      internal int HeadIndex { get { Sync(); return Head; } }
       public Series() { _buf = new System.Collections.Generic.List<T>(); _valid = new System.Collections.Generic.List<bool>(); }
       public void Reset()
       {
+         Sync();
          if (_valid.Count > 0) _valid[_valid.Count - 1] = false;
       }
       public void AppendFormingSlot()
@@ -439,6 +451,7 @@ namespace NinjaTrader.NinjaScript.Indicators
       /// parameterless form.</summary>
       public void Reset(int barsAgo)
       {
+         Sync();
          int idx = _valid.Count - 1 - barsAgo;
          if (idx >= 0 && idx < _valid.Count) _valid[idx] = false;
       }
@@ -446,21 +459,43 @@ namespace NinjaTrader.NinjaScript.Indicators
       public Series(NinjaScriptBase owner) : this()
       {
          if (owner is Indicator ind) ind._ownedSeries.Add(this);
+         else _syncOwner = owner;
+      }
+
+      // [STRATEGY-SERIES-SYNC] NT8: a Series holds as many values as its owner has bars, its Count "in sync
+      // with the CurrentBars array" (NinjaTrader.Core.xml, Series`1 and Series`1.Count). An indicator's series
+      // advance with the indicator (EnsureUpdated); a series of a strategy (or any other owner) is grown here,
+      // before each access, to the owner's primary bar count: one new slot per bar, invalid until written.
+      private readonly NinjaScriptBase _syncOwner;
+
+      private void Sync()
+      {
+         if (_syncOwner == null || _anchor >= 0) return;
+         var bars = _syncOwner.CurrentBars;
+         int target = (bars != null && bars.Length > 0 ? bars[0] : _syncOwner.CurrentBar) + 1;
+         while (_buf.Count < target) { _buf.Add(default); _valid.Add(false); }
       }
 
       public Series(NinjaScriptBase owner, MaximumBarsLookBack maxBarsLookBack) : this(owner) { }
 
       public T GetValueAt(int barIndex)
-         => (barIndex >= 0 && barIndex < _buf.Count) ? _buf[barIndex] : default;
+      {
+         Sync();
+         return (barIndex >= 0 && barIndex < _buf.Count) ? _buf[barIndex] : default;
+      }
 
       /// <summary>NT8: whether the slot at absolute bar index <paramref name="barIndex"/> was written.</summary>
       public bool IsValidDataPointAt(int barIndex)
-         => barIndex >= 0 && barIndex < _buf.Count && _valid[barIndex];
+      {
+         Sync();
+         return barIndex >= 0 && barIndex < _buf.Count && _valid[barIndex];
+      }
 
       public T this[int barsAgo]
       {
          get
          {
+            Sync();
             // [CATCHUP-ANCHOR] read head = anchor (catch-up phase) or end of series.
             int idx = Head - barsAgo;
             if (idx < 0 || idx >= _buf.Count)
@@ -473,6 +508,7 @@ namespace NinjaTrader.NinjaScript.Indicators
          {
             // NT8 indicators write `Value[0] = computed` to publish the
             // current-bar output → marks that slot valid.
+            Sync();
             int idx = _buf.Count - 1 - barsAgo;
             if (idx >= 0 && idx < _buf.Count) { _buf[idx] = value; _valid[idx] = true; }
             else if (barsAgo == 0)            { _buf.Add(value);   _valid.Add(true); }
@@ -480,12 +516,13 @@ namespace NinjaTrader.NinjaScript.Indicators
          }
       }
 
-      public int Count => _buf.Count;
+      public int Count { get { Sync(); return _buf.Count; } }
       // Valid only if the slot was explicitly WRITTEN (NT8 semantics) — slots
       // auto-advanced via AppendDefault read back invalid, so an indicator's
       // IsValidDataPoint warmup gate stays false until it actually computes.
       public bool IsValidDataPoint(int barsAgo)
       {
+         Sync();
          int idx = Head - barsAgo;   // [CATCHUP-ANCHOR] like the indexer
          return idx >= 0 && idx < _buf.Count && _valid[idx];
       }
@@ -509,6 +546,4 @@ namespace NinjaTrader.NinjaScript.Indicators
       }
       internal void Clear() { _buf.Clear(); _valid.Clear(); }
    }
-
-   public class DataSeries : Series<double> { }
 }

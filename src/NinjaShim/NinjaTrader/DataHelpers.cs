@@ -87,6 +87,10 @@ namespace NinjaTrader.Data
          return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(end, DateTimeKind.Utc), Zone).Date;
       }
 
+      /// <summary>The UTC end of the session a bar belongs to. A bar is stamped with its close time, so a bar
+      /// stamped exactly at a boundary is the last bar of the session that ends there.</summary>
+      internal DateTime SessionEndOfBarUtc(DateTime barTimeUtc) => NextBoundaryUtc(barTimeUtc.AddTicks(-1));
+
       // ---- Boundary calculation ----------------------------------------------
       // The session boundary is a point in time LOCAL to the exchange zone (e.g.
       // 17:00 New York). Convert UTC -> local -> form the boundary -> back to UTC,

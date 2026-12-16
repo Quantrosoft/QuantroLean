@@ -149,6 +149,26 @@ namespace NinjaTrader.NinjaScript
       public bool IsRising (ISeries<double> series) => Rising(series);
       public bool IsFalling(ISeries<double> series) => Falling(series);
 
+      /// <summary>NinjaScript Slope: the change of the series (y) over the change in bars (x) from startBarsAgo to
+      /// endBarsAgo (NinjaTrader.Core.xml, NinjaScriptBase.Slope): (y[end] - y[start]) / (start - end).</summary>
+      public double Slope(ISeries<double> series, int startBarsAgo, int endBarsAgo)
+         => startBarsAgo == endBarsAgo ? 0 : (series[endBarsAgo] - series[startBarsAgo]) / (startBarsAgo - endBarsAgo);
+
+      /// <summary>NinjaScript HighestBar / LowestBar: bars ago of the highest / lowest value within the last period
+      /// bars (NinjaTrader.Core.xml); the bars the series has so far when it is shorter; ties: the most recent bar.</summary>
+      public int HighestBar(ISeries<double> series, int period) => ExtremeBar(series, period, highest: true);
+      public int LowestBar(ISeries<double> series, int period) => ExtremeBar(series, period, highest: false);
+
+      private static int ExtremeBar(ISeries<double> series, int period, bool highest)
+      {
+         int n = Math.Min(Math.Max(period, 1), series.Count);
+         int best = 0;
+         for (int i = 1; i < n; i++)
+            if (highest ? series[i] > series[best] : series[i] < series[best])
+               best = i;
+         return best;
+      }
+
       // ---- Time helpers: NinjaScript's integer time (HHmmss) and date (yyyyMMdd) ----
       public int ToTime(DateTime time) => time.Hour * 10000 + time.Minute * 100 + time.Second;
       public int ToTime(int hour, int minute, int second) => hour * 10000 + minute * 100 + second;

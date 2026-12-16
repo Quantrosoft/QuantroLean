@@ -1750,11 +1750,11 @@ namespace QuantroLean.NinjaShim
                try { p.SetValue(indi, v); } catch { /* type quirk → keep SetDefaults value */ }
             if (PlotSeriesAtSetDefaults && indi.Plots != null && indi.Plots.Count > 0)
             {
-               var early = new NinjaTrader.NinjaScript.Indicators.Series<double>[indi.Plots.Count];
+               var early = new NinjaTrader.NinjaScript.Series<double>[indi.Plots.Count];
                for (int i = 0; i < early.Length; i++)
                   early[i] = i < indi.Values.Length && indi.Values[i] != null
                            ? indi.Values[i]
-                           : new NinjaTrader.NinjaScript.Indicators.Series<double>();
+                           : new NinjaTrader.NinjaScript.Series<double>();
                indi.Values = early;
             }
          });
@@ -1778,11 +1778,11 @@ namespace QuantroLean.NinjaShim
          Print(indi, "[SHIM][INDICATOR] " + indi.GetType().Name + ": series " + indi._hostIdx
                    + " (" + (_bp != null ? _bp.BarsPeriodType + ":" + _bp.Value : "?") + ")"
                    + ", Plots " + plots);
-         var werte = new NinjaTrader.NinjaScript.Indicators.Series<double>[plots];
+         var werte = new NinjaTrader.NinjaScript.Series<double>[plots];
          for (int i = 0; i < plots; i++)
             werte[i] = i < indi.Values.Length && indi.Values[i] != null
                      ? indi.Values[i]   // keep the series set in the constructor
-                     : new NinjaTrader.NinjaScript.Indicators.Series<double>();
+                     : new NinjaTrader.NinjaScript.Series<double>();
          indi.Values = werte;
 
          _indicators.Add(indi);

@@ -608,6 +608,14 @@ refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
 file speaks of the Nasdaq).
 
+A strategy's own `Series<T>` (`new Series<double>(this)`) grows with the strategy's primary bars, one slot per bar,
+invalid until written [STRATEGY-SERIES-SYNC]; `AddPlot` on a strategy adds a `Values` series of the same kind
+[STRATEGY-PLOTS]. `Series<T>` lies in `NinjaTrader.NinjaScript` as in NinjaTrader 8. `Bars.IsLastBarOfSession` flags a
+bar whose close stamp reaches its session end (a shortened trading day has none); `Bars.BarsSinceNewTradingDay` and
+`Bars.IsFirstBarOfSessionByIndex` follow the same session of a bar. Check with a strategy that writes a series every
+second bar and prints `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
+`BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
+
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown, the strategy's own
 trade count, the exceptions its event handlers raised) or an error with its stage (compile, refused, initialize,
 runtime, timeout) and where it lies (`strategy`, `missing-module`, `shim`, `lean`, `data`).

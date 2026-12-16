@@ -50,6 +50,41 @@ namespace NinjaTrader.NinjaScript
       // inheritance chain (Strategy → StrategyRenderBase → StrategyBase).
       public NinjaTrader.Cbi.Account Account { get; protected set; } = new NinjaTrader.Cbi.Account();
 
+      // [STRATEGY-PLOTS] NT8 strategies add plots like indicators; each plot is a Values series of the strategy,
+      // one slot per primary bar ([STRATEGY-SERIES-SYNC]). Nothing is drawn in a backtest.
+      public NinjaTrader.NinjaScript.Indicators.PlotCollection Plots { get; }
+         = new NinjaTrader.NinjaScript.Indicators.PlotCollection();
+
+      protected void AddPlot(System.Windows.Media.Brush brush, string name)
+      {
+         Plots.Add(new NinjaTrader.NinjaScript.Indicators.Plot { Name = name ?? "", Brush = brush });
+         PlotSeries();
+      }
+
+      protected void AddPlot(NinjaTrader.Gui.Stroke stroke, PlotStyle style, string name)
+      {
+         Plots.Add(new NinjaTrader.NinjaScript.Indicators.Plot
+            { Name = name ?? "", Brush = stroke?.Brush, PlotStyle = style, Width = stroke != null ? (int)stroke.Width : 1 });
+         PlotSeries();
+      }
+
+      private void PlotSeries()
+      {
+         var values = new NinjaTrader.NinjaScript.Series<double>[Plots.Count];
+         for (int i = 0; i < values.Length; i++)
+            values[i] = Values != null && i < Values.Length && Values[i] != null
+               ? Values[i]
+               : new NinjaTrader.NinjaScript.Series<double>(this);
+         Values = values;
+      }
+
+      /// <summary>NT8: the first plot's series.</summary>
+      public NinjaTrader.NinjaScript.Series<double> Value =>
+         Values != null && Values.Length > 0 ? Values[0] : null;
+
+      /// <summary>NT8: bars before a plot is drawn - chart only.</summary>
+      public int BarsRequiredToPlot { get; set; }
+
       // Order/execution/position lifecycle hooks live on StrategyBase so
       // the partial `Strategy` class (extended by strategy sources)
       // can `override` them — a partial cannot override its own virtual.

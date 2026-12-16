@@ -32,6 +32,25 @@ namespace NinjaTrader.NinjaScript
       public string DisplayName { get; set; }
    }
 
+   // Range / numeric constraint attributes (used heavily in strategy parameters).
+   [AttributeUsage(AttributeTargets.Property)]
+   public class RangeAttribute : Attribute
+   {
+      public double Min { get; }
+      public double Max { get; }
+      public RangeAttribute(double min, double max) { Min = min; Max = max; }
+      public RangeAttribute(int min, int max) { Min = min; Max = max; }
+   }
+
+   // NT8 uses [Browsable(false)] from System.ComponentModel — already in BCL,
+   // no shim needed. Same for [TypeConverter], [XmlIgnore].
+}
+
+// NT8 declares the property-grid category attributes in NinjaTrader.Gui (NinjaTrader.Gui.xml:
+// T:NinjaTrader.Gui.CategoryOrderAttribute, T:NinjaTrader.Gui.CategoryExpandedAttribute); scripts write
+// [Gui.CategoryOrder(...)] or [CategoryOrder(...)] with `using NinjaTrader.Gui;`.
+namespace NinjaTrader.Gui
+{
    [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
    public class CategoryOrderAttribute : Attribute
    {
@@ -45,16 +64,6 @@ namespace NinjaTrader.NinjaScript
       }
       // the category name comes from a resource class (display text only)
       public CategoryOrderAttribute(Type resourceType, string category, int order) : this(category, order) { }
-   }
-
-   // Range / numeric constraint attributes (used heavily in strategy parameters).
-   [AttributeUsage(AttributeTargets.Property)]
-   public class RangeAttribute : Attribute
-   {
-      public double Min { get; }
-      public double Max { get; }
-      public RangeAttribute(double min, double max) { Min = min; Max = max; }
-      public RangeAttribute(int min, int max) { Min = min; Max = max; }
    }
 
    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, AllowMultiple = true)]
@@ -71,7 +80,4 @@ namespace NinjaTrader.NinjaScript
       // the category name comes from a resource class (display text only)
       public CategoryExpandedAttribute(Type resourceType, string category, bool expanded) : this(category, expanded) { }
    }
-
-   // NT8 uses [Browsable(false)] from System.ComponentModel — already in BCL,
-   // no shim needed. Same for [TypeConverter], [XmlIgnore].
 }

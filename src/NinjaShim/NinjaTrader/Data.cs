@@ -137,6 +137,60 @@ namespace NinjaTrader.Data
 
       public bool IsResetOnNewTradingDay { get; set; }
       public bool IsFirstBarOfSession { get; set; }
+
+      // ---- Session position of a bar (NinjaTrader.Core.xml, Bars) --------------------------------------------
+      // A bar belongs to the session whose end (TradingHours: exchange zone + session end) is the first boundary
+      // at or after its close stamp (SessionIterator.SessionEndOfBarUtc).
+      private SessionIterator _barSessions;
+      private int _sinceIdx = -1, _sinceCount;
+      private DateTime _sinceEnd;
+
+      private DateTime SessionEndOfBar(int barIndex)
+      {
+         _barSessions ??= new SessionIterator { Bars = this };
+         return _barSessions.SessionEndOfBarUtc(Time.GetValueAt(barIndex));
+      }
+
+      /// <summary>NT8: whether the bar at absolute index <paramref name="barIndex"/> is the first bar of a trading
+      /// session; the first bar of the series is.</summary>
+      public bool IsFirstBarOfSessionByIndex(int barIndex)
+         => barIndex <= 0 || (barIndex < Time.Count && SessionEndOfBar(barIndex) != SessionEndOfBar(barIndex - 1));
+
+      /// <summary>NT8: whether the bar being processed is the last bar of its trading session. Without the next bar
+      /// at hand: true when the bar's close stamp reaches the session end - a time-based bar that closes the
+      /// session; a bar type that does not close at the session end (ticks, ranges) is not flagged.</summary>
+      public bool IsLastBarOfSession
+      {
+         get
+         {
+            if (Time.Count == 0) return false;
+            var i = Time.HeadIndex;
+            return Time.GetValueAt(i) == SessionEndOfBar(i);
+         }
+      }
+
+      /// <summary>NT8: the bars elapsed since the start of the trading day up to the bar being processed (0 on the
+      /// first bar of a trading day).</summary>
+      public int BarsSinceNewTradingDay
+      {
+         get
+         {
+            if (Time.Count == 0) return 0;
+            var i = Time.HeadIndex;
+            if (i == _sinceIdx) return _sinceCount;
+            var end = SessionEndOfBar(i);
+            if (i == _sinceIdx + 1 && end == _sinceEnd)
+               _sinceCount++;
+            else
+            {
+               _sinceCount = 0;
+               for (var k = i - 1; k >= 0 && SessionEndOfBar(k) == end; k--) _sinceCount++;
+            }
+            _sinceIdx = i;
+            _sinceEnd = end;
+            return _sinceCount;
+         }
+      }
       public bool IsTickReplay { get; set; }
 
       public DateTime FromDate { get; set; }

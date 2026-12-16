@@ -46,6 +46,13 @@ namespace NinjaTrader.NinjaScript
       OnBarClose,
    }
 
+   /// <summary>NT8: the output window tab Print writes to; a backtest has one log.</summary>
+   public enum PrintTo
+   {
+      OutputTab1,
+      OutputTab2,
+   }
+
    public abstract partial class NinjaScriptBase
    {
       // Wired by ShimRuntime when the strategy is hosted.
@@ -103,8 +110,8 @@ namespace NinjaTrader.NinjaScript
       public DateTime To   => BarsArray.Length > 0 ? BarsArray[0].ToDate   : DateTime.MaxValue;
       public bool IsFirstTickOfBar { get; internal set; }
 
-      public NinjaTrader.NinjaScript.Indicators.Series<double>[] Values { get; internal set; }
-         = new NinjaTrader.NinjaScript.Indicators.Series<double>[32];
+      public NinjaTrader.NinjaScript.Series<double>[] Values { get; internal set; }
+         = new NinjaTrader.NinjaScript.Series<double>[32];
 
       /// <summary>NT8 convention: the validity test goes against the first
       /// value series. `Indicator` overrides it in order to update first
@@ -146,6 +153,7 @@ namespace NinjaTrader.NinjaScript
       public void Log(string msg, NinjaTrader.Cbi.LogLevel level = NinjaTrader.Cbi.LogLevel.Information) =>
          _runtime?.Log(this, msg, level);
       public void ClearOutputWindow() { /* no-op */ }
+      public PrintTo PrintTo { get; set; } = PrintTo.OutputTab1;
 
       // ---- Data subscriptions (called during State.Configure) -------------
       public void AddDataSeries(BarsPeriodType periodType, int value) =>
@@ -301,7 +309,7 @@ namespace NinjaTrader.NinjaScript
    // duplicate here in NinjaTrader.NinjaScript would create CS0104 ambiguity
    // with linked indicator source that does `using NinjaTrader.Gui;`.
 
-   public enum PlotStyle { Line, Dot, Bar, Hash, Square, TriangleDown, TriangleUp, HLine }
+   public enum PlotStyle { Line, Dot, Bar, Hash, Square, TriangleDown, TriangleUp, HLine, Cross, Block }
 
    public enum SerieDataType { OHLC, BidAsk }
    public enum SubplotPriority { Low, Medium, High }

@@ -90,6 +90,19 @@ namespace NinjaTrader.NinjaScript.Strategies
       public bool TraceOrders { get; set; }
       public double Slippage { get; set; }
       public StartBehavior StartBehavior { get; set; } = Strategies.StartBehavior.WaitUntilFlat;
+      // real-time connection and account settings (NinjaTrader.Core.xml, StrategyBase): a backtest has no
+      // connection to lose and no account position apart from the strategy's
+      public ConnectionLossHandling ConnectionLossHandling { get; set; } = ConnectionLossHandling.KeepRunning;
+      public int DisconnectDelaySeconds { get; set; } = 10;
+      public int NumberRestartAttempts { get; set; } = 4;
+      public int RestartsWithinMinutes { get; set; } = 5;
+      public SetOrderQuantity SetOrderQuantity { get; set; } = SetOrderQuantity.Strategy;
+      public bool IgnoreOverfill { get; set; }
+      public bool IsWaitUntilFlat { get; set; }
+      public bool IsTradingHoursBreakLineVisible { get; set; } = true;
+      /// <summary>NT8: the account's position in the instrument; the backtest account holds only this strategy's.</summary>
+      public Position PositionAccount => Position;
+      public Position[] PositionsAccount => Positions;
 
       // ---- Managed-approach order API --------------------------------------
       public Order EnterLong() => EnterLong((int)DefaultQuantity, "");
@@ -188,4 +201,6 @@ namespace NinjaTrader.NinjaScript.Strategies
    public enum RealtimeErrorHandling { StopCancelClose, StopCancelCloseIgnoreRejects, IgnoreAllErrors }
    public enum StartBehavior { WaitUntilFlat, ImmediatelySubmitSynchronizeAccount, AdoptAccountPosition }
    public enum CalculationMode { Currency, Percent, Pips, Price, Ticks }
+   public enum ConnectionLossHandling { KeepRunning, Recalculate }
+   public enum SetOrderQuantity { Strategy, DefaultQuantity }
 }
