@@ -63,7 +63,11 @@ class MappedArray:
         return self._per_col(np.min)
 
     def count(self, *a, **k):
-        return self._per_col(len, 0.0)
+        """as vectorbt: whole numbers per column, named count"""
+        w = self.owner.out_wrapper
+        n = np.bincount(self.owner._out_cols(), minlength=len(w.columns)) if len(self.values) else np.zeros(
+            len(w.columns), dtype=np.int64)
+        return w.wrap_reduced(n.astype(np.int64), name="count")
 
     def to_pd(self, *a, **k):
         w = self.owner.wrapper
@@ -109,7 +113,7 @@ class Records:
 
     def count(self, *a, **k):
         w = self.out_wrapper
-        out = np.zeros(len(w.columns))
+        out = np.zeros(len(w.columns), dtype=np.int64)  # as vectorbt: whole numbers
         if len(self.records):
             out[:] = np.bincount(self._out_cols(), minlength=len(w.columns))
         return w.wrap_reduced(out, name="count")

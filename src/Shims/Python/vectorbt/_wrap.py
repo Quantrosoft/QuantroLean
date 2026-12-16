@@ -111,8 +111,8 @@ class Wrapper:
     def wrap_reduced(self, v, name=None):
         v = np.asarray(v)
         if self.ndim == 1 and v.size == 1:
-            x = v.reshape(-1)[0]
-            return x.item() if hasattr(x, "item") else x
+            # as vectorbt: the element of a pandas Series - a numpy scalar (np.float64 has .item()), a Timestamp
+            return pd.Series(v.reshape(-1))[0]
         return pd.Series(v.reshape(-1), index=self.columns, name=name)
 
 
