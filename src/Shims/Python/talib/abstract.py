@@ -48,7 +48,9 @@ class Function:
     def __init__(self, name, *args, **kwargs):
         self.__name = name.upper()
         if self.__name not in _api.FUNCS and self.__name not in _api.MISSING:
-            raise Exception(f"{name} not supported by TA-LIB.")
+            e = Exception(f"{name} not supported by TA-LIB.")
+            e.ql_caller_error = True  # TA-Lib itself refuses the name the same way
+            raise e
         self.__args, self.__kwargs = args, kwargs
         self._ql_memory = None      # the dict of the module-level function: its last full inputs
 
@@ -152,4 +154,6 @@ __TA_FUNCTION_NAMES__ = sorted(list(_api.FUNCS) + _api.MISSING)
 
 
 def __getattr__(name):
-    raise AttributeError(f"talib.abstract.{name} is not part of the QuantroLean TA-Lib shim")
+    e = AttributeError(f"module 'talib.abstract' has no attribute '{name}'")
+    e.ql_caller_error = True  # no TA-Lib function of that name: TA-Lib raises the same
+    raise e

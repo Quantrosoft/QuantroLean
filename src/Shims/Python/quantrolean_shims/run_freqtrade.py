@@ -31,6 +31,7 @@ and where it lies (shim / strategy / library), trades, net profit, equity drawdo
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import os
@@ -88,8 +89,8 @@ def describe_exc(e: BaseException) -> dict:
         or (isinstance(e, SyntaxError) and e.filename and os.path.abspath(e.filename) == os.path.abspath(ARGS.file))
     return {"type": type(e).__name__, "msg": str(e)[:500],
             "module": getattr(e, "name", None) if isinstance(e, ImportError) else None,
-            "where": "missing-module" if isinstance(e, MissingModuleError) else (
-                "strategy" if detected else (where(inner.filename) if inner else "?")),
+            "where": "missing-module" if isinstance(e, MissingModuleError) else "sandbox" if isinstance(
+                e, sandbox.SandboxViolation) else ("strategy" if detected else (where(inner.filename) if inner else "?")),
             "inner": f"{os.path.basename(inner.filename)}:{inner.lineno} {inner.name}" if inner else "",
             "strategy_line": (f"{strat[-1].lineno}: {(strat[-1].line or '')[:160]}" if strat else ""),
             "tb": "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-6))[-2500:]}
@@ -112,9 +113,16 @@ def config_for(cls, pair: str, tf: str, run_dir: str) -> dict:
             "unfilledtimeout": {"entry": 10, "exit": 10, "unit": "minutes"}, "fee": 0.001, "timerange": None,
             "export": "none", "fiat_display_currency": "USD", "api_server": {"enabled": False},
             "telegram": {"enabled": False}, "freqai": {"enabled": False}, "original_config": {},
-            "position_adjustment_enable": bool(getattr(cls, "position_adjustment_enable", False)),
-            "max_entry_position_adjustment": getattr(cls, "max_entry_position_adjustment", -1),
-            "startup_candle_count": int(getattr(cls, "startup_candle_count", 0) or 0)}
+            "position_adjustment_enable": bool(class_value(cls, "position_adjustment_enable", False)),
+            "max_entry_position_adjustment": class_value(cls, "max_entry_position_adjustment", -1),
+            "startup_candle_count": int(class_value(cls, "startup_candle_count", 0) or 0)}
+
+
+def class_value(cls, name: str, default):
+    """a class attribute of the strategy for the config; one the strategy computes per instance (a property)
+    stays at freqtrade's default here, the strategy reads its own value"""
+    v = getattr(cls, name, default)
+    return default if isinstance(v, (property, functools.cached_property)) or callable(v) else v
 
 
 def stats(eng: Engine, equity: np.ndarray, df: pd.DataFrame) -> dict:

@@ -100,6 +100,12 @@ class _Wallets:
         pass
 
 
+def _returned_none(msg: str) -> TypeError:
+    e = TypeError(msg)
+    e.ql_caller_error = True  # freqtrade stops on such a strategy as well (it reads the columns of the result)
+    return e
+
+
 class IStrategy(HyperStrategyMixin):
     INTERFACE_VERSION: int = 3
     _ft_params_from_file: dict = {}
@@ -309,13 +315,13 @@ class IStrategy(HyperStrategyMixin):
         """indicators, entry and exit signals; signal columns the strategy did not set are added as 0 / None"""
         df = self.advise_indicators(dataframe, metadata)
         if df is None:
-            raise TypeError("populate_indicators returned None (it must return the dataframe)")
+            raise _returned_none("populate_indicators returned None (it must return the dataframe)")
         df = self.advise_entry(df, metadata)
         if df is None:
-            raise TypeError("the entry method returned None (it must return the dataframe)")
+            raise _returned_none("the entry method returned None (it must return the dataframe)")
         df = self.advise_exit(df, metadata)
         if df is None:
-            raise TypeError("the exit method returned None (it must return the dataframe)")
+            raise _returned_none("the exit method returned None (it must return the dataframe)")
         for col in ("enter_long", "enter_short", "exit_long", "exit_short"):
             if col not in df.columns:
                 df[col] = 0

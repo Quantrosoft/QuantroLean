@@ -157,8 +157,9 @@ def describe_exc(e: BaseException) -> dict:
     inner = tb[-1] if tb else None
     strat = [f for f in tb if os.path.abspath(f.filename) == os.path.abspath(ARGS.file)]
     own_syntax = isinstance(e, SyntaxError) and e.filename and os.path.abspath(e.filename) == os.path.abspath(ARGS.file)
-    place = "missing-module" if isinstance(e, MissingModuleError) else (
-        "strategy" if own_syntax else (where(inner.filename) if inner else "?"))
+    place = "missing-module" if isinstance(e, MissingModuleError) else "sandbox" if isinstance(
+        e, sandbox.SandboxViolation) else ("strategy" if own_syntax or getattr(e, "ql_caller_error", False) else (
+            where(inner.filename) if inner else "?"))
     return {"type": type(e).__name__, "msg": str(e)[:500],
             "module": getattr(e, "name", None) if isinstance(e, ImportError) else None,
             "where": place,

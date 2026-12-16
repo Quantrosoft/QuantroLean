@@ -240,8 +240,10 @@ def hma(series, window=200, min_periods=None):
 
 
 def vwap(bars):
-    raise ValueError("using `qtpylib.vwap` facilitates lookahead bias. Please use `qtpylib.rolling_vwap` instead, "
-                     "which calculates vwap in a rolling manner.")
+    e = ValueError("using `qtpylib.vwap` facilitates lookahead bias. Please use `qtpylib.rolling_vwap` instead, "
+                   "which calculates vwap in a rolling manner.")
+    e.ql_caller_error = True  # freqtrade stops here too (older releases raise this, newer ones have no vwap)
+    raise e
 
 
 def rolling_vwap(bars, window=200, min_periods=None):

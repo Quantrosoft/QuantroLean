@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
+from freqtrade.exceptions import OperationalException
+
 
 class BaseParameter:
     category: str | None = None
@@ -109,7 +111,9 @@ class CategoricalParameter(BaseParameter):
     def __init__(self, categories: Sequence[Any], *, default=None, space=None, optimize=True, load=True, **kwargs):
         categories = list(categories)   # dict keys, sets, generators
         if len(categories) < 2:
-            raise ValueError("CategoricalParameter space must be [a, b, ...] (at least two parameters)")
+            e = OperationalException("CategoricalParameter space must be [a, b, ...] (at least two parameters)")
+            e.ql_caller_error = True  # freqtrade refuses such a parameter the same way
+            raise e
         self.opt_range = categories
         super().__init__(default=default if default is not None else categories[0], space=space, optimize=optimize,
                          load=load, **kwargs)
