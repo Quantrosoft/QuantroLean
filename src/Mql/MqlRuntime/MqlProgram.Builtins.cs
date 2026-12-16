@@ -273,6 +273,37 @@ namespace QuantroLean.Mql.Runtime
         protected bool IndicatorSetString(int propId, string value) => true;
         protected bool IndicatorSetInteger(int propId, int value) => true;
         protected bool IndicatorSetDouble(int propId, double value) => true;
+        protected bool IndicatorSetString(int propId, int modifier, string value) => true;
+        protected bool IndicatorSetInteger(int propId, int modifier, int value) => true;
+        protected bool IndicatorSetDouble(int propId, int modifier, double value) => true;
+
+        // Chart API - NOT-WIRED (no chart in a headless backtest). The current chart's id is 0.
+        protected long ChartID() => 0;
+        protected bool ChartRedraw(long chartId = 0) => true;
+        protected bool ChartIndicatorDelete(long chartId, int subWindow, string indicatorShortname) => true;
+        protected bool ChartIndicatorAdd(long chartId, int subWindow, int indicatorHandle) => true;
+        protected int ChartIndicatorsTotal(long chartId, int subWindow) => 0;
+        protected string ChartIndicatorName(long chartId, int subWindow, int index) => "";
+        protected long ChartPeriod(long chartId = 0) => _Period;
+        protected string ChartSymbol(long chartId = 0) => Env.Symbol;
+        protected bool ChartSetInteger(long chartId, int propId, long value) => true;
+        protected bool ChartSetInteger(long chartId, int propId, int subWindow, long value) => true;
+        protected bool ChartSetDouble(long chartId, int propId, double value) => true;
+        protected bool ChartSetString(long chartId, int propId, string value) => true;
+        protected long ChartGetInteger(long chartId, int propId, int subWindow = 0) => 0;
+        protected double ChartGetDouble(long chartId, int propId, int subWindow = 0) => 0.0;
+        protected string ChartGetString(long chartId, int propId) => "";
+        protected bool ChartApplyTemplate(long chartId, string filename) => true;
+        protected bool ChartNavigate(long chartId, int position, int shift = 0) => true;
+        protected long ChartOpen(string symbol, int period) => 0;
+        protected bool ChartClose(long chartId = 0) => true;
+        protected bool ChartSetSymbolPeriod(long chartId, string symbol, int period) => true;
+        protected int ChartWindowFind() => 0;
+        protected long ChartFirst() => 0;
+        protected long ChartNext(long chartId) => -1;
+        protected int ChartWindowOnDropped() => 0;
+        protected double ChartPriceOnDropped() => 0.0;
+        protected long ChartTimeOnDropped() => 0;
         protected bool PlotIndexSetInteger(int plotIndex, int propId, int value) => true;
         protected bool PlotIndexSetString(int plotIndex, int propId, string value) => true;
         protected bool PlotIndexSetDouble(int plotIndex, int propId, double value) => true;

@@ -513,6 +513,69 @@ namespace QuantroLean.Mql.Runtime
         public const int INDICATOR_SHORTNAME = 0;
         public const int INDICATOR_LEVELTEXT = 1;
 
+        // ENUM_OBJECT_PROPERTY_INTEGER / _DOUBLE / _STRING - chart object properties (ObjectSet*/ObjectGet*).
+        public const int OBJPROP_TIME = 2;
+        public const int OBJPROP_SELECTED = 4;
+        public const int OBJPROP_CREATETIME = 5;
+        public const int OBJPROP_COLOR = 6;
+        public const int OBJPROP_STYLE = 7;
+        public const int OBJPROP_WIDTH = 8;
+        public const int OBJPROP_BACK = 9;
+        public const int OBJPROP_FILL = 10;
+        public const int OBJPROP_READONLY = 11;
+        public const int OBJPROP_LEVELS = 12;
+        public const int OBJPROP_LEVELCOLOR = 13;
+        public const int OBJPROP_LEVELSTYLE = 14;
+        public const int OBJPROP_LEVELWIDTH = 15;
+        public const int OBJPROP_ALIGN = 16;
+        public const int OBJPROP_FONTSIZE = 100;
+        public const int OBJPROP_RAY_LEFT = 101;
+        public const int OBJPROP_RAY_RIGHT = 102;
+        public const int OBJPROP_RAY = 103;
+        public const int OBJPROP_ELLIPSE = 104;
+        public const int OBJPROP_ARROWCODE = 105;
+        public const int OBJPROP_TIMEFRAMES = 106;
+        public const int OBJPROP_ANCHOR = 107;
+        public const int OBJPROP_XDISTANCE = 108;
+        public const int OBJPROP_YDISTANCE = 109;
+        public const int OBJPROP_DRAWLINES = 110;
+        public const int OBJPROP_STATE = 111;
+        public const int OBJPROP_CHART_ID = 112;
+        public const int OBJPROP_XSIZE = 113;
+        public const int OBJPROP_YSIZE = 114;
+        public const int OBJPROP_XOFFSET = 115;
+        public const int OBJPROP_YOFFSET = 116;
+        public const int OBJPROP_PERIOD = 117;
+        public const int OBJPROP_DATE_SCALE = 118;
+        public const int OBJPROP_PRICE_SCALE = 119;
+        public const int OBJPROP_CHART_SCALE = 120;
+        public const int OBJPROP_BGCOLOR = 121;
+        public const int OBJPROP_CORNER = 122;
+        public const int OBJPROP_BORDER_TYPE = 123;
+        public const int OBJPROP_BORDER_COLOR = 124;
+        public const int OBJPROP_ZORDER = 207;
+        public const int OBJPROP_HIDDEN = 208;
+        public const int OBJPROP_PRICE = 1;          // _DOUBLE
+        public const int OBJPROP_LEVELVALUE = 1012;
+        public const int OBJPROP_SCALE = 1013;
+        public const int OBJPROP_ANGLE = 1014;
+        public const int OBJPROP_DEVIATION = 1015;
+        public const int OBJPROP_NAME = 2100;        // _STRING
+        public const int OBJPROP_TEXT = 2101;
+        public const int OBJPROP_TOOLTIP = 2102;
+        public const int OBJPROP_LEVELTEXT = 2103;
+        public const int OBJPROP_FONT = 2104;
+        public const int OBJPROP_BMPFILE = 2105;
+        public const int OBJPROP_SYMBOL = 2106;
+
+        // SYMBOL_TRADE_MODE (ENUM_SYMBOL_INFO_INTEGER) and its ENUM_SYMBOL_TRADE_MODE values.
+        public const int SYMBOL_TRADE_MODE = 35;
+        public const int SYMBOL_TRADE_MODE_DISABLED = 0;
+        public const int SYMBOL_TRADE_MODE_LONGONLY = 1;
+        public const int SYMBOL_TRADE_MODE_SHORTONLY = 2;
+        public const int SYMBOL_TRADE_MODE_CLOSEONLY = 3;
+        public const int SYMBOL_TRADE_MODE_FULL = 4;
+
         // ENUM_DAY_OF_WEEK.
         public const int SUNDAY = 0;
         public const int MONDAY = 1;

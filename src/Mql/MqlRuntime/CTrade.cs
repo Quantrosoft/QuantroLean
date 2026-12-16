@@ -99,6 +99,12 @@ namespace QuantroLean.Mql.Runtime
             return env != null && env.PositionModify(symbol, sl, tp, _magic);
         }
 
+        /// <summary>
+        /// MQL5 CTrade::CheckVolume - the largest volume the free margin allows for this order, or the requested
+        /// volume if it fits. NOT-WIRED margin model: the requested volume is returned unchanged.
+        /// </summary>
+        public double CheckVolume(string symbol, double volume, double price, int orderType) => volume;
+
         /// <summary>Changes the stop loss and take profit of the position with the given ticket (by-ticket overload).</summary>
         public bool PositionModify(long ticket, double sl, double tp)
         {
