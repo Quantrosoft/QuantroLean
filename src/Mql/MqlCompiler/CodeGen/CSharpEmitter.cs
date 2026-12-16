@@ -119,6 +119,7 @@ namespace QuantroLean.Mql.CodeGen
             ["PositionGetDouble"] = new[] { 1 },
             ["PositionGetInteger"] = new[] { 1 },
             ["StringToCharArray"] = new[] { 1 },
+            ["WebRequest"] = new[] { 4, 5, 6 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
@@ -159,6 +160,7 @@ namespace QuantroLean.Mql.CodeGen
             // The built-in enum members (SYMBOL_BID, ORDER_TYPE_BUY, PERIOD_H1, ...) are const ints imported here so
             // an EA names them unqualified, the way MQL does.
             Line("using static QuantroLean.Mql.Runtime.MqlEnums;");
+            Line("using static QuantroLean.Mql.Runtime.MqlColors;");
             // The EA's own globals, inputs, #defines and enums live in the holder G, imported so every generated
             // class sees them unqualified, the way MQL globals are visible everywhere.
             Line("using static QuantroLean.Mql.Generated.G;");

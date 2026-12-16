@@ -358,6 +358,10 @@ namespace QuantroLean.Mql.Runtime
         // ---- Account / tester / misc built-ins ------------------------------------------------------------------
         protected string AccountInfoString(int propId) => "";   // NOT-WIRED: ACCOUNT_NAME/COMPANY/CURRENCY/SERVER
         protected long FileGetInteger(int handle, int propId, bool common = false) => 0;   // NOT-WIRED file property
+        // NOT-WIRED: no outbound HTTP in a backtest. Returns -1 (request failed), as MetaTrader does without a
+        // whitelisted URL, so an EA's error path runs.
+        protected int WebRequest(string method, string url, string headers, int timeout, ref int[] data, ref int[] result, ref string resultHeaders)
+        { result = System.Array.Empty<int>(); resultHeaders = ""; return -1; }
         protected double TesterStatistics(int statId) => 0.0;
         protected static void ArrayFree<T>(ref T[] array) => array = System.Array.Empty<T>();
         protected int Digits() => _Digits;
