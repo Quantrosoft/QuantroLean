@@ -62,6 +62,7 @@ namespace QuantroLean.Mql.Runtime
         // Direct series access (iOpen/iHigh/iLow/iClose/iTime/iVolume) by shift.
         double SeriesDouble(string symbol, int period, int field, int shift);
         long SeriesTime(string symbol, int period, int shift);
+        bool SeriesInfoInteger(string symbol, int period, int propId, ref long value);
         int PeriodSeconds(int period);
         int GetLastError();
 
@@ -69,6 +70,10 @@ namespace QuantroLean.Mql.Runtime
         double AccountInfoDouble(int property);
         long AccountInfoInteger(int property);
         long TerminalInfoInteger(int property);
+        string TerminalInfoString(int property);
+        long MqlInfoInteger(int propId);
+        string MqlInfoString(int propId);
+        bool SymbolInfoString(string symbol, int propId, ref string value);
         double OrderCalcMargin(int orderType, string symbol, double volume, double price);
 
         // ---- Trade history ----------------------------------------------------------------------------------------

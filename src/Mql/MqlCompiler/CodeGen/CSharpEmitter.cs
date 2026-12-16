@@ -81,6 +81,22 @@ namespace QuantroLean.Mql.CodeGen
             // TimeToStruct fills the MqlDateTime out parameter; StructToTime takes it by ref in MQL.
             ["TimeToStruct"] = new[] { 1 },
             ["StructToTime"] = new[] { 0 },
+            // String/array built-ins that take a string& / array& (the ref is filtered by arg count, so the
+            // non-ref overloads - e.g. SeriesInfoInteger/GlobalVariableGet/TimeCurrent without the out arg - are safe).
+            ["ArrayResize"] = new[] { 0 },
+            ["StringReplace"] = new[] { 0 },
+            ["StringSplit"] = new[] { 2 },
+            ["StringTrimLeft"] = new[] { 0 },
+            ["StringTrimRight"] = new[] { 0 },
+            ["StringToUpper"] = new[] { 0 },
+            ["StringToLower"] = new[] { 0 },
+            ["StringSetCharacter"] = new[] { 0 },
+            ["StringConcatenate"] = new[] { 0 },
+            ["StringAdd"] = new[] { 0 },
+            ["SeriesInfoInteger"] = new[] { 3 },
+            ["GlobalVariableGet"] = new[] { 1 },
+            ["TimeCurrent"] = new[] { 0 },
+            ["TimeLocal"] = new[] { 0 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();

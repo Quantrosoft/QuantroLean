@@ -35,7 +35,7 @@ namespace QuantroLean.Mql.Runtime
     /// as MQL does (Print, SymbolInfoDouble, _Symbol), and a built-in with no member here is a C# compile error mapped
     /// back to the MQL line - that is how an unsupported built-in is reported, the Pine way.
     /// </summary>
-    public abstract class MqlProgram
+    public abstract partial class MqlProgram
     {
         /// <summary>The world for the current run: the ambient context the host set. Every built-in reads it here, so
         /// an EA's own helper classes - which derive from this base but are never attached - reach the market and the

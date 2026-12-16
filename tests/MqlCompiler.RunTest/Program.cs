@@ -304,6 +304,7 @@ namespace QuantroLean.Mql.RunTest
             int method, int priceField) => 6;
         public double SeriesDouble(string symbol, int period, int field, int shift) => Bid - shift * 0.00001;
         public long SeriesTime(string symbol, int period, int shift) => ServerTime - shift * 60;
+        public bool SeriesInfoInteger(string symbol, int period, int propId, ref long value) { value = 0; return true; }
         public int PeriodSeconds(int period) => period <= 1 ? 60 : period * 60;
         public int GetLastError() => 0;
 
@@ -327,6 +328,11 @@ namespace QuantroLean.Mql.RunTest
             TERMINAL_TRADE_ALLOWED => 1,
             _ => 0,
         };
+
+        public string TerminalInfoString(int property) => "";
+        public long MqlInfoInteger(int propId) => 0;
+        public string MqlInfoString(int propId) => "";
+        public bool SymbolInfoString(string symbol, int propId, ref string value) { value = symbol; return true; }
 
         public double OrderCalcMargin(int orderType, string symbol, double volume, double price) => 100.0;
 

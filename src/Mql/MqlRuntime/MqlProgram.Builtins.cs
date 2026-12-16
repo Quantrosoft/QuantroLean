@@ -1,0 +1,270 @@
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Globalization;
+using System.Text;
+
+namespace QuantroLean.Mql.Runtime
+{
+    /// <summary>
+    /// A broad layer of MQL built-in functions, grown from what the collected MQL corpus actually calls (measured with
+    /// the RunTest --batch mode). Pure functions (string, conversion, array) are implemented faithfully here; functions
+    /// that need the market, the terminal, files or globals delegate to the environment where one exists and are marked
+    /// NOT-WIRED stubs (a sensible default) where the environment method does not exist yet - those must be wired to
+    /// real data before a backtest result is trusted, but they let the EA compile and smoke-run now.
+    /// </summary>
+    public abstract partial class MqlProgram
+    {
+        // ---- Predefined variables (more) -------------------------------------------------------------------------
+
+        protected int _Digits => (int)Env.SymbolInfoInteger(Env.Symbol, MqlEnums.SYMBOL_DIGITS);
+        protected double _Point => Env.SymbolInfoDouble(Env.Symbol, MqlEnums.SYMBOL_POINT);
+        protected int _LastError => Env.GetLastError();
+        protected bool _StopFlag => false;
+        protected int _UninitReason => 0;
+        protected static int _RandomSeed = 1;
+
+        // ---- Number / time formatting and parsing (pure) ---------------------------------------------------------
+
+        protected static string DoubleToString(double value, int digits = 8)
+        {
+            if (digits < 0) return value.ToString("E" + Math.Min(16, -digits), CultureInfo.InvariantCulture);
+            return value.ToString("F" + Math.Min(16, digits), CultureInfo.InvariantCulture);
+        }
+
+        protected static string IntegerToString(long value, int strLen = 0, ushort fillSymbol = (ushort)' ')
+        {
+            string s = value.ToString(CultureInfo.InvariantCulture);
+            if (strLen > 0 && s.Length < strLen) s = new string((char)fillSymbol, strLen - s.Length) + s;
+            return s;
+        }
+
+        protected static double StringToDouble(string value)
+            => double.TryParse((value ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : 0.0;
+
+        protected static long StringToInteger(string value)
+            => long.TryParse((value ?? "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out var l) ? l : 0L;
+
+        // MQL datetime is seconds since 1970-01-01 UTC.
+        private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        protected static long StringToTime(string value)
+            => DateTime.TryParse((value ?? "").Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t)
+               ? (long)(t - Epoch).TotalSeconds : 0L;
+
+        protected static string TimeToString(long time, int mode = 1 /*TIME_DATE*/)
+        {
+            var dt = Epoch.AddSeconds(time);
+            // TIME_DATE=1, TIME_MINUTES=2, TIME_SECONDS=4; MQL's default prints date and minutes.
+            bool date = (mode & 1) != 0 || mode == 0;
+            bool sec = (mode & 4) != 0;
+            bool min = (mode & 2) != 0 || (!sec && !date) || (!sec && date && mode == 1 ? false : false);
+            var sb = new StringBuilder();
+            if (date) sb.Append(dt.ToString("yyyy.MM.dd", CultureInfo.InvariantCulture));
+            if ((mode & 2) != 0 || (mode & 4) != 0 || mode == 1)
+            {
+                if ((mode & 2) != 0 || (mode & 4) != 0)
+                {
+                    if (sb.Length > 0) sb.Append(' ');
+                    sb.Append(dt.ToString(sec ? "HH:mm:ss" : "HH:mm", CultureInfo.InvariantCulture));
+                }
+            }
+            return sb.ToString();
+        }
+
+        protected static string CharToString(ushort symbol) => ((char)symbol).ToString();
+        protected static ushort StringGetCharacter(string s, int pos) => (pos >= 0 && pos < (s?.Length ?? 0)) ? s[pos] : (ushort)0;
+        protected static string ColorToString(int color, bool colorFormat = false) => color.ToString(CultureInfo.InvariantCulture);
+
+        // ---- String functions (pure) -----------------------------------------------------------------------------
+
+        protected static int StringLen(string s) => s?.Length ?? 0;
+        protected static string StringSubstr(string s, int start, int count = -1)
+        {
+            if (s == null || start < 0 || start >= s.Length) return "";
+            if (count < 0 || start + count > s.Length) return s.Substring(start);
+            return s.Substring(start, count);
+        }
+        protected static int StringFind(string s, string match, int start = 0)
+            => (s == null || match == null || start < 0 || start > s.Length) ? -1 : s.IndexOf(match, start, StringComparison.Ordinal);
+        protected static int StringReplace(ref string s, string find, string replacement)
+        {
+            if (string.IsNullOrEmpty(s) || string.IsNullOrEmpty(find)) return -1;
+            int count = 0, idx = 0;
+            while ((idx = s.IndexOf(find, idx, StringComparison.Ordinal)) >= 0) { count++; idx += find.Length; }
+            s = s.Replace(find, replacement ?? "");
+            return count;
+        }
+        protected static int StringSplit(string s, ushort separator, ref string[] result)
+        {
+            result = (s ?? "").Split((char)separator);
+            return result.Length;
+        }
+        protected static bool StringTrimLeft(ref string s) { string o = s; s = (s ?? "").TrimStart(); return s.Length != (o?.Length ?? 0); }
+        protected static bool StringTrimRight(ref string s) { string o = s; s = (s ?? "").TrimEnd(); return s.Length != (o?.Length ?? 0); }
+        protected static bool StringToUpper(ref string s) { s = (s ?? "").ToUpperInvariant(); return true; }
+        protected static bool StringToLower(ref string s) { s = (s ?? "").ToLowerInvariant(); return true; }
+        protected static bool StringSetCharacter(ref string s, int pos, ushort value)
+        {
+            if (s == null || pos < 0 || pos > s.Length) return false;
+            var a = s.ToCharArray(); if (pos == a.Length) s += (char)value; else { a[pos] = (char)value; s = new string(a); }
+            return true;
+        }
+        protected static int StringConcatenate(params object[] args) => 0;   // MQL5: StringConcatenate(string&,...) - rare; the host form is StringFormat
+        protected static int StringCompare(string s1, string s2, bool caseSensitive = true)
+            => string.Compare(s1, s2, caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+        // ---- Array functions (pure, generic) ---------------------------------------------------------------------
+
+        protected static int ArrayResize<T>(ref T[] array, int newSize, int reserve = 0)
+        {
+            if (newSize < 0) return -1;
+            if (array == null) array = new T[newSize];
+            else if (array.Length != newSize) Array.Resize(ref array, newSize);
+            return newSize;
+        }
+        protected static void ArrayInitialize(double[] array, double value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayInitialize(int[] array, int value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayInitialize(long[] array, long value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayFill(double[] array, int start, int count, double value)
+        { if (array != null) for (int i = start; i < start + count && i < array.Length; i++) array[i] = value; }
+        protected static int ArrayCopy<T>(T[] dst, T[] src, int dstStart = 0, int srcStart = 0, int count = -1)
+        {
+            if (dst == null || src == null) return 0;
+            if (count < 0 || srcStart + count > src.Length) count = src.Length - srcStart;
+            int n = 0;
+            for (int i = 0; i < count && dstStart + i < dst.Length && srcStart + i < src.Length; i++) { dst[dstStart + i] = src[srcStart + i]; n++; }
+            return n;
+        }
+        protected static bool ArrayReverse<T>(T[] array, int start = 0, int count = -1)
+        {
+            if (array == null) return false;
+            if (count < 0 || start + count > array.Length) count = array.Length - start;
+            Array.Reverse(array, start, count); return true;
+        }
+        protected static int ArrayMaximum(double[] array, int start = 0, int count = -1)
+        {
+            if (array == null || array.Length == 0) return -1;
+            if (count < 0 || start + count > array.Length) count = array.Length - start;
+            int best = start; for (int i = start; i < start + count; i++) if (array[i] > array[best]) best = i; return best;
+        }
+        protected static int ArrayMinimum(double[] array, int start = 0, int count = -1)
+        {
+            if (array == null || array.Length == 0) return -1;
+            if (count < 0 || start + count > array.Length) count = array.Length - start;
+            int best = start; for (int i = start; i < start + count; i++) if (array[i] < array[best]) best = i; return best;
+        }
+        protected static bool ArrayGetAsSeries<T>(T[] array) => false;
+
+        // ---- Series / market / terminal info (delegates where possible, else NOT-WIRED stub) ---------------------
+
+        protected long SeriesInfoInteger(string symbol, int period, int propId)
+        {
+            long v = 0; Env.SeriesInfoInteger(symbol, period, propId, ref v); return v;
+        }
+        protected bool SeriesInfoInteger(string symbol, int period, int propId, ref long value)
+            => Env.SeriesInfoInteger(symbol, period, propId, ref value);
+        protected double SeriesInfoDouble(string symbol, int period, int propId) => 0.0;   // NOT-WIRED
+        protected string SymbolInfoString(string symbol, int propId) { string v = ""; Env.SymbolInfoString(symbol, propId, ref v); return v; }
+        protected bool SymbolInfoString(string symbol, int propId, ref string value) => Env.SymbolInfoString(symbol, propId, ref value);
+        protected bool SymbolSelect(string symbol, bool select) => true;                    // NOT-WIRED
+        protected bool SymbolIsSynchronized(string symbol) => true;                         // NOT-WIRED
+        protected long MQLInfoInteger(int propId) => Env.MqlInfoInteger(propId);
+        protected string MQLInfoString(int propId) => Env.MqlInfoString(propId);
+        protected string TerminalInfoString(int propId) => Env.TerminalInfoString(propId);
+        protected double TerminalInfoDouble(int propId) => 0.0;                             // NOT-WIRED
+
+        // MQL4 MarketInfo: a single accessor over the symbol properties. NOT-WIRED beyond the common quote fields.
+        protected double MarketInfo(string symbol, int type) => type switch
+        {
+            9 /*MODE_BID*/ => Env.SymbolInfoDouble(symbol, MqlEnums.SYMBOL_BID),
+            10 /*MODE_ASK*/ => Env.SymbolInfoDouble(symbol, MqlEnums.SYMBOL_ASK),
+            11 /*MODE_POINT*/ => Env.SymbolInfoDouble(symbol, MqlEnums.SYMBOL_POINT),
+            12 /*MODE_DIGITS*/ => Env.SymbolInfoInteger(symbol, MqlEnums.SYMBOL_DIGITS),
+            _ => 0.0,
+        };
+
+        // ---- Timer / terminal / notification events (NOT-WIRED stubs) --------------------------------------------
+
+        protected static int GetTickCount() => Environment.TickCount;
+        protected static long GetTickCount64() => Environment.TickCount64;
+        protected static long GetMicrosecondCount() => DateTime.UtcNow.Ticks / 10;
+        protected static void Sleep(int milliseconds) { }
+        protected bool EventSetTimer(int seconds) => true;                                  // NOT-WIRED (no timer in backtest)
+        protected bool EventSetMillisecondTimer(int milliseconds) => true;                  // NOT-WIRED
+        protected void EventKillTimer() { }
+        protected void Alert(params object[] arguments) => Env.Print("Alert: " + Concat(arguments));
+        protected int MessageBox(string text, string caption = null, int flags = 0) => 1;   // NOT-WIRED (IDOK)
+        protected bool SendNotification(string text) => false;                              // NOT-WIRED
+        protected bool SendMail(string subject, string body) => false;                      // NOT-WIRED
+        protected bool PlaySound(string filename) => true;                                  // NOT-WIRED
+        protected void ExpertRemove() { }                                                   // NOT-WIRED
+        protected long TimeLocal() => Env.TimeCurrent();
+        protected long TimeGMT() => Env.TimeCurrent();
+        protected long TimeTradeServer() => Env.TimeCurrent();
+        protected long TimeCurrent(ref MqlDateTime dt) { long t = Env.TimeCurrent(); TimeToStruct(t, ref dt); return t; }
+        protected long TimeLocal(ref MqlDateTime dt) { long t = Env.TimeCurrent(); TimeToStruct(t, ref dt); return t; }
+
+        // ---- Global variables of the terminal (NOT-WIRED stubs) --------------------------------------------------
+
+        protected double GlobalVariableGet(string name) => 0.0;
+        protected bool GlobalVariableGet(string name, ref double value) => false;
+        protected long GlobalVariableSet(string name, double value) => 0;
+        protected bool GlobalVariableCheck(string name) => false;
+        protected bool GlobalVariableDel(string name) => false;
+        protected long GlobalVariableTime(string name) => 0;
+        protected int GlobalVariablesTotal() => 0;
+        protected bool GlobalVariableSetOnCondition(string name, double value, double checkValue) => false;
+
+        // ---- File I/O (NOT-WIRED stubs: a closed handle, no data) ------------------------------------------------
+
+        protected int FileOpen(string fileName, int flags, ushort delimiter = (ushort)';', uint codepage = 0) => -1;
+        protected void FileClose(int handle) { }
+        protected uint FileWrite(int handle, params object[] args) => 0;
+        protected uint FileWriteString(int handle, string text, int length = -1) => 0;
+        protected string FileReadString(int handle, int length = -1) => "";
+        protected double FileReadNumber(int handle) => 0.0;
+        protected bool FileIsEnding(int handle) => true;
+        protected bool FileIsExist(string fileName, int commonFlag = 0) => false;
+        protected bool FileDelete(string fileName, int commonFlag = 0) => false;
+        protected ulong FileSeek(int handle, long offset, int origin) => 0;
+
+        // ---- Custom indicator plotting setup (NOT-WIRED: an EA under test does not draw) -------------------------
+
+        protected bool SetIndexBuffer(int index, double[] buffer, int type = 0) => true;
+        protected void SetIndexStyle(int index, int type, int style = -1, int width = -1, int clr = 0) { }
+        protected void SetIndexLabel(int index, string text) { }
+        protected void SetIndexShift(int index, int shift) { }
+        protected void SetIndexDrawBegin(int index, int begin) { }
+        protected void SetIndexEmptyValue(int index, double value) { }
+        protected void SetLevelValue(int level, double value) { }
+        protected void IndicatorShortName(string name) { }
+        protected void IndicatorDigits(int digits) { }
+        protected void IndicatorBuffers(int count) { }
+        protected bool IndicatorSetString(int propId, string value) => true;
+        protected bool IndicatorSetInteger(int propId, int value) => true;
+        protected bool IndicatorSetDouble(int propId, double value) => true;
+        protected bool PlotIndexSetInteger(int plotIndex, int propId, int value) => true;
+        protected bool PlotIndexSetString(int plotIndex, int propId, string value) => true;
+        protected bool PlotIndexSetDouble(int plotIndex, int propId, double value) => true;
+    }
+}
