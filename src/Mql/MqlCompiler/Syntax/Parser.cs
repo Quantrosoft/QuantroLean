@@ -213,6 +213,16 @@ namespace QuantroLean.Mql.Syntax
                 break;
             }
 
+            // `input group "text"` / `sinput group "text"` (MQL5) only labels the inputs that follow in the terminal
+            // dialog; it declares nothing. Consume it and produce no declaration.
+            if ((storage & (VarStorage.Input | VarStorage.Sinput)) != 0 && AtWord("group"))
+            {
+                Advance();   // group
+                Expect(TokenKind.StringLiteral, "a group label string");
+                Accept(TokenKind.Semicolon);
+                return null;
+            }
+
             // Resolve the name. Constructors and destructors have no return type; they occur in-class (`Name(...)`,
             // `~Name(...)`) and out of line (`Class::Name(...)`, `Class::~Name(...)`). A normal method may also be
             // out of line (`Type Class::Method(...)`).

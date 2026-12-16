@@ -91,16 +91,57 @@ namespace QuantroLean.Mql.Runtime
         protected int BarsCalculated(int handle) => Env.BarsCalculated(handle);
         protected int CopyRates(string symbol, int period, int start, int count, ref MqlRates[] destination) =>
             Env.CopyRates(symbol, period, start, count, ref destination);
+        protected int CopyRates(string symbol, int period, long startTime, long stopTime, ref MqlRates[] destination) =>
+            Env.CopyRates(symbol, period, startTime, stopTime, ref destination);
         protected int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination) =>
             Env.CopyBuffer(handle, bufferNum, start, count, ref destination);
         protected int iMA(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice) =>
             Env.MovingAverageHandle(symbol, period, maPeriod, maShift, method, appliedPrice);
         protected int iMACD(string symbol, int period, int fastEma, int slowEma, int signalPeriod, int appliedPrice) =>
             Env.MacdHandle(symbol, period, fastEma, slowEma, signalPeriod, appliedPrice);
+        protected int iRSI(string symbol, int period, int maPeriod, int appliedPrice) =>
+            Env.RsiHandle(symbol, period, maPeriod, appliedPrice);
+        protected int iCCI(string symbol, int period, int maPeriod, int appliedPrice) =>
+            Env.CciHandle(symbol, period, maPeriod, appliedPrice);
+        protected int iMFI(string symbol, int period, int maPeriod, int volumeType) =>
+            Env.MfiHandle(symbol, period, maPeriod, volumeType);
+        protected int iStochastic(string symbol, int period, int kPeriod, int dPeriod, int slowing, int method, int priceField) =>
+            Env.StochasticHandle(symbol, period, kPeriod, dPeriod, slowing, method, priceField);
+        protected int PeriodSeconds(int period = 0) => Env.PeriodSeconds(period);
+        protected int GetLastError() => Env.GetLastError();
+
+        // Direct timeseries access by shift (iOpen/iHigh/iLow/iClose/iTime/iVolume). The field codes match
+        // ENUM_SERIESMODE where relevant; here Open=0, High=1, Low=2, Close=3.
+        protected double iOpen(string symbol, int period, int shift) => Env.SeriesDouble(symbol, period, 0, shift);
+        protected double iHigh(string symbol, int period, int shift) => Env.SeriesDouble(symbol, period, 1, shift);
+        protected double iLow(string symbol, int period, int shift) => Env.SeriesDouble(symbol, period, 2, shift);
+        protected double iClose(string symbol, int period, int shift) => Env.SeriesDouble(symbol, period, 3, shift);
+        protected long iTime(string symbol, int period, int shift) => Env.SeriesTime(symbol, period, shift);
 
         // ArraySetAsSeries sets an array's indexing direction. The series layout is not modelled yet (a fidelity item
         // for the emulator/host); here it is accepted and ignored.
         protected static bool ArraySetAsSeries<T>(T[] array, bool flag) => true;
+        protected static int ArraySize<T>(T[] array) => array?.Length ?? 0;
+        protected static bool IndicatorRelease(int handle) => true;
+        protected void PrintFormat(string format, params object[] args) => Print(Sprintf(format, args));
+        protected string StringFormat(string format, params object[] args) => Sprintf(format, args);
+
+        // ---- Date and time ----------------------------------------------------------------------------------------
+
+        protected static bool TimeToStruct(long time, ref MqlDateTime dt)
+        {
+            var d = System.DateTimeOffset.FromUnixTimeSeconds(time).UtcDateTime;
+            dt.year = d.Year; dt.mon = d.Month; dt.day = d.Day;
+            dt.hour = d.Hour; dt.min = d.Minute; dt.sec = d.Second;
+            dt.day_of_week = (int)d.DayOfWeek; dt.day_of_year = d.DayOfYear - 1;
+            return true;
+        }
+
+        protected static long StructToTime(ref MqlDateTime dt)
+        {
+            var d = new System.DateTime(dt.year, dt.mon, dt.day, dt.hour, dt.min, dt.sec, System.DateTimeKind.Utc);
+            return new System.DateTimeOffset(d).ToUnixTimeSeconds();
+        }
 
         // ---- Account and terminal --------------------------------------------------------------------------------
 
@@ -129,6 +170,8 @@ namespace QuantroLean.Mql.Runtime
         protected string PositionGetSymbol(int index) => Env.PositionGetSymbol(index);
         protected long PositionGetInteger(int property) => Env.PositionGetInteger(property);
         protected double PositionGetDouble(int property) => Env.PositionGetDouble(property);
+        protected string PositionGetString(int property) => Env.PositionGetString(property);
+        protected long PositionGetTicket(int index) => Env.PositionGetTicket(index);
 
         // ---- Truthiness: a numeric value in a logical context (if/while/for/&&/||/!) is true when non-zero --------
 
@@ -137,6 +180,10 @@ namespace QuantroLean.Mql.Runtime
         protected static bool B(int value) => value != 0;
         protected static bool B(double value) => value != 0.0;
         protected static bool B(object value) => value != null;
+
+        // A bool used as a number (MQL mixes bool with int freely: false==0, true==1, bool compared with or assigned
+        // to an integer). The emitter wraps a bool operand in I(...) when the other side of a comparison is numeric.
+        protected static int I(bool value) => value ? 1 : 0;
 
         // ---- Numeric and output built-ins ------------------------------------------------------------------------
 

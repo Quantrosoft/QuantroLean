@@ -78,6 +78,9 @@ namespace QuantroLean.Mql.CodeGen
             // CopyRates/CopyBuffer resize their destination array, so it is passed by ref.
             ["CopyRates"] = new[] { 4 },
             ["CopyBuffer"] = new[] { 4 },
+            // TimeToStruct fills the MqlDateTime out parameter; StructToTime takes it by ref in MQL.
+            ["TimeToStruct"] = new[] { 1 },
+            ["StructToTime"] = new[] { 0 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
@@ -245,6 +248,56 @@ namespace QuantroLean.Mql.CodeGen
             return callee + "(" + string.Join(", ", parts) + ")";
         }
 
+        private static readonly HashSet<string> NumericTypeNames = new HashSet<string>(StringComparer.Ordinal)
+        { "int", "uint", "long", "ulong", "short", "ushort", "char", "uchar", "color", "datetime", "double", "float" };
+
+        // The declared type of a top-level (global/input) scalar variable, or null. Best-effort: locals are not
+        // resolved here (no scope), which is enough for the MQL bool<->int coercion the emitter needs.
+        private TypeRef GlobalVarType(string name)
+        {
+            foreach (var decl in _program.File.Declarations)
+                if (decl is VariableDecl v)
+                    foreach (var d in v.Declarators)
+                        if (d.Name == name && d.ArrayDimensions.Count == 0) return v.Type;
+            return null;
+        }
+
+        // MQL assigns a bool to an integer variable (intVar = false -> 0). When the value is bool-valued and the
+        // target type is numeric, wrap it with I(...). Returns the emitted value expression.
+        private string CoerceValue(TypeRef targetType, Expression value)
+        {
+            string v = Expr(value);
+            if (targetType != null && IsBoolExpr(value) && NumericTypeNames.Contains(targetType.Name)) v = "I(" + v + ")";
+            return v;
+        }
+
+        private string AssignValue(Expression target, Expression value) =>
+            CoerceValue(target is NameExpr n ? GlobalVarType(n.Name) : null, value);
+
+        private static bool IsComparison(TokenKind op) =>
+            op is TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual
+                or TokenKind.Greater or TokenKind.GreaterEqual;
+
+        // Best-effort: is this expression bool-valued? (bool literal, !, a comparison/logical op, or a call of a user
+        // function declared to return bool). Used only to reconcile MQL's bool/int mixing in comparisons.
+        private bool IsBoolExpr(Expression e)
+        {
+            switch (e)
+            {
+                case LiteralExpr lit: return lit.Kind == LiteralKind.Bool;
+                case UnaryExpr u: return u.Op == TokenKind.Not;
+                case BinaryExpr b:
+                    return b.Op is TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual
+                        or TokenKind.Greater or TokenKind.GreaterEqual or TokenKind.AndAnd or TokenKind.OrOr;
+                case CallExpr c when c.Callee is NameExpr fn:
+                    foreach (var f in _program.Functions)
+                        if (f.Name == fn.Name && f.Declaration != null)
+                            return f.Declaration.ReturnType.Name == "bool";
+                    return false;
+                default: return false;
+            }
+        }
+
         private HashSet<int> RefPositions(string name, int argCount)
         {
             foreach (var fn in _program.Functions)
@@ -358,7 +411,7 @@ namespace QuantroLean.Mql.CodeGen
                 line.Append(prefix).Append(modifiers);
                 if (isConst) line.Append("const ");
                 line.Append(type).Append(' ').Append(d.Name);
-                if (d.Initializer != null) line.Append(" = ").Append(Expr(d.Initializer));
+                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
                 else if (!isConst && d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
@@ -489,7 +542,7 @@ namespace QuantroLean.Mql.CodeGen
                 var line = new StringBuilder();
                 if ((v.Storage & VarStorage.Static) != 0) line.Append("/* static */ ");
                 line.Append(type).Append(' ').Append(d.Name);
-                if (d.Initializer != null) line.Append(" = ").Append(Expr(d.Initializer));
+                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
                 else if (d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
@@ -534,7 +587,8 @@ namespace QuantroLean.Mql.CodeGen
             switch (e)
             {
                 case AssignExpr a:
-                    return Expr(a.Target) + " " + OpText(a.Op) + " " + Expr(a.Value);
+                    return Expr(a.Target) + " " + OpText(a.Op) + " "
+                        + (a.Op == TokenKind.Assign ? AssignValue(a.Target, a.Value) : Expr(a.Value));
                 case UnaryExpr u when u.Op == TokenKind.Increment || u.Op == TokenKind.Decrement:
                     return u.IsPostfix ? Expr(u.Operand) + OpText(u.Op) : OpText(u.Op) + Expr(u.Operand);
                 case BinaryExpr b when b.Op == TokenKind.Comma:
@@ -554,8 +608,18 @@ namespace QuantroLean.Mql.CodeGen
                 case UnaryExpr u: return Unary(u);
                 case BinaryExpr b when b.Op == TokenKind.AndAnd || b.Op == TokenKind.OrOr:
                     return "(" + Cond(b.Left) + " " + OpText(b.Op) + " " + Cond(b.Right) + ")";
+                case BinaryExpr b when IsComparison(b.Op):
+                {
+                    // MQL mixes bool with int (false==0, true==1). When a bool-valued operand is compared with an
+                    // integer literal, C# rejects bool==int, so wrap the bool side as int with I(...).
+                    string l = Expr(b.Left), r = Expr(b.Right);
+                    if (IsBoolExpr(b.Left) && b.Right is LiteralExpr { Kind: LiteralKind.Int }) l = "I(" + l + ")";
+                    else if (IsBoolExpr(b.Right) && b.Left is LiteralExpr { Kind: LiteralKind.Int }) r = "I(" + r + ")";
+                    return "(" + l + " " + OpText(b.Op) + " " + r + ")";
+                }
                 case BinaryExpr b: return "(" + Expr(b.Left) + " " + OpText(b.Op) + " " + Expr(b.Right) + ")";
-                case AssignExpr a: return "(" + Expr(a.Target) + " " + OpText(a.Op) + " " + Expr(a.Value) + ")";
+                case AssignExpr a: return "(" + Expr(a.Target) + " " + OpText(a.Op) + " "
+                    + (a.Op == TokenKind.Assign ? AssignValue(a.Target, a.Value) : Expr(a.Value)) + ")";
                 case TernaryExpr t: return "(" + Cond(t.Condition) + " ? " + Expr(t.Then) + " : " + Expr(t.Else) + ")";
                 case CallExpr c: return EmitCall(c);
                 case IndexExpr ix: return Expr(ix.Target) + "[" + Expr(ix.Index) + "]";
@@ -606,9 +670,17 @@ namespace QuantroLean.Mql.CodeGen
 
         private static string FloatLiteral(string text)
         {
-            // Strip a trailing f/F (MQL float suffix) and ensure C# reads it as a double.
+            // Strip a trailing f/F (MQL float suffix) and make C# read it as a double. MQL allows C-style "2." and
+            // ".5"; in C# "2." is "2" followed by member access, so pad the missing fraction/integer digit with 0.
             string t = text.TrimEnd('f', 'F');
             if (!t.Contains('.') && !t.Contains('e') && !t.Contains('E')) t += ".0";
+            // dot right before the exponent: "2.e5" -> "2.0e5"
+            int de = t.IndexOf(".e", StringComparison.Ordinal);
+            if (de < 0) de = t.IndexOf(".E", StringComparison.Ordinal);
+            if (de >= 0) t = t.Substring(0, de + 1) + "0" + t.Substring(de + 1);
+            if (t.EndsWith(".")) t += "0";            // trailing dot: "2." -> "2.0"
+            if (t.StartsWith(".")) t = "0" + t;       // leading dot:  ".5" -> "0.5"
+            if (t.StartsWith("-.")) t = "-0" + t.Substring(1);
             return t;
         }
 

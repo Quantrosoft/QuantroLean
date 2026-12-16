@@ -57,6 +57,13 @@ namespace QuantroLean.Mql.Runtime
             return env != null && env.PositionClose(symbol, deviation, _magic);
         }
 
+        /// <summary>Closes the position with the given ticket (MQL5's by-ticket overload).</summary>
+        public bool PositionClose(long ticket, long deviation = long.MaxValue)
+        {
+            var env = MqlRuntimeContext.Current;
+            return env != null && env.PositionCloseByTicket(ticket, deviation);
+        }
+
         /// <summary>Changes the stop loss and take profit of the open position on a symbol.</summary>
         public bool PositionModify(string symbol, double sl, double tp)
         {
@@ -67,6 +74,13 @@ namespace QuantroLean.Mql.Runtime
         /// <summary>The server comment of the last trade request. A stub until the emulator reports one.</summary>
         public string ResultComment() => _resultComment;
         private string _resultComment = "";
+
+        /// <summary>Sets the logging level of the trade class (ENUM_LOG_LEVELS). Logging is a stub here.</summary>
+        public void LogLevel(int level) => _logLevel = level;
+        private int _logLevel;
+
+        /// <summary>Prints the last trade request's result. A stub until the emulator reports one.</summary>
+        public void PrintResult() { }
 
         public bool Buy(double volume, string symbol = null, double price = 0, double sl = 0, double tp = 0, string comment = "") =>
             PositionOpen(symbol, MqlEnums.ORDER_TYPE_BUY, volume, price, sl, tp, comment);

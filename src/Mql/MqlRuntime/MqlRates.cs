@@ -48,4 +48,17 @@ namespace QuantroLean.Mql.Runtime
         public int flags;          // tick flags (MQL uint, carried as int)
         public double volume_real; // volume with greater accuracy
     }
+
+    /// <summary>MQL's <c>MqlDateTime</c>: a broken-down calendar date and time. A value type.</summary>
+    public struct MqlDateTime
+    {
+        public int year;           // year
+        public int mon;            // month (1-12)
+        public int day;            // day of the month (1-31)
+        public int hour;           // hour (0-23)
+        public int min;            // minute (0-59)
+        public int sec;            // second (0-59)
+        public int day_of_week;    // day of the week (0 = Sunday)
+        public int day_of_year;    // day of the year (0 = January 1)
+    }
 }

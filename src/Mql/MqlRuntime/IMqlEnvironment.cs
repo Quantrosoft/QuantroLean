@@ -50,10 +50,20 @@ namespace QuantroLean.Mql.Runtime
         // CopyRates/CopyBuffer take the destination by ref: MQL resizes the target array to the copied count.
         int Bars(string symbol, int period);
         int CopyRates(string symbol, int period, int start, int count, ref MqlRates[] destination);
+        int CopyRates(string symbol, int period, long startTime, long stopTime, ref MqlRates[] destination);
         int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination);
         int BarsCalculated(int handle);
         int MovingAverageHandle(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice);
         int MacdHandle(string symbol, int period, int fastEma, int slowEma, int signalPeriod, int appliedPrice);
+        int RsiHandle(string symbol, int period, int maPeriod, int appliedPrice);
+        int CciHandle(string symbol, int period, int maPeriod, int appliedPrice);
+        int MfiHandle(string symbol, int period, int maPeriod, int volumeType);
+        int StochasticHandle(string symbol, int period, int kPeriod, int dPeriod, int slowing, int method, int priceField);
+        // Direct series access (iOpen/iHigh/iLow/iClose/iTime/iVolume) by shift.
+        double SeriesDouble(string symbol, int period, int field, int shift);
+        long SeriesTime(string symbol, int period, int shift);
+        int PeriodSeconds(int period);
+        int GetLastError();
 
         // ---- Account and terminal ---------------------------------------------------------------------------------
         double AccountInfoDouble(int property);
@@ -75,11 +85,14 @@ namespace QuantroLean.Mql.Runtime
         string PositionGetSymbol(int index);
         long PositionGetInteger(int property);
         double PositionGetDouble(int property);
+        string PositionGetString(int property);
+        long PositionGetTicket(int index);
 
         // ---- Trade operations (used by CTrade and the order built-ins) --------------------------------------------
         bool PositionOpen(string symbol, int orderType, double volume, double price,
             double sl, double tp, long magic, string comment);
         bool PositionClose(string symbol, long deviation, long magic);
+        bool PositionCloseByTicket(long ticket, long deviation);
         bool PositionModify(string symbol, double sl, double tp, long magic);
     }
 }

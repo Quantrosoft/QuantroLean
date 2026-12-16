@@ -186,6 +186,22 @@ namespace QuantroLean.Mql.RunTest
             return count;
         }
 
+        public int CopyRates(string symbol, int period, long startTime, long stopTime, ref MqlRates[] destination)
+        {
+            const int n = 2;   // synthetic: two bars for the [startTime, stopTime] window
+            if (destination == null || destination.Length != n) destination = new MqlRates[n];
+            for (int i = 0; i < n; i++)
+            {
+                double c = Bid - i * 0.00001;
+                destination[i] = new MqlRates
+                {
+                    time = ServerTime - i * 60, open = c, high = c + 0.00003, low = c - 0.00003, close = c,
+                    tick_volume = 100, spread = 2, real_volume = 0,
+                };
+            }
+            return n;
+        }
+
         public int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination)
         {
             if (destination == null || destination.Length != count) destination = new double[count];
@@ -197,6 +213,15 @@ namespace QuantroLean.Mql.RunTest
             int method, int appliedPrice) => 1;   // a valid handle (not INVALID_HANDLE)
         public int MacdHandle(string symbol, int period, int fastEma, int slowEma, int signalPeriod,
             int appliedPrice) => 2;   // a valid handle
+        public int RsiHandle(string symbol, int period, int maPeriod, int appliedPrice) => 3;
+        public int CciHandle(string symbol, int period, int maPeriod, int appliedPrice) => 4;
+        public int MfiHandle(string symbol, int period, int maPeriod, int volumeType) => 5;
+        public int StochasticHandle(string symbol, int period, int kPeriod, int dPeriod, int slowing,
+            int method, int priceField) => 6;
+        public double SeriesDouble(string symbol, int period, int field, int shift) => Bid - shift * 0.00001;
+        public long SeriesTime(string symbol, int period, int shift) => ServerTime - shift * 60;
+        public int PeriodSeconds(int period) => period <= 1 ? 60 : period * 60;
+        public int GetLastError() => 0;
 
         // ---- Account and terminal --------------------------------------------------------------------------------
         public double AccountInfoDouble(int property) => property switch
@@ -235,6 +260,8 @@ namespace QuantroLean.Mql.RunTest
         public string PositionGetSymbol(int index) => string.Empty;
         public long PositionGetInteger(int property) => 0;
         public double PositionGetDouble(int property) => 0.0;
+        public string PositionGetString(int property) => string.Empty;
+        public long PositionGetTicket(int index) => 0;
 
         // ---- Trade operations: recorded, reported as accepted (no emulator yet) -----------------------------------
         public bool PositionOpen(string symbol, int orderType, double volume, double price,
@@ -247,6 +274,12 @@ namespace QuantroLean.Mql.RunTest
         public bool PositionClose(string symbol, long deviation, long magic)
         {
             Log.Add($"CLOSE {symbol}");
+            return true;
+        }
+
+        public bool PositionCloseByTicket(long ticket, long deviation)
+        {
+            Log.Add($"CLOSE #{ticket}");
             return true;
         }
 

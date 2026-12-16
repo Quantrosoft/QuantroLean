@@ -132,6 +132,36 @@ namespace QuantroLean.Mql.Runtime
         public const int POSITION_SWAP = 13;
         public const int POSITION_PROFIT = 14;
 
+        // ENUM_POSITION_PROPERTY_STRING - string properties of a position.
+        public const int POSITION_SYMBOL = 26;
+        public const int POSITION_COMMENT = 27;
+        public const int POSITION_EXTERNAL_ID = 28;
+
+        // Indicator line identifiers (iMACD/iStochastic main & signal, iBands/iEnvelopes/iADX upper & lower lines).
+        public const int MAIN_LINE = 0;
+        public const int SIGNAL_LINE = 1;
+        public const int UPPER_LINE = 1;
+        public const int LOWER_LINE = 2;
+        public const int UPPER_HISTOGRAM = 1;
+        public const int LOWER_HISTOGRAM = 2;
+        public const int MODE_MAIN = 0;
+        public const int MODE_SIGNAL = 1;
+        public const int MODE_PLUSDI = 1;
+        public const int MODE_MINUSDI = 2;
+
+        // ENUM_APPLIED_VOLUME - which volume an indicator uses.
+        public const int VOLUME_TICK = 0;
+        public const int VOLUME_REAL = 1;
+
+        // ENUM_STO_PRICE - the price base of the Stochastic oscillator.
+        public const int STO_LOWHIGH = 0;
+        public const int STO_CLOSECLOSE = 1;
+
+        // ENUM_LOG_LEVELS - the standard-library trade classes' logging level.
+        public const int LOG_LEVEL_NONE = 0;
+        public const int LOG_LEVEL_ERRORS = 1;
+        public const int LOG_LEVEL_ALL = 2;
+
         // ENUM_DEAL_PROPERTY_STRING - string properties of a deal.
         public const int DEAL_SYMBOL = 16;
         public const int DEAL_COMMENT = 17;
