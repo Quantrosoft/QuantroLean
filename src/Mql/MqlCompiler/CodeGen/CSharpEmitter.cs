@@ -80,6 +80,42 @@ namespace QuantroLean.Mql.CodeGen
 
         private AggregateDecl _currentClass;   // the class whose method is being emitted (null for a free function)
 
+        // Built once from the whole (include-spliced) program, so the hot paths below are dictionary lookups rather
+        // than a full declaration scan per call / per assignment - a large library header (SmoothAlgorithms +
+        // TradeAlgorithms, hundreds of methods) otherwise makes codegen quadratic and run away.
+        private Dictionary<string, int[]> _userRefPositions;   // function/method simple name -> its ref-parameter positions
+        private Dictionary<string, AggregateDecl> _aggregatesByName;
+
+        private void BuildEmitIndexes()
+        {
+            _userRefPositions = new Dictionary<string, int[]>(StringComparer.Ordinal);
+            _aggregatesByName = new Dictionary<string, AggregateDecl>(StringComparer.Ordinal);
+
+            void AddRefs(string name, List<Parameter> ps)
+            {
+                if (name == null || _userRefPositions.ContainsKey(name)) return;   // first declaration of a name wins
+                var list = new List<int>();
+                for (int i = 0; i < ps.Count; i++)
+                    if (EmitsRef(ps[i])) list.Add(i);
+                _userRefPositions[name] = list.ToArray();
+            }
+
+            // Free functions first (a free function of a name is preferred over a method of the same name), then the
+            // class methods (out-of-line `CFoo::Method` and in-class members), matching the old scan order.
+            foreach (var fn in _program.Functions)
+                if (fn.Declaration != null) AddRefs(fn.Name, fn.Declaration.Parameters);
+            foreach (var decl in _program.File.Declarations)
+            {
+                if (decl is FunctionDecl fd && fd.QualifierClass != null) AddRefs(fd.Name, fd.Parameters);
+                else if (decl is AggregateDecl agg)
+                {
+                    if (!_aggregatesByName.ContainsKey(agg.Name)) _aggregatesByName[agg.Name] = agg;
+                    foreach (var m in agg.Members)
+                        if (m is FunctionDecl mfd) AddRefs(mfd.Name, mfd.Parameters);
+                }
+            }
+        }
+
         private TypeRef LocalOrGlobalType(string name) =>
             _localTypes.TryGetValue(name, out var t) ? t : (FieldType(name) ?? GlobalVarType(name));
 
@@ -102,9 +138,8 @@ namespace QuantroLean.Mql.CodeGen
 
         private AggregateDecl FindAggregate(string name)
         {
-            foreach (var decl in _program.File.Declarations)
-                if (decl is AggregateDecl a && a.Name == name) return a;
-            return null;
+            if (_aggregatesByName == null) BuildEmitIndexes();
+            return _aggregatesByName.TryGetValue(name, out var a) ? a : null;
         }
 
         // Runtime standard-library classes: a scalar variable of such a type is default-constructed in MQL, so the
@@ -515,40 +550,17 @@ namespace QuantroLean.Mql.CodeGen
 
         private HashSet<int> RefPositions(string name, int argCount)
         {
-            foreach (var fn in _program.Functions)
-                if (fn.Name == name && fn.Declaration != null)
-                {
-                    var set = new HashSet<int>();
-                    var ps = fn.Declaration.Parameters;
-                    // Mark every by-reference parameter the signature emits `ref` for (see EmitsRef): a non-const
-                    // `&x` / resizable `&array[]`. A `const &` is read-only input (arrays are already shared in C#),
-                    // so it is a plain parameter and the call must not pass ref.
-                    for (int i = 0; i < ps.Count && i < argCount; i++)
-                        if (EmitsRef(ps[i]))
-                            set.Add(i);
-                    return set;
-                }
-            // A method call `obj.Method(...)`: the callee name is the method's simple name. Its parameters live on a
-            // class method (an in-class FunctionDecl or an out-of-line `CFoo::Method`), not in _program.Functions, so
-            // scan the class methods too - otherwise the generated method's `ref` params go unmatched at the call
-            // (CS1620), which is the dominant blocker for the smoothing-library EAs (CMovSeriesTools and friends).
-            foreach (var decl in _program.File.Declarations)
+            // A non-const `&x` / resizable `&array[]` parameter emits `ref` (see EmitsRef), so the call must pass ref;
+            // a `const &` is read-only input and stays by value. Free functions and class methods (a call `obj.Method`
+            // carries the method's simple name) are both in the prebuilt index - without the method entries a method's
+            // ref params go unmatched at the call (CS1620), the dominant blocker for the smoothing-library EAs.
+            if (_userRefPositions == null) BuildEmitIndexes();
+            if (_userRefPositions.TryGetValue(name, out var userPositions))
             {
-                FunctionDecl method = null;
-                if (decl is FunctionDecl fd && fd.QualifierClass != null && fd.Name == name)
-                    method = fd;
-                else if (decl is AggregateDecl agg)
-                    foreach (var m in agg.Members)
-                        if (m is FunctionDecl mfd && mfd.Name == name) { method = mfd; break; }
-                if (method != null)
-                {
-                    var set = new HashSet<int>();
-                    var ps = method.Parameters;
-                    for (int i = 0; i < ps.Count && i < argCount; i++)
-                        if (EmitsRef(ps[i]))
-                            set.Add(i);
-                    return set;
-                }
+                var set = new HashSet<int>();
+                foreach (int i in userPositions)
+                    if (i < argCount) set.Add(i);
+                return set;
             }
             // OrderSend/OrderSendAsync/OrderCheck exist in both an MQL5 form (request&, result&: two by-ref args) and
             // an MQL4 form (symbol, cmd, volume, ... : eleven by-value args). The ref positions apply only to the MQL5
