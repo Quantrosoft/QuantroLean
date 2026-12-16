@@ -105,9 +105,22 @@ Under construction (started 2026-12-16).
   `tests/MqlCompiler.ParseTest`. Parses 7 of the 10 MetaQuotes example EAs (Moving Average and MACD Sample among them);
   the 3 that fail do so on known, not-yet-built features, not parser bugs: preprocessor macro expansion
   (`EVENT_MAP_BEGIN` and the event-map macros) and `typedef` function pointers.
-- **Next:** the binder (types, built-in catalog, event handlers, inputs manifest), then the C# code generator with the
-  Roslyn driver, the runtime (`MqlRuntime`: built-ins via Lean where identical, the broker emulator), the Lean host and
-  launcher, and the first end-to-end EA checked trade-for-trade against the MT5 tester on identical Dukascopy ticks.
+- **Binder — done.** `MqlCompiler/Binding` (`MqlType`, `Symbols`, `Binder`) and the bind test
+  `tests/MqlCompiler.BindTest`. Resolves user types, globals, functions and scopes, recognises the event handlers,
+  collects the inputs manifest and infers a best-effort expression type for the integer-vs-floating division. It is
+  lenient: an unresolved name is a built-in (not an error); the code generator reports the unsupported ones. All 7
+  parsing example EAs bind with no errors.
+- **Code generator, Roslyn driver and runtime — done; the first EA runs end to end.** `MqlCompiler/CodeGen`
+  (`CSharpEmitter` turns the bound AST into C# deriving from `MqlProgram`, emitting MQL names verbatim;
+  `MqlProgramCompiler` is the in-memory Roslyn driver, the same shape as the Pine driver, returning a
+  `Func<MqlProgram>` factory from a collectible `AssemblyLoadContext`). `MqlRuntime` has the `MqlProgram` base (event
+  dispatch, `Print`/`Comment`, `_Symbol`/`_Period`, a starter built-in set), the `IMqlEnvironment` the host attaches,
+  and the market enums/constants. `src/Mql/examples/mini.mq5` compiles through the whole pipeline and runs:
+  `tests/MqlCompiler.RunTest` drives `OnInit`/`OnTick`/`OnDeinit` with synthetic ticks.
+- **Next:** grow the runtime's built-in set (indicators via Lean, the trade functions and `CTrade`, `MqlRates`/
+  `CopyRates`/`CopyBuffer`) and the emitter (classes, dynamic arrays, `#include` resolution) to carry the real example
+  EAs; the broker emulator with MT5 fill/position rules; the Lean host (`MqlExpertAlgorithm : QCAlgorithm`) and
+  launcher; then the first EA checked trade-for-trade against the MT5 tester on identical Dukascopy ticks.
 
 Reference semantics and the MT5 tester are owned by "MT4/MT5 (Server2)".
 
