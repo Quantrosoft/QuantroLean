@@ -243,6 +243,10 @@ namespace QuantroLean.Mql.Runtime
         protected long TimeTradeServer() => Env.TimeCurrent();
         protected long TimeCurrent(ref MqlDateTime dt) { long t = Env.TimeCurrent(); TimeToStruct(t, ref dt); return t; }
         protected long TimeLocal(ref MqlDateTime dt) { long t = Env.TimeCurrent(); TimeToStruct(t, ref dt); return t; }
+        protected long TimeGMT(ref MqlDateTime dt) { long t = Env.TimeCurrent(); TimeToStruct(t, ref dt); return t; }
+        protected long TimeTradeServer(ref MqlDateTime dt) { long t = Env.TimeCurrent(); TimeToStruct(t, ref dt); return t; }
+        protected int TimeGMTOffset() => 0;
+        protected int TimeDaylightSavings() => 0;
 
         // ---- Global variables of the terminal (NOT-WIRED stubs) --------------------------------------------------
 
@@ -298,6 +302,7 @@ namespace QuantroLean.Mql.Runtime
         protected string ChartSymbol(object chartId = null) => Env.Symbol;
         protected bool ChartSetInteger(object chartId, int propId, long value) => true;
         protected bool ChartSetInteger(object chartId, int propId, int subWindow, long value) => true;
+        protected bool ChartSetInteger(object chartId, int propId, bool value) => true;
         protected bool ChartSetDouble(object chartId, int propId, double value) => true;
         protected bool ChartSetString(object chartId, int propId, string value) => true;
         protected long ChartGetInteger(object chartId, int propId, int subWindow = 0) => 0;
@@ -391,6 +396,8 @@ namespace QuantroLean.Mql.Runtime
         protected int ObjectsDeleteAll(object chartId, string prefix, int subWindow = -1, int type = -1) => 0;
         protected bool ObjectSetInteger(object chartId, string name, int propId, long value) => true;
         protected bool ObjectSetInteger(object chartId, string name, int propId, int modifier, long value) => true;
+        // MQL passes a bool for a boolean object property (OBJPROP_STATE/SELECTED/...); bool is a number there.
+        protected bool ObjectSetInteger(object chartId, string name, int propId, bool value) => true;
         protected bool ObjectSetDouble(object chartId, string name, int propId, double value) => true;
         protected bool ObjectSetString(object chartId, string name, int propId, string value) => true;
         protected long ObjectGetInteger(object chartId, string name, int propId, int modifier = 0) => 0;
