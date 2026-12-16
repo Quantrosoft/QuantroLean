@@ -43,6 +43,7 @@ namespace QuantroLean.Mql.RunTest
             bool dump = false;
             bool expectTicks = false;   // the mini.mq5 log check: one "tick " line per 100 ticks plus init/deinit
             bool batch = false;         // --batch <dir>: compile every EA under the dir and tally the blockers
+            bool compileOnly = false;   // --compile-only: compile one file and print its diagnostics, never run it
             int ticks = 250;
             int sample = 0;             // --sample K: take every K-th file (0 = all)
             int limit = 0;              // --limit N: stop after N files (0 = no limit)
@@ -53,6 +54,7 @@ namespace QuantroLean.Mql.RunTest
                 if (args[i] == "--dump") dump = true;
                 else if (args[i] == "--expect-ticks") expectTicks = true;
                 else if (args[i] == "--batch") batch = true;
+                else if (args[i] == "--compile-only") compileOnly = true;
                 else if (args[i] == "--sample" && i + 1 < args.Length) sample = int.Parse(args[++i]);
                 else if (args[i] == "--limit" && i + 1 < args.Length) limit = int.Parse(args[++i]);
                 else if (args[i] == "--filter" && i + 1 < args.Length) filter = args[++i];
@@ -61,7 +63,7 @@ namespace QuantroLean.Mql.RunTest
             }
             if (file == null)
             {
-                Console.Error.WriteLine("usage: MqlCompiler.RunTest [--dump] [--ticks N] <file.mq5>");
+                Console.Error.WriteLine("usage: MqlCompiler.RunTest [--dump] [--compile-only] [--ticks N] <file.mq5>");
                 Console.Error.WriteLine("       MqlCompiler.RunTest --batch [--sample K] [--limit N] <dir>");
                 return 2;
             }
@@ -84,6 +86,10 @@ namespace QuantroLean.Mql.RunTest
                 foreach (var d in compiled.Diagnostics) Console.Error.WriteLine("  " + d);
                 return 1;
             }
+
+            // --compile-only stops here: the assembly built, but running it would execute the EA (an indicator EA
+            // loops over rates_total on the synthetic ticks and never returns), which the near-miss scan must avoid.
+            if (compileOnly) { Console.WriteLine($"OK   {Path.GetFileName(file)} compiled"); return 0; }
 
             var ea = compiled.Factory!();
             var env = new TestEnvironment();
