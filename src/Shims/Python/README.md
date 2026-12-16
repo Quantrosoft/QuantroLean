@@ -101,7 +101,10 @@ data); `cerebro.resampledata(data)` turns the data passed in into the resampled 
 the run: then a copy is resampled), so `data[0]` or an analyzer with `data=data` reads the resampled bars; a class
 declared with `alias = ('DCH', ...)` gets a subclass of that name in its module; `bt.stores.VChartFile().getdata()`
 makes a data feed; a data's lines exist, empty, before the run (`data.open.array`); and a `WriterFile` opens its `out`
-file when the run starts (it writes nothing into it).
+file when the run starts (it writes nothing into it). A `LinePlotterIndicator` starts at its line's period plus the
+datas' period minus one, and so does the strategy that made it (plotting a condition of period 50 makes the strategy
+start at bar 99); on a strategy or indicator of the script, `self.x = ...` stays a plain attribute even when `x`
+names one of its lines (the line keeps NaN): only `self.lines.x = ...` binds the line, as in backtrader.
 An object coupled from another timeframe (`self.daily_ind()`, `ind(data0)`) runs on the clock of the object it is
 used in (for an indicator of a resampled copy of a data of the run, on that data) and holds the source's latest value
 on each of its bars, as backtrader's coupler; an indicator line bound in `__init__` (`self.lines.st =
