@@ -308,7 +308,9 @@ namespace QuantroLean.Mql.CodeGen
                 if (castName.Name == "string") return "MqlStr(" + Expr(c.Arguments[0]) + ")";
                 return "(" + MapType(castName.Name) + ")(" + Expr(c.Arguments[0]) + ")";
             }
-            string callee = Expr(c.Callee);
+            // `Bars` as a call is the MQL5 method; the bare-name mapping to the BarsCount property applies only to the
+            // MQL4 variable use, so keep the callee name here.
+            string callee = (c.Callee is NameExpr cn && cn.Name == "Bars") ? "Bars" : Expr(c.Callee);
             string name = c.Callee switch { NameExpr ne => ne.Name, MemberExpr me => me.Name, _ => null };
             var refs = name != null ? RefPositions(name, c.Arguments.Count) : EmptyRefs;
             var parts = new List<string>();
@@ -734,7 +736,7 @@ namespace QuantroLean.Mql.CodeGen
             switch (e)
             {
                 case LiteralExpr lit: return Literal(lit);
-                case NameExpr n: return Id(n.Name);
+                case NameExpr n: return n.Name == "Bars" ? "BarsCount" : Id(n.Name);   // MQL4 Bars variable -> property
                 case ThisExpr: return "this";
                 case UnaryExpr u: return Unary(u);
                 case BinaryExpr b when b.Op == TokenKind.AndAnd || b.Op == TokenKind.OrOr:

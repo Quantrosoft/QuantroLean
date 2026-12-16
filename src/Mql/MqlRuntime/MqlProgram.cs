@@ -88,6 +88,9 @@ namespace QuantroLean.Mql.Runtime
         // ---- Bars and indicators ---------------------------------------------------------------------------------
 
         protected int Bars(string symbol, int period) => Env.Bars(symbol, period);
+        // MQL4 predefined variable Bars = the bar count of the current chart. C# cannot have a property and a method of
+        // the same name, so the emitter maps the bare name `Bars` to this property and keeps `Bars(sym,tf)` the method.
+        protected int BarsCount => Env.Bars(Env.Symbol, (int)_Period);
         protected int BarsCalculated(int handle) => Env.BarsCalculated(handle);
         protected int CopyRates(string symbol, int period, int start, int count, ref MqlRates[] destination) =>
             Env.CopyRates(symbol, period, start, count, ref destination);
