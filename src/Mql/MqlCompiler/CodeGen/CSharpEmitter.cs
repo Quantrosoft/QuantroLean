@@ -125,6 +125,31 @@ namespace QuantroLean.Mql.CodeGen
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
 
+        // Global variables whose initialiser calls a function (e.g. datetime t = TimeCurrent();) cannot be initialised
+        // in the static holder G, where instance/Env built-ins are not in scope. Their assignment is deferred to
+        // DispatchInit, which runs as an instance method before OnInit - exactly when MQL initialises globals.
+        private readonly List<string> _deferredGlobalInits = new List<string>();
+
+        // True when an expression contains a function call anywhere (so it is not a compile-time constant and, as a
+        // global initialiser, must run at init time through an instance method rather than in static class G).
+        private static bool ContainsCall(Expression e)
+        {
+            switch (e)
+            {
+                case null: return false;
+                case CallExpr: return true;
+                case UnaryExpr u: return ContainsCall(u.Operand);
+                case BinaryExpr b: return ContainsCall(b.Left) || ContainsCall(b.Right);
+                case AssignExpr a: return ContainsCall(a.Target) || ContainsCall(a.Value);
+                case TernaryExpr t: return ContainsCall(t.Condition) || ContainsCall(t.Then) || ContainsCall(t.Else);
+                case IndexExpr ix: return ContainsCall(ix.Target) || ContainsCall(ix.Index);
+                case MemberExpr m: return ContainsCall(m.Target);
+                case CastExpr c: return ContainsCall(c.Operand);
+                case NewExpr nw: { foreach (var a in nw.Arguments) if (ContainsCall(a)) return true; return false; }
+                default: return false;
+            }
+        }
+
         // Names that are an MQL4 predefined variable and an MQL5 same-name function at once (Bars/Point/Digits). As a
         // bare value the emitter uses the variable (property); as a call it keeps the name (method).
         private static readonly HashSet<string> VarOrMethodNames = new HashSet<string>(StringComparer.Ordinal)
@@ -229,11 +254,15 @@ namespace QuantroLean.Mql.CodeGen
 
         private void EmitDispatchers()
         {
-            if (_program.EventHandlers.TryGetValue("OnInit", out var init))
+            bool hasInit = _program.EventHandlers.TryGetValue("OnInit", out var init);
+            if (hasInit || _deferredGlobalInits.Count > 0)
             {
                 Line("public override int DispatchInit()");
                 OpenBrace();
-                if (init.ReturnType.Name == "void") { Line("OnInit();"); Line("return INIT_SUCCEEDED;"); }
+                // Globals with a function-call initialiser are assigned here (as MQL does, before OnInit).
+                foreach (var gi in _deferredGlobalInits) Line(gi);
+                if (!hasInit) Line("return INIT_SUCCEEDED;");
+                else if (init.ReturnType.Name == "void") { Line("OnInit();"); Line("return INIT_SUCCEEDED;"); }
                 else Line("return OnInit();");
                 CloseBrace();
             }
@@ -499,17 +528,22 @@ namespace QuantroLean.Mql.CodeGen
             foreach (var d in v.Declarators)
             {
                 string type = TypeName(v.Type, d.ArrayDimensions.Count);
+                // A scalar global whose initialiser calls a function runs at init time, not in static class G.
+                bool defer = asStatic && !isConst && d.Initializer != null
+                    && d.ArrayDimensions.Count == 0 && ContainsCall(d.Initializer);
                 var line = new StringBuilder();
                 line.Append(prefix).Append(modifiers);
                 if (isConst) line.Append("const ");
                 line.Append(type).Append(' ').Append(Id(d.Name));
-                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer, d.ArrayDimensions.Count > 0));
+                if (d.Initializer != null && !defer) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer, d.ArrayDimensions.Count > 0));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
                 else if (!isConst && d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
                     line.Append(" = new ").Append(MapType(v.Type.Name)).Append("()");
                 line.Append(';');
                 Line(line.ToString());
+                if (defer)
+                    _deferredGlobalInits.Add("G." + Id(d.Name) + " = " + CoerceValue(v.Type, d.Initializer, false) + ";");
             }
         }
 
@@ -754,7 +788,9 @@ namespace QuantroLean.Mql.CodeGen
                 case BinaryExpr b when IsComparison(b.Op):
                 {
                     // MQL mixes bool with int (false==0, true==1). When a bool-valued operand is compared with an
-                    // integer literal, C# rejects bool==int, so wrap the bool side as int with I(...).
+                    // integer literal, C# rejects bool==int, so wrap the bool side as int with I(...). (A broader
+                    // bool-vs-non-bool rule was tried and regressed: IsBoolExpr does not match C#'s own inference
+                    // closely enough, so it mis-wraps more than it fixes.)
                     string l = Expr(b.Left), r = Expr(b.Right);
                     if (IsBoolExpr(b.Left) && b.Right is LiteralExpr { Kind: LiteralKind.Int }) l = "I(" + l + ")";
                     else if (IsBoolExpr(b.Right) && b.Left is LiteralExpr { Kind: LiteralKind.Int }) r = "I(" + r + ")";
