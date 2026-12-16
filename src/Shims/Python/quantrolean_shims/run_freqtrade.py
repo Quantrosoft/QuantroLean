@@ -22,11 +22,13 @@
 
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
-                                [--trades] [--equity]
+                                [--trades] [--equity] [--max-bars 5000]
 
 The shim packages (src/Shims/Python) come first on sys.path, so `talib`, `freqtrade`, `technical`, `pandas_ta` are
 QuantroLean's. The sandbox (quantrolean_shims.sandbox) is installed before the strategy file is executed; the run
-folder is the only place it may write. Result: status per class (ok / error), the exception with the innermost frame
+folder is the only place it may write. yfinance and ccxt are answered with corpus bars (quantrolean_shims/standins.py,
+the last --max-bars bars of the time frame the file names): a script that fetches prices with them never reaches the
+network. Result: status per class (ok / error), the exception with the innermost frame
 and where it lies (shim / strategy / library), trades, net profit, equity drawdown, exit reasons, callback errors."""
 from __future__ import annotations
 
@@ -60,9 +62,10 @@ from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, analyze  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
                                              preload, user_data, utf8_output)
+from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
-                "quantrolean_shims", "LeanSeries")
+                "quantrolean_shims", "LeanSeries", "yfinance", "ccxt")
 
 for _m in ("technical", "technical.indicators", "technical.util", "technical.qtpylib", "pandas_ta"):
     try:
@@ -214,6 +217,11 @@ def main():
     from quantrolean_shims import compat
     compat.install()  # numpy 1 / pandas 1 names the strategy may still use
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
+    # the data packages are never loaded: a native library (yfinance fetches through curl_cffi) opens connections the
+    # sandbox's audit hook does not see; corpus bars answer them
+    prices = Prices(bars, timeframe_for(text), ARGS.max_bars)
+    sys.modules["yfinance"] = yfinance_module(prices)
+    sys.modules["ccxt"] = ccxt_module(prices)
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     t0 = time.time()
@@ -256,5 +264,6 @@ if __name__ == "__main__":
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--max-bars", type=int, default=5000)
     ARGS = ap.parse_args()
     main()

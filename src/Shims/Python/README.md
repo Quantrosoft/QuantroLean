@@ -158,7 +158,7 @@ the Cerebro it runs, replacing its data sources, or runs each Strategy class of 
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; a script
 that only defines functions which build portfolios has them called with corpus data; the `yfinance` / `ccxt`
-stand-ins are `quantrolean_shims/standins.py`, shared with the backtrader worker). `--trades` adds the trade
+stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). `--trades` adds the trade
 list to each result, `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
 the equity at the last step of each UTC day).
 With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original
