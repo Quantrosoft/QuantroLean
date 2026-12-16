@@ -45,6 +45,10 @@ namespace QuantroLean.Mql.Runtime
         public bool SetTypeFillingBySymbol(string symbol) { _typeFilling = 0; return true; }
         public void SetTypeFilling(int filling) => _typeFilling = filling;
         public void SetAsyncMode(bool async) => _asyncMode = async;
+        public void SetTypeTime(int type) { }
+        // Some EAs call these setters on a CTrade subclass; keep them so the base compiles (NOT-WIRED).
+        public bool SetStopLossPrice(double price) => true;
+        public bool SetTakeProfitPrice(double price) => true;
         public long RequestMagic() => _magic;
 
         // ---- Result accessors (read the last operation's MqlTradeResult) ----------------------------------------

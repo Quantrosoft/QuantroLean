@@ -55,6 +55,17 @@ namespace QuantroLean.Mql.Runtime
         public double VolumeMax() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_VOLUME_MAX);
         public double VolumeStep() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_VOLUME_STEP);
         public int TradeFillFlags() => (int)Env.SymbolInfoInteger(_name, MqlEnums.SYMBOL_FILLING_MODE);
+        public int TradeMode() => (int)Env.SymbolInfoInteger(_name, MqlEnums.SYMBOL_TRADE_MODE);
+        public int TradeCalcMode() => (int)Env.SymbolInfoInteger(_name, MqlEnums.SYMBOL_TRADE_CALC_MODE);
+        public int TradeExecution() => (int)Env.SymbolInfoInteger(_name, MqlEnums.SYMBOL_TRADE_EXEMODE);
+        public double FreezeLevel() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_TRADE_FREEZE_LEVEL);
+        public double MarginInitial() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_MARGIN_INITIAL);
+        public double SwapLong() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_SWAP_LONG);
+        public double SwapShort() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_SWAP_SHORT);
+        public string CurrencyBase() { string v = ""; Env.SymbolInfoString(_name, MqlEnums.SYMBOL_CURRENCY_BASE, ref v); return v; }
+        public string CurrencyProfit() { string v = ""; Env.SymbolInfoString(_name, MqlEnums.SYMBOL_CURRENCY_PROFIT, ref v); return v; }
+        public string CurrencyMargin() { string v = ""; Env.SymbolInfoString(_name, MqlEnums.SYMBOL_CURRENCY_MARGIN, ref v); return v; }
+        public string Description() { string v = ""; Env.SymbolInfoString(_name, MqlEnums.SYMBOL_DESCRIPTION, ref v); return v; }
 
         /// <summary>Rounds a price to the symbol's tick size, then to its digits - MQL5 CSymbolInfo::NormalizePrice.</summary>
         public double NormalizePrice(double price)
@@ -86,6 +97,12 @@ namespace QuantroLean.Mql.Runtime
         public double TakeProfit() => Env.PositionGetDouble(MqlEnums.POSITION_TP);
         public double Profit() => Env.PositionGetDouble(MqlEnums.POSITION_PROFIT);
         public double Swap() => Env.PositionGetDouble(MqlEnums.POSITION_SWAP);
+        public double Commission() => 0.0; // POSITION_COMMISSION is not an MQL5 position property (NOT-WIRED)
+        public long Identifier() => Env.PositionGetInteger(MqlEnums.POSITION_IDENTIFIER);
+        public long TimeMsc() => Env.PositionGetInteger(MqlEnums.POSITION_TIME_MSC);
+        public long TimeUpdate() => Env.PositionGetInteger(MqlEnums.POSITION_TIME_UPDATE);
+        public string Comment() => Env.PositionGetString(MqlEnums.POSITION_COMMENT);
+        public string ExternalId() => Env.PositionGetString(MqlEnums.POSITION_EXTERNAL_ID);
         public string Symbol() => Env.PositionGetSymbol(0);
         public int Type() => (int)Env.PositionGetInteger(MqlEnums.POSITION_TYPE);
         public long Time() => Env.PositionGetInteger(MqlEnums.POSITION_TIME);
@@ -106,6 +123,16 @@ namespace QuantroLean.Mql.Runtime
         public int Leverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
         public int MarginMode() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_MARGIN_MODE);
         public double MarginLevel() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_LEVEL);
+        public double MarginCall() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_SO_CALL);
+        public double MarginStopOut() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_SO_SO);
+        public int TradeMode() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_TRADE_MODE);
+        public bool TradeAllowed() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_TRADE_ALLOWED) != 0;
+        public bool TradeExpert() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_TRADE_EXPERT) != 0;
+        // The env has no account-string accessor yet, so these are NOT-WIRED (return empty).
+        public string Currency() => "";
+        public string Company() => "";
+        public string Name() => "";
+        public string Server() => "";
         public double MarginInitial() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_INITIAL);
         public double MarginMaintenance() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_MAINTENANCE);
 

@@ -228,6 +228,8 @@ namespace QuantroLean.Mql.Runtime
         public const int ACCOUNT_MARGIN_FREE = 5;
         public const int ACCOUNT_FREEMARGIN = 5;   // the old name for ACCOUNT_MARGIN_FREE
         public const int ACCOUNT_MARGIN_LEVEL = 6;
+        public const int ACCOUNT_MARGIN_SO_CALL = 7;
+        public const int ACCOUNT_MARGIN_SO_SO = 10;
         public const int ACCOUNT_MARGIN_INITIAL = 8;
         public const int ACCOUNT_MARGIN_MAINTENANCE = 9;
         public const int ACCOUNT_ASSETS = 10;
