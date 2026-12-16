@@ -852,7 +852,7 @@ namespace QuantroLean.Mql.CodeGen
         {
             switch (lit.Kind)
             {
-                case LiteralKind.Int: return lit.Text;
+                case LiteralKind.Int: return IntLiteral(lit.Text);
                 case LiteralKind.Float: return FloatLiteral(lit.Text);
                 case LiteralKind.String: return "\"" + EscapeString(lit.Text) + "\"";
                 case LiteralKind.Char: return CharLiteral(lit.Text);
@@ -862,6 +862,22 @@ namespace QuantroLean.Mql.CodeGen
                 case LiteralKind.DateTime: return DateTimeLiteral(lit.Text);
                 default: return lit.Text;
             }
+        }
+
+        // MQL int is 32-bit; a literal that overflows int is a uint there (bit pattern preserved in +/* arithmetic, as
+        // in an FNV hash 2166136261). C# rejects it in an int context (CS0221), so wrap it to its int bit pattern;
+        // a literal too big even for uint is emitted as a C# long.
+        private static string IntLiteral(string text)
+        {
+            string t = text.Trim();
+            bool hex = t.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            var style = hex ? System.Globalization.NumberStyles.HexNumber : System.Globalization.NumberStyles.Integer;
+            string digits = hex ? t.Substring(2) : t;
+            if (int.TryParse(digits, style, CultureInfo.InvariantCulture, out _)) return t;
+            if (uint.TryParse(digits, style, CultureInfo.InvariantCulture, out _)) return "unchecked((int)" + t + "u)";
+            if (long.TryParse(digits, style, CultureInfo.InvariantCulture, out _)) return t + "L";
+            if (ulong.TryParse(digits, style, CultureInfo.InvariantCulture, out _)) return "unchecked((long)" + t + "UL)";
+            return t;
         }
 
         private static string FloatLiteral(string text)
