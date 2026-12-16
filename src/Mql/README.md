@@ -99,9 +99,17 @@ and is treated as open until measured.
 
 ## Status
 
-Under construction (started 2026-12-16). The front end (lexer, parser) is built first, then the binder and a minimal
-code path to get one EA (`OnInit`/`OnTick`/`iMA`/`OrderSend`) trade-identical against the MT5 tester, then the corpus
-is scaled up. Reference semantics and the MT5 tester are owned by "MT4/MT5 (Server2)".
+Under construction (started 2026-12-16).
+
+- **Front end — done.** `MqlCompiler/Syntax` (lexer, parser, syntax tree) and the parse test
+  `tests/MqlCompiler.ParseTest`. Parses 7 of the 10 MetaQuotes example EAs (Moving Average and MACD Sample among them);
+  the 3 that fail do so on known, not-yet-built features, not parser bugs: preprocessor macro expansion
+  (`EVENT_MAP_BEGIN` and the event-map macros) and `typedef` function pointers.
+- **Next:** the binder (types, built-in catalog, event handlers, inputs manifest), then the C# code generator with the
+  Roslyn driver, the runtime (`MqlRuntime`: built-ins via Lean where identical, the broker emulator), the Lean host and
+  launcher, and the first end-to-end EA checked trade-for-trade against the MT5 tester on identical Dukascopy ticks.
+
+Reference semantics and the MT5 tester are owned by "MT4/MT5 (Server2)".
 
 ## References
 
