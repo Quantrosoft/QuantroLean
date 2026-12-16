@@ -25,6 +25,32 @@ namespace QuantroLean.Mql.Runtime
     /// class and its static globals holder (class G, which does not derive from MqlProgram) can call them unqualified:
     /// a global like <c>int found = false;</c> becomes <c>public static int found = I(false);</c> in G.
     /// </summary>
+    /// <summary>
+    /// MQL's <c>NULL</c> (<c>#define NULL 0</c>) is 0 for a number, the null string for a string and the null pointer
+    /// for an object. In a C# call argument the target type is a method parameter, so a value that converts implicitly
+    /// to each of those lets one emitted token bind whatever the parameter is: <c>iMA(sym, NULL, ...)</c> picks the int
+    /// overload, a string parameter gets null. (A pointer assignment <c>obj = NULL</c> stays plain C# null; only a call
+    /// argument that is a bare NULL literal is emitted as MqlNull.Null.)
+    /// </summary>
+    public sealed class MqlNull
+    {
+        public static readonly MqlNull Null = new MqlNull();
+        private MqlNull() { }
+        public static implicit operator int(MqlNull _) => 0;
+        public static implicit operator uint(MqlNull _) => 0;
+        public static implicit operator long(MqlNull _) => 0;
+        public static implicit operator ulong(MqlNull _) => 0;
+        public static implicit operator short(MqlNull _) => 0;
+        public static implicit operator ushort(MqlNull _) => 0;
+        public static implicit operator byte(MqlNull _) => 0;
+        public static implicit operator sbyte(MqlNull _) => 0;
+        public static implicit operator char(MqlNull _) => '\0';
+        public static implicit operator double(MqlNull _) => 0.0;
+        public static implicit operator float(MqlNull _) => 0f;
+        public static implicit operator bool(MqlNull _) => false;
+        public static implicit operator string(MqlNull _) => null;
+    }
+
     public static class MqlConv
     {
         // Truthiness: a numeric value in a logical context (if/while/for/&&/||/!) is true when non-zero.

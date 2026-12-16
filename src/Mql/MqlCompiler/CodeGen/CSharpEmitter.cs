@@ -350,7 +350,13 @@ namespace QuantroLean.Mql.CodeGen
             var refs = name != null ? RefPositions(name, c.Arguments.Count) : EmptyRefs;
             var parts = new List<string>();
             for (int i = 0; i < c.Arguments.Count; i++)
-                parts.Add((refs.Contains(i) ? "ref " : "") + Expr(c.Arguments[i]));
+            {
+                // A bare NULL argument becomes MqlNull.Null, which converts implicitly to whatever numeric/string
+                // parameter the overload has (MQL's NULL is 0 / "" / null by context); a ref argument keeps plain null.
+                string a = (!refs.Contains(i) && c.Arguments[i] is LiteralExpr { Kind: LiteralKind.Null })
+                    ? "MqlNull.Null" : Expr(c.Arguments[i]);
+                parts.Add((refs.Contains(i) ? "ref " : "") + a);
+            }
             return callee + "(" + string.Join(", ", parts) + ")";
         }
 
