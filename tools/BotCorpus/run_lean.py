@@ -23,7 +23,7 @@
   python -I -B run_lean.py --file <algorithm.cs|.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                            [--tool <LeanCorpus.exe>] [--shim-root <src/Shims/Python>] [--lean-data <folder>]
                            [--period-start 2025-12-01]
-                           [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades]
+                           [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades] [--reparse]
 
 Each algorithm class (leaf classes first) runs as one backtest of tools/LeanCorpus (`LeanCorpus run`) over the corpus
 test period on the Lean data folder that tools/BotCorpus/lean_bars.py writes: the algorithm's own dates are replaced by
@@ -38,7 +38,10 @@ folder), loaded by a wrapper module (`ql_algo.py`) that keeps only the chosen cl
 
 Result: per class status (ok / error), trades (closed trades), orders, net (end minus start equity), the equity
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
-refused, initialize, runtime, timeout) and where it lies (strategy, missing-module, lean, data)."""
+refused, initialize, runtime, timeout) and where it lies (strategy, missing-module, lean, sandbox, refused, data -
+prices of a kind the corpus has not: futures, options, indexes, alternative data; listed in missing_data). A class is
+ok when LeanCorpus exits 0 (the algorithm completed) with statistics. --reparse re-evaluates an existing run folder
+from its logs and Lean result files without running anything (after a change of this evaluation)."""
 from __future__ import annotations
 
 import argparse
@@ -151,7 +154,7 @@ def lean_error(log: str, text: str = "") -> dict | None:
     """the first runtime / initialization error Lean logged, with where it lies: a name the file uses but never
     defines, or an attribute a Lean object lacks, is Lean API that QuantroLean does not have ("lean")"""
     pats = (r"Runtime Error: (.*)", r"Failed to initialize algorithm: (.*)", r"During the algorithm initialization, "
-            r"the following exception has occurred: (.*)", r"Loader\.\w+\(\): (.*)",
+            r"the following exception has occurred: (.*)", r"ERROR:: Loader\.\w+\(\): (.*)",
             r"ERROR:: (AlgorithmPythonWrapper.*)")
     for pat in pats:
         m = re.search(pat, log)
@@ -179,6 +182,25 @@ def lean_error(log: str, text: str = "") -> dict | None:
                 where = "sandbox"
             return {"msg": m.group(1)[:500], "where": where, "text": msg}
     return None
+
+
+PROVIDED = {"equity", "forex", "crypto", "cfd"}
+
+
+def missing_types(out_dir: Path) -> list:
+    """the data kinds (security type, or alternative data) Lean asked for and the corpus folder does not provide,
+    from Lean's failed-data-requests file"""
+    kinds = set()
+    for f in out_dir.glob("failed-data-requests-*.txt"):
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            path = line.strip().replace("\\", "/").lower()
+            # a note line is no path; without the interest-rate table Lean takes its default rate (1 %) for every day
+            if not path or " " in path or path.startswith("alternative/interest-rate/"):
+                continue
+            first = path.split("/", 1)[0]
+            if first and first not in PROVIDED:
+                kinds.add(first)
+    return sorted(kinds)
 
 
 def equity_dd(result: dict) -> tuple:
@@ -236,8 +258,15 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
         res["exit"] = p.returncode
     except subprocess.TimeoutExpired:
         res["stage"] = "timeout"
-    log = log_path.read_text(encoding="utf-8", errors="replace")
     res["seconds"] = round(time.time() - t0, 1)
+    return evaluate(res, cls, out_dir, args, text)
+
+
+def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
+    """the result of one class from its run folder (Lean's log and result JSON); res holds class, exit, seconds
+    and stage = timeout when the run was stopped"""
+    log_path = out_dir / "lean.log"
+    log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
     redirects = out_dir / "redirects.txt"
     res["substituted"] = redirects.read_text(encoding="utf-8").splitlines() if redirects.exists() else []
     result_file = out_dir / f"{cls}.json"
@@ -264,11 +293,16 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
     err = lean_error(log, text)
     if res.get("stage") == "timeout":
         res["error"] = {"type": "Timeout", "msg": f"over {args.run_timeout} s", "where": "lean"}
+    elif res.get("exit") == 0 and stats:  # LeanCorpus exits 0 only when the algorithm completed
+        res["status"] = "ok"
     elif err:
         res["stage"] = "initialize" if "initializ" in err["text"].lower()[:300] else "runtime"
         res["error"] = {"type": "LeanError", "msg": err["msg"], "where": err["where"], "tb": err["text"][-2500:]}
-    elif res.get("exit") == 0 and stats:
-        res["status"] = "ok"
+        missing = missing_types(out_dir)
+        if missing:
+            res["missing_data"] = missing
+            if err["where"] == "lean":
+                res["error"]["where"] = "data"  # the algorithm needs prices of a kind the corpus bars do not have
     else:
         res["stage"] = "lean"
         res["error"] = {"type": "LeanExit", "msg": f"exit {res.get('exit')}, no statistics", "where": "lean",
@@ -291,6 +325,8 @@ def main():
     ap.add_argument("--max-classes", type=int, default=2)
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--reparse", action="store_true",
+                    help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
     rd = Path(args.run_dir).resolve()
     rd.mkdir(parents=True, exist_ok=True)
@@ -298,6 +334,9 @@ def main():
     file = Path(args.file).resolve()
     text = file.read_text(encoding="utf-8-sig", errors="replace")
     maps = corpus_map(text)
+    if args.reparse:
+        reparse(rd, args, text)
+        return
     out = {"file": str(file), "status": "error", "maps": maps, "period": [args.period_start, args.period_end]}
     t0 = time.time()
     if file.suffix.lower() == ".cs":
@@ -353,6 +392,29 @@ def main():
             out["status"] = "ok" if any(r["status"] == "ok" for r in results) else "error"
     out["seconds"] = round(time.time() - t0, 1)
     (rd / "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
+
+
+def reparse(rd: Path, args, text: str) -> None:
+    path = rd / "result.json"
+    if not path.exists():
+        return
+    out = json.loads(path.read_text(encoding="utf-8"))
+    results = []
+    for old in out.get("results") or []:
+        cls = old.get("class")
+        out_dir = rd / f"out_{cls}"
+        if not cls or not out_dir.is_dir():
+            results.append(old)
+            continue
+        res = {"class": cls, "status": "error", "exit": old.get("exit"), "seconds": old.get("seconds")}
+        if old.get("stage") == "timeout" or (old.get("error") or {}).get("type") == "Timeout":
+            res["stage"] = "timeout"
+        results.append(evaluate(res, cls, out_dir, args, text))
+    if results:
+        out["results"] = results
+        out["status"] = "ok" if any(r["status"] == "ok" for r in results) else "error"
+    out["reparsed"] = True
+    path.write_text(json.dumps(out, default=str), encoding="utf-8")
 
 
 if __name__ == "__main__":
