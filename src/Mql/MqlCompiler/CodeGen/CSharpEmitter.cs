@@ -312,10 +312,17 @@ namespace QuantroLean.Mql.CodeGen
 
         // MQL assigns a bool to an integer variable (intVar = false -> 0). When the value is bool-valued and the
         // target type is numeric, wrap it with I(...). Returns the emitted value expression.
-        private string CoerceValue(TypeRef targetType, Expression value)
+        private static readonly HashSet<string> IntegerTypeNames = new HashSet<string>(StringComparer.Ordinal)
+        { "int", "uint", "long", "ulong", "short", "ushort", "char", "uchar", "color", "datetime" };
+
+        private string CoerceValue(TypeRef targetType, Expression value, bool isArray = false)
         {
             string v = Expr(value);
-            if (targetType != null && IsBoolExpr(value) && NumericTypeNames.Contains(targetType.Name)) v = "I(" + v + ")";
+            if (targetType != null && IsBoolExpr(value) && NumericTypeNames.Contains(targetType.Name)) return "I(" + v + ")";
+            // MQL assigns a double to an int by truncation (input int level = 25.0;); C# needs the cast made explicit.
+            // A scalar integer target gets a cast - harmless when the value is already that integer; never for arrays.
+            if (!isArray && targetType != null && IntegerTypeNames.Contains(targetType.Name))
+                return "(" + MapType(targetType.Name) + ")(" + v + ")";
             return v;
         }
 
@@ -461,7 +468,7 @@ namespace QuantroLean.Mql.CodeGen
                 line.Append(prefix).Append(modifiers);
                 if (isConst) line.Append("const ");
                 line.Append(type).Append(' ').Append(Id(d.Name));
-                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer));
+                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer, d.ArrayDimensions.Count > 0));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
                 else if (!isConst && d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
@@ -592,7 +599,7 @@ namespace QuantroLean.Mql.CodeGen
                 var line = new StringBuilder();
                 if ((v.Storage & VarStorage.Static) != 0) line.Append("/* static */ ");
                 line.Append(type).Append(' ').Append(Id(d.Name));
-                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer));
+                if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer, d.ArrayDimensions.Count > 0));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
                 else if (d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
