@@ -57,6 +57,17 @@ namespace QuantroLean.Mql.Runtime
             return env != null && env.PositionClose(symbol, deviation, _magic);
         }
 
+        /// <summary>Changes the stop loss and take profit of the open position on a symbol.</summary>
+        public bool PositionModify(string symbol, double sl, double tp)
+        {
+            var env = MqlRuntimeContext.Current;
+            return env != null && env.PositionModify(symbol, sl, tp, _magic);
+        }
+
+        /// <summary>The server comment of the last trade request. A stub until the emulator reports one.</summary>
+        public string ResultComment() => _resultComment;
+        private string _resultComment = "";
+
         public bool Buy(double volume, string symbol = null, double price = 0, double sl = 0, double tp = 0, string comment = "") =>
             PositionOpen(symbol, MqlEnums.ORDER_TYPE_BUY, volume, price, sl, tp, comment);
         public bool Sell(double volume, string symbol = null, double price = 0, double sl = 0, double tp = 0, string comment = "") =>

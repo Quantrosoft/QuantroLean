@@ -123,6 +123,15 @@ namespace QuantroLean.Mql.Runtime
         public const int POSITION_IDENTIFIER = 13;
         public const int POSITION_REASON = 14;
 
+        // ENUM_POSITION_PROPERTY_DOUBLE - double properties of a position.
+        public const int POSITION_VOLUME = 8;
+        public const int POSITION_PRICE_OPEN = 9;
+        public const int POSITION_SL = 10;
+        public const int POSITION_TP = 11;
+        public const int POSITION_PRICE_CURRENT = 12;
+        public const int POSITION_SWAP = 13;
+        public const int POSITION_PROFIT = 14;
+
         // ENUM_DEAL_PROPERTY_STRING - string properties of a deal.
         public const int DEAL_SYMBOL = 16;
         public const int DEAL_COMMENT = 17;

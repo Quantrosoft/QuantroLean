@@ -37,15 +37,14 @@ namespace QuantroLean.Mql.Runtime
     /// </summary>
     public abstract class MqlProgram
     {
-        private IMqlEnvironment _env;
+        /// <summary>The world for the current run: the ambient context the host set. Every built-in reads it here, so
+        /// an EA's own helper classes - which derive from this base but are never attached - reach the market and the
+        /// broker exactly as the EA class does.</summary>
+        protected IMqlEnvironment Env => MqlRuntimeContext.Current;
 
-        /// <summary>The host attaches the world before the first event; also the ambient context the standard-library
-        /// classes (CTrade and the rest) read.</summary>
-        public void Attach(IMqlEnvironment environment)
-        {
-            _env = environment;
-            MqlRuntimeContext.Current = environment;
-        }
+        /// <summary>The host attaches the world before the first event; it becomes the ambient context every generated
+        /// class reads (the EA class and the EA's own helper classes alike).</summary>
+        public void Attach(IMqlEnvironment environment) => MqlRuntimeContext.Current = environment;
 
         // ---- Event dispatch: the emitter overrides the hooks for the handlers the EA defines ---------------------
 
@@ -57,71 +56,79 @@ namespace QuantroLean.Mql.Runtime
 
         // ---- Predefined variables --------------------------------------------------------------------------------
 
-        protected string _Symbol => _env.Symbol;
-        protected int _Period => _env.Period;
+        protected string _Symbol => Env.Symbol;
+        protected int _Period => Env.Period;
 
         // ---- Built-in functions (starter subset; grows with the corpus) ------------------------------------------
         // Enum-valued arguments are int (MQL enums are ints); ulong handles (tickets, magic) are long.
 
-        protected void Print(params object[] arguments) => _env.Print(Concat(arguments));
-        protected void Comment(params object[] arguments) => _env.Comment(Concat(arguments));
+        protected void Print(params object[] arguments) => Env.Print(Concat(arguments));
+        protected void Comment(params object[] arguments) => Env.Comment(Concat(arguments));
 
-        protected long TimeCurrent() => _env.TimeCurrent();
+        protected long TimeCurrent() => Env.TimeCurrent();
 
-        protected string Symbol() => _env.Symbol;
-        protected int Period() => _env.Period;
+        protected string Symbol() => Env.Symbol;
+        protected int Period() => Env.Period;
 
-        protected double SymbolInfoDouble(string symbol, int property) => _env.SymbolInfoDouble(symbol, property);
-        protected long SymbolInfoInteger(string symbol, int property) => _env.SymbolInfoInteger(symbol, property);
+        protected double SymbolInfoDouble(string symbol, int property) => Env.SymbolInfoDouble(symbol, property);
+        protected long SymbolInfoInteger(string symbol, int property) => Env.SymbolInfoInteger(symbol, property);
 
         // The by-reference output forms (MQL's `&` third argument): return false on a failure, true otherwise.
         protected bool SymbolInfoDouble(string symbol, int property, ref double value)
         {
-            value = _env.SymbolInfoDouble(symbol, property);
+            value = Env.SymbolInfoDouble(symbol, property);
             return true;
         }
         protected bool SymbolInfoInteger(string symbol, int property, ref long value)
         {
-            value = _env.SymbolInfoInteger(symbol, property);
+            value = Env.SymbolInfoInteger(symbol, property);
             return true;
         }
 
         // ---- Bars and indicators ---------------------------------------------------------------------------------
 
-        protected int Bars(string symbol, int period) => _env.Bars(symbol, period);
-        protected int CopyRates(string symbol, int period, int start, int count, MqlRates[] destination) =>
-            _env.CopyRates(symbol, period, start, count, destination);
-        protected int CopyBuffer(int handle, int bufferNum, int start, int count, double[] destination) =>
-            _env.CopyBuffer(handle, bufferNum, start, count, destination);
+        protected int Bars(string symbol, int period) => Env.Bars(symbol, period);
+        protected int BarsCalculated(int handle) => Env.BarsCalculated(handle);
+        protected int CopyRates(string symbol, int period, int start, int count, ref MqlRates[] destination) =>
+            Env.CopyRates(symbol, period, start, count, ref destination);
+        protected int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination) =>
+            Env.CopyBuffer(handle, bufferNum, start, count, ref destination);
         protected int iMA(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice) =>
-            _env.MovingAverageHandle(symbol, period, maPeriod, maShift, method, appliedPrice);
+            Env.MovingAverageHandle(symbol, period, maPeriod, maShift, method, appliedPrice);
+        protected int iMACD(string symbol, int period, int fastEma, int slowEma, int signalPeriod, int appliedPrice) =>
+            Env.MacdHandle(symbol, period, fastEma, slowEma, signalPeriod, appliedPrice);
+
+        // ArraySetAsSeries sets an array's indexing direction. The series layout is not modelled yet (a fidelity item
+        // for the emulator/host); here it is accepted and ignored.
+        protected static bool ArraySetAsSeries<T>(T[] array, bool flag) => true;
 
         // ---- Account and terminal --------------------------------------------------------------------------------
 
-        protected double AccountInfoDouble(int property) => _env.AccountInfoDouble(property);
-        protected long AccountInfoInteger(int property) => _env.AccountInfoInteger(property);
-        protected long TerminalInfoInteger(int property) => _env.TerminalInfoInteger(property);
+        protected double AccountInfoDouble(int property) => Env.AccountInfoDouble(property);
+        protected long AccountInfoInteger(int property) => Env.AccountInfoInteger(property);
+        protected long TerminalInfoInteger(int property) => Env.TerminalInfoInteger(property);
         protected bool OrderCalcMargin(int orderType, string symbol, double volume, double price, ref double margin)
         {
-            margin = _env.OrderCalcMargin(orderType, symbol, volume, price);
+            margin = Env.OrderCalcMargin(orderType, symbol, volume, price);
             return margin >= 0.0;
         }
 
         // ---- Trade history ---------------------------------------------------------------------------------------
 
-        protected bool HistorySelect(long from, long to) => _env.HistorySelect(from, to);
-        protected int HistoryDealsTotal() => _env.HistoryDealsTotal();
-        protected long HistoryDealGetTicket(int index) => _env.HistoryDealGetTicket(index);
-        protected string HistoryDealGetString(long ticket, int property) => _env.HistoryDealGetString(ticket, property);
-        protected long HistoryDealGetInteger(long ticket, int property) => _env.HistoryDealGetInteger(ticket, property);
-        protected double HistoryDealGetDouble(long ticket, int property) => _env.HistoryDealGetDouble(ticket, property);
+        protected bool HistorySelect(long from, long to) => Env.HistorySelect(from, to);
+        protected int HistoryDealsTotal() => Env.HistoryDealsTotal();
+        protected long HistoryDealGetTicket(int index) => Env.HistoryDealGetTicket(index);
+        protected string HistoryDealGetString(long ticket, int property) => Env.HistoryDealGetString(ticket, property);
+        protected long HistoryDealGetInteger(long ticket, int property) => Env.HistoryDealGetInteger(ticket, property);
+        protected double HistoryDealGetDouble(long ticket, int property) => Env.HistoryDealGetDouble(ticket, property);
 
         // ---- Positions -------------------------------------------------------------------------------------------
 
-        protected int PositionsTotal() => _env.PositionsTotal();
-        protected bool PositionSelect(string symbol) => _env.PositionSelect(symbol);
-        protected string PositionGetSymbol(int index) => _env.PositionGetSymbol(index);
-        protected long PositionGetInteger(int property) => _env.PositionGetInteger(property);
+        protected int PositionsTotal() => Env.PositionsTotal();
+        protected bool PositionSelect(string symbol) => Env.PositionSelect(symbol);
+        protected string PositionGetSymbol(int index) => Env.PositionGetSymbol(index);
+        protected long PositionGetInteger(int property) => Env.PositionGetInteger(property);
+        protected double PositionGetDouble(int property) => Env.PositionGetDouble(property);
 
         // ---- Truthiness: a numeric value in a logical context (if/while/for/&&/||/!) is true when non-zero --------
 
@@ -137,7 +144,7 @@ namespace QuantroLean.Mql.Runtime
             Math.Round(value, Math.Max(0, Math.Min(15, digits)), MidpointRounding.AwayFromZero);
 
         /// <summary>MQL printf: a C-style formatted print. A starter sprintf (%d/%i/%u/%f/%g/%s/%c/%%).</summary>
-        protected void printf(string format, params object[] arguments) => _env.Print(Sprintf(format, arguments));
+        protected void printf(string format, params object[] arguments) => Env.Print(Sprintf(format, arguments));
 
         // Math built-ins that are plain .NET equivalents.
         protected static double MathAbs(double value) => Math.Abs(value);

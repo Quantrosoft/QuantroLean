@@ -75,6 +75,9 @@ namespace QuantroLean.Mql.CodeGen
             ["SymbolInfoString"] = new[] { 2 },
             ["OrderCalcMargin"] = new[] { 4 },
             ["OrderCalcProfit"] = new[] { 5 },
+            // CopyRates/CopyBuffer resize their destination array, so it is passed by ref.
+            ["CopyRates"] = new[] { 4 },
+            ["CopyBuffer"] = new[] { 4 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
@@ -115,29 +118,33 @@ namespace QuantroLean.Mql.CodeGen
             // The built-in enum members (SYMBOL_BID, ORDER_TYPE_BUY, PERIOD_H1, ...) are const ints imported here so
             // an EA names them unqualified, the way MQL does.
             Line("using static QuantroLean.Mql.Runtime.MqlEnums;");
+            // The EA's own globals, inputs, #defines and enums live in the holder G, imported so every generated
+            // class sees them unqualified, the way MQL globals are visible everywhere.
+            Line("using static QuantroLean.Mql.Generated.G;");
             Line("");
             Line("namespace QuantroLean.Mql.Generated");
             OpenBrace();
 
-            // User structs and classes first (top-level C# types). Enums become const ints inside the EA class
-            // (below), because an MQL enum is an int and its members are global unqualified names.
-            foreach (var decl in _program.File.Declarations)
-                if (decl is AggregateDecl agg && !agg.IsForward) EmitAggregate(agg);
-
-            Line("public sealed class " + className + " : MqlProgram");
+            // Global holder G: #define macros, user enums and the global/input variables as static members, so every
+            // generated class sees them unqualified (MQL globals are visible everywhere, not just in the EA class).
+            Line("internal static class G");
             OpenBrace();
-
-            // Object-like #define macros, then the user enums, as constants.
             EmitDefines();
             foreach (var decl in _program.File.Declarations)
                 if (decl is EnumDecl en) EmitEnumConstants(en);
-
-            // Globals and inputs as fields.
             foreach (var decl in _program.File.Declarations)
                 if (decl is VariableDecl v)
-                    EmitFieldDeclaration(v);
+                    EmitFieldDeclaration(v, asStatic: true);
+            CloseBrace();
+            Line("");
 
-            // Free functions (including the event handlers) as methods.
+            // User structs and classes (top-level C# types).
+            foreach (var decl in _program.File.Declarations)
+                if (decl is AggregateDecl agg && !agg.IsForward) EmitAggregate(agg);
+
+            // The EA class: the free functions (event handlers and helpers) as methods.
+            Line("public sealed class " + className + " : MqlProgram");
+            OpenBrace();
             foreach (var decl in _program.File.Declarations)
                 if (decl is FunctionDecl f && f.QualifierClass == null)
                     EmitMethod(f, instanceMember: true);
@@ -211,17 +218,17 @@ namespace QuantroLean.Mql.CodeGen
         // (a use of it then surfaces as a C# error on the MQL line, the unsupported-built-in way).
         private string DefineConst(string name, string value)
         {
-            if (value.Length == 0) return $"const int {name} = 1;";
-            if (value.StartsWith("\"")) return $"const string {name} = {value};";
+            if (value.Length == 0) return $"public const int {name} = 1;";
+            if (value.StartsWith("\"")) return $"public const string {name} = {value};";
             if (value.StartsWith("0x") || value.StartsWith("0X"))
             {
                 if (long.TryParse(value.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out long h))
-                    return (h >= int.MinValue && h <= int.MaxValue) ? $"const int {name} = {value};" : $"const long {name} = {value};";
+                    return (h >= int.MinValue && h <= int.MaxValue) ? $"public const int {name} = {value};" : $"public const long {name} = {value};";
             }
             if (long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long l))
-                return (l >= int.MinValue && l <= int.MaxValue) ? $"const int {name} = {value};" : $"const long {name} = {value};";
+                return (l >= int.MinValue && l <= int.MaxValue) ? $"public const int {name} = {value};" : $"public const long {name} = {value};";
             if (double.TryParse(value.TrimEnd('f', 'F'), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-                return $"const double {name} = {FloatLiteral(value)};";
+                return $"public const double {name} = {FloatLiteral(value)};";
             return null;
         }
 
@@ -272,13 +279,13 @@ namespace QuantroLean.Mql.CodeGen
                 if (m.Value != null)
                 {
                     string v = Expr(m.Value);
-                    Line($"const int {m.Name} = {v};");
+                    Line($"public const int {m.Name} = {v};");
                     if (long.TryParse(v, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long lv)) next = lv + 1;
                     else next++;
                 }
                 else
                 {
-                    Line($"const int {m.Name} = {next};");
+                    Line($"public const int {m.Name} = {next};");
                     next++;
                 }
             }
@@ -288,24 +295,62 @@ namespace QuantroLean.Mql.CodeGen
         private void EmitAggregate(AggregateDecl a)
         {
             string keyword = a.Kind == AggregateKind.Class ? "class" : "struct";
-            string baseClause = a.BaseName != null ? " : " + a.BaseName : "";
+            // A class derives from MqlProgram (unless it already has a base), so its methods reach the global MQL
+            // built-ins the way the EA class does. A struct is a plain C# value type (it cannot inherit).
+            string baseClause = a.Kind == AggregateKind.Class
+                ? " : " + (a.BaseName ?? "MqlProgram")
+                : (a.BaseName != null ? " : " + a.BaseName : "");
             Line($"public {keyword} {a.Name}{baseClause}");
             OpenBrace();
+
+            // Fields and nested enums.
             foreach (var m in a.Members)
             {
                 if (m is VariableDecl field) EmitFieldDeclaration(field);
-                else if (m is FunctionDecl method) EmitMethod(method, instanceMember: true);
                 else if (m is EnumDecl en) EmitEnumConstants(en);
             }
+            // Methods defined in the class body, then the out-of-line definitions (top-level, qualified by this class).
+            foreach (var m in a.Members)
+                if (m is FunctionDecl method && method.Body != null)
+                    EmitClassMethod(method, a.Name);
+            foreach (var decl in _program.File.Declarations)
+                if (decl is FunctionDecl outOfLine && outOfLine.QualifierClass == a.Name && outOfLine.Body != null)
+                    EmitClassMethod(outOfLine, a.Name);
+
             CloseBrace();
             Line("");
         }
 
-        private void EmitFieldDeclaration(VariableDecl v)
+        // A method of a class: a constructor (name == class), a destructor (~class), or a normal method.
+        private void EmitClassMethod(FunctionDecl f, string className)
+        {
+            if (f.Body == null) return;   // a prototype; its definition emits the body
+            if (f.Name == className) { EmitConstructor(f, className); return; }
+            if (f.Name == "~" + className) { EmitDestructor(f, className); return; }
+            EmitMethod(f, instanceMember: true);
+        }
+
+        private void EmitConstructor(FunctionDecl f, string className)
+        {
+            Line($"public {className}({Parameters(f.Parameters)})");
+            EmitBlock(f.Body);
+        }
+
+        // MQL runs a destructor at object destruction; C# has no deterministic equivalent. Emit it as a plain method
+        // that is not called automatically (example EAs' destructors release indicator handles, which the run tears
+        // down anyway). A deterministic teardown can be added when the corpus needs it.
+        private void EmitDestructor(FunctionDecl f, string className)
+        {
+            Line($"public void _MqlDtor()");
+            EmitBlock(f.Body);
+        }
+
+        private void EmitFieldDeclaration(VariableDecl v, bool asStatic = false)
         {
             bool isConst = (v.Storage & VarStorage.Const) != 0;
+            bool wantStatic = asStatic || (v.Storage & VarStorage.Static) != 0;
             string prefix = isConst ? "" : "public ";   // const fields cannot be instance; keep them bare
-            string modifiers = (v.Storage & VarStorage.Static) != 0 ? "static " : "";
+            string modifiers = (!isConst && wantStatic) ? "static " : "";
             foreach (var d in v.Declarators)
             {
                 string type = TypeName(v.Type, d.ArrayDimensions.Count);

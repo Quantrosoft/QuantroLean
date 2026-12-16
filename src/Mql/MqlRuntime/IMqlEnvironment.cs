@@ -47,10 +47,13 @@ namespace QuantroLean.Mql.Runtime
         long SymbolInfoInteger(string symbol, int property);
 
         // ---- Bars and indicators ----------------------------------------------------------------------------------
+        // CopyRates/CopyBuffer take the destination by ref: MQL resizes the target array to the copied count.
         int Bars(string symbol, int period);
-        int CopyRates(string symbol, int period, int start, int count, MqlRates[] destination);
-        int CopyBuffer(int handle, int bufferNum, int start, int count, double[] destination);
+        int CopyRates(string symbol, int period, int start, int count, ref MqlRates[] destination);
+        int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination);
+        int BarsCalculated(int handle);
         int MovingAverageHandle(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice);
+        int MacdHandle(string symbol, int period, int fastEma, int slowEma, int signalPeriod, int appliedPrice);
 
         // ---- Account and terminal ---------------------------------------------------------------------------------
         double AccountInfoDouble(int property);
@@ -71,10 +74,12 @@ namespace QuantroLean.Mql.Runtime
         bool PositionSelect(string symbol);
         string PositionGetSymbol(int index);
         long PositionGetInteger(int property);
+        double PositionGetDouble(int property);
 
         // ---- Trade operations (used by CTrade and the order built-ins) --------------------------------------------
         bool PositionOpen(string symbol, int orderType, double volume, double price,
             double sl, double tp, long magic, string comment);
         bool PositionClose(string symbol, long deviation, long magic);
+        bool PositionModify(string symbol, double sl, double tp, long magic);
     }
 }
