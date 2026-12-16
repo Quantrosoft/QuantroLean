@@ -24,7 +24,7 @@
                            [--tool <LeanCorpus.exe>] [--shim-root <src/Shims/Python>] [--lean-data <folder>]
                            [--period-start 2025-12-01]
                            [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades] [--equity]
-                           [--reparse] [--modules <folder>] [--keep-sandbox]
+                           [--reparse] [--modules <folder>] [--deps <folder>] [--keep-sandbox]
 
 Each algorithm class (leaf classes first) runs as one backtest of tools/LeanCorpus (`LeanCorpus run`) over the corpus
 test period on the Lean data folder that tools/BotCorpus/lean_bars.py writes: the algorithm's own dates are replaced by
@@ -43,6 +43,9 @@ are found after the installed packages, and what they import is answered like th
 module (or package) that the refusal rules stop stays out of the run [DROP-REFUSED-MODULES] - the file's import of it
 then meets the placeholder of a missing module, as without --modules - and the result lists it in modules_dropped
 (the run uses a copy of the module folder without it, deleted after the run).
+--deps <folder>: <folder>/<stem of the file> holds the .cs files of a C# file's own repository that declare types it
+uses [CS-DEPS]; `LeanCorpus compile --deps` compiles them into the same assembly (one that clashes or does not compile
+stays out, listed in compile.deps_dropped; the others pass the same sandbox and refusal rules).
 
 Result: per class status (ok / error), trades (closed trades), orders, net (end minus start equity), the equity
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
@@ -418,6 +421,7 @@ def main():
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="C#: keep the files a class wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+    ap.add_argument("--deps", default=None)  # C#: folder of repository .cs folders, one per corpus file stem [CS-DEPS]
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
@@ -439,14 +443,19 @@ def main():
         lang = "CSharp"
         dll = rd / "algorithm.dll"
         report = rd / "compile.json"
+        deps = Path(args.deps) / file.stem if args.deps else None
+        deps = deps if deps is not None and deps.is_dir() else None
+        out["repo_deps"] = deps is not None
         try:
-            subprocess.run([args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)],
+            subprocess.run([args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
+                           + (["--deps", str(deps)] if deps else []),
                            cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
             comp = json.loads(report.read_text(encoding="utf-8"))
         except (subprocess.TimeoutExpired, OSError, ValueError) as e:
             comp = {"compiled": False, "errors": [{"id": "tool", "line": 0, "message": str(e)}], "refused": [],
                     "algorithms": []}
-        out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "adapted")}
+        out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "adapted", "deps",
+                                                   "deps_dropped")}
         classes = [a["name"] for a in sorted(comp.get("algorithms") or [], key=lambda a: not a.get("leaf"))]
         if comp.get("refused"):
             out.update(status="refused", stage="refused", error={"msg": "; ".join(comp["refused"][:5]), "where": "refused"})

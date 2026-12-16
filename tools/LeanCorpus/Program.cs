@@ -48,7 +48,7 @@ namespace QuantroLean.Tools.LeanCorpus
                 return CorpusCompiler.Run(args.Skip(1).ToArray());
             if (args.Length > 0 && args[0] == "run")
                 return RunBacktest(args.Skip(1).ToArray());
-            Console.Error.WriteLine("usage: LeanCorpus compile --file <algorithm.cs> --out <algorithm.dll> --report <compile.json>");
+            Console.Error.WriteLine("usage: LeanCorpus compile --file <algorithm.cs> --out <algorithm.dll> --report <compile.json> [--deps <folder>]");
             Console.Error.WriteLine("       LeanCorpus run --config <lean config.json> [--<key> <value> ...]");
             return 2;
         }

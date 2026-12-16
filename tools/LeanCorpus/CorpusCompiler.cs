@@ -33,7 +33,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace QuantroLean.Tools.LeanCorpus
 {
     /// <summary>
-    /// <c>LeanCorpus compile --file &lt;algorithm.cs&gt; --out &lt;algorithm.dll&gt; --report &lt;compile.json&gt;</c>: compiles
+    /// <c>LeanCorpus compile --file &lt;algorithm.cs&gt; --out &lt;algorithm.dll&gt; --report &lt;compile.json&gt; [--deps &lt;folder&gt;]</c>: compiles
     /// one C# file of the corpus with Roslyn against the Lean assemblies of this tool and writes a report: the errors
     /// (id, line, message), the algorithm classes (concrete, derived from QCAlgorithm, with a parameterless
     /// constructor; <c>leaf</c> = no other of them derives from it) and what the file may not use. A corpus file is
@@ -41,9 +41,18 @@ namespace QuantroLean.Tools.LeanCorpus
     /// SandboxIO.cs (every path below the run's sandbox folder, [SANDBOX-IO]), and a file that reaches the network,
     /// other processes, native code, the registry, assembly loading or a URL is refused before it runs
     /// (<c>refused</c> lists each use with its line). Exit code 0 = compiled and nothing refused.
+    /// <c>--deps &lt;folder&gt;</c> [CS-DEPS]: the .cs files of the corpus file's own repository that declare types it uses
+    /// (helper classes, enums, signal types) are compiled into the same assembly; one that clashes with another copy of a
+    /// type or does not compile stays out (<c>deps_dropped</c>), the others pass the same sandbox and refusal rules
+    /// (<c>deps</c>). Only the corpus file's own algorithm classes are listed.
     /// </summary>
     public static class CorpusCompiler
     {
+        /// <summary>Two copies of a type or member (a repository file beside the corpus file's own copy).</summary>
+        private static readonly HashSet<string> s_duplicateIds = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "CS0101", "CS0102", "CS0111", "CS0121", "CS0229", "CS0436",
+        };
         private static readonly string[] s_deniedNamespaces =
         {
             "System.Net", "System.Diagnostics.Process", "System.Runtime.InteropServices", "System.Reflection.Emit",
@@ -84,20 +93,68 @@ namespace QuantroLean.Tools.LeanCorpus
             var reportPath = Program.Arg(args, "--report");
             if (file == null || output == null || reportPath == null)
             {
-                Console.Error.WriteLine("usage: LeanCorpus compile --file <algorithm.cs> --out <algorithm.dll> --report <compile.json>");
+                Console.Error.WriteLine("usage: LeanCorpus compile --file <algorithm.cs> --out <algorithm.dll> --report <compile.json> [--deps <folder>]");
                 return 2;
             }
             var text = File.ReadAllText(file);
-            var tree = CSharpSyntaxTree.ParseText(text, new CSharpParseOptions(LanguageVersion.Latest), path: file);
+            var options = new CSharpParseOptions(LanguageVersion.Latest);
+            var tree = CSharpSyntaxTree.ParseText(text, options, path: file);
             var references = References();
+            // [CS-DEPS] the .cs files of the corpus file's own repository it uses types of (helper classes, enums,
+            // signals); a repository file that clashes with the corpus file or does not compile stays out
+            // (deps_dropped), and they pass the same sandbox and refusal rules as the corpus file
+            var depsRoot = Program.Arg(args, "--deps");
+            var deps = depsRoot != null && Directory.Exists(depsRoot)
+                ? Directory.EnumerateFiles(depsRoot, "*.cs", SearchOption.AllDirectories)
+                    .OrderBy(p => p, StringComparer.Ordinal)
+                    .ToDictionary(p => p, p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), options, path: p),
+                        StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+            string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
+            var depsDropped = new List<string>();
             CSharpCompilation Compile(SyntaxTree t) => CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(output),
-                new[] { t },
+                deps.Values.Append(t),
                 references,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                     optimizationLevel: OptimizationLevel.Release, allowUnsafe: false, concurrentBuild: false,
                     nullableContextOptions: NullableContextOptions.Disable));
             var compilation = Compile(tree);
+            // two copies of a type: the repository file goes, one per round (the last in order), never the corpus file
+            for (var round = 0; round < 6 && deps.Count > 0; round++)
+            {
+                var clash = compilation.GetDiagnostics()
+                    .Where(d => d.Severity == DiagnosticSeverity.Error && s_duplicateIds.Contains(d.Id))
+                    .SelectMany(d => new[] { d.Location }.Concat(d.AdditionalLocations))
+                    .Select(l => l.SourceTree?.FilePath)
+                    .Where(p => p != null && deps.ContainsKey(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (clash.Count == 0)
+                    break;
+                var last = clash.OrderBy(p => p, StringComparer.Ordinal).Last();
+                deps.Remove(last);
+                depsDropped.Add(DepName(last) + " (duplicate type)");
+                compilation = Compile(tree);
+            }
+            // a repository file that does not compile goes (the corpus file then shows what it misses)
+            for (var round = 0; round < 10 && deps.Count > 0; round++)
+            {
+                var bad = compilation.GetDiagnostics()
+                    .Where(d => d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree?.FilePath != null &&
+                                deps.ContainsKey(d.Location.SourceTree.FilePath))
+                    .GroupBy(d => d.Location.SourceTree.FilePath, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (bad.Count == 0)
+                    break;
+                foreach (var group in bad)
+                {
+                    deps.Remove(group.Key);
+                    var first = group.First();
+                    depsDropped.Add($"{DepName(group.Key)} ({first.Id} {first.GetMessage()})");
+                }
+                compilation = Compile(tree);
+            }
             var adapted = new List<string>();
             // Lean's regression tests implement IRegressionAlgorithmDefinition, whose members change between Lean
             // versions; it only describes the test's expected statistics. When the file's copy no longer matches
@@ -109,16 +166,28 @@ namespace QuantroLean.Tools.LeanCorpus
                 compilation = Compile(tree);
                 adapted.Add("IRegressionAlgorithmDefinition taken off the class list (its members differ in this Lean version)");
             }
-            // [SANDBOX-IO] file access goes to the run's sandbox folder
+            // [SANDBOX-IO] file access goes to the run's sandbox folder (the corpus file's and its repository files')
+            foreach (var path in deps.Keys.ToList())
+            {
+                var rewritten = SandboxIO(deps[path], compilation.GetSemanticModel(deps[path]));
+                if (rewritten == deps[path])
+                    continue;
+                compilation = compilation.ReplaceSyntaxTree(deps[path], rewritten);
+                deps[path] = rewritten;
+                adapted.Add($"file access (System.IO) of {DepName(path)} redirected to the run's sandbox folder");
+            }
             var sandboxed = SandboxIO(tree, compilation.GetSemanticModel(tree));
             if (sandboxed != tree)
             {
+                compilation = compilation.ReplaceSyntaxTree(tree, sandboxed);
                 tree = sandboxed;
-                compilation = Compile(tree);
                 adapted.Add("file access (System.IO) redirected to the run's sandbox folder");
             }
             var model = compilation.GetSemanticModel(tree);
             var refused = Refused(tree, model);
+            // the repository files run in the same algorithm: the same refusal rules
+            foreach (var path in deps.Keys)
+                refused.AddRange(Refused(deps[path], compilation.GetSemanticModel(deps[path])).Select(r => $"{DepName(path)}: {r}"));
             var errors = compilation.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
                 .Select(d => new Dictionary<string, object>
@@ -128,7 +197,7 @@ namespace QuantroLean.Tools.LeanCorpus
                     ["message"] = d.GetMessage(),
                 })
                 .ToList();
-            var algorithms = Algorithms(compilation);
+            var algorithms = Algorithms(compilation, tree);
             var emitted = false;
             if (errors.Count == 0 && refused.Count == 0)
             {
@@ -152,6 +221,8 @@ namespace QuantroLean.Tools.LeanCorpus
                 ["refused"] = refused,
                 ["adapted"] = adapted,
                 ["algorithms"] = algorithms,
+                ["deps"] = deps.Keys.Select(DepName).ToList(),
+                ["deps_dropped"] = depsDropped,
             };
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report));
             return emitted ? 0 : 1;
@@ -321,8 +392,9 @@ namespace QuantroLean.Tools.LeanCorpus
             return null;
         }
 
-        /// <summary>The algorithm classes Lean's loader would take, with whether another one derives from it.</summary>
-        private static List<Dictionary<string, object>> Algorithms(CSharpCompilation compilation)
+        /// <summary>The algorithm classes of the corpus file (not of its repository files) Lean's loader would take, with
+        /// whether another one derives from it.</summary>
+        private static List<Dictionary<string, object>> Algorithms(CSharpCompilation compilation, SyntaxTree file)
         {
             var baseType = compilation.GetTypeByMetadataName("QuantConnect.Algorithm.QCAlgorithm");
             var all = new List<INamedTypeSymbol>();
@@ -349,7 +421,7 @@ namespace QuantroLean.Tools.LeanCorpus
             }
             var algorithms = all.Where(t => t.TypeKind == TypeKind.Class && baseType != null && Derives(t, baseType)).ToList();
             return algorithms
-                .Where(t => !t.IsAbstract && !t.IsGenericType &&
+                .Where(t => t.Locations.Any(l => l.SourceTree == file) && !t.IsAbstract && !t.IsGenericType &&
                             (t.InstanceConstructors.Length == 0 || t.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public)))
                 .Select(t => new Dictionary<string, object>
                 {

@@ -570,7 +570,10 @@ SPX500USD and NAS100USD (CFD, quote bars). A C# file is compiled by `LeanCorpus 
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
 lands below `out_<class>/sandbox_fs` of the run, which starts empty (the result keeps the count and size of the files,
 `--keep-sandbox` the files). A file that reaches the network, processes or native code is refused, not run. A Python
-file runs behind `quantrolean_shims/sandbox.py`.
+file runs behind `quantrolean_shims/sandbox.py`. `run_lean.py --deps <folder>` [CS-DEPS] hands `LeanCorpus compile` the
+.cs files of a C# file's own repository that declare types it uses (`<folder>/<sha256>/`, written outside the
+repository); they compile into the same assembly, one that clashes or does not compile stays out
+(`compile.deps_dropped`), and only the corpus file's own algorithm classes run.
 Lean's own Python framework models (`Alphas`, `Execution`, `Portfolio`, `Risk`, `Selection`, as
 `from Selection.FundamentalUniverseSelectionModel import ...`) lie in the LeanCorpus output folder (copied there by
 `Directory.Build.targets` from the QuantConnect packages); `quantrolean_shims/lean_compat.py` gives a Python file the
