@@ -74,32 +74,36 @@ namespace QuantroLean.Mql.Runtime
         // The MQL4 forms return the value directly at a given shift (an extra trailing argument), unlike the MQL5
         // forms that return an int handle; C# tells them apart by the argument count. NOT-WIRED: return 0 until the
         // Lean indicator binding arrives. iAD/iAO/iAC are omitted here because their MQL4 and MQL5 forms share the
-        // same argument count and C# cannot overload on the return type alone.
-        protected double iMA(string symbol, int tf, int period, int maShift, int maMethod, int appliedPrice, int shift) => 0.0;
-        protected double iRSI(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
-        protected double iCCI(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
-        protected double iATR(string symbol, int tf, int period, int shift) => 0.0;
-        protected double iMACD(string symbol, int tf, int fastEma, int slowEma, int signal, int appliedPrice, int mode, int shift) => 0.0;
-        protected double iStochastic(string symbol, int tf, int kPeriod, int dPeriod, int slowing, int method, int priceField, int mode, int shift) => 0.0;
-        protected double iBands(string symbol, int tf, int period, double deviation, int bandsShift, int appliedPrice, int mode, int shift) => 0.0;
-        protected double iSAR(string symbol, int tf, double step, double maximum, int shift) => 0.0;
-        protected double iADX(string symbol, int tf, int period, int appliedPrice, int mode, int shift) => 0.0;
-        protected double iMomentum(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
-        protected double iWPR(string symbol, int tf, int period, int shift) => 0.0;
-        protected double iForce(string symbol, int tf, int period, int maMethod, int appliedPrice, int shift) => 0.0;
-        protected double iDeMarker(string symbol, int tf, int period, int shift) => 0.0;
-        protected double iOsMA(string symbol, int tf, int fastEma, int slowEma, int signal, int appliedPrice, int shift) => 0.0;
-        protected double iBullsPower(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
-        protected double iBearsPower(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
-        protected double iStdDev(string symbol, int tf, int maPeriod, int maShift, int maMethod, int appliedPrice, int shift) => 0.0;
-        protected double iEnvelopes(string symbol, int tf, int period, int maMethod, int maShift, int appliedPrice, double deviation, int mode, int shift) => 0.0;
+        // same argument count and C# cannot overload on the return type alone. The parameters are MqlArg (see MqlConv):
+        // MQL4 passes 0/NULL for the current symbol instead of "", and a double where a period/shift is wanted
+        // (truncating it), which the strict string/int types rejected at the call (CS1503). MqlArg accepts every MQL
+        // scalar; the argument count still separates the MQL4 and MQL5 forms, and a real wiring restores proper types.
+        protected double iMA(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg maShift, MqlArg maMethod, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iRSI(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iCCI(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iATR(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg shift) => 0.0;
+        protected double iMACD(MqlArg symbol, MqlArg tf, MqlArg fastEma, MqlArg slowEma, MqlArg signal, MqlArg appliedPrice, MqlArg mode, MqlArg shift) => 0.0;
+        protected double iStochastic(MqlArg symbol, MqlArg tf, MqlArg kPeriod, MqlArg dPeriod, MqlArg slowing, MqlArg method, MqlArg priceField, MqlArg mode, MqlArg shift) => 0.0;
+        protected double iBands(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg deviation, MqlArg bandsShift, MqlArg appliedPrice, MqlArg mode, MqlArg shift) => 0.0;
+        protected double iSAR(MqlArg symbol, MqlArg tf, MqlArg step, MqlArg maximum, MqlArg shift) => 0.0;
+        protected double iADX(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg appliedPrice, MqlArg mode, MqlArg shift) => 0.0;
+        protected double iMomentum(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iWPR(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg shift) => 0.0;
+        protected double iForce(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg maMethod, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iDeMarker(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg shift) => 0.0;
+        protected double iOsMA(MqlArg symbol, MqlArg tf, MqlArg fastEma, MqlArg slowEma, MqlArg signal, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iBullsPower(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iBearsPower(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iStdDev(MqlArg symbol, MqlArg tf, MqlArg maPeriod, MqlArg maShift, MqlArg maMethod, MqlArg appliedPrice, MqlArg shift) => 0.0;
+        protected double iEnvelopes(MqlArg symbol, MqlArg tf, MqlArg period, MqlArg maMethod, MqlArg maShift, MqlArg appliedPrice, MqlArg deviation, MqlArg mode, MqlArg shift) => 0.0;
 
-        // MQL4 bar locators and series accessors (return the value at a shift directly).
-        protected int iBars(string symbol, int tf) => 0;
-        protected int iBarShift(string symbol, int tf, long time, bool exact = false) => 0;
-        protected int iHighest(string symbol, int tf, int type, int count, int start) => 0;
-        protected int iLowest(string symbol, int tf, int type, int count, int start) => 0;
-        protected double iVolume(string symbol, int tf, int shift) => 0.0;
+        // MQL4 bar locators and series accessors (return the value at a shift directly); same MqlArg widening, but the
+        // locators still return int (a bar index / count).
+        protected int iBars(MqlArg symbol, MqlArg tf) => 0;
+        protected int iBarShift(MqlArg symbol, MqlArg tf, MqlArg time, bool exact = false) => 0;
+        protected int iHighest(MqlArg symbol, MqlArg tf, MqlArg type, MqlArg count, MqlArg start) => 0;
+        protected int iLowest(MqlArg symbol, MqlArg tf, MqlArg type, MqlArg count, MqlArg start) => 0;
+        protected double iVolume(MqlArg symbol, MqlArg tf, MqlArg shift) => 0.0;
 
         // MQL4 account / market helpers that the corpus calls directly.
         protected double AccountBalance() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_BALANCE);

@@ -51,6 +51,31 @@ namespace QuantroLean.Mql.Runtime
         public static implicit operator string(MqlNull _) => null;
     }
 
+    /// <summary>
+    /// A permissive argument placeholder for a NOT-WIRED built-in stub. MQL converts freely between the numeric types
+    /// and treats 0/NULL as the current symbol where a string is wanted, so a stub that ignores its arguments should
+    /// accept any of them rather than force the one declared type on the caller. An implicit conversion from each MQL
+    /// scalar lets a parameter typed <c>MqlArg</c> bind an int, double, bool, string, enum (emitted as an int) or NULL
+    /// argument without the call failing (CS1503). Used only by the stub MQL4 indicator forms; when one is wired to a
+    /// real indicator its parameters take their proper types again.
+    /// </summary>
+    public readonly struct MqlArg
+    {
+        public static implicit operator MqlArg(int _) => default;
+        public static implicit operator MqlArg(uint _) => default;
+        public static implicit operator MqlArg(long _) => default;
+        public static implicit operator MqlArg(ulong _) => default;
+        public static implicit operator MqlArg(short _) => default;
+        public static implicit operator MqlArg(ushort _) => default;
+        public static implicit operator MqlArg(byte _) => default;
+        public static implicit operator MqlArg(sbyte _) => default;
+        public static implicit operator MqlArg(double _) => default;
+        public static implicit operator MqlArg(float _) => default;
+        public static implicit operator MqlArg(bool _) => default;
+        public static implicit operator MqlArg(string _) => default;
+        public static implicit operator MqlArg(MqlNull _) => default;
+    }
+
     public static class MqlConv
     {
         // Truthiness: a numeric value in a logical context (if/while/for/&&/||/!) is true when non-zero.
