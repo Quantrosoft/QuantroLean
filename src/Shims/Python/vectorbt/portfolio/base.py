@@ -637,7 +637,9 @@ class Portfolio:
             out = {}
             for key in parts[0]:
                 vals = [p[key] for p in parts]
-                if all(isinstance(v, (int, float, np.integer, np.floating)) for v in vals):
+                if key in ("Start", "End", "Period"):  # vectorbt: agg_func=None, the same for every column
+                    out[key] = vals[0]
+                elif all(isinstance(v, (int, float, np.integer, np.floating)) for v in vals):
                     out[key] = agg_func(np.asarray(vals, dtype=float))
                 elif all(isinstance(v, pd.Timedelta) for v in vals):
                     out[key] = pd.Series(vals).mean()

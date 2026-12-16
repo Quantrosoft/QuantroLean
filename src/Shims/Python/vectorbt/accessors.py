@@ -243,7 +243,12 @@ class VbtAccessor:
         return self._obj.cumsum()
 
     def rolling_mean(self, window, minp=None, **k):
-        return self._obj.rolling(window, min_periods=minp if minp is not None else window).mean()
+        from ._metrics import rolling_mean  # vectorbt's running-sum mean (rolling_mean_nb)
+        o = self._obj
+        out = rolling_mean(o.to_numpy(dtype=float), window, minp)
+        if isinstance(o, pd.Series):
+            return pd.Series(out, index=o.index, name=o.name)
+        return pd.DataFrame(out, index=o.index, columns=o.columns)
 
     def rolling_std(self, window, minp=None, ddof=1, **k):
         return self._obj.rolling(window, min_periods=minp if minp is not None else window).std(ddof=ddof)

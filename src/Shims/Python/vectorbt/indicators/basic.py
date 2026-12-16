@@ -19,22 +19,23 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """vectorbt's built-in indicators (MA, MSTD, BBANDS, RSI, STOCH, MACD, ATR, OBV) on 2-D arrays, column by column:
-simple moving windows need `window` values; the exponential variants (ewm=True; ATR's default) are pandas' ewm with span=window,
+simple moving windows need `window` values and add up as vectorbt does (a running sum minus the sum `window` rows back,
+_metrics.rolling_mean); the exponential variants (ewm=True; ATR's default) are pandas' ewm with span=window,
 adjust=False, also starting after `window` values."""
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
+from .. import _metrics as M
 from .factory import IndicatorFactory
 
 
 def _ma(a, window, ewm=False):
-    df = pd.DataFrame(a)
     w = int(window)
     if ewm:
-        return df.ewm(span=w, adjust=False, min_periods=w).mean().to_numpy()
-    return df.rolling(w, min_periods=w).mean().to_numpy()
+        return pd.DataFrame(a).ewm(span=w, adjust=False, min_periods=w).mean().to_numpy()
+    return M.rolling_mean(a, w)  # vectorbt's running-sum mean (ma_nb -> rolling_mean_nb), not pandas' rolling
 
 
 def _mstd(a, window, ewm=False, ddof=0):

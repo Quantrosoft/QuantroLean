@@ -78,6 +78,31 @@ def total_return_from_returns(r):
     return np.nanprod(r + 1.0, axis=0) - 1.0
 
 
+def rolling_mean(a, window, minp=None):
+    """as vectorbt's rolling_mean_1d_nb, column by column: the running sum of the values (NaN skipped) minus the
+    running sum `window` rows back, over the number of values in the window; NaN below `minp` values. The same
+    additions in the same order, so a mean that pandas' compensated sum puts exactly on a level (an RSI of 60.0) is
+    where vectorbt puts it."""
+    a = np.asarray(a, dtype=float)
+    w = int(window)
+    minp = w if minp is None else int(minp)
+    if minp > w:
+        raise ValueError("minp must be <= window")
+    a2 = a.reshape(a.shape[0], -1)
+    isn = np.isnan(a2)
+    cs = np.cumsum(np.where(isn, 0.0, a2), axis=0)
+    nc = np.cumsum(isn, axis=0)
+    rows = np.arange(a2.shape[0])[:, None]
+    win_sum = cs.copy()
+    win_len = (rows + 1 - nc).astype(float)
+    if a2.shape[0] > w:
+        win_sum[w:] = cs[w:] - cs[:-w]
+        win_len[w:] = w - (nc[w:] - nc[:-w])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = np.where(win_len < minp, np.nan, win_sum / win_len)
+    return out.reshape(a.shape)
+
+
 def annualized_return(r, af):
     # as vectorbt's annualized_return_1d_nb: the exponent counts every row, NaN rows included
     n = r.shape[0]
