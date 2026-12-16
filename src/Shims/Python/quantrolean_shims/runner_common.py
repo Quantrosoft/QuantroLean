@@ -25,6 +25,8 @@
   defined. Every name taken from it is a class that can be imported, subclassed and passed around; calling it,
   iterating it or indexing it raises MissingModuleError, which the runners report with the place "missing-module".
   Imports made by libraries are left alone, so their optional-dependency checks still see ImportError.
+- live trading clients (LIVE_CLIENTS: MetaTrader5, ib_insync, alpaca ...): never the installed package, so no corpus
+  file reaches a real terminal or account; the strategy gets a placeholder, a library sees ImportError.
 - repository modules (--modules <root> of the workers): <root>/<stem of the corpus file> holds the modules the file
   imports from its own repository; it goes last on sys.path after the sandbox is on, and the imports its modules make
   are answered like the file's own.
@@ -112,9 +114,41 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         pass
 
 
+# Clients of live trading terminals, brokers and exchange accounts. A corpus run never reaches a real terminal or
+# account, even where such a package is installed: the strategy gets the placeholder module (using it raises
+# MissingModuleError), a library importing one sees it as not installed, and preload leaves them out.
+LIVE_CLIENTS = frozenset({
+    "MetaTrader5", "MetaTrader4", "mt5linux", "pymt5", "metaapi_cloud_sdk", "ib_insync", "ib_async", "ibapi",
+    "alpaca", "alpaca_trade_api", "ctrader_open_api", "oandapyV20", "v20", "binance", "krakenex", "pykrakenapi",
+    "kiteconnect", "fxcmpy", "pybit", "okx", "bitmex", "cbpro", "coinbase", "tda", "schwab", "robin_stocks",
+    "tastytrade", "dhanhq", "fyers_apiv3", "SmartApi", "xtb"})
+
+
+def is_live_client(name: str) -> bool:
+    return name.split(".")[0] in LIVE_CLIENTS
+
+
+class LiveClientFinder(importlib.abc.MetaPathFinder):
+    """first on sys.meta_path: an import of a live-trading client never finds the installed package"""
+
+    def __init__(self, missing: MissingFinder):
+        self.missing = missing
+
+    def find_spec(self, fullname, path=None, target=None):
+        if not is_live_client(fullname):
+            return None
+        if self.missing._from_strategy():
+            return importlib.util.spec_from_loader(fullname, self.missing, is_package=True)
+        raise ModuleNotFoundError(f"No module named '{fullname}' (live trading clients are off in corpus runs)",
+                                  name=fullname)
+
+
 def install_missing_finder(file: str) -> MissingFinder:
     finder = MissingFinder(file)
     sys.meta_path.append(finder)
+    for name in [m for m in sys.modules if is_live_client(m)]:  # imported before: the next import goes through us
+        del sys.modules[name]
+    sys.meta_path.insert(0, LiveClientFinder(finder))
     return finder
 
 
@@ -163,7 +197,7 @@ def installed_imports(text: str, own_packages) -> list:
             names.append(node.module)
     out = []
     for name in dict.fromkeys(names):
-        if name.split(".")[0] in own_packages:
+        if name.split(".")[0] in own_packages or is_live_client(name):
             continue
         try:
             if importlib.util.find_spec(name.split(".")[0]) is None:

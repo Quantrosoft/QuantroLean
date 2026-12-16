@@ -174,6 +174,9 @@ llvmlite load their native code, nothing else). Both use the bars in `%LOCALAPPD
 `quantrolean_shims/bars.py`) and write `result.json`. A module the file imports that is not installed (helper files
 of the bot's own repository, other packages) becomes a placeholder, so the classes still get defined; using it is
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
+Clients of live trading terminals, brokers and exchange accounts (`LIVE_CLIENTS` there: MetaTrader5, ib_insync,
+ibapi, alpaca, ctrader_open_api ...) are placeholders even where the package is installed and are never preloaded, so
+no corpus file reaches a real terminal or account; a library importing one sees it as not installed.
 With `--modules <folder>`, `<folder>/<stem of the file>` holds the modules the file imports from its own repository
 (laid out as one entry of the module search path); every worker, `tools/BotCorpus/run_lean.py` included, puts it last
 on the search path once the sandbox is on, preloads the installed packages those modules import, and answers what
