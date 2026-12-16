@@ -24,7 +24,7 @@
                            [--tool <LeanCorpus.exe>] [--shim-root <src/Shims/Python>] [--lean-data <folder>]
                            [--period-start 2025-12-01]
                            [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades] [--equity]
-                           [--reparse]
+                           [--reparse] [--modules <folder>]
 
 Each algorithm class (leaf classes first) runs as one backtest of tools/LeanCorpus (`LeanCorpus run`) over the corpus
 test period on the Lean data folder that tools/BotCorpus/lean_bars.py writes: the algorithm's own dates are replaced by
@@ -36,6 +36,9 @@ processes, native code or a URL before it runs. Python: the file is refused for 
 custom data source (Lean's own downloader would fetch them); otherwise it runs inside Lean's Python behind
 quantrolean_shims/sandbox.py (no network, no new processes, no native libraries, no file changes outside the run
 folder), loaded by a wrapper module (`ql_algo.py`) that keeps only the chosen class as the module's algorithm.
+--modules <folder>: <folder>/<stem of the file> holds the modules a Python file imports from its own repository; they
+pass the same refusal rules, are found after the installed packages, and what they import is answered like the
+file's own imports.
 
 Result: per class status (ok / error), trades (closed trades), orders, net (end minus start equity), the equity
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
@@ -140,12 +143,17 @@ sys.path.append({shim_root!r})
 from AlgorithmImports import *
 from quantrolean_shims import sandbox as _ql_sandbox
 from quantrolean_shims.runner_common import install_missing_finder as _ql_missing, preload as _ql_preload
+from quantrolean_shims.runner_common import add_repo_modules as _ql_add_modules, repo_sources as _ql_sources
 _QL_FILE = {file!r}
+_QL_MODULES = {modules!r} or None
 with open(_QL_FILE, encoding="utf-8-sig", errors="replace") as _ql_f:
     _QL_SRC = _ql_f.read()
 _ql_preload(_QL_SRC, ())
+for _ql_s in _ql_sources(_QL_MODULES):
+    _ql_preload(_ql_s, ())
 _ql_sandbox.install({run_dir!r})
 _QL_MISSING = _ql_missing(_QL_FILE)
+_ql_add_modules(_QL_MODULES, _QL_MISSING)
 exec(compile(_QL_SRC, _QL_FILE, "exec"), globals())
 for _ql_name, _ql_value in list(globals().items()):
     if isinstance(_ql_value, type) and _ql_name != {cls!r} and getattr(_ql_value, "__module__", "") == __name__:
@@ -354,6 +362,7 @@ def main():
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
@@ -367,6 +376,9 @@ def main():
         reparse(rd, args, text)
         return
     out = {"file": str(file), "status": "error", "maps": maps, "period": [args.period_start, args.period_end]}
+    modules = Path(args.modules) / file.stem if args.modules and file.suffix.lower() != ".cs" else None
+    modules = modules if modules is not None and modules.is_dir() else None
+    out["repo_modules"] = modules is not None
     t0 = time.time()
     if file.suffix.lower() == ".cs":
         lang = "CSharp"
@@ -402,6 +414,14 @@ def main():
             out.update(stage="import", error={"msg": f"SyntaxError line {e.lineno}: {e.msg}", "where": "strategy"})
         classes = python_classes(tree) if tree is not None else []
         refused = python_refused(tree) if tree is not None else []
+        if modules is not None:   # the file's repository modules run in the same Lean: the same refusal rules
+            for p in sorted(modules.rglob("*.py")):
+                try:
+                    sub = python_refused(ast.parse(p.read_text(encoding="utf-8-sig", errors="replace")))
+                except (SyntaxError, ValueError, RecursionError):
+                    continue
+                refused += [f"{p.relative_to(modules).as_posix()} {x}" for x in sub]
+            refused = refused[:40]
         if refused:
             out.update(status="refused", stage="refused", error={"msg": "; ".join(refused[:5]), "where": "refused"})
         location = str(rd / "ql_algo.py")
@@ -415,6 +435,7 @@ def main():
                 if lang == "Python":
                     (rd / "ql_algo.py").write_text(WRAPPER.format(tool_dir=str(Path(args.tool).parent),
                                                                   shim_root=args.shim_root, file=str(file),
+                                                                  modules=str(modules) if modules else "",
                                                                   run_dir=str(rd), cls=cls), encoding="utf-8")
                 results.append(run_class(cls, lang, location, args, maps, text))
             out["results"] = results

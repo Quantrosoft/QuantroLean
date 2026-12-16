@@ -25,6 +25,9 @@
   defined. Every name taken from it is a class that can be imported, subclassed and passed around; calling it,
   iterating it or indexing it raises MissingModuleError, which the runners report with the place "missing-module".
   Imports made by libraries are left alone, so their optional-dependency checks still see ImportError.
+- repository modules (--modules <root> of the workers): <root>/<stem of the corpus file> holds the modules the file
+  imports from its own repository; it goes last on sys.path after the sandbox is on, and the imports its modules make
+  are answered like the file's own.
 - installed_imports / preload: the installed libraries a file imports are imported before the sandbox, because some
   load native parts (DLL calls) when imported, which the sandbox refuses for a strategy.
 - utf8_output: print() of any character (emoji in log lines) never fails on a Windows code page.
@@ -79,6 +82,7 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
     def __init__(self, file: str):
         self.file = os.path.abspath(file)
+        self.roots = []    # folders of the strategy's own repository modules (add_repo_modules)
         self.used = []
 
     def _from_strategy(self) -> bool:
@@ -88,7 +92,8 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             # skip the import machinery and import wrappers a site may install (usercustomize / sitecustomize)
             if not name.startswith("<frozen") and "importlib" not in name and \
                     not name.endswith(("usercustomize.py", "sitecustomize.py")):
-                return os.path.abspath(name) == self.file
+                path = os.path.abspath(name)
+                return path == self.file or os.path.normcase(path).startswith(tuple(self.roots))
             f = f.f_back
         return False
 
@@ -111,6 +116,36 @@ def install_missing_finder(file: str) -> MissingFinder:
     finder = MissingFinder(file)
     sys.meta_path.append(finder)
     return finder
+
+
+def repo_modules(root: str | None, file: str) -> str | None:
+    """--modules <root>: the folder <root>/<stem of the corpus file> with modules of the file's own repository (the
+    files it imports, laid out as one entry of the module search path), or None"""
+    if not root:
+        return None
+    folder = os.path.join(os.path.abspath(root), os.path.splitext(os.path.basename(file))[0])
+    return folder if os.path.isdir(folder) else None
+
+
+def repo_sources(folder: str | None, limit: int = 400) -> list:
+    """the texts of a repository module folder, for preload before the sandbox (nothing of them runs)"""
+    texts = []
+    for base, _dirs, files in os.walk(folder) if folder else ():
+        for name in sorted(files):
+            if name.endswith(".py") and len(texts) < limit:
+                with open(os.path.join(base, name), encoding="utf-8-sig", errors="replace") as f:
+                    texts.append(f.read())
+    return texts
+
+
+def add_repo_modules(folder: str | None, finder: MissingFinder) -> bool:
+    """after the sandbox: the folder goes last on sys.path (an installed package of the same name still wins) and the
+    imports its modules make count as the strategy's own (placeholders for what this environment does not have)"""
+    if not folder:
+        return False
+    sys.path.append(folder)
+    finder.roots.append(os.path.normcase(os.path.abspath(folder)) + os.sep)
+    return True
 
 
 def installed_imports(text: str, own_packages) -> list:

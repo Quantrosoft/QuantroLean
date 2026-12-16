@@ -168,7 +168,11 @@ llvmlite load their native code, nothing else). Both use the bars in `%LOCALAPPD
 `quantrolean_shims/bars.py`) and write `result.json`. A module the file imports that is not installed (helper files
 of the bot's own repository, other packages) becomes a placeholder, so the classes still get defined; using it is
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
-The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
+With `--modules <folder>`, `<folder>/<stem of the file>` holds the modules the file imports from its own repository
+(laid out as one entry of the module search path); every worker, `tools/BotCorpus/run_lean.py` included, puts it last
+on the search path once the sandbox is on, preloads the installed packages those modules import, and answers what
+they import but this environment lacks with placeholders as for the file itself; run_lean.py applies its refusal
+rules to them as well. The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
 folder). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
 and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the

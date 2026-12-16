@@ -23,6 +23,11 @@
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
                                 [--trades] [--equity] [--max-bars 5000]
+                                [--modules <folder>]
+
+--modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
+are found after the installed packages, and what they import is answered like the file's own imports
+(quantrolean_shims/runner_common.py).
 
 The shim packages (src/Shims/Python) come first on sys.path, so `talib`, `freqtrade`, `technical`, `pandas_ta` are
 QuantroLean's. The sandbox (quantrolean_shims.sandbox) is installed before the strategy file is executed; the run
@@ -60,8 +65,9 @@ from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, analyze  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
-                                             preload, source_spec, user_data, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, add_repo_modules, flush_equity,  # noqa: E402
+                                             install_missing_finder, preload, repo_modules, repo_sources,
+                                             source_spec, user_data, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
@@ -217,6 +223,9 @@ def main():
     from quantrolean_shims import compat
     compat.install()  # numpy 1 / pandas 1 names the strategy may still use
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
+    modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their
+    for source in repo_sources(modules):  # installed imports load before the sandbox as well
+        preload(source, OWN_PACKAGES)
     # the data packages are never loaded: a native library (yfinance fetches through curl_cffi) opens connections the
     # sandbox's audit hook does not see; corpus bars answer them
     prices = Prices(bars, timeframe_for(text), ARGS.max_bars)
@@ -224,6 +233,7 @@ def main():
     sys.modules["ccxt"] = ccxt_module(prices)
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
+    out["repo_modules"] = add_repo_modules(modules, finder)
     t0 = time.time()
     try:
         spec = source_spec("ql_strategy", ARGS.file)
@@ -264,6 +274,7 @@ if __name__ == "__main__":
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--max-bars", type=int, default=5000)
     ARGS = ap.parse_args()
     main()
