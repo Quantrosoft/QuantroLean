@@ -207,5 +207,90 @@ namespace QuantroLean.Mql.Runtime
         public const int TERMINAL_CONNECTED = 6;
         public const int TERMINAL_TRADE_ALLOWED = 11;
         public const int TERMINAL_EXPERT_ENABLED = 13;
+
+        // ENUM_SERIES_INFO_INTEGER - timeseries properties (SeriesInfoInteger).
+        public const int SERIES_BARS_COUNT = 0;
+        public const int SERIES_FIRSTDATE = 1;
+        public const int SERIES_LASTBAR_DATE = 2;
+        public const int SERIES_SERVER_FIRSTDATE = 3;
+        public const int SERIES_TERMINAL_FIRSTDATE = 4;
+        public const int SERIES_SYNCHRONIZED = 5;
+
+        // ENUM_ORDER_TYPE_FILLING - order fill policy.
+        public const int ORDER_FILLING_FOK = 0;
+        public const int ORDER_FILLING_IOC = 1;
+        public const int ORDER_FILLING_RETURN = 2;
+        public const int ORDER_FILLING_BOC = 3;
+        // ENUM_SYMBOL_INFO_INTEGER: the symbol's permitted fill modes; the flag values are ENUM_SYMBOL_FILLING_MODE.
+        public const int SYMBOL_FILLING_MODE = 40;
+        public const int SYMBOL_FILLING_FOK = 1;
+        public const int SYMBOL_FILLING_IOC = 2;
+        public const int SYMBOL_FILLING_BOC = 4;
+
+        // ENUM_ORDER_TYPE_TIME - order expiration policy.
+        public const int ORDER_TIME_GTC = 0;
+        public const int ORDER_TIME_DAY = 1;
+        public const int ORDER_TIME_SPECIFIED = 2;
+        public const int ORDER_TIME_SPECIFIED_DAY = 3;
+
+        // ENUM_MQL_INFO_INTEGER - properties of the running MQL program (MQLInfoInteger).
+        public const int MQL_PROGRAM_TYPE = 0;
+        public const int MQL_DLLS_ALLOWED = 1;
+        public const int MQL_TRADE_ALLOWED = 2;
+        public const int MQL_SIGNALS_ALLOWED = 3;
+        public const int MQL_DEBUG = 4;
+        public const int MQL_PROFILER = 5;
+        public const int MQL_TESTER = 6;
+        public const int MQL_FORWARD = 7;
+        public const int MQL_OPTIMIZATION = 8;
+        public const int MQL_VISUAL_MODE = 9;
+        public const int MQL_FRAME_MODE = 10;
+        public const int MQL_LICENSE_TYPE = 11;
+
+        // File open flags and seek origins.
+        public const int FILE_READ = 1;
+        public const int FILE_WRITE = 2;
+        public const int FILE_BIN = 4;
+        public const int FILE_CSV = 8;
+        public const int FILE_TXT = 16;
+        public const int FILE_ANSI = 32;
+        public const int FILE_UNICODE = 64;
+        public const int FILE_SHARE_READ = 128;
+        public const int FILE_SHARE_WRITE = 256;
+        public const int FILE_SHARE_DELETE = 512;
+        public const int FILE_COMMON = 4096;
+        public const int SEEK_SET = 0;
+        public const int SEEK_CUR = 1;
+        public const int SEEK_END = 2;
+
+        // MQL4 MarketInfo() request identifiers (ENUM-less ints in MQL4; kept for ported EAs).
+        public const int MODE_LOW = 1;
+        public const int MODE_HIGH = 2;
+        public const int MODE_TIME = 5;
+        public const int MODE_BID = 9;
+        public const int MODE_ASK = 10;
+        public const int MODE_POINT = 11;
+        public const int MODE_DIGITS = 12;
+        public const int MODE_SPREAD = 13;
+        public const int MODE_STOPLEVEL = 14;
+        public const int MODE_LOTSIZE = 15;
+        public const int MODE_TICKVALUE = 16;
+        public const int MODE_TICKSIZE = 17;
+        public const int MODE_SWAPLONG = 18;
+        public const int MODE_SWAPSHORT = 19;
+        public const int MODE_STARTING = 20;
+        public const int MODE_EXPIRATION = 21;
+        public const int MODE_TRADEALLOWED = 22;
+        public const int MODE_MINLOT = 23;
+        public const int MODE_LOTSTEP = 24;
+        public const int MODE_MAXLOT = 25;
+        public const int MODE_SWAPTYPE = 26;
+        public const int MODE_PROFITCALCMODE = 27;
+        public const int MODE_MARGINCALCMODE = 28;
+        public const int MODE_MARGININIT = 29;
+        public const int MODE_MARGINMAINTENANCE = 30;
+        public const int MODE_MARGINHEDGED = 31;
+        public const int MODE_MARGINREQUIRED = 32;
+        public const int MODE_FREEZELEVEL = 33;
     }
 }

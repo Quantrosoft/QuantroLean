@@ -266,5 +266,56 @@ namespace QuantroLean.Mql.Runtime
         protected bool PlotIndexSetInteger(int plotIndex, int propId, int value) => true;
         protected bool PlotIndexSetString(int plotIndex, int propId, string value) => true;
         protected bool PlotIndexSetDouble(int plotIndex, int propId, double value) => true;
+
+        // ---- Predefined macros and misc (NOT-WIRED defaults; the real preprocessor fills __FUNCTION__ etc.) -------
+
+        protected string __FUNCTION__ => "";
+        protected string __FUNCSIG__ => "";
+        protected int __LINE__ => 0;
+        protected static string __FILE__ => "";
+        protected static string __PATH__ => "";
+        protected static int __MQL5BUILD__ => 0;
+        protected static int __MQLBUILD__ => 0;
+        protected static string EnumToString(long value) => value.ToString(CultureInfo.InvariantCulture);
+        protected static bool IsStopped() => false;
+
+        // ---- Technical indicator handles ------------------------------------------------------------------------
+        // MQL5 iXxx() return an int handle; the measured ones delegate to the environment, the rest are NOT-WIRED
+        // handles for now (the EA compiles and smoke-runs; the real Lean indicator binding comes with the backtest).
+        private static int _indSeq = 1000;
+        private static int NewHandle() => System.Threading.Interlocked.Increment(ref _indSeq);
+
+        protected int iATR(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iSAR(string symbol, int period, double step, double maximum) => NewHandle();
+        protected int iADX(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iADXWilder(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iBands(string symbol, int period, int maPeriod, int shift, double deviation, int appliedPrice) => NewHandle();
+        protected int iStdDev(string symbol, int period, int maPeriod, int maShift, int maMethod, int appliedPrice) => NewHandle();
+        protected int iAC(string symbol, int period) => NewHandle();
+        protected int iAD(string symbol, int period, int appliedVolume) => NewHandle();
+        protected int iAO(string symbol, int period) => NewHandle();
+        protected int iBearsPower(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iBullsPower(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iChaikin(string symbol, int period, int fastMa, int slowMa, int maMethod, int appliedVolume) => NewHandle();
+        protected int iDEMA(string symbol, int period, int maPeriod, int maShift, int appliedPrice) => NewHandle();
+        protected int iDeMarker(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iEnvelopes(string symbol, int period, int maPeriod, int maShift, int maMethod, int appliedPrice, double deviation) => NewHandle();
+        protected int iForce(string symbol, int period, int maPeriod, int maMethod, int appliedVolume) => NewHandle();
+        protected int iFractals(string symbol, int period) => NewHandle();
+        protected int iGator(string symbol, int period, int jawPeriod, int jawShift, int teethPeriod, int teethShift, int lipsPeriod, int lipsShift, int maMethod, int appliedPrice) => NewHandle();
+        protected int iAlligator(string symbol, int period, int jawPeriod, int jawShift, int teethPeriod, int teethShift, int lipsPeriod, int lipsShift, int maMethod, int appliedPrice) => NewHandle();
+        protected int iIchimoku(string symbol, int period, int tenkanSen, int kijunSen, int senkouSpanB) => NewHandle();
+        protected int iMomentum(string symbol, int period, int momPeriod, int appliedPrice) => NewHandle();
+        protected int iOBV(string symbol, int period, int appliedVolume) => NewHandle();
+        protected int iOsMA(string symbol, int period, int fastEma, int slowEma, int signalPeriod, int appliedPrice) => NewHandle();
+        protected int iRVI(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iTEMA(string symbol, int period, int maPeriod, int maShift, int appliedPrice) => NewHandle();
+        protected int iTriX(string symbol, int period, int maPeriod, int appliedPrice) => NewHandle();
+        protected int iVIDyA(string symbol, int period, int cmoPeriod, int emaPeriod, int maShift, int appliedPrice) => NewHandle();
+        protected int iAMA(string symbol, int period, int amaPeriod, int fastMaPeriod, int slowMaPeriod, int maShift, int appliedPrice) => NewHandle();
+        protected int iFrAMA(string symbol, int period, int maPeriod, int maShift, int appliedPrice) => NewHandle();
+        protected int iWPR(string symbol, int period, int calcPeriod) => NewHandle();
+        protected int iVolumes(string symbol, int period, int appliedVolume) => NewHandle();
+        protected int iCustom(string symbol, int period, string name, params object[] args) => NewHandle();
     }
 }
