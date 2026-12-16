@@ -169,6 +169,11 @@ class _Data:
         return st["df"] if st["n"] >= len(st["df"]) else st["df"].iloc[:st["n"]]
 
     @property
+    def __df(self) -> pd.DataFrame:
+        """data._Data__df: the whole frame (all bars, also during the run); strategies reach it under this name"""
+        return self._ql["df"]
+
+    @property
     def pip(self) -> float:
         st = self._ql
         if st["pip"] is None:

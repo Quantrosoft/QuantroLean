@@ -30,7 +30,9 @@ commission, spread, margin, trade_on_close, hedging, exclusive_orders, finalize_
 unit) stay, its data is replaced by corpus bars (columns the file added to its frame are kept as NaN) and it runs
 once - an optimisation with the first value of each parameter. A file that never gets there (a download or data file
 it cannot have, a run inside a function nobody calls) runs each leaf Strategy subclass it defines in a Backtest of
-its own (cash 10000, no commission).
+its own (cash 10000, no commission). Each run calls the Backtest's own run() (a FractionalBacktest scales its prices
+there) after seeding random and numpy.random with 0, so a strategy that draws random numbers draws the same ones on
+every engine and in every run.
 
 Corpus bars (the bars folder, quantrolean_shims/bars.py): the symbol comes from the words of the file (crypto, forex,
 gold, Nasdaq, S&P words; default US500), the time frame from an interval / timeframe the file names (default daily),
@@ -42,7 +44,8 @@ backtesting.py package, that package is imported instead of the shim's and the f
 bars. The result names the engine ("engine": "reference").
 
 Result: status per run (ok / error), the exception with the innermost frame and where it lies (shim / reference /
-strategy / library / missing-module), trades, net, equity drawdown, the statistics backtesting.py reports."""
+strategy / library / missing-module / data - a column the file's own data had), trades, net, equity drawdown, the
+statistics backtesting.py reports."""
 from __future__ import annotations
 
 import argparse
@@ -50,6 +53,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -188,9 +192,11 @@ def run_backtest(make, label: str, kwargs: dict, cash: float, want_trades: bool,
     try:
         bt = make()
         stage = "run"
+        random.seed(0)  # strategies that draw random numbers run the same draws on every engine and every run
+        np.random.seed(0)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            stats = Backtest.run(bt, **kwargs)
+            stats = bt.run(**kwargs)  # the class's own run (FractionalBacktest scales there)
         res = run_result(label, stats, cash, want_trades)
     except BaseException as e:  # noqa: BLE001 - every failure is a result
         if isinstance(e, KeyboardInterrupt):

@@ -202,7 +202,7 @@ class Position:
 
     @property
     def pl(self) -> float:
-        return sum(t.pl for t in self.__broker.trades)
+        return np.float64(sum(t.pl for t in self.__broker.trades))  # a numpy float also when flat
 
     @property
     def pl_pct(self) -> float:
@@ -513,7 +513,7 @@ class _Broker:
 
     @property
     def equity(self) -> float:
-        return self._cash + sum(t.pl for t in self.trades)
+        return self._cash + np.float64(sum(t.pl for t in self.trades))  # a numpy float also when flat
 
     @property
     def margin_available(self) -> float:

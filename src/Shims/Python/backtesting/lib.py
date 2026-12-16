@@ -194,8 +194,7 @@ class SignalStrategy(Strategy):
             self.__exit_signal = self.I(lambda: pd.Series(exit_portion, dtype=float).replace(0, np.nan).values,
                                         name="exit portion", plot=plot, overlay=False, scatter=True, color="black")
 
-    def init(self):
-        pass
+    # no init() here: it stays abstract, and super().init() of a subclass reaches the next base (TrailingStrategy ...)
 
     def next(self):
         super().next()
@@ -257,13 +256,20 @@ class FractionalBacktest(Backtest):
                           "`FractionalBacktest(..., fractional_unit=)`.", category=DeprecationWarning, stacklevel=2)
             fractional_unit = 1 / kwargs.pop("satoshi")
         self._fractional_unit = fractional_unit
-        data = data.copy()
-        data[["Open", "High", "Low", "Close"]] *= fractional_unit
-        data["Volume"] /= fractional_unit
         super().__init__(data, *args, **kwargs)
 
     def run(self, **kwargs) -> pd.Series:
-        result = super().run(**kwargs)
+        # the data is kept in whole units; only this run trades in fractional units (Backtest.run(bt) called
+        # directly runs on whole units, as a plain Backtest)
+        whole = self._data
+        data = whole.copy()
+        data[["Open", "High", "Low", "Close"]] *= self._fractional_unit
+        data["Volume"] /= self._fractional_unit
+        self._data = data
+        try:
+            result = super().run(**kwargs)
+        finally:
+            self._data = whole
         trades = result["_trades"]
         trades["Size"] *= self._fractional_unit
         trades[["EntryPrice", "ExitPrice", "TP", "SL"]] /= self._fractional_unit
