@@ -160,8 +160,15 @@ class OrderBase:
             pass
         if not self.isbuy():
             self.size = -self.size
-        dt = data.datetime[0] if data is not None and len(data) else 0.0
-        pclose = data.close[0] if data is not None and len(data) else 0.0
+        # the data's current bar, as backtrader reads it: an order given in a strategy's __init__ (before the first
+        # bar) reads the preloaded data at its home position, the last bar, so it is created at the last bar's time
+        # and a market order never executes (it may only execute on a later bar)
+        dt = pclose = 0.0
+        if data is not None:
+            try:
+                dt, pclose = data.datetime[0], data.close[0]
+            except IndexError:
+                dt = pclose = 0.0
         self._plen = len(data) if data is not None else 0
         # an order without a price carries the creation bar's close as its reference price
         price = self.price if (self.price or self.pricelimit) else pclose

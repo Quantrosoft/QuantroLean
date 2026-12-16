@@ -50,7 +50,7 @@ class _ResampleFilter:
 
 
 def _make(name, tf):
-    return type(name, (_ResampleFilter,), {"_ql_timeframe": tf})
+    return type(name, (_ResampleFilter,), {"_ql_timeframe": tf, "_ql_replay": name.startswith("Replayer")})
 
 
 Resampler = _make("Resampler", None)

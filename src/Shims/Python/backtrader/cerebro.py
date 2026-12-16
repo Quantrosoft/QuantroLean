@@ -306,6 +306,8 @@ class Cerebro(MetaBase):
                     entry[0] = (cls, sargs, skw)
         if not self.datas:
             return []
+        if not self.strats:                 # datas but no strategy: backtrader runs its base Strategy
+            self.addstrategy(Strategy)
         self.runstrats = []
         for combo in itertools.product(*self.strats):  # one run per combination (optstrategy), else one run
             strategies = self._run_once(list(combo))
@@ -359,7 +361,8 @@ class Cerebro(MetaBase):
             and not (p.live or any(d.islive() for d in self.datas))
         for d in self.datas:
             if isinstance(d, _ResampledData):           # its source not among the datas: bars show at their stamp
-                d._ql_opts["_rsonly"] = all(d.data is not x for x in self.datas)
+                d._ql_opts["_rsonly"] = d._ql_opts.get("_clonefilter", False) or all(
+                    d.data is not x for x in self.datas)  # so do a DataClone's with a Resampler filter
                 d._ql_later_run()                       # its filter as the last run left it
             d._ql_start()
         self._ql_resample_visibility()

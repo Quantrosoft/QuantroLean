@@ -79,10 +79,20 @@ class AbstractDataBase(OHLCDateTime):
         self._laststatus = 0
         self._started = False
         self._tz = self._tzinput = self._calendar = self._feed = self._owner = None
-        if self.p.sessionstart is None:
+        # as backtrader's feed does after its parameters are set: a datetime session bound keeps its time, a missing one
+        # spans the day; a fromdate / todate without a time starts / ends with the session
+        if isinstance(self.p.sessionstart, _dt.datetime):
+            self.p.sessionstart = self.p.sessionstart.time()
+        elif self.p.sessionstart is None:
             self.p.sessionstart = _dt.time.min
-        if self.p.sessionend is None:
+        if isinstance(self.p.sessionend, _dt.datetime):
+            self.p.sessionend = self.p.sessionend.time()
+        elif self.p.sessionend is None:
             self.p.sessionend = _dt.time(23, 59, 59, 999990)
+        if isinstance(self.p.fromdate, _dt.date) and not hasattr(self.p.fromdate, "hour"):
+            self.p.fromdate = _dt.datetime.combine(self.p.fromdate, self.p.sessionstart)
+        if isinstance(self.p.todate, _dt.date) and not hasattr(self.p.todate, "hour"):
+            self.p.todate = _dt.datetime.combine(self.p.todate, self.p.sessionend)
         # empty lines until the data is loaded, as backtrader's buffers are (data.open.array before the run is empty)
         empty = Clock(np.array([], dtype=float))
         names = list(self._ql_lines)
@@ -173,12 +183,18 @@ class AbstractDataBase(OHLCDateTime):
     def addfilter(self, p, *args, **kwargs):
         """a filter for the bars of this data (backtrader._filtering): a class is instantiated now with the data and
         the arguments, anything else is called with them for every bar. A Resampler / Replayer class on a DataClone
-        turns it into the resampled bars of its source instead (backtrader.resamplerfilter)."""
+        turns it into the resampled (replayed) bars of its source instead (backtrader.resamplerfilter)."""
         tf = getattr(p, "_ql_timeframe", None)
         if tf is not None:
             if isinstance(self, DataClone):
                 self.__class__ = _ResampledData
-                self._ql_opts = dict(kwargs, timeframe=tf)
+                self._ql_resample_state()
+                # _clonefilter: backtrader shows the bars of a clone with a resample filter at their stamp (measured
+                # weekly from daily: the week's bar with its last day), cerebro.resampledata's one source bar later
+                self._ql_opts = dict(kwargs, timeframe=tf, _clonefilter=True)
+                if getattr(p, "_ql_replay", False):    # a Replayer filter replays, as cerebro.replaydata
+                    self._ql_replay = True
+                    self.replaying = True
             elif isinstance(self, _ResampledData):
                 self._ql_opts.update(kwargs, timeframe=tf)
             return
@@ -344,6 +360,9 @@ class _ResampledData(AbstractDataBase):
     def __init__(self, *args, **kwargs):
         super().__init__()
         self.data = self.p.dataname
+        self._ql_resample_state()
+
+    def _ql_resample_state(self):
         self._ql_opts = {}
         self._ql_replay = False
         self._ql_carry = None      # the filter state the bars were built from (None: a new filter)
@@ -419,7 +438,11 @@ class _ResampledData(AbstractDataBase):
             out["volume"].append(np.nansum(v[sl]))
             out["openinterest"].append(oi[i - 1])
             last = dts[i - 1]
-            if tf >= TimeFrame.Days:
+            if tf > TimeFrame.Days:
+                # weeks, months, years: backtrader adjusts no bar time above days (doadjusttime needs subweeks),
+                # the bar keeps the time of its last source bar
+                stamp = last
+            elif tf == TimeFrame.Days:
                 stamp = _dt.datetime.combine(last.date(), _dt.time(23, 59, 59, 999990))
             elif ticks:
                 stamp = _dt.datetime.combine(last.date(), send)
@@ -434,7 +457,14 @@ class _ResampledData(AbstractDataBase):
             if ticks:
                 out["_visible"].append(dt[i - 1])
             else:
-                out["_visible"].append(dt[i] if i < n and not rsonly else max(stamp_num, dt[min(i, n) - 1]))
+                if i < n and not rsonly:
+                    out["_visible"].append(dt[i])
+                elif rsonly:
+                    out["_visible"].append(max(stamp_num, dt[min(i, n) - 1]))
+                else:
+                    # the last bar comes from the filter's last() once the source is exhausted: a step after the
+                    # source's last one, also when it keeps that bar's time (weeks, months, years)
+                    out["_visible"].append(max(stamp_num, float(np.nextafter(dt[n - 1], np.inf))))
             start = i
         return out
 

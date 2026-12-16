@@ -107,7 +107,13 @@ makes a data feed; a data's lines exist, empty, before the run (`data.open.array
 file when the run starts (it writes nothing into it). A `LinePlotterIndicator` starts at its line's period plus the
 datas' period minus one, and so does the strategy that made it (plotting a condition of period 50 makes the strategy
 start at bar 99); on a strategy or indicator of the script, `self.x = ...` stays a plain attribute even when `x`
-names one of its lines (the line keeps NaN): only `self.lines.x = ...` binds the line, as in backtrader.
+names one of its lines (the line keeps NaN): only `self.lines.x = ...` binds the line, as in backtrader. A data
+given `sessionstart` / `sessionend` as datetimes uses their times, and a `fromdate` / `todate` without a time starts
+/ ends at those session bounds; an order made in a strategy's `__init__` is created at the preloaded data's last
+bar, so a market order made there never executes, as in backtrader; a run with datas but no strategy runs
+backtrader's base `Strategy`; bars resampled to weeks, months or years keep the time of their last source bar; a
+`DataClone` given a `Resampler...` / `Replayer...` filter shows each bar from its own stamp on (`resampledata` one
+source bar later).
 An object coupled from another timeframe (`self.daily_ind()`, `ind(data0)`) runs on the clock of the object it is
 used in (for an indicator of a resampled copy of a data of the run, on that data) and holds the source's latest value
 on each of its bars, as backtrader's coupler; an indicator line bound in `__init__` (`self.lines.st =
