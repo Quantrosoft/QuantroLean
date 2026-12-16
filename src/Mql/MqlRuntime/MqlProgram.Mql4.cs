@@ -110,6 +110,21 @@ namespace QuantroLean.Mql.Runtime
         protected long AccountNumber() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_LOGIN);
         protected int AccountLeverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
 
+        // MQL4 terminal-state predicates. Those the environment knows go through MQLInfoInteger; the rest are NOT-WIRED
+        // to the permissive default (a headless backtest is connected, trade-enabled and never stopped).
+        protected bool IsTesting() => MQLInfoInteger(MqlEnums.MQL_TESTER) != 0;
+        protected bool IsOptimization() => MQLInfoInteger(MqlEnums.MQL_OPTIMIZATION) != 0;
+        protected bool IsVisualMode() => MQLInfoInteger(MqlEnums.MQL_VISUAL_MODE) != 0;
+        protected bool IsDemo() => true;
+        protected bool IsConnected() => true;
+        protected bool IsExpertEnabled() => true;
+        protected bool IsTradeAllowed() => true;
+        protected bool IsTradeAllowed(string symbol, long tradeTime) => true;
+        protected bool IsDllsAllowed() => false;
+        protected bool IsLibrariesAllowed() => false;
+        protected bool IsTradeContextBusy() => false;
+        protected int UninitializeReason() => 0;
+
         // MQL4 date/time built-ins. A datetime is a long of Unix seconds; the components are in the server (UTC here)
         // time zone, matching how MQL treats TimeCurrent(). CurTime/LocalTime are the MQL4 names of TimeCurrent/TimeLocal.
         protected long CurTime() => TimeCurrent();
