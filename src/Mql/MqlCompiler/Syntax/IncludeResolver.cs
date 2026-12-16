@@ -130,8 +130,13 @@ namespace QuantroLean.Mql.Syntax
             return fileDir != null ? Path.Combine(fileDir, rel) : null;   // let the caller's File.Exists reject it
         }
 
-        // Walk up from the main file to the terminal's MQL5 folder, then MQL5\Include. Null when there is no MQL5 on
-        // the path (e.g. the in-repo examples) - then angle-bracket includes simply are not found.
+        // Find the include root (the folder an angle-bracket <...> include is resolved against). Two layouts:
+        //   1. The standard terminal tree - the file lives inside an MQL5 folder, whose Include child is the root.
+        //   2. A collected corpus - the file sits beside or above an MQL5\Include tree (e.g. <id>\ea.mq5 with the
+        //      headers under <id>\mql5\Include) rather than inside it; the walk-up finds no MQL5 ancestor, so also
+        //      look for an MQL5\Include (then a bare Include) under the file's own directory and a few ancestors.
+        // Null when neither is found (e.g. the in-repo examples) - then angle-bracket includes simply are not found.
+        // On Windows the file system is case-insensitive, so this matches mql5\include and TradeAlgorithms.mqh too.
         private static string FindIncludeRoot(string mainPath)
         {
             try
@@ -143,6 +148,14 @@ namespace QuantroLean.Mql.Syntax
                         string inc = Path.Combine(d.FullName, "Include");
                         return Directory.Exists(inc) ? inc : null;
                     }
+                int levels = 0;
+                for (var d = dir; d != null && levels <= 4; d = d.Parent, levels++)
+                {
+                    string viaMql5 = Path.Combine(d.FullName, "MQL5", "Include");
+                    if (Directory.Exists(viaMql5)) return viaMql5;
+                    string bare = Path.Combine(d.FullName, "Include");
+                    if (Directory.Exists(bare)) return bare;
+                }
             }
             catch { }
             return null;
