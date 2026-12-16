@@ -162,6 +162,9 @@ class Portfolio:
                      high=None, low=None, sl_stop=None, sl_trail=None, tp_stop=None, stop_entry_price=None,
                      stop_exit_price=None, upon_stop_exit=None, upon_stop_update=None, init_cash=None,
                      cash_sharing=None, call_seq=None, group_by=None, freq=None, seed=None, **kwargs):
+        for name in ("signal_func_nb", "adjust_sl_func_nb", "adjust_tp_func_nb"):
+            if kwargs.get(name) is not None:  # a numba callback decides per bar: not simulated here, never ignored
+                raise NotImplementedError(f"from_signals({name}=...): callbacks per bar are not supported by the shim")
         if isinstance(close, Portfolio):
             close = close.close
         if hasattr(close, "get") and not isinstance(close, (pd.Series, pd.DataFrame, dict)):
