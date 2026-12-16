@@ -55,7 +55,8 @@ example algorithms, a data folder and extensions.
 | `tools/TradingViewBarDump` | a TradingView chart's bars out of the Pine logs on any plan (indicator, panel collector, CSV converter): the chart data the Pine engine runs on, without the paid chart export |
 | `tools/PineFeeds` | bars feeds for the Pine run test from published exchange data (Binance kline files): CSV plus the symbol in a JSON next to it, checked bar by bar |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
-| `tools/BotCorpus` | runs a shim worker over every bot of a strategy corpus kept outside the repository (`run_corpus.py`) and ranks what stops them (`gap_report.py`); `classify.py` sorts downloaded files by platform |
+| `tools/BotCorpus` | runs a shim worker over every bot of a strategy corpus kept outside the repository (`run_corpus.py`) and ranks what stops them (`gap_report.py`); `classify.py` sorts downloaded files by platform; `lean_bars.py` and `run_lean.py` run C# and Python Lean algorithms of such a corpus on QuantroLean |
+| `tools/LeanCorpus` | compiles one C# Lean algorithm file (with a refusal scan for file, network and process access) and runs one C# or Python Lean algorithm on the corpus bars: missing tickers are mapped to a corpus symbol of the same asset class |
 | `tools/PineBuiltinCatalog` | generates the Pine binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
 | `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic |

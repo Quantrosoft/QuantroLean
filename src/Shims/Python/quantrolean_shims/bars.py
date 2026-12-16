@@ -84,6 +84,8 @@ class BarSource:
         self.available = {p.stem.rsplit("_", 1)[0] for p in self.folder.glob("*.npz")}
 
     def symbol_of(self, pair: str) -> str:
+        if pair.upper() in self.available:  # a corpus symbol itself (US500, NAS100, EURUSD ...)
+            return pair.upper()
         p = pair.split(":")[0].upper().replace("-", "/").replace("_", "/")
         base = p.split("/")[0] if "/" in p else next((p[:-len(q)] for q in QUOTES if p.endswith(q) and len(p) > len(q)), p)
         sym = base + "USD"

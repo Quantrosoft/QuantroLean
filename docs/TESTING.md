@@ -535,6 +535,31 @@ the same way with `QL_BTPY_REFERENCE=<site folder of the original backtesting.py
 original is ok on the shim with the same trades, net and equity drawdown; a bot that fails on both fails the same
 way.
 
+## 18. Lean algorithms of a strategy corpus (C# and Python)
+
+Needs the corpus bars of step 17, Lean's market-hours and symbol-properties files in `data/` (step 2) and a corpus
+folder of Lean algorithm files `<sha256>.cs` / `<sha256>.py` with the inventory CSV (platforms `lean_cs`,
+`lean_py`), all outside the repository except `data/`.
+
+```
+dotnet build tools/LeanCorpus -c Debug
+python -I tools/BotCorpus/lean_bars.py --out %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data
+python -I tools/BotCorpus/run_lean.py --file <algorithm.cs|.py> --run-dir <empty folder>
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform lean_cs --corpus <folder>
+       --worker tools/BotCorpus/run_lean.py --out <out> --workers 8 --timeout 1100
+```
+
+`lean_bars.py` writes the Lean data folder (`%LOCALAPPDATA%\Quantrosoft\BotCorpus\lean_data`): SPY and QQQ
+(equity, trade bars), EURUSD and GBPUSD (forex, quote bars), BTCUSD and ETHUSD (crypto, trade and quote bars), XAUUSD,
+SPX500USD and NAS100USD (CFD, quote bars). A C# file is compiled by `LeanCorpus compile`; a file that reaches files,
+the network, processes or native code is refused, not run. A Python file runs behind `quantrolean_shims/sandbox.py`.
+`LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
+`result.json`) and runs the test period (default 2025-12-01 to 2026-11-30).
+
+Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)
+or an error with where it lies: `lean` (Lean API or data QuantroLean does not provide - a gap), `strategy`
+(syntax, compile errors of the file itself, its own exceptions), `missing-module`, `sandbox`, `refused`.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

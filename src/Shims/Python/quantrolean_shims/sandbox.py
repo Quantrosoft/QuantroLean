@@ -46,7 +46,10 @@ _state = {"root": None, "events": [], "on": False}
 
 def _inside(path) -> bool:
     try:
-        p = os.path.abspath(os.fsdecode(path))
+        name = os.fsdecode(path)
+        if name.lower() == os.devnull.lower():  # the null device: writing there changes nothing
+            return True
+        p = os.path.abspath(name)
     except (TypeError, ValueError):
         return False
     root = _state["root"]

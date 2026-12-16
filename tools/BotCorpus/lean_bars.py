@@ -1,0 +1,160 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Write the corpus bars as a Lean data folder, for tools/LeanCorpus (the Lean algorithms of the bot corpus).
+
+    python -I lean_bars.py --out <lean data folder> [--bars <corpus bars folder>] [--lean-data <repo data folder>]
+
+run_lean.py reads the Lean data folder from %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data unless told otherwise.
+
+From the corpus bars (`src/Shims/Python/quantrolean_shims/bars.py`: 1-minute base, UTC open times) it writes, in Lean's
+own file layout and number formats, minute files per day and one hour and one daily file per ticker:
+
+| Lean ticker | security type / market | from | prices |
+|---|---|---|---|
+| spy, qqq | equity / usa (trade bars, exchange time America/New_York) | US500, NAS100 | divided by a power of ten into 50 - 1000, as Lean's deci-cent integers |
+| eurusd, gbpusd | forex / oanda (quote bars, UTC) | EURUSD, GBPUSD | as they are, bid = ask |
+| btcusd, ethusd | crypto / coinbase (trade and quote bars, UTC) | BTCUSD, ETHUSD | as they are, bid = ask |
+| xauusd, spx500usd, nas100usd | cfd / oanda (quote bars, UTC) | XAUUSD, US500, NAS100 | as they are, bid = ask |
+
+The market-hours and symbol-properties databases are copied from the repository's `data` folder (put there by
+tools/SampleData). A Lean algorithm that adds another ticker of these types gets the bars of the type's corpus ticker
+(LeanCorpus' data provider), so every algorithm of the corpus has prices; the run reports the substitution."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+sys.path.insert(0, str(REPO / "src" / "Shims" / "Python"))
+
+from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+
+# (type, market, ticker, corpus symbol, kind) - kind: trade (equity), quote (forex, cfd), both (crypto)
+TICKERS = (("equity", "usa", "spy", "US500", "trade"), ("equity", "usa", "qqq", "NAS100", "trade"),
+           ("forex", "oanda", "eurusd", "EURUSD", "quote"), ("forex", "oanda", "gbpusd", "GBPUSD", "quote"),
+           ("crypto", "coinbase", "btcusd", "BTCUSD", "both"), ("crypto", "coinbase", "ethusd", "ETHUSD", "both"),
+           ("cfd", "oanda", "xauusd", "XAUUSD", "quote"), ("cfd", "oanda", "spx500usd", "US500", "quote"),
+           ("cfd", "oanda", "nas100usd", "NAS100", "quote"))
+ZONE = {"equity": "America/New_York", "forex": "UTC", "crypto": "UTC", "cfd": "UTC"}
+
+
+def equity_scale(first_price: float) -> float:
+    scale = 1.0
+    while first_price / scale >= 1000.0:
+        scale *= 10.0
+    return scale
+
+
+def num(v: float) -> str:
+    return np.format_float_positional(float(v), trim="-", precision=10)
+
+
+def lines(frame: pd.DataFrame, typ: str, kind: str, stamp) -> list[str]:
+    """one CSV line per bar; stamp(t) formats the time column"""
+    out = []
+    o, h, lo, c, v = (frame[k].to_numpy() for k in ("open", "high", "low", "close", "volume"))
+    for i, t in enumerate(frame.index):
+        if typ == "equity":
+            out.append(f"{stamp(t)},{round(o[i] * 10000)},{round(h[i] * 10000)},{round(lo[i] * 10000)},"
+                       f"{round(c[i] * 10000)},{int(v[i])}")
+        elif kind == "trade":
+            out.append(f"{stamp(t)},{num(o[i])},{num(h[i])},{num(lo[i])},{num(c[i])},{num(v[i])}")
+        else:  # quote: bid OHLC, last bid size, ask OHLC, last ask size
+            q = f"{num(o[i])},{num(h[i])},{num(lo[i])},{num(c[i])}"
+            out.append(f"{stamp(t)},{q},0,{q},0")
+    return out
+
+
+def write_zip(path: Path, entry: str, rows: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(entry, "\n".join(rows) + "\n")
+    os.replace(tmp, path)
+
+
+def local_frame(bars: BarSource, sym: str, tf: str, zone: str, scale: float) -> pd.DataFrame:
+    df = bars.frame(sym, tf)
+    idx = pd.DatetimeIndex(pd.to_datetime(df["date"], utc=True)).tz_convert(zone).tz_localize(None)
+    out = pd.DataFrame({k: df[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume")}, index=idx)
+    for k in ("open", "high", "low", "close"):
+        out[k] = out[k] / scale
+    return out
+
+
+def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str, sym: str, kind: str) -> dict:
+    zone = ZONE[typ]
+    first = float(bars.frame(sym, "1d")["close"].iloc[0])
+    scale = equity_scale(first) if typ == "equity" else 1.0
+    kinds = ("trade", "quote") if kind == "both" else (kind,)
+    minute = local_frame(bars, sym, "1m", zone, scale)
+    days = 0
+    for day, frame in minute.groupby(minute.index.normalize()):
+        ms = lambda t, d=day: str(int((t - d).total_seconds() * 1000))  # noqa: E731
+        for k in kinds:
+            write_zip(out / typ / market / "minute" / ticker / f"{day:%Y%m%d}_{k}.zip",
+                      f"{day:%Y%m%d}_{ticker}_minute_{k}.csv", lines(frame, typ, k, ms))
+        days += 1
+    for res, tf in (("hour", "1h"), ("daily", "1d")):
+        frame = local_frame(bars, sym, tf, zone, scale)
+        if res == "daily":  # one bar per local day, stamped at its midnight
+            frame = frame.groupby(frame.index.normalize()).agg(
+                {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+        stamp = lambda t: f"{t:%Y%m%d %H:%M}"  # noqa: E731
+        for k in kinds:
+            name = f"{ticker}_{k}.zip" if typ == "crypto" else f"{ticker}.zip"
+            write_zip(out / typ / market / res / name, f"{ticker}.csv", lines(frame, typ, k, stamp))
+    return {"type": typ, "market": market, "ticker": ticker, "from": sym, "scale": scale, "minute_days": days,
+            "first": str(minute.index[0]), "last": str(minute.index[-1]), "zone": zone}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--bars", default=str(default_folder()))
+    ap.add_argument("--lean-data", default=str(REPO / "data"))
+    args = ap.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for sub in ("market-hours", "symbol-properties"):
+        src = Path(args.lean_data) / sub
+        if not src.is_dir():
+            sys.exit(f"{src} is missing: run tools/SampleData first (docs/TESTING.md step 2)")
+        shutil.copytree(src, out / sub, dirs_exist_ok=True)
+    bars = BarSource(Path(args.bars), "US500")
+    manifest = [write_ticker(out, bars, *t) for t in TICKERS]
+    for m in manifest:
+        print(f"{m['type']}/{m['market']}/{m['ticker']} from {m['from']} (/ {m['scale']:g}): {m['minute_days']} days "
+              f"{m['first']} .. {m['last']} ({m['zone']})")
+    (out / "corpus_manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

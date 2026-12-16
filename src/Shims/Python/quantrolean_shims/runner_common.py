@@ -82,7 +82,9 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         f = sys._getframe(2)
         while f is not None:
             name = f.f_code.co_filename
-            if not name.startswith("<frozen") and "importlib" not in name:
+            # skip the import machinery and import wrappers a site may install (usercustomize / sitecustomize)
+            if not name.startswith("<frozen") and "importlib" not in name and \
+                    not name.endswith(("usercustomize.py", "sitecustomize.py")):
                 return os.path.abspath(name) == self.file
             f = f.f_back
         return False

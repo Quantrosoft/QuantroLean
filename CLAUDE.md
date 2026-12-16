@@ -190,6 +190,9 @@ Lean's indicators are used where Lean computes the same thing the same way.
 - Differential test: `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` = site folder of the original backtrader /
   backtesting.py makes the worker run the file on the original, same bars (docs/TESTING.md section 17).
 - A strategy file is untrusted: it runs in its own `python -I` process behind `quantrolean_shims/sandbox.py`.
+- Lean algorithms of a corpus (C# and Python): `tools/BotCorpus/lean_bars.py` writes a Lean data folder from the corpus
+  bars, `tools/BotCorpus/run_lean.py` runs one file through `tools/LeanCorpus` (compile with a refusal scan, then a
+  backtest with tickers mapped to corpus symbols) - docs/TESTING.md section 18.
 - A corpus: `tools/BotCorpus/run_corpus.py` (one process per bot, N at a time) and `tools/BotCorpus/gap_report.py`
   (what stops how many bots). The corpus stays outside the repository.
 - Fidelity and the known differences per package: `src/Shims/Python/README.md`. A gap is fixed in the shim, never

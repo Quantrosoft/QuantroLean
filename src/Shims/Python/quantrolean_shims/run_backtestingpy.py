@@ -104,12 +104,21 @@ def where(path: str) -> str:
 
 
 def describe_exc(e: BaseException) -> dict:
+    cause = e.__cause__
+    if isinstance(e, RuntimeError) and cause is not None and str(e).startswith('Indicator "'):
+        # Strategy.I wraps the indicator function's own error; that error says where the problem lies
+        d = describe_exc(cause)
+        d["msg"] = f"{e} {d['type']}: {d['msg']}"[:500]
+        d["type"] = f"Indicator/{d['type']}"
+        return d
     tb = traceback.extract_tb(e.__traceback__)
     inner = tb[-1] if tb else None
     strat = [f for f in tb if os.path.abspath(f.filename) == os.path.abspath(ARGS.file)]
     own_syntax = isinstance(e, SyntaxError) and e.filename and os.path.abspath(e.filename) == os.path.abspath(ARGS.file)
     place = "missing-module" if isinstance(e, MissingModuleError) else (
         "strategy" if own_syntax else (where(inner.filename) if inner else "?"))
+    if isinstance(e, AttributeError) and str(e).startswith("Column '") and str(e).endswith("' not in data"):
+        place = "data"  # the strategy reads a column its own data had (signals, features) that plain bars lack
     return {"type": type(e).__name__, "msg": str(e)[:500],
             "module": getattr(e, "name", None) if isinstance(e, ImportError) else None,
             "where": place,
