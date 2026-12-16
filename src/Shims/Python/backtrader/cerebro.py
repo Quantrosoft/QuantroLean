@@ -167,7 +167,7 @@ class Cerebro(MetaBase):
 
     def _disable_runonce(self):
         """backtrader's switch to next mode (an indicator that needs it, such as Heikin-Ashi)"""
-        self._dorunonce = False
+        self._dorunonce = _Ctx.runonce = False
 
     def chaindata(self, *args, **kwargs):
         from .feeds import Chainer
@@ -337,6 +337,7 @@ class Cerebro(MetaBase):
         self._dorunonce = bool(p.runonce) and bool(p.preload) and not int(p.exactbars or 0) \
             and not any(isinstance(d, _ResampledData) for d in self.datas) \
             and not (p.live or any(d.islive() for d in self.datas))
+        _Ctx.runonce = self._dorunonce
         _Ctx.preload = bool(p.preload) and int(p.exactbars or 0) < 1 \
             and not any(isinstance(d, _ResampledData) for d in self.datas) \
             and not (p.live or any(d.islive() for d in self.datas))

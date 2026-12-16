@@ -114,9 +114,10 @@ class CommInfoBase(MetaBase):
         if size > 0 and not self.p.interest_long:
             return 0.0
         dt0 = dt.date()
-        dt1 = pos.datetime.date() if pos.datetime is not None else dt0
-        days = (dt0 - dt1).days
-        return self._get_credit_interest(data, size, price, days, dt0, dt1)
+        dt1 = pos.datetime.date()      # a position whose size was set by hand has none: AttributeError, as there
+        if dt0 <= dt1:
+            return 0.0
+        return self._get_credit_interest(data, size, price, (dt0 - dt1).days, dt0, dt1)
 
     def _get_credit_interest(self, data, size, price, days, dt0, dt1):
         return days * self._creditrate * abs(size) * price

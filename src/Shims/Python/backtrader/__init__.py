@@ -115,8 +115,8 @@ from .strategy import MetaSigStrategy  # noqa: E402,F401
 filler = fillers
 NAN = float("nan")
 strats = strategies
-LinesOperation = _core.LineOp
-LineOwnOperation = _core.LineFunc
+LinesOperation = _core.LinesOperation
+LineOwnOperation = _core.LineOwnOperation
 LineDelay = _core.LineDelay
 DataAccessor = LineIterator
 ObserverBase = Observer

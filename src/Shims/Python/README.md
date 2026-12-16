@@ -79,10 +79,18 @@ strategy does not delay `next()` (backtrader starts it from the indicators' mini
 limit filled at the open slips by the configured slippage down to the limit, also below the bar's low; a line of an
 indicator handed to another (`Lowest(macd.macd, 30)`) starts at that line's own minimum period, not the
 indicator's; and an operation that divides by zero from its first computed bar on stops the run with
-ZeroDivisionError. A line handed to numpy or iterated (`np.asarray(self.data.close)`,
-`np.log(...)`, `list(...)`) gives what backtrader's indexing gives: the values from the current bar to the end of
-the data, in `__init__` the last value first and then the whole series. Where backtrader raises a TypeError on a
-line used as a number (`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.
+ZeroDivisionError. Also as there: a line used as a number (`float(line)`, `'%.2f' % line`, `math.log(a / b)`,
+`round(line)`) and the truth of a line before the strategies step (`if a > b:` or `a > b and c < d` in `__init__`)
+are TypeErrors; outside the vectorised mode an indicator's buffer holds only the bars up to now, so a read ahead
+(`sma[1]`) is an IndexError and a read before the first bar counts from now; `line.get(ago, size)` returns an
+`array('d')` sliced with Python's rules; a number in front of an indicator's data becomes a constant line
+(`SMA(20)` is an SMA of the constant 20, `PivotPoint(self.data[-1])` gets a one-line data without `.open`); orders
+compare by `ref` only and are unhashable (`order != None` and `order == (a, b)` raise AttributeError); a trade's
+profit comes from its own entry price, also when several strategies trade the same data through one broker; and a
+position whose size a strategy set by hand has no `datetime`, so the broker's interest step raises AttributeError. A
+line handed to numpy or iterated (`np.asarray(self.data.close)`, `np.log(...)`, `list(...)`) gives what backtrader's
+indexing gives: the values from the current bar to the end of the data, in `__init__` the last value first and then
+the whole series.
 In backtrader's default vectorised mode (runonce and preload on, no exactbars, no resampled, replayed or live data,
 no Heikin-Ashi indicator) three more quirks hold, measured on backtrader 1.9.78.123: a coupled object (`ind()`,
 `data.close()`, `ind(data0)`) reads NaN on every bar, as backtrader's couplers compute only in next mode; an

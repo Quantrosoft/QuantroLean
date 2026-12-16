@@ -336,14 +336,15 @@ class OrderBase:
                 f"CommInfo: {self.comminfo}\nEnd of Session: {self.dteos}\nInfo: {self.info}\n"
                 f"Broker: {self.broker}\nAlive: {self.alive()}")
 
+    # backtrader compares orders by .ref only: == with None is False, == / != with anything without .ref (a tuple, a
+    # number) raises AttributeError, != None too; an order is unhashable (no dict key, no set member)
     def __eq__(self, other):
-        return other is not None and isinstance(other, OrderBase) and self.ref == other.ref
+        return other is not None and self.ref == other.ref
 
     def __ne__(self, other):
-        return not self.__eq__(other)
+        return self.ref != other.ref
 
-    def __hash__(self):
-        return hash((type(self).__name__, self.ref))
+    __hash__ = None
 
 
 class Order(OrderBase):

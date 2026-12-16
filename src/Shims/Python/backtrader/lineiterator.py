@@ -20,10 +20,10 @@
 # SOFTWARE.
 """Objects that take data (lines or feeds) and produce lines: indicators, observers and the strategy.
 
-An object's data are the line objects at the start of its arguments; numbers after them become constant lines while
-the object still needs more data (`_mindatas`, e.g. CrossOver(rsi, 30)). Without data it takes its owner's first
-data. Its minimum period starts at the largest of its data's and grows with every indicator or line operation it
-creates and with addminperiod()."""
+An object's data are the line objects at the start of its arguments; numbers among them become constant lines while
+the object still needs more data (`_mindatas`: CrossOver(rsi, 30), and SMA(20) is an SMA of the constant 20).
+Without data it takes its owner's first data. Its minimum period starts at the largest of its data's and grows with
+every indicator or line operation it creates and with addminperiod()."""
 from __future__ import annotations
 
 import functools
@@ -125,8 +125,13 @@ class LineIterator(DataAccessMixin, LineSeries):
             if _is_line(a):
                 datas.append(as_data(a))
                 rest.pop(0)
-            elif len(datas) < self._mindatas and isinstance(a, (int, float, np.integer, np.floating)) and datas:
-                datas.append(as_data(LineNum(a, clock_of(datas[0]))))
+            elif len(datas) < self._mindatas and isinstance(a, (int, float, np.integer, np.floating)) \
+                    and self._ql_kind != "strategy":
+                # as in backtrader, also as the first argument: SMA(20) is an SMA of the constant 20 (on the clock
+                # of the object that creates it), and PivotPoint(data[-1]) gets a single-line data without .open
+                odatas = getattr(owner, "datas", None) or []
+                clock = clock_of(datas[0]) if datas else (clock_of(odatas[0]) if odatas else _Ctx.run_clock)
+                datas.append(as_data(LineNum(a, clock)))
                 rest.pop(0)
             else:
                 break

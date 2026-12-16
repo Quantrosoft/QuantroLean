@@ -389,8 +389,19 @@ def feed_class(mod):
     return leaves[0] if leaves else bt.feeds.PandasData
 
 
+def _empty_csv() -> str:
+    """an empty CSV file in the run folder: the dataname of a CSV feed class of the file (the original's CSV feeds
+    take a path when built, not a frame); the bars come from the Feeder"""
+    path = os.path.abspath("_feed_empty.csv")
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("datetime,open,high,low,close,volume,openinterest\n")
+    return path
+
+
 def new_feed(cls):
-    src = _EMPTY      # the original's PandasData reads its frame's columns when built; the bars come from the Feeder
+    # the original's PandasData reads its frame's columns when built; the bars come from the Feeder
+    src = _empty_csv() if issubclass(cls, bt.feed.CSVDataBase) else _EMPTY
     try:
         return cls(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
     except Exception:  # noqa: BLE001 - a feed class of the file that will not build: the shim's own

@@ -19,11 +19,9 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """Line classes under their old module name."""
-from ._core import LineBuffer, LineDelay, LineOp, LineFunc  # noqa: F401
+from ._core import LineBuffer, LineDelay, LineOp, LineFunc, LinesOperation, LineOwnOperation  # noqa: F401
 
 LineActions = LineBuffer
-LinesOperation = LineOp
-LineOwnOperation = LineOp
 LineActionsMixin = object
 NAN = float("NaN")
 

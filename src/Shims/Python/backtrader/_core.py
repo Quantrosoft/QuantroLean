@@ -34,6 +34,7 @@ Model (own design, same behaviour as backtrader's default preload + runonce mode
   when every indicator it created has reached its own."""
 from __future__ import annotations
 
+import array as _pyarray
 import datetime as _dt
 import functools
 import math
@@ -55,10 +56,12 @@ class _Ctx:
     strategy = None
     frozen = False        # the strategies of a vectorised run are stepping (see _ql_freeze)
     preload = True        # backtrader preloads the datas of this run (so their lines hold all bars in __init__)
+    runonce = True        # backtrader runs this run vectorised (so the buffers of indicators hold all bars)
 
 
 def _reset_ctx():
     _Ctx.stage = 1
+    _Ctx.runonce = True
     _Ctx.owners = []
     _Ctx.registry = []
 
@@ -510,7 +513,7 @@ class LineRoot:
             a = self._cur()
             b = other._cur() if _is_line(other) else other
             return fn(b, a) if r else fn(a, b)
-        return LineOp(fn, (other, self) if r else (self, other))
+        return LinesOperation(fn, (other, self) if r else (self, other))
 
     def __add__(self, o): return self._op(o, operator.add)
     def __radd__(self, o): return self._op(o, operator.add, True)
@@ -540,28 +543,23 @@ class LineRoot:
     __hash__ = object.__hash__
 
     def __neg__(self):
-        return -self._cur() if _Ctx.stage == 2 else LineOp(operator.neg, (self,))
+        return -self._cur() if _Ctx.stage == 2 else LineOwnOperation(operator.neg, (self,))
 
     def __pos__(self):
         return self._cur() if _Ctx.stage == 2 else self
 
     def __abs__(self):
-        return abs(self._cur()) if _Ctx.stage == 2 else LineOp(abs, (self,))
+        return abs(self._cur()) if _Ctx.stage == 2 else LineOwnOperation(abs, (self,))
 
     def __bool__(self):
-        return bool(self._cur()) if _Ctx.stage == 2 else True
+        """the truth of the current value while the strategies step; before that backtrader's bool(line) makes an
+        operation, which Python refuses: `if a > b:` or `a > b and c < d` in __init__ is a TypeError there"""
+        if _Ctx.stage == 2:
+            return bool(self._cur())
+        raise TypeError("__bool__ should return bool, returned LineOwnOperation")
 
-    def __float__(self):
-        return float(self._cur())
-
-    def __int__(self):
-        return int(self._cur())
-
-    def __round__(self, n=None):
-        return round(self._cur(), n)
-
-    def __index__(self):
-        return int(self._cur())
+    # no __float__, __int__, __round__ or __index__, as in backtrader: '%.2f' % line, math.log(line), float(line),
+    # int(line) and round(line) are TypeErrors there (a strategy reads a value with line[0])
 
 
 def _div(a, b):
@@ -587,12 +585,19 @@ class LineBuffer(LineRoot):
         `dataclose[0] < dataclose[-1]` does on its first bar). Past the end, or more than the whole series back,
         is an IndexError - and so is any read of a line that is still empty while the strategies are built: an
         indicator's or an operation's (backtrader computes them after __init__), or a data's that backtrader does
-        not preload (see _ql_filled)."""
+        not preload (see _ql_filled). backtrader's buffer is the whole series only when it was filled in advance
+        (see _ql_whole); else it holds the bars up to now, so a read ahead is an IndexError and a position before
+        the first bar counts from now."""
         i = self._pos() + int(ago)
-        n = self.arr.shape[0]
+        n = self.arr.shape[0] if self._ql_whole() else self._pos() + 1
         if i >= n or i < -n or self._ql_empty():
             raise IndexError("array index out of range")
-        return i
+        return i if i >= 0 else n + i
+
+    def _ql_whole(self):
+        """whether backtrader's buffer of this line holds every bar while the strategies step: an indicator's or an
+        operation's in a vectorised run (it fills them before the strategies step)"""
+        return _Ctx.runonce
 
     def _ql_filled(self):
         """whether backtrader's buffer of this line holds its values while the strategies are built: only a data's,
@@ -641,11 +646,11 @@ class LineBuffer(LineRoot):
         self[ago] = value
 
     def get(self, ago=0, size=1):
-        end = self._pos() + int(ago) + 1
-        start = end - int(size)
-        if start < 0 or end > self.arr.shape[0]:
-            return []
-        return self.arr[start:end].tolist()
+        """backtrader's LineBuffer.get: an array('d') of the buffer from idx + ago - size + 1 to idx + ago, sliced
+        with Python's rules (a start before the first bar counts from the buffer's end; see _i for the buffer)"""
+        i = self._pos() + int(ago)
+        n = self.arr.shape[0] if self._ql_whole() else max(self._pos() + 1, 0)
+        return _pyarray.array("d", self.arr[:n][i - int(size) + 1:i + 1].tolist())
 
     def getzero(self, idx=0, size=1):
         return self.arr[idx:idx + size].tolist()
@@ -671,7 +676,7 @@ class LineBuffer(LineRoot):
             return self if _Ctx.stage == 2 else _couple(self)
         if _Ctx.stage == 2:
             return self[ago] if size is None else self.get(ago, size)
-        return LineDelay(self, int(ago))
+        return (_LineDelay if int(ago) <= 0 else _LineForward)(self, int(ago))
 
     # -- minimum period
     def setminperiod(self, minperiod):
@@ -722,14 +727,11 @@ class FeedLineBuffer(LineBuffer):
     def _pos(self):
         return self.clock.idx + self.clock.lead
 
-    def _i(self, ago):
-        i = self._pos() + int(ago)
-        n = self.arr.shape[0]
-        if i >= n or i < -n or self._ql_empty():   # before the first bar: from the end (see LineBuffer._i)
-            raise IndexError("array index out of range")
-        return i
-
     def _ql_filled(self):
+        return _Ctx.preload
+
+    def _ql_whole(self):
+        """a data's buffer holds every bar when backtrader preloads it"""
         return _Ctx.preload
 
     def __len__(self):
@@ -741,13 +743,6 @@ class FeedLineBuffer(LineBuffer):
     def __array__(self, dtype=None, copy=None):
         out = self._ql_forward(self._pos())
         return out if dtype is None else out.astype(dtype)
-
-    def get(self, ago=0, size=1):
-        end = self._pos() + int(ago) + 1
-        start = end - int(size)
-        if start < 0 or end > self.arr.shape[0]:
-            return []
-        return self.arr[start:end].tolist()
 
     def get_idx(self):
         return self._pos()
@@ -802,6 +797,16 @@ class LineOp(LineBuffer):
             self.fn(x, y)
 
 
+# backtrader's names for an operator's result (they show in a strategy's TypeErrors: math.log(a / b) is "must be
+# real number, not LinesOperation")
+class LinesOperation(LineOp):
+    """a line with a line or a number: line + 1, a / b, a > b"""
+
+
+class LineOwnOperation(LineOp):
+    """one line: -line, abs(line)"""
+
+
 class LineDelay(LineBuffer):
     """line(-n): the line n bars ago (line(+n): n bars ahead, as backtrader allows on preloaded data)
 
@@ -830,6 +835,14 @@ class LineDelay(LineBuffer):
             if _ql_runonce() and a >= self.src._minperiod and n >= a:
                 out[-1] = self.src.arr[a - 1]
         self.arr[:] = out
+
+
+class _LineDelay(LineDelay):
+    """line(-n) under backtrader's name for it"""
+
+
+class _LineForward(LineDelay):
+    """line(+n) under backtrader's name for it"""
 
 
 class LineFunc(LineBuffer):

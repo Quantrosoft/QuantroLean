@@ -124,14 +124,17 @@ class Trade:
         if abs(self.size) > abs(oldsize):
             self.price = (oldsize * self.price + size * price) / self.size
             pnl = 0.0
-        else:
-            self.pnl += pnl
+        else:   # reduced or closed: from the trade's own price, as backtrader (not the broker's position, which
+            #     strategies trading the same data share)
+            pnl = comminfo.profitandloss(-size, self.price, price) if comminfo is not None \
+                else -size * (price - self.price)
+        self.pnl += pnl
         self.pnlcomm = self.pnl - self.commission          # net of every commission so far, also while open
         self.barlen = len(self.data) - self.baropen
         self.value = comminfo.getvaluesize(self.size, self.price) if comminfo is not None else self.size * self.price
         if self.historyon:
             dt0 = self.data.datetime[0] if not order.p.simulated else 0.0
             histentry = TradeHistory(self.status, dt0, self.barlen, self.size, self.price, self.value, self.pnl,
-                                     self.pnlcomm, None)
+                                     self.pnlcomm, getattr(self.data, "_tz", None))
             histentry.doupdate(order, size, price, commission)
             self.history.append(histentry)

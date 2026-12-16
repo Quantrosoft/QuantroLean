@@ -32,8 +32,7 @@ class Position:
         self.adjbase = None
         self.upopened = size
         self.upclosed = 0
-        self.datetime = None
-        self.updt = None
+        self.updt = None       # (no datetime until update() sets one, as in backtrader)
 
     def __str__(self):
         return (f"--- Position Begin\n- Size: {self.size}\n- Price: {self.price}\n- Price orig: {self.price_orig}\n"
