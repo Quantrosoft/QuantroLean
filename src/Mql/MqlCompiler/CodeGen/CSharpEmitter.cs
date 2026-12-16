@@ -823,7 +823,10 @@ namespace QuantroLean.Mql.CodeGen
                 if (t == "string") return "\"\"";
                 if (NumericTypeNames.Contains(t)) return "0";
             }
-            return Expr(value);
+            // Coerce to the function's return type the way an assignment/declaration does, so `return doubleExpr;` from
+            // an int function gets the truncating cast MQL applies implicitly (CS0266), and a bool/int return mismatch
+            // is reconciled (CS0029). A null, void or object/struct return type leaves the expression unchanged.
+            return CoerceValue(_currentReturnType, value);
         }
 
         // True when a statement definitely ends the current control-flow path (so no fall-through code is needed).
