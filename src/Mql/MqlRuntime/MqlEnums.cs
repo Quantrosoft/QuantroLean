@@ -292,5 +292,64 @@ namespace QuantroLean.Mql.Runtime
         public const int MODE_MARGINHEDGED = 31;
         public const int MODE_MARGINREQUIRED = 32;
         public const int MODE_FREEZELEVEL = 33;
+
+        // ENUM_TRADE_REQUEST_ACTIONS - MqlTradeRequest.action.
+        public const int TRADE_ACTION_DEAL = 1;
+        public const int TRADE_ACTION_PENDING = 5;
+        public const int TRADE_ACTION_SLTP = 6;
+        public const int TRADE_ACTION_MODIFY = 7;
+        public const int TRADE_ACTION_REMOVE = 8;
+        public const int TRADE_ACTION_CLOSE_BY = 10;
+
+        // Common server return codes (MqlTradeResult.retcode).
+        public const int TRADE_RETCODE_REQUOTE = 10004;
+        public const int TRADE_RETCODE_REJECT = 10006;
+        public const int TRADE_RETCODE_CANCEL = 10007;
+        public const int TRADE_RETCODE_PLACED = 10008;
+        public const int TRADE_RETCODE_DONE = 10009;
+        public const int TRADE_RETCODE_DONE_PARTIAL = 10010;
+        public const int TRADE_RETCODE_ERROR = 10011;
+        public const int TRADE_RETCODE_TIMEOUT = 10012;
+        public const int TRADE_RETCODE_INVALID = 10013;
+        public const int TRADE_RETCODE_INVALID_VOLUME = 10014;
+        public const int TRADE_RETCODE_INVALID_PRICE = 10015;
+        public const int TRADE_RETCODE_INVALID_STOPS = 10016;
+        public const int TRADE_RETCODE_TRADE_DISABLED = 10017;
+        public const int TRADE_RETCODE_MARKET_CLOSED = 10018;
+        public const int TRADE_RETCODE_NO_MONEY = 10019;
+        public const int TRADE_RETCODE_PRICE_CHANGED = 10020;
+        public const int TRADE_RETCODE_PRICE_OFF = 10021;
+        public const int TRADE_RETCODE_CONNECTION = 10031;
+
+        // ENUM_TRADE_TRANSACTION_TYPE - MqlTradeTransaction.type.
+        public const int TRADE_TRANSACTION_ORDER_ADD = 0;
+        public const int TRADE_TRANSACTION_ORDER_UPDATE = 1;
+        public const int TRADE_TRANSACTION_ORDER_DELETE = 2;
+        public const int TRADE_TRANSACTION_DEAL_ADD = 6;
+        public const int TRADE_TRANSACTION_DEAL_UPDATE = 7;
+        public const int TRADE_TRANSACTION_DEAL_DELETE = 8;
+        public const int TRADE_TRANSACTION_HISTORY_ADD = 9;
+        public const int TRADE_TRANSACTION_HISTORY_UPDATE = 10;
+        public const int TRADE_TRANSACTION_HISTORY_DELETE = 11;
+        public const int TRADE_TRANSACTION_POSITION = 12;
+        public const int TRADE_TRANSACTION_REQUEST = 13;
+
+        // ENUM_DEAL_TYPE / ENUM_DEAL_ENTRY.
+        public const int DEAL_TYPE_BUY = 0;
+        public const int DEAL_TYPE_SELL = 1;
+        public const int DEAL_TYPE_BALANCE = 2;
+        public const int DEAL_ENTRY_IN = 0;
+        public const int DEAL_ENTRY_OUT = 1;
+        public const int DEAL_ENTRY_INOUT = 2;
+        public const int DEAL_ENTRY_OUT_BY = 3;
+
+        // ENUM_INDEXBUFFER_TYPE - SetIndexBuffer type.
+        public const int INDICATOR_DATA = 0;
+        public const int INDICATOR_COLOR_INDEX = 1;
+        public const int INDICATOR_CALCULATIONS = 2;
+
+        // More ENUM_SYMBOL_INFO_INTEGER properties seen in the corpus (SYMBOL_SPREAD, SYMBOL_TRADE_STOPS_LEVEL and
+        // SYMBOL_TRADE_CONTRACT_SIZE are defined above with the other symbol properties).
+        public const int SYMBOL_TRADE_FREEZE_LEVEL = 41;
     }
 }

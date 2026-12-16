@@ -267,6 +267,17 @@ namespace QuantroLean.Mql.Runtime
         protected bool PlotIndexSetString(int plotIndex, int propId, string value) => true;
         protected bool PlotIndexSetDouble(int plotIndex, int propId, double value) => true;
 
+        // ---- Low-level trade API (NOT-WIRED: reports success, no broker yet) -------------------------------------
+
+        protected bool OrderSend(ref MqlTradeRequest request, ref MqlTradeResult result)
+        { result = default; result.retcode = MqlEnums.TRADE_RETCODE_DONE; result.volume = request.volume; result.price = request.price; return true; }
+        protected bool OrderSendAsync(ref MqlTradeRequest request, ref MqlTradeResult result)
+        { result = default; result.retcode = MqlEnums.TRADE_RETCODE_PLACED; return true; }
+        protected bool OrderCheck(ref MqlTradeRequest request, ref MqlTradeCheckResult result)
+        { result = default; result.retcode = 0; result.balance = Env.AccountInfoDouble(MqlEnums.ACCOUNT_BALANCE); return true; }
+        protected bool OrderCalcProfit(int action, string symbol, double volume, double priceOpen, double priceClose, ref double profit)
+        { profit = 0.0; return true; }
+
         // ---- Predefined macros and misc (NOT-WIRED defaults; the real preprocessor fills __FUNCTION__ etc.) -------
 
         protected string __FUNCTION__ => "";

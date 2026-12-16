@@ -97,6 +97,10 @@ namespace QuantroLean.Mql.CodeGen
             ["GlobalVariableGet"] = new[] { 1 },
             ["TimeCurrent"] = new[] { 0 },
             ["TimeLocal"] = new[] { 0 },
+            // The low-level trade calls take the request and the result by ref.
+            ["OrderSend"] = new[] { 0, 1 },
+            ["OrderSendAsync"] = new[] { 0, 1 },
+            ["OrderCheck"] = new[] { 0, 1 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
