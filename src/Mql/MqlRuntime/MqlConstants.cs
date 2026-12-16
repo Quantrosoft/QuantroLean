@@ -29,6 +29,13 @@ namespace QuantroLean.Mql.Runtime
     /// </summary>
     public static class MqlConstants
     {
+        // MQL4's mixed-case / uppercase boolean spellings. true/false (lowercase) are C# literals handled by the lexer;
+        // True/False are bool aliases, TRUE/FALSE the old integer macros (1/0) MQL4 also accepts.
+        public const bool True = true;
+        public const bool False = false;
+        public const int TRUE = 1;
+        public const int FALSE = 0;
+
         // OnInit return codes (ENUM_INIT_RETCODE).
         public const int INIT_SUCCEEDED = 0;
         public const int INIT_FAILED = -1;

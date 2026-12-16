@@ -76,6 +76,37 @@ namespace QuantroLean.Mql.Runtime
         public const int SYMBOL_DIGITS = 17;
         public const int SYMBOL_SPREAD = 18;
         public const int SYMBOL_TRADE_STOPS_LEVEL = 25;
+        public const int SYMBOL_SELECT = 0;
+        public const int SYMBOL_VISIBLE = 76;
+        public const int SYMBOL_VOLUME = 10;
+        public const int SYMBOL_VOLUMEHIGH = 11;
+        public const int SYMBOL_VOLUMELOW = 12;
+        public const int SYMBOL_TIME = 15;
+        public const int SYMBOL_TIME_MSC = 51;
+        public const int SYMBOL_SPREAD_FLOAT = 44;
+        public const int SYMBOL_TRADE_CALC_MODE = 29;
+        public const int SYMBOL_TRADE_EXEMODE = 33;
+        public const int SYMBOL_SWAP_MODE = 37;
+        public const int SYMBOL_SWAP_ROLLOVER3DAYS = 39;
+        public const int SYMBOL_EXPIRATION_MODE = 49;
+        public const int SYMBOL_ORDER_MODE = 71;
+        public const int SYMBOL_START_TIME = 45;
+        public const int SYMBOL_EXPIRATION_TIME = 46;
+        public const int SYMBOL_TICKS_BOOKDEPTH = 42;
+        public const int SYMBOL_SESSION_DEALS = 56;
+        public const int SYMBOL_ORDER_GTC_MODE = 80;
+
+        // ENUM_SYMBOL_INFO_DOUBLE - the remaining double properties of a symbol.
+        public const int SYMBOL_TRADE_TICK_VALUE_PROFIT = 53;
+        public const int SYMBOL_TRADE_TICK_VALUE_LOSS = 54;
+        public const int SYMBOL_VOLUME_LIMIT = 55;
+        public const int SYMBOL_SWAP_LONG = 58;
+        public const int SYMBOL_SWAP_SHORT = 59;
+        public const int SYMBOL_MARGIN_INITIAL = 62;
+        public const int SYMBOL_MARGIN_MAINTENANCE = 63;
+        public const int SYMBOL_MARGIN_HEDGED = 64;
+        public const int SYMBOL_SESSION_VOLUME = 57;
+        public const int SYMBOL_POINT_VALUE = 65;
 
         // ENUM_ORDER_TYPE - order types.
         public const int ORDER_TYPE_BUY = 0;
@@ -336,7 +367,30 @@ namespace QuantroLean.Mql.Runtime
         public const int TRADE_RETCODE_NO_MONEY = 10019;
         public const int TRADE_RETCODE_PRICE_CHANGED = 10020;
         public const int TRADE_RETCODE_PRICE_OFF = 10021;
+        public const int TRADE_RETCODE_INVALID_EXPIRATION = 10022;
+        public const int TRADE_RETCODE_ORDER_CHANGED = 10023;
+        public const int TRADE_RETCODE_TOO_MANY_REQUESTS = 10024;
+        public const int TRADE_RETCODE_NO_CHANGES = 10025;
+        public const int TRADE_RETCODE_SERVER_DISABLES_AT = 10026;
+        public const int TRADE_RETCODE_CLIENT_DISABLES_AT = 10027;
+        public const int TRADE_RETCODE_LOCKED = 10028;
+        public const int TRADE_RETCODE_FROZEN = 10029;
+        public const int TRADE_RETCODE_INVALID_FILL = 10030;
         public const int TRADE_RETCODE_CONNECTION = 10031;
+        public const int TRADE_RETCODE_ONLY_REAL = 10032;
+        public const int TRADE_RETCODE_LIMIT_ORDERS = 10033;
+        public const int TRADE_RETCODE_LIMIT_VOLUME = 10034;
+        public const int TRADE_RETCODE_INVALID_ORDER = 10035;
+        public const int TRADE_RETCODE_POSITION_CLOSED = 10036;
+        public const int TRADE_RETCODE_INVALID_CLOSE_VOLUME = 10038;
+        public const int TRADE_RETCODE_CLOSE_ORDER_EXIST = 10039;
+        public const int TRADE_RETCODE_LIMIT_POSITIONS = 10040;
+        public const int TRADE_RETCODE_REJECT_CANCEL = 10041;
+        public const int TRADE_RETCODE_LONG_ONLY = 10042;
+        public const int TRADE_RETCODE_SHORT_ONLY = 10043;
+        public const int TRADE_RETCODE_CLOSE_ONLY = 10044;
+        public const int TRADE_RETCODE_FIFO_CLOSE = 10045;
+        public const int TRADE_RETCODE_HEDGE_PROHIBITED = 10046;
 
         // ENUM_TRADE_TRANSACTION_TYPE - MqlTradeTransaction.type.
         public const int TRADE_TRANSACTION_ORDER_ADD = 0;
