@@ -37,7 +37,8 @@ namespace QuantroLean.Tools.LeanCorpus
     /// one C# file of the corpus with Roslyn against the Lean assemblies of this tool and writes a report: the errors
     /// (id, line, message), the algorithm classes (concrete, derived from QCAlgorithm, with a parameterless
     /// constructor; <c>leaf</c> = no other of them derives from it) and what the file may not use. A corpus file is
-    /// untrusted and runs in this process with full rights, so a file that reaches the file system, the network,
+    /// untrusted and runs in this process with full rights: its file access is rewritten to the sandbox types of
+    /// SandboxIO.cs (every path below the run's sandbox folder, [SANDBOX-IO]), and a file that reaches the network,
     /// other processes, native code, the registry, assembly loading or a URL is refused before it runs
     /// (<c>refused</c> lists each use with its line). Exit code 0 = compiled and nothing refused.
     /// </summary>
@@ -48,7 +49,19 @@ namespace QuantroLean.Tools.LeanCorpus
             "System.Net", "System.Diagnostics.Process", "System.Runtime.InteropServices", "System.Reflection.Emit",
             "System.Runtime.Loader", "Microsoft.Win32", "System.Management", "System.ServiceProcess",
             "System.Security.AccessControl", "System.IO.Pipes", "System.IO.MemoryMappedFiles", "System.Diagnostics.Eventing",
+            // the corpus tools themselves are referenced (their sandbox types): their own code is not for a strategy
+            "QuantroLean.Tools",
         };
+        /// <summary>[SANDBOX-IO] System.IO types a strategy's uses of are rewritten to QuantroLean.Sandbox.IO
+        /// (tools/LeanCorpus/SandboxIO.cs: every path below the run's sandbox folder).</summary>
+        private static readonly Dictionary<string, string> s_sandboxTypes = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["System.IO.File"] = "File", ["System.IO.Directory"] = "Directory", ["System.IO.FileInfo"] = "FileInfo",
+            ["System.IO.DirectoryInfo"] = "DirectoryInfo", ["System.IO.StreamWriter"] = "StreamWriter",
+            ["System.IO.StreamReader"] = "StreamReader", ["System.IO.FileStream"] = "FileStream",
+            ["System.IO.FileSystemWatcher"] = "FileSystemWatcher",
+        };
+        private const string SandboxNamespace = "QuantroLean.Sandbox.IO";
         private static readonly HashSet<string> s_deniedTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "System.IO.File", "System.IO.FileInfo", "System.IO.Directory", "System.IO.DirectoryInfo",
@@ -95,6 +108,14 @@ namespace QuantroLean.Tools.LeanCorpus
                 tree = tree.WithRootAndOptions(new RegressionInterfaceRemover().Visit(tree.GetRoot()), tree.Options);
                 compilation = Compile(tree);
                 adapted.Add("IRegressionAlgorithmDefinition taken off the class list (its members differ in this Lean version)");
+            }
+            // [SANDBOX-IO] file access goes to the run's sandbox folder
+            var sandboxed = SandboxIO(tree, compilation.GetSemanticModel(tree));
+            if (sandboxed != tree)
+            {
+                tree = sandboxed;
+                compilation = Compile(tree);
+                adapted.Add("file access (System.IO) redirected to the run's sandbox folder");
             }
             var model = compilation.GetSemanticModel(tree);
             var refused = Refused(tree, model);
@@ -184,7 +205,50 @@ namespace QuantroLean.Tools.LeanCorpus
             }
         }
 
-        /// <summary>Every use of a denied namespace, type or member, every extern method and every URL literal.</summary>
+        /// <summary>[SANDBOX-IO] The tree with every use of a System.IO file type (s_sandboxTypes) written as the
+        /// QuantroLean.Sandbox.IO type of the same name - the same tree when it has none. The refusal scan runs on the
+        /// result: what the sandbox types do not cover stays a compile error or a refusal.</summary>
+        internal static SyntaxTree SandboxIO(SyntaxTree tree, SemanticModel model)
+        {
+            var root = tree.GetRoot();
+            var targets = new Dictionary<SyntaxNode, string>();
+            foreach (var name in root.DescendantNodes().OfType<IdentifierNameSyntax>())
+            {
+                if (!(model.GetSymbolInfo(name).Symbol is INamedTypeSymbol type))
+                    continue;
+                var full = type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+                if (!s_sandboxTypes.TryGetValue(full, out var sandbox))
+                    continue;
+                // the whole qualified mention (System.IO.File, IO.File) is replaced, not only its last part
+                SyntaxNode node = name;
+                if (name.Parent is QualifiedNameSyntax q && q.Right == name)
+                    node = q;
+                else if (name.Parent is MemberAccessExpressionSyntax m && m.Name == name)
+                    node = m;
+                else if (name.Parent is AliasQualifiedNameSyntax a && a.Name == name)
+                    node = a;
+                while (node.Parent is QualifiedNameSyntax q2 && q2.Right == node)
+                    node = q2;
+                targets[node] = sandbox;
+            }
+            if (targets.Count == 0)
+                return tree;
+            var rewritten = root.ReplaceNodes(targets.Keys, (original, _) =>
+                SyntaxFactory.ParseName("global::" + SandboxNamespace + "." + targets[original]).WithTriviaFrom(original));
+            return tree.WithRootAndOptions(rewritten, tree.Options);
+        }
+
+        private static bool IsSandbox(ITypeSymbol type)
+        {
+            for (var t = type; t != null; t = t.BaseType)
+                if (t.ContainingNamespace?.ToDisplayString() == SandboxNamespace)
+                    return true;
+            return false;
+        }
+
+        /// <summary>Every use of a denied namespace, type or member, every extern method and every URL literal. A
+        /// member used on a sandbox object (QuantroLean.Sandbox.IO, its path confined) is not a use of the System.IO
+        /// type it inherits from.</summary>
         internal static List<string> Refused(SyntaxTree tree, SemanticModel model)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
@@ -201,6 +265,13 @@ namespace QuantroLean.Tools.LeanCorpus
                         continue;
                     case MethodDeclarationSyntax method when method.Modifiers.Any(m => m.IsKind(SyntaxKind.ExternKeyword)):
                         found.Add($"{line}: extern method {method.Identifier.ValueText}");
+                        continue;
+                    case SimpleNameSyntax simple when simple.Parent is MemberAccessExpressionSyntax access && access.Name == simple
+                                                      && IsSandbox(model.GetTypeInfo(access.Expression).Type):
+                        continue;
+                    case SimpleNameSyntax simple when simple.Parent is MemberBindingExpressionSyntax binding
+                                                      && binding.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>() is { } conditional
+                                                      && IsSandbox(model.GetTypeInfo(conditional.Expression).Type):
                         continue;
                     case SimpleNameSyntax _:
                     case ObjectCreationExpressionSyntax _:

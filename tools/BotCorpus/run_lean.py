@@ -24,15 +24,17 @@
                            [--tool <LeanCorpus.exe>] [--shim-root <src/Shims/Python>] [--lean-data <folder>]
                            [--period-start 2025-12-01]
                            [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades] [--equity]
-                           [--reparse] [--modules <folder>]
+                           [--reparse] [--modules <folder>] [--keep-sandbox]
 
 Each algorithm class (leaf classes first) runs as one backtest of tools/LeanCorpus (`LeanCorpus run`) over the corpus
 test period on the Lean data folder that tools/BotCorpus/lean_bars.py writes: the algorithm's own dates are replaced by
 the period, and every equity / forex / crypto / CFD ticker it adds reads the bars of one corpus ticker of that type,
 chosen from the words of the file (spy or qqq, eurusd or gbpusd, btcusd or ethusd, xauusd / spx500usd / nas100usd).
 
-A corpus file is untrusted. C#: `LeanCorpus compile` refuses a file that reaches the file system, the network, other
-processes, native code or a URL before it runs. Python: the file is refused for a URL string, `Download` or a remote
+A corpus file is untrusted. C#: `LeanCorpus compile` rewrites the file's file access to the sandbox types of
+tools/LeanCorpus/SandboxIO.cs (every path lands below out_<class>/sandbox_fs, which starts empty; --keep-sandbox keeps
+the files, else the result has their count and size) and refuses a file that reaches the network, other processes,
+native code or a URL before it runs. Python: the file is refused for a URL string, `Download` or a remote
 custom data source (Lean's own downloader would fetch them); otherwise it runs inside Lean's Python behind
 quantrolean_shims/sandbox.py (no network, no new processes, no native libraries, no file changes outside the run
 folder), loaded by a wrapper module (`ql_algo.py`) that keeps only the chosen class as the module's algorithm.
@@ -56,6 +58,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -302,6 +305,7 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
     env = dict(os.environ)
     env["PYTHONNET_PYDLL"] = str(Path(sys.base_prefix) / f"python{sys.version_info[0]}{sys.version_info[1]}.dll")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    sandbox = sandbox_env(env, out_dir)
     t0 = time.time()
     res = {"class": cls, "status": "error"}
     log_path = out_dir / "lean.log"
@@ -313,7 +317,27 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
     except subprocess.TimeoutExpired:
         res["stage"] = "timeout"
     res["seconds"] = round(time.time() - t0, 1)
+    sandbox_done(res, sandbox, getattr(args, "keep_sandbox", False))
     return evaluate(res, cls, out_dir, args, text)
+
+
+def sandbox_env(env: dict, out_dir: Path) -> Path:
+    """[SANDBOX-IO] a C# corpus file's file access (rewritten by the corpus compiler to tools/LeanCorpus/SandboxIO.cs)
+    lands below out_<class>/sandbox_fs, which starts empty: the folder, set in env as QL_SANDBOX_DIR"""
+    sandbox = out_dir / "sandbox_fs"
+    env["QL_SANDBOX_DIR"] = str(sandbox)
+    return sandbox
+
+
+def sandbox_done(res: dict, sandbox: Path, keep: bool) -> None:
+    """count and size of the files the run wrote into its sandbox; the folder goes unless keep"""
+    if not sandbox.is_dir():
+        return
+    written = [f for f in sandbox.rglob("*") if f.is_file()]
+    res["sandbox_files"] = len(written)
+    res["sandbox_bytes"] = sum(f.stat().st_size for f in written)
+    if not keep:
+        shutil.rmtree(sandbox, ignore_errors=True)
 
 
 def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
@@ -385,6 +409,8 @@ def main():
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--keep-sandbox", action="store_true",
+                    help="C#: keep the files a class wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")

@@ -41,7 +41,8 @@ namespace QuantroLean.Tools.NinjaCorpus
     /// local installation - one assembly, as NinjaScript's partial classes only merge within one. The report lists the
     /// errors (file, id, line, message), the strategy classes of the file (concrete, derived from
     /// NinjaTrader.NinjaScript.Strategies.Strategy, with a parameterless constructor) and what the file may not use
-    /// (the same refusals as <see cref="CorpusCompiler"/>). Exit code 0 = compiled and nothing refused.
+    /// (the same refusals as <see cref="CorpusCompiler"/>); its file access goes to the run's sandbox folder
+    /// (<see cref="CorpusCompiler.SandboxIO"/>, listed in <c>sandbox_io</c>). Exit code 0 = compiled and nothing refused.
     ///
     /// NinjaTrader's stock files that do not compile against the shim (members it does not have) are left out; which
     /// ones is worked out once per shim and installation and kept in the stock cache. A corpus file that declares a
@@ -49,7 +50,7 @@ namespace QuantroLean.Tools.NinjaCorpus
     ///
     /// <c>--deps</c>: a folder of .cs files from the corpus file's own repository (its indicators, enums, helper classes)
     /// that compile into the same assembly; one that does not compile, or declares a type twice, is left out (listed in
-    /// <c>deps_dropped</c>), and they pass the same refusal rules as the corpus file. The Draw methods of NinjaTrader's
+    /// <c>deps_dropped</c>), and they pass the same file sandbox and refusal rules as the corpus file. The Draw methods of NinjaTrader's
     /// stock drawing tools come in as generated stubs (see <c>DrawStubs</c>).
     /// </summary>
     public static class NinjaCompiler
@@ -143,6 +144,19 @@ namespace QuantroLean.Tools.NinjaCorpus
                 }
                 compilation = Build();
             }
+            // [SANDBOX-IO] file access of the corpus file and its repository files goes to the run's sandbox folder
+            var sandboxed = new List<string>();
+            foreach (var path in new[] { file }.Concat(deps.Keys.ToList()))
+            {
+                var current = compilation.SyntaxTrees.First(t => t.FilePath == path);
+                var rewritten = CorpusCompiler.SandboxIO(current, compilation.GetSemanticModel(current));
+                if (rewritten == current)
+                    continue;
+                compilation = compilation.ReplaceSyntaxTree(current, rewritten);
+                if (deps.ContainsKey(path))
+                    deps[path] = rewritten;
+                sandboxed.Add(path == file ? "(file)" : DepName(path));
+            }
             tree = compilation.SyntaxTrees.First(t => t.FilePath == file);
             var model = compilation.GetSemanticModel(tree);
             var refused = CorpusCompiler.Refused(tree, model);
@@ -189,6 +203,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                 ["stock_files"] = stock.Count,
                 ["deps"] = deps.Keys.Select(DepName).ToList(),
                 ["deps_dropped"] = depsDropped,
+                ["sandbox_io"] = sandboxed,
                 ["strategies"] = strategies,
             };
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report));

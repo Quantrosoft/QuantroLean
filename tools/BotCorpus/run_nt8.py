@@ -24,14 +24,18 @@
                           [--tool <NinjaCorpus.exe>] [--lean-data <folder>] [--nt8-custom <NinjaTrader 8 bin/Custom>]
                           [--stock-cache <stock.json>] [--period-start 2025-12-01] [--period-end 2026-11-30]
                           [--bars Minute,1] [--max-classes 2] [--run-timeout 480] [--trades] [--equity] [--reparse]
-                          [--deps <folder>]
+                          [--deps <folder>] [--keep-sandbox]
 
 `NinjaCorpus compile` builds the file together with QuantroLean.NinjaShim, QuantroLean.NinjaHost and the stock
 indicators of the local NinjaTrader 8 installation into one assembly (a NinjaScript strategy is a partial class of
 NinjaTrader's Strategy: the shim and the strategy have to be one assembly). --deps <folder>: <folder>/<stem of the file>
 holds .cs files of the file's own repository it uses types of (its indicators, enums, helpers); they compile into the
-same assembly, a file of them that does not compile is left out. It refuses a file that reaches the file
-system, the network, other processes, native code or a URL. Each strategy class (leaf classes first) then runs as one
+same assembly, a file of them that does not compile is left out. The file's file access (System.IO File, Directory,
+FileInfo, DirectoryInfo, StreamWriter, StreamReader, FileStream, FileSystemWatcher) is rewritten to the sandbox types of
+tools/LeanCorpus/SandboxIO.cs: every path lands below out_<class>/sandbox_fs of the run, which starts empty, as on a
+machine the strategy never ran on (--keep-sandbox keeps it, else the result has only the count and size of the files).
+It refuses a file that reaches the network, other processes, native code or a URL. Each strategy class (leaf classes
+first) then runs as one
 backtest of NinjaScriptAlgorithm (src/NinjaHost) on ticks over the corpus test period: the ticks are the corpus
 minute bars of SPY, or of QQQ when the file speaks of the Nasdaq (nq, mnq, nasdaq, ndx, qqq), that
 tools/BotCorpus/lean_ticks.py writes (four ticks per minute bar). The strategy runs with its own default parameters on
@@ -124,14 +128,18 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
     cmd = [str(tool), "run", "--config", str(tool.parent / "config.json"), "--corpus", str(rd / f"corpus_{cls}.json")]
     t0 = time.time()
     res = {"class": cls, "status": "error", "symbol": symbol}
+    # [SANDBOX-IO] the strategy's file access lands in a folder of its own run, as on a machine it never ran on
+    env = dict(os.environ)
+    sandbox = run_lean.sandbox_env(env, out_dir)
     try:
         with open(out_dir / "lean.log", "w", encoding="utf-8", errors="replace") as log:
-            p = subprocess.run(cmd, cwd=str(rd), stdout=log, stderr=subprocess.STDOUT, timeout=args.run_timeout,
-                               creationflags=IDLE)
+            p = subprocess.run(cmd, cwd=str(rd), env=env, stdout=log, stderr=subprocess.STDOUT,
+                               timeout=args.run_timeout, creationflags=IDLE)
         res["exit"] = p.returncode
     except subprocess.TimeoutExpired:
         res["stage"] = "timeout"
     res["seconds"] = round(time.time() - t0, 1)
+    run_lean.sandbox_done(res, sandbox, args.keep_sandbox)
     return evaluate(res, cls, out_dir, args, text)
 
 
@@ -166,6 +174,8 @@ def main():
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--keep-sandbox", action="store_true",
+                    help="keep the files a strategy wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
@@ -183,7 +193,7 @@ def main():
     t0 = time.time()
     comp = compile_file(file, rd, args)
     out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "stock_dropped", "deps",
-                                                "deps_dropped")}
+                                                "deps_dropped", "sandbox_io")}
     classes = [s["name"] for s in sorted(comp.get("strategies") or [], key=lambda s: not s.get("leaf"))]
     out["classes_found"] = classes
     if comp.get("refused"):
