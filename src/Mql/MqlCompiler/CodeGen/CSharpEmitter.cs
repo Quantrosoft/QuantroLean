@@ -125,6 +125,11 @@ namespace QuantroLean.Mql.CodeGen
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
 
+        // Names that are an MQL4 predefined variable and an MQL5 same-name function at once (Bars/Point/Digits). As a
+        // bare value the emitter uses the variable (property); as a call it keeps the name (method).
+        private static readonly HashSet<string> VarOrMethodNames = new HashSet<string>(StringComparer.Ordinal)
+        { "Bars", "Point", "Digits" };
+
         // Built-ins whose by-ref positions apply only at one exact argument count: the MQL5 two-argument trade calls
         // (request&, result&). The MQL4 same-named forms take many by-value arguments and must get no ref.
         private static readonly Dictionary<string, int> RefArgsExactCount = new Dictionary<string, int>(StringComparer.Ordinal)
@@ -308,9 +313,9 @@ namespace QuantroLean.Mql.CodeGen
                 if (castName.Name == "string") return "MqlStr(" + Expr(c.Arguments[0]) + ")";
                 return "(" + MapType(castName.Name) + ")(" + Expr(c.Arguments[0]) + ")";
             }
-            // `Bars` as a call is the MQL5 method; the bare-name mapping to the BarsCount property applies only to the
-            // MQL4 variable use, so keep the callee name here.
-            string callee = (c.Callee is NameExpr cn && cn.Name == "Bars") ? "Bars" : Expr(c.Callee);
+            // Bars/Point/Digits as a call are the MQL5 methods; the bare-name mapping to the MQL4 predefined variable
+            // (a property) applies only to the value use, so keep the callee name here.
+            string callee = (c.Callee is NameExpr cn && VarOrMethodNames.Contains(cn.Name)) ? cn.Name : Expr(c.Callee);
             string name = c.Callee switch { NameExpr ne => ne.Name, MemberExpr me => me.Name, _ => null };
             var refs = name != null ? RefPositions(name, c.Arguments.Count) : EmptyRefs;
             var parts = new List<string>();
@@ -736,7 +741,11 @@ namespace QuantroLean.Mql.CodeGen
             switch (e)
             {
                 case LiteralExpr lit: return Literal(lit);
-                case NameExpr n: return n.Name == "Bars" ? "BarsCount" : Id(n.Name);   // MQL4 Bars variable -> property
+                // MQL4 predefined variables that are MQL5 functions of the same name -> their property form.
+                case NameExpr n when n.Name == "Bars": return "BarsCount";
+                case NameExpr n when n.Name == "Point": return "_Point";
+                case NameExpr n when n.Name == "Digits": return "_Digits";
+                case NameExpr n: return Id(n.Name);
                 case ThisExpr: return "this";
                 case UnaryExpr u: return Unary(u);
                 case BinaryExpr b when b.Op == TokenKind.AndAnd || b.Op == TokenKind.OrOr:
