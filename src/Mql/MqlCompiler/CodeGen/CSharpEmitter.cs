@@ -294,9 +294,13 @@ namespace QuantroLean.Mql.CodeGen
 
         private string EmitCall(CallExpr c)
         {
-            // MQL function-style type cast: int(x) / double(x) / datetime(x) / ... is (type)(x), not a call. A cast
-            // target is a bare reserved type word, never a user function name, so matching the name is unambiguous.
-            if (c.Callee is NameExpr castName && c.Arguments.Count == 1 && CastTypeNames.Contains(castName.Name))
+            // MQL function-style type cast: int(x) / double(x) / datetime(x) / ENUM_ORDER_TYPE(x) / ... is (type)(x),
+            // not a call. A cast target is a reserved type word or an enum type name (ENUM_* or a user enum), never a
+            // user function name, so matching the name is unambiguous.
+            if (c.Callee is NameExpr castName && c.Arguments.Count == 1 &&
+                (CastTypeNames.Contains(castName.Name)
+                 || castName.Name.StartsWith("ENUM_", StringComparison.Ordinal)
+                 || _enumTypes.Contains(castName.Name)))
             {
                 // MQL allows (string)number / (string)bool (C# does not): route a string cast through the runtime
                 // formatter, which gives MetaTrader's own rendering. Every other cast is a plain C# cast.

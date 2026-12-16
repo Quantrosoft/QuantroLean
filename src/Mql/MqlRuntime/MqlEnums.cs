@@ -568,6 +568,18 @@ namespace QuantroLean.Mql.Runtime
         public const int OBJPROP_BMPFILE = 2105;
         public const int OBJPROP_SYMBOL = 2106;
 
+        // ENUM_SYMBOL_INFO_STRING - a symbol's string properties (SymbolInfoString).
+        public const int SYMBOL_CURRENCY_BASE = 22;
+        public const int SYMBOL_CURRENCY_PROFIT = 23;
+        public const int SYMBOL_CURRENCY_MARGIN = 24;
+        public const int SYMBOL_BANK = 25;
+        public const int SYMBOL_DESCRIPTION = 26;
+        public const int SYMBOL_FORMULA = 27;
+        public const int SYMBOL_ISIN = 28;
+        public const int SYMBOL_PAGE = 29;
+        public const int SYMBOL_PATH = 30;
+        public const int SYMBOL_CATEGORY = 31;
+
         // ENUM_OBJECT - chart object types (ObjectCreate).
         public const int OBJ_VLINE = 0;
         public const int OBJ_HLINE = 1;

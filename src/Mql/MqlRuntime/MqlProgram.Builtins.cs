@@ -401,6 +401,7 @@ namespace QuantroLean.Mql.Runtime
         protected int Digits() => _Digits;
         protected double Point() => _Point;
         protected void ResetLastError() { }   // NOT-WIRED: the environment owns the last-error state (GetLastError)
+        protected bool RefreshRates() => true;   // MQL4: refresh predefined vars; they are always current here
         protected long MQL5InfoInteger(int propId) => MQLInfoInteger(propId);   // pre-build-600 alias
         protected string MQL5InfoString(int propId) => MQLInfoString(propId);
         protected int GlobalVariablesDeleteAll(string prefix = "", long limitTime = 0) => 0;
