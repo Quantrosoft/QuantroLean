@@ -41,7 +41,8 @@ class SandboxViolation(PermissionError):
     pass
 
 
-_state = {"root": None, "events": [], "on": False}
+NATIVE_CALLERS = ("numba", "llvmlite")  # the JIT compiler of numba-based engines (the vectorbt reference)
+_state = {"root": None, "events": [], "on": False, "native_dirs": (), "ctypes_dir": ""}
 
 
 def _inside(path) -> bool:
@@ -69,10 +70,27 @@ def _installed_library(name) -> bool:
     return any(p.lower().startswith(r.lower() + os.sep) for r in roots)
 
 
+def _compiler_native_call() -> bool:
+    """a native lookup that numba / llvmlite make for their own compiler: the first frame outside ctypes belongs to
+    one of those packages (loaded before the sandbox). A lookup the strategy makes itself stays refused."""
+    dirs = _state["native_dirs"]
+    if not dirs:
+        return False
+    f = sys._getframe(2)
+    while f is not None and os.path.normcase(f.f_code.co_filename).startswith(_state["ctypes_dir"]):
+        f = f.f_back
+    if f is None:
+        return False
+    name = os.path.normcase(os.path.abspath(f.f_code.co_filename))
+    return any(name.startswith(d) for d in dirs)
+
+
 def _hook(event, args):
     if not _state["on"]:
         return
     if event == "ctypes.dlopen" and args and _installed_library(args[0]):
+        return
+    if event.startswith("ctypes.") and _compiler_native_call():
         return
     if event in BLOCKED or event.startswith("os.exec") or event.startswith("os.spawn"):
         _state["events"].append(event)
@@ -95,6 +113,10 @@ def _hook(event, args):
 def install(run_folder: str) -> None:
     """refuse the actions above from now on; writes stay possible inside run_folder"""
     _state["root"] = os.path.abspath(run_folder)
+    ct = sys.modules.get("ctypes")
+    _state["ctypes_dir"] = os.path.normcase(os.path.dirname(os.path.abspath(ct.__file__))) + os.sep if ct else ""
+    _state["native_dirs"] = tuple(os.path.normcase(os.path.dirname(os.path.abspath(m.__file__))) + os.sep
+                                  for m in (sys.modules.get(n) for n in NATIVE_CALLERS) if m and getattr(m, "__file__", None))
     if not getattr(sys, "_quantrolean_sandbox", False):
         sys.addaudithook(_hook)
         sys._quantrolean_sandbox = True

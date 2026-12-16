@@ -1,0 +1,449 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""The .vbt accessor of pandas Series and DataFrames: crossings, shifts, rolling and exponential means, signal
+helpers (.vbt.signals), returns ratios (.vbt.returns), column helpers (tile, repeat, concat ...) and splitters
+(rolling_split, range_split). Plot methods return figures that are not drawn."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from ._plotting import empty_figure
+from .indicators.factory import _crossed
+from .returns_acc import ReturnsAccessor
+
+
+def _2d(obj):
+    a = obj.to_numpy()
+    return a[:, None] if a.ndim == 1 else a
+
+
+def _like(obj, a, columns=None):
+    if isinstance(obj, pd.Series) and (a.ndim == 1 or a.shape[1] == 1) and columns is None:
+        return pd.Series(a.reshape(-1), index=obj.index, name=obj.name)
+    cols = columns if columns is not None else (obj.columns if isinstance(obj, pd.DataFrame) else [obj.name])
+    return pd.DataFrame(a if a.ndim == 2 else a[:, None], index=obj.index, columns=cols)
+
+
+def _other(obj, other):
+    if isinstance(other, (pd.Series, pd.DataFrame)):
+        b = other.to_numpy(dtype=float)
+        if b.ndim == 1:
+            b = b[:, None]
+        return b
+    return np.asarray(other, dtype=float)
+
+
+class SignalsAccessor:
+    def __init__(self, obj):
+        self.obj = obj
+
+    def fshift(self, n=1, **k):
+        return self.obj.shift(n).fillna(False).astype(bool)
+
+    def bshift(self, n=1, **k):
+        return self.obj.shift(-n).fillna(False).astype(bool)
+
+    def first(self, **k):
+        b = self.obj.astype(bool)
+        return b & ~b.shift(1).fillna(False).astype(bool)
+
+    def clean(self, *others, entry_first=True, **k):
+        """entries and exits alternating: an entry counts only when no entry is open, an exit only after one"""
+        en = _2d(self.obj).astype(bool)
+        ex = _2d(others[0]).astype(bool) if others else np.zeros_like(en)
+        oen, oex = np.zeros_like(en), np.zeros_like(ex)
+        for j in range(en.shape[1]):
+            in_pos = False
+            for i in range(en.shape[0]):
+                if en[i, j] and ex[i, j]:
+                    continue
+                if not in_pos and en[i, j]:
+                    oen[i, j], in_pos = True, True
+                elif in_pos and ex[i, j]:
+                    oex[i, j], in_pos = True, False
+        if not others:
+            return _like(self.obj, oen)
+        return _like(self.obj, oen), _like(others[0], oex)
+
+    def nth(self, n, **k):
+        b = _2d(self.obj).astype(bool)
+        c = np.cumsum(b, axis=0)
+        return _like(self.obj, b & (c == n + 1))
+
+    def total(self, **k):
+        return self.obj.sum()
+
+    def AND(self, other, **k):
+        return self.obj & other
+
+    def OR(self, other, **k):
+        return self.obj | other
+
+    def XOR(self, other, **k):
+        return self.obj ^ other
+
+    def plot(self, *a, **k):
+        return empty_figure()
+
+    def plot_as_entry_markers(self, *a, **k):
+        return empty_figure()
+
+    def plot_as_exit_markers(self, *a, **k):
+        return empty_figure()
+
+    def stats(self, *a, **k):
+        return pd.Series({"Total": int(np.asarray(self.obj).sum())})
+
+
+class OHLCVAccessor:
+    def __init__(self, obj, column_names=None, freq=None):
+        self.obj = obj
+
+    def __call__(self, *a, **k):
+        return self
+
+    def plot(self, *a, **k):
+        return empty_figure()
+
+    def get_column(self, name):
+        for c in self.obj.columns:
+            if str(c).lower() == name.lower():
+                return self.obj[c]
+        return None
+
+    @property
+    def close(self):
+        return self.get_column("close")
+
+
+class VbtAccessor:
+    def __init__(self, obj):
+        self._obj = obj
+
+    @property
+    def obj(self):
+        return self._obj
+
+    # ------------------------------------------------------------------ sub-accessors
+    @property
+    def signals(self):
+        return SignalsAccessor(self._obj)
+
+    @property
+    def returns(self):
+        return ReturnsAccessor(self._obj)
+
+    @property
+    def ohlcv(self):
+        return OHLCVAccessor(self._obj)
+
+    ohlc = ohlcv
+
+    @property
+    def px(self):
+        return self
+
+    @property
+    def wrapper(self):
+        from ._wrap import Wrapper
+        o = self._obj
+        cols = o.columns if isinstance(o, pd.DataFrame) else pd.Index([o.name])
+        return Wrapper(o.index, cols, 2 if isinstance(o, pd.DataFrame) else 1,
+                       name=getattr(o, "name", None))
+
+    # ------------------------------------------------------------------ comparisons
+    def crossed_above(self, other, wait=0, **k):
+        a = _2d(self._obj).astype(float)
+        return self._cross(a, other, True)
+
+    def crossed_below(self, other, wait=0, **k):
+        a = _2d(self._obj).astype(float)
+        return self._cross(a, other, False)
+
+    def _cross(self, a, other, above):
+        b = _other(self._obj, other)
+        cols = None
+        if isinstance(other, pd.DataFrame) and a.shape[1] == 1 and b.shape[1] > 1:
+            a = np.repeat(a, b.shape[1], axis=1)
+            cols = other.columns
+        res = _crossed(a, b, above)
+        if cols is not None:
+            return pd.DataFrame(res, index=self._obj.index, columns=cols)
+        out = _like(self._obj, res)
+        if isinstance(out, pd.Series) and isinstance(other, pd.Series) and other.name != self._obj.name:
+            out.name = None
+        return out
+
+    # ------------------------------------------------------------------ shifts and windows
+    def fshift(self, n=1, fill_value=np.nan, **k):
+        out = self._obj.shift(n)
+        return out if fill_value is np.nan or fill_value != fill_value else out.fillna(fill_value)
+
+    def bshift(self, n=1, **k):
+        return self._obj.shift(-n)
+
+    def diff(self, n=1, **k):
+        return self._obj.diff(n)
+
+    def pct_change(self, n=1, **k):
+        return self._obj.pct_change(n)
+
+    def to_returns(self, **k):
+        return self._obj.pct_change()
+
+    def cumsum(self, **k):
+        return self._obj.cumsum()
+
+    def rolling_mean(self, window, minp=None, **k):
+        return self._obj.rolling(window, min_periods=minp if minp is not None else window).mean()
+
+    def rolling_std(self, window, minp=None, ddof=1, **k):
+        return self._obj.rolling(window, min_periods=minp if minp is not None else window).std(ddof=ddof)
+
+    def rolling_max(self, window, minp=None, **k):
+        return self._obj.rolling(window, min_periods=minp if minp is not None else window).max()
+
+    def rolling_min(self, window, minp=None, **k):
+        return self._obj.rolling(window, min_periods=minp if minp is not None else window).min()
+
+    def rolling_apply(self, window, func, *args, minp=None, **k):
+        return self._obj.rolling(window, min_periods=minp if minp is not None else window).apply(
+            lambda x: func(np.asarray(x), *args), raw=True)
+
+    def rolling(self, *a, **k):
+        return self._obj.rolling(*a, **k)
+
+    def expanding_mean(self, minp=1, **k):
+        return self._obj.expanding(min_periods=minp).mean()
+
+    def expanding_max(self, minp=1, **k):
+        return self._obj.expanding(min_periods=minp).max()
+
+    def expanding_min(self, minp=1, **k):
+        return self._obj.expanding(min_periods=minp).min()
+
+    def ewm_mean(self, span, minp=0, adjust=True, **k):
+        return self._obj.ewm(span=span, min_periods=minp, adjust=adjust).mean()
+
+    def ewm_std(self, span, minp=0, adjust=True, ddof=1, **k):
+        return self._obj.ewm(span=span, min_periods=minp, adjust=adjust).std(bias=ddof == 0)
+
+    def ffill(self, **k):
+        return self._obj.ffill()
+
+    def fillna(self, value, **k):
+        return self._obj.fillna(value)
+
+    def max_drawdown(self, **k):
+        v = self._obj
+        return (v / v.cummax() - 1).min()
+
+    def sharpe_ratio(self, **k):
+        return ReturnsAccessor(self._obj).sharpe_ratio(**k)
+
+    def argmax(self, **k):
+        return self._obj.idxmax()
+
+    def argmin(self, **k):
+        return self._obj.idxmin()
+
+    # ------------------------------------------------------------------ columns
+    def tile(self, n, keys=None, axis=1, **k):
+        o = self._obj
+        df = o.to_frame() if isinstance(o, pd.Series) else o
+        parts = [df] * n
+        if keys is None:
+            out = pd.concat(parts, axis=1)
+            return out
+        return pd.concat(parts, axis=1, keys=list(keys))
+
+    def repeat(self, n, keys=None, axis=1, **k):
+        o = self._obj
+        df = o.to_frame() if isinstance(o, pd.Series) else o
+        cols = []
+        arrays = []
+        for c in df.columns:
+            for r in range(n):
+                cols.append((c, keys[r]) if keys is not None else c)
+                arrays.append(df[c].to_numpy())
+        idx = pd.MultiIndex.from_tuples(cols) if keys is not None else pd.Index(cols)
+        return pd.DataFrame(np.column_stack(arrays), index=df.index, columns=idx)
+
+    def concat(self, *others, keys=None, **k):
+        parts = [self._obj] + list(others)
+        return pd.concat(parts, axis=1, keys=keys)
+
+    def unstack_to_df(self, index_levels=0, column_levels=1, symmetric=False, **k):
+        o = self._obj
+        if isinstance(o, pd.Series) and isinstance(o.index, pd.MultiIndex):
+            return o.unstack(level=column_levels)
+        return o.to_frame() if isinstance(o, pd.Series) else o
+
+    def unstack_to_array(self, **k):
+        return self.unstack_to_df(**k).to_numpy()
+
+    def drop_levels(self, levels, **k):
+        o = self._obj.copy()
+        o.columns = o.columns.droplevel(levels)
+        return o
+
+    def rename_levels(self, mapper, **k):
+        o = self._obj.copy()
+        o.columns = o.columns.rename(mapper if not isinstance(mapper, dict) else
+                                     [mapper.get(n, n) for n in o.columns.names])
+        return o
+
+    def stack_index(self, index, on_top=True, **k):
+        o = self._obj.copy()
+        vals = list(index) if not isinstance(index, pd.Index) else index
+        o.columns = pd.MultiIndex.from_arrays([vals, o.columns]) if on_top else pd.MultiIndex.from_arrays(
+            [o.columns, vals])
+        return o
+
+    def select_levels(self, levels, **k):
+        o = self._obj.copy()
+        o.columns = o.columns.get_level_values(levels)
+        return o
+
+    def align_to(self, other, **k):
+        return self._obj
+
+    def broadcast_to(self, other, **k):
+        if isinstance(other, pd.DataFrame) and isinstance(self._obj, pd.Series):
+            return pd.DataFrame(np.repeat(self._obj.to_numpy()[:, None], other.shape[1], axis=1),
+                                index=other.index, columns=other.columns)
+        return self._obj
+
+    # ------------------------------------------------------------------ splitters
+    def rolling_split(self, n=None, window_len=None, set_lens=(), left_to_right=False, plot=False, **k):
+        o = self._obj
+        total = len(o)
+        window_len = int(window_len if window_len is not None else total)
+        n = int(n if n is not None else 1)
+        starts = np.linspace(0, total - window_len, n).astype(int) if n > 1 else np.array([0])
+        sets = []
+        lens = list(set_lens)
+        abs_lens = [int(x * window_len) if 0 < x < 1 else int(x) for x in lens]
+        bounds = []
+        if left_to_right:
+            acc = 0
+            for x in abs_lens:
+                bounds.append((acc, acc + x))
+                acc += x
+            bounds.append((acc, window_len))
+        else:
+            rest = window_len - sum(abs_lens)
+            acc = 0
+            bounds.append((0, rest))
+            acc = rest
+            for x in abs_lens:
+                bounds.append((acc, acc + x))
+                acc += x
+        for a, b in bounds:
+            frames, idxs = [], []
+            for s in starts:
+                part = o.iloc[s + a:s + b]
+                frames.append(part.reset_index(drop=True))
+                idxs.append(part.index)
+            data = pd.concat(frames, axis=1, keys=range(len(frames))) if frames else pd.DataFrame()
+            sets.append((data, idxs))
+        if len(sets) == 1:
+            return sets[0]
+        return tuple(x for pair in sets for x in pair)
+
+    def range_split(self, n=None, range_len=None, start_idxs=None, end_idxs=None, **k):
+        o = self._obj
+        total = len(o)
+        if range_len is not None and n is not None:
+            starts = np.linspace(0, total - range_len, n).astype(int)
+            ends = starts + range_len
+        elif range_len is not None:
+            starts = np.arange(0, total - range_len + 1, range_len)
+            ends = starts + range_len
+        elif n is not None:
+            edges = np.linspace(0, total, n + 1).astype(int)
+            starts, ends = edges[:-1], edges[1:]
+        else:
+            starts, ends = [0], [total]
+        frames, idxs = [], []
+        for a, b in zip(starts, ends):
+            part = o.iloc[a:b]
+            frames.append(part.reset_index(drop=True))
+            idxs.append(part.index)
+        return pd.concat(frames, axis=1, keys=range(len(frames))), idxs
+
+    def split(self, splitter, **k):
+        out = []
+        for tr, te in splitter.split(self._obj):
+            out.append((self._obj.iloc[tr], self._obj.iloc[te]))
+        return out
+
+    # ------------------------------------------------------------------ figures
+    def plot(self, *a, **k):
+        return empty_figure(self._obj if isinstance(self._obj, pd.Series) else self._obj.iloc[:, 0])
+
+    def heatmap(self, *a, **k):
+        return empty_figure()
+
+    def ts_heatmap(self, *a, **k):
+        return empty_figure()
+
+    def scatterplot(self, *a, **k):
+        return empty_figure()
+
+    def histplot(self, *a, **k):
+        return empty_figure()
+
+    def boxplot(self, *a, **k):
+        return empty_figure()
+
+    def barplot(self, *a, **k):
+        return empty_figure()
+
+    def lineplot(self, *a, **k):
+        return empty_figure()
+
+    def volume(self, *a, **k):
+        return empty_figure()
+
+    def overlay_with_heatmap(self, *a, **k):
+        return empty_figure()
+
+    def plot_against(self, *a, **k):
+        return empty_figure()
+
+    def stats(self, *a, **k):
+        return self._obj.describe()
+
+    def describe(self, *a, **k):
+        return self._obj.describe()
+
+    def __call__(self, *a, **k):
+        return self
+
+
+def register():
+    for cls in (pd.Series, pd.DataFrame):
+        if "vbt" in getattr(cls, "_accessors", set()):
+            continue
+        pd.api.extensions.register_series_accessor("vbt")(VbtAccessor) if cls is pd.Series else \
+            pd.api.extensions.register_dataframe_accessor("vbt")(VbtAccessor)

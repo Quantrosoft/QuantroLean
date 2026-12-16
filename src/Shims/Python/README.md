@@ -10,6 +10,7 @@ indicators are used wherever Lean computes the same thing the same way.
 |---|---|---|
 | `backtrader` | backtrader 1.9.78.123: Cerebro, Strategy / SignalStrategy, data feeds (pandas, CSV, Yahoo / VisualChart CSV), resample / replay, indicators incl. `bt.talib`, OLS / cointegration and `studies.Fractal`, analyzers, observers, sizers, fillers, commission schemes, the back broker (market, close, limit, stop, stop-limit, trailing, OCO, brackets, margin, futures, cheat-on-open / -close), timers, trading calendars, writers; every submodule path of the original imports | own engine in backtrader's default mode (all data preloaded, indicators computed over the whole series before the strategy runs); `plot` is a no-op |
 | `backtesting` | backtesting.py 0.6: `Backtest` (run, optimize), `Strategy` (I, buy / sell with limit, stop, sl, tp, tag), `Order`, `Trade`, `Position`, the statistics Series with `_equity_curve` / `_trades`, `backtesting.lib` (crossover, cross, barssince, quantile, resample_apply, SignalStrategy, TrailingStrategy, FractionalBacktest, MultiBacktest, compute_stats), `backtesting.test` (SMA and stand-in sample frames) | own broker and run loop; `plot` / `plot_heatmaps` draw nothing; `optimize(method="sambo")` is a randomised grid search; the original's sample data is not shipped (`backtesting.test` docstring) |
+| `vectorbt` | vectorbt 1.x as scripts use it: `Portfolio.from_signals` / `from_orders` / `from_holding` / `from_random_signals` (sizes, size types, fees, fixed fees, slippage, directions, stops incl. trailing, conflict modes, accumulation, groups with cash sharing), its records (orders, trades, positions, drawdowns with `records_readable`) and ratios (`stats`, total return, Sharpe, Sortino, Calmar, Omega, max drawdown ...), the indicators MA, MSTD, BBANDS, RSI, STOCH, MACD, ATR, OBV and `IndicatorFactory` (apply / custom functions, `from_talib`, `run_combs`, the `*_crossed_above` methods), the `.vbt` accessor (crossings, shifts, windows, `signals`, `returns`, splitters), `vbt.settings`, the `Data` classes | plain numpy event loop, no numba; plots are not drawn; `Data.download` fetches nothing (the corpus worker answers it with local bars); `from_order_func` is not supported |
 | `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`); TA-Lib-exact own code where Lean lacks a function or differs measurably (`_exact.py` window statistics, extremes, CCI / MFI / ULTOSC; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
 | `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
 | `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
@@ -18,7 +19,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `runner_common.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `runner_common.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -57,6 +58,8 @@ columns, default and short periods. The comparison checks result type, names, in
   including the order queue (a stop-loss goes to the front, a take-profit to the back) and which indicators delay the
   start (those kept as attributes of the strategy, scatter ones aside).
 
+- `vectorbt` against vectorbt 1.2.2 on the same bars (26 cases: default and percent / value / amount sizes, too large sizes, fees, fixed fees and slippage, long / short / both directions, short entries, stop-loss, take-profit and trailing stops on close-only and OHLC data with gaps, entries without exits, accumulation, entry and exit on one bar, several windows and `run_combs` columns, hourly and daily data without a frequency, groups with cash sharing, `from_holding`, `from_orders` with target sizes, the indicators): orders, value, cash, returns, drawdown, trades (`records_readable`), `stats()` and every ratio equal (relative 1e-6), including the column labels of the indicator parameters. Random signals (`from_random_signals`, `vbt.RAND`) draw from numpy's generator and are not the original's draws.
+
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
 the original (it raises). backtrader's own quirks are kept where strategies depend on them: a line read before its
@@ -69,10 +72,13 @@ bar), and Fractal writes its mark two bars back. Where backtrader raises a TypeE
 `quantrolean_shims/run_freqtrade.py --file <strategy.py> --run-dir <empty folder>` runs every strategy class of one
 file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs the file as `__main__` and takes over
 the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
-(details in its docstring); `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs.
-With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` set to the site folder of the original package, the backtrader /
-backtesting.py worker runs the file on the original instead, the same way on the same bars, for a differential
-test. Both use the bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (see
+(details in its docstring); `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs,
+and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
+`vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars).
+With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original
+package, the backtrader / backtesting.py / vectorbt worker runs the file on the original instead, the same way
+on the same bars, for a differential test (the original vectorbt compiles with numba: the sandbox lets numba and
+llvmlite load their native code, nothing else). Both use the bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (see
 `quantrolean_shims/bars.py`) and write `result.json`. A module the file imports that is not installed (helper files
 of the bot's own repository, other packages) becomes a placeholder, so the classes still get defined; using it is
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
