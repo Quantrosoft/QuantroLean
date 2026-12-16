@@ -358,6 +358,18 @@ namespace QuantroLean.Mql.Runtime
         protected static void ArrayFree<T>(ref T[] array) => array = System.Array.Empty<T>();
         protected int Digits() => _Digits;
         protected double Point() => _Point;
+        protected void ResetLastError() { }   // NOT-WIRED: the environment owns the last-error state (GetLastError)
+        protected static T GetPointer<T>(T obj) => obj;   // MQL pointers are object references; C# needs no wrapper
+        protected static void MathSrand(int seed) => _randField = new System.Random(seed);
+
+        // MQL4 predefined quote variables (the current symbol's best bid/ask).
+        protected double Ask => Env.SymbolInfoDouble(Env.Symbol, MqlEnums.SYMBOL_ASK);
+        protected double Bid => Env.SymbolInfoDouble(Env.Symbol, MqlEnums.SYMBOL_BID);
+
+        // The two-argument position getters that return the value through an out variable and a bool (the symbol-info
+        // ref overloads already live in MqlProgram.cs).
+        protected bool PositionGetDouble(int propId, ref double value) { value = Env.PositionGetDouble(propId); return true; }
+        protected bool PositionGetInteger(int propId, ref long value) { value = Env.PositionGetInteger(propId); return true; }
 
         // ---- ZeroMemory: MQL fills a variable with zeroes ------------------------------------------------------
         protected static void ZeroMemory<T>(ref T variable) => variable = default;

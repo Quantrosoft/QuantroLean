@@ -51,6 +51,18 @@ namespace QuantroLean.Mql.Runtime
         public double TickValue() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_TRADE_TICK_VALUE);
         public double TickSize() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_TRADE_TICK_SIZE);
         public double ContractSize() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_TRADE_CONTRACT_SIZE);
+        public double VolumeMin() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_VOLUME_MIN);
+        public double VolumeMax() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_VOLUME_MAX);
+        public double VolumeStep() => Env.SymbolInfoDouble(_name, MqlEnums.SYMBOL_VOLUME_STEP);
+        public int TradeFillFlags() => (int)Env.SymbolInfoInteger(_name, MqlEnums.SYMBOL_FILLING_MODE);
+
+        /// <summary>Rounds a price to the symbol's tick size, then to its digits - MQL5 CSymbolInfo::NormalizePrice.</summary>
+        public double NormalizePrice(double price)
+        {
+            double tick = TickSize();
+            if (tick > 0) price = System.Math.Round(price / tick) * tick;
+            return System.Math.Round(price, Digits());
+        }
     }
 
     /// <summary>MQL5 <c>CPositionInfo</c>: the selected position's properties.</summary>
@@ -74,6 +86,8 @@ namespace QuantroLean.Mql.Runtime
         public double Profit() => Env.PositionGetDouble(MqlEnums.POSITION_PROFIT);
         public double Swap() => Env.PositionGetDouble(MqlEnums.POSITION_SWAP);
         public string Symbol() => Env.PositionGetSymbol(0);
+        public int Type() => (int)Env.PositionGetInteger(MqlEnums.POSITION_TYPE);
+        public long Time() => Env.PositionGetInteger(MqlEnums.POSITION_TIME);
     }
 
     /// <summary>MQL5 <c>CAccountInfo</c>: the account's money figures.</summary>

@@ -371,6 +371,62 @@ namespace QuantroLean.Mql.Runtime
         // SYMBOL_TRADE_CONTRACT_SIZE are defined above with the other symbol properties).
         public const int SYMBOL_TRADE_FREEZE_LEVEL = 41;
 
+        // ENUM_DEAL_REASON - why a deal happened.
+        public const int DEAL_REASON_CLIENT = 0;
+        public const int DEAL_REASON_MOBILE = 1;
+        public const int DEAL_REASON_WEB = 2;
+        public const int DEAL_REASON_EXPERT = 3;
+        public const int DEAL_REASON_SL = 4;
+        public const int DEAL_REASON_TP = 5;
+        public const int DEAL_REASON_SO = 6;
+        public const int DEAL_REASON_ROLLOVER = 7;
+        public const int DEAL_REASON_VMARGIN = 8;
+        public const int DEAL_REASON_SPLIT = 9;
+
+        // ENUM_MQL_INFO_STRING / ENUM_TERMINAL_INFO_STRING / ENUM_ACCOUNT_INFO_STRING.
+        public const int MQL_PROGRAM_NAME = 0;
+        public const int MQL_PROGRAM_PATH = 1;
+        public const int TERMINAL_COMPANY = 0;
+        public const int TERMINAL_NAME = 1;
+        public const int TERMINAL_PATH = 2;
+        public const int TERMINAL_DATA_PATH = 3;
+        public const int TERMINAL_COMMONDATA_PATH = 4;
+        public const int TERMINAL_LANGUAGE = 5;
+        public const int ACCOUNT_NAME = 0;
+        public const int ACCOUNT_SERVER = 1;
+        public const int ACCOUNT_CURRENCY = 2;
+        public const int ACCOUNT_COMPANY = 3;
+
+        // ENUM_STATISTICS - the strategy tester figures (TesterStatistics).
+        public const int STAT_INITIAL_DEPOSIT = 0;
+        public const int STAT_WITHDRAWAL = 1;
+        public const int STAT_PROFIT = 2;
+        public const int STAT_GROSS_PROFIT = 3;
+        public const int STAT_GROSS_LOSS = 4;
+        public const int STAT_MAX_PROFITTRADE = 5;
+        public const int STAT_MAX_LOSSTRADE = 6;
+        public const int STAT_CONPROFITMAX = 7;
+        public const int STAT_CONLOSSMAX = 11;
+        public const int STAT_BALANCEMIN = 15;
+        public const int STAT_BALANCE_DD = 16;
+        public const int STAT_BALANCEDD_PERCENT = 17;
+        public const int STAT_BALANCE_DDREL_PERCENT = 18;
+        public const int STAT_EQUITYMIN = 20;
+        public const int STAT_EQUITY_DD = 21;
+        public const int STAT_EQUITYDD_PERCENT = 22;
+        public const int STAT_EQUITY_DDREL_PERCENT = 23;
+        public const int STAT_EXPECTED_PAYOFF = 25;
+        public const int STAT_PROFIT_FACTOR = 26;
+        public const int STAT_RECOVERY_FACTOR = 27;
+        public const int STAT_SHARPE_RATIO = 28;
+        public const int STAT_MIN_MARGINLEVEL = 29;
+        public const int STAT_DEALS = 30;
+        public const int STAT_TRADES = 31;
+        public const int STAT_PROFIT_TRADES = 32;
+        public const int STAT_LOSS_TRADES = 33;
+        public const int STAT_SHORT_TRADES = 34;
+        public const int STAT_LONG_TRADES = 35;
+
         // ENUM_DAY_OF_WEEK.
         public const int SUNDAY = 0;
         public const int MONDAY = 1;
