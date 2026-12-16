@@ -237,8 +237,17 @@ namespace QuantroLean.Mql.CodeGen
 
         // ---- Calls (with by-reference output arguments) ----------------------------------------------------------
 
+        // MQL basic type names usable as a function-style cast `type(expr)` (== (type)expr).
+        private static readonly HashSet<string> CastTypeNames = new HashSet<string>(StringComparer.Ordinal)
+        { "bool", "char", "uchar", "short", "ushort", "int", "uint", "color", "long", "ulong", "datetime",
+          "float", "double", "string" };
+
         private string EmitCall(CallExpr c)
         {
+            // MQL function-style type cast: int(x) / double(x) / datetime(x) / ... is (type)(x), not a call. A cast
+            // target is a bare reserved type word, never a user function name, so matching the name is unambiguous.
+            if (c.Callee is NameExpr castName && c.Arguments.Count == 1 && CastTypeNames.Contains(castName.Name))
+                return "(" + MapType(castName.Name) + ")(" + Expr(c.Arguments[0]) + ")";
             string callee = Expr(c.Callee);
             string name = c.Callee switch { NameExpr ne => ne.Name, MemberExpr me => me.Name, _ => null };
             var refs = name != null ? RefPositions(name, c.Arguments.Count) : EmptyRefs;

@@ -23,6 +23,7 @@ SOFTWARE.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using QuantroLean.Mql.CodeGen;
 using QuantroLean.Mql.Runtime;
 using static QuantroLean.Mql.Runtime.MqlEnums;
@@ -41,20 +42,28 @@ namespace QuantroLean.Mql.RunTest
         {
             bool dump = false;
             bool expectTicks = false;   // the mini.mq5 log check: one "tick " line per 100 ticks plus init/deinit
+            bool batch = false;         // --batch <dir>: compile every EA under the dir and tally the blockers
             int ticks = 250;
+            int sample = 0;             // --sample K: take every K-th file (0 = all)
+            int limit = 0;              // --limit N: stop after N files (0 = no limit)
             string? file = null;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--dump") dump = true;
                 else if (args[i] == "--expect-ticks") expectTicks = true;
+                else if (args[i] == "--batch") batch = true;
+                else if (args[i] == "--sample" && i + 1 < args.Length) sample = int.Parse(args[++i]);
+                else if (args[i] == "--limit" && i + 1 < args.Length) limit = int.Parse(args[++i]);
                 else if (args[i] == "--ticks" && i + 1 < args.Length) ticks = int.Parse(args[++i]);
                 else file = args[i];
             }
             if (file == null)
             {
                 Console.Error.WriteLine("usage: MqlCompiler.RunTest [--dump] [--ticks N] <file.mq5>");
+                Console.Error.WriteLine("       MqlCompiler.RunTest --batch [--sample K] [--limit N] <dir>");
                 return 2;
             }
+            if (batch) return RunBatch(file, sample, limit);
             if (!File.Exists(file)) { Console.Error.WriteLine($"not found: {file}"); return 2; }
 
             string text = File.ReadAllText(file);
@@ -129,6 +138,81 @@ namespace QuantroLean.Mql.RunTest
             Console.WriteLine($"OK   {Path.GetFileName(file)} compiled and ran");
             return 0;
         }
+
+        // --batch: compile (not run) every .mq4/.mq5 under a directory and tally the compile blockers, so the corpus
+        // tells us which parser feature / missing built-in is worth building next. Run, not smoke, is skipped on
+        // purpose - the blocker we care about is whether the pipeline produces an assembly at all.
+        private static int RunBatch(string dir, int sample, int limit)
+        {
+            if (!Directory.Exists(dir)) { Console.Error.WriteLine($"not a directory: {dir}"); return 2; }
+            var all = new List<string>();
+            foreach (var f in Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories))
+                if (f.EndsWith(".mq5", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".mq4", StringComparison.OrdinalIgnoreCase))
+                    all.Add(f);
+            all.Sort(StringComparer.OrdinalIgnoreCase);
+            var picked = new List<string>();
+            int step = sample > 0 ? sample : 1;
+            for (int k = 0; k < all.Count; k += step) { picked.Add(all[k]); if (limit > 0 && picked.Count >= limit) break; }
+
+            int ok = 0, fail = 0, crash = 0;
+            var tally = new Dictionary<string, int>(StringComparer.Ordinal);
+            void Bump(string key) => tally[key] = tally.TryGetValue(key, out var n) ? n + 1 : 1;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var f in picked)
+            {
+                string text;
+                try { text = File.ReadAllText(f); } catch { continue; }
+                try
+                {
+                    var c = MqlProgramCompiler.Compile(text, f);
+                    bool success = c.Success;
+                    string d0 = (!success && c.Diagnostics.Count > 0) ? c.Diagnostics[0].ToString() : "";
+                    try { c.Unload(); } catch { }
+                    if (success) { ok++; continue; }
+                    fail++;
+                    Bump(Categorize(d0));
+                }
+                catch (Exception ex) { crash++; Bump("CRASH: " + ex.GetType().Name + ": " + Clip(ex.Message, 40)); }
+            }
+            sw.Stop();
+            Console.WriteLine($"TOTAL={picked.Count} OK={ok} FAIL={fail} CRASH={crash}  ({sw.Elapsed.TotalSeconds:F0}s)");
+            Console.WriteLine("---- blockers (most frequent first) ----");
+            foreach (var kv in tally.OrderByDescending(k => k.Value).ThenBy(k => k.Key, StringComparer.Ordinal))
+                Console.WriteLine($"{kv.Value,6}  {kv.Key}");
+            return 0;
+        }
+
+        // Reduce one diagnostic to a stable bucket key: the parser limit, the C# error code with the offending name,
+        // or the trimmed parse message.
+        private static string Categorize(string d)
+        {
+            if (string.IsNullOrEmpty(d)) return "(no diagnostic)";
+            if (d.Contains("templates are not supported")) return "PARSE: templates";
+            if (d.Contains("typedef")) return "PARSE: typedef function pointer";
+            int cs = d.IndexOf("C# CS", StringComparison.Ordinal);
+            if (cs >= 0)
+            {
+                int s = cs + 3;              // start of "CS"
+                int e = s + 2;              // past "CS"
+                while (e < d.Length && char.IsDigit(d[e])) e++;
+                string code = d.Substring(s, e - s);
+                string nm = Quoted(d);
+                return nm != null ? $"CODEGEN: {code} {nm}" : $"CODEGEN: {code}";
+            }
+            int er = d.IndexOf("error: ", StringComparison.Ordinal);
+            string msg = (er >= 0 ? d.Substring(er + 7) : d).Trim();
+            return "PARSE: " + Clip(msg, 60);
+        }
+
+        private static string Quoted(string d)
+        {
+            int q1 = d.IndexOf('"');
+            if (q1 < 0) return null;
+            int q2 = d.IndexOf('"', q1 + 1);
+            return q2 > q1 ? d.Substring(q1 + 1, q2 - q1 - 1) : null;
+        }
+
+        private static string Clip(string s, int n) => s.Length <= n ? s : s.Substring(0, n);
     }
 
     /// <summary>A minimal in-memory world: one symbol, a settable quote, a captured log.</summary>
