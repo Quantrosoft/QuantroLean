@@ -332,13 +332,13 @@ namespace QuantroLean.Mql.CodeGen
                 if (m.Value != null)
                 {
                     string v = Expr(m.Value);
-                    Line($"public const int {m.Name} = {v};");
+                    Line($"public const int {Id(m.Name)} = {v};");
                     if (long.TryParse(v, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long lv)) next = lv + 1;
                     else next++;
                 }
                 else
                 {
-                    Line($"public const int {m.Name} = {next};");
+                    Line($"public const int {Id(m.Name)} = {next};");
                     next++;
                 }
             }
@@ -410,7 +410,7 @@ namespace QuantroLean.Mql.CodeGen
                 var line = new StringBuilder();
                 line.Append(prefix).Append(modifiers);
                 if (isConst) line.Append("const ");
-                line.Append(type).Append(' ').Append(d.Name);
+                line.Append(type).Append(' ').Append(Id(d.Name));
                 if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
@@ -429,7 +429,7 @@ namespace QuantroLean.Mql.CodeGen
             sb.Append("public ");
             if (f.IsStatic) sb.Append("static ");
             if (f.IsVirtual) sb.Append("virtual ");
-            sb.Append(TypeName(f.ReturnType, 0)).Append(' ').Append(f.Name).Append('(');
+            sb.Append(TypeName(f.ReturnType, 0)).Append(' ').Append(Id(f.Name)).Append('(');
             sb.Append(Parameters(f.Parameters)).Append(')');
             Line(sb.ToString());
             EmitBlock(f.Body);
@@ -443,7 +443,7 @@ namespace QuantroLean.Mql.CodeGen
                 var sb = new StringBuilder();
                 if (p.IsReference) sb.Append("ref ");
                 int rank = p.ArrayDimensions?.Count ?? 0;
-                sb.Append(TypeName(p.Type, rank)).Append(' ').Append(p.Name);
+                sb.Append(TypeName(p.Type, rank)).Append(' ').Append(Id(p.Name));
                 if (p.DefaultValue != null && !p.IsReference) sb.Append(" = ").Append(Expr(p.DefaultValue));
                 parts.Add(sb.ToString());
             }
@@ -541,7 +541,7 @@ namespace QuantroLean.Mql.CodeGen
                 string type = TypeName(v.Type, d.ArrayDimensions.Count);
                 var line = new StringBuilder();
                 if ((v.Storage & VarStorage.Static) != 0) line.Append("/* static */ ");
-                line.Append(type).Append(' ').Append(d.Name);
+                line.Append(type).Append(' ').Append(Id(d.Name));
                 if (d.Initializer != null) line.Append(" = ").Append(CoerceValue(v.Type, d.Initializer));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
@@ -603,7 +603,7 @@ namespace QuantroLean.Mql.CodeGen
             switch (e)
             {
                 case LiteralExpr lit: return Literal(lit);
-                case NameExpr n: return n.Name;
+                case NameExpr n: return Id(n.Name);
                 case ThisExpr: return "this";
                 case UnaryExpr u: return Unary(u);
                 case BinaryExpr b when b.Op == TokenKind.AndAnd || b.Op == TokenKind.OrOr:
@@ -623,7 +623,7 @@ namespace QuantroLean.Mql.CodeGen
                 case TernaryExpr t: return "(" + Cond(t.Condition) + " ? " + Expr(t.Then) + " : " + Expr(t.Else) + ")";
                 case CallExpr c: return EmitCall(c);
                 case IndexExpr ix: return Expr(ix.Target) + "[" + Expr(ix.Index) + "]";
-                case MemberExpr m: return Expr(m.Target) + "." + m.Name;
+                case MemberExpr m: return Expr(m.Target) + "." + Id(m.Name);
                 case ScopeExpr sc: return sc.Qualifier != null ? sc.Qualifier + "." + sc.Name : sc.Name;
                 case CastExpr cast: return "(" + TypeName(cast.Type, 0) + ")(" + Expr(cast.Operand) + ")";
                 case NewExpr nw: return "new " + TypeName(nw.Type, 0) + "(" + Args(nw.Arguments) + ")";
@@ -786,6 +786,21 @@ namespace QuantroLean.Mql.CodeGen
             foreach (char c in name) sb.Append(char.IsLetterOrDigit(c) ? c : '_');
             return sb.ToString();
         }
+
+        // C# reserved words. An MQL identifier that is one (base, event, lock, object, params, ref, ...) is legal in
+        // MQL but not in C#; emit it with the @ prefix so it stays a plain name, consistently at declaration and use.
+        private static readonly HashSet<string> CsKeywords = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "abstract","as","base","bool","break","byte","case","catch","char","checked","class","const","continue",
+            "decimal","default","delegate","do","double","else","enum","event","explicit","extern","false","finally",
+            "fixed","float","for","foreach","goto","if","implicit","in","int","interface","internal","is","lock","long",
+            "namespace","new","null","object","operator","out","override","params","private","protected","public",
+            "readonly","ref","return","sbyte","sealed","short","sizeof","stackalloc","static","string","struct","switch",
+            "this","throw","true","try","typeof","uint","ulong","unchecked","unsafe","ushort","using","virtual","void",
+            "volatile","while",
+        };
+
+        private static string Id(string name) => CsKeywords.Contains(name) ? "@" + name : name;
 
         private void Line(string text)
         {
