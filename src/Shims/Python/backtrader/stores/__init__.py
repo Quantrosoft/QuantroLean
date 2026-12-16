@@ -18,8 +18,9 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""Live-broker stores (Interactive Brokers, Oanda, VisualChart) cannot connect in QuantroLean; the classes exist so
-scripts import, and they raise when asked for live data or a live broker."""
+"""Live-broker stores cannot connect in QuantroLean. VisualChart's classes exist so scripts import, and they raise
+when asked for live data or a live broker; Interactive Brokers' and Oanda's are missing, as in backtrader without
+ibpy and oandapy (bt.stores.IBStore is an AttributeError there)."""
 
 
 class Store:
@@ -38,14 +39,6 @@ class Store:
     @classmethod
     def getdata_cls(cls, *args, **kwargs):
         return cls().getdata(*args, **kwargs)
-
-
-class IBStore(Store):
-    pass
-
-
-class OandaStore(Store):
-    pass
 
 
 class VCStore(Store):

@@ -60,7 +60,11 @@ class LoadLine:
         return self.vals[self._i(ago)]
 
     def __setitem__(self, ago, value):
-        self.vals[self._i(ago)] = float(value)
+        try:
+            i = self._i(ago)
+        except IndexError:
+            raise IndexError("array assignment index out of range") from None  # array.array's words
+        self.vals[i] = float(value)
 
     def __len__(self):
         return len(self.vals)

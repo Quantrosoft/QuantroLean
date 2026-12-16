@@ -21,7 +21,7 @@
 """QuantroLean's backtrader-compatible package: strategies written for backtrader import it as `backtrader` and
 run unchanged on QuantroLean data. It is an independent implementation of backtrader's documented interface (same
 class names, parameters, lines and results); it contains no backtrader code."""
-from __future__ import annotations
+from __future__ import absolute_import, annotations, division, print_function, unicode_literals
 
 __version__ = "1.9.78.123"
 __btversion__ = (1, 9, 78, 123)
@@ -34,19 +34,15 @@ from .lineiterator import LineIterator  # noqa: E402,F401
 from ._core import LineSeries, MetaParams, ParamsBase as AutoInfoClass  # noqa: E402,F401
 from .indicator import Indicator, IndicatorBase, LinePlotterIndicator, MtLinePlotterIndicator  # noqa: E402,F401
 from . import indicators  # noqa: E402
-from .indicators import MovingAverage, MovAv  # noqa: E402,F401
 from .order import (BuyOrder, Order, OrderBase, OrderData, OrderExecutionBit, SellOrder,  # noqa: E402,F401
                     StopBuyOrder, StopLimitBuyOrder, StopLimitSellOrder, StopSellOrder)
 from .position import Position  # noqa: E402,F401
 from .trade import Trade, TradeHistory  # noqa: E402,F401
-from .comminfo import (CommInfo, CommInfo_Futures, CommInfo_Futures_Fixed, CommInfo_Futures_Perc,  # noqa: F401
-                       CommInfo_Stocks, CommInfo_Stocks_Fixed, CommInfo_Stocks_Perc, CommInfoBase, CommissionInfo,
-                       ComminfoDC)
+from .comminfo import CommInfoBase, CommissionInfo  # noqa: E402,F401
 from .sizer import Sizer, SizerBase  # noqa: E402,F401
 from . import sizers  # noqa: E402
-from .sizers import (AllInSizer, AllInSizerInt, FixedReverser, FixedSize, FixedSizeTarget, PercentSizer,  # noqa
-                     PercentSizerInt, SizerFix)
-from .broker import BackBroker, BrokerBase, BrokerBack  # noqa: E402,F401
+from .sizers import SizerFix  # noqa: E402,F401
+from .broker import BackBroker, BrokerBase  # noqa: E402,F401
 from . import brokers  # noqa: E402,F401
 from .feed import AbstractDataBase, CSVDataBase, CSVFeedBase, DataBase, DataClone, FeedBase  # noqa: E402,F401
 from . import feeds  # noqa: E402
@@ -86,7 +82,6 @@ LineMultiple = _core.LineSeries
 Lines = _core.Lines
 MetaLineSeries = _core.MetaParams
 MetaIndicator = _core.MetaParams
-MetaBase = _core.MetaBase
 MetaParams = _core.MetaParams
 
 # ------------------------------------------------------------------ names backtrader's package also exposes
@@ -123,7 +118,8 @@ ObserverBase = Observer
 MetaLineIterator = MetaLineActions = MetaAnalyzer = MetaBroker = MetaObserver = _core.MetaParams
 MetaTimeFrameAnalyzerBase = _core.MetaParams
 
-from . import flt, plot, resamplerfilter, signals, version  # noqa: E402,F401
+# backtrader.plot is imported when a strategy imports it (the package does not: bt.plot() is an AttributeError)
+from . import flt, resamplerfilter, signals, version  # noqa: E402,F401
 from .flt import Filter  # noqa: E402,F401
 from .resamplerfilter import (DTFaker, Replayer, ReplayerDaily, ReplayerMinutes, ReplayerMonthly,  # noqa: F401
                               ReplayerSeconds, ReplayerTicks, ReplayerWeekly, Resampler, ResamplerDaily,
@@ -145,3 +141,9 @@ for _mod, _names in ((linebuffer, ()), (__import__(__name__ + ".lineiterator", f
         if not hasattr(_mod, _n):
             setattr(_mod, _n, globals()[_n])
 backtrader = bt
+
+# the top-level names as in backtrader 1.9.78.123: sizers, commission schemes and the moving-average aliases are
+# reached through their modules there (bt.sizers.FixedSize, bt.indicators.MovAv); its __future__ imports and
+# datetime.timedelta are package names there
+from datetime import timedelta  # noqa: E402,F401
+del annotations

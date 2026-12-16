@@ -19,8 +19,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """The data feeds a strategy script creates: pandas frames and the common CSV layouts. Online sources (Yahoo,
-Quandl, InfluxDB, brokers) are not reachable in QuantroLean; their classes exist so a script imports and the
-QuantroLean runner gives them bars."""
+Quandl, brokers) are not reachable in QuantroLean; their classes exist so a script imports and the QuantroLean
+runner gives them bars. InfluxDB needs the influxdb package, as in backtrader."""
 from __future__ import annotations
 
 import datetime as _dt
@@ -180,6 +180,8 @@ class QuandlCSV(GenericCSVData):
 
 
 class InfluxDB(DataBase):
+    # as in backtrader: making one imports the influxdb client package (a ModuleNotFoundError without it)
+    frompackages = (("influxdb", [("InfluxDBClient", "idbclient")]), ("influxdb.exceptions", "InfluxDBClientError"))
     params = (("host", "127.0.0.1"), ("port", "8086"), ("username", None), ("password", None), ("database", None),
               ("startdate", None), ("high", "high_p"), ("low", "low_p"), ("open", "open_p"), ("close", "close_p"),
               ("volume", "volume"), ("ointerest", "oi"))
@@ -217,12 +219,7 @@ class VCData(DataBase):
     params = (("historical", False), ("millisecond", True), ("tradename", None), ("usetimezones", True))
 
 
-class IBData(DataBase):
-    pass
-
-
-class OandaData(DataBase):
-    pass
+# IBData and OandaData are missing, as in backtrader without ibpy and oandapy
 
 
 def _bt_epoch():

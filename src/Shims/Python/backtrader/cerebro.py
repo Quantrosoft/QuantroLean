@@ -165,6 +165,7 @@ class Cerebro(MetaBase):
         """as resampledata (a run in next mode)"""
         data = self.resampledata(dataname, name=name, **kwargs)
         data._ql_replay = True
+        data.replaying = True
         return data
 
     def _disable_runonce(self):

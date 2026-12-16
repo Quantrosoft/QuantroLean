@@ -92,6 +92,11 @@ are TypeErrors; outside the vectorised mode an indicator's buffer holds only the
 compare by `ref` only and are unhashable (`order != None` and `order == (a, b)` raise AttributeError); a trade's
 profit comes from its own entry price, also when several strategies trade the same data through one broker; and a
 position whose size a strategy set by hand has no `datetime`, so the broker's interest step raises AttributeError.
+A feed class with `linesoverride = True` has only its own lines, in its own order, so its first line is the one
+an indicator handed the data reads (`lines = ('open', ..., 'datetime')` makes an SMA of the data an SMA of the
+opens); Interactive Brokers' and Oanda's stores, feeds and brokers are missing (`bt.stores.IBStore` is an
+AttributeError), as in backtrader without ibpy and oandapy, and `bt.feeds.InfluxDB` imports the influxdb package
+when made.
 An object coupled from another timeframe (`self.daily_ind()`, `ind(data0)`) runs on the clock of the object it is
 used in (for an indicator of a resampled copy of a data of the run, on that data) and holds the source's latest value
 on each of its bars, as backtrader's coupler; an indicator line bound in `__init__` (`self.lines.st =
@@ -121,7 +126,9 @@ as in backtrader. A run with a resampled or replayed data is in next mode: backt
 Resampling to minutes or seconds follows backtrader's resampler bar by bar: a bar takes the source bars after the
 previous boundary up to and including its own (a source bar stamped on the boundary closes the bar at once), a bar
 closed by a later source bar is stamped at its boundary, or at the end of the session when the later bar is past
-it, and beside plain datas a resampled bar shows on the first of their steps at or after its stamp. A line pushed
+it, and beside plain datas a resampled bar shows on the first of their steps at or after its stamp. Resampling
+to ticks counts source bars (`compression` of them, across days) and stamps each bar with the end of the session
+its last source bar is in, as backtrader's resampler does. A line pushed
 forward n bars (`data.close(26)`, Ichimoku's chikou span) has backtrader's minimum period and, in vectorised mode,
 its last bar holds the source's value at bar n - 1 when n is at least the source's minimum period (backtrader's
 first vectorised step writes there). Not modelled: in

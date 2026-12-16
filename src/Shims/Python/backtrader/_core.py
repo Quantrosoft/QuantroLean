@@ -339,6 +339,9 @@ class MetaParams(type):
     def __new__(mcs, name, bases, dct):
         own = dct.pop("params", None)
         own_lines = dct.pop("lines", None) if "lines" in dct and not isinstance(dct.get("lines"), property) else None
+        # linesoverride: the class's lines replace its bases' (in its own order: a data's line 0, the one an
+        # indicator reads, is then the first one it names), as backtrader's Lines._derive does
+        override = bool(dct.pop("linesoverride", False))
         alias = dct.get("alias", ())
         new_packs, new_fpacks = tuple(dct.pop("packages", ())), tuple(dct.pop("frompackages", ()))
         cls = super().__new__(mcs, name, bases, dct)
@@ -356,7 +359,7 @@ class MetaParams(type):
             elif isinstance(p, (tuple, list, dict)):  # a plain mixin's params declaration counts, as in backtrader
                 base_items = _merge_items(base_items, _param_items(p))
             bl = getattr(b, "_ql_lines", None)
-            if bl:
+            if bl and not override:
                 base_lines = base_lines + tuple(n for n in bl if n not in base_lines)
         items = _merge_items(base_items, _param_items(own))
         pcls = type(f"{name}Params", (ParamsBase,), {"_items": items, **{k: v for k, v in items}})
@@ -613,7 +616,11 @@ class LineBuffer(LineRoot):
         return float(self.arr[self._i(ago)])
 
     def __setitem__(self, ago, value):
-        self.arr[self._i(ago)] = value
+        try:
+            i = self._i(ago)
+        except IndexError:
+            raise IndexError("array assignment index out of range") from None  # array.array's words
+        self.arr[i] = value
 
     def _pos(self):
         """the position the line is read at: its clock's (an indicator's inner line in a vectorised run: see

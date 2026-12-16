@@ -56,6 +56,8 @@ class AbstractDataBase(OHLCDateTime):
               ("tz", None), ("tzinput", None), ("qcheck", 0.0), ("calendar", None))
     _clone = False
     _ql_feed = True        # a data feed: a coupler of it runs on its owner's clock (_core._coupler_clock)
+    resampling = 0         # set to 1 on a resampled data, replaying to True on a replayed one, as in backtrader
+    replaying = 0
     _ql_arrays = None
     # the status a live feed reports with notify_data (a backtest feed never sends one)
     (CONNECTED, DISCONNECTED, CONNBROKEN, DELAYED, LIVE, NOTSUBSCRIBED, NOTSUPPORTED_TF, UNKNOWN) = range(8)
@@ -334,6 +336,7 @@ class _ResampledData(AbstractDataBase):
     of the next period; the last one, and all of them when the source is not a data of the run, on a step of their
     own at their stamp"""
     _ql_resampled = True
+    resampling = 1
 
     def __init__(self, *args, **kwargs):
         super().__init__()
@@ -373,7 +376,10 @@ class _ResampledData(AbstractDataBase):
             return self._ql_load_subday(src, tf, comp)
         dt = src.lines.datetime.arr
         dts = [num2date(x) for x in dt.tolist()]
-        keys = [_period_key(d, tf, comp) for d in dts]
+        # ticks: backtrader counts source bars (compcount), across days, and stamps each bar with the end of the
+        # session the last of them is in (_calcadjtime gives _lastdteos, the next session end of that bar)
+        ticks = tf == TimeFrame.Ticks
+        keys = [i // comp for i in range(len(dts))] if ticks else [_period_key(d, tf, comp) for d in dts]
         n = len(dts)
         out = {k: [] for k in FIELDS}
         out["_visible"] = []
@@ -412,13 +418,20 @@ class _ResampledData(AbstractDataBase):
             last = dts[i - 1]
             if tf >= TimeFrame.Days:
                 stamp = _dt.datetime.combine(last.date(), _dt.time(23, 59, 59, 999990))
+            elif ticks:
+                stamp = _dt.datetime.combine(last.date(), send)
+                while last > stamp:
+                    stamp += _dt.timedelta(days=1)
             else:
                 stamp = _period_end(dts[start], tf, comp)
             stamp_num = date2num(stamp)
             out["datetime"].append(stamp_num)
             # shown with the source's first bar of the next period; the last one (and every one when the source
-            # is not a data of the run) on a step of its own at its stamp
-            out["_visible"].append(dt[i] if i < n and not rsonly else max(stamp_num, dt[min(i, n) - 1]))
+            # is not a data of the run) on a step of its own at its stamp; a tick bar with its last source bar
+            if ticks:
+                out["_visible"].append(dt[i - 1])
+            else:
+                out["_visible"].append(dt[i] if i < n and not rsonly else max(stamp_num, dt[min(i, n) - 1]))
             start = i
         return out
 
