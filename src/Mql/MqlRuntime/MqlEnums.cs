@@ -237,6 +237,10 @@ namespace QuantroLean.Mql.Runtime
         // ENUM_ACCOUNT_INFO_INTEGER - int/long properties of the account.
         public const int ACCOUNT_LOGIN = 0;
         public const int ACCOUNT_TRADE_MODE = 32;
+        // ENUM_ACCOUNT_TRADE_MODE values.
+        public const int ACCOUNT_TRADE_MODE_DEMO = 0;
+        public const int ACCOUNT_TRADE_MODE_CONTEST = 1;
+        public const int ACCOUNT_TRADE_MODE_REAL = 2;
         public const int ACCOUNT_LEVERAGE = 35;
         public const int ACCOUNT_TRADE_ALLOWED = 37;
         public const int ACCOUNT_TRADE_EXPERT = 38;
@@ -605,6 +609,7 @@ namespace QuantroLean.Mql.Runtime
         // ENUM_OBJECT_PROPERTY_INTEGER / _DOUBLE / _STRING - chart object properties (ObjectSet*/ObjectGet*).
         public const int OBJPROP_TIME = 2;
         public const int OBJPROP_SELECTED = 4;
+        public const int OBJPROP_SELECTABLE = 9;
         public const int OBJPROP_CREATETIME = 5;
         public const int OBJPROP_COLOR = 6;
         public const int OBJPROP_STYLE = 7;
