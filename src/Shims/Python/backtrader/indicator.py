@@ -83,6 +83,16 @@ class LinePlotterIndicator(Indicator):
         if self._ql_name:
             self.lines._names[0] = self._ql_name
 
+    def _ql_post_init(self):
+        super()._ql_post_init()
+        # backtrader binds the data's first line to the plotter's line before the plotter's own pre-init (its
+        # metaclass donew: addbinding, which raises the line to that line's period), and the pre-init then adds the
+        # datas' period on top (addminperiod): the plotter, and the strategy that made it, start at
+        # period(data line 0) + period(datas) - 1 - a line of period 50 makes the strategy start at bar 99
+        m0 = max(1, self.datas[0].lines[0]._minperiod)
+        md = max((d._minperiod for d in self.datas), default=1)
+        self._ql_mp = max(self._ql_mp, m0 + md - 1)
+
 
 class MtLinePlotterIndicator(LinePlotterIndicator):
     pass
