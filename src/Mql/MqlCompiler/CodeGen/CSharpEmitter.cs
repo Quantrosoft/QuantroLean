@@ -518,6 +518,13 @@ namespace QuantroLean.Mql.CodeGen
             return Expr(a.Target) + " " + OpText(a.Op) + " " + Expr(a.Value);
         }
 
+        // An operand that is an int in C# but stands in for a boolean in MQL: an int literal (0/1) or MQL's TRUE/FALSE
+        // (#define TRUE 1 / FALSE 0), as in `boolFunc() == TRUE`. Compared with a bool operand it needs the bool side
+        // widened to int (I(...)).
+        private static bool IsIntBoolOperand(Expression e) =>
+            e is LiteralExpr { Kind: LiteralKind.Int }
+            || (e is NameExpr n && (n.Name == "TRUE" || n.Name == "FALSE"));
+
         private static bool IsComparison(TokenKind op) =>
             op is TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual
                 or TokenKind.Greater or TokenKind.GreaterEqual;
@@ -936,12 +943,12 @@ namespace QuantroLean.Mql.CodeGen
                 case BinaryExpr b when IsComparison(b.Op):
                 {
                     // MQL mixes bool with int (false==0, true==1). When a bool-valued operand is compared with an
-                    // integer literal, C# rejects bool==int, so wrap the bool side as int with I(...). (A broader
-                    // bool-vs-non-bool rule was tried and regressed: IsBoolExpr does not match C#'s own inference
-                    // closely enough, so it mis-wraps more than it fixes.)
+                    // integer literal or the MQL TRUE/FALSE constant (both int: `boolFunc() == TRUE`), C# rejects
+                    // bool==int, so wrap the bool side as int with I(...). (A broader bool-vs-non-bool rule was tried
+                    // and regressed: IsBoolExpr does not match C#'s own inference closely enough, so it mis-wraps.)
                     string l = Expr(b.Left), r = Expr(b.Right);
-                    if (IsBoolExpr(b.Left) && b.Right is LiteralExpr { Kind: LiteralKind.Int }) l = "MqlConv.I(" + l + ")";
-                    else if (IsBoolExpr(b.Right) && b.Left is LiteralExpr { Kind: LiteralKind.Int }) r = "MqlConv.I(" + r + ")";
+                    if (IsBoolExpr(b.Left) && IsIntBoolOperand(b.Right)) l = "MqlConv.I(" + l + ")";
+                    else if (IsBoolExpr(b.Right) && IsIntBoolOperand(b.Left)) r = "MqlConv.I(" + r + ")";
                     return "(" + l + " " + OpText(b.Op) + " " + r + ")";
                 }
                 case BinaryExpr b: return "(" + Expr(b.Left) + " " + OpText(b.Op) + " " + Expr(b.Right) + ")";
