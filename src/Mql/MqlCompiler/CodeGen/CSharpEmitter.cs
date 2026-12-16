@@ -860,7 +860,9 @@ namespace QuantroLean.Mql.CodeGen
             var d = v.Declarators[0];
             string type = TypeName(v.Type, d.ArrayDimensions.Count);
             string s = type + " " + d.Name;
-            if (d.Initializer != null) s += " = " + Expr(d.Initializer);
+            // Coerce the initializer to the declared type the same way a block-level local declaration does, so a
+            // for-init like `for(int i = MathMax(a,b); ...)` (MathMax returns double) gets the truncating cast (CS0266).
+            if (d.Initializer != null) s += " = " + CoerceValue(v.Type, d.Initializer, d.ArrayDimensions.Count > 0);
             return s;
         }
 
