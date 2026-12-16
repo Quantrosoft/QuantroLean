@@ -1,0 +1,281 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Sort a corpus of downloaded trading sources into bots and everything else, per platform.
+
+A bot is a source that decides on its own when to enter and exit (a strategy class, an expert advisor, a trading
+system); indicators, libraries, tools, manual-trading panels, framework copies and unreadable files are kept apart, so
+the run-all test of the shims takes the bots only. The decision reads the text only (nothing is imported or run - the
+sources are not ours) and is made per platform by the rules in RULES: a file is a bot when its platform's `bot`
+pattern matches and none of its `not` patterns does; every other file gets the first `kind` whose pattern matches, else
+`other`.
+
+The corpus layout is the one the downloader writes: <corpus>/<platform>/<sha256>.<ext> plus a files CSV
+(platform;repo;path;commit;sha256;...) naming where each file came from.
+
+Output: <out>/inventory.csv (platform;sha256;ext;kind;reason;classes;imports;first_repo;first_path;copies) and one
+summary line per platform (files, bots, then the other kinds).
+
+    python -I classify.py --corpus <dir> --files <files.csv> --out <dir> [--platform p,...]
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import re
+import sys
+from collections import Counter, defaultdict
+
+M = re.MULTILINE
+
+
+def rx(p, flags=M):
+    return re.compile(p, flags)
+
+
+# Per platform: "bot" = the patterns that ALL must match for a bot; "not" = a match makes it no bot; "kinds" = the
+# label of a file that is no bot (first match wins). Patterns are matched against the text with comments left in -
+# a commented-out strategy is rare and the run test reports it.
+RULES = {
+    "pine": {
+        "bot": [rx(r"^\s*strategy\s*\("), rx(r"strategy\.(entry|order)\s*\(")],
+        "not": [],
+        "kinds": [("library", rx(r"^\s*library\s*\(")), ("indicator", rx(r"^\s*(indicator|study)\s*\(")),
+                  ("strategy-without-orders", rx(r"^\s*strategy\s*\("))],
+    },
+    "freqtrade": {
+        "bot": [rx(r"^class\s+\w+\s*\((?!\s*\))[^)]*\)\s*:"),
+                rx(r"def\s+(populate_entry_trend|populate_buy_trend|populate_exit_trend|populate_sell_trend)\s*\(")],
+        "not": [rx(r"^class\s+IStrategy\s*\(")],
+        "kinds": [("framework", rx(r"^class\s+IStrategy\s*\(")), ("hyperopt", rx(r"IHyperOptLoss|IHyperOpt\b")),
+                  ("freqai-model", rx(r"IFreqaiModel|BaseRegressionModel|BaseClassifierModel")),
+                  ("init", rx(r"\A\s*(from|import)[^\n]*\n(\s*(from|import)[^\n]*\n|\s*\n)*\Z"))],
+    },
+    "backtrader": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)"), rx(r"def\s+next\s*\(")],
+        "not": [],
+        "kinds": [("indicator", rx(r"^class\s+\w+\s*\(\s*[\w.]*Indicator\s*\)")),
+                  ("analyzer", rx(r"^class\s+\w+\s*\(\s*[\w.]*Analyzer\s*\)")),
+                  ("feed", rx(r"^class\s+\w+\s*\(\s*[\w.]*(DataBase|PandasData|GenericCSVData)\s*\)"))],
+    },
+    "backtestingpy": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*(Strategy|TrailingStrategy|SignalStrategy)\s*\)"), rx(r"def\s+next\s*\(")],
+        "not": [],
+        "kinds": [],
+    },
+    "lean_py": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*QCAlgorithm\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\(")],
+        "not": [],
+        "kinds": [("alpha-model", rx(r"\(\s*AlphaModel\s*\)")), ("framework-model",
+                  rx(r"\(\s*(PortfolioConstructionModel|RiskManagementModel|ExecutionModel|UniverseSelectionModel)"))],
+    },
+    "lean_cs": {
+        "bot": [rx(r"class\s+\w+\s*:\s*[^{]*\bQCAlgorithm\b"), rx(r"override\s+void\s+Initialize\s*\(")],
+        "not": [],
+        "kinds": [("framework-model", rx(r":\s*(AlphaModel|PortfolioConstructionModel|RiskManagementModel)"))],
+    },
+    "mql5": {
+        "bot": [rx(r"\bvoid\s+OnTick\s*\("), rx(r"\bCTrade\b|\bOrderSend\s*\(|\bPositionOpen\s*\(|\bCExpert\b")],
+        "not": [rx(r"#property\s+indicator_")],
+        "kinds": [("indicator", rx(r"#property\s+indicator_|\bOnCalculate\s*\(")),
+                  ("script", rx(r"\bvoid\s+OnStart\s*\(")), ("include", rx(r"^\s*class\s+\w+"))],
+    },
+    "mql4": {
+        "bot": [rx(r"\b(void|int)\s+(OnTick|start)\s*\("), rx(r"\bOrderSend\s*\(")],
+        "not": [rx(r"#property\s+indicator_"), rx(r"#property\s+show_inputs")],
+        "kinds": [("indicator", rx(r"#property\s+indicator_|\bOnCalculate\s*\(|SetIndexBuffer\s*\(")),
+                  ("script", rx(r"#property\s+show_inputs|\bvoid\s+OnStart\s*\("))],
+    },
+    "nt8": {
+        "bot": [rx(r"namespace\s+NinjaTrader\.NinjaScript\.Strategies"), rx(r"class\s+\w+\s*:\s*\w*Strategy\b")],
+        "not": [],
+        "kinds": [("indicator", rx(r"namespace\s+NinjaTrader\.NinjaScript\.Indicators")),
+                  ("addon", rx(r"namespace\s+NinjaTrader\.NinjaScript\.AddOns"))],
+    },
+    "nt7": {
+        "bot": [rx(r"namespace\s+NinjaTrader\.Strategy"), rx(r"class\s+\w+\s*:\s*\w*Strategy\b")],
+        "not": [],
+        "kinds": [("indicator", rx(r"namespace\s+NinjaTrader\.Indicator"))],
+    },
+    "vectorbt": {
+        "bot": [rx(r"Portfolio\.from_(signals|orders|order_func)\s*\(")],
+        "not": [],
+        "kinds": [],
+    },
+    "nautilus": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)"), rx(r"def\s+on_(bar|quote_tick|trade_tick|data|order_book)")],
+        "not": [],
+        "kinds": [("config", rx(r"StrategyConfig\b"))],
+    },
+    "jesse": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)"), rx(r"def\s+(should_long|should_short|go_long|go_short)\s*\(")],
+        "not": [],
+        "kinds": [],
+    },
+    "zipline": {
+        "bot": [rx(r"def\s+initialize\s*\("), rx(r"\border(_target|_percent|_target_percent|_value|_target_value)?\s*\(")],
+        "not": [],
+        "kinds": [],
+    },
+    "hummingbot": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*(ScriptStrategyBase|StrategyV2Base|DirectionalStrategyBase|StrategyPyBase)\s*\)")],
+        "not": [],
+        "kinds": [("controller", rx(r"Controller(Base|Config)"))],
+    },
+    "ctrader_py": {
+        "bot": [rx(r"def\s+on_(bar|tick|start)\s*\("), rx(r"(ExecuteMarketOrder|execute_market_order|place_|close_position)")],
+        "not": [],
+        "kinds": [],
+    },
+    "multicharts": {
+        "bot": [rx(r":\s*SignalObject\b")],
+        "not": [],
+        "kinds": [("indicator", rx(r":\s*IndicatorObject\b")), ("function", rx(r":\s*FunctionSeries|FunctionSimple"))],
+    },
+    "quantower": {
+        "bot": [rx(r"class\s+\w+\s*:\s*Strategy\b")],
+        "not": [],
+        "kinds": [("indicator", rx(r":\s*Indicator\b"))],
+    },
+    "easylanguage": {
+        "bot": [rx(r"\b(buy|sellshort|sell short)\b", re.I)],
+        "not": [],
+        "kinds": [],
+    },
+    "afl": {
+        "bot": [rx(r"^\s*Buy\s*=", re.M | re.I), rx(r"^\s*Sell\s*=", re.M | re.I)],
+        "not": [],
+        "kinds": [],
+    },
+    "prorealtime": {
+        "bot": [rx(r"\b(BUY|SELLSHORT)\b[^\n]*\bAT\s+MARKET\b", re.I)],
+        "not": [],
+        "kinds": [],
+    },
+    "sierra": {
+        "bot": [rx(r"\bsc\.(BuyEntry|SellEntry)\s*\(")],
+        "not": [],
+        "kinds": [("header", rx(r"#pragma\s+once|#ifndef"))],
+    },
+    "zorro": {
+        "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
+        "not": [],
+        "kinds": [],
+    },
+}
+
+CLASS_RX = rx(r"^\s*(?:public\s+|internal\s+|sealed\s+|partial\s+)*class\s+(\w+)")
+PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
+INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
+PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
+PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
+      "ctrader_py"}
+
+
+def read_text(path):
+    raw = open(path, "rb").read()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
+    if b"\x00" in raw[:4096]:
+        return None   # binary (an EasyLanguage .els archive, an .ex4 renamed ...)
+    text = raw.decode("utf-8", errors="replace")
+    return text[1:] if text.startswith("﻿") else text
+
+
+def classify(platform, text):
+    """-> (kind, reason)"""
+    if text is None:
+        return "binary", "not text"
+    rule = RULES[platform]
+    blocked = next((p.pattern for p in rule["not"] if p.search(text)), None)
+    if blocked:
+        reason = "has " + blocked[:60]
+    else:
+        missing = [p.pattern for p in rule["bot"] if not p.search(text)]
+        if not missing:
+            return "bot", ""
+        reason = "no " + missing[0][:60]
+    for kind, p in rule["kinds"]:
+        if p.search(text):
+            return kind, reason
+    return "other", reason
+
+
+def deps(platform, text):
+    if text is None:
+        return ""
+    if platform in PY:
+        mods = {(a or b).split(".")[0] for a, b in PY_IMPORT_RX.findall(text)}
+        return " ".join(sorted(mods))
+    if platform in ("mql4", "mql5", "sierra", "zorro"):
+        return " ".join(sorted(set(INCLUDE_RX.findall(text))))
+    if platform == "pine":
+        return " ".join(sorted(set(PINE_IMPORT_RX.findall(text))))
+    return ""
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--corpus", required=True)
+    ap.add_argument("--files", required=True, help="the downloader's files CSV (platform;repo;path;commit;sha256;...)")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--platform", default="", help="comma list; default every folder of the corpus with a rule")
+    a = ap.parse_args()
+    origin, copies = {}, Counter()
+    with open(a.files, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f, delimiter=";"):
+            key = (r["platform"], r["sha256"])
+            copies[key] += 1
+            origin.setdefault(key, (r["repo"], r["path"]))
+    plats = [p for p in a.platform.split(",") if p] or sorted(p for p in os.listdir(a.corpus) if p in RULES)
+    os.makedirs(a.out, exist_ok=True)
+    rows, summary = [], defaultdict(Counter)
+    for p in plats:
+        folder = os.path.join(a.corpus, p)
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if not os.path.isfile(path) or name.endswith(".done"):
+                continue
+            sha, _, ext = name.partition(".")
+            text = read_text(path)
+            kind, reason = classify(p, text)
+            classes = " ".join(CLASS_RX.findall(text)[:6]) if text else ""
+            repo, rpath = origin.get((p, sha), ("", ""))
+            rows.append({"platform": p, "sha256": sha, "ext": ext, "kind": kind, "reason": reason, "classes": classes,
+                         "imports": deps(p, text), "first_repo": repo, "first_path": rpath, "copies": copies[(p, sha)]})
+            summary[p][kind] += 1
+    out = os.path.join(a.out, "inventory.csv")
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]), delimiter=";")
+        w.writeheader()
+        w.writerows(rows)
+    total = Counter()
+    for p in plats:
+        c = summary[p]
+        total.update(c)
+        rest = ", ".join(f"{k} {n}" for k, n in c.most_common() if k != "bot")
+        print(f"{p:14} files {sum(c.values()):6}  bots {c['bot']:6}  {rest}")
+    print(f"{'ALL':14} files {sum(total.values()):6}  bots {total['bot']:6} -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,248 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Worker: run every freqtrade strategy class of ONE file on one pair and write a result JSON.
+
+  python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
+                                [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
+                                [--trades]
+
+The shim packages (src/Shims/Python) come first on sys.path, so `talib`, `freqtrade`, `technical`, `pandas_ta` are
+QuantroLean's. The sandbox (quantrolean_shims.sandbox) is installed before the strategy file is executed; the run
+folder is the only place it may write. Result: status per class (ok / error), the exception with the innermost frame
+and where it lies (shim / strategy / library), trades, net profit, equity drawdown, exit reasons, callback errors."""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+SHIM_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SHIM_ROOT))
+sys.dont_write_bytecode = True
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+import talib  # noqa: E402,F401
+import talib.abstract  # noqa: E402,F401
+import freqtrade.strategy  # noqa: E402,F401
+import freqtrade.vendor.qtpylib.indicators  # noqa: E402,F401
+from freqtrade.data.dataprovider import DataProvider  # noqa: E402
+from freqtrade.enums import CandleType, RunMode  # noqa: E402
+from freqtrade.persistence import LocalTrade, PairLocks  # noqa: E402
+from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
+from quantrolean_shims import sandbox  # noqa: E402
+from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.freqtrade_engine import Engine, analyze  # noqa: E402
+from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
+                                             user_data, utf8_output)
+
+OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
+                "quantrolean_shims", "LeanSeries")
+
+for _m in ("technical", "technical.indicators", "technical.util", "technical.qtpylib", "pandas_ta"):
+    try:
+        __import__(_m)
+    except Exception:
+        pass
+
+
+def where(path: str) -> str:
+    p = os.path.abspath(path)
+    if p.startswith(str(SHIM_ROOT)):
+        return "shim"
+    if p == os.path.abspath(ARGS.file):
+        return "strategy"
+    return "library"
+
+
+def describe_exc(e: BaseException) -> dict:
+    tb = traceback.extract_tb(e.__traceback__)
+    inner = tb[-1] if tb else None
+    strat = [f for f in tb if os.path.abspath(f.filename) == os.path.abspath(ARGS.file)]
+    detected = (type(e).__name__ == "StrategyError" and type(e).__module__ == "quantrolean_shims.freqtrade_engine") \
+        or getattr(e, "ql_caller_error", False) \
+        or (isinstance(e, SyntaxError) and e.filename and os.path.abspath(e.filename) == os.path.abspath(ARGS.file))
+    return {"type": type(e).__name__, "msg": str(e)[:500],
+            "module": getattr(e, "name", None) if isinstance(e, ImportError) else None,
+            "where": "missing-module" if isinstance(e, MissingModuleError) else (
+                "strategy" if detected else (where(inner.filename) if inner else "?")),
+            "inner": f"{os.path.basename(inner.filename)}:{inner.lineno} {inner.name}" if inner else "",
+            "strategy_line": (f"{strat[-1].lineno}: {(strat[-1].line or '')[:160]}" if strat else ""),
+            "tb": "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-6))[-2500:]}
+
+
+def config_for(cls, pair: str, tf: str, run_dir: str) -> dict:
+    return {"stake_currency": pair.split("/")[1].split(":")[0] if "/" in pair else "USDT",
+            "stake_amount": "unlimited", "tradable_balance_ratio": 0.99, "dry_run_wallet": 10000.0,
+            "available_capital": 10000.0, "max_open_trades": 1, "timeframe": tf,
+            "exchange": {"name": "binance", "pair_whitelist": [pair], "pair_blacklist": [], "key": "", "secret": "",
+                         "ccxt_config": {}, "ccxt_async_config": {}},
+            "runmode": RunMode.BACKTEST, "dry_run": True, "trading_mode": "spot", "margin_mode": "",
+            "candle_type_def": CandleType.SPOT, "user_data_dir": Path(run_dir), "datadir": Path(run_dir), "strategy": cls.__name__,
+            "strategy_path": run_dir, "pairlists": [{"method": "StaticPairList"}], "bot_name": "quantrolean",
+            "internals": {}, "entry_pricing": {"price_side": "same", "use_order_book": False, "order_book_top": 1,
+                                               "price_last_balance": 0.0},
+            "exit_pricing": {"price_side": "same", "use_order_book": False, "order_book_top": 1},
+            "bid_strategy": {"price_side": "bid", "use_order_book": False, "ask_last_balance": 0.0},
+            "ask_strategy": {"price_side": "ask", "use_order_book": False},
+            "unfilledtimeout": {"entry": 10, "exit": 10, "unit": "minutes"}, "fee": 0.001, "timerange": None,
+            "export": "none", "fiat_display_currency": "USD", "api_server": {"enabled": False},
+            "telegram": {"enabled": False}, "freqai": {"enabled": False}, "original_config": {},
+            "position_adjustment_enable": bool(getattr(cls, "position_adjustment_enable", False)),
+            "max_entry_position_adjustment": getattr(cls, "max_entry_position_adjustment", -1),
+            "startup_candle_count": int(getattr(cls, "startup_candle_count", 0) or 0)}
+
+
+def stats(eng: Engine, equity: np.ndarray, df: pd.DataFrame) -> dict:
+    trades = eng.trades
+    net = sum(t.close_profit_abs for t in trades)
+    peak = np.maximum.accumulate(equity)
+    dd = peak - equity
+    i = int(np.argmax(dd)) if len(dd) else 0
+    reasons = {}
+    for t in trades:
+        reasons[t.exit_reason] = reasons.get(t.exit_reason, 0) + 1
+    span_days = (df["date"].iloc[-1] - df["date"].iloc[0]).total_seconds() / 86400 if len(df) else 0
+    return {"trades": len(trades), "wins": sum(1 for t in trades if t.close_profit_abs > 0),
+            "net": round(net, 2), "equity_dd": round(float(dd[i]) if len(dd) else 0.0, 2),
+            "equity_dd_pct_start": round(float(dd[i]) / eng.start_balance * 100, 2) if len(dd) else 0.0,
+            "dd_at": str(df["date"].iloc[i]) if len(dd) else "", "exit_reasons": reasons,
+            "shorts": sum(1 for t in trades if t.is_short), "days": round(span_days, 1),
+            "avg_minutes": round(float(np.mean([(t.close_date - t.open_date).total_seconds() / 60 for t in trades])), 1)
+            if trades else 0.0, "entries_refused": eng.entries_refused,
+            "callback_errors": list(eng.callback_errors)[:10]}
+
+
+def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) -> dict:
+    t0 = time.time()
+    tf = getattr(cls, "timeframe", "") or getattr(cls, "ticker_interval", "") or "5m"
+    res = {"class": cls.__name__, "timeframe": tf, "status": "error"}
+    stage = "init"
+    try:
+        LocalTrade.reset_trades()
+        PairLocks.reset_locks()
+        cfg = config_for(cls, pair, tf, run_dir)
+        strategy = cls(cfg)
+        tf = strategy.timeframe or tf
+        res["timeframe"] = tf
+        cfg["timeframe"] = tf
+        dp = DataProvider(cfg)
+        dp._set_loader(bars.frame)
+        import freqtrade.data.history as _h
+        _h._loader = bars.frame
+        strategy.dp = dp
+        stage = "bot_start"
+        strategy.ft_bot_start()
+        stage = "informative_pairs"
+        call_flexible(strategy.informative_pairs)
+        stage = "data"
+        df = bars.frame(pair, tf)
+        stage = "analyze"
+        adf = analyze(strategy, df, pair)
+        dp._set_cached_df(pair, tf, adf)
+        stage = "backtest"
+        eng = Engine(strategy, pair, dp, tf)
+        equity = eng.run(adf)
+        res.update(stats(eng, equity, adf))
+        res["status"] = "ok"
+        if want_trades:
+            res["trade_list"] = [[str(t.open_date), str(t.close_date), "short" if t.is_short else "long",
+                                  round(t.open_rate, 8), round(t.close_rate, 8), round(t.close_profit_abs, 4),
+                                  t.exit_reason] for t in eng.trades]
+    except BaseException as e:  # noqa: BLE001 - every failure is a result
+        if isinstance(e, (KeyboardInterrupt, SystemExit)) and not isinstance(e, SystemExit):
+            raise
+        res["stage"] = stage
+        res["error"] = describe_exc(e)
+    res["seconds"] = round(time.time() - t0, 2)
+    return res
+
+
+def leaf_classes(mod) -> list:
+    own = [c for c in vars(mod).values() if isinstance(c, type) and issubclass(c, IStrategy) and c is not IStrategy
+           and c.__module__ == mod.__name__]
+    leaves = [c for c in own if not any(o is not c and issubclass(o, c) for o in own)]
+    return leaves or own
+
+
+def main():
+    out = {"file": ARGS.file, "pair": ARGS.pair, "status": "error"}
+    run_dir = os.path.abspath(ARGS.run_dir)
+    os.makedirs(run_dir, exist_ok=True)
+    os.environ["TEMP"] = os.environ["TMP"] = run_dir
+    bars = BarSource(Path(ARGS.bars), ARGS.symbol)
+    os.chdir(run_dir)
+    utf8_output()
+    user_data(run_dir)
+    text = Path(ARGS.file).read_text(encoding="utf-8", errors="replace")
+    from quantrolean_shims import lean
+    lean.indicators()  # load the .NET runtime and Lean before the sandbox: it blocks loading native libraries
+    from quantrolean_shims import compat
+    compat.install()  # numpy 1 / pandas 1 names the strategy may still use
+    preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
+    sandbox.install(run_dir)
+    finder = install_missing_finder(ARGS.file)
+    t0 = time.time()
+    try:
+        spec = importlib.util.spec_from_file_location("ql_strategy", ARGS.file)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["ql_strategy"] = mod
+        spec.loader.exec_module(mod)
+        compat.numpy1_view(mod)
+    except BaseException as e:  # noqa: BLE001
+        out["stage"] = "import"
+        out["error"] = describe_exc(e)
+        out["placeholder_modules"] = finder.used
+        out["sandbox"] = sandbox.events()
+        out["seconds"] = round(time.time() - t0, 2)
+        Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
+        return
+    classes = leaf_classes(mod)
+    out["classes_found"] = [c.__name__ for c in classes]
+    if not classes:
+        out["status"] = "no_strategy"
+    else:
+        out["results"] = [run_class(c, bars, ARGS.pair, run_dir, ARGS.trades) for c in classes[:ARGS.max_classes]]
+        out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
+    out["placeholder_modules"] = finder.used
+    out["substituted_pairs"] = bars.substituted
+    out["sandbox"] = sandbox.events()
+    out["seconds"] = round(time.time() - t0, 2)
+    Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--file", required=True)
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--bars", default=str(default_folder()))
+    ap.add_argument("--pair", default="BTC/USDT")
+    ap.add_argument("--symbol", default="BTCUSD")
+    ap.add_argument("--max-classes", type=int, default=4)
+    ap.add_argument("--trades", action="store_true")
+    ARGS = ap.parse_args()
+    main()

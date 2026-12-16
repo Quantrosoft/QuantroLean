@@ -176,6 +176,23 @@ returns. Both tools are an independent implementation from the methods' textbook
     cd tools/MonteCarlo/bin/Debug
     MonteCarlo --trades trades.csv --method bootstrap --iterations 2000 --seed 42 --html
 
+## Python strategies of other platforms (src/Shims/Python)
+
+freqtrade and backtrader strategies run unchanged: the packages in `src/Shims/Python` stand in for `backtrader`,
+`talib`, `freqtrade` (with qtpylib), `technical`, `pandas_ta`, `ta` and `finta` under the same import paths, names,
+parameters and results. All of it is own code (MIT); the originals were only run and compared as black boxes.
+Lean's indicators are used where Lean computes the same thing the same way.
+
+- One strategy file: `python -I src/Shims/Python/quantrolean_shims/run_freqtrade.py --file <strategy.py> --run-dir
+  <empty folder>` (or `run_backtrader.py`, same arguments) writes `result.json` (per class: trades, net, equity
+  drawdown, or the exception with where it lies: shim, strategy, library, missing-module). Bars come from
+  `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (`quantrolean_shims/bars.py`).
+- A strategy file is untrusted: it runs in its own `python -I` process behind `quantrolean_shims/sandbox.py`.
+- A corpus: `tools/BotCorpus/run_corpus.py` (one process per bot, N at a time) and `tools/BotCorpus/gap_report.py`
+  (what stops how many bots). The corpus stays outside the repository.
+- Fidelity and the known differences per package: `src/Shims/Python/README.md`. A gap is fixed in the shim, never
+  by changing a strategy.
+
 ## Pine Script (TradingView) on Lean
 
 `src/Pine` is the Pine Script sub-project: `PineCompiler` (lexer, parser, syntax tree, built-in catalog, binder with

@@ -1,0 +1,71 @@
+# Python shims
+
+Python trading strategies written for other platforms run on QuantroLean unchanged: the packages here stand in for
+the libraries such a strategy imports, with the same import paths, names, parameters, defaults and results. All code
+is QuantroLean's own (MIT), written from the libraries' documented behaviour and published algorithms, and from
+measuring the originals as black boxes (run them, compare the results); no code of the originals is copied. Lean's
+indicators are used wherever Lean computes the same thing the same way.
+
+| Package | Stands in for | Notes |
+|---|---|---|
+| `backtrader` | backtrader 1.9.78.123: Cerebro, Strategy / SignalStrategy, data feeds (pandas, CSV, Yahoo / VisualChart CSV), resample / replay, indicators incl. `bt.talib`, OLS / cointegration and `studies.Fractal`, analyzers, observers, sizers, fillers, commission schemes, the back broker (market, close, limit, stop, stop-limit, trailing, OCO, brackets, margin, futures, cheat-on-open / -close), timers, trading calendars, writers; every submodule path of the original imports | own engine in backtrader's default mode (all data preloaded, indicators computed over the whole series before the strategy runs); `plot` is a no-op |
+| `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`); TA-Lib-exact own code where Lean lacks a function or differs measurably (`_exact.py` window statistics, extremes, CCI / MFI / ULTOSC; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
+| `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
+| `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
+| `technical` | freqtrade's `technical` package | `technical.qtpylib` is the qtpylib above |
+| `pandas_ta` | pandas-ta 0.3.14b0 incl. the `df.ta` accessor | |
+| `ta` | bukosabino ta 0.11 | |
+| `finta` | finta 1.3 (`from finta import TA`) | |
+| `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `runner_common.py`) | |
+| `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
+
+## Fidelity
+
+Each package was compared with the original library on generated series: plain random walks, tiny prices (x 1e-9),
+huge volumes (x 1e10), a flat stretch with zero volume, gaps (NaN rows), a date index, upper-case and integer
+columns, default and short periods. The comparison checks result type, names, index, NaN pattern and values
+(relative 1e-12, TA-Lib-exact parts to the last bit).
+
+- `talib` against TA-Lib 0.6.7, 1050 cases: equal except where a gap sits inside the input of AD, ADOSC, OBV,
+  SAREXT, AROON / AROONOSC, STOCHF, WILLR, WMA, CDLHIKKAKE and CDLXSIDEGAP3METHODS (TA-Lib's C loops pass a NaN on
+  in their own way) and STOCHRSI on a flat stretch (TA-Lib's rounding noise decides there). The module functions of
+  `talib.abstract` keep their last full input set and reuse it on a call without inputs (`abstract.EMA(None)`), as
+  TA-Lib's do; parameters are not kept, as in TA-Lib.
+- `ta`, `finta`, `freqtrade.vendor.qtpylib`: equal in every case. Where the original stops with an exception on
+  input it cannot take (qtpylib's heikinashi on a non 0-based index, its numpy window helpers on fewer rows than the
+  window), the shim returns the result instead.
+- `technical`, `pandas_ta`: see their module docstrings for the documented differences.
+- `backtrader` against backtrader 1.9.78.123, case by case on the same bars (orders of every type with their
+  notifications, trades, broker value per bar, margin and futures accounts, several datas with gaps, resampling,
+  signal strategies, cheat-on-open / -close, timers, fillers, observers, user indicators, OLS / cointegration,
+  Fractal, trading calendars, the quickstart strategy): equal (float rounding aside) except the VWR analyzer (about
+  1e-3 relative). Known differences: data filters (`HeikinAshi`, `Renko`, `SessionFilter`, `SessionFiller` ...)
+  are accepted but not applied; a trading calendar does not end resampled bars at the session close;
+  `data.resample()` / `data.replay()` called on a data itself do nothing (`cerebro.resampledata` / `replaydata`
+  work); with `Cerebro(runonce=False)` indicators are still computed before the run, so an indicator that writes
+  into past bars (Fractal) shows the value at once.
+
+Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
+(qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
+the original (it raises). backtrader's own quirks are kept where strategies depend on them: a line read before its
+first bar counts from the end of the series (`close[-1]` on the first bar, `close[0]` in `__init__`, read the last
+bar), and Fractal writes its mark two bars back. Where backtrader raises a TypeError on a line used as a number
+(`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.
+
+## Running a strategy and a corpus
+
+`quantrolean_shims/run_freqtrade.py --file <strategy.py> --run-dir <empty folder>` runs every strategy class of one
+file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs the file as `__main__` and takes over
+the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
+(details in its docstring). Both use the bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (see
+`quantrolean_shims/bars.py`) and write `result.json`. A module the file imports that is not installed (helper files
+of the bot's own repository, other packages) becomes a placeholder, so the classes still get defined; using it is
+reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
+The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
+(`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
+folder).
+
+`tools/BotCorpus/run_corpus.py` runs a worker over every bot of a corpus, N at a time at idle priority, and
+`tools/BotCorpus/gap_report.py` lists what the shims lack (missing names, exceptions inside the shims) ranked by the
+number of bots each gap stops. The corpus itself stays outside the repository.

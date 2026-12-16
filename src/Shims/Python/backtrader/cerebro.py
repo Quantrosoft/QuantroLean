@@ -1,0 +1,445 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Cerebro: collects feeds, strategies, analyzers, observers and sizers, and runs them.
+
+The run follows backtrader's preloaded, vectorised mode: all feeds are loaded, the strategies are built (their
+indicators only describe the computation), every indicator is computed over the whole series, then the run steps
+through the union of the feeds' bar times. Each step: the feeds whose next bar has that time advance, the broker
+works the orders, order and trade notifications reach the strategy, then prenext / nextstart / next, then the
+analyzers and observers. An optimisation (optstrategy) runs its first parameter combination only."""
+from __future__ import annotations
+
+import collections
+import datetime as _dt
+import itertools
+
+import numpy as np
+
+from . import _core
+from ._core import _Ctx, Clock, MetaBase, _compute_registry, _reset_ctx, num2date
+from .broker import BackBroker
+from .feed import _ResampledData
+from .strategy import SignalStrategy, Strategy
+from .timer import Timer
+
+
+class _NoFigure:
+    """what plot() hands back: every attribute is a function that does nothing"""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+    def __iter__(self):
+        return iter([])
+
+
+class OptReturn:
+    def __init__(self, params, **kwargs):
+        self.p = self.params = params
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+class Cerebro(MetaBase):
+    params = (("preload", True), ("runonce", True), ("maxcpus", None), ("stdstats", True), ("oldbuysell", False),
+              ("oldtrades", False), ("lookahead", 0), ("exactbars", False), ("optdatas", True), ("optreturn", True),
+              ("objcache", False), ("live", False), ("writer", False), ("tradehistory", False), ("oldsync", False),
+              ("tz", None), ("cheat_on_open", False), ("broker_coo", True), ("quicknotify", False))
+
+    def __init__(self, *args, **kwargs):
+        self._broker = BackBroker()
+        self.datas = []
+        self.datasbyname = collections.OrderedDict()
+        self.strats = []
+        self.optcbs = []
+        self.observers = []
+        self.analyzers = []
+        self.indicators = []
+        self.sizers = {}
+        self.writers = []
+        self.storecbs = []
+        self.datacbs = []
+        self.signals = []
+        self.stores = []
+        self.feeds = []
+        self.runstrats = []
+        self.runningstrats = []
+        self._signal_strat = (None, (), {})
+        self._signal_concurrent = False
+        self._signal_accumulate = False
+        self._timers = []
+        self._dataid = itertools.count(1)
+        self._event_stop = False
+        self._opt = False
+        self._exactbars = 0
+        self._dorunonce = True
+        self._dopreload = True
+
+    # ------------------------------------------------------------------ setup
+    def setbroker(self, broker):
+        self._broker = broker
+        broker.cerebro = self
+        return broker
+
+    def getbroker(self):
+        return self._broker
+
+    broker = property(getbroker, setbroker)
+
+    def addstore(self, store):
+        if store not in self.stores:
+            self.stores.append(store)
+
+    def adddata(self, data, name=None):
+        if name is not None:
+            data._name = name
+        data._id = next(self._dataid)
+        data.setenvironment(self)
+        self.datas.append(data)
+        self.datasbyname[data._name] = data
+        return data
+
+    def resampledata(self, dataname, name=None, **kwargs):
+        data = _ResampledData(dataname=dataname)
+        data._ql_opts = dict(kwargs)
+        data._name = name if name is not None else getattr(dataname, "_name", "")
+        return self.adddata(data, name=name)
+
+    replaydata = resampledata
+
+    def chaindata(self, *args, **kwargs):
+        from .feeds import Chainer
+        data = Chainer(*args)
+        return self.adddata(data, name=kwargs.get("name"))
+
+    def rolloverdata(self, *args, **kwargs):
+        from .feeds import RollOver
+        data = RollOver(*args, **{k: v for k, v in kwargs.items() if k != "name"})
+        return self.adddata(data, name=kwargs.get("name"))
+
+    def addstrategy(self, strategy, *args, **kwargs):
+        self.strats.append([(strategy, args, kwargs)])
+        return len(self.strats) - 1
+
+    def optstrategy(self, strategy, *args, **kwargs):
+        """the first value of every iterable parameter (strings and single values stay as they are)"""
+        self._opt = True
+        first = {}
+        for k, v in kwargs.items():
+            if isinstance(v, (str, bytes)) or not hasattr(v, "__iter__"):
+                first[k] = v
+            else:
+                vals = list(v)
+                first[k] = vals[0] if vals else None
+        self.strats.append([(strategy, args, first)])
+        return len(self.strats) - 1
+
+    def optcallback(self, cb):
+        self.optcbs.append(cb)
+
+    def addanalyzer(self, ancls, *args, **kwargs):
+        self.analyzers.append((ancls, args, kwargs))
+
+    def addobserver(self, obscls, *args, **kwargs):
+        self.observers.append((False, obscls, args, kwargs))
+
+    def addobservermulti(self, obscls, *args, **kwargs):
+        self.observers.append((True, obscls, args, kwargs))
+
+    def addindicator(self, indcls, *args, **kwargs):
+        self.indicators.append((indcls, args, kwargs))
+
+    def addsizer(self, sizercls, *args, **kwargs):
+        self.sizers[None] = (sizercls, args, kwargs)
+
+    def addsizer_byidx(self, idx, sizercls, *args, **kwargs):
+        self.sizers[idx] = (sizercls, args, kwargs)
+
+    def addwriter(self, wrtcls, *args, **kwargs):
+        self.writers.append((wrtcls, args, kwargs))
+
+    def addcalendar(self, cal):
+        self._calendar = cal
+
+    def addtz(self, tz):
+        self.p.tz = tz
+
+    def add_signal(self, sigtype, sigcls, *sigargs, **sigkwargs):
+        self.signals.append((sigtype, sigcls, sigargs, sigkwargs))
+
+    def signal_strategy(self, stratcls, *args, **kwargs):
+        self._signal_strat = (stratcls, args, kwargs)
+
+    def signal_concurrent(self, onoff):
+        self._signal_concurrent = onoff
+
+    def signal_accumulate(self, onoff):
+        self._signal_accumulate = onoff
+
+    def addsizer_default(self, *args, **kwargs):
+        self.addsizer(*args, **kwargs)
+
+    def notify_store(self, msg, *args, **kwargs):
+        pass
+
+    def notify_data(self, data, status, *args, **kwargs):
+        pass
+
+    def notify_timer(self, timer, when, *args, **kwargs):
+        pass
+
+    def add_timer(self, when, offset=_dt.timedelta(), repeat=_dt.timedelta(), weekdays=[], weekcarry=False,
+                  monthdays=[], monthcarry=True, allow=None, tzdata=None, strats=False, cheat=False, *args,
+                  **kwargs):
+        t = Timer(len(self._timers), self, strats, when, offset, repeat, weekdays, weekcarry, monthdays,
+                  monthcarry, allow, tzdata, cheat, *args, **kwargs)
+        self._timers.append(t)
+        return t
+
+    def runstop(self):
+        self._event_stop = True
+
+    def plot(self, plotter=None, numfigs=1, iplot=True, start=None, end=None, width=16, height=9, dpi=300,
+             tight=True, use=None, **kwargs):
+        """QuantroLean draws nothing; returns one empty figure per strategy so `cerebro.plot()[0][0]` works"""
+        return [[_NoFigure()] for _ in (self.runstrats or [None])]
+
+    def save(self, *args, **kwargs):
+        pass
+
+    # ------------------------------------------------------------------ run
+    def run(self, **kwargs):
+        for k, v in kwargs.items():
+            if k in self.p._getkeys():
+                setattr(self.p, k, v)
+        if self.signals and not self.strats:
+            cls, sargs, skw = self._signal_strat
+            skw = dict(skw)
+            skw.update(signals=self.signals, _accumulate=self._signal_accumulate,
+                       _concurrent=self._signal_concurrent)
+            self.strats.append([(cls or SignalStrategy, sargs, skw)])
+        elif self.signals:
+            for entry in self.strats:
+                cls, sargs, skw = entry[0]
+                if issubclass(cls, SignalStrategy) and "signals" not in skw:
+                    skw = dict(skw, signals=self.signals)
+                    entry[0] = (cls, sargs, skw)
+        if not self.datas:
+            return []
+        strategies = self._run_once([e[0] for e in self.strats])
+        self.runstrats = strategies
+        if self._opt:
+            return [strategies]
+        return strategies
+
+    def _ql_resample_visibility(self):
+        """a resampled bar whose source is a data of the run shows on the first step of any plain data after its
+        period has ended (a later bar of another data closes it as well as the source's next bar)"""
+        plain = [d.clock.dt for d in self.datas if not isinstance(d, _ResampledData) and len(d.clock.dt)]
+        if not plain:
+            return
+        steps = np.unique(np.concatenate(plain))
+        for d in self.datas:
+            if not isinstance(d, _ResampledData) or d._ql_opts.get("_rsonly") or not len(d.clock.dt):
+                continue
+            stamps = d.lines.datetime.arr
+            pos = np.searchsorted(steps, stamps, side="right")
+            later = np.where(pos < len(steps), steps[np.minimum(pos, len(steps) - 1)], np.inf)
+            d.clock.dt[:] = np.minimum(d.clock.dt, later)
+
+    def _run_once(self, entries):
+        _reset_ctx()
+        _Ctx.cerebro = self
+        _Ctx.datas = list(self.datas)
+        for d in self.datas:
+            if isinstance(d, _ResampledData):           # its source not among the datas: bars show at their stamp
+                d._ql_opts["_rsonly"] = all(d.data is not x for x in self.datas)
+            d._ql_start()
+        self._ql_resample_visibility()
+        clocks = []
+        for d in self.datas:
+            c = d.clock
+            if all(c is not x for x in clocks):
+                clocks.append(c)
+        times = np.unique(np.concatenate([c.dt for c in clocks])) if clocks else np.array([])
+        master = Clock(times)
+        _Ctx.run_clock = master
+        _Ctx.clocks = clocks + [master]
+        broker = self._broker
+        broker.cerebro = self
+        broker.start()
+        if self.p.cheat_on_open and self.p.broker_coo and hasattr(broker, "set_coo"):
+            broker.set_coo(True)
+        strats = []
+        for idx, (cls, sargs, skwargs) in enumerate(entries):
+            strat = cls(*sargs, **skwargs)
+            dtl = strat.lines.datetime
+            if dtl.arr.shape[0] == times.shape[0]:    # not when __init__ bound it to a data's (self.datetime = ...)
+                dtl.arr[:] = times
+            for icls, iargs, ikw in self.indicators:
+                _Ctx.owners.append(strat)
+                try:
+                    icls(*iargs, **ikw)
+                finally:
+                    _Ctx.owners.pop()
+            for ancls, aargs, akw in self.analyzers:
+                strat._addanalyzer(ancls, *aargs, **akw)
+            sizer = self.sizers.get(idx, self.sizers.get(None))
+            if sizer is not None:
+                strat._addsizer(sizer[0], *sizer[1], **sizer[2])
+            if self.p.stdstats:
+                from . import observers as obs
+                strat._addobserver(False, obs.Broker)
+                strat._addobserver(True, obs.BuySell, barplot=not self.p.oldbuysell)
+                strat._addobserver(False, obs.Trades if len(strat.datas) == 1 else obs.DataTrades)
+            for multi, ocls, oargs, okw in self.observers:
+                strat._addobserver(multi, ocls, *oargs, **okw)
+            strat._tradehistoryon = strat._tradehistoryon or self.p.tradehistory
+            strats.append(strat)
+        self.runningstrats = strats
+        _compute_registry(_Ctx.registry)
+        _Ctx.stage = 2
+        for strat in strats:
+            strat._ql_periodset()
+            _Ctx.strategy = strat
+            for a in strat._ql_all_analyzers():
+                a._start()
+            for o in strat._ql_all_observers():
+                o._start()
+            strat.start()
+        self._loop(strats, master, clocks)
+        for strat in strats:
+            strat.stop()
+            for a in strat._ql_all_analyzers():
+                a._stop()
+            for o in strat._ql_all_observers():
+                o.stop()
+        broker.stop()
+        return strats
+
+    def _route_notifications(self, strats):
+        broker = self._broker
+        while True:
+            order = broker.get_notification()
+            if order is None:
+                break
+            owner = order.owner if isinstance(order.owner, Strategy) else strats[0]
+            owner._ql_addnotification(order)
+
+    def _fire_timers(self, strats, now, cheat):
+        """notify_timer with the timer's scheduled moment as `when` (not the step time)"""
+        data0 = self.datas[0] if self.datas else None
+        for t in self._timers:
+            when = t.check(now, data0) if t.cheat == cheat else None
+            if when is None:
+                continue
+            self.notify_timer(t, when, *t.args, **t.kwargs)
+            if t.strats:
+                for s in strats:
+                    s.notify_timer(t, when, *t.args, **t.kwargs)
+        for s in strats:
+            for t in s._ql_timers:
+                when = t.check(now, data0) if t.cheat == cheat else None
+                if when is not None:
+                    s.notify_timer(t, when, *t.args, **t.kwargs)
+
+    def _step_view(self, master, clocks, i, before, heads, ahead):
+        """ahead: the feeds on the new bar, the strategy, its indicators and its clock still on the previous one
+        (cheat phase and timers); else everything on the new bar"""
+        if ahead:
+            master.idx = i - 1
+            for k, c in enumerate(clocks):
+                c.idx = before[k] - 1
+                c.lead = heads[k] - before[k]
+        else:
+            master.idx = i
+            for k, c in enumerate(clocks):
+                c.lead = 0
+                c.idx = heads[k] - 1
+
+    def _loop(self, strats, master, clocks):
+        times = master.dt
+        n = len(times)
+        heads = [0] * len(clocks)
+        for c in clocks:
+            c.idx = -1
+        has_timers = bool(self._timers) or any(s._ql_timers for s in strats)
+        for i in range(n):
+            t = times[i]
+            before = list(heads)
+            for k, c in enumerate(clocks):
+                j = heads[k]
+                while j < c.length and c.dt[j] <= t:
+                    j += 1
+                heads[k] = j
+            now = num2date(t) if has_timers else None
+            if has_timers or self.p.cheat_on_open:
+                # cheat-on-open phase: the feeds already show the new bar, the strategy, its indicators and its
+                # clock still stand on the previous one
+                self._step_view(master, clocks, i, before, heads, True)
+                if has_timers:
+                    self._fire_timers(strats, now, cheat=True)
+                if self.p.cheat_on_open:
+                    for s in strats:
+                        status = s._getminperstatus()
+                        if status < 0:
+                            s.next_open()
+                        elif status == 0:
+                            s.nextstart_open()
+                        else:
+                            s.prenext_open()
+            self._step_view(master, clocks, i, before, heads, False)
+            self._broker.next()
+            self._route_notifications(strats)
+            if self._event_stop:
+                return
+            if has_timers:
+                # after the broker has filled this bar's orders, before the strategy's step: the view of the cheat
+                # phase again
+                self._step_view(master, clocks, i, before, heads, True)
+                self._fire_timers(strats, now, cheat=False)
+                self._step_view(master, clocks, i, before, heads, False)
+            for s in strats:
+                s._ql_notify()
+                status = s._getminperstatus()
+                if status < 0:
+                    s.next()
+                elif status == 0:
+                    s.nextstart()
+                else:
+                    s.prenext()
+                for a in s._ql_all_analyzers():
+                    if status < 0:
+                        a._next()
+                    elif status == 0:
+                        a._nextstart()
+                    else:
+                        a._prenext()
+                if s._ql_obs_clock is not None:
+                    s._ql_obs_clock.idx = master.idx
+                for o in s._ql_all_observers():
+                    o.next()
+                s._ql_clear()
+                if self._event_stop:
+                    return
+
+
+_core.Cerebro = Cerebro

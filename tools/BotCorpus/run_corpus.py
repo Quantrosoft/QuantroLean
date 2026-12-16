@@ -1,0 +1,132 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Run a shim worker over every bot of one platform of the corpus, one process per bot, N at a time.
+
+The worker (for freqtrade src/Shims/Python/quantrolean_shims/run_freqtrade.py) takes `--file <source> --run-dir
+<empty folder>` and writes <run-dir>/result.json; each bot runs in its own process so a strategy cannot leave state
+behind for the next one. A worker that outlives --timeout is killed and recorded as stage "timeout"; one that exits
+without a result as stage "crash" with the tail of its stderr. Processes start at idle priority, in Python's UTF-8
+mode (-X utf8).
+
+    python -I run_corpus.py --inventory <inventory.csv> --platform freqtrade --corpus <dir with <sha256>.<ext>>
+                            --worker <worker.py> --out <dir> [--workers 8] [--timeout 600] [--limit N] [--resume]
+                            [-- <extra worker args>]
+
+Output: <out>/<sha256[:12]>/result.json per bot, <out>/progress.log, <out>/done.txt at the end."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+IDLE = 0x00000040 if os.name == "nt" else 0
+
+
+def bots(inventory: Path, platform: str):
+    with open(inventory, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f, delimiter=";"):
+            if r["platform"] == platform and r["kind"] == "bot":
+                yield r
+
+
+def run_one(args, row, extra) -> dict:
+    sha = row["sha256"]
+    src = Path(args.corpus) / f"{sha}.{row['ext']}"
+    rd = Path(args.out) / sha[:12]
+    res = rd / "result.json"
+    if args.resume and res.exists():
+        return {"status": "skipped"}
+    rd.mkdir(parents=True, exist_ok=True)
+    if res.exists():
+        res.unlink()
+    # -X utf8: files the strategy opens without an encoding are UTF-8, as on the Linux and macOS machines most of
+    # the corpus was written on (Windows' default code page cannot write most non-Latin text)
+    cmd = [sys.executable, "-I", "-B", "-X", "utf8", args.worker, "--file", str(src), "--run-dir", str(rd), *extra]
+    t0 = time.time()
+    stage, tail = None, ""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=args.timeout, creationflags=IDLE)
+        if not res.exists():
+            stage, tail = "crash", (p.stderr or p.stdout or "")[-2000:]
+    except subprocess.TimeoutExpired:
+        stage = "timeout"
+    if stage:
+        res.write_text(json.dumps({"file": str(src), "status": "error", "stage": stage,
+                                   "error": {"type": stage, "msg": tail[-400:], "module": "", "where": "",
+                                             "inner": "", "strategy_line": "", "tb": tail},
+                                   "seconds": round(time.time() - t0, 2)}), encoding="utf-8")
+    try:
+        return json.loads(res.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"status": "error"}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--inventory", required=True)
+    ap.add_argument("--platform", required=True)
+    ap.add_argument("--corpus", required=True)
+    ap.add_argument("--worker", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--resume", action="store_true")
+    args, extra = ap.parse_known_args()
+    extra = [x for x in extra if x != "--"]
+    Path(args.out).mkdir(parents=True, exist_ok=True)
+    rows = list(bots(Path(args.inventory), args.platform))
+    if args.limit:
+        rows = rows[:args.limit]
+    log = open(Path(args.out) / "progress.log", "a", encoding="utf-8")
+    lock = threading.Lock()
+    counts = {"ok": 0, "error": 0, "skipped": 0, "other": 0}
+    t0 = time.time()
+    print(f"{time.strftime('%d.%m.%Y %H:%M:%S')} {args.platform}: {len(rows)} bots, {args.workers} workers",
+          file=log, flush=True)
+
+    def job(row):
+        r = run_one(args, row, extra)
+        st = r.get("status", "other")
+        with lock:
+            counts[st if st in counts else "other"] += 1
+            n = sum(counts.values())
+            if n % 100 == 0 or n == len(rows):
+                el = time.time() - t0
+                print(f"{time.strftime('%d.%m.%Y %H:%M:%S')} {n}/{len(rows)} {counts} {el / 60:.1f} min",
+                      file=log, flush=True)
+
+    with ThreadPoolExecutor(max_workers=args.workers) as ex:
+        list(ex.map(job, rows))
+    (Path(args.out) / "done.txt").write_text(json.dumps(counts), encoding="utf-8")
+    log.close()
+
+
+if __name__ == "__main__":
+    main()

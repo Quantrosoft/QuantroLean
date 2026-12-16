@@ -509,6 +509,24 @@ CoFu, first run of this algorithm): `trialsProcedures` 1, `trialsSets` 11, Sharp
 (11 evaluated sets and the stitched path). A second run of either language adds another procedure (the C# and Python
 smokes together show `trialsProcedures` 2, `ledger` 24 rows in 2 files, the same `dsr` 0.5550).
 
+## 17. Python shims over a strategy corpus (no network)
+
+Needs the corpus bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (one CSV per symbol and time frame,
+`<SYMBOL>_<tf>.csv` with `time` in Unix seconds, `open`, `high`, `low`, `close`, `volume`; see
+`src/Shims/Python/quantrolean_shims/bars.py`) and a corpus folder of strategy files `<sha256>.py` with an
+inventory CSV (`;`-separated: `sha256`, `ext`, `platform`, `kind`), both outside the repository.
+
+```
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform backtrader --corpus <folder>
+       --worker src/Shims/Python/quantrolean_shims/run_backtrader.py --out <out> --workers 8 --timeout 600
+python -I tools/BotCorpus/gap_report.py --out <out> --top 60
+```
+
+Pass: every bot has a `result.json`; `gaps.md` lists the failures grouped by exception and place. Failures with
+where = `shim` are gaps of the shims; `strategy`, `library` and `missing-module` failures are the bot's own (the
+original platform stops there as well, or a module of the bot's repository is missing). The same with
+`--platform freqtrade --worker .../run_freqtrade.py`.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

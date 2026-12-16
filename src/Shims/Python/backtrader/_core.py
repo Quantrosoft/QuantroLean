@@ -1,0 +1,930 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""The core of QuantroLean's backtrader: parameters, lines and the objects built on them.
+
+Model (own design, same behaviour as backtrader's default preload + runonce mode):
+- every data feed is loaded completely before the strategies are created; each feed has a Clock (its bars and the
+  index of the bar being processed). A line is a numpy array over its clock: line[0] is the value at the clock's
+  index, line[-1] the one before, len(line) the number of bars processed so far. Reading before the first bar or
+  past the last raises IndexError.
+- objects created while a strategy or an indicator is being built (stage 1) are registered in creation order;
+  arithmetic and comparisons between lines in stage 1 create new lines (line operations). Before the first bar
+  every registered object is computed over all bars, in creation order, so each one finds its inputs complete:
+  built-in indicators with numpy, user indicators by running their next() (or once()) bar by bar.
+- while the strategy runs (stage 2) the same operators work on the current values and return plain numbers.
+- an object's minimum period is the number of bars it needs before its first value; the strategy's next() starts
+  when every indicator it created has reached its own."""
+from __future__ import annotations
+
+import datetime as _dt
+import math
+import operator
+
+import numpy as np
+
+NAN = float("nan")
+
+
+class _Ctx:
+    stage = 1
+    owners: list = []
+    registry: list = []
+    clocks: list = []
+    datas: list = []
+    run_clock = None
+    cerebro = None
+    strategy = None
+
+
+def _reset_ctx():
+    _Ctx.stage = 1
+    _Ctx.owners = []
+    _Ctx.registry = []
+
+
+def _owner():
+    return _Ctx.owners[-1] if _Ctx.owners else None
+
+
+# ---------------------------------------------------------------------------------------------- dates
+def date2num(dt, tz=None, naive=True):
+    if isinstance(dt, _dt.date) and not isinstance(dt, _dt.datetime):
+        dt = _dt.datetime(dt.year, dt.month, dt.day)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(_dt.timezone.utc).replace(tzinfo=None)
+    rv = float(dt.toordinal())
+    rv += (dt.hour / 24.0 + dt.minute / 1440.0 + dt.second / 86400.0 + dt.microsecond / 86400000000.0)
+    return rv
+
+
+def num2date(x, tz=None, naive=True):
+    """the day number back to a datetime: hours, minutes, seconds peeled off the day fraction in turn"""
+    x = float(x)
+    ix = int(x)
+    d0 = _dt.datetime.fromordinal(ix)
+    rem = x - ix
+    hour, rem = divmod(24.0 * rem, 1)
+    minute, rem = divmod(60.0 * rem, 1)
+    second, rem = divmod(60.0 * rem, 1)
+    us = int(1e6 * rem)
+    carry = 0
+    if us < 10:                                    # float noise within 10 us of a whole second snaps to it
+        us = 0
+    elif us > 999990:
+        us, carry = 0, 1
+    d = _dt.datetime(d0.year, d0.month, d0.day, int(hour), int(minute), int(second), us)
+    if carry:
+        d += _dt.timedelta(seconds=1)
+    if tz is not None:
+        d = d.replace(tzinfo=_dt.timezone.utc).astimezone(tz)
+        if naive:
+            d = d.replace(tzinfo=None)
+    return d
+
+
+def num2time(x, tz=None, naive=True):
+    return num2date(x, tz, naive).time()
+
+
+def time2num(t):
+    return (t.hour * 3600 + t.minute * 60 + t.second + t.microsecond / 1e6) / 86400.0
+
+
+# ---------------------------------------------------------------------------------------------- parameters
+class _hybrid:
+    """a method that works on the parameters class (defaults) and on an instance (current values)"""
+
+    def __init__(self, f):
+        self.f = f
+
+    def __get__(self, obj, cls):
+        target = obj if obj is not None else cls
+        return lambda *a, **k: self.f(target, *a, **k)
+
+
+class ParamsBase:
+    _items: tuple = ()
+
+    def __init__(self, **kwargs):
+        for k, v in self._items:
+            setattr(self, k, kwargs.pop(k, v))
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+    @_hybrid
+    def _getitems(self):
+        return tuple((k, getattr(self, k)) for k, _ in self._items)
+
+    @_hybrid
+    def _getkeys(self):
+        return tuple(k for k, _ in self._items)
+
+    @_hybrid
+    def _getvalues(self):
+        return tuple(getattr(self, k) for k, _ in self._items)
+
+    @_hybrid
+    def _getpairs(self):
+        from collections import OrderedDict
+        return OrderedDict((k, getattr(self, k)) for k, _ in self._items)
+
+    @_hybrid
+    def _getkwargs(self):
+        return dict((k, getattr(self, k)) for k, _ in self._items)
+
+    @classmethod
+    def _getdefaults(cls):
+        return tuple(v for _, v in cls._items)
+
+    @_hybrid
+    def _get(self, name, default=None):
+        return getattr(self, name, default)
+
+    def isdefault(self, pname):
+        return getattr(self, pname) == dict(self._items).get(pname)
+
+    def notdefault(self, pname):
+        return not self.isdefault(pname)
+
+    def __iter__(self):
+        return iter(self._getkeys())
+
+    def __getitem__(self, k):
+        return getattr(self, k)
+
+    def __contains__(self, k):
+        return k in self._getkeys()
+
+    def __repr__(self):
+        return f"{type(self).__name__}({', '.join(f'{k}={v!r}' for k, v in self._getitems())})"
+
+
+def _param_items(decl):
+    if decl is None:
+        return []
+    if isinstance(decl, type) and issubclass(decl, ParamsBase):
+        return list(decl._items)
+    if isinstance(decl, dict):
+        return list(decl.items())
+    out = []
+    for x in decl:
+        if isinstance(x, (tuple, list)):
+            out.append((x[0], x[1] if len(x) > 1 else None))
+        else:
+            out.append((x, None))
+    return out
+
+
+def _merge_items(base, own):
+    d = dict(base)
+    order = [k for k, _ in base]
+    for k, v in own:
+        if k not in d:
+            order.append(k)
+        d[k] = v
+    return tuple((k, d[k]) for k in order)
+
+
+def _line_names(decl):
+    if decl is None:
+        return ()
+    if isinstance(decl, str):
+        return (decl,)
+    if isinstance(decl, Lines):
+        return tuple(decl._names)
+    return tuple(decl)
+
+
+class MetaParams(type):
+    def __new__(mcs, name, bases, dct):
+        own = dct.pop("params", None)
+        own_lines = dct.pop("lines", None) if "lines" in dct and not isinstance(dct.get("lines"), property) else None
+        alias = dct.get("alias", ())
+        cls = super().__new__(mcs, name, bases, dct)
+        base_items = ()
+        base_lines = ()
+        for b in bases:
+            p = getattr(b, "params", None)
+            if isinstance(p, type) and issubclass(p, ParamsBase):
+                base_items = _merge_items(base_items, p._items)
+            bl = getattr(b, "_ql_lines", None)
+            if bl:
+                base_lines = base_lines + tuple(n for n in bl if n not in base_lines)
+        items = _merge_items(base_items, _param_items(own))
+        pcls = type(f"{name}Params", (ParamsBase,), {"_items": items, **{k: v for k, v in items}})
+        cls.params = pcls
+        names = base_lines + tuple(n for n in _line_names(own_lines) if n not in base_lines)
+        cls._ql_lines = names
+        if isinstance(alias, str):
+            cls.alias = (alias,)
+        for attr in ("plotinfo", "plotlines"):
+            v = dct.get(attr)
+            if isinstance(v, dict):
+                setattr(cls, attr, PlotInfo(**v))
+        return cls
+
+    def __call__(cls, *args, **kwargs):
+        keys = cls.params._getkeys()
+        pkw = {k: kwargs.pop(k) for k in list(kwargs) if k in keys}
+        plot = {k: kwargs.pop(k) for k in list(kwargs) if k in PLOT_KEYS}
+        obj = cls.__new__(cls)
+        obj.params = obj.p = cls.params(**pkw)
+        if plot or "plotinfo" in cls.__dict__:
+            pi = PlotInfo(**getattr(cls, "plotinfo", PlotInfo()).__dict__)
+            pi.__dict__.update(plot)
+            object.__setattr__(obj, "plotinfo", pi)
+        # an indicator or observer created while the strategy runs (in next): built as in __init__ (lines, not
+        # values), owned by the running strategy, then computed over all bars at once
+        nested = _Ctx.stage == 2 and getattr(cls, "_ql_kind", None) in ("ind", "obs")
+        if nested:
+            saved = (_Ctx.registry, _Ctx.owners)
+            _Ctx.stage, _Ctx.registry = 1, []
+            _Ctx.owners = list(_Ctx.owners) or ([_Ctx.strategy] if _Ctx.strategy is not None else [])
+        try:
+            pre = getattr(obj, "_ql_pre_init", None)       # absent on classes made with with_metaclass(MetaParams, .)
+            if pre is not None:
+                args, kwargs = pre(args, kwargs)
+            try:
+                obj.__init__(*args, **kwargs)
+            finally:
+                post = getattr(obj, "_ql_post_init", None)
+                if post is not None:
+                    post()
+        finally:
+            if nested:
+                made = _Ctx.registry
+                _Ctx.registry, _Ctx.owners = saved
+                _Ctx.stage = 2
+                for o in made:
+                    o._ql_compute()
+        return obj
+
+
+PLOT_KEYS = {"plot", "plotmaster", "legendloc", "plotskip", "plotname", "subplot", "plotabove", "plotlinelabels",
+             "plotlinevalues", "plotvaluetags", "plotymargin", "plotyhlines", "plotyticks", "plothlines", "plotforce",
+             "plotylimited", "plotlines", "plotinfo"}
+
+
+class PlotInfo:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+    def _get(self, k, default=None):
+        return self.__dict__.get(k, default)
+
+    def __getattr__(self, k):
+        if k.startswith("__"):
+            raise AttributeError(k)
+        return None
+
+    def _getitems(self):
+        return tuple(self.__dict__.items())
+
+
+class MetaBase(metaclass=MetaParams):
+    def _ql_pre_init(self, args, kwargs):
+        return args, kwargs
+
+    def _ql_post_init(self):
+        pass
+
+
+# ---------------------------------------------------------------------------------------------- clock and lines
+class Clock:
+    """the bars of one timeline and the index of the bar being processed (-1 before the first). `lead` > 0 only
+    in the cheat-on-open phase: the feed's own lines already show the new bar (idx + lead) while everything
+    computed from them still stands on the previous one (idx)."""
+
+    def __init__(self, dt: np.ndarray):
+        self.dt = np.asarray(dt, dtype=float)
+        self.length = len(self.dt)
+        self.idx = -1
+        self.lead = 0
+
+
+def _is_line(x):
+    return isinstance(x, LineRoot)
+
+
+def _as_line(x):
+    if isinstance(x, LineBuffer):
+        return x
+    if isinstance(x, LineSeries):
+        return x.lines[0]
+    raise TypeError(f"not a line: {type(x).__name__}")
+
+
+def _aligned(line, clock):
+    """the values of `line` on `clock`: the same array if the line lives there, else the last value at or before
+    each bar of `clock` (lines of another timeline, e.g. a second data feed or a resampled one)"""
+    if line.clock is clock:
+        return line.arr
+    pos = np.searchsorted(line.clock.dt, clock.dt, side="right") - 1
+    out = np.full(clock.length, np.nan)
+    ok = pos >= 0
+    out[ok] = line.arr[pos[ok]]
+    return out
+
+
+class LineRoot:
+    """operators: in stage 1 they build line operations, in stage 2 they work on the current values"""
+
+    def _cur(self):
+        return self[0]
+
+    def _op(self, other, fn, r=False):
+        if _Ctx.stage == 2:
+            a = self._cur()
+            b = other._cur() if _is_line(other) else other
+            return fn(b, a) if r else fn(a, b)
+        return LineOp(fn, (other, self) if r else (self, other))
+
+    def __add__(self, o): return self._op(o, operator.add)
+    def __radd__(self, o): return self._op(o, operator.add, True)
+    def __sub__(self, o): return self._op(o, operator.sub)
+    def __rsub__(self, o): return self._op(o, operator.sub, True)
+    def __mul__(self, o): return self._op(o, operator.mul)
+    def __rmul__(self, o): return self._op(o, operator.mul, True)
+    def __truediv__(self, o): return self._op(o, _div)
+    def __rtruediv__(self, o): return self._op(o, _div, True)
+    def __floordiv__(self, o): return self._op(o, operator.floordiv)
+    def __rfloordiv__(self, o): return self._op(o, operator.floordiv, True)
+    def __mod__(self, o): return self._op(o, operator.mod)
+    def __rmod__(self, o): return self._op(o, operator.mod, True)
+    def __pow__(self, o): return self._op(o, operator.pow)
+    def __rpow__(self, o): return self._op(o, operator.pow, True)
+    def __lt__(self, o): return self._op(o, operator.lt)
+    def __le__(self, o): return self._op(o, operator.le)
+    def __gt__(self, o): return self._op(o, operator.gt)
+    def __ge__(self, o): return self._op(o, operator.ge)
+
+    def __eq__(self, o):
+        return self._op(o, operator.eq)
+
+    def __ne__(self, o):
+        return self._op(o, operator.ne)
+
+    __hash__ = object.__hash__
+
+    def __neg__(self):
+        return -self._cur() if _Ctx.stage == 2 else LineOp(operator.neg, (self,))
+
+    def __pos__(self):
+        return self._cur() if _Ctx.stage == 2 else self
+
+    def __abs__(self):
+        return abs(self._cur()) if _Ctx.stage == 2 else LineOp(abs, (self,))
+
+    def __bool__(self):
+        return bool(self._cur()) if _Ctx.stage == 2 else True
+
+    def __float__(self):
+        return float(self._cur())
+
+    def __int__(self):
+        return int(self._cur())
+
+    def __round__(self, n=None):
+        return round(self._cur(), n)
+
+    def __index__(self):
+        return int(self._cur())
+
+
+def _div(a, b):
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.true_divide(a, b)
+    return a / b
+
+
+class LineBuffer(LineRoot):
+    def __init__(self, clock: Clock, arr=None, minperiod: int = 1, name: str = ""):
+        self.clock = clock
+        self.arr = np.full(clock.length, np.nan) if arr is None else arr
+        self._minperiod = minperiod
+        self._name = name
+        self.plotinfo = PlotInfo()
+
+    # -- reading and writing
+    def _i(self, ago):
+        """the array position of `ago`. As in backtrader (its buffers read array[idx + ago]), a position before the
+        first bar counts from the end of the series: close[-1] on the first bar, or close[0] in __init__, reads the
+        last bar of the data - strategies written against backtrader run on that (the quickstart's
+        `dataclose[0] < dataclose[-1]` does on its first bar). Past the end, or more than the whole series back,
+        is an IndexError."""
+        i = self.clock.idx + int(ago)
+        n = self.arr.shape[0]
+        if i >= n or i < -n:
+            raise IndexError("array index out of range")
+        return i
+
+    def __getitem__(self, ago):
+        if isinstance(ago, slice):
+            return [self[a] for a in range(*ago.indices(0))] if ago.stop is None else \
+                [self[a] for a in range(ago.start or 0, ago.stop, ago.step or 1)]
+        return float(self.arr[self._i(ago)])
+
+    def __setitem__(self, ago, value):
+        self.arr[self._i(ago)] = value
+
+    def __len__(self):
+        return self.clock.idx + 1
+
+    def __iter__(self):
+        return iter(self.arr[:self.clock.idx + 1].tolist())
+
+    def set(self, value, ago=0):
+        self[ago] = value
+
+    def get(self, ago=0, size=1):
+        end = self.clock.idx + int(ago) + 1
+        start = end - int(size)
+        if start < 0 or end > self.arr.shape[0]:
+            return []
+        return self.arr[start:end].tolist()
+
+    def getzero(self, idx=0, size=1):
+        return self.arr[idx:idx + size].tolist()
+
+    def buflen(self):
+        return self.clock.length
+
+    def idx(self):
+        return self.clock.idx
+
+    def get_idx(self):
+        return self.clock.idx
+
+    @property
+    def array(self):
+        return self.arr
+
+    @property
+    def lines(self):
+        return Lines([self], [self._name or "line"])
+
+    def __call__(self, ago=None, size=None):
+        if ago is None:
+            return self
+        if _Ctx.stage == 2:
+            return self[ago] if size is None else self.get(ago, size)
+        return LineDelay(self, int(ago))
+
+    # -- minimum period
+    def setminperiod(self, minperiod):
+        self._minperiod = minperiod
+
+    def updateminperiod(self, minperiod):
+        self._minperiod = max(self._minperiod, minperiod)
+
+    def addminperiod(self, minperiod):
+        self._minperiod += minperiod - 1
+
+    def incminperiod(self, minperiod):
+        self._minperiod += minperiod
+
+    # -- date and time of a datetime line
+    def datetime(self, ago=0, tz=None, naive=True):
+        return num2date(self[ago], tz, naive)
+
+    def date(self, ago=0, tz=None, naive=True):
+        return num2date(self[ago], tz, naive).date()
+
+    def time(self, ago=0, tz=None, naive=True):
+        return num2date(self[ago], tz, naive).time()
+
+    def dt(self, ago=0):
+        return math.trunc(self[ago])
+
+    def tm(self, ago=0):
+        x = self[ago]
+        return x - math.trunc(x)
+
+    def tm_raw(self, ago=0):
+        return self.tm(ago)
+
+    def num2date(self, x=None, tz=None, naive=True):
+        return num2date(self[0] if x is None else x, tz, naive)
+
+    def _ql_compute(self):
+        pass
+
+    def __repr__(self):
+        return f"<line {self._name} len={len(self)}>"
+
+
+class FeedLineBuffer(LineBuffer):
+    """a line of a data feed: it reads at idx + lead of its clock (see Clock)"""
+
+    def _pos(self):
+        return self.clock.idx + self.clock.lead
+
+    def _i(self, ago):
+        i = self._pos() + int(ago)
+        n = self.arr.shape[0]
+        if i >= n or i < -n:          # before the first bar: from the end (see LineBuffer._i)
+            raise IndexError("array index out of range")
+        return i
+
+    def __len__(self):
+        return self._pos() + 1
+
+    def __iter__(self):
+        return iter(self.arr[:self._pos() + 1].tolist())
+
+    def get(self, ago=0, size=1):
+        end = self._pos() + int(ago) + 1
+        start = end - int(size)
+        if start < 0 or end > self.arr.shape[0]:
+            return []
+        return self.arr[start:end].tolist()
+
+    def idx(self):
+        return self._pos()
+
+    def get_idx(self):
+        return self._pos()
+
+
+class LineOp(LineBuffer):
+    """the result of an operator between lines (and numbers) in stage 1"""
+
+    def __init__(self, fn, operands):
+        first = next(o for o in operands if _is_line(o))
+        clock = _as_line(first).clock
+        super().__init__(clock)
+        self.fn = fn
+        self.operands = [(_as_line(o) if _is_line(o) else o) for o in operands]
+        self._minperiod = max(o._minperiod for o in self.operands if isinstance(o, LineBuffer))
+        self._ql_natmp = self._minperiod                # its own: binding it to a longer indicator keeps it
+        _register(self)
+
+    def _ql_compute(self):
+        vals = [(_aligned(o, self.clock) if isinstance(o, LineBuffer) else o) for o in self.operands]
+        with np.errstate(all="ignore"):
+            if self.fn is abs:
+                r = np.abs(vals[0])
+            elif self.fn in (operator.lt, operator.le, operator.gt, operator.ge, operator.eq, operator.ne):
+                r = self.fn(vals[0], vals[1]).astype(float)
+            else:
+                r = self.fn(*vals)
+        r = np.asarray(r, dtype=float)
+        if r.ndim == 0:
+            r = np.full(self.clock.length, float(r))
+        if self._ql_natmp > 1:
+            r[:self._ql_natmp - 1] = np.nan
+        self.arr[:] = r
+
+
+class LineDelay(LineBuffer):
+    """line(-n): the line n bars ago (line(+n): n bars ahead, as backtrader allows on preloaded data)"""
+
+    def __init__(self, line, ago):
+        line = _as_line(line)
+        super().__init__(line.clock)
+        self.src, self.ago = line, ago
+        self._minperiod = line._minperiod + max(0, -ago)
+        _register(self)
+
+    def _ql_compute(self):
+        n, a = self.clock.length, self.ago
+        out = np.full(n, np.nan)
+        if a <= 0:
+            out[-a:] = self.src.arr[:n + a] if a else self.src.arr
+        else:
+            out[:n - a] = self.src.arr[a:]
+        self.arr[:] = out
+
+
+class LineFunc(LineBuffer):
+    """a function applied element-wise over several lines: And, Or, If, Max, Min, Sum, Cmp, DivByZero ..."""
+
+    def __init__(self, fn, *args, scalar=None):
+        lines = [a for a in args if _is_line(a)]
+        if not lines:
+            raise TypeError("needs at least one line")
+        super().__init__(_as_line(lines[0]).clock)
+        self.fn, self.scalar = fn, scalar
+        self.args = [(_as_line(a) if _is_line(a) else a) for a in args]
+        self._minperiod = max(a._minperiod for a in self.args if isinstance(a, LineBuffer))
+        self._ql_natmp = self._minperiod
+        _register(self)
+
+    def _ql_compute(self):
+        vals = [(_aligned(a, self.clock) if isinstance(a, LineBuffer) else a) for a in self.args]
+        with np.errstate(all="ignore"):
+            r = np.asarray(self.fn(*vals), dtype=float)
+        if r.ndim == 0:
+            r = np.full(self.clock.length, float(r))
+        if self._ql_natmp > 1:
+            r[:self._ql_natmp - 1] = np.nan
+        self.arr[:] = r
+
+
+def _now(x):
+    return x._cur() if _is_line(x) else x
+
+
+def And(*args):
+    if _Ctx.stage == 2:
+        return all(bool(_now(a)) for a in args)
+    return LineFunc(lambda *v: np.logical_and.reduce([np.asarray(x, dtype=float) != 0 for x in v]), *args)
+
+
+def Or(*args):
+    if _Ctx.stage == 2:
+        return any(bool(_now(a)) for a in args)
+    return LineFunc(lambda *v: np.logical_or.reduce([np.asarray(x, dtype=float) != 0 for x in v]), *args)
+
+
+def If(cond, a, b):
+    if _Ctx.stage == 2:
+        return _now(a) if _now(cond) else _now(b)
+    return LineFunc(lambda c, x, y: np.where(np.asarray(c, dtype=float) != 0, x, y), cond, a, b)
+
+
+def Max(*args):
+    if _Ctx.stage == 2:
+        return max(_now(a) for a in args)
+    return LineFunc(lambda *v: np.maximum.reduce(np.broadcast_arrays(*[np.asarray(x, dtype=float) for x in v])),
+                    *args)
+
+
+def Min(*args):
+    if _Ctx.stage == 2:
+        return min(_now(a) for a in args)
+    return LineFunc(lambda *v: np.minimum.reduce(np.broadcast_arrays(*[np.asarray(x, dtype=float) for x in v])),
+                    *args)
+
+
+def Sum(*args):
+    if _Ctx.stage == 2:
+        return math.fsum(_now(a) for a in args)
+    return LineFunc(lambda *v: sum(np.asarray(x, dtype=float) for x in v), *args)
+
+
+def Any(*args):
+    return Or(*args)
+
+
+def All(*args):
+    return And(*args)
+
+
+def Cmp(a, b):
+    if _Ctx.stage == 2:
+        x, y = _now(a), _now(b)
+        return (x > y) - (x < y)
+    return LineFunc(lambda x, y: np.sign(np.asarray(x, dtype=float) - y), a, b)
+
+
+def CmpEx(a, b, r1, r2, r3):
+    if _Ctx.stage == 2:
+        x, y = _now(a), _now(b)
+        return _now(r1) if x < y else (_now(r2) if x == y else _now(r3))
+    return LineFunc(lambda x, y, p, q, s: np.where(x < y, p, np.where(x == y, q, s)), a, b, r1, r2, r3)
+
+
+def DivByZero(x, y, zero=0.0):
+    if _Ctx.stage == 2:
+        b = _now(y)
+        return _now(x) / b if b else zero
+    return LineFunc(lambda p, q: np.where(np.asarray(q, dtype=float) != 0, _div(p, q), zero), x, y)
+
+
+def DivZeroByZero(x, y, single=float("inf"), dual=0.0):
+    if _Ctx.stage == 2:
+        a, b = _now(x), _now(y)
+        return a / b if b else (dual if not a else single)
+    return LineFunc(lambda p, q: np.where(np.asarray(q, dtype=float) != 0, _div(p, q),
+                                          np.where(np.asarray(p, dtype=float) == 0, dual, single)), x, y)
+
+
+def Logic(*args):
+    return And(*args)
+
+
+def _register(obj):
+    if _Ctx.stage == 2:
+        obj._ql_compute()
+        return
+    _Ctx.registry.append(obj)
+    own = _owner()
+    if own is not None:
+        own._ql_children.append(obj)
+
+
+LineBuffer._ql_compute_all = LineBuffer._ql_compute
+
+
+class Lines:
+    """the lines of a LineSeries by name and position; assigning a line binds the name to it"""
+
+    def __init__(self, lines, names):
+        object.__setattr__(self, "_lines", list(lines))
+        object.__setattr__(self, "_names", list(names))
+
+    def __getattr__(self, name):
+        names = object.__getattribute__(self, "_names")
+        if name in names:
+            return object.__getattribute__(self, "_lines")[names.index(name)]
+        if name.startswith("line") and name[4:].isdigit():
+            return object.__getattribute__(self, "_lines")[int(name[4:])]
+        raise AttributeError(f"no line named {name}")
+
+    def __setattr__(self, name, value):
+        names = self._names
+        if name in names:
+            i = names.index(name)
+            if _is_line(value):
+                self._lines[i] = _as_line(value)
+            else:
+                self._lines[i].arr[:] = value
+            return
+        object.__setattr__(self, name, value)
+
+    def __getitem__(self, i):
+        return self._lines[i]
+
+    def __setitem__(self, i, value):
+        self._lines[i] = _as_line(value)
+
+    def __len__(self):
+        return len(self._lines)
+
+    def __iter__(self):
+        return iter(self._lines)
+
+    def getlinealiases(self):
+        return tuple(self._names)
+
+    def getlinealias(self, i):
+        return self._names[i]
+
+    def size(self):
+        return len(self._lines)
+
+    def fullsize(self):
+        return len(self._lines)
+
+    def itersize(self):
+        return iter(self._lines)
+
+
+class LineSeries(MetaBase, LineRoot):
+    """an object with lines: data feeds, indicators, strategies, observers"""
+    plotinfo = PlotInfo()
+    plotlines = PlotInfo()
+    alias = ()
+
+    def _ql_make_lines(self, clock):
+        names = list(self._ql_lines)
+        object.__setattr__(self, "lines", Lines([LineBuffer(clock, name=n) for n in names], names))
+        self.l = self.lines
+
+    @property
+    def line(self):
+        return self.lines[0]
+
+    def __getattr__(self, name):
+        if name.startswith("__") or name in ("lines", "l"):
+            raise AttributeError(name)
+        try:
+            lines = object.__getattribute__(self, "lines")
+        except AttributeError:
+            raise AttributeError(name) from None
+        if name in lines._names:
+            return getattr(lines, name)
+        if name.startswith("line") and name[4:].isdigit():
+            return lines[int(name[4:])]
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
+    def __setattr__(self, name, value):
+        lines = self.__dict__.get("lines")
+        if lines is not None and name in lines._names and _is_line(value):
+            setattr(lines, name, value)
+            return
+        object.__setattr__(self, name, value)
+
+    def _cur(self):
+        return self.lines[0][0]
+
+    def __getitem__(self, ago):
+        return self.lines[0][ago]
+
+    def __setitem__(self, ago, value):
+        self.lines[0][ago] = value
+
+    def __len__(self):
+        return len(self.lines[0])
+
+    def __call__(self, ago=None, line=-1):
+        if ago is None:
+            return self
+        return self.lines[0](ago)
+
+    @property
+    def array(self):
+        return self.lines[0].arr
+
+    def get(self, ago=0, size=1):
+        return self.lines[0].get(ago, size)
+
+    def buflen(self):
+        return self.lines[0].buflen()
+
+    def size(self):
+        return len(self.lines)
+
+    def fullsize(self):
+        return len(self.lines)
+
+    def getlinealiases(self):
+        return self.lines.getlinealiases()
+
+    @property
+    def _minperiod(self):
+        return max((ln._minperiod for ln in self.lines), default=1)
+
+    def setminperiod(self, minperiod):
+        for ln in self.lines:
+            ln._minperiod = minperiod
+
+    def updateminperiod(self, minperiod):
+        for ln in self.lines:
+            ln._minperiod = max(ln._minperiod, minperiod)
+
+    def addminperiod(self, minperiod):
+        for ln in self.lines:
+            ln._minperiod += minperiod - 1
+
+    def incminperiod(self, minperiod):
+        for ln in self.lines:
+            ln._minperiod += minperiod
+
+
+# ---------------------------------------------------------------------------------------------- data access
+_DATA_LINE = {"close", "low", "high", "open", "volume", "openinterest", "datetime"}
+
+
+class DataAccessMixin:
+    """self.data, self.datas, self.data0, self.data_close, self.data1_high, self.dnames ..."""
+
+    def _ql_data_attr(self, name):
+        datas = self.__dict__.get("datas")
+        if datas is None:
+            raise AttributeError(name)
+        if name == "data":
+            return datas[0] if datas else None
+        if name.startswith("data"):
+            rest = name[4:]
+            if rest.isdigit():
+                i = int(rest)
+                if i < len(datas):
+                    return datas[i]
+                raise AttributeError(name)
+            head, sep, line = rest.partition("_")
+            if sep and (head == "" or head.isdigit()):
+                i = int(head) if head else 0
+                if i < len(datas):
+                    d = datas[i]
+                    if line.isdigit():
+                        return d.lines[int(line)]
+                    return getattr(d, line)
+        raise AttributeError(name)
+
+
+class DotDict(dict):
+    """a dict whose keys are also attributes"""
+
+    def __getattr__(self, k):
+        if k.startswith("__"):
+            raise AttributeError(k)
+        try:
+            return self[k]
+        except KeyError:
+            raise AttributeError(k) from None
+
+
+def _compute_registry(registry):
+    for obj in registry:
+        obj._ql_compute()

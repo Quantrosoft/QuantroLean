@@ -1,0 +1,107 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""A sandbox for untrusted strategy code: an audit hook that refuses network access, new processes, native library
+loading and file changes outside the run folder. Installed after the engine has loaded its own modules; it cannot
+be removed again in the same process (audit hooks are permanent), so every strategy runs in its own worker process.
+
+A refused action raises SandboxViolation (a PermissionError) inside the strategy; the worker reports it."""
+from __future__ import annotations
+
+import os
+import sys
+
+BLOCKED = {"socket.connect", "socket.bind", "socket.getaddrinfo", "socket.gethostbyname", "socket.sendto",
+           "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile", "os.fork",
+           "os.forkpty", "ctypes.dlopen", "ctypes.dlsym", "ctypes.cdata", "_winapi.CreateProcess", "pty.spawn",
+           "webbrowser.open", "urllib.Request", "http.client.connect", "ftplib.connect", "smtplib.connect",
+           "winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "msvcrt.open_osfhandle"}
+FILE_CHANGES = {"os.remove", "os.rmdir", "os.rename", "os.replace", "os.mkdir", "os.chmod", "os.truncate",
+                "shutil.rmtree", "shutil.move", "shutil.copyfile", "os.link", "os.symlink", "os.utime"}
+
+
+class SandboxViolation(PermissionError):
+    pass
+
+
+_state = {"root": None, "events": [], "on": False}
+
+
+def _inside(path) -> bool:
+    try:
+        p = os.path.abspath(os.fsdecode(path))
+    except (TypeError, ValueError):
+        return False
+    root = _state["root"]
+    return bool(root) and (p == root or p.startswith(root + os.sep))
+
+
+def _installed_library(name) -> bool:
+    """an existing native library file of the Python installation itself (e.g. the OpenMP runtime scikit-learn
+    loads with ctypes when it is imported); a bare name or any other path stays refused"""
+    try:
+        p = os.path.abspath(os.fsdecode(name))
+    except (TypeError, ValueError):
+        return False
+    if not os.path.isabs(os.fsdecode(name)) or not os.path.isfile(p):
+        return False
+    roots = {os.path.abspath(r) for r in (sys.base_prefix, sys.prefix) if r}
+    return any(p.lower().startswith(r.lower() + os.sep) for r in roots)
+
+
+def _hook(event, args):
+    if not _state["on"]:
+        return
+    if event == "ctypes.dlopen" and args and _installed_library(args[0]):
+        return
+    if event in BLOCKED or event.startswith("os.exec") or event.startswith("os.spawn"):
+        _state["events"].append(event)
+        raise SandboxViolation(f"sandbox: {event} is not allowed for a strategy")
+    if event == "open":
+        path, mode, flags = (list(args) + [None, None, None])[:3]
+        writing = (isinstance(mode, str) and any(ch in mode for ch in "wax+")) or (
+            isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
+        if writing and isinstance(path, (str, bytes, os.PathLike)) and not _inside(path):
+            _state["events"].append(f"open-write {path}")
+            raise SandboxViolation(f"sandbox: writing {path} is not allowed (only inside the run folder)")
+        return
+    if event in FILE_CHANGES:
+        paths = [a for a in args if isinstance(a, (str, bytes, os.PathLike))]
+        if not paths or not all(_inside(p) for p in paths):
+            _state["events"].append(f"{event} {paths[:1]}")
+            raise SandboxViolation(f"sandbox: {event} outside the run folder is not allowed")
+
+
+def install(run_folder: str) -> None:
+    """refuse the actions above from now on; writes stay possible inside run_folder"""
+    _state["root"] = os.path.abspath(run_folder)
+    if not getattr(sys, "_quantrolean_sandbox", False):
+        sys.addaudithook(_hook)
+        sys._quantrolean_sandbox = True
+    _state["on"] = True
+
+
+def events() -> list:
+    return list(_state["events"])
+
+
+def suspend():
+    """the engine's own writes (the result file) after the strategy has finished"""
+    _state["on"] = False

@@ -1,0 +1,162 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""What the corpus runners (run_backtrader, run_freqtrade) share:
+
+- placeholder modules: a module the strategy file itself imports and this environment does not have (a helper file
+  next to it in its repository, an uninstalled package) becomes a placeholder, so the file's classes still get
+  defined. Every name taken from it is a class that can be imported, subclassed and passed around; calling it,
+  iterating it or indexing it raises MissingModuleError, which the runners report with the place "missing-module".
+  Imports made by libraries are left alone, so their optional-dependency checks still see ImportError.
+- installed_imports / preload: the installed libraries a file imports are imported before the sandbox, because some
+  load native parts (DLL calls) when imported, which the sandbox refuses for a strategy.
+- utf8_output: print() of any character (emoji in log lines) never fails on a Windows code page.
+- user_data: the folders a freqtrade-style strategy expects in its working folder."""
+from __future__ import annotations
+
+import ast
+import importlib.abc
+import importlib.util
+import os
+import sys
+import types
+
+
+class MissingModuleError(ImportError):
+    """a placeholder of a module this environment does not have was used"""
+
+
+class _PlaceholderMeta(type):
+    def __getattr__(cls, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return placeholder(f"{cls._ql_name}.{name}")
+
+    def __call__(cls, *args, **kwargs):
+        raise MissingModuleError(f"{cls._ql_name}: module {cls._ql_module} is not available")
+
+    def __getitem__(cls, key):
+        raise MissingModuleError(f"{cls._ql_name}[...]: module {cls._ql_module} is not available")
+
+    def __iter__(cls):
+        raise MissingModuleError(f"{cls._ql_name}: module {cls._ql_module} is not available")
+
+
+def placeholder(name: str):
+    return _PlaceholderMeta(name.rsplit(".", 1)[-1], (), {"_ql_name": name, "_ql_module": name.split(".")[0]})
+
+
+class _PlaceholderModule(types.ModuleType):
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return placeholder(f"{self.__name__}.{name}")
+
+
+class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """last on sys.meta_path: answers imports of the strategy file nobody else can find (listed in `used`)"""
+
+    def __init__(self, file: str):
+        self.file = os.path.abspath(file)
+        self.used = []
+
+    def _from_strategy(self) -> bool:
+        f = sys._getframe(2)
+        while f is not None:
+            name = f.f_code.co_filename
+            if not name.startswith("<frozen") and "importlib" not in name:
+                return os.path.abspath(name) == self.file
+            f = f.f_back
+        return False
+
+    def find_spec(self, fullname, path=None, target=None):
+        if not self._from_strategy():
+            return None
+        return importlib.util.spec_from_loader(fullname, self, is_package=True)
+
+    def create_module(self, spec):
+        m = _PlaceholderModule(spec.name)
+        m.__path__, m.__all__ = [], []
+        self.used.append(spec.name)
+        return m
+
+    def exec_module(self, module):
+        pass
+
+
+def install_missing_finder(file: str) -> MissingFinder:
+    finder = MissingFinder(file)
+    sys.meta_path.append(finder)
+    return finder
+
+
+def installed_imports(text: str, own_packages) -> list:
+    """the installed modules the file imports at any depth (read with ast, nothing of the file runs), the shim
+    packages left out"""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.append(node.module)
+    out = []
+    for name in dict.fromkeys(names):
+        if name.split(".")[0] in own_packages:
+            continue
+        try:
+            if importlib.util.find_spec(name.split(".")[0]) is None:
+                continue
+            if "." in name and importlib.util.find_spec(name) is None:
+                continue
+        except (ImportError, ValueError, AttributeError):
+            continue
+        out.append(name)
+    return out
+
+
+def preload(text: str, own_packages) -> None:
+    for name in installed_imports(text, own_packages):
+        try:
+            __import__(name)
+            if name == "matplotlib":
+                __import__("matplotlib.pyplot")
+        except Exception:  # noqa: BLE001 - broken here: the strategy's own import reports it
+            pass
+
+
+def utf8_output() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+USER_DATA = ("data", "csvs", "logs", "models", "strategies", "notebooks", "plot", "backtest_results",
+             "hyperopt_results", "freqaimodels", "hyperopts")
+
+
+def user_data(run_dir: str) -> None:
+    for sub in USER_DATA:
+        os.makedirs(os.path.join(run_dir, "user_data", sub), exist_ok=True)
