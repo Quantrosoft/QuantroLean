@@ -803,5 +803,101 @@ namespace QuantroLean.Mql.Runtime
         public const int TIME_DATE = 1;
         public const int TIME_MINUTES = 2;
         public const int TIME_SECONDS = 4;
+
+        // ENUM_LINE_STYLE - plot/object line styles.
+        public const int STYLE_SOLID = 0;
+        public const int STYLE_DASH = 1;
+        public const int STYLE_DOT = 2;
+        public const int STYLE_DASHDOT = 3;
+        public const int STYLE_DASHDOTDOT = 4;
+
+        // ENUM_DRAW_TYPE - how an indicator buffer is drawn.
+        public const int DRAW_NONE = 0;
+        public const int DRAW_LINE = 1;
+        public const int DRAW_SECTION = 2;
+        public const int DRAW_HISTOGRAM = 3;
+        public const int DRAW_HISTOGRAM2 = 4;
+        public const int DRAW_ARROW = 5;
+        public const int DRAW_ZIGZAG = 6;
+        public const int DRAW_FILLING = 7;
+        public const int DRAW_BARS = 8;
+        public const int DRAW_CANDLES = 9;
+        public const int DRAW_COLOR_LINE = 10;
+        public const int DRAW_COLOR_SECTION = 11;
+        public const int DRAW_COLOR_HISTOGRAM = 12;
+        public const int DRAW_COLOR_HISTOGRAM2 = 13;
+        public const int DRAW_COLOR_ARROW = 14;
+        public const int DRAW_COLOR_ZIGZAG = 15;
+        public const int DRAW_COLOR_BARS = 16;
+        public const int DRAW_COLOR_CANDLES = 17;
+
+        // ENUM_PLOT_PROPERTY - the entries missing from the family defined above.
+        public const int PLOT_EMPTY_VALUE = 11;
+        public const int PLOT_LABEL = 12;
+
+        // ENUM_CHART_PROPERTY - ChartSetInteger/Double/String properties.
+        public const int CHART_SHOW = 1;
+        public const int CHART_IS_OBJECT = 2;
+        public const int CHART_BRING_TO_TOP = 3;
+        public const int CHART_MOUSE_SCROLL = 4;
+        public const int CHART_EVENT_MOUSE_WHEEL = 5;
+        public const int CHART_EVENT_MOUSE_MOVE = 6;
+        public const int CHART_EVENT_OBJECT_CREATE = 7;
+        public const int CHART_EVENT_OBJECT_DELETE = 8;
+        public const int CHART_MODE = 9;
+        public const int CHART_FOREGROUND = 10;
+        public const int CHART_SHIFT = 11;
+        public const int CHART_AUTOSCROLL = 12;
+        public const int CHART_SCALE = 14;
+        public const int CHART_SHOW_GRID = 23;
+        public const int CHART_CONTEXT_MENU = 45;
+        public const int CHART_COLOR_BACKGROUND = 100;
+        public const int CHART_COLOR_FOREGROUND = 101;
+        public const int CHART_WIDTH_IN_BARS = 109;
+        public const int CHART_WIDTH_IN_PIXELS = 110;
+        public const int CHART_HEIGHT_IN_PIXELS = 111;
+        public const int CHART_VISIBLE_BARS = 120;
+        public const int CHART_WINDOWS_TOTAL = 121;
+        public const int CHART_FIRST_VISIBLE_BAR = 123;
+        public const int CHART_WINDOW_HANDLE = 125;
+        public const int CHART_PRICE_MIN = 131;
+        public const int CHART_PRICE_MAX = 132;
+
+        // ENUM_COPY_TICKS flags for CopyTicks/CopyTicksRange.
+        public const int COPY_TICKS_INFO = 1;
+        public const int COPY_TICKS_TRADE = 2;
+        public const int COPY_TICKS_ALL = 3;
+
+        // MQL4 indicator line modes and price constants.
+        public const int MODE_UPPER = 1;
+        public const int MODE_LOWER = 2;
+        public const int MODE_GATORJAW = 1;
+        public const int MODE_GATORTEETH = 2;
+        public const int MODE_GATORLIPS = 3;
+        public const int BASE_LINE = 0;
+        public const int GATORJAW_LINE = 0;
+        public const int GATORTEETH_LINE = 1;
+        public const int GATORLIPS_LINE = 2;
+
+        // ENUM_SYMBOL_ORDER_MODE flags (SYMBOL_ORDER_MODE is a bit mask of the allowed order types).
+        public const int SYMBOL_ORDER_MARKET = 1;
+        public const int SYMBOL_ORDER_LIMIT = 2;
+        public const int SYMBOL_ORDER_STOP = 4;
+        public const int SYMBOL_ORDER_STOP_LIMIT = 8;
+        public const int SYMBOL_ORDER_SL = 16;
+        public const int SYMBOL_ORDER_TP = 32;
+        public const int SYMBOL_ORDER_CLOSEBY = 64;
+
+        // Object type query and the MQL4 "all timeframes" visibility flag.
+        public const int OBJPROP_TYPE = 1024;
+        public const int OBJ_ALL_PERIODS = -1;
+        public const int OBJ_NO_PERIODS = 0;
+
+        // The null color under the MQL5 and the C-style spellings (clrNONE is in MqlColors).
+        public const int CLR_NONE = -1;
+
+        // Win32 constants some EAs declare for user32/kernel32 imports.
+        public const int MB_OK = 0;
+        public const int FW_DONTCARE = 0;
     }
 }
