@@ -318,8 +318,53 @@ class VbtAccessor:
         return pd.DataFrame(np.column_stack(arrays), index=df.index, columns=idx)
 
     def concat(self, *others, keys=None, **k):
-        parts = [self._obj] + list(others)
-        return pd.concat(parts, axis=1, keys=keys)
+        """as vectorbt: every object becomes a frame first (a Series one column named after it, widened to the
+        columns of a wider frame among the objects), then the frames are put side by side with `keys` as the
+        outermost column level; plain columns that are all 0 are renumbered"""
+        objs = [self._obj] + [getattr(o, "_obj", o) for o in others]
+        index = next((o.index for o in objs if isinstance(o, (pd.Series, pd.DataFrame))), None)
+        wide = next((o.columns for o in objs if isinstance(o, pd.DataFrame) and o.shape[1] > 1), None)
+        frames = []
+        for o in objs:
+            if isinstance(o, pd.DataFrame):
+                frames.append(o)
+                continue
+            if isinstance(o, pd.Series):
+                vals, ix, name = o.to_numpy(), o.index, (o.name if o.name is not None else 0)
+            else:
+                vals = np.asarray(o)
+                ix = index if index is not None and vals.ndim >= 1 and len(vals) == len(index) else None
+                if vals.ndim == 2:
+                    frames.append(pd.DataFrame(vals, index=ix))
+                    continue
+                name = 0
+            if wide is not None:
+                frames.append(pd.DataFrame(np.repeat(np.asarray(vals).reshape(-1, 1), len(wide), axis=1), index=ix,
+                                           columns=wide))
+            else:
+                frames.append(pd.DataFrame({name: vals}, index=ix))
+        out = pd.concat(frames, axis=1, keys=keys)
+        if not isinstance(out.columns, pd.MultiIndex) and len(out.columns) and all(c == 0 for c in out.columns):
+            out.columns = pd.RangeIndex(len(out.columns))
+        return out
+
+    def _on_index(self, fn, axis=1, inplace=False):
+        """as vectorbt's apply_on_index: fn on the columns (axis 1) or the index (axis 0); in place or on a copy"""
+        o = self._obj
+        if axis == 1 and isinstance(o, pd.Series):
+            new = fn(pd.Index([o.name]))
+            if inplace:
+                o.name = new[0] if len(new) else o.name
+                return None
+            c = o.copy()
+            c.name = new[0] if len(new) else o.name
+            return c
+        target = o if inplace else o.copy()
+        if axis == 1:
+            target.columns = fn(target.columns)
+        else:
+            target.index = fn(target.index)
+        return None if inplace else target
 
     def unstack_to_df(self, index_levels=0, column_levels=1, symmetric=False, **k):
         o = self._obj
@@ -330,23 +375,44 @@ class VbtAccessor:
     def unstack_to_array(self, **k):
         return self.unstack_to_df(**k).to_numpy()
 
-    def drop_levels(self, levels, **k):
-        o = self._obj.copy()
-        o.columns = o.columns.droplevel(levels)
-        return o
+    def drop_levels(self, levels, axis=1, inplace=False, strict=True):
+        """as vectorbt: an index with one level stays as it is; strict=False drops only the levels that exist and
+        never the last one"""
+        def fn(ix):
+            if not isinstance(ix, pd.MultiIndex):
+                return ix
+            if strict:
+                return ix.droplevel(levels)
+            todo = set()
+            for lv in ((levels,) if isinstance(levels, (int, str)) else levels):
+                if lv in ix.names or (isinstance(lv, int) and (0 <= lv < ix.nlevels or lv == -1)):
+                    todo.add(lv)
+            return ix.droplevel(list(todo)) if len(todo) < ix.nlevels else ix
+        return self._on_index(fn, axis, inplace)
 
-    def rename_levels(self, mapper, **k):
-        o = self._obj.copy()
-        o.columns = o.columns.rename(mapper if not isinstance(mapper, dict) else
-                                     [mapper.get(n, n) for n in o.columns.names])
-        return o
+    def rename_levels(self, name_dict, axis=1, inplace=False, strict=True):
+        """as vectorbt: {old name: new name}; a name that is not a level raises unless strict=False"""
+        def fn(ix):
+            if not isinstance(name_dict, dict):
+                return ix.rename(name_dict)
+            for old, new in name_dict.items():
+                if isinstance(ix, pd.MultiIndex) and old in ix.names:
+                    ix = ix.rename(new, level=old)
+                elif not isinstance(ix, pd.MultiIndex) and ix.name == old:
+                    ix = ix.rename(new)
+                elif strict:
+                    raise KeyError(f"Level '{old}' not found")
+            return ix
+        return self._on_index(fn, axis, inplace)
 
-    def stack_index(self, index, on_top=True, **k):
-        o = self._obj.copy()
-        vals = list(index) if not isinstance(index, pd.Index) else index
-        o.columns = pd.MultiIndex.from_arrays([vals, o.columns]) if on_top else pd.MultiIndex.from_arrays(
-            [o.columns, vals])
-        return o
+    def stack_index(self, index, on_top=True, axis=1, inplace=False, **k):
+        """as vectorbt: the levels side by side with its rules for repeated and redundant levels (_stack_indexes)"""
+        from .indicators.factory import _stack_indexes
+
+        def fn(ix):
+            vals = index if isinstance(index, pd.Index) else pd.Index(list(index))
+            return _stack_indexes(vals, ix) if on_top else _stack_indexes(ix, vals)
+        return self._on_index(fn, axis, inplace)
 
     def select_levels(self, levels, **k):
         o = self._obj.copy()
