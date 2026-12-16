@@ -199,7 +199,21 @@ namespace QuantroLean.Mql.Runtime
         public const int ACCOUNT_LOGIN = 0;
         public const int ACCOUNT_TRADE_MODE = 32;
         public const int ACCOUNT_LEVERAGE = 35;
+        public const int ACCOUNT_TRADE_ALLOWED = 37;
+        public const int ACCOUNT_TRADE_EXPERT = 38;
         public const int ACCOUNT_MARGIN_MODE = 43;
+
+        // ENUM_PLOT_PROPERTY_INTEGER - indicator plot properties (PlotIndexSetInteger).
+        public const int PLOT_ARROW = 1;
+        public const int PLOT_ARROW_SHIFT = 2;
+        public const int PLOT_DRAW_BEGIN = 3;
+        public const int PLOT_DRAW_TYPE = 4;
+        public const int PLOT_SHOW_DATA = 5;
+        public const int PLOT_SHIFT = 6;
+        public const int PLOT_LINE_STYLE = 7;
+        public const int PLOT_LINE_WIDTH = 8;
+        public const int PLOT_COLOR_INDEXES = 9;
+        public const int PLOT_LINE_COLOR = 10;
         public const int ACCOUNT_CURRENCY_DIGITS = 44;
 
         // ENUM_TERMINAL_INFO_INTEGER - int/long properties of the terminal.
@@ -338,6 +352,11 @@ namespace QuantroLean.Mql.Runtime
         public const int DEAL_TYPE_BUY = 0;
         public const int DEAL_TYPE_SELL = 1;
         public const int DEAL_TYPE_BALANCE = 2;
+        public const int DEAL_TYPE_CREDIT = 3;
+        public const int DEAL_TYPE_CHARGE = 4;
+        public const int DEAL_TYPE_CORRECTION = 5;
+        public const int DEAL_TYPE_BONUS = 6;
+        public const int DEAL_TYPE_COMMISSION = 7;
         public const int DEAL_ENTRY_IN = 0;
         public const int DEAL_ENTRY_OUT = 1;
         public const int DEAL_ENTRY_INOUT = 2;

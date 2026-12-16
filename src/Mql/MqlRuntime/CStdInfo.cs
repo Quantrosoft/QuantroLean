@@ -60,6 +60,8 @@ namespace QuantroLean.Mql.Runtime
 
         public bool Select(string symbol) => Env.PositionSelect(symbol);
         public bool SelectByMagic(string symbol, long magic) => Env.PositionSelect(symbol);
+        public bool SelectByIndex(int index) => Env.PositionSelect(Env.PositionGetSymbol(index));
+        public bool SelectByTicket(long ticket) => false;   // NOT-WIRED: no by-ticket position state yet
 
         public int PositionType() => (int)Env.PositionGetInteger(MqlEnums.POSITION_TYPE);
         public long Magic() => Env.PositionGetInteger(MqlEnums.POSITION_MAGIC);
@@ -92,5 +94,66 @@ namespace QuantroLean.Mql.Runtime
         /// <summary>The free margin that would remain after opening the order; negative means not enough money.</summary>
         public double FreeMarginCheck(string symbol, int orderType, double volume, double price) =>
             FreeMargin() - Env.OrderCalcMargin(orderType, symbol, volume, price);
+    }
+
+    /// <summary>MQL5 <c>CDealInfo</c> (Trade\DealInfo.mqh): a deal from the trade history. NOT-WIRED: no history yet.</summary>
+    public class CDealInfo
+    {
+        public bool SelectByIndex(int index) => false;
+        public long Ticket() => 0;
+        public int DealType() => 0;          // ENUM_DEAL_TYPE
+        public int Entry() => 0;             // ENUM_DEAL_ENTRY
+        public double Profit() => 0.0;
+        public double Price() => 0.0;
+        public double Volume() => 0.0;
+        public double Swap() => 0.0;
+        public double Commission() => 0.0;
+        public long Magic() => 0;
+        public long PositionId() => 0;
+        public long Time() => 0;
+        public string Symbol() => "";
+        public string Comment() => "";
+        public long InfoInteger(int propId) => 0;
+        public double InfoDouble(int propId) => 0.0;
+        public string InfoString(int propId) => "";
+    }
+
+    /// <summary>MQL5 <c>COrderInfo</c> (Trade\OrderInfo.mqh): a pending order. NOT-WIRED: no order state yet.</summary>
+    public class COrderInfo
+    {
+        public bool Select(long ticket) => false;
+        public bool SelectByIndex(int index) => false;
+        public long Ticket() => 0;
+        public int OrderType() => 0;         // ENUM_ORDER_TYPE
+        public int State() => 0;             // ENUM_ORDER_STATE
+        public long Magic() => 0;
+        public long TimeSetup() => 0;
+        public long TimeExpiration() => 0;
+        public double VolumeInitial() => 0.0;
+        public double VolumeCurrent() => 0.0;
+        public double PriceOpen() => 0.0;
+        public double PriceCurrent() => 0.0;
+        public double StopLoss() => 0.0;
+        public double TakeProfit() => 0.0;
+        public string Symbol() => "";
+        public string Comment() => "";
+        public long InfoInteger(int propId) => 0;
+        public double InfoDouble(int propId) => 0.0;
+        public string InfoString(int propId) => "";
+    }
+
+    /// <summary>MQL5 <c>CMoneyFixedMargin</c> (Expert\Money\MoneyFixedMargin.mqh): position sizing by a fixed margin
+    /// percentage. NOT-WIRED sizing: returns the symbol's minimum lot until the broker/money manager is wired.</summary>
+    public class CMoneyFixedMargin
+    {
+        private static IMqlEnvironment Env => MqlRuntimeContext.Current;
+        private double _percent = 10.0;
+        private string _symbol = "";
+
+        public bool Init(object symbol, int period, double point) { return true; }
+        public double Percent() => _percent;
+        public void Percent(double percent) => _percent = percent;
+        public double CheckOpenLong(double price, double sl) => Env.SymbolInfoDouble(_symbol, MqlEnums.SYMBOL_VOLUME_MIN);
+        public double CheckOpenShort(double price, double sl) => Env.SymbolInfoDouble(_symbol, MqlEnums.SYMBOL_VOLUME_MIN);
     }
 }

@@ -111,6 +111,7 @@ namespace QuantroLean.Mql.CodeGen
             ["CopyTime"] = new[] { 4 },
             ["ZeroMemory"] = new[] { 0 },
             ["ArrayRemove"] = new[] { 0 },
+            ["ArrayFree"] = new[] { 0 },
             ["SymbolInfoTick"] = new[] { 1 },
             ["SymbolInfoSessionTrade"] = new[] { 3, 4 },
             ["SymbolInfoSessionQuote"] = new[] { 3, 4 },

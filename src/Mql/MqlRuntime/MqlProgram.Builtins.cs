@@ -322,6 +322,43 @@ namespace QuantroLean.Mql.Runtime
         protected bool PositionSelectByTicket(long ticket) => false;
         protected bool OrderSelect(long ticket) => false;
 
+        // ---- Trade history (MQL5) -------------------------------------------------------------------------------
+        // The deal-history selectors live in MqlProgram.cs (they delegate to the environment); these are the rest,
+        // NOT-WIRED until a history is kept (so selection reports empty but every history EA compiles).
+        protected bool HistorySelectByPosition(long positionId) => false;
+        protected bool HistoryDealSelect(long ticket) => false;
+        protected int HistoryOrdersTotal() => 0;
+        protected long HistoryOrderGetTicket(int index) => 0;
+        protected bool HistoryOrderSelect(long ticket) => false;
+        protected long HistoryOrderGetInteger(long ticket, int propId) => 0;
+        protected double HistoryOrderGetDouble(long ticket, int propId) => 0.0;
+        protected string HistoryOrderGetString(long ticket, int propId) => "";
+
+        // ---- Chart object API (NOT-WIRED: charts are a stub, like NinjaTrader's drawing in the NinjaShim) --------
+        protected bool ObjectCreate(long chartId, string name, int type, int subWindow, long time1, double price1,
+            long time2 = 0, double price2 = 0, long time3 = 0, double price3 = 0) => true;
+        protected bool ObjectDelete(long chartId, string name) => true;
+        protected int ObjectsDeleteAll(long chartId, int subWindow = -1, int type = -1) => 0;
+        protected int ObjectsDeleteAll(long chartId, string prefix, int subWindow = -1, int type = -1) => 0;
+        protected bool ObjectSetInteger(long chartId, string name, int propId, long value) => true;
+        protected bool ObjectSetInteger(long chartId, string name, int propId, int modifier, long value) => true;
+        protected bool ObjectSetDouble(long chartId, string name, int propId, double value) => true;
+        protected bool ObjectSetString(long chartId, string name, int propId, string value) => true;
+        protected long ObjectGetInteger(long chartId, string name, int propId, int modifier = 0) => 0;
+        protected double ObjectGetDouble(long chartId, string name, int propId, int modifier = 0) => 0.0;
+        protected string ObjectGetString(long chartId, string name, int propId, int modifier = 0) => "";
+        protected bool ObjectMove(long chartId, string name, int pointIndex, long time, double price) => true;
+        protected int ObjectFind(long chartId, string name) => -1;
+        protected string ObjectName(long chartId, int index, int subWindow = -1, int type = -1) => "";
+        protected int ObjectsTotal(long chartId, int subWindow = -1, int type = -1) => 0;
+
+        // ---- Account / tester / misc built-ins ------------------------------------------------------------------
+        protected string AccountInfoString(int propId) => "";   // NOT-WIRED: ACCOUNT_NAME/COMPANY/CURRENCY/SERVER
+        protected double TesterStatistics(int statId) => 0.0;
+        protected static void ArrayFree<T>(ref T[] array) => array = System.Array.Empty<T>();
+        protected int Digits() => _Digits;
+        protected double Point() => _Point;
+
         // ---- ZeroMemory: MQL fills a variable with zeroes ------------------------------------------------------
         protected static void ZeroMemory<T>(ref T variable) => variable = default;
 
