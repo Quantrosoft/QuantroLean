@@ -125,7 +125,7 @@ class Cerebro(MetaBase):
         self._timers = []
         self._dataid = itertools.count(1)
         self._event_stop = False
-        self._opt = False
+        self._dooptimize = False
         self._exactbars = 0
         self._dorunonce = True
         self._dopreload = True
@@ -163,7 +163,9 @@ class Cerebro(MetaBase):
 
     def replaydata(self, dataname, name=None, **kwargs):
         """as resampledata (a run in next mode)"""
-        return self.resampledata(dataname, name=name, **kwargs)
+        data = self.resampledata(dataname, name=name, **kwargs)
+        data._ql_replay = True
+        return data
 
     def _disable_runonce(self):
         """backtrader's switch to next mode (an indicator that needs it, such as Heikin-Ashi)"""
@@ -191,7 +193,7 @@ class Cerebro(MetaBase):
     def optstrategy(self, strategy, *args, **kwargs):
         """every combination of the iterable arguments (itertools.product, the last parameter varies fastest); run()
         runs each combination as a run of its own"""
-        self._opt = True
+        self._dooptimize = True
         keys = list(kwargs)
         optargs = list(itertools.product(*self._ql_iterize(args)))
         optkwargs = [dict(zip(keys, vals)) for vals in itertools.product(*self._ql_iterize(kwargs.values()))]
@@ -293,15 +295,15 @@ class Cerebro(MetaBase):
         self.runstrats = []
         for combo in itertools.product(*self.strats):  # one run per combination (optstrategy), else one run
             strategies = self._run_once(list(combo))
-            if self._opt and self.p.optreturn:
+            if self._dooptimize and self.p.optreturn:
                 strategies = [OptReturn(s.params, analyzers=s.analyzers, strategycls=type(s)) for s in strategies]
             self.runstrats.append(strategies)
-            if self._opt:
+            if self._dooptimize:
                 for cb in self.optcbs:
                     cb(strategies)
             else:
                 break
-        if not self._opt:
+        if not self._dooptimize:
             return self.runstrats[0] if self.runstrats else []
         return self.runstrats
 
@@ -344,6 +346,7 @@ class Cerebro(MetaBase):
         for d in self.datas:
             if isinstance(d, _ResampledData):           # its source not among the datas: bars show at their stamp
                 d._ql_opts["_rsonly"] = all(d.data is not x for x in self.datas)
+                d._ql_later_run()                       # its filter as the last run left it
             d._ql_start()
         self._ql_resample_visibility()
         clocks = []
@@ -401,6 +404,9 @@ class Cerebro(MetaBase):
             for o in strat._ql_all_observers():
                 o._start()
             strat.start()
+        for d in self.datas:        # a replay filter left inside a bar: backtrader's first update of this run fails
+            if isinstance(d, _ResampledData) and d._ql_fail:
+                raise IndexError("array assignment index out of range")
         if self._dorunonce:
             _core._ql_freeze(strats)
         _Ctx.frozen = self._dorunonce
@@ -424,7 +430,7 @@ class Cerebro(MetaBase):
             if order is None:
                 break
             owner = order.owner if isinstance(order.owner, Strategy) else strats[0]
-            owner._ql_addnotification(order)
+            owner._ql_addnotification(order, quick=self.p.quicknotify)
 
     def _fire_timers(self, strats, now, cheat):
         """notify_timer with the timer's scheduled moment as `when` (not the step time)"""
@@ -488,7 +494,14 @@ class Cerebro(MetaBase):
                             s.prenext_open()
             self._step_view(master, clocks, i, before, heads, False)
             self._broker.next()
-            self._route_notifications(strats)
+            if self.p.quicknotify:
+                # backtrader hands each notification over as the broker gives it out, before the strategy steps
+                # (cerebro.py _brokernotify): len(self) and the indicators still stand on the previous bar
+                self._step_view(master, clocks, i, before, heads, True)
+                self._route_notifications(strats)
+                self._step_view(master, clocks, i, before, heads, False)
+            else:
+                self._route_notifications(strats)
             if self._event_stop:
                 return
             if has_timers:
@@ -517,7 +530,7 @@ class Cerebro(MetaBase):
                     s._ql_obs_clock.idx = master.idx
                 for o in s._ql_all_observers():
                     o.next()
-                s._ql_clear()
+                s.clear()          # a strategy of its own clear() replaces this, as in backtrader
                 if self._event_stop:
                     return
 

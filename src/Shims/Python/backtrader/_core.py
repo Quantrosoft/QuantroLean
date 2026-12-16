@@ -673,7 +673,7 @@ class LineBuffer(LineRoot):
 
     def __call__(self, ago=None, size=None):
         if ago is None or isinstance(ago, LineRoot):
-            return self if _Ctx.stage == 2 else _couple(self)
+            return self if _Ctx.stage == 2 else _couple(self, ago)
         if _Ctx.stage == 2:
             return self[ago] if size is None else self.get(ago, size)
         return (_LineDelay if int(ago) <= 0 else _LineForward)(self, int(ago))
@@ -764,6 +764,7 @@ class LineOp(LineBuffer):
         _register(self)
 
     def _ql_compute(self):
+        self._ql_operand_check()
         vals = [(_aligned(o, self.clock) if isinstance(o, LineBuffer) else o) for o in self.operands]
         with np.errstate(all="ignore"):
             if self.fn is abs:
@@ -779,6 +780,16 @@ class LineOp(LineBuffer):
         if self._ql_natmp > 1:
             r[:self._ql_natmp - 1] = np.nan
         self.arr[:] = r
+
+    def _ql_operand_check(self):
+        """backtrader computes an operation bar by bar on Python floats: an operand that is no number (the array of
+        past values `line.get()` gives in __init__, a string, None) fails on the first bar computed with Python's
+        TypeError ('>' not supported between instances of 'float' and 'array.array')"""
+        if len(self.operands) != 2 or self.clock.length < max(self._ql_natmp, 1):
+            return
+        if all(isinstance(o, (LineBuffer, int, float, np.number, np.ndarray)) for o in self.operands):
+            return
+        self.fn(*[(1.0 if isinstance(o, LineBuffer) else o) for o in self.operands])
 
     def _ql_zero_check(self, vals):
         """backtrader computes an operation bar by bar on Python floats from its minimum period on (linebuffer.py
@@ -866,7 +877,16 @@ class LineFunc(LineBuffer):
     def _ql_compute(self):
         vals = [(_aligned(a, self.clock) if isinstance(a, LineBuffer) else a) for a in self.args]
         with np.errstate(all="ignore"):
-            r = np.asarray(self.fn(*vals), dtype=float)
+            r = self.fn(*vals)
+        try:
+            r = np.asarray(r, dtype=float)
+        except ValueError:
+            # backtrader writes each value into its float array: a string chosen there (bt.If(c, 'Unknown', x)) is
+            # a TypeError
+            bad = next((a for a in self.args if isinstance(a, (str, bytes))), None)
+            if bad is None:
+                raise
+            raise TypeError(f"must be real number, not {type(bad).__name__}") from None
         if r.ndim == 0:
             r = np.full(self.clock.length, float(r))
         if self._ql_natmp > 1:
@@ -940,24 +960,61 @@ def _ql_freeze(strats):
             ln._pos = functools.partial(_frozen_pos, ln)
 
 
-def _couple(obj):
-    """backtrader's LinesCoupler (ind(), data.close(), ind(data0)): the object on the owner's clock. backtrader computes
-    couplers only in next mode - runonce=False, exactbars, a resampled, replayed or live data, a Heikin-Ashi
-    indicator - and in its default vectorised mode leaves them NaN from the first bar to the last (its source says so:
-    "Will only work when runonce=False"). QuantroLean reads every object on its own data's clock, so in next mode the
-    object is used as it is; in vectorised mode the result is an object with the same lines, all NaN."""
-    if not _ql_runonce():
-        return obj
+class _ClockedLine(LineBuffer):
+    """a coupler's line on a clock other than its source's: in next mode the source's last value at or before each
+    bar of that clock (backtrader's coupler takes the source's value whenever the source has grown), in vectorised
+    mode NaN (see _couple)"""
+
+    def __init__(self, src, clock):
+        super().__init__(clock, minperiod=src._minperiod, name=getattr(src, "_name", ""))
+        self._src = src
+        _register(self)
+
+    def _ql_compute(self):
+        self.arr[:] = np.nan if _ql_runonce() else _aligned(self._src, self.clock)
+
+
+def _coupler_clock(obj, clock_obj=None):
+    """the clock backtrader's coupler runs on (lineiterator.LinesCoupler): the one given (ind(data0)); for a single
+    line, and for a data feed, the owner's; for an indicator its data's - and when that data is a resampled copy of
+    another data of the run (backtrader resamples a clone of a data it already has, and the coupler takes the
+    clone's .data) that other data's"""
+    if clock_obj is not None:
+        return _as_line(clock_obj).clock
+    if isinstance(obj, LineBuffer) or getattr(obj, "_ql_feed", False):
+        return _owner_clock()
+    datas = getattr(obj, "__dict__", {}).get("datas") or []
+    d0 = datas[0] if datas else None
+    if getattr(d0, "_ql_resampled", False) and any(d0.data is x for x in _Ctx.datas):
+        return _as_line(d0.data.lines[0]).clock
+    return None
+
+
+def _couple(obj, clock_obj=None):
+    """backtrader's LinesCoupler (ind(), data.close(), ind(data0)): the object on the coupler's clock (_coupler_clock).
+    backtrader computes couplers only in next mode - runonce=False, exactbars, a resampled, replayed or live data, a
+    Heikin-Ashi indicator - and in its default vectorised mode leaves them NaN from the first bar to the last (its
+    source says so: "Will only work when runonce=False"). On its source's own clock the coupler is the object itself
+    in next mode and an object with the same lines, all NaN, in vectorised mode; on another clock its lines are
+    _ClockedLine."""
+    target = _coupler_clock(obj, clock_obj)
     if isinstance(obj, LineBuffer):
-        return _CoupledLine(obj)
+        if target is not None and target is not obj.clock:
+            return _ClockedLine(obj, target)
+        return _CoupledLine(obj) if _ql_runonce() else obj
+    lines = list(obj.lines)
+    other = target is not None and any(ln.clock is not target for ln in lines)
+    if not other and not _ql_runonce():
+        return obj
     names = list(obj.lines.getlinealiases())
-    nan = object.__new__(_CoupledSeries)
-    object.__setattr__(nan, "lines", Lines([_CoupledLine(ln) for ln in obj.lines], names))
-    object.__setattr__(nan, "l", nan.lines)
-    for k in ("p", "params"):
+    cp = object.__new__(_CoupledSeries)
+    object.__setattr__(cp, "lines", Lines([_ClockedLine(ln, target) if other else _CoupledLine(ln) for ln in lines],
+                                          names))
+    object.__setattr__(cp, "l", cp.lines)
+    for k in ("p", "params", "plotinfo", "plotlines"):
         if hasattr(obj, k):
-            object.__setattr__(nan, k, getattr(obj, k))
-    return nan
+            object.__setattr__(cp, k, getattr(obj, k))
+    return cp
 
 
 def _now(x):
@@ -1059,14 +1116,18 @@ LineBuffer._ql_compute_all = LineBuffer._ql_compute
 
 
 def _bind_line(old, value):
-    """the line an assignment `lines.x = value` leaves: value itself, or - when the line already had a longer minimum
-    period (its data's, or one added before the assignment) - a copy of value with that period, as backtrader's
-    binding keeps the larger of the two in the line and leaves value's own"""
+    """the line an assignment `lines.x = value` leaves: a copy of value (backtrader binds value to the object's own
+    line, lineseries.py LineAlias.__set__, so what next() writes into the line stays there - a Supertrend that starts
+    as `lines.st = data.close` and is overwritten bar by bar leaves the close alone), with the longer of the two
+    minimum periods when the line already had one (its data's, or one added before the assignment), as the binding
+    keeps it in the line and leaves value's own"""
     new = _as_line(value)
-    if old is not None and old is not new and old._minperiod > new._minperiod:
-        new = LineDelay(new, 0)
-        new._minperiod = old._minperiod
-    return new
+    if old is new:
+        return new
+    cp = LineDelay(new, 0)
+    if old is not None and old._minperiod > cp._minperiod:
+        cp._minperiod = old._minperiod
+    return cp
 
 
 class Lines:
@@ -1178,7 +1239,7 @@ class LineSeries(MetaBase, LineRoot):
         owner's clock (see _couple); a number: line (0 for -1) delayed by ago bars"""
         if ago is None or isinstance(ago, LineRoot):
             target = self if line == -1 else (getattr(self.lines, line) if isinstance(line, str) else self.lines[line])
-            return target if _Ctx.stage == 2 else _couple(target)
+            return target if _Ctx.stage == 2 else _couple(target, ago)
         return (getattr(self.lines, line) if isinstance(line, str) else self.lines[max(line, 0)])(ago)
 
     @property
@@ -1249,10 +1310,14 @@ class DataAccessMixin:
             if sep and (head == "" or head.isdigit()):
                 i = int(head) if head else 0
                 if i < len(datas):
+                    # backtrader sets data_<alias> / data_<n> for the data's lines only (lineiterator.py
+                    # dopreinit): another name is missing on the object itself
                     d = datas[i]
-                    if line.isdigit():
-                        return d.lines[int(line)]
-                    return getattr(d, line)
+                    lines = d.lines
+                    if line.isdigit() and int(line) < len(lines):
+                        return lines[int(line)]
+                    if line in lines.getlinealiases():
+                        return getattr(lines, line)
         raise AttributeError(name)
 
 

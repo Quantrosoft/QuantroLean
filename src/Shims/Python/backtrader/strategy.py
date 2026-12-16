@@ -116,7 +116,17 @@ class Strategy(LineIterator):
         self.ddatas = {d: None for d in self.datas}
         self.dnames = DotDict((d._name, d) for d in self.datas if getattr(d, "_name", ""))  # named datas only
         self._clock = self
+        self._ql_own_lines = list(self.lines)
         return args, kwargs
+
+    def _ql_post_init(self):
+        """backtrader resets a strategy's lines after the vectorised pass that filled them: a line of its own bound
+        in __init__ (self.lines.x = ema1 - ema2) reads NaN in next() there, and its values only in next mode"""
+        if _Ctx.runonce:
+            for i, own in enumerate(self._ql_own_lines):
+                if self.lines[i] is not own:
+                    self.lines._lines[i] = own
+        super()._ql_post_init()
 
     def _ql_periodset(self):
         """per data: the largest minimum period among the indicators and line operations the strategy created on
@@ -129,10 +139,10 @@ class Strategy(LineIterator):
                 clk = getattr(c, "clock", None)
             if clk is not None:
                 by_clock[id(clk)].append(c._minperiod)
-        self._ql_minperiods = []
+        self._minperiods = []
         for d in self.datas:
             found = by_clock.get(id(clock_of(d)))
-            self._ql_minperiods.append(max(found) if found else d._minperiod)
+            self._minperiods.append(max(found) if found else d._minperiod)
 
     def _addanalyzer_slave(self, ancls, *anargs, **ankwargs):
         _Ctx.strategy = self
@@ -148,7 +158,7 @@ class Strategy(LineIterator):
         periods of the indicators on each data (_getminperstatus), so a strategy's call changes nothing"""
 
     def _getminperstatus(self):
-        return max((mp - len(d) for mp, d in zip(self._ql_minperiods, self.datas)), default=0)
+        return max((mp - len(d) for mp, d in zip(self._minperiods, self.datas)), default=0)
 
     # -- hooks
     def start(self):
@@ -357,9 +367,16 @@ class Strategy(LineIterator):
         return self.order_target_value(data=data, target=target, **kwargs)
 
     # -- run-time plumbing (called by Cerebro)
-    def _ql_addnotification(self, order):
-        """an order snapshot from the broker: queue it and turn its new fills into trade updates"""
+    def _ql_addnotification(self, order, quick=False):
+        """an order snapshot from the broker: queue it and turn its new fills into trade updates; with Cerebro's
+        quicknotify also hand it, and the trades it changed, to the strategy at once (strategy.py _addnotification)"""
         self._orderspending.append(order)
+        ntrades = len(self._tradespending)
+        self._ql_addfills(order)
+        if quick:
+            self._ql_deliver([order], self._tradespending[ntrades:])
+
+    def _ql_addfills(self, order):
         if not order.executed.size:
             return
         tdata = order.data._compensate if order.data._compensate is not None else order.data
@@ -394,13 +411,20 @@ class Strategy(LineIterator):
 
     def _ql_notify(self):
         """hand this step's order and trade notifications to the strategy and its analyzers (the queues are
-        emptied by _ql_clear after the observers have seen them)"""
-        for order in self._orderspending:
+        emptied by clear() after the observers have seen them); with Cerebro's quicknotify the strategy had them
+        when the broker gave them out, and only cash and value follow here"""
+        if self.cerebro.p.quicknotify:
+            self._ql_deliver([], [])
+        else:
+            self._ql_deliver(self._orderspending, self._tradespending)
+
+    def _ql_deliver(self, orders, trades):
+        for order in orders:
             if order.exectype != order.Historical or order.histnotify:
                 self.notify_order(order)
             for a in self._ql_all_analyzers():
                 a._notify_order(order)
-        for trade in self._tradespending:
+        for trade in trades:
             self.notify_trade(trade)
             for a in self._ql_all_analyzers():
                 a._notify_trade(trade)
@@ -412,7 +436,7 @@ class Strategy(LineIterator):
             a._notify_cashvalue(cash, value)
             a._notify_fund(cash, value, fundvalue, fundshares)
 
-    def _ql_clear(self):
+    def clear(self):
         self._orders.extend(self._orderspending)
         self._orderspending = []
         self._tradespending = []

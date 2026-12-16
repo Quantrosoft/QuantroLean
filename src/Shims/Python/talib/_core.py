@@ -34,6 +34,12 @@ import math
 import numpy as np
 
 from talib import _hilbert as _ht
+# the averages and Wilder's oscillators in TA-Lib's own arithmetic (running sums, its order of operations): a
+# last-bit difference decides a cross of two of them or of one with a level
+from talib._exact import (adx_from, aroon, aroonosc, beta, cmo, dema, di_pair, dx_from, ema,  # noqa: F401
+                          ema_from_first, ema_k, kama, linearreg, linearreg_angle, linearreg_intercept,
+                          linearreg_slope, rsi, sma, stoch_k, t3, tema, trima, trix, tsf, wilder_sum, willr,
+                          wma)
 
 NAN = np.nan
 
@@ -43,40 +49,6 @@ def _out(n):
 
 
 # ---------------------------------------------------------------------------------------------------- averages
-def sma(x, n):
-    o = _out(len(x))
-    if n < 1 or len(x) < n:
-        return o
-    c = np.cumsum(np.r_[0.0, x])
-    o[n - 1:] = (c[n:] - c[:-n]) / n
-    return o
-
-
-def ema_k(x, n, k):
-    o = _out(len(x))
-    if n < 1 or len(x) < n:
-        return o
-    prev = float(np.mean(x[:n]))
-    o[n - 1] = prev
-    for i in range(n, len(x)):
-        prev = (x[i] - prev) * k + prev
-        o[i] = prev
-    return o
-
-
-def ema(x, n):
-    return ema_k(x, n, 2.0 / (n + 1))
-
-
-def wma(x, n):
-    o = _out(len(x))
-    if n < 1 or len(x) < n:
-        return o
-    w = np.arange(1, n + 1, dtype=float)
-    o[n - 1:] = np.convolve(x, w[::-1], mode="valid") / w.sum()
-    return o
-
-
 def _defined(a):
     """index of the first finite value (len when none)"""
     f = np.flatnonzero(np.isfinite(a))
@@ -92,57 +64,6 @@ def _chain(f, x, *args):
     return o
 
 
-def dema(x, n):
-    e1 = ema(x, n)
-    e2 = _chain(ema, e1, n)
-    return 2 * e1 - e2
-
-
-def tema(x, n):
-    e1 = ema(x, n)
-    e2 = _chain(ema, e1, n)
-    e3 = _chain(ema, e2, n)
-    return 3 * e1 - 3 * e2 + e3
-
-
-def trima(x, n):
-    if n % 2:
-        a = b = (n + 1) // 2
-    else:
-        a, b = n // 2, n // 2 + 1
-    return _chain(sma, sma(x, a), b)
-
-
-def kama(x, n):
-    o = _out(len(x))
-    if len(x) <= n:
-        return o
-    fast, slow = 2.0 / 3.0, 2.0 / 31.0
-    prev = x[n - 1]
-    for i in range(n, len(x)):
-        change = abs(x[i] - x[i - n])
-        vol = float(np.sum(np.abs(np.diff(x[i - n:i + 1]))))
-        er = change / vol if vol != 0 else 0.0
-        sc = (er * (fast - slow) + slow) ** 2
-        prev = prev + sc * (x[i] - prev)
-        o[i] = prev
-    return o
-
-
-def t3(x, n, v):
-    c1 = -v ** 3
-    c2 = 3 * v * v + 3 * v ** 3
-    c3 = -6 * v * v - 3 * v - 3 * v ** 3
-    c4 = 1 + 3 * v + v ** 3 + 3 * v * v
-    e1 = ema(x, n)
-    e2 = _chain(ema, e1, n)
-    e3 = _chain(ema, e2, n)
-    e4 = _chain(ema, e3, n)
-    e5 = _chain(ema, e4, n)
-    e6 = _chain(ema, e5, n)
-    return c1 * e6 + c2 * e5 + c3 * e4 + c4 * e3
-
-
 def ma(x, n, matype=0):
     f = {0: sma, 1: ema, 2: wma, 3: dema, 4: tema, 5: trima, 6: kama}.get(int(matype))
     if f is not None:
@@ -155,41 +76,6 @@ def ma(x, n, matype=0):
 
 
 # ---------------------------------------------------------------------------------------------------- momentum
-def _wilder_avg(gain, loss, n):
-    """Wilder averages of gain / loss series that start at index 1 (index 0 has no change); first value at n."""
-    L = len(gain)
-    ag, al = _out(L), _out(L)
-    if L <= n:
-        return ag, al
-    g, l_ = float(np.mean(gain[1:n + 1])), float(np.mean(loss[1:n + 1]))
-    ag[n], al[n] = g, l_
-    for i in range(n + 1, L):
-        g = (g * (n - 1) + gain[i]) / n
-        l_ = (l_ * (n - 1) + loss[i]) / n
-        ag[i], al[i] = g, l_
-    return ag, al
-
-
-def rsi(x, n):
-    d = np.r_[0.0, np.diff(x)]
-    ag, al = _wilder_avg(np.maximum(d, 0), np.maximum(-d, 0), n)
-    s = ag + al
-    with np.errstate(divide="ignore", invalid="ignore"):
-        o = np.where(s != 0, 100.0 * ag / s, 0.0)
-    o[np.isnan(ag)] = NAN
-    return o
-
-
-def cmo(x, n):
-    d = np.r_[0.0, np.diff(x)]
-    ag, al = _wilder_avg(np.maximum(d, 0), np.maximum(-d, 0), n)
-    s = ag + al
-    with np.errstate(divide="ignore", invalid="ignore"):
-        o = np.where(s != 0, 100.0 * (ag - al) / s, 0.0)
-    o[np.isnan(ag)] = NAN
-    return o
-
-
 def mom(x, n):
     o = _out(len(x))
     o[n:] = x[n:] - x[:-n]
@@ -259,19 +145,6 @@ def ppo(x, fast, slow, matype=0):
         return np.where(s != 0, (f - s) / s * 100, 0.0)
 
 
-def trix(x, n):
-    e = _chain(ema, _chain(ema, ema(x, n), n), n)
-    return _chain(lambda a, k: rocp(a, k) * 100, e, 1)
-
-
-def willr(h, l_, c, n):
-    o = _out(len(c))
-    for i in range(n - 1, len(c)):
-        hh, ll = np.max(h[i - n + 1:i + 1]), np.min(l_[i - n + 1:i + 1])
-        o[i] = (hh - c[i]) / (hh - ll) * -100 if hh != ll else 0.0
-    return o
-
-
 def _hh_ll(h, l_, n):
     L = len(h)
     hh, ll = _out(L), _out(L)
@@ -284,9 +157,7 @@ def _hh_ll(h, l_, n):
 
 def stochf(h, l_, c, fastk, fastd, matype=0):
     hh, ll = _hh_ll(h, l_, fastk)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        k = np.where(hh != ll, (c - ll) / (hh - ll) * 100, 0.0)
-    k[np.isnan(hh)] = NAN
+    k = stoch_k(hh, ll, c)
     d = _chain(ma, k, fastd, matype)
     k[np.isnan(d)] = NAN
     return k, d
@@ -327,24 +198,6 @@ def ultosc(h, l_, c, p1, p2, p3):
 def bop(o_, h, l_, c):
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(h != l_, (c - o_) / (h - l_), 0.0)
-
-
-def aroon(h, l_, n):
-    # over the n + 1 bars up to bar i; on a tie the most recent highest high / lowest low counts
-    L = len(h)
-    up, dn = _out(L), _out(L)
-    for i in range(n, L):
-        wh, wl = h[i - n:i + 1], l_[i - n:i + 1]
-        ih = len(wh) - 1 - int(np.argmax(wh[::-1]))
-        il = len(wl) - 1 - int(np.argmin(wl[::-1]))
-        up[i] = 100.0 * ih / n
-        dn[i] = 100.0 * il / n
-    return dn, up
-
-
-def aroonosc(h, l_, n):
-    dn, up = aroon(h, l_, n)
-    return up - dn
 
 
 def cci(h, l_, c, n):
@@ -430,28 +283,11 @@ def _dm(h, l_):
     return p, m
 
 
-def _wilder_sum(a, n):
-    """TA-Lib's smoothed sums of the DM / TR family: the first is the sum of bars 1..n-1, then
-    prev - prev/n + cur from bar n on; values from bar n on."""
-    L = len(a)
-    o = _out(L)
-    if L <= n:
-        return o
-    prev = float(np.sum(a[1:n]))
-    for i in range(n, L):
-        prev = prev - prev / n + a[i]
-        o[i] = prev
-    return o
-
-
 def _dm_out(a, n):
     """PLUS_DM / MINUS_DM: lookback n-1, the first value is the plain sum of bars 1..n-1"""
     if n <= 1:
         return a
-    o = _wilder_sum(a, n)
-    if len(a) >= n:
-        o[n - 1] = float(np.sum(a[1:n]))
-    return o
+    return wilder_sum(a, n)
 
 
 def plus_dm(h, l_, n):
@@ -462,16 +298,22 @@ def minus_dm(h, l_, n):
     return _dm_out(_dm(h, l_)[1], n)
 
 
-def _di(h, l_, c, n):
+def _dm_sums(h, l_, c, n):
+    """the smoothed sums of +DM, -DM and TR (talib._exact.wilder_sum)"""
     p, m = _dm(h, l_)
-    tr = trange(h, l_, c)
-    sp, sm, st = _wilder_sum(p, n), _wilder_sum(m, n), _wilder_sum(tr, n)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        pdi = np.where(st != 0, 100 * sp / st, 0.0)
-        mdi = np.where(st != 0, 100 * sm / st, 0.0)
-    pdi[np.isnan(st)] = NAN
-    mdi[np.isnan(st)] = NAN
-    return pdi, mdi
+    return wilder_sum(p, n), wilder_sum(m, n), wilder_sum(trange(h, l_, c), n)
+
+
+def _di(h, l_, c, n):
+    return di_pair(*_dm_sums(h, l_, c, n), n)
+
+
+def dx(h, l_, c, n):
+    return dx_from(*_dm_sums(h, l_, c, n), n)
+
+
+def adx(h, l_, c, n):
+    return adx_from(*_dm_sums(h, l_, c, n), n)
 
 
 def plus_di(h, l_, c, n):
@@ -480,30 +322,6 @@ def plus_di(h, l_, c, n):
 
 def minus_di(h, l_, c, n):
     return _di(h, l_, c, n)[1]
-
-
-def dx(h, l_, c, n):
-    pdi, mdi = _di(h, l_, c, n)
-    s = pdi + mdi
-    with np.errstate(divide="ignore", invalid="ignore"):
-        o = np.where(s != 0, 100 * np.abs(pdi - mdi) / s, 0.0)
-    o[np.isnan(pdi)] = NAN
-    return o
-
-
-def adx(h, l_, c, n):
-    d = dx(h, l_, c, n)
-    L = len(c)
-    o = _out(L)
-    first = 2 * n - 1
-    if L <= first:
-        return o
-    prev = float(np.mean(d[n:first + 1]))
-    o[first] = prev
-    for i in range(first + 1, L):
-        prev = (prev * (n - 1) + d[i]) / n
-        o[i] = prev
-    return o
 
 
 def adxr(h, l_, c, n):
@@ -627,65 +445,14 @@ def ad(h, l_, c, v):
     return np.cumsum(clv * v)
 
 
-def _ema_from_first(x, n):
-    """an EMA seeded with the first value (ADOSC's averages)"""
-    k = 2.0 / (n + 1)
-    o = np.empty(len(x))
-    prev = x[0] if len(x) else 0.0
-    for i in range(len(x)):
-        prev = (x[i] - prev) * k + prev
-        o[i] = prev
-    return o
-
-
 def adosc(h, l_, c, v, fast, slow):
     a = ad(h, l_, c, v)
-    o = _ema_from_first(a, fast) - _ema_from_first(a, slow)
+    o = ema_from_first(a, fast) - ema_from_first(a, slow)
     o[:max(fast, slow) - 1] = NAN
     return o
 
 
 # ---------------------------------------------------------------------------------------------------- statistics
-def _linreg_parts(x, n):
-    L = len(x)
-    b, a = _out(L), _out(L)
-    if L < n:
-        return b, a
-    from numpy.lib.stride_tricks import sliding_window_view as sw
-    w = sw(x, n)
-    t = np.arange(n, dtype=float)
-    st, stt = t.sum(), (t * t).sum()
-    sy = w.sum(axis=1)
-    sty = (w * t).sum(axis=1)
-    den = n * stt - st * st
-    slope = (n * sty - st * sy) / den
-    inter = (sy - slope * st) / n
-    b[n - 1:], a[n - 1:] = slope, inter
-    return b, a
-
-
-def linearreg(x, n):
-    b, a = _linreg_parts(x, n)
-    return a + b * (n - 1)
-
-
-def linearreg_slope(x, n):
-    return _linreg_parts(x, n)[0]
-
-
-def linearreg_intercept(x, n):
-    return _linreg_parts(x, n)[1]
-
-
-def linearreg_angle(x, n):
-    return np.degrees(np.arctan(_linreg_parts(x, n)[0]))
-
-
-def tsf(x, n):
-    b, a = _linreg_parts(x, n)
-    return a + b * n
-
-
 def rolling(x, n, f):
     L = len(x)
     o = _out(L)
@@ -704,17 +471,6 @@ def correl(x, y, n):
         o = np.where(vx * vy > 0, cov / np.sqrt(vx * vy), 0.0)
     o[np.isnan(mx)] = NAN
     return o
-
-
-def beta(x, y, n):
-    rx, ry = rocp(x, 1), rocp(y, 1)
-    rx[0] = ry[0] = 0
-    mx, my = sma(rx[1:], n), sma(ry[1:], n)
-    cov = sma(rx[1:] * ry[1:], n) - mx * my
-    vx = sma(rx[1:] * rx[1:], n) - mx * mx
-    with np.errstate(divide="ignore", invalid="ignore"):
-        b = np.where(vx != 0, cov / vx, 0.0)
-    return np.r_[NAN, b]
 
 
 # ---------------------------------------------------------------------------------------------------- Hilbert transform

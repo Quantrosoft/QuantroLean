@@ -81,10 +81,8 @@ def LineSeriesMaker(arg, slave=False):
 
 
 def LinesCoupler(cdata, clock=None, **kwargs):
-    """backtrader couples an object of another timeframe to the owner's clock; QuantroLean reads every object on its
-    own data's clock, so the object is used as it is in next mode, and is NaN in vectorised mode as backtrader's
-    coupler (see _core._couple)"""
-    return _core._couple(cdata)
+    """backtrader's coupler of an object to another clock (see _core._couple)"""
+    return _core._couple(cdata, clock)
 
 
 LineCoupler = LinesCoupler

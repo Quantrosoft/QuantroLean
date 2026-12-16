@@ -74,6 +74,12 @@ class PandasData(DataBase):
               ("volume", -1), ("openinterest", -1))
     datafields = ["datetime", "open", "high", "low", "close", "volume", "openinterest"]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # backtrader reads the frame's column names when the feed is made: anything without them (another feed given
+        # as dataname) is an AttributeError there and then
+        list(self.p.dataname.columns.values)
+
     def _ql_load(self):
         df = self.p.dataname
         return _frame_arrays(self, df, self.p.datetime, self.p.nocase)

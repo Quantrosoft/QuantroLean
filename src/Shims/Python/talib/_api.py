@@ -28,6 +28,8 @@ NaN, as TA-Lib's Python binding does. A function of the TA-Lib catalogue this sh
 `NotImplementedError("talib.<NAME> ...")`, so a run names the gap instead of computing something else."""
 from __future__ import annotations
 
+import numbers
+
 import numpy as np
 
 from . import _candles as K
@@ -128,7 +130,7 @@ FUNCS = {
     "CORREL": (["high", "low"], [("timeperiod", 30)], ["real"], X.correl),
     "BETA": (["high", "low"], [("timeperiod", 5)], ["real"], T.beta),
     "TYPPRICE": (["high", "low", "close"], [], ["real"], lambda h, l_, c: (h + l_ + c) / 3),
-    "AVGPRICE": (["open", "high", "low", "close"], [], ["real"], lambda o, h, l_, c: (o + h + l_ + c) / 4),
+    "AVGPRICE": (["open", "high", "low", "close"], [], ["real"], lambda o, h, l_, c: (h + l_ + c + o) / 4),
     "MEDPRICE": (["high", "low"], [], ["real"], lambda h, l_: (h + l_) / 2),
     "WCLPRICE": (["high", "low", "close"], [], ["real"], lambda h, l_, c: (h + l_ + 2 * c) / 4),
     "HT_SINE": (["close"], [], ["sine", "leadsine"], T.ht_sine),
@@ -173,7 +175,20 @@ OWN = {}  # the replaced own formulas, kept for comparisons
 # patterns of talib._candles stay too: Lean's patterns know no +-80 grade (engulfing, harami) and decide equal edges
 # otherwise (an unchanged bar, a shadow exactly twice the body) - on EURUSD/BTCUSD 1h 1 to 185 bars per pattern.
 # Lean's ParabolicStopAndReverse turns on other bars than TA-Lib (EURUSD 5m: 80 of 149220 bars; SAR, SAREXT).
-EXACT_FIRST = {"STDDEV", "VAR", "BBANDS", "CCI", "MFI", "ULTOSC", "ROCR", "ROCR100", "SAR", "SAREXT"} | set(K.PATTERNS)
+# The averages, oscillators, directional movement and regression functions below stay with the shim's formulas too:
+# they compute in TA-Lib's double arithmetic (talib._exact: running sums, its order of operations, its 1e-14 zero
+# rule) and agree with TA-Lib 0.6.7 to the last bit on random walks, coarse prices and a 60-bar flat stretch, where
+# Lean's decimal results differ in the last bits on 5 to 60 % of the bars (STOCHRSI on the flat stretch by 100).
+# Such a bit decides a cross: one strategy's RSI -> stochastic -> SMA -> MOM chain changed the sign of MOM on 136 of
+# 120000 bars, and its trade list from the 268th trade on. Lean stays where it gives TA-Lib's bits: MAX, MIN,
+# MINMAX, MOM, OBV, ROCP, TRANGE, BOP and its candle patterns that agree.
+TALIB_ARITHMETIC = {"AD", "ADOSC", "ADX", "ADXR", "APO", "AROON", "AROONOSC", "ATR", "CMO", "DEMA", "DX", "EMA", "KAMA",
+                    "LINEARREG", "LINEARREG_ANGLE", "LINEARREG_INTERCEPT", "LINEARREG_SLOPE", "MA", "MACD", "MACDEXT",
+                    "MACDFIX", "MIDPOINT", "MIDPRICE", "MINUS_DI", "MINUS_DM", "NATR", "PLUS_DI", "PLUS_DM", "PPO",
+                    "ROC", "RSI", "SMA", "STOCH", "STOCHF", "STOCHRSI", "SUM", "T3", "TEMA", "TRIMA", "TRIX", "TSF",
+                    "WILLR", "WMA"}
+EXACT_FIRST = ({"STDDEV", "VAR", "BBANDS", "CCI", "MFI", "ULTOSC", "ROCR", "ROCR100", "SAR", "SAREXT"}
+               | set(K.PATTERNS) | TALIB_ARITHMETIC)
 for _n, _fn in LN.IMPLS.items():
     if _n in EXACT_FIRST:
         continue
@@ -243,6 +258,7 @@ INDEX_OUTPUTS = {"MININDEX", "MAXINDEX", "MINMAXINDEX"}
 def compute(name, arrays, params):
     """arrays: list of float64 arrays (one per input); params: list of values -> list of output arrays"""
     inputs, pdefs, outputs, impl = FUNCS[name]
+    params = _param_values(pdefs, params) + list(params[len(pdefs):])
     L = len(arrays[0])
     ok = np.ones(L, dtype=bool)
     for a in arrays:
@@ -277,9 +293,21 @@ def _bind(name, args, kwargs, n_inputs):
     for k, v in kwargs.items():
         if k in names:
             vals[names.index(k)] = v
-    # integer parameters stay integers (periods), the rest floats as given
-    return [int(v) if isinstance(d, int) and not isinstance(d, bool) and v is not None else v
-            for v, (_, d) in zip(vals, pdefs)]
+    return _param_values(pdefs, vals)
+
+
+def _param_values(pdefs, vals):
+    # integer parameters become integers (a float is cut, as TA-Lib's binding does), the rest stay as given; a value
+    # that is no real number stops the call with the binding's TypeError (timeperiod=None: "an integer is required",
+    # nbdevup=None: "must be real number, not NoneType")
+    out = []
+    for v, (_, d) in zip(vals, pdefs):
+        if isinstance(d, (int, float)) and not isinstance(d, bool) and not isinstance(v, numbers.Real):
+            if isinstance(d, int):
+                raise TypeError("an integer is required")
+            raise TypeError(f"must be real number, not {type(v).__name__}")
+        out.append(int(v) if isinstance(d, int) and not isinstance(d, bool) else v)
+    return out
 
 
 def function_form(name):

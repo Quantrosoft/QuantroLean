@@ -55,6 +55,7 @@ class AbstractDataBase(OHLCDateTime):
               ("fromdate", None), ("todate", None), ("sessionstart", None), ("sessionend", None), ("filters", []),
               ("tz", None), ("tzinput", None), ("qcheck", 0.0), ("calendar", None))
     _clone = False
+    _ql_feed = True        # a data feed: a coupler of it runs on its owner's clock (_core._coupler_clock)
     _ql_arrays = None
     # the status a live feed reports with notify_data (a backtest feed never sends one)
     (CONNECTED, DISCONNECTED, CONNBROKEN, DELAYED, LIVE, NOTSUBSCRIBED, NOTSUPPORTED_TF, UNKNOWN) = range(8)
@@ -332,11 +333,33 @@ class _ResampledData(AbstractDataBase):
     """the bars of another feed grouped into a longer time frame; a bar becomes visible with the first source bar
     of the next period; the last one, and all of them when the source is not a data of the run, on a step of their
     own at their stamp"""
+    _ql_resampled = True
 
     def __init__(self, *args, **kwargs):
         super().__init__()
         self.data = self.p.dataname
         self._ql_opts = {}
+        self._ql_replay = False
+        self._ql_carry = None      # the filter state the bars were built from (None: a new filter)
+        self._ql_left = None       # the filter state they leave for the next run of the same cerebro
+        self._ql_fail = False
+
+    def _ql_later_run(self):
+        """backtrader builds a data's resample or replay filter once, when the data is added, and every later run of
+        the same cerebro (an optimisation's next parameter set) restarts the data but not the filter. A resample to
+        days whose run ended inside a session keeps that session's end as the next one: no bar closes on the next
+        run, which gets one bar of all the source bars at the end. A resample to minutes or seconds keeps its session
+        end and bar count the same way. A replay whose run ended inside a bar fails on the next run's first update
+        with IndexError (array assignment index out of range); Cerebro._run_once raises it before the first step"""
+        left = self._ql_left
+        if not self._started or left is None:
+            return
+        if self._ql_replay:
+            self._ql_fail = not left.get("firstbar", True)
+            return
+        if left != self._ql_carry:
+            self._ql_carry = left
+            self._started = False
 
     def _ql_load(self):
         src = self.data
@@ -356,6 +379,25 @@ class _ResampledData(AbstractDataBase):
         out["_visible"] = []
         o, h, lo, c = (src.lines.open.arr, src.lines.high.arr, src.lines.low.arr, src.lines.close.arr)
         v, oi = src.lines.volume.arr, src.lines.openinterest.arr
+        # backtrader's day resampler closes bars on session ends, unless the source has the target's time frame
+        # (then it counts bars: compression only)
+        eosdays = tf == TimeFrame.Days and not (src._timeframe == tf and not comp % (src._compression or 1))
+        send = src.p.sessionend or _dt.time(23, 59, 59, 999990)
+        if isinstance(send, _dt.datetime):
+            send = send.time()
+        carry = self._ql_carry or {}
+        if eosdays and carry.get("eosnum") is not None and n:
+            # a later run with the session end the last run left: one bar of everything, at the end
+            stamp = date2num(_dt.datetime.combine(dts[-1].date(), _dt.time(23, 59, 59, 999990)))
+            for k, x in (("open", o[0]), ("high", np.nanmax(h) if np.isfinite(h).any() else np.nan),
+                         ("low", np.nanmin(lo) if np.isfinite(lo).any() else np.nan), ("close", c[-1]),
+                         ("volume", np.nansum(v)), ("openinterest", oi[-1]), ("datetime", stamp),
+                         ("_visible", max(stamp, dt[-1]))):
+                out[k].append(x)
+            self._ql_left = dict(carry)
+            return out
+        self._ql_left = {"eosnum": _days_eos_left(dt, send) if eosdays else None,
+                         "firstbar": _replay_ends_bar(dt, src, tf, comp, send)}
         start = 0
         for i in range(1, n + 1):
             if i < n and keys[i] == keys[start]:
@@ -404,6 +446,7 @@ class _ResampledData(AbstractDataBase):
         out["_visible"] = []
         st = {"eos": None, "eosnum": float("-inf"), "lasteos": None, "count": 0,
               "open": np.nan, "high": -np.inf, "low": np.inf, "close": np.nan, "vol": 0.0, "oi": 0.0, "dt": None}
+        st.update(self._ql_carry or {})        # a later run: what the last one left in the filter (_ql_later_run)
 
         def point(x):
             p = x.hour * 60 + x.minute
@@ -491,12 +534,14 @@ class _ResampledData(AbstractDataBase):
             out["_visible"].append(st["dt"])
             st.update(open=np.nan, high=-np.inf, low=np.inf, close=np.nan, vol=0.0, oi=0.0, dt=None)
 
+        ends = True     # whether the last source bar closed a bar (a replay filter then starts the next run anew)
         for i in range(len(dt)):
             t = dt[i]
             if out["datetime"] and t <= out["datetime"][-1]:   # not later than the last bar delivered
                 if takelate:
                     update(i)
                     st["dt"] = out["datetime"][-1] + 0.000001
+                ends = False
                 continue
             onedge = eos_check(t, True)
             if not onedge:
@@ -512,11 +557,57 @@ class _ResampledData(AbstractDataBase):
                 emit()
             if not onedge:
                 update(i)
+            ends = onedge
         if is_open():
             if adjust:
                 st["dt"] = edge_stamp()
             emit()
+        self._ql_left = {"eos": st["eos"], "eosnum": st["eosnum"], "lasteos": st["lasteos"], "count": st["count"],
+                         "firstbar": ends}
         return out
+
+
+def _session_end(t, send):
+    """the end of the session a date number is in (backtrader's _getnexteos without a calendar)"""
+    x = num2date(t)
+    e = num2date(date2num(_dt.datetime.combine(x.date(), send)))
+    while x > e:
+        e += _dt.timedelta(days=1)
+    return date2num(e)
+
+
+def _days_eos_left(dt, send):
+    """the session end backtrader's day resampler still holds after the last source bar, as a date number (None when
+    a bar closed on the last source bar): it takes the end of the session of a source bar when it holds none, and lets
+    it go when a source bar sits on it (that bar closes the bar) or is past it with the open bar before it (the open
+    bar closes, the source bar opens the next)"""
+    eos = None
+    bar_dt = None
+    for t in dt.tolist():
+        if eos is None:
+            eos = _session_end(t, send)
+        if t == eos:
+            eos, bar_dt = None, None
+            continue
+        if bar_dt is not None and bar_dt <= eos < t:
+            eos = None
+        bar_dt = t
+    return eos
+
+
+def _replay_ends_bar(dt, src, tf, comp, send):
+    """whether backtrader's replay filter (days and longer) starts a new bar after the last source bar; if not, the
+    next run of the same cerebro fails on its first update: with the source in the target's time frame when the
+    source bars fill the last compressed bar, on days when the last source bar sits on its session's end, never on
+    weeks, months or years (no edge without a trading calendar)"""
+    n = len(dt)
+    if not n:
+        return True
+    if src._timeframe == tf and not comp % (src._compression or 1):
+        return n % comp == 0
+    if tf == TimeFrame.Days:
+        return float(dt[-1]) == _session_end(float(dt[-1]), send)
+    return False
 
 
 def _period_key(d, tf, comp):
