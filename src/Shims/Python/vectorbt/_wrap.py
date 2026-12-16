@@ -32,29 +32,15 @@ FREQ_ERROR = "Index frequency is None. Pass it as `freq` or define it globally u
 
 def to_timedelta(freq) -> pd.Timedelta | None:
     """a frequency as a Timedelta ('1D', 'h', '15min', pd.Timedelta, an offset); None stays None"""
+    # as vectorbt's freq_to_timedelta: a text without a leading digit is one unit of it, an offset its fixed length,
+    # anything else pd.Timedelta(freq); a frequency without a fixed length ('M', 'Y', 'B') raises ValueError as there
     if freq is None:
         return None
-    if isinstance(freq, pd.Timedelta):
-        return freq
-    if isinstance(freq, (np.timedelta64,)):
-        return pd.Timedelta(freq)
-    if isinstance(freq, str):
-        s = freq.strip()
-        try:
-            return pd.Timedelta(s if s[:1].isdigit() else "1" + s)
-        except ValueError:
-            pass
-        low = s.lower()
-        months = {"m": 30, "me": 30, "ms": 30, "y": 365, "a": 365, "ye": 365, "ys": 365, "q": 90, "qe": 90}
-        digits = "".join(ch for ch in low if ch.isdigit())
-        unit = low[len(digits):]
-        if unit in months:
-            return pd.Timedelta(days=months[unit] * int(digits or 1))
-    try:
-        off = pd.tseries.frequencies.to_offset(freq)
-        return pd.Timedelta(off.nanos)
-    except (ValueError, TypeError, AttributeError):
-        return None
+    if isinstance(freq, str) and not freq[0].isdigit():
+        return pd.Timedelta(1, unit=freq)
+    if isinstance(freq, pd.DateOffset):
+        return pd.Timedelta(freq.nanos)
+    return pd.Timedelta(freq)
 
 
 def infer_freq(index, freq=None) -> pd.Timedelta | None:
@@ -62,16 +48,11 @@ def infer_freq(index, freq=None) -> pd.Timedelta | None:
     for f in (freq, settings["array_wrapper"].get("freq")):
         if f is not None:
             return to_timedelta(f)
-    if isinstance(index, pd.DatetimeIndex):
+    if isinstance(index, pd.DatetimeIndex):  # as vectorbt's ArrayWrapper.freq: errors are not caught
         if index.freq is not None:
             return to_timedelta(index.freq)
-        if len(index) >= 3:
-            try:
-                f = pd.infer_freq(index)
-            except (TypeError, ValueError):
-                f = None
-            if f is not None:
-                return to_timedelta(f)
+        if index.inferred_freq is not None:
+            return to_timedelta(index.inferred_freq)
     return None
 
 
