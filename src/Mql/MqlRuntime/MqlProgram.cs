@@ -39,8 +39,13 @@ namespace QuantroLean.Mql.Runtime
     {
         private IMqlEnvironment _env;
 
-        /// <summary>The host attaches the world before the first event.</summary>
-        public void Attach(IMqlEnvironment environment) => _env = environment;
+        /// <summary>The host attaches the world before the first event; also the ambient context the standard-library
+        /// classes (CTrade and the rest) read.</summary>
+        public void Attach(IMqlEnvironment environment)
+        {
+            _env = environment;
+            MqlRuntimeContext.Current = environment;
+        }
 
         // ---- Event dispatch: the emitter overrides the hooks for the handlers the EA defines ---------------------
 
@@ -53,19 +58,86 @@ namespace QuantroLean.Mql.Runtime
         // ---- Predefined variables --------------------------------------------------------------------------------
 
         protected string _Symbol => _env.Symbol;
-        protected ENUM_TIMEFRAMES _Period => _env.Period;
+        protected int _Period => _env.Period;
 
         // ---- Built-in functions (starter subset; grows with the corpus) ------------------------------------------
+        // Enum-valued arguments are int (MQL enums are ints); ulong handles (tickets, magic) are long.
 
         protected void Print(params object[] arguments) => _env.Print(Concat(arguments));
         protected void Comment(params object[] arguments) => _env.Comment(Concat(arguments));
 
         protected long TimeCurrent() => _env.TimeCurrent();
 
-        protected double SymbolInfoDouble(string symbol, ENUM_SYMBOL_INFO_DOUBLE property) =>
-            _env.SymbolInfoDouble(symbol, property);
-        protected long SymbolInfoInteger(string symbol, ENUM_SYMBOL_INFO_INTEGER property) =>
-            _env.SymbolInfoInteger(symbol, property);
+        protected string Symbol() => _env.Symbol;
+        protected int Period() => _env.Period;
+
+        protected double SymbolInfoDouble(string symbol, int property) => _env.SymbolInfoDouble(symbol, property);
+        protected long SymbolInfoInteger(string symbol, int property) => _env.SymbolInfoInteger(symbol, property);
+
+        // The by-reference output forms (MQL's `&` third argument): return false on a failure, true otherwise.
+        protected bool SymbolInfoDouble(string symbol, int property, ref double value)
+        {
+            value = _env.SymbolInfoDouble(symbol, property);
+            return true;
+        }
+        protected bool SymbolInfoInteger(string symbol, int property, ref long value)
+        {
+            value = _env.SymbolInfoInteger(symbol, property);
+            return true;
+        }
+
+        // ---- Bars and indicators ---------------------------------------------------------------------------------
+
+        protected int Bars(string symbol, int period) => _env.Bars(symbol, period);
+        protected int CopyRates(string symbol, int period, int start, int count, MqlRates[] destination) =>
+            _env.CopyRates(symbol, period, start, count, destination);
+        protected int CopyBuffer(int handle, int bufferNum, int start, int count, double[] destination) =>
+            _env.CopyBuffer(handle, bufferNum, start, count, destination);
+        protected int iMA(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice) =>
+            _env.MovingAverageHandle(symbol, period, maPeriod, maShift, method, appliedPrice);
+
+        // ---- Account and terminal --------------------------------------------------------------------------------
+
+        protected double AccountInfoDouble(int property) => _env.AccountInfoDouble(property);
+        protected long AccountInfoInteger(int property) => _env.AccountInfoInteger(property);
+        protected long TerminalInfoInteger(int property) => _env.TerminalInfoInteger(property);
+        protected bool OrderCalcMargin(int orderType, string symbol, double volume, double price, ref double margin)
+        {
+            margin = _env.OrderCalcMargin(orderType, symbol, volume, price);
+            return margin >= 0.0;
+        }
+
+        // ---- Trade history ---------------------------------------------------------------------------------------
+
+        protected bool HistorySelect(long from, long to) => _env.HistorySelect(from, to);
+        protected int HistoryDealsTotal() => _env.HistoryDealsTotal();
+        protected long HistoryDealGetTicket(int index) => _env.HistoryDealGetTicket(index);
+        protected string HistoryDealGetString(long ticket, int property) => _env.HistoryDealGetString(ticket, property);
+        protected long HistoryDealGetInteger(long ticket, int property) => _env.HistoryDealGetInteger(ticket, property);
+        protected double HistoryDealGetDouble(long ticket, int property) => _env.HistoryDealGetDouble(ticket, property);
+
+        // ---- Positions -------------------------------------------------------------------------------------------
+
+        protected int PositionsTotal() => _env.PositionsTotal();
+        protected bool PositionSelect(string symbol) => _env.PositionSelect(symbol);
+        protected string PositionGetSymbol(int index) => _env.PositionGetSymbol(index);
+        protected long PositionGetInteger(int property) => _env.PositionGetInteger(property);
+
+        // ---- Truthiness: a numeric value in a logical context (if/while/for/&&/||/!) is true when non-zero --------
+
+        protected static bool B(bool value) => value;
+        protected static bool B(long value) => value != 0;
+        protected static bool B(int value) => value != 0;
+        protected static bool B(double value) => value != 0.0;
+        protected static bool B(object value) => value != null;
+
+        // ---- Numeric and output built-ins ------------------------------------------------------------------------
+
+        protected static double NormalizeDouble(double value, int digits) =>
+            Math.Round(value, Math.Max(0, Math.Min(15, digits)), MidpointRounding.AwayFromZero);
+
+        /// <summary>MQL printf: a C-style formatted print. A starter sprintf (%d/%i/%u/%f/%g/%s/%c/%%).</summary>
+        protected void printf(string format, params object[] arguments) => _env.Print(Sprintf(format, arguments));
 
         // Math built-ins that are plain .NET equivalents.
         protected static double MathAbs(double value) => Math.Abs(value);
@@ -120,6 +192,72 @@ namespace QuantroLean.Mql.Runtime
                 if (s.EndsWith(".")) s += "0";
             }
             return s;
+        }
+
+        // A starter C-style sprintf: the conversions (d/i/u/f/g/e/s/c/x/X/%) with an optional precision for the
+        // floating forms. Field width and flags are not applied yet (a later refinement for printf fidelity).
+        protected static string Sprintf(string format, object[] args)
+        {
+            if (string.IsNullOrEmpty(format)) return string.Empty;
+            if (args == null) args = Array.Empty<object>();
+            var sb = new StringBuilder();
+            int ai = 0;
+            for (int i = 0; i < format.Length; i++)
+            {
+                char c = format[i];
+                if (c != '%') { sb.Append(c); continue; }
+                i++;
+                if (i >= format.Length) { sb.Append('%'); break; }
+                if (format[i] == '%') { sb.Append('%'); continue; }
+                while (i < format.Length && "-+ 0#".IndexOf(format[i]) >= 0) i++;    // flags (not applied yet)
+                while (i < format.Length && char.IsDigit(format[i])) i++;            // width (not applied yet)
+                int precision = -1;
+                if (i < format.Length && format[i] == '.')
+                {
+                    i++;
+                    int p = 0; bool any = false;
+                    while (i < format.Length && char.IsDigit(format[i])) { p = p * 10 + (format[i] - '0'); i++; any = true; }
+                    precision = any ? p : 0;
+                }
+                while (i < format.Length && "lhLqjzt".IndexOf(format[i]) >= 0) i++;  // length modifiers
+                if (i >= format.Length) break;
+                char conv = format[i];
+                object arg = ai < args.Length ? args[ai++] : null;
+                sb.Append(FormatConversion(conv, precision, arg));
+            }
+            return sb.ToString();
+        }
+
+        private static string FormatConversion(char conv, int precision, object arg)
+        {
+            switch (conv)
+            {
+                case 'd':
+                case 'i':
+                case 'u':
+                    return Convert.ToInt64(arg ?? 0L, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+                case 'x':
+                    return Convert.ToInt64(arg ?? 0L, CultureInfo.InvariantCulture).ToString("x", CultureInfo.InvariantCulture);
+                case 'X':
+                    return Convert.ToInt64(arg ?? 0L, CultureInfo.InvariantCulture).ToString("X", CultureInfo.InvariantCulture);
+                case 'f':
+                case 'F':
+                    return Convert.ToDouble(arg ?? 0.0, CultureInfo.InvariantCulture)
+                        .ToString("F" + (precision < 0 ? 6 : precision), CultureInfo.InvariantCulture);
+                case 'e':
+                case 'E':
+                    return Convert.ToDouble(arg ?? 0.0, CultureInfo.InvariantCulture)
+                        .ToString((conv == 'e' ? "e" : "E") + (precision < 0 ? 6 : precision), CultureInfo.InvariantCulture);
+                case 'g':
+                case 'G':
+                    return FormatDouble(Convert.ToDouble(arg ?? 0.0, CultureInfo.InvariantCulture));
+                case 'c':
+                    return arg == null ? string.Empty : Convert.ToChar(arg, CultureInfo.InvariantCulture).ToString();
+                case 's':
+                    return arg?.ToString() ?? string.Empty;
+                default:
+                    return "%" + conv;
+            }
         }
     }
 }

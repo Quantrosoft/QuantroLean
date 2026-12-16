@@ -54,13 +54,43 @@ namespace QuantroLean.Mql.CodeGen
         private readonly List<MqlDiagnostic> _diagnostics = new List<MqlDiagnostic>();
         private readonly string _file;
         private readonly string _typeName;
+        private readonly HashSet<string> _classTypes;
+        private readonly HashSet<string> _enumTypes;
         private int _indent;
+
+        // Runtime standard-library classes: a scalar variable of such a type is default-constructed in MQL, so the
+        // emitter adds `= new T()`. Value types (structs like MqlRates) and enums are left alone. Grows with the
+        // runtime; user classes are added from the bound program.
+        private static readonly HashSet<string> RuntimeClassTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "CTrade", "CSymbolInfo", "CPositionInfo", "COrderInfo", "CDealInfo", "CHistoryOrderInfo", "CAccountInfo",
+        };
+
+        // Built-in functions with by-reference scalar output arguments (0-based positions). An MQL `&` output needs a
+        // C# `ref` at the call site; array outputs do not (an array is already a reference). Only scalar outputs here.
+        private static readonly Dictionary<string, int[]> BuiltinRefArgs = new Dictionary<string, int[]>(StringComparer.Ordinal)
+        {
+            ["SymbolInfoDouble"] = new[] { 2 },
+            ["SymbolInfoInteger"] = new[] { 2 },
+            ["SymbolInfoString"] = new[] { 2 },
+            ["OrderCalcMargin"] = new[] { 4 },
+            ["OrderCalcProfit"] = new[] { 5 },
+        };
+
+        private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
 
         private CSharpEmitter(BoundProgram program)
         {
             _program = program;
             _file = program.File.FileName;
             _typeName = "QuantroLean.Mql.Generated." + SafeClassName(program.File.FileName);
+            _classTypes = new HashSet<string>(RuntimeClassTypes, StringComparer.Ordinal);
+            _enumTypes = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t in program.Types.Values)
+            {
+                if (t.Kind == UserTypeKind.Class) _classTypes.Add(t.Name);
+                else if (t.Kind == UserTypeKind.Enum) _enumTypes.Add(t.Name);
+            }
         }
 
         public static MqlEmitResult Emit(BoundProgram program)
@@ -82,22 +112,25 @@ namespace QuantroLean.Mql.CodeGen
             Line("using System;");
             Line("using QuantroLean.Mql.Runtime;");
             Line("using static QuantroLean.Mql.Runtime.MqlConstants;");
-            Line("using static QuantroLean.Mql.Runtime.ENUM_TIMEFRAMES;");
-            Line("using static QuantroLean.Mql.Runtime.ENUM_SYMBOL_INFO_DOUBLE;");
-            Line("using static QuantroLean.Mql.Runtime.ENUM_SYMBOL_INFO_INTEGER;");
+            // The built-in enum members (SYMBOL_BID, ORDER_TYPE_BUY, PERIOD_H1, ...) are const ints imported here so
+            // an EA names them unqualified, the way MQL does.
+            Line("using static QuantroLean.Mql.Runtime.MqlEnums;");
             Line("");
             Line("namespace QuantroLean.Mql.Generated");
             OpenBrace();
 
-            // User enums, structs and classes first (top-level C# types).
+            // User structs and classes first (top-level C# types). Enums become const ints inside the EA class
+            // (below), because an MQL enum is an int and its members are global unqualified names.
             foreach (var decl in _program.File.Declarations)
-            {
-                if (decl is EnumDecl en) EmitEnum(en);
-                else if (decl is AggregateDecl agg && !agg.IsForward) EmitAggregate(agg);
-            }
+                if (decl is AggregateDecl agg && !agg.IsForward) EmitAggregate(agg);
 
             Line("public sealed class " + className + " : MqlProgram");
             OpenBrace();
+
+            // Object-like #define macros, then the user enums, as constants.
+            EmitDefines();
+            foreach (var decl in _program.File.Declarations)
+                if (decl is EnumDecl en) EmitEnumConstants(en);
 
             // Globals and inputs as fields.
             foreach (var decl in _program.File.Declarations)
@@ -154,34 +187,102 @@ namespace QuantroLean.Mql.CodeGen
                 Line("public override void DispatchTimer() { OnTimer(); }");
         }
 
-        // ---- Declarations ----------------------------------------------------------------------------------------
+        // ---- #define object-like macros --------------------------------------------------------------------------
 
-        private void EmitEnum(EnumDecl e)
+        private void EmitDefines()
         {
-            if (e.Name == null) { EmitAnonymousEnum(e); return; }
-            Line("public enum " + e.Name);
-            OpenBrace();
-            foreach (var m in e.Members)
+            foreach (var decl in _program.File.Declarations)
             {
-                if (m.Value != null) Line(m.Name + " = " + Expr(m.Value) + ",");
-                else Line(m.Name + ",");
+                if (decl is not PreprocessorDecl p || p.Kind != "define") continue;
+                string body = p.Text.Substring("define".Length).Trim();
+                if (body.Length == 0) continue;
+                int i = 0;
+                while (i < body.Length && (char.IsLetterOrDigit(body[i]) || body[i] == '_')) i++;
+                string name = body.Substring(0, i);
+                if (name.Length == 0) continue;
+                if (i < body.Length && body[i] == '(') continue;   // a function-like macro: not handled here
+                string value = body.Substring(i).Trim();
+                string decl2 = DefineConst(name, value);
+                if (decl2 != null) Line(decl2);
             }
-            CloseBrace();
-            Line("");
         }
 
-        // An anonymous enum contributes only global integer constants; emit them as a static holder... but MQL makes
-        // them global unqualified. Emitting as const fields of the EA class keeps them in scope for the EA body.
-        private void EmitAnonymousEnum(EnumDecl e)
+        // An object-like #define becomes a C# const when its value is a plain literal; a non-trivial macro is skipped
+        // (a use of it then surfaces as a C# error on the MQL line, the unsupported-built-in way).
+        private string DefineConst(string name, string value)
+        {
+            if (value.Length == 0) return $"const int {name} = 1;";
+            if (value.StartsWith("\"")) return $"const string {name} = {value};";
+            if (value.StartsWith("0x") || value.StartsWith("0X"))
+            {
+                if (long.TryParse(value.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out long h))
+                    return (h >= int.MinValue && h <= int.MaxValue) ? $"const int {name} = {value};" : $"const long {name} = {value};";
+            }
+            if (long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long l))
+                return (l >= int.MinValue && l <= int.MaxValue) ? $"const int {name} = {value};" : $"const long {name} = {value};";
+            if (double.TryParse(value.TrimEnd('f', 'F'), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                return $"const double {name} = {FloatLiteral(value)};";
+            return null;
+        }
+
+        // ---- Calls (with by-reference output arguments) ----------------------------------------------------------
+
+        private string EmitCall(CallExpr c)
+        {
+            string callee = Expr(c.Callee);
+            string name = c.Callee switch { NameExpr ne => ne.Name, MemberExpr me => me.Name, _ => null };
+            var refs = name != null ? RefPositions(name, c.Arguments.Count) : EmptyRefs;
+            var parts = new List<string>();
+            for (int i = 0; i < c.Arguments.Count; i++)
+                parts.Add((refs.Contains(i) ? "ref " : "") + Expr(c.Arguments[i]));
+            return callee + "(" + string.Join(", ", parts) + ")";
+        }
+
+        private HashSet<int> RefPositions(string name, int argCount)
+        {
+            foreach (var fn in _program.Functions)
+                if (fn.Name == name && fn.Declaration != null)
+                {
+                    var set = new HashSet<int>();
+                    var ps = fn.Declaration.Parameters;
+                    for (int i = 0; i < ps.Count && i < argCount; i++)
+                        if (ps[i].IsReference && (ps[i].ArrayDimensions == null || ps[i].ArrayDimensions.Count == 0))
+                            set.Add(i);
+                    return set;
+                }
+            if (BuiltinRefArgs.TryGetValue(name, out var positions))
+            {
+                var set = new HashSet<int>();
+                foreach (var p in positions) if (p < argCount) set.Add(p);
+                return set;
+            }
+            return EmptyRefs;
+        }
+
+        // ---- Declarations ----------------------------------------------------------------------------------------
+
+        // An MQL enum (named or anonymous) becomes global const ints: the type is an int (MapType), the members are
+        // unqualified const fields of the EA class. A member with no value follows the previous one; a plain-literal
+        // value resets the running counter, as in MQL.
+        private void EmitEnumConstants(EnumDecl e)
         {
             long next = 0;
             foreach (var m in e.Members)
             {
-                if (m.Value != null) Line($"const int {m.Name} = {Expr(m.Value)};");
-                else Line($"const int {m.Name} = {next};");
-                next++;   // best-effort; an explicit value would reset this, handled only for plain literals later
+                if (m.Value != null)
+                {
+                    string v = Expr(m.Value);
+                    Line($"const int {m.Name} = {v};");
+                    if (long.TryParse(v, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long lv)) next = lv + 1;
+                    else next++;
+                }
+                else
+                {
+                    Line($"const int {m.Name} = {next};");
+                    next++;
+                }
             }
-            Line("");
+            if (e.Members.Count > 0) Line("");
         }
 
         private void EmitAggregate(AggregateDecl a)
@@ -194,7 +295,7 @@ namespace QuantroLean.Mql.CodeGen
             {
                 if (m is VariableDecl field) EmitFieldDeclaration(field);
                 else if (m is FunctionDecl method) EmitMethod(method, instanceMember: true);
-                else if (m is EnumDecl en) EmitEnum(en);
+                else if (m is EnumDecl en) EmitEnumConstants(en);
             }
             CloseBrace();
             Line("");
@@ -215,6 +316,8 @@ namespace QuantroLean.Mql.CodeGen
                 if (d.Initializer != null) line.Append(" = ").Append(Expr(d.Initializer));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
+                else if (!isConst && d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
+                    line.Append(" = new ").Append(MapType(v.Type.Name)).Append("()");
                 line.Append(';');
                 Line(line.ToString());
             }
@@ -272,7 +375,7 @@ namespace QuantroLean.Mql.CodeGen
                 case DeleteStmt d: Line("/* delete */ " + Expr(d.Operand) + " = default;"); break;
                 case IfStmt i: EmitIf(i); break;
                 case ForStmt f: EmitFor(f); break;
-                case WhileStmt w: Line("while (" + Expr(w.Condition) + ")"); EmitStatementBody(w.Body); break;
+                case WhileStmt w: Line("while (" + Cond(w.Condition) + ")"); EmitStatementBody(w.Body); break;
                 case DoWhileStmt dw: EmitDoWhile(dw); break;
                 case SwitchStmt sw: EmitSwitch(sw); break;
                 default: Error(stmt, "unsupported statement " + stmt.GetType().Name); break;
@@ -281,7 +384,7 @@ namespace QuantroLean.Mql.CodeGen
 
         private void EmitIf(IfStmt i)
         {
-            Line("if (" + Expr(i.Condition) + ")");
+            Line("if (" + Cond(i.Condition) + ")");
             EmitStatementBody(i.Then);
             if (i.Else != null)
             {
@@ -299,7 +402,7 @@ namespace QuantroLean.Mql.CodeGen
                 VarDeclStmt vd => InlineDeclaration(vd.Declaration),
                 _ => "",
             };
-            string cond = f.Condition != null ? Expr(f.Condition) : "";
+            string cond = f.Condition != null ? Cond(f.Condition) : "";
             string step = f.Step != null ? StatementExpr(f.Step) : "";
             Line($"for ({init}; {cond}; {step})");
             EmitStatementBody(f.Body);
@@ -309,7 +412,7 @@ namespace QuantroLean.Mql.CodeGen
         {
             Line("do");
             EmitStatementBody(dw.Body);
-            Line("while (" + Expr(dw.Condition) + ");");
+            Line("while (" + Cond(dw.Condition) + ");");
         }
 
         private void EmitSwitch(SwitchStmt sw)
@@ -344,6 +447,8 @@ namespace QuantroLean.Mql.CodeGen
                 if (d.Initializer != null) line.Append(" = ").Append(Expr(d.Initializer));
                 else if (d.BraceInitializer != null) line.Append(" = ").Append(BraceInit(v.Type, d));
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
+                else if (d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
+                    line.Append(" = new ").Append(MapType(v.Type.Name)).Append("()");
                 line.Append(';');
                 Line(line.ToString());
             }
@@ -402,10 +507,12 @@ namespace QuantroLean.Mql.CodeGen
                 case NameExpr n: return n.Name;
                 case ThisExpr: return "this";
                 case UnaryExpr u: return Unary(u);
+                case BinaryExpr b when b.Op == TokenKind.AndAnd || b.Op == TokenKind.OrOr:
+                    return "(" + Cond(b.Left) + " " + OpText(b.Op) + " " + Cond(b.Right) + ")";
                 case BinaryExpr b: return "(" + Expr(b.Left) + " " + OpText(b.Op) + " " + Expr(b.Right) + ")";
                 case AssignExpr a: return "(" + Expr(a.Target) + " " + OpText(a.Op) + " " + Expr(a.Value) + ")";
-                case TernaryExpr t: return "(" + Expr(t.Condition) + " ? " + Expr(t.Then) + " : " + Expr(t.Else) + ")";
-                case CallExpr c: return Expr(c.Callee) + "(" + Args(c.Arguments) + ")";
+                case TernaryExpr t: return "(" + Cond(t.Condition) + " ? " + Expr(t.Then) + " : " + Expr(t.Else) + ")";
+                case CallExpr c: return EmitCall(c);
                 case IndexExpr ix: return Expr(ix.Target) + "[" + Expr(ix.Index) + "]";
                 case MemberExpr m: return Expr(m.Target) + "." + m.Name;
                 case ScopeExpr sc: return sc.Qualifier != null ? sc.Qualifier + "." + sc.Name : sc.Name;
@@ -418,10 +525,16 @@ namespace QuantroLean.Mql.CodeGen
 
         private string Unary(UnaryExpr u)
         {
+            // Logical not takes a truthy operand (MQL: !expr is true when expr is zero).
+            if (u.Op == TokenKind.Not) return "(!" + Cond(u.Operand) + ")";
             string operand = Expr(u.Operand);
             string op = OpText(u.Op);
             return u.IsPostfix ? "(" + operand + op + ")" : "(" + op + operand + ")";
         }
+
+        // A value used as a truth test (if/while/for/do condition, &&/|| operand, ! operand, ?: condition). The
+        // runtime's B overloads turn a non-zero int/long/double or a non-null object into true, as MQL does.
+        private string Cond(Expression e) => "B(" + Expr(e) + ")";
 
         private string Args(List<Expression> args)
         {
@@ -525,25 +638,27 @@ namespace QuantroLean.Mql.CodeGen
             return baseName + "[" + new string(',', arrayRank - 1) + "]";
         }
 
-        private static string MapType(string mql) => mql switch
+        // MQL mixes all integer and enum types freely (an enum is an int; char..ulong convert implicitly both ways),
+        // which a C# enum and C#'s stricter integer rules forbid. So every MQL enum (built-in or user) maps to int,
+        // and the integer family collapses to two widths: the int-sized types to int, the 8-byte ones to long. This
+        // keeps MQL's free mixing working in C#. (A narrowing like `int x = longExpr` that MQL allows still needs a
+        // cast; that is added where the corpus hits it.)
+        private string MapType(string mql)
         {
-            "void" => "void",
-            "bool" => "bool",
-            "char" => "sbyte",
-            "uchar" => "byte",
-            "short" => "short",
-            "ushort" => "ushort",
-            "int" => "int",
-            "uint" => "uint",
-            "long" => "long",
-            "ulong" => "ulong",
-            "float" => "float",
-            "double" => "double",
-            "string" => "string",
-            "datetime" => "long",   // MQL datetime: seconds since 1970 as an 8-byte integer
-            "color" => "int",       // MQL color: a 4-byte RGB value
-            _ => mql,               // a user type (enum/struct/class) or a runtime type, by its own name
-        };
+            if (mql.StartsWith("ENUM_", StringComparison.Ordinal)) return "int";   // a built-in runtime enum
+            if (_enumTypes.Contains(mql)) return "int";                            // a user enum
+            switch (mql)
+            {
+                case "void": return "void";
+                case "bool": return "bool";
+                case "char": case "uchar": case "short": case "ushort":
+                case "int": case "uint": case "color": return "int";
+                case "long": case "ulong": case "datetime": return "long";
+                case "float": case "double": return "double";
+                case "string": return "string";
+                default: return mql;   // a user struct/class or a runtime type, by its own name
+            }
+        }
 
         // ---- Output plumbing -------------------------------------------------------------------------------------
 

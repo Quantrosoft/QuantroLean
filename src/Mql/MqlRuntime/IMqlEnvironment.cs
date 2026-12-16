@@ -23,23 +23,58 @@ SOFTWARE.
 namespace QuantroLean.Mql.Runtime
 {
     /// <summary>
-    /// The world an EA runs in: the chart symbol and period, the current server time, the market quote and logging.
-    /// A host implements it - the Lean host (on tick data) for a real backtest, and a simple in-memory host for the
-    /// run test. Every <see cref="MqlProgram"/> built-in that touches the market or writes output goes through here, so
-    /// the emitted EA code never talks to Lean directly. It grows as the corpus needs more built-ins.
+    /// The world an EA runs in: the chart symbol and period, server time, market quotes, bars, indicators, the
+    /// account, the trade history and the positions, plus logging and the trade operations. A host implements it - the
+    /// Lean host (on tick data, with the broker emulator) for a real backtest, and a simple in-memory host for the run
+    /// test. Every <see cref="MqlProgram"/> built-in that touches the market or the broker goes through here, so the
+    /// emitted EA code and the standard-library classes never talk to Lean directly. It grows as the corpus needs more
+    /// built-ins. Enum-valued arguments are plain <c>int</c> (MQL enums are ints); the MQL <c>ulong</c> handles
+    /// (tickets, magic numbers) are carried as <c>long</c> to match the emitter's integer mapping.
     /// </summary>
     public interface IMqlEnvironment
     {
         string Symbol { get; }
-        ENUM_TIMEFRAMES Period { get; }
+        int Period { get; }
 
         /// <summary>Current server time as a MetaTrader datetime (seconds since 1970-01-01 UTC).</summary>
         long TimeCurrent();
 
-        double SymbolInfoDouble(string symbol, ENUM_SYMBOL_INFO_DOUBLE property);
-        long SymbolInfoInteger(string symbol, ENUM_SYMBOL_INFO_INTEGER property);
-
         void Print(string message);
         void Comment(string message);
+
+        // ---- Symbol -----------------------------------------------------------------------------------------------
+        double SymbolInfoDouble(string symbol, int property);
+        long SymbolInfoInteger(string symbol, int property);
+
+        // ---- Bars and indicators ----------------------------------------------------------------------------------
+        int Bars(string symbol, int period);
+        int CopyRates(string symbol, int period, int start, int count, MqlRates[] destination);
+        int CopyBuffer(int handle, int bufferNum, int start, int count, double[] destination);
+        int MovingAverageHandle(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice);
+
+        // ---- Account and terminal ---------------------------------------------------------------------------------
+        double AccountInfoDouble(int property);
+        long AccountInfoInteger(int property);
+        long TerminalInfoInteger(int property);
+        double OrderCalcMargin(int orderType, string symbol, double volume, double price);
+
+        // ---- Trade history ----------------------------------------------------------------------------------------
+        bool HistorySelect(long from, long to);
+        int HistoryDealsTotal();
+        long HistoryDealGetTicket(int index);
+        string HistoryDealGetString(long ticket, int property);
+        long HistoryDealGetInteger(long ticket, int property);
+        double HistoryDealGetDouble(long ticket, int property);
+
+        // ---- Positions --------------------------------------------------------------------------------------------
+        int PositionsTotal();
+        bool PositionSelect(string symbol);
+        string PositionGetSymbol(int index);
+        long PositionGetInteger(int property);
+
+        // ---- Trade operations (used by CTrade and the order built-ins) --------------------------------------------
+        bool PositionOpen(string symbol, int orderType, double volume, double price,
+            double sl, double tp, long magic, string comment);
+        bool PositionClose(string symbol, long deviation, long magic);
     }
 }
