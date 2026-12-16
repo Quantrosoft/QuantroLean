@@ -18,9 +18,10 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""Live-broker stores cannot connect in QuantroLean. VisualChart's classes exist so scripts import, and they raise
-when asked for live data or a live broker; Interactive Brokers' and Oanda's are missing, as in backtrader without
-ibpy and oandapy (bt.stores.IBStore is an AttributeError there)."""
+"""Live-broker stores cannot connect in QuantroLean. VisualChart's live store (VCStore) exists so scripts import, and
+it raises when asked for live data or a live broker; its file store (VChartFile) makes data feeds as in backtrader.
+Interactive Brokers' and Oanda's are missing, as in backtrader without ibpy and oandapy (bt.stores.IBStore is an
+AttributeError there)."""
 
 
 class Store:
@@ -46,4 +47,18 @@ class VCStore(Store):
 
 
 class VChartFile(Store):
-    pass
+    """Visual Chart's on-disk files: not a live store - getdata makes a VChartFile data feed, as in backtrader (its
+    path is the `path` keyword; backtrader looks it up in the Windows registry when it is missing)"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._path = kwargs.get("path") or ""
+
+    def get_datapath(self):
+        return self._path
+
+    def getdata(self, *args, **kwargs):
+        from ..feeds import VChartFile as _VChartFileData
+        data = _VChartFileData(*args, **kwargs)
+        data._store = self
+        return data

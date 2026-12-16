@@ -32,6 +32,7 @@ indicator that overrides next() but not once() moves as backtrader's once phase 
 from __future__ import annotations
 
 import collections
+import copy
 import datetime as _dt
 import itertools
 
@@ -41,7 +42,7 @@ from . import _core
 from ._core import _Ctx, Clock, MetaBase, _compute_registry, _reset_ctx, num2date
 from .broker import BackBroker
 from .lineiterator import _ql_once_paths
-from .feed import _ResampledData
+from .feed import AbstractDataBase, _ResampledData
 from .strategy import SignalStrategy, Strategy
 from .timer import Timer
 
@@ -155,10 +156,22 @@ class Cerebro(MetaBase):
         return data
 
     def resampledata(self, dataname, name=None, **kwargs):
-        """backtrader preloads no data of a run with a resampled data, so such a run is in next mode"""
-        data = _ResampledData(dataname=dataname)
+        """backtrader preloads no data of a run with a resampled data, so such a run is in next mode.
+        backtrader hangs the resampler on the data itself (on a clone when the data is already one of the run), so
+        the script's own reference to the source reads the resampled bars (an analyzer with data=source, source[0]);
+        here a private copy of the source feeds the resampler and the object passed in becomes the resampled data"""
+        src = dataname
+        morph = (isinstance(dataname, AbstractDataBase) and not isinstance(dataname, _ResampledData)
+                 and not any(dataname is x for x in self.datas))
+        if morph:
+            src = copy.copy(dataname)
+        data = _ResampledData(dataname=src)
         data._ql_opts = dict(kwargs)
         data._name = name if name is not None else getattr(dataname, "_name", "")
+        if morph:
+            dataname.__class__ = data.__class__
+            dataname.__dict__ = data.__dict__
+            data = dataname
         return self.adddata(data, name=name)
 
     def replaydata(self, dataname, name=None, **kwargs):
@@ -405,6 +418,10 @@ class Cerebro(MetaBase):
             for o in strat._ql_all_observers():
                 o._start()
             strat.start()
+        # the writers start after the strategies, as in backtrader (WriterFile opens its out file there)
+        writers = [wcls(*wargs, **wkw) for wcls, wargs, wkw in self.writers]
+        for w in writers:
+            w.start()
         for d in self.datas:        # a replay filter left inside a bar: backtrader's first update of this run fails
             if isinstance(d, _ResampledData) and d._ql_fail:
                 raise IndexError("array assignment index out of range")
@@ -422,6 +439,8 @@ class Cerebro(MetaBase):
             for o in strat._ql_all_observers():
                 o.stop()
         broker.stop()
+        for w in writers:
+            w.stop()
         return strats
 
     def _route_notifications(self, strats):

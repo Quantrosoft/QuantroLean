@@ -465,7 +465,8 @@ class Strategy(LineIterator):
             if multi:
                 made = [obscls(d, *obsargs, **obskwargs) for d in self.datas]
             else:
-                made = obscls(*obsargs, **obskwargs)
+                # as in backtrader: the strategy's datas come first, so the observer has all of them (data1 ...)
+                made = obscls(*self.datas, *obsargs, **obskwargs)
         finally:
             _Ctx.owners.pop()
         if multi:

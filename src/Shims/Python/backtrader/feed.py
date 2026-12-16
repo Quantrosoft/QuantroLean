@@ -83,7 +83,10 @@ class AbstractDataBase(OHLCDateTime):
             self.p.sessionstart = _dt.time.min
         if self.p.sessionend is None:
             self.p.sessionend = _dt.time(23, 59, 59, 999990)
-        self.lines = Lines([], [])
+        # empty lines until the data is loaded, as backtrader's buffers are (data.open.array before the run is empty)
+        empty = Clock(np.array([], dtype=float))
+        names = list(self._ql_lines)
+        self.lines = Lines([FeedLineBuffer(empty, np.array([], dtype=float), 1, n) for n in names], names)
         for fp in self.p.filters or ():
             self._ql_addfilter(fp)
 

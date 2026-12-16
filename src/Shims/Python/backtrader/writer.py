@@ -18,7 +18,8 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""Writers: QuantroLean writes no run reports through them; the classes exist so scripts that add one run."""
+"""Writers: QuantroLean writes no run reports through them; the classes exist so scripts that add one run, and a
+WriterFile opens its out file as in backtrader."""
 
 
 class WriterBase:
@@ -56,7 +57,17 @@ class WriterBase:
 
 
 class WriterFile(WriterBase):
-    pass
+    """opens its `out` file when the run starts, as backtrader does (a path that cannot be written fails the same
+    way); QuantroLean writes no lines into it"""
+
+    def start(self):
+        out = self.kwargs.get("out")
+        self.close_out = isinstance(out, str)
+        self.out = open(out, "w") if self.close_out else out
+
+    def stop(self):
+        if getattr(self, "close_out", False):
+            self.out.close()
 
 
 class WriterStringIO(WriterFile):

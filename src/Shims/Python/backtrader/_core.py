@@ -39,6 +39,7 @@ import datetime as _dt
 import functools
 import math
 import operator
+import sys
 
 import numpy as np
 
@@ -335,6 +336,22 @@ def _import_packages(cls):
                 setattr(sys.modules[b.__module__], falias, value)
 
 
+def _alias_classes(cls, aliases):
+    """a class declared with `alias` gets, as in backtrader (MetaLineSeries), one subclass per alias in its own module,
+    so a script's DCH() works after `alias = ('DCH',)`; the shim's own classes bind their aliases themselves"""
+    if isinstance(aliases, str):
+        aliases = (aliases,)
+    mod = sys.modules.get(cls.__module__)
+    if mod is None or not aliases or cls.__module__.split(".")[0] in ("backtrader", "quantrolean_shims"):
+        return
+    for alias in aliases:
+        newdct = {"__doc__": cls.__doc__, "__module__": cls.__module__, "aliased": cls.__name__}
+        if not isinstance(alias, str):
+            newdct["plotinfo"] = dict(plotname=alias[1])
+            alias = alias[0]
+        setattr(mod, alias, type(str(alias), (cls,), newdct))
+
+
 class MetaParams(type):
     def __new__(mcs, name, bases, dct):
         own = dct.pop("params", None)
@@ -372,6 +389,7 @@ class MetaParams(type):
         if isinstance(v, dict):
             cls.plotinfo = PlotInfo(**v)
         cls.plotlines = _plotlines_for(cls, dct.get("plotlines"))
+        _alias_classes(cls, dct.get("alias", ()))
         return cls
 
     def __call__(cls, *args, **kwargs):

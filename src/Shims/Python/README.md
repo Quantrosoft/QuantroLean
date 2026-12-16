@@ -19,7 +19,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `runner_common.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -96,7 +96,12 @@ A feed class with `linesoverride = True` has only its own lines, in its own orde
 an indicator handed the data reads (`lines = ('open', ..., 'datetime')` makes an SMA of the data an SMA of the
 opens); Interactive Brokers' and Oanda's stores, feeds and brokers are missing (`bt.stores.IBStore` is an
 AttributeError), as in backtrader without ibpy and oandapy, and `bt.feeds.InfluxDB` imports the influxdb package
-when made.
+when made. An observer added to cerebro gets all the strategy's datas (`self.data1` in it is the second
+data); `cerebro.resampledata(data)` turns the data passed in into the resampled one (unless it is already a data of
+the run: then a copy is resampled), so `data[0]` or an analyzer with `data=data` reads the resampled bars; a class
+declared with `alias = ('DCH', ...)` gets a subclass of that name in its module; `bt.stores.VChartFile().getdata()`
+makes a data feed; a data's lines exist, empty, before the run (`data.open.array`); and a `WriterFile` opens its `out`
+file when the run starts (it writes nothing into it).
 An object coupled from another timeframe (`self.daily_ind()`, `ind(data0)`) runs on the clock of the object it is
 used in (for an indicator of a resampled copy of a data of the run, on that data) and holds the source's latest value
 on each of its bars, as backtrader's coupler; an indicator line bound in `__init__` (`self.lines.st =
@@ -146,10 +151,11 @@ seeds `random` and `numpy.random` with 0 before a file runs and before every run
 `quantrolean_shims/run_freqtrade.py --file <strategy.py> --run-dir <empty folder>` runs every strategy class of one
 file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs the file as `__main__` and takes over
 the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
-(details in its docstring); `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs,
-and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
+(details in its docstring; `yfinance` and `ccxt` are answered with corpus bars, the same on both engines);
+`quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; a script
-that only defines functions which build portfolios has them called with corpus data). `--trades` adds the trade
+that only defines functions which build portfolios has them called with corpus data; the `yfinance` / `ccxt`
+stand-ins are `quantrolean_shims/standins.py`, shared with the backtrader worker). `--trades` adds the trade
 list to each result, `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
 the equity at the last step of each UTC day).
 With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original

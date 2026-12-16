@@ -48,6 +48,8 @@ engines), built from the folder's base time frames, the last --max-bars bars. Da
 frame keep only the time stamps they all have.
 Prices above 500 are divided by a power of ten into 50 - 500 (share-price range; the factor is in the result).
 Volumes are the folder's (tick counts of CFD quotes): they exercise the code, they are no basis for a volume signal.
+yfinance and ccxt are answered with corpus bars of the time frame the file names (quantrolean_shims/standins.py): a
+script that sizes its cash from a download gets the same prices on both engines and never reaches the network.
 
 Modules the file imports that this environment does not have (other packages, helper files of the bot's own
 repository, modules of backtrader forks) become placeholders, so the classes still get defined; using one raises
@@ -113,9 +115,10 @@ from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
                                              preload, symbols_for, utf8_output)
+from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 FIELDS = ("open", "high", "low", "close", "volume")
-OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims")
+OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims", "yfinance", "ccxt")
 
 
 class _Captured(BaseException):
@@ -467,6 +470,11 @@ def main():
     from quantrolean_shims import compat
     compat.install()  # numpy 1 / pandas 1 names the strategy may still use
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
+    # yfinance / ccxt answered with corpus bars, the same on both engines (the real yfinance reaches the network
+    # through a native library the sandbox cannot see)
+    prices = Prices(bars, timeframe_for(text), ARGS.max_bars)
+    sys.modules["yfinance"] = yfinance_module(prices)
+    sys.modules["ccxt"] = ccxt_module(prices)
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     real_stdout = sys.stdout
