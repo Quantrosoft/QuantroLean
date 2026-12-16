@@ -183,17 +183,19 @@ namespace QuantroLean.Mql.Runtime
             if (count < 0 || start + count > array.Length) count = array.Length - start;
             Array.Reverse(array, start, count); return true;
         }
-        protected static int ArrayMaximum(double[] array, int start = 0, int count = -1)
+        // MQL's ArrayMaximum/ArrayMinimum take any numeric array (double, int, long, ...), so make them generic over
+        // IComparable<T> rather than double[] only; an int[] period buffer is a common argument (CS1503 otherwise).
+        protected static int ArrayMaximum<T>(T[] array, int start = 0, int count = -1) where T : IComparable<T>
         {
             if (array == null || array.Length == 0) return -1;
             if (count < 0 || start + count > array.Length) count = array.Length - start;
-            int best = start; for (int i = start; i < start + count; i++) if (array[i] > array[best]) best = i; return best;
+            int best = start; for (int i = start; i < start + count; i++) if (array[i].CompareTo(array[best]) > 0) best = i; return best;
         }
-        protected static int ArrayMinimum(double[] array, int start = 0, int count = -1)
+        protected static int ArrayMinimum<T>(T[] array, int start = 0, int count = -1) where T : IComparable<T>
         {
             if (array == null || array.Length == 0) return -1;
             if (count < 0 || start + count > array.Length) count = array.Length - start;
-            int best = start; for (int i = start; i < start + count; i++) if (array[i] < array[best]) best = i; return best;
+            int best = start; for (int i = start; i < start + count; i++) if (array[i].CompareTo(array[best]) < 0) best = i; return best;
         }
         protected static bool ArrayGetAsSeries<T>(T[] array) => false;
 
