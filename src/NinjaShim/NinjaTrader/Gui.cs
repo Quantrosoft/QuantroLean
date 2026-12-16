@@ -68,6 +68,7 @@ namespace NinjaTrader.Gui.Chart
    {
       public object FindFirst(string name) => null;
       public System.Windows.Controls.TabControl MainTabControl => null;
+      public ChartTrader ChartTrader => null;
    }
 
    public class ChartTab
@@ -85,7 +86,6 @@ namespace NinjaTrader.Gui.Chart
       public double CanvasLeft { get; set; }
       public double CanvasRight { get; set; }
       public double CanvasWidth => CanvasRight - CanvasLeft;
-      public System.Windows.DependencyObject Parent => null;
    }
 
    public partial class ChartScale

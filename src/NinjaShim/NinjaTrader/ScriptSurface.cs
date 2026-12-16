@@ -61,7 +61,13 @@ namespace NinjaTrader.Cbi
 
 namespace NinjaTrader.Gui.Chart
 {
-   public partial class ChartControl : System.Windows.DependencyObject { }
+   // A WPF element as in NinjaTrader (scripts hook its mouse events and pass it as IInputElement); the shim never
+   // creates one - a backtest has no chart, ChartControl stays null.
+   public partial class ChartControl : System.Windows.FrameworkElement
+   {
+      /// <summary>NT8: the chart window that holds the control.</summary>
+      public NinjaTrader.Gui.Chart.Chart OwnerChart => null;
+   }
 }
 
 namespace SharpDX.Direct2D1

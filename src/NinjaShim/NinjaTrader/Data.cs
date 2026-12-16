@@ -200,6 +200,10 @@ namespace NinjaTrader.Data
       public BarsType BarsType { get; set; } = new BarsType();
    }
 
+   /// <summary>NT8: which price of a bar a tool reads (the values NinjaTrader's own @VolumeZones.cs and
+   /// @RegressionChannel.cs switch over).</summary>
+   public enum PriceType { Close, High, Low, Median, Open, Typical, Weighted }
+
    public class BarsType
    {
       public string Name { get; set; } = "Shim";

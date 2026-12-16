@@ -154,6 +154,11 @@ namespace NinjaTrader.NinjaScript
          _runtime?.Log(this, msg, level);
       public void ClearOutputWindow() { /* no-op */ }
       public PrintTo PrintTo { get; set; } = PrintTo.OutputTab1;
+      /// <summary>NT8: has the chart call OnRender again; nothing is drawn in a backtest.</summary>
+      public void ForceRefresh() { }
+      /// <summary>NT8: WPF elements a script adds to its chart; held, never shown (a backtest has no chart).</summary>
+      public System.Collections.ObjectModel.Collection<System.Windows.UIElement> UserControlCollection { get; }
+         = new System.Collections.ObjectModel.Collection<System.Windows.UIElement>();
 
       // ---- Data subscriptions (called during State.Configure) -------------
       public void AddDataSeries(BarsPeriodType periodType, int value) =>

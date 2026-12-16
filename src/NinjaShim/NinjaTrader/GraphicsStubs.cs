@@ -76,8 +76,6 @@ namespace NinjaTrader.Gui.Chart
 {
    public partial class ChartControl
    {
-      public double Width { get; set; }
-      public double Height { get; set; }
       public NinjaTrader.Gui.Chart.ChartProperties Properties { get; set; } = new ChartProperties();
       public System.Collections.ObjectModel.ObservableCollection<NinjaTrader.Gui.Chart.ChartBars> BarsArray { get; set; }
          = new System.Collections.ObjectModel.ObservableCollection<NinjaTrader.Gui.Chart.ChartBars>();
@@ -93,9 +91,6 @@ namespace NinjaTrader.Gui.Chart
       public DateTime FirstTimePainted { get; set; }
       public DateTime LastTimePainted  { get; set; }
       public int      LastSlotPainted  { get; set; }
-      public System.Windows.Threading.Dispatcher Dispatcher
-         => System.Windows.Threading.Dispatcher.CurrentDispatcher;
-      public void InvalidateVisual() { }
    }
 
    public partial class ChartScale
@@ -128,6 +123,9 @@ namespace NinjaTrader.Gui.Chart
       public int PanelIndex { get; set; }
       public double Width => W;
       public double Height => H;
+      /// <summary>NT8: the lowest / highest value the panel shows; no chart is drawn here.</summary>
+      public double MinValue { get; set; }
+      public double MaxValue { get; set; }
    }
 
    public class ChartProperties

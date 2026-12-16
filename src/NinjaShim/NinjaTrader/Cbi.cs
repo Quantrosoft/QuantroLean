@@ -137,6 +137,16 @@ namespace NinjaTrader.Cbi
 
    public partial class Account
    {
+      /// <summary>NT8: every account of the platform. A backtest has only its own accounts (the strategy's
+      /// "Backtest" account); each Account registers itself.</summary>
+      public static System.Collections.ObjectModel.Collection<Account> All { get; }
+         = new System.Collections.ObjectModel.Collection<Account>();
+
+      public Account()
+      {
+         lock (All) All.Add(this);
+      }
+
       public NinjaTrader.Data.PlaybackConnectionInfo Connection { get; set; }
 
       public string Name { get; set; }
@@ -177,6 +187,8 @@ namespace NinjaTrader.Cbi
    // ---- Instrument ---------------------------------------------------------
    public partial class Instrument
    {
+      /// <summary>NT8: the expiration month of a futures contract; none for other instruments.</summary>
+      public DateTime Expiry { get; set; }
       public string FullName { get; set; }
       public string MasterInstrument_Name { get; set; }
       public MasterInstrument MasterInstrument { get; set; }

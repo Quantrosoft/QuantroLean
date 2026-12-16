@@ -100,6 +100,41 @@ namespace NinjaTrader.NinjaScript.Strategies
       public bool IgnoreOverfill { get; set; }
       public bool IsWaitUntilFlat { get; set; }
       public bool IsTradingHoursBreakLineVisible { get; set; } = true;
+      // ---- [NO-ATM] ATM strategy methods (NinjaTrader.Core.xml, StrategyBase.AtmStrategy*) ----------------------------
+      // An ATM strategy is a stop/target template of the user's NinjaTrader configuration; the shim has none and no ATM
+      // engine. NinjaTrader's own sample (@SampleAtmStrategy.cs) does not run ATM on historical data, so a strategy
+      // that follows it runs without trades here. Queries about an ATM strategy that does not exist answer as for an
+      // unknown id (flat, 0, an empty array); creating one, or changing or closing one, stops loudly.
+      private int _atmIds;
+
+      /// <summary>NT8: generates a unique ATM strategy id (deterministic here: ATM1, ATM2 ...).</summary>
+      public string GetAtmStrategyUniqueId() => "ATM" + (++_atmIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+      public void AtmStrategyCreate(OrderAction action, OrderType orderType, double limitPrice, double stopPrice,
+         TimeInForce timeInForce, string orderId, string strategyTemplateName, string atmStrategyId,
+         Action<ErrorCode, string> callback)
+         => throw NoAtm("AtmStrategyCreate('" + strategyTemplateName + "')");
+
+      public bool AtmStrategyCancelEntryOrder(string orderId) => throw NoAtm("AtmStrategyCancelEntryOrder");
+      public bool AtmStrategyChangeEntryOrder(double limitPrice, double stopPrice, string orderId)
+         => throw NoAtm("AtmStrategyChangeEntryOrder");
+      public bool AtmStrategyChangeStopTarget(double limitPrice, double stopPrice, string orderName, string atmStrategyId)
+         => throw NoAtm("AtmStrategyChangeStopTarget");
+      public bool AtmStrategyClose(string atmStrategyId) => throw NoAtm("AtmStrategyClose");
+
+      public MarketPosition GetAtmStrategyMarketPosition(string atmStrategyId) => MarketPosition.Flat;
+      public double GetAtmStrategyPositionAveragePrice(string atmStrategyId) => 0;
+      public int GetAtmStrategyPositionQuantity(string atmStrategyId) => 0;
+      public double GetAtmStrategyRealizedProfitLoss(string atmStrategyId) => 0;
+      public double GetAtmStrategyUnrealizedProfitLoss(string atmStrategyId) => 0;
+      /// <summary>NT8: an empty array when the entry order is not found.</summary>
+      public string[] GetAtmStrategyEntryOrderStatus(string orderId) => Array.Empty<string>();
+      public string[,] GetAtmStrategyStopTargetOrderStatus(string orderName, string atmStrategyId) => new string[0, 3];
+
+      private static NotSupportedException NoAtm(string call) => new NotSupportedException(
+         "[NINJASHIM][NO-ATM] " + call + ": an ATM strategy needs a stop/target template of a NinjaTrader configuration; "
+       + "the shim has no ATM templates and no ATM engine. NinjaTrader's own sample runs ATM only in real time.");
+
       /// <summary>NT8: the account's position in the instrument; the backtest account holds only this strategy's.</summary>
       public Position PositionAccount => Position;
       public Position[] PositionsAccount => Positions;
@@ -199,7 +234,7 @@ namespace NinjaTrader.NinjaScript.Strategies
    public enum StopTargetHandling { PerEntryExecution, ByStrategyPosition }
    public enum OrderFillResolution { Standard, High, ByStrategy }
    public enum RealtimeErrorHandling { StopCancelClose, StopCancelCloseIgnoreRejects, IgnoreAllErrors }
-   public enum StartBehavior { WaitUntilFlat, ImmediatelySubmitSynchronizeAccount, AdoptAccountPosition }
+   public enum StartBehavior { WaitUntilFlat, WaitUntilFlatSynchronizeAccount, ImmediatelySubmit, ImmediatelySubmitSynchronizeAccount, AdoptAccountPosition }
    public enum CalculationMode { Currency, Percent, Pips, Price, Ticks }
    public enum ConnectionLossHandling { KeepRunning, Recalculate }
    public enum SetOrderQuantity { Strategy, DefaultQuantity }
