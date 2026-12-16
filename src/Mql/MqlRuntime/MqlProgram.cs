@@ -203,6 +203,18 @@ namespace QuantroLean.Mql.Runtime
         protected static double MathFloor(double value) => Math.Floor(value);
         protected static double MathCeil(double value) => Math.Ceiling(value);
         protected static int MathRand() => _rand.Next(0, 32768);   // MQL MathRand: 0..32767
+        protected static double MathMod(double a, double b) => a % b;
+        protected static double MathLog(double value) => Math.Log(value);
+        protected static double MathLog10(double value) => Math.Log10(value);
+        protected static double MathExp(double value) => Math.Exp(value);
+        protected static double MathSin(double value) => Math.Sin(value);
+        protected static double MathCos(double value) => Math.Cos(value);
+        protected static double MathTan(double value) => Math.Tan(value);
+        protected static double MathArcsin(double value) => Math.Asin(value);
+        protected static double MathArccos(double value) => Math.Acos(value);
+        protected static double MathArctan(double value) => Math.Atan(value);
+        // MQL MathIsValidNumber: true unless the value is NaN or infinity.
+        protected static bool MathIsValidNumber(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         [ThreadStatic] private static Random _randField;
         private static Random _rand => _randField ??= new Random(1);

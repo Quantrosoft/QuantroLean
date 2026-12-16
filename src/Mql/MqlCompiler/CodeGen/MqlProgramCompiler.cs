@@ -68,6 +68,7 @@ namespace QuantroLean.Mql.CodeGen
             try
             {
                 syntax = Parser.Parse(text, fileName);
+                syntax = IncludeResolver.Resolve(syntax, fileName);
             }
             catch (MqlSyntaxException e)
             {

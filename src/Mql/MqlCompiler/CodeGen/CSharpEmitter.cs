@@ -547,6 +547,10 @@ namespace QuantroLean.Mql.CodeGen
                 else if (d.ArrayDimensions.Count > 0) line.Append(" = ").Append(NewArray(v.Type, d));
                 else if (d.ArrayDimensions.Count == 0 && _classTypes.Contains(v.Type.Name))
                     line.Append(" = new ").Append(MapType(v.Type.Name)).Append("()");
+                else if (d.ArrayDimensions.Count == 0)
+                    // MQL zero-initialises a local; C# does not, so a plain `MqlDateTime t;` fails definite-assignment
+                    // when passed by ref. Default-initialise to match MQL and satisfy C#.
+                    line.Append(" = default");
                 line.Append(';');
                 Line(line.ToString());
             }
