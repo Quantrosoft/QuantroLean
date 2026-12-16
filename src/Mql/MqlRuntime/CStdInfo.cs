@@ -71,6 +71,7 @@ namespace QuantroLean.Mql.Runtime
         private static IMqlEnvironment Env => MqlRuntimeContext.Current;
 
         public bool Select(string symbol) => Env.PositionSelect(symbol);
+        public bool SelectBySymbol(string symbol) => Env.PositionSelect(symbol);
         public bool SelectByMagic(string symbol, long magic) => Env.PositionSelect(symbol);
         public bool SelectByIndex(int index) => Env.PositionSelect(Env.PositionGetSymbol(index));
         public bool SelectByTicket(long ticket) => false;   // NOT-WIRED: no by-ticket position state yet
@@ -104,6 +105,9 @@ namespace QuantroLean.Mql.Runtime
         public long Login() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_LOGIN);
         public int Leverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
         public int MarginMode() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_MARGIN_MODE);
+        public double MarginLevel() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_LEVEL);
+        public double MarginInitial() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_INITIAL);
+        public double MarginMaintenance() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_MAINTENANCE);
 
         /// <summary>The free margin that would remain after opening the order; negative means not enough money.</summary>
         public double FreeMarginCheck(string symbol, int orderType, double volume, double price) =>

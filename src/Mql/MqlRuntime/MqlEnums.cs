@@ -228,6 +228,11 @@ namespace QuantroLean.Mql.Runtime
         public const int ACCOUNT_MARGIN_FREE = 5;
         public const int ACCOUNT_FREEMARGIN = 5;   // the old name for ACCOUNT_MARGIN_FREE
         public const int ACCOUNT_MARGIN_LEVEL = 6;
+        public const int ACCOUNT_MARGIN_INITIAL = 8;
+        public const int ACCOUNT_MARGIN_MAINTENANCE = 9;
+        public const int ACCOUNT_ASSETS = 10;
+        public const int ACCOUNT_LIABILITIES = 11;
+        public const int ACCOUNT_COMMISSION_BLOCKED = 12;
 
         // ENUM_ACCOUNT_INFO_INTEGER - int/long properties of the account.
         public const int ACCOUNT_LOGIN = 0;
