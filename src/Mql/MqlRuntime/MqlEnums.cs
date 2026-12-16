@@ -610,6 +610,21 @@ namespace QuantroLean.Mql.Runtime
         public const int OBJPROP_TIME = 2;
         public const int OBJPROP_SELECTED = 4;
         public const int OBJPROP_SELECTABLE = 9;
+
+        // ENUM_CHART_EVENT - the events delivered to OnChartEvent.
+        public const int CHARTEVENT_KEYDOWN = 0;
+        public const int CHARTEVENT_MOUSE_MOVE = 1;
+        public const int CHARTEVENT_MOUSE_WHEEL = 2;
+        public const int CHARTEVENT_CHART_CHANGE = 3;
+        public const int CHARTEVENT_CLICK = 9;
+        public const int CHARTEVENT_OBJECT_CLICK = 10;
+        public const int CHARTEVENT_OBJECT_DRAG = 11;
+        public const int CHARTEVENT_OBJECT_ENDEDIT = 12;
+        public const int CHARTEVENT_OBJECT_CREATE = 1000;
+        public const int CHARTEVENT_OBJECT_CHANGE = 1001;
+        public const int CHARTEVENT_OBJECT_DELETE = 1002;
+        public const int CHARTEVENT_CUSTOM = 1000000;
+        public const int CHARTEVENT_CUSTOM_LAST = 1065535;
         public const int OBJPROP_CREATETIME = 5;
         public const int OBJPROP_COLOR = 6;
         public const int OBJPROP_STYLE = 7;
