@@ -1241,8 +1241,12 @@ class LineSeries(MetaBase, LineRoot):
         raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
     def __setattr__(self, name, value):
+        # backtrader binds only through its Lines class (self.lines.x = ..., LineAlias.__set__); on an indicator or
+        # strategy self.x = ... is a plain attribute even when x names one of its lines - the line stays unset and
+        # self.x reads the object assigned. The shim's own classes bind either way.
         lines = self.__dict__.get("lines")
-        if lines is not None and name in lines._names and _is_line(value):
+        if lines is not None and name in lines._names and _is_line(value) and \
+                type(self).__module__.split(".")[0] in ("backtrader", "quantrolean_shims"):
             setattr(lines, name, value)
             return
         object.__setattr__(self, name, value)
