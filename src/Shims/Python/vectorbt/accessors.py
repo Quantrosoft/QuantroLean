@@ -23,6 +23,8 @@ helpers (.vbt.signals), returns ratios (.vbt.returns), column helpers (tile, rep
 (rolling_split, range_split). Plot methods return figures that are not drawn."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -50,6 +52,35 @@ def _other(obj, other):
             b = b[:, None]
         return b
     return np.asarray(other, dtype=float)
+
+
+def _stack_levels(top, cols):
+    """top stacked over cols as column levels, then - as vectorbt does - a level repeating another one (same name,
+    same values) dropped keeping the last, and unnamed levels holding one value or the range 0..n-1 dropped while
+    another level remains"""
+    arrays = [top] + [cols.get_level_values(i) for i in range(cols.nlevels)]
+    mi = pd.MultiIndex.from_arrays(arrays)
+    seen, drop = [], []
+    for i in range(mi.nlevels - 1, -1, -1):
+        key = (mi.names[i], tuple(mi.get_level_values(i).tolist()))
+        if key in seen:
+            drop.append(i)
+        else:
+            seen.append(key)
+    if drop:
+        mi = mi.droplevel(drop)
+    if not isinstance(mi, pd.MultiIndex):
+        return mi
+    drop = []
+    for i in range(mi.nlevels):
+        vals = mi.get_level_values(i)
+        if mi.names[i] is not None:
+            continue
+        if (len(mi) > 1 and vals.nunique(dropna=False) == 1) or list(vals) == list(range(len(vals))):
+            drop.append(i)
+    if drop and len(drop) < mi.nlevels:
+        mi = mi.droplevel(drop)
+    return mi
 
 
 class SignalsAccessor:
@@ -334,68 +365,109 @@ class VbtAccessor:
         return self._obj
 
     # ------------------------------------------------------------------ splitters
-    def rolling_split(self, n=None, window_len=None, set_lens=(), left_to_right=False, plot=False, **k):
-        o = self._obj
-        total = len(o)
-        window_len = int(window_len if window_len is not None else total)
-        n = int(n if n is not None else 1)
-        starts = np.linspace(0, total - window_len, n).astype(int) if n > 1 else np.array([0])
-        sets = []
-        lens = list(set_lens)
-        abs_lens = [int(x * window_len) if 0 < x < 1 else int(x) for x in lens]
-        bounds = []
-        if left_to_right:
-            acc = 0
-            for x in abs_lens:
-                bounds.append((acc, acc + x))
-                acc += x
-            bounds.append((acc, window_len))
-        else:
-            rest = window_len - sum(abs_lens)
-            acc = 0
-            bounds.append((0, rest))
-            acc = rest
-            for x in abs_lens:
-                bounds.append((acc, acc + x))
-                acc += x
-        for a, b in bounds:
-            frames, idxs = [], []
-            for s in starts:
-                part = o.iloc[s + a:s + b]
-                frames.append(part.reset_index(drop=True))
-                idxs.append(part.index)
-            data = pd.concat(frames, axis=1, keys=range(len(frames))) if frames else pd.DataFrame()
-            sets.append((data, idxs))
-        if len(sets) == 1:
-            return sets[0]
-        return tuple(x for pair in sets for x in pair)
+    # Each splitter returns, per set, (frame, indexes): the frame holds one column block per range (row 0 = the
+    # range's first bar, shorter ranges NaN-padded at the end; columns <split_idx, input column>), indexes the bar
+    # labels of each range (named split_<k>). One set -> that pair, several sets -> a tuple of pairs. Ranges come
+    # as in vectorbt: n picks round(linspace) of all candidate ranges, a length in (0, 1) is a share of the bars,
+    # set_lens cut each range into sets with the rest after them (left_to_right) or before them.
+    def rolling_split(self, n=None, window_len=None, min_len=1, set_lens=(), left_to_right=True, keys=None,
+                      plot=False, **k):
+        total = len(self._obj)
+        if window_len is None and n is None:
+            raise ValueError("At least n or window_len must be set")
+        if window_len is None:
+            window_len = total // n
+        if 0 < window_len < 1:
+            window_len = math.floor(window_len * total)
+        window_len = int(window_len)
+        starts = np.arange(total - window_len + 1)
+        ends = np.arange(window_len - 1, total)
+        return self._split_ranges(starts, ends, n, min_len, "window_len", set_lens, left_to_right, keys)
 
-    def range_split(self, n=None, range_len=None, start_idxs=None, end_idxs=None, **k):
-        o = self._obj
-        total = len(o)
-        if range_len is not None and n is not None:
-            starts = np.linspace(0, total - range_len, n).astype(int)
-            ends = starts + range_len
-        elif range_len is not None:
-            starts = np.arange(0, total - range_len + 1, range_len)
-            ends = starts + range_len
-        elif n is not None:
-            edges = np.linspace(0, total, n + 1).astype(int)
-            starts, ends = edges[:-1], edges[1:]
+    def range_split(self, n=None, range_len=None, min_len=1, start_idxs=None, end_idxs=None, set_lens=(),
+                    left_to_right=True, keys=None, plot=False, **k):
+        index = self._obj.index
+        total = len(index)
+        if start_idxs is None and end_idxs is None:
+            if range_len is None and n is None:
+                raise ValueError("At least n, range_len, or start_idxs and end_idxs must be set")
+            if range_len is None:
+                range_len = total // n
+            if 0 < range_len < 1:
+                range_len = math.floor(range_len * total)
+            range_len = int(range_len)
+            starts = np.arange(total - range_len + 1)
+            ends = np.arange(range_len - 1, total)
+        elif start_idxs is None or end_idxs is None:
+            raise ValueError("Both start_idxs and end_idxs must be set")
         else:
-            starts, ends = [0], [total]
-        frames, idxs = [], []
-        for a, b in zip(starts, ends):
-            part = o.iloc[a:b]
-            frames.append(part.reset_index(drop=True))
-            idxs.append(part.index)
-        return pd.concat(frames, axis=1, keys=range(len(frames))), idxs
+            starts, ends = (np.asarray([index.get_loc(x) for x in v]) if isinstance(v, pd.Index) else np.asarray(v)
+                            for v in (start_idxs, end_idxs))
+            starts, ends = np.broadcast_arrays(starts, ends)
+        return self._split_ranges(starts, ends, n, min_len, "range_len", set_lens, left_to_right, keys)
 
-    def split(self, splitter, **k):
+    def expanding_split(self, n=None, min_len=1, set_lens=(), left_to_right=True, keys=None, plot=False, **k):
+        total = len(self._obj)
+        return self._split_ranges(np.zeros(total, dtype=int), np.arange(total), n, min_len, "window_len", set_lens,
+                                  left_to_right, keys)
+
+    def split(self, splitter, keys=None, plot=False, **k):
+        """any splitter whose split(x) yields per range a tuple of position arrays, one per set (scikit-learn's
+        yield (train, test))"""
+        positions = pd.Series(np.arange(len(self._obj)), index=self._obj.index)
+        return self._split_frames([tuple(np.asarray(s) for s in sets) for sets in splitter.split(positions, **k)],
+                                  keys)
+
+    def _split_ranges(self, starts, ends, n, min_len, len_name, set_lens, left_to_right, keys):
+        starts, ends = np.asarray(starts), np.asarray(ends)
+        keep = ends - starts + 1 >= min_len
+        if not keep.any():
+            raise ValueError(f"There are no ranges that meet {len_name}>={min_len}")
+        starts, ends = starts[keep], ends[keep]
+        if n is not None:
+            if n > len(starts):
+                raise ValueError(f"n cannot be bigger than the maximum number of ranges {len(starts)}")
+            pick = np.round(np.linspace(0, len(starts) - 1, n)).astype(int)
+            starts, ends = starts[pick], ends[pick]
+        ranges = []
+        for i, (a, b) in enumerate(zip(starts, ends)):
+            length = b - a + 1
+            if len(set_lens) == 0:
+                ranges.append((np.arange(a, b + 1),))
+                continue
+            lens_i = set_lens[i] if isinstance(set_lens[0], (list, tuple, np.ndarray)) else set_lens
+            l2r = left_to_right[i] if isinstance(left_to_right, (list, tuple, np.ndarray)) else left_to_right
+            lens = []
+            for j, x in enumerate(lens_i):
+                x = math.floor(x * length) if 0 < x < 1 else x
+                if x == 0:
+                    raise ValueError(f"Set {j} in the range {i} is empty")
+                lens.append(int(x))
+            if sum(lens) >= length:
+                raise ValueError(f"Range of length {length} too short to split into {len(lens_i) + 1} sets")
+            lens = lens + [length - sum(lens)] if l2r else [length - sum(lens)] + lens
+            cuts = np.cumsum([0] + lens)
+            ranges.append(tuple(np.arange(a + cuts[j], a + cuts[j + 1]) for j in range(len(lens))))
+        return self._split_frames(ranges, keys)
+
+    def _split_frames(self, ranges, keys):
+        if not ranges:
+            raise ValueError("No splits were generated")
+        o = self._obj
+        if keys is not None and not isinstance(keys, pd.Index):
+            keys = pd.Index(keys)
+        ncols = 1 if isinstance(o, pd.Series) else o.shape[1]
         out = []
-        for tr, te in splitter.split(self._obj):
-            out.append((self._obj.iloc[tr], self._obj.iloc[te]))
-        return out
+        for per_range in zip(*ranges):
+            frames, indexes = [], []
+            for kk, pos in enumerate(per_range):
+                frames.append(o.iloc[pos].reset_index(drop=True))
+                indexes.append(pd.Index(o.index[pos], name=keys[kk] if keys is not None else f"split_{kk}"))
+            df = pd.concat(frames, axis=1).reset_index(drop=True)
+            top = keys if keys is not None else pd.Index(np.arange(len(indexes)), name="split_idx")
+            df.columns = _stack_levels(top.repeat(ncols), df.columns)
+            out.append((df, indexes))
+        return out[0] if len(out) == 1 else tuple(out)
 
     # ------------------------------------------------------------------ figures
     def plot(self, *a, **k):

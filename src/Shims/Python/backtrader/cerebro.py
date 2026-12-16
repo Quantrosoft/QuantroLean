@@ -27,7 +27,8 @@ works the orders, order and trade notifications reach the strategy, then prenext
 analyzers and observers. An optimisation (optstrategy) runs every parameter combination in backtrader's order,
 each on a fresh broker account. The run notes whether backtrader would be vectorised (runonce and preload on, no
 exactbars, no replayed or live data, no Heikin-Ashi indicator): coupled objects (ind(), data.close()) read NaN then,
-as backtrader's couplers do, and the objects inside an indicator read their last value (see _core._ql_freeze)."""
+as backtrader's couplers do, the objects inside an indicator read their last value (see _core._ql_freeze), and an
+indicator that overrides next() but not once() moves as backtrader's once phase lets it (lineiterator._ql_once_paths)."""
 from __future__ import annotations
 
 import collections
@@ -39,6 +40,7 @@ import numpy as np
 from . import _core
 from ._core import _Ctx, Clock, MetaBase, _compute_registry, _reset_ctx, num2date
 from .broker import BackBroker
+from .lineiterator import _ql_once_paths
 from .feed import _ResampledData
 from .strategy import SignalStrategy, Strategy
 from .timer import Timer
@@ -153,16 +155,15 @@ class Cerebro(MetaBase):
         return data
 
     def resampledata(self, dataname, name=None, **kwargs):
+        """backtrader preloads no data of a run with a resampled data, so such a run is in next mode"""
         data = _ResampledData(dataname=dataname)
         data._ql_opts = dict(kwargs)
         data._name = name if name is not None else getattr(dataname, "_name", "")
         return self.adddata(data, name=name)
 
     def replaydata(self, dataname, name=None, **kwargs):
-        """as resampledata; backtrader preloads no replayed data, so such a run is in next mode"""
-        data = self.resampledata(dataname, name=name, **kwargs)
-        data._ql_replay = True
-        return data
+        """as resampledata (a run in next mode)"""
+        return self.resampledata(dataname, name=name, **kwargs)
 
     def _disable_runonce(self):
         """backtrader's switch to next mode (an indicator that needs it, such as Heikin-Ashi)"""
@@ -305,14 +306,23 @@ class Cerebro(MetaBase):
         return self.runstrats
 
     def _ql_resample_visibility(self):
-        """a resampled bar whose source is a data of the run shows on the first step of any plain data after its
-        period has ended (a later bar of another data closes it as well as the source's next bar)"""
+        """backtrader steps by the plain datas when there are any: a bar resampled to minutes or seconds shows on the
+        first step at or after its stamp (one past the plain datas' end on a step of its own); a bar resampled to
+        days or longer whose source is a data of the run shows on the first step of any plain data after its period
+        has ended (a later bar of another data closes it as well as the source's next bar)"""
         plain = [d.clock.dt for d in self.datas if not isinstance(d, _ResampledData) and len(d.clock.dt)]
         if not plain:
             return
         steps = np.unique(np.concatenate(plain))
         for d in self.datas:
-            if not isinstance(d, _ResampledData) or d._ql_opts.get("_rsonly") or not len(d.clock.dt):
+            if not isinstance(d, _ResampledData) or not len(d.clock.dt):
+                continue
+            if d.__dict__.get("_ql_subday"):
+                stamps = d.lines.datetime.arr
+                pos = np.searchsorted(steps, stamps, side="left")
+                d.clock.dt[:] = np.where(pos < len(steps), steps[np.minimum(pos, len(steps) - 1)], stamps)
+                continue
+            if d._ql_opts.get("_rsonly"):
                 continue
             stamps = d.lines.datetime.arr
             pos = np.searchsorted(steps, stamps, side="right")
@@ -325,7 +335,7 @@ class Cerebro(MetaBase):
         _Ctx.datas = list(self.datas)
         p = self.p
         self._dorunonce = bool(p.runonce) and bool(p.preload) and not int(p.exactbars or 0) \
-            and not any(getattr(d, "_ql_replay", False) for d in self.datas) \
+            and not any(isinstance(d, _ResampledData) for d in self.datas) \
             and not (p.live or any(d.islive() for d in self.datas))
         for d in self.datas:
             if isinstance(d, _ResampledData):           # its source not among the datas: bars show at their stamp
@@ -375,6 +385,8 @@ class Cerebro(MetaBase):
             strat._tradehistoryon = strat._tradehistoryon or self.p.tradehistory
             strats.append(strat)
         self.runningstrats = strats
+        if self._dorunonce:
+            _ql_once_paths(_Ctx.registry)
         _compute_registry(_Ctx.registry)
         _Ctx.stage = 2
         for strat in strats:

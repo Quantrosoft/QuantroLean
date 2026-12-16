@@ -18,27 +18,5 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""vbt.utils: the helpers scripts reach for (Config, a parameter grid); the rest of vectorbt's utilities is not
-part of QuantroLean's vectorbt."""
-import itertools
-
-from ._settings import Config  # noqa: F401
-
-
-class params:  # noqa: N801 - module-like namespace as in vectorbt
-    @staticmethod
-    def create_param_product(param_list):
-        prod = list(itertools.product(*param_list))
-        return [list(x) for x in zip(*prod)] if prod else [[] for _ in param_list]
-
-    @staticmethod
-    def create_param_combs(op_tree, depth=0):
-        return params.create_param_product(op_tree)
-
-
-class config:  # noqa: N801
-    Config = Config
-
-
-def get_dict_attr(obj, attr):
-    return getattr(obj, attr)
+"""vbt.utils.config: Config"""
+from .._settings import Config  # noqa: F401

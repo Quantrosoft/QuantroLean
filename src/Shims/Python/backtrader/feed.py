@@ -23,6 +23,7 @@ backtrader's day number); its clock carries the times at which its bars become v
 from __future__ import annotations
 
 import datetime as _dt
+import os
 
 import numpy as np
 
@@ -65,7 +66,8 @@ class AbstractDataBase(OHLCDateTime):
         return cls._NOTIFNAMES[status]
 
     def __init__(self, *args, **kwargs):
-        self._name = self.p.name
+        # the name parameter, else a ticker given as the data's name (as backtrader's data base class)
+        self._name = self.p.name or (self.p.dataname if isinstance(self.p.dataname, str) else "")
         self._dataname = self.p.dataname
         self._compression = self.p.compression
         self._timeframe = self.p.timeframe
@@ -296,6 +298,13 @@ class FeedBase:
 class CSVDataBase(DataBase):
     params = (("headers", True), ("separator", ","))
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        src = self.p.dataname
+        if not self.p.name and isinstance(src, (str, os.PathLike)):
+            # backtrader names a CSV data after its file, without folder and extension
+            self._name = os.path.splitext(os.path.basename(src))[0]
+
     def _ql_load(self):
         import pandas as pd
         src = self.p.dataname
@@ -336,6 +345,9 @@ class _ResampledData(AbstractDataBase):
         comp = self._ql_opts.get("compression", 1) or 1
         rsonly = bool(self._ql_opts.get("_rsonly", False))
         self._timeframe, self._compression = tf, comp
+        if TimeFrame.Ticks < tf < TimeFrame.Days:
+            self._ql_subday = True
+            return self._ql_load_subday(src, tf, comp)
         dt = src.lines.datetime.arr
         dts = [num2date(x) for x in dt.tolist()]
         keys = [_period_key(d, tf, comp) for d in dts]
@@ -366,6 +378,144 @@ class _ResampledData(AbstractDataBase):
             # is not a data of the run) on a step of its own at its stamp
             out["_visible"].append(dt[i] if i < n and not rsonly else max(stamp_num, dt[min(i, n) - 1]))
             start = i
+        return out
+
+    def _ql_load_subday(self, src, tf, comp):
+        """backtrader's resampling to minutes or seconds, bar by bar (its Resampler with bar2edge, adjbartime,
+        rightedge, boundoff and takelate): a bar holds the source bars after the previous boundary up to and
+        including its own; a source bar stamped on a boundary closes the bar at once and gives it its stamp; a bar
+        closed by a later source bar gets the stamp of its boundary, or the end of the session it was in when the
+        later bar is past that end; a source bar not later than the last bar delivered goes into the next bar, which
+        then carries a stamp just after that one. Each bar is stamped; when it shows is decided with the other
+        datas of the run (Cerebro._ql_resample_visibility)"""
+        opts = self._ql_opts
+        bar2edge = bool(opts.get("bar2edge", True))
+        adjust = bar2edge and bool(opts.get("adjbartime", True))
+        right = 1 if opts.get("rightedge", True) else 0
+        boundoff = opts.get("boundoff", 0) or 0
+        takelate = bool(opts.get("takelate", True))
+        send = src.p.sessionend or _dt.time(23, 59, 59, 999990)
+        if isinstance(send, _dt.datetime):
+            send = send.time()
+        dt = src.lines.datetime.arr
+        o, h, lo, c = (src.lines.open.arr, src.lines.high.arr, src.lines.low.arr, src.lines.close.arr)
+        v, oi = src.lines.volume.arr, src.lines.openinterest.arr
+        out = {k: [] for k in FIELDS}
+        out["_visible"] = []
+        st = {"eos": None, "eosnum": float("-inf"), "lasteos": None, "count": 0,
+              "open": np.nan, "high": -np.inf, "low": np.inf, "close": np.nan, "vol": 0.0, "oi": 0.0, "dt": None}
+
+        def point(x):
+            p = x.hour * 60 + x.minute
+            rest = 0
+            if tf < TimeFrame.Minutes:
+                p = p * 60 + x.second
+                if tf < TimeFrame.Seconds:
+                    p = p * 1e6 + x.microsecond
+                else:
+                    rest = x.microsecond
+            else:
+                rest = x.second + x.microsecond
+            return p + boundoff, rest
+
+        def is_open():
+            return st["open"] == st["open"]
+
+        def update(i):
+            st["dt"] = dt[i]
+            st["high"] = h[i] if h[i] > st["high"] else st["high"]
+            st["low"] = lo[i] if lo[i] < st["low"] else st["low"]
+            st["close"] = c[i]
+            st["vol"] += v[i]
+            st["oi"] = oi[i]
+            if not is_open():
+                st["open"] = o[i]
+
+        def eos_check(t, exact):
+            if st["eos"] is None:                   # the session end at or after this bar
+                x = num2date(t)
+                e = num2date(date2num(_dt.datetime.combine(x.date(), send)))
+                while x > e:
+                    e += _dt.timedelta(days=1)
+                st["eos"], st["eosnum"] = e, date2num(e)
+            if exact or t <= st["eosnum"]:
+                hit = t == st["eosnum"]
+            else:
+                hit = is_open() and st["dt"] <= st["eosnum"]
+            if hit:
+                st["lasteos"], st["eos"], st["eosnum"] = st["eosnum"], None, float("-inf")
+            return hit
+
+        def bar_over(t):
+            if eos_check(t, False):
+                over = True
+            elif t < st["dt"]:
+                over = False
+            else:
+                p = point(num2date(st["dt"]))[0]
+                bp = point(num2date(t))[0]
+                over = bp > p and (not bar2edge or comp == 1 or bp // comp > p // comp)
+            if not over:
+                return False
+            if bar2edge:
+                return True
+            st["count"] += 1
+            return st["count"] % comp == 0
+
+        def edge_stamp():
+            if st["eos"] is None:
+                return st["lasteos"]
+            x = num2date(st["dt"])
+            p = (point(x)[0] // comp + right) * comp
+            if tf == TimeFrame.Minutes:
+                ph, pm = divmod(p, 60)
+                ps = pus = 0
+            elif tf == TimeFrame.Seconds:
+                ph, pm = divmod(p, 3600)
+                pm, ps = divmod(pm, 60)
+                pus = 0
+            else:
+                ph, pm = divmod(p, 3600e6)
+                pm, psec = divmod(pm, 60e6)
+                ps, pus = divmod(psec, 1e6)
+            days = 0
+            if ph > 23:
+                days, ph = divmod(ph, 24)
+            x = x.replace(hour=int(ph), minute=int(pm), second=int(ps), microsecond=int(pus))
+            return date2num(x + _dt.timedelta(days=int(days)))
+
+        def emit():
+            for k, key in (("open", "open"), ("high", "high"), ("low", "low"), ("close", "close"),
+                           ("volume", "vol"), ("openinterest", "oi"), ("datetime", "dt")):
+                out[k].append(st[key])
+            out["_visible"].append(st["dt"])
+            st.update(open=np.nan, high=-np.inf, low=np.inf, close=np.nan, vol=0.0, oi=0.0, dt=None)
+
+        for i in range(len(dt)):
+            t = dt[i]
+            if out["datetime"] and t <= out["datetime"][-1]:   # not later than the last bar delivered
+                if takelate:
+                    update(i)
+                    st["dt"] = out["datetime"][-1] + 0.000001
+                continue
+            onedge = eos_check(t, True)
+            if not onedge:
+                p, rest = point(num2date(t))
+                onedge = not rest and p % comp == 0
+            if onedge:
+                update(i)
+            if is_open() and (onedge or bar_over(t)):
+                if not onedge and adjust:
+                    stamp = edge_stamp()
+                    if stamp > st["dt"]:
+                        st["dt"] = stamp
+                emit()
+            if not onedge:
+                update(i)
+        if is_open():
+            if adjust:
+                st["dt"] = edge_stamp()
+            emit()
         return out
 
 

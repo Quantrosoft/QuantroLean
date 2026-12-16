@@ -43,7 +43,8 @@ per data), a class with the lines of all of them.
 Corpus bars (the bars folder, quantrolean_shims/bars.py): the symbol comes from the words of the file (crypto, forex,
 gold, Nasdaq, S&P words; default US500), the next datas get the next symbols, those of the first one's family (index,
 forex, crypto) first; the time frame from the feed's own timeframe / compression (backtrader's default is Days; ticks
-and seconds get 1-minute bars), built from the folder's base time frames, the last --max-bars bars. Datas of one time
+and seconds get 1-minute bars; a resampled or replayed data gets the bars of its source's time frame on both
+engines), built from the folder's base time frames, the last --max-bars bars. Datas of one time
 frame keep only the time stamps they all have.
 Prices above 500 are divided by a power of ten into 50 - 500 (share-price range; the factor is in the result).
 Volumes are the folder's (tick counts of CFD quotes): they exercise the code, they are no basis for a volume signal.
@@ -228,8 +229,14 @@ class Feeder:
                 self.fill(d.data)
             return
         sym = self.symbols[len(self.used) % len(self.symbols)]
-        tf, tfe, comp = bars_tf(d._timeframe, d._compression)
-        d._timeframe, d._compression = tfe, comp
+        # the original resamples / replays inside the data itself: its filter has already set the data's time frame
+        # to the target; the bars are those of the data's own time frame (its parameters), as the shim's source gets
+        own = REFERENCE and (getattr(d, "resampling", 0) or getattr(d, "replaying", 0))
+        if own:
+            tf, tfe, comp = bars_tf(d.p.timeframe, d.p.compression)
+        else:
+            tf, tfe, comp = bars_tf(d._timeframe, d._compression)
+            d._timeframe, d._compression = tfe, comp
         d.p.timeframe, d.p.compression = tfe, comp
         d.p.fromdate = d.p.todate = None
         d._started = False

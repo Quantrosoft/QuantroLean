@@ -10,7 +10,7 @@ indicators are used wherever Lean computes the same thing the same way.
 |---|---|---|
 | `backtrader` | backtrader 1.9.78.123: Cerebro, Strategy / SignalStrategy, data feeds (pandas, CSV, Yahoo / VisualChart CSV), resample / replay, indicators incl. `bt.talib`, OLS / cointegration and `studies.Fractal`, analyzers, observers, sizers, fillers, commission schemes, the back broker (market, close, limit, stop, stop-limit, trailing, OCO, brackets, margin, futures, cheat-on-open / -close), timers, trading calendars, writers; every submodule path of the original imports | own engine in backtrader's default mode (all data preloaded, indicators computed over the whole series before the strategy runs); `plot` is a no-op |
 | `backtesting` | backtesting.py 0.6: `Backtest` (run, optimize), `Strategy` (I, buy / sell with limit, stop, sl, tp, tag), `Order`, `Trade`, `Position`, the statistics Series with `_equity_curve` / `_trades`, `backtesting.lib` (crossover, cross, barssince, quantile, resample_apply, SignalStrategy, TrailingStrategy, FractionalBacktest, MultiBacktest, compute_stats), `backtesting.test` (SMA and stand-in sample frames) | own broker and run loop; `plot` / `plot_heatmaps` draw nothing; `optimize(method="sambo")` is a randomised grid search; the original's sample data is not shipped (`backtesting.test` docstring) |
-| `vectorbt` | vectorbt 1.x as scripts use it: `Portfolio.from_signals` / `from_orders` / `from_holding` / `from_random_signals` (sizes, size types, fees, fixed fees, slippage, directions, stops incl. trailing, conflict modes, accumulation, groups with cash sharing), its records (orders, trades, positions, drawdowns with `records_readable`) and ratios (`stats`, total return, Sharpe, Sortino, Calmar, Omega, max drawdown ...), the indicators MA, MSTD, BBANDS, RSI, STOCH, MACD, ATR, OBV and `IndicatorFactory` (apply / custom functions, `from_talib`, `run_combs`, the `*_crossed_above` methods), the `.vbt` accessor (crossings, shifts, windows, `signals`, `returns`, splitters), `vbt.settings`, the `Data` classes | plain numpy event loop, no numba; plots are not drawn; `Data.download` fetches nothing (the corpus worker answers it with local bars); `from_order_func` is not supported |
+| `vectorbt` | vectorbt 1.x as scripts use it: `Portfolio.from_signals` / `from_orders` / `from_holding` / `from_random_signals` (sizes, size types, fees, fixed fees, slippage, directions, stops incl. trailing, conflict modes, accumulation, groups with cash sharing), its records (orders, trades, positions, drawdowns with `records_readable`) and ratios (`stats`, total return, Sharpe, Sortino, Calmar, Omega, max drawdown ...), the indicators MA, MSTD, BBANDS, RSI, STOCH, MACD, ATR, OBV and `IndicatorFactory` (apply / custom functions, `from_talib`, `run_combs`, the `*_crossed_above` methods), the `.vbt` accessor (crossings, shifts, windows, `signals`, `returns`, the rolling / range / expanding splitters with vectorbt's range choice, sets and column levels), `vbt.settings`, `vbt.utils` (`config`, `params` grids, `random_.set_seed`), the `Data` classes | plain numpy event loop, no numba; plots are not drawn; `Data.download` fetches nothing (the corpus worker answers it with local bars); `from_order_func` is not supported |
 | `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`); TA-Lib-exact own code where Lean lacks a function or differs measurably (`_exact.py` window statistics, extremes, CCI / MFI / ULTOSC; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
 | `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
 | `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
@@ -70,13 +70,22 @@ bar), and Fractal writes its mark two bars back. A line handed to numpy or itera
 `np.log(...)`, `list(...)`) gives what backtrader's indexing gives: the values from the current bar to the end of
 the data, in `__init__` the last value first and then the whole series. Where backtrader raises a TypeError on a
 line used as a number (`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.
-In backtrader's default vectorised mode (runonce and preload on, no exactbars, no replayed or live data, no
-Heikin-Ashi indicator) two more quirks hold, measured on backtrader 1.9.78.123: a coupled object (`ind()`,
-`data.close()`, `ind(data0)`) reads NaN on every bar, as backtrader's couplers compute only in next mode; and an
+In backtrader's default vectorised mode (runonce and preload on, no exactbars, no resampled, replayed or live data,
+no Heikin-Ashi indicator) three more quirks hold, measured on backtrader 1.9.78.123: a coupled object (`ind()`,
+`data.close()`, `ind(data0)`) reads NaN on every bar, as backtrader's couplers compute only in next mode; an
 object an indicator built inside itself (`self.ind.inner[0]`, an indicator or a line operation that is not one of
 its own lines) reads the last value of the series from the strategy, as backtrader steps only the strategy's own
-indicators. With `runonce=False` both read the current bar, as in backtrader. The corpus runner seeds `random` and
-`numpy.random` with 0 before a file runs and before every run, on both engines.
+indicators; and an indicator that defines `next()` but not `once()` and reads another indicator may get one value
+only, at its last bar: backtrader moves such an indicator only while it is shorter than its input, and whether the
+input has been moved by then depends on what was built before it (the shim replays backtrader's length counters
+over the objects as built; an SMA, RSI or ATR as the only other indicator gives one value, a data line all of
+them). With `runonce=False` all three read the current bar,
+as in backtrader. A run with a resampled or replayed data is in next mode: backtrader preloads no data then.
+Resampling to minutes or seconds follows backtrader's resampler bar by bar: a bar takes the source bars after the
+previous boundary up to and including its own (a source bar stamped on the boundary closes the bar at once), a bar
+closed by a later source bar is stamped at its boundary, or at the end of the session when the later bar is past
+it, and beside plain datas a resampled bar shows on the first of their steps at or after its stamp. The corpus
+runner seeds `random` and `numpy.random` with 0 before a file runs and before every run, on both engines.
 
 ## Running a strategy and a corpus
 

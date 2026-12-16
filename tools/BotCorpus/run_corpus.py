@@ -30,6 +30,9 @@ mode (-X utf8).
                             --worker <worker.py> --out <dir> [--workers 8] [--timeout 600] [--limit N] [--resume]
                             [-- <extra worker args>]
 
+With `--reparse` among the worker args (a worker that can re-evaluate a finished run, such as run_lean.py) every bot
+that has a result.json is handed to the worker with it kept, the others are skipped.
+
 Output: <out>/<sha256[:12]>/result.json per bot, <out>/progress.log, <out>/done.txt at the end."""
 from __future__ import annotations
 
@@ -59,10 +62,11 @@ def run_one(args, row, extra) -> dict:
     src = Path(args.corpus) / f"{sha}.{row['ext']}"
     rd = Path(args.out) / sha[:12]
     res = rd / "result.json"
-    if args.resume and res.exists():
+    reparse = "--reparse" in extra
+    if (args.resume and res.exists() and not reparse) or (reparse and not res.exists()):
         return {"status": "skipped"}
     rd.mkdir(parents=True, exist_ok=True)
-    if res.exists():
+    if res.exists() and not reparse:
         res.unlink()
     # -X utf8: files the strategy opens without an encoding are UTF-8, as on the Linux and macOS machines most of
     # the corpus was written on (Windows' default code page cannot write most non-Latin text)
@@ -76,7 +80,7 @@ def run_one(args, row, extra) -> dict:
             stage, tail = "crash", (p.stderr or p.stdout or "")[-2000:]
     except subprocess.TimeoutExpired:
         stage = "timeout"
-    if stage:
+    if stage and not reparse:
         res.write_text(json.dumps({"file": str(src), "status": "error", "stage": stage,
                                    "error": {"type": stage, "msg": tail[-400:], "module": "", "where": "",
                                              "inner": "", "strategy_line": "", "tb": tail},

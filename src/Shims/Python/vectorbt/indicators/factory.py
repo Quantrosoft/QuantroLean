@@ -36,6 +36,11 @@ import pandas as pd
 from .._plotting import empty_figure
 
 _UNSET = object()
+# options of Indicator.run that from_apply_func / from_custom_func also take, as defaults of run
+_RUN_OPTS = {"short_name": None, "hide_params": None, "hide_default": True, "param_product": False,
+             "per_column": False}
+# index and columns of the inputs of the indicator being run, for apply functions with keep_pd
+_FRAME = {"index": None, "columns": None}
 
 
 def _input_frame(x, name_hint):
@@ -62,6 +67,7 @@ class Indicator:
     _param_names: tuple = ()
     _output_names: tuple = ()
     _defaults: dict = {}
+    _run_defaults: dict = {}
     _compute = None
 
     def __init__(self, wrapper_index, columns, outputs: dict, inputs: dict, params: dict, ndim, name):
@@ -76,8 +82,15 @@ class Indicator:
 
     # ------------------------------------------------------------------ run
     @classmethod
-    def run(cls, *args, short_name=None, hide_params=None, hide_default=True, param_product=False,
-            per_column=False, **kwargs):
+    def run(cls, *args, short_name=_UNSET, hide_params=_UNSET, hide_default=_UNSET, param_product=_UNSET,
+            per_column=_UNSET, **kwargs):
+        # an option not passed here takes the value given to from_apply_func / from_custom_func, else the default
+        opts = {**_RUN_OPTS, **cls._run_defaults}
+        short_name = opts["short_name"] if short_name is _UNSET else short_name
+        hide_params = opts["hide_params"] if hide_params is _UNSET else hide_params
+        hide_default = opts["hide_default"] if hide_default is _UNSET else hide_default
+        param_product = opts["param_product"] if param_product is _UNSET else param_product
+        per_column = opts["per_column"] if per_column is _UNSET else per_column
         args = list(args)
         inputs = {}
         for name in cls._input_names:
@@ -146,6 +159,7 @@ class Indicator:
         outs = {o: [] for o in cls._output_names}
         for combo in combos:
             pv = dict(zip(params.keys(), combo))
+            _FRAME["index"], _FRAME["columns"] = index, in_cols    # again each time: an inner run may change it
             res = cls._compute(**{k: f.to_numpy(dtype=float) for k, (f, _) in frames.items()}, **pv, **kwargs)
             if not isinstance(res, tuple):
                 res = (res,)
@@ -402,10 +416,11 @@ class IndicatorFactory:
         self.output_names = list(output_names or ["out"]) + list(in_output_names or [])
         self.custom_output_props = custom_output_props or {}
 
-    def _make(self, compute, defaults):
+    def _make(self, compute, defaults, run_defaults=None):
         attrs = {"_short_name": self.short_name, "_input_names": tuple(self.input_names),
                  "_param_names": tuple(self.param_names), "_output_names": tuple(self.output_names),
-                 "_defaults": dict(defaults), "_compute": staticmethod(compute)}
+                 "_defaults": dict(defaults), "_run_defaults": dict(run_defaults or {}),
+                 "_compute": staticmethod(compute)}
         cls = type(self.class_name, (Indicator,), attrs)
         for name, prop in self.custom_output_props.items():
             setattr(cls, name, property(prop))
@@ -413,10 +428,12 @@ class IndicatorFactory:
 
     def from_apply_func(self, apply_func, cache_func=None, pass_packed=False, kwargs_to_args=None,
                         numba_loop=False, use_ray=False, keep_pd=False, to_2d=True, **defaults):
-        """apply_func(*inputs, *params, **kwargs) on 2-D arrays (or 1-D per column with to_2d=False)"""
+        """apply_func(*inputs, *params, **kwargs) on 2-D arrays (or 1-D per column with to_2d=False); with keep_pd
+        the inputs are DataFrames with the index and columns of the inputs given to run"""
         inputs, params = self.input_names, self.param_names
         accepted = _accepted(apply_func)
         param_defaults = {p: defaults.pop(p) for p in list(defaults) if p in params}
+        run_defaults = {o: defaults.pop(o) for o in list(defaults) if o in _RUN_OPTS}
         extra_defaults = defaults
 
         def compute(**kw):
@@ -425,7 +442,10 @@ class IndicatorFactory:
             kk = {**extra_defaults, **kw}
             kk = {k: v for k, v in kk.items() if accepted is None or k in accepted}
             if keep_pd:
-                ins = [pd.DataFrame(x) for x in ins]
+                idx, cols = _FRAME["index"], _FRAME["columns"]
+                ins = [pd.DataFrame(x, index=idx if idx is not None and len(idx) == len(x) else None,
+                                    columns=cols if cols is not None and len(cols) == x.shape[1] else None)
+                       for x in ins]
             if to_2d:
                 res = apply_func(*ins, *ps, **kk)
             else:
@@ -442,12 +462,13 @@ class IndicatorFactory:
                 res = tuple(np.asarray(x.to_numpy() if hasattr(x, "to_numpy") else x, dtype=float) for x in res)
             return res
 
-        return self._make(compute, param_defaults)
+        return self._make(compute, param_defaults, run_defaults)
 
     def from_custom_func(self, custom_func, **defaults):
         """custom_func(*inputs, *param_lists, **kwargs) for all combinations at once; run per combination here"""
         inputs, params = self.input_names, self.param_names
         param_defaults = {p: defaults.pop(p) for p in list(defaults) if p in params}
+        run_defaults = {o: defaults.pop(o) for o in list(defaults) if o in _RUN_OPTS}
 
         def compute(**kw):
             ins = [kw.pop(n) for n in inputs]
@@ -457,7 +478,7 @@ class IndicatorFactory:
                 return tuple(np.asarray(x) for x in res)
             return np.asarray(res)
 
-        return self._make(compute, param_defaults)
+        return self._make(compute, param_defaults, run_defaults)
 
     def from_func(self, func, **defaults):
         return self.from_apply_func(func, **defaults)

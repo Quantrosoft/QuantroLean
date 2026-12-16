@@ -26,6 +26,8 @@ data. Its minimum period starts at the largest of its data's and grows with ever
 creates and with addminperiod()."""
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
 from . import _core
@@ -266,8 +268,119 @@ def all_clocks():
     return _Ctx.__dict__.get("clocks") or getattr(_Ctx, "clocks", [])
 
 
+def _ql_lines_of(x):
+    if isinstance(x, LineBuffer):
+        return [x]
+    return list(getattr(x, "lines", ()) or ())
+
+
+def _ql_once_quirky(obj):
+    """an indicator backtrader computes in its vectorised mode through once_via_next: its class overrides next() but
+    not once() (MetaIndicator)"""
+    return (isinstance(obj, LineIterator) and getattr(obj, "_ql_kind", "") == "ind" and not hasattr(obj, "_ql_vec")
+            and obj._ql_has("next") and not obj._ql_has("once"))
+
+
+def _ql_once_paths(registry):
+    """backtrader's vectorised mode computes every object once, in creation order, before the strategy's first bar
+    (LineIterator._once): an indicator homes its datas, its inner objects and itself (length 0), a line operation
+    homes itself; an indicator that overrides next() but not once() then walks bar by bar (once_via_next), advancing
+    its datas, its inner objects and itself - and an indicator only moves while it is shorter than its clock, its
+    first data (Indicator.advance); data feeds, single lines and line operations always move. So an indicator on an
+    indicator whose clock stands still never moves: its next() reads the input's last value and writes every value
+    to its last bar, all a strategy then sees of it (measured on backtrader 1.9.78.123: a running mean in next() over
+    an SMA, RSI or ATR gives one value, over a data line all of them). This replays those length counters over the
+    objects as built and keeps, for each such indicator whose positions are not the plain bar index, the position of
+    itself, its datas and its inner objects on every bar (_ql_once_path, used by run_loop)."""
+    from .indicator import Indicator
+    counts = {}
+
+    def length(x):
+        ls = _ql_lines_of(x)
+        return counts.get(id(ls[0]), 0) if ls else 0
+
+    def home(x):
+        for ln in _ql_lines_of(x):
+            counts[id(ln)] = 0
+
+    def advance(x):
+        if isinstance(x, Indicator):
+            datas = getattr(x, "datas", None) or []
+            if not datas or length(x) >= length(datas[0]):
+                return
+        for ln in _ql_lines_of(x):
+            counts[id(ln)] = counts.get(id(ln), 0) + 1
+
+    for obj in registry:
+        if isinstance(obj, LineBuffer):
+            home(obj)
+            continue
+        if not isinstance(obj, LineIterator) or getattr(obj, "_ql_kind", "") != "ind":
+            continue
+        datas = list(obj.datas)
+        kids = [c for c in obj._ql_children if c is not obj and isinstance(c, (LineBuffer, LineIterator))]
+        for x in datas + kids + [obj]:
+            home(x)
+        if not _ql_once_quirky(obj) or not len(obj.lines):
+            continue
+        clock = obj.lines[0].clock
+        objs = [obj] + datas + kids
+        paths = [[] for _ in objs]
+        plain = True
+        for i in range(clock.length):
+            for x in datas:
+                advance(x)
+            for x in kids:
+                advance(x)
+            advance(obj)
+            for j, x in enumerate(objs):
+                pos = length(x) - 1
+                paths[j].append(pos)
+                plain = plain and pos == i
+        same_clock = all(ln.clock is clock for x in objs for ln in _ql_lines_of(x)[:1])
+        if not plain and same_clock:
+            obj._ql_once_path = (objs, paths)
+
+
+def _ql_run_path(obj, objs, paths):
+    """run_loop for an indicator with a replayed once path: each bar, itself, its datas and its inner objects are
+    read and written at backtrader's positions"""
+    cur = [0] * len(objs)
+    bound, seen = [], set()
+    for j, x in enumerate(objs):
+        for ln in _ql_lines_of(x):
+            if id(ln) not in seen:
+                seen.add(id(ln))
+                bound.append(ln)
+                ln._pos = functools.partial(cur.__getitem__, j)
+    clock = obj.lines[0].clock
+    saved = clock.idx
+    stage, frozen = _Ctx.stage, _Ctx.frozen
+    _Ctx.stage, _Ctx.frozen = 2, False
+    mp = obj._minperiod
+    try:
+        for i in range(len(paths[0])):
+            clock.idx = i
+            for j in range(len(objs)):
+                cur[j] = paths[j][i]
+            if i + 1 < mp:
+                obj.prenext()
+            elif i + 1 == mp:
+                obj.nextstart()
+            else:
+                obj.next()
+    finally:
+        _Ctx.stage, _Ctx.frozen = stage, frozen
+        clock.idx = saved
+        for ln in bound:
+            ln.__dict__.pop("_pos", None)
+
+
 def run_loop(obj):
     """call prenext / nextstart / next bar by bar over the object's clock, other clocks following by time"""
+    path = obj.__dict__.get("_ql_once_path")
+    if path is not None:
+        return _ql_run_path(obj, *path)
     clock = obj.lines[0].clock if len(obj.lines) else clock_of(obj.datas[0])
     others = [c for c in getattr(_Ctx, "clocks", []) if c is not clock]
     saved = [(c, c.idx) for c in [clock] + others]
