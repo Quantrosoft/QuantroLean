@@ -58,6 +58,54 @@ namespace QuantroLean.Mql.CodeGen
         private readonly HashSet<string> _enumTypes;
         private int _indent;
         private TypeRef _currentReturnType;   // the enclosing function's return type, for NULL in a `return`
+        // Scalar local/parameter types of the function currently being emitted, so an assignment to a local int from a
+        // double expression gets the explicit cast MQL does implicitly (CS0266). Rebuilt per function body; MQL locals
+        // are function-scoped and shadowing is rare, so a flat map is enough.
+        private readonly Dictionary<string, TypeRef> _localTypes = new Dictionary<string, TypeRef>(StringComparer.Ordinal);
+
+        private void BeginLocalScope(List<Parameter> parameters)
+        {
+            _localTypes.Clear();
+            foreach (var p in parameters)
+                if ((p.ArrayDimensions?.Count ?? 0) == 0 && p.Type != null)
+                    _localTypes[p.Name] = p.Type;
+        }
+
+        private void RecordLocals(VariableDecl v)
+        {
+            foreach (var d in v.Declarators)
+                if (d.ArrayDimensions.Count == 0)
+                    _localTypes[d.Name] = v.Type;
+        }
+
+        private AggregateDecl _currentClass;   // the class whose method is being emitted (null for a free function)
+
+        private TypeRef LocalOrGlobalType(string name) =>
+            _localTypes.TryGetValue(name, out var t) ? t : (FieldType(name) ?? GlobalVarType(name));
+
+        // The declared type of a scalar field of the current class or one of its base classes, or null. A smoothing-
+        // library method assigns MathFloor(...) (a double) to an int member field; MQL truncates, C# needs the cast.
+        private TypeRef FieldType(string name)
+        {
+            var c = _currentClass;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (c != null && seen.Add(c.Name))
+            {
+                foreach (var m in c.Members)
+                    if (m is VariableDecl v)
+                        foreach (var d in v.Declarators)
+                            if (d.Name == name && d.ArrayDimensions.Count == 0) return v.Type;
+                c = c.BaseName != null ? FindAggregate(c.BaseName) : null;
+            }
+            return null;
+        }
+
+        private AggregateDecl FindAggregate(string name)
+        {
+            foreach (var decl in _program.File.Declarations)
+                if (decl is AggregateDecl a && a.Name == name) return a;
+            return null;
+        }
 
         // Runtime standard-library classes: a scalar variable of such a type is default-constructed in MQL, so the
         // emitter adds `= new T()`. Value types (structs like MqlRates) and enums are left alone. Grows with the
@@ -407,7 +455,33 @@ namespace QuantroLean.Mql.CodeGen
         }
 
         private string AssignValue(Expression target, Expression value) =>
-            CoerceValue(target is NameExpr n ? GlobalVarType(n.Name) : null, value);
+            CoerceValue(target is NameExpr n ? LocalOrGlobalType(n.Name) : null, value);
+
+        private static string CompoundBinOp(TokenKind op) => op switch
+        {
+            TokenKind.PlusAssign => "+", TokenKind.MinusAssign => "-", TokenKind.StarAssign => "*",
+            TokenKind.SlashAssign => "/", TokenKind.PercentAssign => "%", TokenKind.AmpAssign => "&",
+            TokenKind.PipeAssign => "|", TokenKind.CaretAssign => "^", TokenKind.ShlAssign => "<<",
+            TokenKind.ShrAssign => ">>", _ => null,
+        };
+
+        // Emit an assignment expression without the outer parentheses. A plain `=` coerces the value to the target
+        // type (CoerceValue). A compound assignment to an integer variable - int x; x /= 2.0; - is rejected by C#
+        // (the double result does not implicitly narrow to int) although MQL truncates, so rewrite it as
+        // x = (int)(x op value). Only for a simple NameExpr target, which is side-effect-free to evaluate twice.
+        private string EmitAssignExpr(AssignExpr a)
+        {
+            if (a.Op == TokenKind.Assign)
+                return Expr(a.Target) + " = " + AssignValue(a.Target, a.Value);
+            if (a.Target is NameExpr n)
+            {
+                var t = LocalOrGlobalType(n.Name);
+                string bin = CompoundBinOp(a.Op);
+                if (t != null && bin != null && IntegerTypeNames.Contains(t.Name))
+                    return Expr(a.Target) + " = (" + MapType(t.Name) + ")(" + Expr(a.Target) + " " + bin + " " + Expr(a.Value) + ")";
+            }
+            return Expr(a.Target) + " " + OpText(a.Op) + " " + Expr(a.Value);
+        }
 
         private static bool IsComparison(TokenKind op) =>
             op is TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual
@@ -527,6 +601,7 @@ namespace QuantroLean.Mql.CodeGen
                 : (a.BaseName != null ? " : " + a.BaseName : "");
             Line($"public {keyword} {a.Name}{baseClause}");
             OpenBrace();
+            _currentClass = a;   // so a method body can see this class's (and its bases') field types for coercion
 
             // Fields and nested enums.
             foreach (var m in a.Members)
@@ -542,6 +617,7 @@ namespace QuantroLean.Mql.CodeGen
                 if (decl is FunctionDecl outOfLine && outOfLine.QualifierClass == a.Name && outOfLine.Body != null)
                     EmitClassMethod(outOfLine, a.Name);
 
+            _currentClass = null;
             CloseBrace();
             Line("");
         }
@@ -558,6 +634,7 @@ namespace QuantroLean.Mql.CodeGen
         private void EmitConstructor(FunctionDecl f, string className)
         {
             Line($"public {className}({Parameters(f.Parameters)})");
+            BeginLocalScope(f.Parameters);
             EmitBlock(f.Body);
         }
 
@@ -567,6 +644,7 @@ namespace QuantroLean.Mql.CodeGen
         private void EmitDestructor(FunctionDecl f, string className)
         {
             Line($"public void _MqlDtor()");
+            BeginLocalScope(f.Parameters);
             EmitBlock(f.Body);
         }
 
@@ -611,6 +689,7 @@ namespace QuantroLean.Mql.CodeGen
             Line(sb.ToString());
             var prevReturn = _currentReturnType;
             _currentReturnType = f.ReturnType;
+            BeginLocalScope(f.Parameters);
             EmitBlock(f.Body);
             _currentReturnType = prevReturn;
         }
@@ -752,6 +831,7 @@ namespace QuantroLean.Mql.CodeGen
 
         private void EmitLocalDeclaration(VariableDecl v)
         {
+            RecordLocals(v);
             foreach (var d in v.Declarators)
             {
                 string type = TypeName(v.Type, d.ArrayDimensions.Count);
@@ -776,6 +856,7 @@ namespace QuantroLean.Mql.CodeGen
         private string InlineDeclaration(VariableDecl v)
         {
             if (v.Declarators.Count != 1) { Error(v, "a for-init needs exactly one declarator"); return ""; }
+            RecordLocals(v);
             var d = v.Declarators[0];
             string type = TypeName(v.Type, d.ArrayDimensions.Count);
             string s = type + " " + d.Name;
@@ -811,8 +892,7 @@ namespace QuantroLean.Mql.CodeGen
             switch (e)
             {
                 case AssignExpr a:
-                    return Expr(a.Target) + " " + OpText(a.Op) + " "
-                        + (a.Op == TokenKind.Assign ? AssignValue(a.Target, a.Value) : Expr(a.Value));
+                    return EmitAssignExpr(a);
                 case UnaryExpr u when u.Op == TokenKind.Increment || u.Op == TokenKind.Decrement:
                     return u.IsPostfix ? Expr(u.Operand) + OpText(u.Op) : OpText(u.Op) + Expr(u.Operand);
                 case BinaryExpr b when b.Op == TokenKind.Comma:
@@ -848,8 +928,7 @@ namespace QuantroLean.Mql.CodeGen
                     return "(" + l + " " + OpText(b.Op) + " " + r + ")";
                 }
                 case BinaryExpr b: return "(" + Expr(b.Left) + " " + OpText(b.Op) + " " + Expr(b.Right) + ")";
-                case AssignExpr a: return "(" + Expr(a.Target) + " " + OpText(a.Op) + " "
-                    + (a.Op == TokenKind.Assign ? AssignValue(a.Target, a.Value) : Expr(a.Value)) + ")";
+                case AssignExpr a: return "(" + EmitAssignExpr(a) + ")";
                 case TernaryExpr t: return "(" + Cond(t.Condition) + " ? " + Expr(t.Then) + " : " + Expr(t.Else) + ")";
                 case CallExpr c: return EmitCall(c);
                 case IndexExpr ix: return Expr(ix.Target) + "[" + Expr(ix.Index) + "]";

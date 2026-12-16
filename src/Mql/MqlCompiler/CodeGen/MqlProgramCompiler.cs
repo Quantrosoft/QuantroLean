@@ -107,12 +107,13 @@ namespace QuantroLean.Mql.CodeGen
                     .Select(d =>
                     {
                         var span = d.Location.GetMappedLineSpan();
+                        var raw = d.Location.GetLineSpan();
                         return new MqlDiagnostic
                         {
                             File = span.HasMappedPath ? span.Path : fileName,
                             Line = span.StartLinePosition.Line + 1,
                             Column = span.StartLinePosition.Character + 1,
-                            Message = $"code generator: C# {d.Id}: {d.GetMessage()}",
+                            Message = $"code generator: C# {d.Id} [C#:{raw.StartLinePosition.Line + 1}]: {d.GetMessage()}",
                         };
                     })
                     .ToList();
