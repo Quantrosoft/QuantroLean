@@ -156,6 +156,9 @@ namespace QuantroLean.Mql.Runtime
         protected static int StrToInteger(string value)
         { return int.TryParse(value, out var n) ? n : 0; }
 
+        // MQL4 account-history access (NOT-WIRED; the environment owns history, none in this smoke run).
+        protected int HistoryTotal() => 0;
+
         // MQL4 chart-object API (NOT-WIRED, no chart in a headless backtest).
         protected double ObjectGet(string name, int prop) => 0.0;
         protected bool ObjectSet(string name, int prop, double value) => true;
