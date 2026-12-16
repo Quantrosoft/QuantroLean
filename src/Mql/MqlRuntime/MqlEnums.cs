@@ -195,6 +195,7 @@ namespace QuantroLean.Mql.Runtime
         public const int ACCOUNT_EQUITY = 3;
         public const int ACCOUNT_MARGIN = 4;
         public const int ACCOUNT_MARGIN_FREE = 5;
+        public const int ACCOUNT_FREEMARGIN = 5;   // the old name for ACCOUNT_MARGIN_FREE
         public const int ACCOUNT_MARGIN_LEVEL = 6;
 
         // ENUM_ACCOUNT_INFO_INTEGER - int/long properties of the account.
@@ -464,6 +465,53 @@ namespace QuantroLean.Mql.Runtime
         public const int INDICATOR_LEVELCOLOR = 3;
         public const int INDICATOR_LEVELSTYLE = 4;
         public const int INDICATOR_LEVELWIDTH = 5;
+
+        // ENUM_ORDER_PROPERTY_INTEGER / _DOUBLE / _STRING - an order's fields (OrderGet*).
+        public const int ORDER_TIME_SETUP = 0;
+        public const int ORDER_TYPE = 1;
+        public const int ORDER_STATE = 2;
+        public const int ORDER_TIME_EXPIRATION = 3;
+        public const int ORDER_TIME_DONE = 4;
+        public const int ORDER_TIME_SETUP_MSC = 5;
+        public const int ORDER_TIME_DONE_MSC = 6;
+        public const int ORDER_TYPE_FILLING = 7;
+        public const int ORDER_TYPE_TIME = 8;
+        public const int ORDER_MAGIC = 9;
+        public const int ORDER_REASON = 10;
+        public const int ORDER_POSITION_ID = 11;
+        public const int ORDER_POSITION_BY_ID = 12;
+        public const int ORDER_TICKET = 13;
+        public const int ORDER_VOLUME_INITIAL = 20;
+        public const int ORDER_VOLUME_CURRENT = 21;
+        public const int ORDER_PRICE_OPEN = 22;
+        public const int ORDER_SL = 23;
+        public const int ORDER_TP = 24;
+        public const int ORDER_PRICE_CURRENT = 25;
+        public const int ORDER_PRICE_STOPLIMIT = 26;
+        public const int ORDER_SYMBOL = 30;
+        public const int ORDER_COMMENT = 31;
+        public const int ORDER_EXTERNAL_ID = 32;
+
+        // ENUM_FILE_PROPERTY_INTEGER - a file's properties (FileGetInteger).
+        public const int FILE_EXISTS = 0;
+        public const int FILE_CREATE_DATE = 1;
+        public const int FILE_MODIFY_DATE = 2;
+        public const int FILE_ACCESS_DATE = 3;
+        public const int FILE_SIZE = 4;
+        public const int FILE_POSITION = 5;
+        public const int FILE_END = 6;
+        public const int FILE_LINE_END = 7;
+        public const int FILE_IS_COMMON = 8;
+        public const int FILE_IS_TEXT = 9;
+        public const int FILE_IS_BINARY = 10;
+        public const int FILE_IS_CSV = 11;
+        public const int FILE_IS_ANSI = 12;
+        public const int FILE_IS_READABLE = 13;
+        public const int FILE_IS_WRITABLE = 14;
+
+        // ENUM_CUSTOMIND_PROPERTY_STRING - custom indicator string properties.
+        public const int INDICATOR_SHORTNAME = 0;
+        public const int INDICATOR_LEVELTEXT = 1;
 
         // ENUM_DAY_OF_WEEK.
         public const int SUNDAY = 0;

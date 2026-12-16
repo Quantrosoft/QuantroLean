@@ -57,6 +57,7 @@ namespace QuantroLean.Mql.CodeGen
         private readonly HashSet<string> _classTypes;
         private readonly HashSet<string> _enumTypes;
         private int _indent;
+        private TypeRef _currentReturnType;   // the enclosing function's return type, for NULL in a `return`
 
         // Runtime standard-library classes: a scalar variable of such a type is default-constructed in MQL, so the
         // emitter adds `= new T()`. Value types (structs like MqlRates) and enums are left alone. Grows with the
@@ -462,7 +463,7 @@ namespace QuantroLean.Mql.CodeGen
         {
             bool isConst = (v.Storage & VarStorage.Const) != 0;
             bool wantStatic = asStatic || (v.Storage & VarStorage.Static) != 0;
-            string prefix = isConst ? "" : "public ";   // const fields cannot be instance; keep them bare
+            string prefix = "public ";   // every field must be reachable through `using static G`; `public const` is valid
             string modifiers = (!isConst && wantStatic) ? "static " : "";
             foreach (var d in v.Declarators)
             {
@@ -492,7 +493,10 @@ namespace QuantroLean.Mql.CodeGen
             sb.Append(TypeName(f.ReturnType, 0)).Append(' ').Append(Id(f.Name)).Append('(');
             sb.Append(Parameters(f.Parameters)).Append(')');
             Line(sb.ToString());
+            var prevReturn = _currentReturnType;
+            _currentReturnType = f.ReturnType;
             EmitBlock(f.Body);
+            _currentReturnType = prevReturn;
         }
 
         private string Parameters(List<Parameter> parameters)
@@ -529,7 +533,7 @@ namespace QuantroLean.Mql.CodeGen
                 case EmptyStmt: Line(";"); break;
                 case BreakStmt: Line("break;"); break;
                 case ContinueStmt: Line("continue;"); break;
-                case ReturnStmt r: Line(r.Value != null ? "return " + Expr(r.Value) + ";" : "return;"); break;
+                case ReturnStmt r: Line(r.Value != null ? "return " + ReturnValue(r.Value) + ";" : "return;"); break;
                 case DeleteStmt d: Line("/* delete */ " + Expr(d.Operand) + " = default;"); break;
                 case IfStmt i: EmitIf(i); break;
                 case ForStmt f: EmitFor(f); break;
@@ -577,15 +581,51 @@ namespace QuantroLean.Mql.CodeGen
         {
             Line("switch (" + Expr(sw.Subject) + ")");
             OpenBrace();
-            foreach (var c in sw.Cases)
+            for (int i = 0; i < sw.Cases.Count; i++)
             {
+                var c = sw.Cases[i];
                 Line(c.Label != null ? "case " + Expr(c.Label) + ":" : "default:");
                 _indent++;
                 foreach (var s in c.Statements) EmitStatement(s);
+                // MQL (C semantics) lets a case fall through; C# forbids it on a non-empty section. A section with
+                // statements that does not already break/return/continue must either flow into the next label (emit a
+                // goto, since C# only allows implicit fall-through from an EMPTY label) or, if it is the last one,
+                // break out of the switch (CS8070).
+                if (c.Statements.Count > 0 && !EndsControlFlow(c.Statements[c.Statements.Count - 1]))
+                {
+                    if (i + 1 < sw.Cases.Count)
+                    {
+                        var next = sw.Cases[i + 1];
+                        Line(next.Label != null ? "goto case " + Expr(next.Label) + ";" : "goto default;");
+                    }
+                    else Line("break;");
+                }
                 _indent--;
             }
             CloseBrace();
         }
+
+        // Emits a return value. MQL's NULL is `#define NULL 0`, so a bare NULL returned from a numeric or string
+        // function is that type's zero, not a C# null reference (which C# rejects for a value type, CS0037).
+        private string ReturnValue(Expression value)
+        {
+            if (value is LiteralExpr { Kind: LiteralKind.Null } && _currentReturnType != null)
+            {
+                string t = _currentReturnType.Name;
+                if (t == "bool") return "false";
+                if (t == "string") return "\"\"";
+                if (NumericTypeNames.Contains(t)) return "0";
+            }
+            return Expr(value);
+        }
+
+        // True when a statement definitely ends the current control-flow path (so no fall-through code is needed).
+        private static bool EndsControlFlow(Statement s) => s switch
+        {
+            BreakStmt or ContinueStmt or ReturnStmt => true,
+            BlockStmt b => b.Statements.Count > 0 && EndsControlFlow(b.Statements[b.Statements.Count - 1]),
+            _ => false,
+        };
 
         // Emits a statement as a braced body unless it already is a block (so `if(x) y();` becomes `{ y(); }`).
         private void EmitStatementBody(Statement s)
