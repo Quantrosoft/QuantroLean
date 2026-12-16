@@ -66,7 +66,20 @@ Behaviour that differs on purpose: a library function that looks ahead or is not
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
 the original (it raises). backtrader's own quirks are kept where strategies depend on them: a line read before its
 first bar counts from the end of the series (`close[-1]` on the first bar, `close[0]` in `__init__`, read the last
-bar), and Fractal writes its mark two bars back. A line handed to numpy or iterated (`np.asarray(self.data.close)`,
+bar), and Fractal writes its mark two bars back. In `__init__` only a preloaded data's lines hold bars: an
+indicator's or an operation's line, and a data's line in a run backtrader does not preload (`preload=False`,
+`exactbars`, resampled, replayed or live data), are empty there, so `self.ind[0]` raises IndexError and iterating
+them gives nothing, as in backtrader. Measured against the original as well: unknown keyword or extra positional
+arguments to a built-in indicator, observer or analyzer raise backtrader's TypeError (`SMA(data, 20)`,
+`SMA(data, periods=20)`; only `Indicator`, `MovingAverageBase`, `Accum` / `CumSum`, `NZD` and the observers that
+take any arguments in backtrader take them); a line indexed with a slice raises TypeError; `self.dnames` holds the
+named datas only and a missing name is a KeyError; `packages` / `frompackages` of a class are imported into its
+module when an object of it is made; a signal strategy's own `next()` runs after the signals; `addminperiod` in a
+strategy does not delay `next()` (backtrader starts it from the indicators' minimum periods on each data); a sell
+limit filled at the open slips by the configured slippage down to the limit, also below the bar's low; a line of an
+indicator handed to another (`Lowest(macd.macd, 30)`) starts at that line's own minimum period, not the
+indicator's; and an operation that divides by zero from its first computed bar on stops the run with
+ZeroDivisionError. A line handed to numpy or iterated (`np.asarray(self.data.close)`,
 `np.log(...)`, `list(...)`) gives what backtrader's indexing gives: the values from the current bar to the end of
 the data, in `__init__` the last value first and then the whole series. Where backtrader raises a TypeError on a
 line used as a number (`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.

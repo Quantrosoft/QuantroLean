@@ -93,20 +93,22 @@ import numpy as np  # noqa: E402
 import backtrader as bt  # noqa: E402
 import backtrader.talib  # noqa: E402,F401
 from backtrader.feed import AbstractDataBase, DataClone  # noqa: E402
+import pandas as pd  # noqa: E402
 
 if REFERENCE:
-    import pandas as pd  # noqa: E402
-
     class _ResampledData:        # the original has no such class (its resampled datas are DataClones)
         pass
 
     def dates_to_num(dates) -> np.ndarray:
         return np.array([bt.date2num(pd.Timestamp(x).to_pydatetime()) for x in dates], dtype=float)
 
-    _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume", "openinterest")},
-                          index=pd.DatetimeIndex([], name="datetime"))
 else:
     from backtrader.feed import _ResampledData, dates_to_num  # noqa: E402
+
+# the frame every feed the runner adds is built on, on both engines (a strategy may read data.p.dataname); its bars
+# come from the Feeder
+_EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume", "openinterest")},
+                      index=pd.DatetimeIndex([], name="datetime"))
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
@@ -388,7 +390,7 @@ def feed_class(mod):
 
 
 def new_feed(cls):
-    src = _EMPTY if REFERENCE else None      # the original's PandasData reads its frame's columns when built
+    src = _EMPTY      # the original's PandasData reads its frame's columns when built; the bars come from the Feeder
     try:
         return cls(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
     except Exception:  # noqa: BLE001 - a feed class of the file that will not build: the shim's own

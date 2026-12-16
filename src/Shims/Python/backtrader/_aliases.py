@@ -67,6 +67,10 @@ class _PathModule(types.ModuleType):
     def __dir__(self):
         return dir(importlib.import_module(self._ql_target))
 
+    def __call__(self, *args, **kwargs):
+        # the original's path is a plain module: calling it (bt.indicators.macd(...)) is this error there
+        raise TypeError("'module' object is not callable")
+
 
 def install():
     for target, subs in PATHS.items():

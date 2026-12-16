@@ -33,6 +33,7 @@ from .dataseries import TimeFrame
 
 class Analyzer(MetaBase):
     csv = True
+    _ql_kind = "an"
 
     def _ql_pre_init(self, args, kwargs):
         strat = _Ctx.strategy
@@ -43,8 +44,7 @@ class Analyzer(MetaBase):
         self.data = self.datas[0] if self.datas else None
         for i, d in enumerate(self.datas):
             setattr(self, f"data{i}", d)
-        self.dnames = {getattr(d, "_name", ""): d for d in self.datas}
-        self.create_analysis()
+        self.create_analysis()     # (an analyzer has no dnames in backtrader)
         return args, kwargs
 
     def __init__(self, *args, **kwargs):

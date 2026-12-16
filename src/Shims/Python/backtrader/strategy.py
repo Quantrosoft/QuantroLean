@@ -114,7 +114,7 @@ class Strategy(LineIterator):
         args, kwargs = super()._ql_pre_init(args, kwargs)
         self.datas = list(_Ctx.datas)
         self.ddatas = {d: None for d in self.datas}
-        self.dnames = DotDict((getattr(d, "_name", "") or f"data{i}", d) for i, d in enumerate(self.datas))
+        self.dnames = DotDict((d._name, d) for d in self.datas if getattr(d, "_name", ""))  # named datas only
         self._clock = self
         return args, kwargs
 
@@ -132,7 +132,7 @@ class Strategy(LineIterator):
         self._ql_minperiods = []
         for d in self.datas:
             found = by_clock.get(id(clock_of(d)))
-            self._ql_minperiods.append((max(found) if found else d._minperiod) + self._ql_extra_mp)
+            self._ql_minperiods.append(max(found) if found else d._minperiod)
 
     def _addanalyzer_slave(self, ancls, *anargs, **ankwargs):
         _Ctx.strategy = self
@@ -144,7 +144,8 @@ class Strategy(LineIterator):
         return list(self.analyzers) + self._slave_analyzers
 
     def addminperiod(self, minperiod):
-        self._ql_extra_mp += minperiod - 1
+        """in backtrader this reaches only the strategy's own lines: when next() starts is decided by the minimum
+        periods of the indicators on each data (_getminperstatus), so a strategy's call changes nothing"""
 
     def _getminperstatus(self):
         return max((mp - len(d) for mp, d in zip(self._ql_minperiods, self.datas)), default=0)
@@ -521,9 +522,9 @@ class SignalStrategy(Strategy):
 
     def _ql_signal_next(self):
         self._ql_signal_step()
-        custom = getattr(self, "_ql_next_custom", None)
+        custom = getattr(self, "_ql_next_custom", None)     # the subclass's own next, bound to this strategy
         if custom is not None:
-            custom(self)
+            custom()
 
     def next(self):
         self._ql_signal_step()

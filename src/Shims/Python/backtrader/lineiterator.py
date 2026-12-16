@@ -134,7 +134,8 @@ class LineIterator(DataAccessMixin, LineSeries):
             datas = list(owner.datas[:self._mindatas])
         self.datas = datas
         self.ddatas = {d: None for d in datas}
-        self.dnames = _core.DotDict((getattr(d, "_name", "") or f"data{i}", d) for i, d in enumerate(datas))
+        # only datas with a name, as in backtrader (an unnamed data is not in dnames)
+        self.dnames = _core.DotDict((d._name, d) for d in datas if getattr(d, "_name", ""))
         self._ql_children = []
         self._ql_extra_mp = 0
         clock = clock_of(datas[0]) if datas else _Ctx.run_clock
@@ -153,12 +154,12 @@ class LineIterator(DataAccessMixin, LineSeries):
     def _ql_post_init(self):
         if _Ctx.owners and _Ctx.owners[-1] is self:
             _Ctx.owners.pop()
+        # the object's minimum period: its lines' and that of everything built inside it; the lines keep their own,
+        # as in backtrader (an indicator's line passed on - Lowest(macd.macd) - starts at that line's period)
         mp = max([ln._minperiod for ln in self.lines] + [1])
         for c in self._ql_children:
             if c is not self:
                 mp = max(mp, getattr(c, "_minperiod", 1))
-        for ln in self.lines:
-            ln._minperiod = max(ln._minperiod, mp)
         self._ql_mp = mp
         if self._ql_kind != "strategy":
             _register(self)

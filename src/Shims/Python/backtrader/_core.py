@@ -54,6 +54,7 @@ class _Ctx:
     cerebro = None
     strategy = None
     frozen = False        # the strategies of a vectorised run are stepping (see _ql_freeze)
+    preload = True        # backtrader preloads the datas of this run (so their lines hold all bars in __init__)
 
 
 def _reset_ctx():
@@ -215,12 +216,134 @@ def _line_names(decl):
     return tuple(decl)
 
 
+# Built-in indicators and observers whose backtrader __init__ takes any arguments (it is LineSeries'); every other
+# one takes none beyond its params, so the arguments left after the datas, and unknown keywords, are a TypeError
+# there (backtrader hands them on to __init__(self)).
+_INIT_TAKES_ANY = {"Indicator", "IndicatorBase", "MovingAverageBase", "Accum", "CumSum", "CumulativeSum",
+                   "NonZeroDifference", "NZD", "Observer", "Broker", "BuySell", "Cash", "CashValue", "DataTrades",
+                   "FundShareValue", "FundShares", "FundVal", "FundValue", "Value"}
+# the class that error names, when the __init__ is that of another built-in (moving-average envelopes and
+# oscillators name their average's class)
+_INIT_OWNER = {
+    **dict.fromkeys(("AllN", "AnyN", "Average", "CointN", "FindFirstIndex", "FindFirstIndexHighest",
+                     "FindFirstIndexLowest", "FindLastIndex", "FindLastIndexHighest", "FindLastIndexLowest", "Highest",
+                     "Lowest", "LaguerreFilter", "LaguerreRSI", "OLS_BetaN", "OLS_Slope_InterceptN", "OperationN",
+                     "ParabolicSAR", "SumN"), "PeriodN"),
+    **dict.fromkeys(("ApplyN", "PercentRank"), "BaseApplyN"),
+    **dict.fromkeys(("AroonUpDown", "AroonUpDownOscillator"), "AroonUp"),
+    **dict.fromkeys(("CrossDown", "CrossUp"), "_CrossBase"),
+    **dict.fromkeys(("RSI_EMA", "RSI_SMA", "RSI_Safe", "RelativeMomentumIndex"), "RelativeStrengthIndex"),
+    "AverageWeighted": "WeightedAverage", "DirectionalMovement": "AverageDirectionalMovementIndexRating",
+    "DirectionalMovementIndex": "AverageDirectionalMovementIndex", "Envelope": "_EnvelopeBase",
+    "PercentagePriceOscillatorShort": "PercentagePriceOscillator", "PriceOscillator": "_PriceOscBase",
+}
+
+
+def _is_builtin(k):
+    m = getattr(k, "__module__", "") or ""
+    return (m == "backtrader" or m.startswith("backtrader.")) and not m.startswith("backtrader.talib")
+
+
+def _init_owner_name(name):
+    if name in _INIT_OWNER:
+        return _INIT_OWNER[name]
+    for suffix in ("Envelope", "Oscillator"):
+        if name.endswith(suffix) and name != suffix:
+            from . import indicators
+            base = getattr(indicators, name[:-len(suffix)], None)
+            if isinstance(base, type):
+                return base.__name__
+    return name
+
+
+# built-in analyzers with their own backtrader __init__(self) (the class it names); the others have none, so the
+# arguments reach object.__init__: "<class>() takes no arguments"
+_AN_INIT_OWNER = {"Calmar": "Calmar", "PeriodStats": "PeriodStats", "PyFolio": "PyFolio", "SharpeRatio": "SharpeRatio",
+                  "SharpeRatio_A": "SharpeRatio", "VWR": "VWR", "VariabilityWeightedReturn": "VWR"}
+
+
+def _check_builtin_init(cls, args, kwargs):
+    """the TypeError backtrader raises when a built-in indicator, observer or analyzer (or a subclass of one
+    without its own __init__) gets arguments its __init__ does not take"""
+    kind = getattr(cls, "_ql_kind", None)
+    if not args and not kwargs or kind not in ("ind", "obs", "an"):
+        return
+    if kind == "an":
+        own = next((k for k in cls.__mro__ if "__init__" in k.__dict__), None)
+        if own is None or not _is_builtin(own):
+            return
+        bi = next(k for k in cls.__mro__ if _is_builtin(k))
+        owner = _AN_INIT_OWNER.get(bi.__name__)
+        if owner is None:
+            raise TypeError(f"{cls.__name__}() takes no arguments")
+        if args:
+            raise TypeError(f"{owner}.__init__() takes 1 positional argument but {len(args) + 1} were given")
+        raise TypeError(f"{owner}.__init__() got an unexpected keyword argument '{next(iter(kwargs))}'")
+    own = next((k for k in cls.__mro__ if "__init__" in k.__dict__), None)
+    if own is None or not _is_builtin(own):
+        return                                   # the file's own __init__ takes what it declares
+    import inspect
+    try:
+        kinds = {p.kind for p in inspect.signature(own.__dict__["__init__"]).parameters.values()}
+    except (TypeError, ValueError):
+        return
+    if kinds - {inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.VAR_POSITIONAL,
+                inspect.Parameter.VAR_KEYWORD} or len(inspect.signature(own.__dict__["__init__"]).parameters) > 3:
+        return                                   # a built-in with a real signature (ReduceN's function): Python checks
+    named = [p for p in inspect.signature(own.__dict__["__init__"]).parameters.values()
+             if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+    if len(named) > 1:
+        return
+    bi = next(k for k in cls.__mro__ if _is_builtin(k))
+    if bi.__name__ in _INIT_TAKES_ANY:
+        return
+    owner = _init_owner_name(bi.__name__)
+    if args:
+        raise TypeError(f"{owner}.__init__() takes 1 positional argument but {len(args) + 1} were given")
+    raise TypeError(f"{owner}.__init__() got an unexpected keyword argument '{next(iter(kwargs))}'")
+
+
+def _import_packages(cls):
+    """a class's `packages` and `frompackages` imported into its module when an object of it is made, as backtrader
+    does: ('numpy', 'np') or 'math' binds the module under the alias (a dotted name without an alias binds its top
+    package); ('pykalman', [('KalmanFilter', 'KF')]) binds a name of a package, in the modules of the class's direct
+    bases as well. A package that is not installed fails here with ModuleNotFoundError, as there."""
+    packs, fpacks = getattr(cls, "packages", ()), getattr(cls, "frompackages", ())
+    if not packs and not fpacks:
+        return
+    import sys
+    mod = sys.modules.get(cls.__module__)
+    for p in packs:
+        name, alias = (p if isinstance(p, (tuple, list)) else (p, p))
+        top = __import__(name)
+        parts = name.split(".")
+        if name == alias and len(parts) > 1:
+            setattr(mod, top.__name__, top)
+        else:
+            for part in parts[1:]:
+                top = getattr(top, part)
+            setattr(mod, alias, top)
+    for p, names in fpacks:
+        for fp in ((names,) if isinstance(names, str) else names):
+            fp, falias = (fp if isinstance(fp, (tuple, list)) else (fp, fp))
+            value = getattr(__import__(p, fromlist=[str(fp)]), fp)
+            setattr(mod, falias, value)
+            for b in cls.__bases__:
+                setattr(sys.modules[b.__module__], falias, value)
+
+
 class MetaParams(type):
     def __new__(mcs, name, bases, dct):
         own = dct.pop("params", None)
         own_lines = dct.pop("lines", None) if "lines" in dct and not isinstance(dct.get("lines"), property) else None
         alias = dct.get("alias", ())
+        new_packs, new_fpacks = tuple(dct.pop("packages", ())), tuple(dct.pop("frompackages", ()))
         cls = super().__new__(mcs, name, bases, dct)
+        packs, fpacks = tuple(getattr(cls, "packages", ())), tuple(getattr(cls, "frompackages", ()))
+        for b in bases[1:]:
+            packs += tuple(getattr(b, "packages", ()))
+            fpacks += tuple(getattr(b, "frompackages", ()))
+        cls.packages, cls.frompackages = packs + new_packs, fpacks + new_fpacks
         base_items = ()
         base_lines = ()
         for b in bases:
@@ -246,6 +369,7 @@ class MetaParams(type):
         return cls
 
     def __call__(cls, *args, **kwargs):
+        _import_packages(cls)
         keys = cls.params._getkeys()
         pkw = {k: kwargs.pop(k) for k in list(kwargs) if k in keys}
         plot = {k: kwargs.pop(k) for k in list(kwargs) if k in PLOT_KEYS}
@@ -266,6 +390,7 @@ class MetaParams(type):
             pre = getattr(obj, "_ql_pre_init", None)       # absent on classes made with with_metaclass(MetaParams, .)
             if pre is not None:
                 args, kwargs = pre(args, kwargs)
+            _check_builtin_init(cls, args, kwargs)
             try:
                 obj.__init__(*args, **kwargs)
             finally:
@@ -460,17 +585,26 @@ class LineBuffer(LineRoot):
         first bar counts from the end of the series: close[-1] on the first bar, or close[0] in __init__, reads the
         last bar of the data - strategies written against backtrader run on that (the quickstart's
         `dataclose[0] < dataclose[-1]` does on its first bar). Past the end, or more than the whole series back,
-        is an IndexError."""
+        is an IndexError - and so is any read of a line that is still empty while the strategies are built: an
+        indicator's or an operation's (backtrader computes them after __init__), or a data's that backtrader does
+        not preload (see _ql_filled)."""
         i = self._pos() + int(ago)
         n = self.arr.shape[0]
-        if i >= n or i < -n:
+        if i >= n or i < -n or self._ql_empty():
             raise IndexError("array index out of range")
         return i
 
+    def _ql_filled(self):
+        """whether backtrader's buffer of this line holds its values while the strategies are built: only a data's,
+        when the run preloads"""
+        return False
+
+    def _ql_empty(self):
+        return _Ctx.stage == 1 and self.clock.idx < 0 and not self._ql_filled()
+
     def __getitem__(self, ago):
-        if isinstance(ago, slice):
-            return [self[a] for a in range(*ago.indices(0))] if ago.stop is None else \
-                [self[a] for a in range(ago.start or 0, ago.stop, ago.step or 1)]
+        if isinstance(ago, slice):     # backtrader adds ago to its index: a slice is a TypeError there (use get())
+            raise TypeError("unsupported operand type(s) for +: 'int' and 'slice'")
         return float(self.arr[self._i(ago)])
 
     def __setitem__(self, ago, value):
@@ -492,6 +626,8 @@ class LineBuffer(LineRoot):
         n = a.shape[0]
         if c >= 0:
             return a[c:].copy()
+        if self._ql_empty():
+            return a[:0].copy()
         return np.concatenate([a[max(c, -n):], a]) if n else a[:0].copy()
 
     def __iter__(self):
@@ -589,9 +725,12 @@ class FeedLineBuffer(LineBuffer):
     def _i(self, ago):
         i = self._pos() + int(ago)
         n = self.arr.shape[0]
-        if i >= n or i < -n:          # before the first bar: from the end (see LineBuffer._i)
+        if i >= n or i < -n or self._ql_empty():   # before the first bar: from the end (see LineBuffer._i)
             raise IndexError("array index out of range")
         return i
+
+    def _ql_filled(self):
+        return _Ctx.preload
 
     def __len__(self):
         return self._pos() + 1
@@ -638,12 +777,29 @@ class LineOp(LineBuffer):
                 r = self.fn(vals[0], vals[1]).astype(float)
             else:
                 r = self.fn(*vals)
+        self._ql_zero_check(vals)
         r = np.asarray(r, dtype=float)
         if r.ndim == 0:
             r = np.full(self.clock.length, float(r))
         if self._ql_natmp > 1:
             r[:self._ql_natmp - 1] = np.nan
         self.arr[:] = r
+
+    def _ql_zero_check(self, vals):
+        """backtrader computes an operation bar by bar on Python floats from its minimum period on (linebuffer.py
+        _once_op / next): a zero divisor there (or zero to a negative power) stops the run with ZeroDivisionError.
+        The first such bar is computed the same way here, which raises the same error."""
+        if self.fn not in (_div, operator.floordiv, operator.mod, operator.pow) or len(vals) != 2:
+            return
+        n = self.clock.length
+        a, b = (np.broadcast_to(np.asarray(v, dtype=float), (n,)) for v in vals)
+        start = max(self._ql_natmp - 1, 0)
+        bad = (a[start:] == 0) & (b[start:] < 0) if self.fn is operator.pow else b[start:] == 0
+        hit = np.flatnonzero(bad)
+        if len(hit):
+            i = start + int(hit[0])
+            x, y = ((float(v[i]) if np.ndim(w) else w) for v, w in ((a, vals[0]), (b, vals[1])))
+            self.fn(x, y)
 
 
 class LineDelay(LineBuffer):
@@ -889,6 +1045,17 @@ def _register(obj):
 LineBuffer._ql_compute_all = LineBuffer._ql_compute
 
 
+def _bind_line(old, value):
+    """the line an assignment `lines.x = value` leaves: value itself, or - when the line already had a longer minimum
+    period (its data's, or one added before the assignment) - a copy of value with that period, as backtrader's
+    binding keeps the larger of the two in the line and leaves value's own"""
+    new = _as_line(value)
+    if old is not None and old is not new and old._minperiod > new._minperiod:
+        new = LineDelay(new, 0)
+        new._minperiod = old._minperiod
+    return new
+
+
 class Lines:
     """the lines of a LineSeries by name and position; assigning a line binds the name to it"""
 
@@ -909,7 +1076,7 @@ class Lines:
         if name in names:
             i = names.index(name)
             if _is_line(value):
-                self._lines[i] = _as_line(value)
+                self._lines[i] = _bind_line(self._lines[i], value)
             else:
                 self._lines[i].arr[:] = value
             return
@@ -919,7 +1086,7 @@ class Lines:
         return self._lines[i]
 
     def __setitem__(self, i, value):
-        self._lines[i] = _as_line(value)
+        self._lines[i] = _bind_line(self._lines[i], value)
 
     def __len__(self):
         return len(self._lines)
@@ -1077,15 +1244,13 @@ class DataAccessMixin:
 
 
 class DotDict(dict):
-    """a dict whose keys are also attributes"""
+    """a dict whose keys are also attributes; a missing one is a KeyError, as in backtrader (so hasattr does not
+    catch it either)"""
 
     def __getattr__(self, k):
         if k.startswith("__"):
             raise AttributeError(k)
-        try:
-            return self[k]
-        except KeyError:
-            raise AttributeError(k) from None
+        return self[k]
 
 
 def _compute_registry(registry):

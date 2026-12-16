@@ -488,7 +488,9 @@ class BackBroker(BrokerBase):
         s = _side(order)
         o, adverse, favour = bar["open"], bar["adverse"], bar["favour"]
         if s * limit >= s * o:                      # the bar opens at or better than the limit
-            cap = limit if s * limit <= s * adverse else adverse
+            # slippage stops at the limit - for a buy also at the bar's high; a sell may slip below the bar's low,
+            # as in backtrader (its sell passes the limit alone as the floor)
+            cap = (limit if limit <= adverse else adverse) if s > 0 else limit
             return self._slip(s, o, cap, self.p.slip_open, limit=True)
         if s * limit >= s * favour:                 # the bar trades through the limit
             return limit

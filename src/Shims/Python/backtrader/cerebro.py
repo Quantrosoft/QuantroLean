@@ -337,6 +337,9 @@ class Cerebro(MetaBase):
         self._dorunonce = bool(p.runonce) and bool(p.preload) and not int(p.exactbars or 0) \
             and not any(isinstance(d, _ResampledData) for d in self.datas) \
             and not (p.live or any(d.islive() for d in self.datas))
+        _Ctx.preload = bool(p.preload) and int(p.exactbars or 0) < 1 \
+            and not any(isinstance(d, _ResampledData) for d in self.datas) \
+            and not (p.live or any(d.islive() for d in self.datas))
         for d in self.datas:
             if isinstance(d, _ResampledData):           # its source not among the datas: bars show at their stamp
                 d._ql_opts["_rsonly"] = all(d.data is not x for x in self.datas)
