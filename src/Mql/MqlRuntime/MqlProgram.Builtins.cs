@@ -272,6 +272,48 @@ namespace QuantroLean.Mql.Runtime
         protected bool FileIsExist(string fileName, int commonFlag = 0) => false;
         protected bool FileDelete(string fileName, int commonFlag = 0) => false;
         protected ulong FileSeek(int handle, long offset, int origin) => 0;
+        protected void FileFlush(int handle) { }
+        protected ulong FileSize(int handle) => 0;
+        protected ulong FileTell(int handle) => 0;
+        protected bool FileMove(string src, int srcFlag, string dst, int dstFlag) => false;
+        protected bool FileCopy(string src, int srcFlag, string dst, int dstFlag) => false;
+        protected long FileFindFirst(string filter, ref string returnedName, int commonFlag = 0) { returnedName = ""; return -1; }
+        protected bool FileFindNext(long handle, ref string returnedName) { returnedName = ""; return false; }
+        protected void FileFindClose(long handle) { }
+        protected bool FolderCreate(string folder, int commonFlag = 0) => false;
+        protected bool FolderDelete(string folder, int commonFlag = 0) => false;
+        protected bool FolderClean(string folder, int commonFlag = 0) => false;
+        protected int FileReadInteger(int handle, int size = 4) => 0;
+        protected long FileReadLong(int handle) => 0;
+        protected double FileReadDouble(int handle) => 0.0;
+        protected float FileReadFloat(int handle) => 0f;
+        protected bool FileReadBool(int handle) => false;
+        protected long FileReadDatetime(int handle) => 0;
+
+        // ---- Sockets (NOT-WIRED stubs: no connection) -----------------------------------------------------------
+        protected int SocketCreate(int flags = 0) => -1;
+        protected void SocketClose(int socket) { }
+        protected bool SocketConnect(int socket, string server, uint port, uint timeout) => false;
+        protected bool SocketIsConnected(int socket) => false;
+        protected uint SocketIsReadable(int socket) => 0;
+        protected bool SocketIsWritable(int socket) => false;
+        protected bool SocketTimeouts(int socket, uint timeoutSend, uint timeoutReceive) => false;
+        protected int SocketSend(int socket, byte[] buffer, uint size) => -1;
+        protected int SocketRead(int socket, ref byte[] buffer, uint maxLen, uint timeout) => -1;
+
+        // ---- Misc built-ins some EAs reach for (NOT-WIRED) ------------------------------------------------------
+        protected int CopyTicks(string symbol, ref MqlTick[] ticks, uint flags, ulong fromMsc, uint count) => -1;
+        protected int CopyTicksRange(string symbol, ref MqlTick[] ticks, uint flags, ulong fromMsc, ulong toMsc) => -1;
+        protected int ArrayCopyRates(System.Array dest, string symbol = "", int timeframe = 0) => -1;
+        protected bool ArrayIsDynamic(System.Array array) => true;
+        protected bool ArrayIsSeries(System.Array array) => false;
+        protected bool SymbolInfoMarginRate(string symbol, int orderType, ref double initialMargin, ref double maintenanceMargin) { initialMargin = 0; maintenanceMargin = 0; return false; }
+        protected double ObjectGetValueByTime(long chartId, string name, long time, int lineId = 0) => 0.0;
+        protected double ObjectGetValueByShift(long chartId, string name, int shift) => 0.0;
+        protected void SetIndexArrow(int index, int code) { }
+        protected void TesterHideIndicators(bool hide) { }
+        protected double AccountFreeMarginCheck(string symbol, int cmd, double volume) => 0.0;
+        protected void GlobalVariablesFlush() { }
 
         // ---- Custom indicator plotting setup (NOT-WIRED: an EA under test does not draw) -------------------------
 

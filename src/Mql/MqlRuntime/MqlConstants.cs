@@ -53,5 +53,31 @@ namespace QuantroLean.Mql.Runtime
         public const double DBL_EPSILON = 2.2204460492503131e-016;
         public const int INT_MAX = 2147483647;
         public const int INT_MIN = -2147483648;
+        public const uint UINT_MAX = 4294967295;
+        public const long LONG_MAX = 9223372036854775807L;
+        public const long LONG_MIN = -9223372036854775808L;
+        public const ulong ULONG_MAX = 18446744073709551615UL;
+        public const short SHORT_MAX = 32767;
+        public const short SHORT_MIN = -32768;
+        public const int CHAR_MAX = 127;
+        public const int CHAR_MIN = -128;
+        public const int UCHAR_MAX = 255;
+        public const int USHORT_MAX = 65535;
+        public const float FLT_MAX = float.MaxValue;
+        public const float FLT_MIN = 1.175494351e-38f;
+
+        // MetaTrader's math constants (fmath.mqh): M_PI and friends.
+        public const double M_PI = 3.14159265358979323846;
+        public const double M_PI_2 = 1.57079632679489661923;
+        public const double M_PI_4 = 0.785398163397448309616;
+        public const double M_1_PI = 0.318309886183790671538;
+        public const double M_2_PI = 0.636619772367581343076;
+        public const double M_E = 2.71828182845904523536;
+        public const double M_LOG2E = 1.44269504088896340736;
+        public const double M_LOG10E = 0.434294481903251827651;
+        public const double M_LN2 = 0.693147180559945309417;
+        public const double M_LN10 = 2.30258509299404568402;
+        public const double M_SQRT2 = 1.41421356237309504880;
+        public const double M_SQRT1_2 = 0.707106781186547524401;
     }
 }

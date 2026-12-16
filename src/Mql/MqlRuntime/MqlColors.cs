@@ -258,5 +258,40 @@ namespace QuantroLean.Mql.Runtime
         public const int Aquamarine = clrAquamarine;
         public const int PaleTurquoise = clrPaleTurquoise;
         public const int PaleVioletRed = clrPaleVioletRed;
+
+        // Remaining bare Web-colour aliases (MQL4 names without the clr prefix).
+        public const int AntiqueWhite = clrAntiqueWhite;
+        public const int Bisque = clrBisque;
+        public const int BlanchedAlmond = clrBlanchedAlmond;
+        public const int Cornsilk = clrCornsilk;
+        public const int DarkOliveGreen = clrDarkOliveGreen;
+        public const int DarkOrchid = clrDarkOrchid;
+        public const int DarkSeaGreen = clrDarkSeaGreen;
+        public const int DarkSlateBlue = clrDarkSlateBlue;
+        public const int DarkSlateGray = clrDarkSlateGray;
+        public const int GoldenRod = clrGoldenRod;
+        public const int LavenderBlush = clrLavenderBlush;
+        public const int LemonChiffon = clrLemonChiffon;
+        public const int LightCoral = clrLightCoral;
+        public const int LightCyan = clrLightCyan;
+        public const int LightGoldenrod = clrLightGoldenrod;
+        public const int LightSeaGreen = clrLightSeaGreen;
+        public const int LightSlateGray = clrLightSlateGray;
+        public const int LightSteelBlue = clrLightSteelBlue;
+        public const int Linen = clrLinen;
+        public const int MediumAquamarine = clrMediumAquamarine;
+        public const int MediumOrchid = clrMediumOrchid;
+        public const int MediumSeaGreen = clrMediumSeaGreen;
+        public const int MediumSlateBlue = clrMediumSlateBlue;
+        public const int MediumSpringGreen = clrMediumSpringGreen;
+        public const int MintCream = clrMintCream;
+        public const int Moccasin = clrMoccasin;
+        public const int NavajoWhite = clrNavajoWhite;
+        public const int OliveDrab = clrOliveDrab;
+        public const int PapayaWhip = clrPapayaWhip;
+        public const int PeachPuff = clrPeachPuff;
+        public const int PowderBlue = clrPowderBlue;
+        public const int Seashell = clrSeashell;
+        public const int Snow = clrSnow;
     }
 }

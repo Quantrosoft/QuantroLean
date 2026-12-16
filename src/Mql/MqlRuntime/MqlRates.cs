@@ -61,4 +61,46 @@ namespace QuantroLean.Mql.Runtime
         public int day_of_week;    // day of the week (0 = Sunday)
         public int day_of_year;    // day of the year (0 = January 1)
     }
+
+    /// <summary>MQL's <c>MqlBookInfo</c>: one order-book (DOM) entry. A value type.</summary>
+    public struct MqlBookInfo
+    {
+        public int type;           // ENUM_BOOK_TYPE
+        public double price;
+        public long volume;        // volume (MQL long)
+        public double volume_real; // volume with greater accuracy
+    }
+
+    /// <summary>MQL's <c>MqlCalendarValue</c>: one economic-calendar value. A value type (NOT-WIRED fields).</summary>
+    public struct MqlCalendarValue
+    {
+        public long id;
+        public long event_id;
+        public long time;          // release time (datetime)
+        public long period;        // reporting period (datetime)
+        public int revision;
+        public long actual_value;
+        public long prev_value;
+        public long revised_prev_value;
+        public long forecast_value;
+        public int impact_type;    // ENUM_CALENDAR_EVENT_IMPACT
+    }
+
+    /// <summary>MQL's <c>MqlCalendarEvent</c>: one economic-calendar event description. A value type.</summary>
+    public struct MqlCalendarEvent
+    {
+        public long id;
+        public int type;           // ENUM_CALENDAR_EVENT_TYPE
+        public int sector;
+        public int frequency;
+        public int time_mode;
+        public long country_id;
+        public int unit;
+        public int importance;     // ENUM_CALENDAR_EVENT_IMPORTANCE
+        public int multiplier;
+        public uint digits;
+        public string source_url;
+        public string event_code;
+        public string name;
+    }
 }

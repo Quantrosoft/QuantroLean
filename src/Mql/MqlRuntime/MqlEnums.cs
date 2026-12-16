@@ -323,8 +323,11 @@ namespace QuantroLean.Mql.Runtime
         public const int SEEK_END = 2;
 
         // MQL4 MarketInfo() request identifiers (ENUM-less ints in MQL4; kept for ported EAs).
+        public const int MODE_OPEN = 0;
         public const int MODE_LOW = 1;
         public const int MODE_HIGH = 2;
+        public const int MODE_CLOSE = 3;
+        public const int MODE_VOLUME = 4;
         public const int MODE_TIME = 5;
         public const int MODE_BID = 9;
         public const int MODE_ASK = 10;
@@ -901,5 +904,65 @@ namespace QuantroLean.Mql.Runtime
         // Win32 constants some EAs declare for user32/kernel32 imports.
         public const int MB_OK = 0;
         public const int FW_DONTCARE = 0;
+
+        // ENUM_TICK_FLAG - which fields changed in a tick (CopyTicks).
+        public const int TICK_FLAG_BID = 2;
+        public const int TICK_FLAG_ASK = 4;
+        public const int TICK_FLAG_LAST = 8;
+        public const int TICK_FLAG_VOLUME = 16;
+        public const int TICK_FLAG_BUY = 32;
+        public const int TICK_FLAG_SELL = 64;
+
+        // ENUM_SYMBOL_TRADE_EXECUTION values (SYMBOL_TRADE_EXEMODE).
+        public const int SYMBOL_TRADE_EXECUTION_REQUEST = 0;
+        public const int SYMBOL_TRADE_EXECUTION_INSTANT = 1;
+        public const int SYMBOL_TRADE_EXECUTION_MARKET = 2;
+        public const int SYMBOL_TRADE_EXECUTION_EXCHANGE = 3;
+
+        // Custom-indicator level value property (INDICATOR_LEVELS/COLOR/STYLE/WIDTH already defined above).
+        public const int INDICATOR_LEVELVALUE = 14;
+        public const int CHART_CANDLES = 2;
+        public const int CHART_COLOR_CANDLE_BULL = 104;
+        public const int CHART_COLOR_CANDLE_BEAR = 105;
+        public const int CHART_COLOR_CHART_UP = 106;
+        public const int CHART_COLOR_CHART_DOWN = 108;
+        public const int CHART_CROSSHAIR_TOOL = 51;
+
+        // ENUM_TERMINAL_KEYSTATE virtual-key ids some EAs poll via TerminalInfoInteger.
+        public const int TERMINAL_KEYSTATE_TAB = 9;
+        public const int TERMINAL_KEYSTATE_UP = 38;
+        public const int TERMINAL_KEYSTATE_DOWN = 40;
+
+        // Indicator buffer line ids used by ADX/Ichimoku/Bollinger EAs.
+        public const int PLUSDI_LINE = 1;
+        public const int MINUSDI_LINE = 2;
+        public const int TENKANSEN_LINE = 0;
+        public const int KIJUNSEN_LINE = 1;
+        public const int SENKOUSPANA_LINE = 2;
+        public const int SENKOUSPANB_LINE = 3;
+        public const int CHIKOUSPAN_LINE = 4;
+        public const int UPPER_BAND = 1;
+        public const int LOWER_BAND = 2;
+
+        // ENUM_DEINIT_REASON (OnDeinit) and the MQL4 UninitializeReason() aliases.
+        public const int REASON_PROGRAM = 0;
+        public const int REASON_REMOVE = 1;
+        public const int REASON_RECOMPILE = 2;
+        public const int REASON_CHARTCHANGE = 3;
+        public const int REASON_CHARTCLOSE = 4;
+        public const int REASON_PARAMETERS = 5;
+        public const int REASON_ACCOUNT = 6;
+        public const int REASON_TEMPLATE = 7;
+        public const int REASON_INITFAILED = 8;
+        public const int REASON_CLOSE = 9;
+
+        // ENUM_ORDER_REASON / ENUM_POSITION_REASON entries some EAs branch on.
+        public const int ORDER_REASON_CLIENT = 0;
+        public const int ORDER_REASON_MOBILE = 1;
+        public const int ORDER_REASON_WEB = 2;
+        public const int ORDER_REASON_EXPERT = 3;
+        public const int ORDER_REASON_SL = 4;
+        public const int ORDER_REASON_TP = 5;
+        public const int ORDER_REASON_SO = 6;
     }
 }
