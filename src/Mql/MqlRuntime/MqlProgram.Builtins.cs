@@ -326,10 +326,15 @@ namespace QuantroLean.Mql.Runtime
         protected int CopyLow(string symbol, int period, int startPos, int count, ref double[] buffer) => CopyFill(ref buffer, count);
         protected int CopyLow(string symbol, int period, long startTime, int count, ref double[] buffer) => CopyFill(ref buffer, count);
         protected int CopyTickVolume(string symbol, int period, int startPos, int count, ref long[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyTickVolume(string symbol, int period, long startTime, int count, ref long[] buffer) => CopyFill(ref buffer, count);
         protected int CopyRealVolume(string symbol, int period, int startPos, int count, ref long[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyRealVolume(string symbol, int period, long startTime, int count, ref long[] buffer) => CopyFill(ref buffer, count);
         protected int CopySpread(string symbol, int period, int startPos, int count, ref int[] buffer)
         { if (count > 0) System.Array.Resize(ref buffer, count); return count; }
+        protected int CopySpread(string symbol, int period, long startTime, int count, ref int[] buffer)
+        { if (count > 0) System.Array.Resize(ref buffer, count); return count; }
         protected int CopyTime(string symbol, int period, int startPos, int count, ref long[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyTime(string symbol, int period, long startTime, int count, ref long[] buffer) => CopyFill(ref buffer, count);
 
         protected static bool ArrayRemove<T>(ref T[] array, int start, int count = MqlEnums.WHOLE_ARRAY)
         {

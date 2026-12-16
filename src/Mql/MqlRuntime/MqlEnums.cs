@@ -454,6 +454,36 @@ namespace QuantroLean.Mql.Runtime
         public const int MQL5_FRAME_MODE = MQL_FRAME_MODE;
         public const int MQL5_LICENSE_TYPE = MQL_LICENSE_TYPE;
 
+        // ENUM_PROGRAM_TYPE - the kind of MQL program (MQLInfoInteger(MQL_PROGRAM_TYPE)).
+        public const int PROGRAM_SCRIPT = 0;
+        public const int PROGRAM_EXPERT = 1;
+        public const int PROGRAM_INDICATOR = 2;
+        public const int PROGRAM_SERVICE = 3;
+
+        // ENUM_TERMINAL_INFO_INTEGER - more of the terminal's integer properties (TERMINAL_BUILD/CONNECTED/
+        // TRADE_ALLOWED/EXPERT_ENABLED are defined above).
+        public const int TERMINAL_DLLS_ALLOWED = 7;
+        public const int TERMINAL_EMAIL_ENABLED = 9;
+        public const int TERMINAL_FTP_ENABLED = 10;
+        public const int TERMINAL_NOTIFICATIONS_ENABLED = 11;
+        public const int TERMINAL_MQID = 12;
+        public const int TERMINAL_MAXBARS = 13;
+        public const int TERMINAL_CODEPAGE = 15;
+        public const int TERMINAL_MEMORY_PHYSICAL = 16;
+        public const int TERMINAL_MEMORY_TOTAL = 17;
+        public const int TERMINAL_MEMORY_AVAILABLE = 18;
+        public const int TERMINAL_MEMORY_USED = 19;
+        public const int TERMINAL_X64 = 20;
+        public const int TERMINAL_OPENCL_SUPPORT = 21;
+        public const int TERMINAL_COMMUNITY_ACCOUNT = 22;
+        public const int TERMINAL_COMMUNITY_CONNECTION = 23;
+        public const int TERMINAL_CPU_CORES = 24;
+        public const int TERMINAL_DISK_SPACE = 25;
+        public const int TERMINAL_SCREEN_DPI = 27;
+        public const int TERMINAL_PING_LAST = 28;
+        public const int TERMINAL_VPS = 35;
+        public const int TERMINAL_KEYSTATE_ESCAPE = 1001;
+
         // ENUM_DEAL_REASON - why a deal happened.
         public const int DEAL_REASON_CLIENT = 0;
         public const int DEAL_REASON_MOBILE = 1;
