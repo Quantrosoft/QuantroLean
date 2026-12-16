@@ -62,7 +62,6 @@ import importlib.util
 import io
 import json
 import os
-import re
 import sys
 import time
 import traceback
@@ -103,18 +102,8 @@ else:
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
-                                             utf8_output)
+                                             symbols_for, utf8_output)
 
-SYMBOL_WORDS = (("BTCUSD", r"\b(btc\w*|bitcoin|crypto\w*|binance|ccxt\w*|\w*usdt|bitmex|bybit|coinbase|kraken)\b"),
-                ("ETHUSD", r"\b(eth|ethusd\w*|ethereum)\b"),
-                ("EURUSD", r"\b(eur\w*|forex|fx\w*|oanda\w*|currenc\w*)\b"),
-                ("GBPUSD", r"\b(gbp\w*|cable)\b"),
-                ("XAUUSD", r"\b(gold|xau\w*|gld)\b"),
-                ("NAS100", r"\b(nasdaq|qqq|ndx|nq|aapl|msft|tsla|nvda|amzn|goog\w*|meta)\b"),
-                ("US500", r"(\bspy\b|s&p|\bsp500\b|\^gspc|\bspx\b|\bes\b)"))
-FALLBACK_ORDER = ("US500", "NAS100", "EURUSD", "BTCUSD", "XAUUSD", "GBPUSD", "ETHUSD")
-FAMILY = {"US500": "index", "NAS100": "index", "EURUSD": "fx", "GBPUSD": "fx", "BTCUSD": "crypto",
-          "ETHUSD": "crypto", "XAUUSD": "metal"}
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims")
 
@@ -176,17 +165,6 @@ def describe_exc(e: BaseException) -> dict:
             "inner": f"{os.path.basename(inner.filename)}:{inner.lineno} {inner.name}" if inner else "",
             "strategy_line": (f"{strat[-1].lineno}: {(strat[-1].line or '')[:160]}" if strat else ""),
             "tb": "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-6))[-2500:]}
-
-
-def symbols_for(text: str) -> list:
-    """the folder's symbols in the order the file's words suggest them, then the rest - those of the first one's
-    family first (same trading hours, so further datas have the same bars as the first)"""
-    low = text.lower()
-    hits = sorted(((len(re.findall(rx, low)), -i, sym) for i, (sym, rx) in enumerate(SYMBOL_WORDS)), reverse=True)
-    first = [sym for n, _, sym in hits if n > 0]
-    rest = [s for s in FALLBACK_ORDER if s not in first]
-    lead = FAMILY[(first or rest)[0]]
-    return first + sorted(rest, key=lambda s: FAMILY[s] != lead)
 
 
 def bars_tf(timeframe, compression) -> tuple:

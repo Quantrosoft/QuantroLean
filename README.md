@@ -20,7 +20,7 @@ example algorithms, a data folder and extensions.
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
 | Dukascopy as free source of historical data, mainly forex and CFDs | available |
 | Monte Carlo analysis of a strategy: trade resampling (reshuffle, bootstrap, block, stationary) and synthetic price paths | available |
-| Python strategies of other platforms unchanged (Python shims): freqtrade and backtrader strategies with the libraries they import (TA-Lib, qtpylib, technical, pandas-ta, ta, finta), compared case by case with the originals and run over a corpus of published bots | works: freqtrade and backtrader strategies run on the corpus bars with their own backtest engines (`src/Shims/Python/README.md`); not yet as a Lean algorithm |
+| Python strategies of other platforms unchanged (Python shims): freqtrade, backtrader and backtesting.py strategies with the libraries they import (TA-Lib, qtpylib, technical, pandas-ta, ta, finta), compared case by case with the originals and run over a corpus of published bots | works: freqtrade, backtrader and backtesting.py strategies run on the corpus bars with their own backtest engines (`src/Shims/Python/README.md`); not yet as a Lean algorithm |
 | Pine Script (TradingView) strategies on Lean: own compiler (Roslyn back end) and runtime, driven by the optimizer and the WfoCore walk-forward, verified against TradingView's chart and trade-list exports | works: lexer, parser, syntax tree and binder (names, types, qualifiers, calls against the built-in catalog, state layouts per call site, inputs manifest; Pine v1-v4 upgraded to v5, library imports linked), the C# code generator with the Roslyn driver, the runtime library (built-ins, broker emulator, script runner, `request.security` on the chart's bars and further feeds), the Lean host with the optimizer and the WfoCore walk-forward (`tools/PineLeanHost`), with a parse test, a bind test and a run test; checked trade for trade against TradingView's own trade lists; the per-bar check of plots against TradingView's chart export is not built yet (`src/Pine/README.md`) |
 
 ## Layout
@@ -47,7 +47,7 @@ example algorithms, a data folder and extensions.
 | `src/Pine/PineRuntime` | `QuantroLean.Pine.Runtime`: the Pine built-ins, TradingView's broker emulator and the script runner |
 | `src/Pine/PineHost` | `QuantroLean.Pine.Host`: the Lean algorithm `PineScriptAlgorithm` that runs a Pine strategy through Lean |
 | `src/Pine/PineLauncher` | `QuantroLeanLauncher.Pine`: the Lean launcher for the Pine host, with its `config.json` |
-| `src/Shims/Python` | Python shims: `backtrader`, `talib`, `freqtrade`, `technical`, `pandas_ta`, `ta`, `finta` as their strategies import them, and the workers that run one strategy file (`src/Shims/Python/README.md`) |
+| `src/Shims/Python` | Python shims: `backtrader`, `backtesting`, `talib`, `freqtrade`, `technical`, `pandas_ta`, `ta`, `finta` as their strategies import them, and the workers that run one strategy file (`src/Shims/Python/README.md`) |
 | `tools/SampleData` | fetches Lean's sample data for the examples into `data/` |
 | `tools/MonteCarlo` | Monte Carlo analysis of a strategy's closed-trade profits (resampling) |
 | `tools/MonteCarloSpp` | Monte Carlo on synthetic price paths (re-runs the backtest on resampled price series) |

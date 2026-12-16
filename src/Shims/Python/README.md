@@ -9,6 +9,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | Package | Stands in for | Notes |
 |---|---|---|
 | `backtrader` | backtrader 1.9.78.123: Cerebro, Strategy / SignalStrategy, data feeds (pandas, CSV, Yahoo / VisualChart CSV), resample / replay, indicators incl. `bt.talib`, OLS / cointegration and `studies.Fractal`, analyzers, observers, sizers, fillers, commission schemes, the back broker (market, close, limit, stop, stop-limit, trailing, OCO, brackets, margin, futures, cheat-on-open / -close), timers, trading calendars, writers; every submodule path of the original imports | own engine in backtrader's default mode (all data preloaded, indicators computed over the whole series before the strategy runs); `plot` is a no-op |
+| `backtesting` | backtesting.py 0.6: `Backtest` (run, optimize), `Strategy` (I, buy / sell with limit, stop, sl, tp, tag), `Order`, `Trade`, `Position`, the statistics Series with `_equity_curve` / `_trades`, `backtesting.lib` (crossover, cross, barssince, quantile, resample_apply, SignalStrategy, TrailingStrategy, FractionalBacktest, MultiBacktest, compute_stats), `backtesting.test` (SMA and stand-in sample frames) | own broker and run loop; `plot` / `plot_heatmaps` draw nothing; `optimize(method="sambo")` is a randomised grid search; the original's sample data is not shipped (`backtesting.test` docstring) |
 | `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`); TA-Lib-exact own code where Lean lacks a function or differs measurably (`_exact.py` window statistics, extremes, CCI / MFI / ULTOSC; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
 | `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
 | `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
@@ -17,7 +18,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `runner_common.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `runner_common.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -48,6 +49,13 @@ columns, default and short periods. The comparison checks result type, names, in
   session close; `data.resample()` / `data.replay()` called on a data itself do nothing; with
   `Cerebro(runonce=False)` indicators are still computed before the run, so an indicator that writes into past bars
   (Fractal) shows the value at once.
+- `backtesting` against backtesting.py 0.6.6 on the same bars: market, limit, stop and stop-limit orders, stop-loss /
+  take-profit, partial and full closes, `Trade.sl` / `Trade.tp` changes, cancels, fractional and unit sizes,
+  commission as a fraction, (fixed, fraction) and with spread, margin, `trade_on_close`, `exclusive_orders`,
+  `hedging`, `finalize_trades`, too little cash, SignalStrategy, TrailingStrategy, resample_apply: trades (with SL /
+  TP / tag / indicator columns), equity curve, drawdown durations and every statistic equal (float rounding aside),
+  including the order queue (a stop-loss goes to the front, a take-profit to the back) and which indicators delay the
+  start (those kept as attributes of the strategy, scatter ones aside).
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
@@ -61,7 +69,10 @@ bar), and Fractal writes its mark two bars back. Where backtrader raises a TypeE
 `quantrolean_shims/run_freqtrade.py --file <strategy.py> --run-dir <empty folder>` runs every strategy class of one
 file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs the file as `__main__` and takes over
 the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
-(details in its docstring). Both use the bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (see
+(details in its docstring); `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs.
+With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` set to the site folder of the original package, the backtrader /
+backtesting.py worker runs the file on the original instead, the same way on the same bars, for a differential
+test. Both use the bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (see
 `quantrolean_shims/bars.py`) and write `result.json`. A module the file imports that is not installed (helper files
 of the bot's own repository, other packages) becomes a placeholder, so the classes still get defined; using it is
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).

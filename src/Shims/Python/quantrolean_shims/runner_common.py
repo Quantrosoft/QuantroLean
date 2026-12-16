@@ -35,6 +35,7 @@ import ast
 import importlib.abc
 import importlib.util
 import os
+import re
 import sys
 import types
 
@@ -160,3 +161,27 @@ USER_DATA = ("data", "csvs", "logs", "models", "strategies", "notebooks", "plot"
 def user_data(run_dir: str) -> None:
     for sub in USER_DATA:
         os.makedirs(os.path.join(run_dir, "user_data", sub), exist_ok=True)
+
+
+# Corpus symbols in the order a file's words suggest them (run_backtrader, run_backtestingpy).
+SYMBOL_WORDS = (("BTCUSD", r"\b(btc\w*|bitcoin|crypto\w*|binance|ccxt\w*|\w*usdt|bitmex|bybit|coinbase|kraken)\b"),
+                ("ETHUSD", r"\b(eth|ethusd\w*|ethereum)\b"),
+                ("EURUSD", r"\b(eur\w*|forex|fx\w*|oanda\w*|currenc\w*)\b"),
+                ("GBPUSD", r"\b(gbp\w*|cable)\b"),
+                ("XAUUSD", r"\b(gold|xau\w*|gld)\b"),
+                ("NAS100", r"\b(nasdaq|qqq|ndx|nq|aapl|msft|tsla|nvda|amzn|goog\w*|meta)\b"),
+                ("US500", r"(\bspy\b|s&p|\bsp500\b|\^gspc|\bspx\b|\bes\b)"))
+FALLBACK_ORDER = ("US500", "NAS100", "EURUSD", "BTCUSD", "XAUUSD", "GBPUSD", "ETHUSD")
+FAMILY = {"US500": "index", "NAS100": "index", "EURUSD": "fx", "GBPUSD": "fx", "BTCUSD": "crypto",
+          "ETHUSD": "crypto", "XAUUSD": "metal"}
+
+
+def symbols_for(text: str) -> list:
+    """the folder's symbols in the order the file's words suggest them, then the rest - those of the first one's
+    family first (same trading hours, so further datas have the same bars as the first)"""
+    low = text.lower()
+    hits = sorted(((len(re.findall(rx, low)), -i, sym) for i, (sym, rx) in enumerate(SYMBOL_WORDS)), reverse=True)
+    first = [sym for n, _, sym in hits if n > 0]
+    rest = [s for s in FALLBACK_ORDER if s not in first]
+    lead = FAMILY[(first or rest)[0]]
+    return first + sorted(rest, key=lambda s: FAMILY[s] != lead)
