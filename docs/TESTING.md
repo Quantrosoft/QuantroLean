@@ -575,7 +575,12 @@ Lean's own Python framework models (`Alphas`, `Execution`, `Portfolio`, `Risk`, 
 `from Selection.FundamentalUniverseSelectionModel import ...`) lie in the LeanCorpus output folder (copied there by
 `Directory.Build.targets` from the QuantConnect packages); `quantrolean_shims/lean_compat.py` gives a Python file the
 option price model names of older Lean versions (`OptionPriceModels.CrankNicolsonFD()`, now under
-`OptionPriceModels.QuantLib`). `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
+`OptionPriceModels.QuantLib`), and the order tag passed by position as Lean had it before v17282
+(`self.limit_order("AAPL", 100, 700.25, "Order information")`; v17282 put `asynchronous` in front of `tag`)
+[ORDER-TAG-POSITION]: the run takes a subclass of the algorithm class whose order methods move a string in an
+`asynchronous` position to `tag` (not `Liquidate`, which has a virtual overload). With `--modules`, a repository module
+that the refusal rules stop stays out of the run (`modules_dropped` in `result.json`) [DROP-REFUSED-MODULES]; a file
+is refused only for its own text. `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
 `result.json`) and runs the test period (default 2025-12-01 to 2026-11-30).
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)

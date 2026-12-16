@@ -166,8 +166,12 @@ _ql_sandbox.install({run_dir!r})
 _QL_MISSING = _ql_missing(_QL_FILE)
 _ql_add_modules(_QL_MODULES, _QL_MISSING)
 exec(compile(_QL_SRC, _QL_FILE, "exec"), globals())
+# [ORDER-TAG-POSITION] the chosen class, or its subclass that takes order tags passed by position; Lean's loader takes
+# the one class left in this module (the file's own name keeps pointing at the file's class)
+_ql_algorithm_class = _ql_lean_compat.with_order_tags(globals().get({cls!r}))
 for _ql_name, _ql_value in list(globals().items()):
-    if isinstance(_ql_value, type) and _ql_name != {cls!r} and getattr(_ql_value, "__module__", "") == __name__:
+    if isinstance(_ql_value, type) and _ql_value is not _ql_algorithm_class and \\
+            getattr(_ql_value, "__module__", "") == __name__:
         _ql_value.__module__ = "ql_corpus_other"
 '''
 
