@@ -35,9 +35,11 @@ when the first run fails for want of a second data; the file's global name `cere
 set in its main block) is then that Cerebro. The datas get the file's own feed class - when it defines several (one
 per data), a class with the lines of all of them.
 
-Corpus bars (the bars folder, quantrolean_shims/bars.py): the symbol comes from the words of the file (crypto, forex, gold, Nasdaq, S&P words; default US500), the
-next datas get the next symbols; the time frame from the feed's own timeframe / compression (backtrader's default
-is Days; ticks and seconds get 1-minute bars), built from the folder's base time frames, the last --max-bars bars.
+Corpus bars (the bars folder, quantrolean_shims/bars.py): the symbol comes from the words of the file (crypto, forex,
+gold, Nasdaq, S&P words; default US500), the next datas get the next symbols, those of the first one's family (index,
+forex, crypto) first; the time frame from the feed's own timeframe / compression (backtrader's default is Days; ticks
+and seconds get 1-minute bars), built from the folder's base time frames, the last --max-bars bars. Datas of one time
+frame keep only the time stamps they all have.
 Prices above 500 are divided by a power of ten into 50 - 500 (share-price range; the factor is in the result).
 Volumes are the folder's (tick counts of CFD quotes): they exercise the code, they are no basis for a volume signal.
 
@@ -47,7 +49,12 @@ MissingModuleError, reported with where = "missing-module" - an environment gap,
 the file imports are loaded before the sandbox (some load native libraries on import, which the sandbox refuses).
 
 Result: status per run (ok / error), the exception with the innermost frame and where it lies (shim / strategy /
-library), trades, net, equity drawdown (broker value per bar), order outcomes, the datas used."""
+library), trades, net, equity drawdown (broker value per bar), order outcomes, the datas used.
+
+Differential test: with the environment variable QL_BT_REFERENCE set to the site folder of another backtrader
+install (the original package), that backtrader is imported instead of the shim's (the other shim packages stay) and
+the file runs the same way on the same bars (with the installed TA-Lib, not the shim's): each data keeps its class, only its loading is replaced by the corpus
+bars (other lines NaN), and it is never live. The result names the engine ("engine": "reference")."""
 from __future__ import annotations
 
 import argparse
@@ -65,6 +72,12 @@ from pathlib import Path
 SHIM_ROOT = Path(__file__).resolve().parent.parent
 sys.path = [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent]  # no worker modules
 sys.path.insert(0, str(SHIM_ROOT))
+REFERENCE = os.environ.get("QL_BT_REFERENCE") or ""
+if REFERENCE:          # the original backtrader with the installed TA-Lib (it reads TA-Lib internals on import)
+    sys.path.remove(str(SHIM_ROOT))
+    import talib  # noqa: E402,F401
+    sys.path.insert(0, str(SHIM_ROOT))
+    sys.path.insert(0, REFERENCE)
 sys.dont_write_bytecode = True
 os.environ["MPLBACKEND"] = "Agg"
 
@@ -72,7 +85,21 @@ import numpy as np  # noqa: E402
 
 import backtrader as bt  # noqa: E402
 import backtrader.talib  # noqa: E402,F401
-from backtrader.feed import AbstractDataBase, DataClone, _ResampledData, dates_to_num  # noqa: E402
+from backtrader.feed import AbstractDataBase, DataClone  # noqa: E402
+
+if REFERENCE:
+    import pandas as pd  # noqa: E402
+
+    class _ResampledData:        # the original has no such class (its resampled datas are DataClones)
+        pass
+
+    def dates_to_num(dates) -> np.ndarray:
+        return np.array([bt.date2num(pd.Timestamp(x).to_pydatetime()) for x in dates], dtype=float)
+
+    _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume", "openinterest")},
+                          index=pd.DatetimeIndex([], name="datetime"))
+else:
+    from backtrader.feed import _ResampledData, dates_to_num  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
@@ -86,6 +113,8 @@ SYMBOL_WORDS = (("BTCUSD", r"\b(btc\w*|bitcoin|crypto\w*|binance|ccxt\w*|\w*usdt
                 ("NAS100", r"\b(nasdaq|qqq|ndx|nq|aapl|msft|tsla|nvda|amzn|goog\w*|meta)\b"),
                 ("US500", r"(\bspy\b|s&p|\bsp500\b|\^gspc|\bspx\b|\bes\b)"))
 FALLBACK_ORDER = ("US500", "NAS100", "EURUSD", "BTCUSD", "XAUUSD", "GBPUSD", "ETHUSD")
+FAMILY = {"US500": "index", "NAS100": "index", "EURUSD": "fx", "GBPUSD": "fx", "BTCUSD": "crypto",
+          "ETHUSD": "crypto", "XAUUSD": "metal"}
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims")
 
@@ -125,6 +154,8 @@ class _Stats(bt.Analyzer):
 
 def where(path: str) -> str:
     p = os.path.abspath(path)
+    if REFERENCE and p.startswith(os.path.abspath(REFERENCE)):
+        return "reference"
     if p.startswith(str(SHIM_ROOT)):
         return "shim"
     if p == os.path.abspath(ARGS.file):
@@ -148,11 +179,14 @@ def describe_exc(e: BaseException) -> dict:
 
 
 def symbols_for(text: str) -> list:
-    """the folder's symbols in the order the file's words suggest them, then the rest"""
+    """the folder's symbols in the order the file's words suggest them, then the rest - those of the first one's
+    family first (same trading hours, so further datas have the same bars as the first)"""
     low = text.lower()
     hits = sorted(((len(re.findall(rx, low)), -i, sym) for i, (sym, rx) in enumerate(SYMBOL_WORDS)), reverse=True)
     first = [sym for n, _, sym in hits if n > 0]
-    return first + [s for s in FALLBACK_ORDER if s not in first]
+    rest = [s for s in FALLBACK_ORDER if s not in first]
+    lead = FAMILY[(first or rest)[0]]
+    return first + sorted(rest, key=lambda s: FAMILY[s] != lead)
 
 
 def bars_tf(timeframe, compression) -> tuple:
@@ -181,6 +215,7 @@ class Feeder:
         self.bars, self.symbols, self.max_bars = bars, symbols, max_bars
         self.used = []
         self._done = set()
+        self._pending = []
 
     def _arrays(self, sym: str, tf: str) -> tuple:
         """the bars and the factor their prices were divided by: a power of ten that brings a first close above
@@ -212,10 +247,67 @@ class Feeder:
         d.p.timeframe, d.p.compression = tfe, comp
         d.p.fromdate = d.p.todate = None
         d._started = False
-        d._ql_arrays, scale = self._arrays(sym, tf)
-        extra = [n for n in getattr(d, "_ql_lines", ()) if n not in FIELDS and n not in ("datetime", "openinterest")]
-        self.used.append({"name": d._name, "feed": type(d).__name__, "symbol": sym, "tf": tf,
-                          "bars": int(len(d._ql_arrays["datetime"])), "price_scale": scale, "nan_lines": extra})
+        arrays, scale = self._arrays(sym, tf)
+        names = list(d.lines.getlinealiases()) if REFERENCE else list(getattr(d, "_ql_lines", ()))
+        extra = [n for n in names if n not in FIELDS and n not in ("datetime", "openinterest")]
+        entry = {"name": d._name, "feed": type(d).__name__, "symbol": sym, "tf": tf,
+                 "bars": int(len(arrays["datetime"])), "price_scale": scale, "nan_lines": extra}
+        self.used.append(entry)
+        self._pending.append((d, arrays, entry))
+
+    def apply(self):
+        """datas of one time frame get the bars of the time stamps they all have (as datas of one market would;
+        the original backtrader cannot combine lines of datas of different lengths), then their bars"""
+        by_tf = {}
+        for d, arrays, entry in self._pending:
+            by_tf.setdefault(entry["tf"], []).append((d, arrays, entry))
+        for group in by_tf.values():
+            if len(group) > 1:
+                common = group[0][1]["datetime"]
+                for _, arrays, _ in group[1:]:
+                    common = np.intersect1d(common, arrays["datetime"])
+                for i, (d, arrays, entry) in enumerate(group):
+                    keep = np.isin(arrays["datetime"], common)
+                    group[i] = (d, {k: v[keep] for k, v in arrays.items()}, entry)
+                    entry["bars"] = int(keep.sum())
+            for d, arrays, _ in group:
+                if REFERENCE:
+                    _load_from(d, arrays)
+                else:
+                    d._ql_arrays = arrays
+        self._pending = []
+
+
+def _load_from(d, arrays: dict):
+    """reference engine: the data keeps its class (its lines, params, methods) but loads the given bars, one per
+    _load(), and is never live"""
+    names = list(d.lines.getlinealiases())
+    cols = [np.asarray(arrays[n], dtype=float) if n in arrays else None for n in names]
+    n_bars = len(arrays["datetime"])
+    base = type(d)
+
+    def start(self):
+        AbstractDataBase.start(self)
+        self._ql_i = 0
+
+    def stop(self):
+        pass
+
+    def preload(self):
+        AbstractDataBase.preload(self)
+
+    def _load(self):
+        i = self._ql_i
+        if i >= n_bars:
+            return False
+        for k, col in enumerate(cols):
+            self.lines[k][0] = col[i] if col is not None else float("nan")
+        self._ql_i = i + 1
+        return True
+
+    d.__class__ = type(base)(base.__name__, (base,), {
+        "start": start, "stop": stop, "preload": preload, "_load": _load, "islive": lambda self: False, "haslivedata": lambda self: False,
+        "__module__": base.__module__})
 
 
 def strategy_result(s, want_trades: bool) -> dict:
@@ -250,6 +342,7 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
     try:
         for d in list(cerebro.datas):
             feeder.fill(d)
+        feeder.apply()
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
         stage = "run"
         out = cerebro.run(**run_kwargs)
@@ -298,10 +391,11 @@ def feed_class(mod):
 
 
 def new_feed(cls):
+    src = _EMPTY if REFERENCE else None      # the original's PandasData reads its frame's columns when built
     try:
-        return cls(dataname=None, timeframe=bt.TimeFrame.Minutes, compression=60)
+        return cls(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
     except Exception:  # noqa: BLE001 - a feed class of the file that will not build: the shim's own
-        return bt.feeds.PandasData(dataname=None, timeframe=bt.TimeFrame.Minutes, compression=60)
+        return bt.feeds.PandasData(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
 
 
 def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bool, mod=None) -> list:
@@ -349,7 +443,7 @@ class _Capped(io.TextIOBase):
 
 
 def main():
-    out = {"file": ARGS.file, "status": "error"}
+    out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     run_dir = os.path.abspath(ARGS.run_dir)
     os.makedirs(run_dir, exist_ok=True)
     utf8_output()

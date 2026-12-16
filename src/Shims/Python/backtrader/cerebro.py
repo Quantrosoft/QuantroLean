@@ -323,6 +323,8 @@ class Cerebro(MetaBase):
         strats = []
         for idx, (cls, sargs, skwargs) in enumerate(entries):
             strat = cls(*sargs, **skwargs)
+            if '_id' not in strat.__dict__:
+                strat._id = idx
             dtl = strat.lines.datetime
             if dtl.arr.shape[0] == times.shape[0]:    # not when __init__ bound it to a data's (self.datetime = ...)
                 dtl.arr[:] = times

@@ -527,6 +527,12 @@ where = `shim` are gaps of the shims; `strategy`, `library` and `missing-module`
 original platform stops there as well, or a module of the bot's repository is missing). The same with
 `--platform freqtrade --worker .../run_freqtrade.py`.
 
+Differential run of the backtrader corpus: install the original backtrader (and TA-Lib) in a folder of its own,
+set `QL_BT_REFERENCE=<that site folder>` and run the same command into a second `--out`. The runner then imports the
+original backtrader with the installed TA-Lib and feeds every data the same corpus bars. Pass: a bot that is ok on
+the original is ok on the shim with the same trades, net and equity drawdown; a bot that fails on both fails the
+same way.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

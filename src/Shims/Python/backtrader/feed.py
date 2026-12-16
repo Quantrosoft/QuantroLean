@@ -53,6 +53,7 @@ class AbstractDataBase(OHLCDateTime):
     params = (("dataname", None), ("name", ""), ("compression", 1), ("timeframe", TimeFrame.Days),
               ("fromdate", None), ("todate", None), ("sessionstart", None), ("sessionend", None), ("filters", []),
               ("tz", None), ("tzinput", None), ("qcheck", 0.0), ("calendar", None))
+    _clone = False
     _ql_arrays = None
     # the status a live feed reports with notify_data (a backtest feed never sends one)
     (CONNECTED, DISCONNECTED, CONNBROKEN, DELAYED, LIVE, NOTSUBSCRIBED, NOTSUPPORTED_TF, UNKNOWN) = range(8)
@@ -72,6 +73,7 @@ class AbstractDataBase(OHLCDateTime):
         self._id = 0
         self._laststatus = 0
         self._started = False
+        self._tz = self._tzinput = self._calendar = self._feed = self._owner = None
         if self.p.sessionstart is None:
             self.p.sessionstart = _dt.time.min
         if self.p.sessionend is None:
