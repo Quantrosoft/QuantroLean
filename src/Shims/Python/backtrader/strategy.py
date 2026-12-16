@@ -77,6 +77,15 @@ class Strategy(LineIterator):
     _ql_kind = "strategy"
     csv = True
     lines = ("datetime",)
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # backtrader's old method names: a class's own notify() is its notify_order(), notify_operation() its
+        # notify_trade() (the old name is gone from the class, as in backtrader)
+        for old, new in (("notify", "notify_order"), ("notify_operation", "notify_trade")):
+            if old in cls.__dict__:
+                setattr(cls, new, cls.__dict__[old])
+                delattr(cls, old)
     _ltype = 2
     IndType, StratType, ObsType = range(3)
 
@@ -455,8 +464,22 @@ class MetaStrategy(type(Strategy)):
 
 
 class SignalStrategy(Strategy):
-    """trades on signal lines: > 0 long, < 0 short (backtrader's signal types)"""
+    """trades on signal lines (backtrader's signal kinds). Each step, before the class's own next():
+    entries - LONGSHORT / LONG > 0, LONG_INV < 0, LONG_ANY != 0 go long; LONGSHORT / SHORT < 0, SHORT_INV > 0,
+    SHORT_ANY != 0 go short (every signal of a kind must agree; a kind without signals never fires);
+    exits - LONGEXIT < 0 (INV > 0, ANY != 0) close a long, SHORTEXIT > 0 (INV < 0, ANY != 0) a short; without exit
+    signals of its side a position also closes when the opposite entry fires (and reverses) or when its own entry
+    signals turn the other way (LONG < 0, LONG_INV > 0, LONG_ANY != 0 leave a long); LONGSHORT always reverses.
+    An entry while in a position adds only with _accumulate; while an entry / reversal order is alive nothing new
+    is sent unless _concurrent. Orders go to _data (index, name or data; default the first data)."""
     params = (("signals", []), ("_accumulate", False), ("_concurrent", False), ("_data", None))
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        own = cls.__dict__.get("next")
+        if own is not None and own is not SignalStrategy._ql_signal_next:
+            cls._ql_next_custom = own
+            cls.next = SignalStrategy._ql_signal_next
 
     def _ql_pre_init(self, args, kwargs):
         # before any __init__: a subclass's own __init__ (not calling this one) may add signals with signal_add
@@ -482,40 +505,68 @@ class SignalStrategy(Strategy):
     def signal_add(self, sigtype, signal):
         self._signals[sigtype].append(signal)
 
-    def _sig(self, sigtype):
+    def _ql_target(self):
+        d = self.p._data
+        if d is None:
+            return self.datas[0]
+        if isinstance(d, int):
+            return self.datas[d]
+        if isinstance(d, str):
+            return self.getdatabyname(d)
+        return d if hasattr(d, "lines") else self.datas[0]
+
+    def _ql_all(self, sigtype, test):
         sigs = self._signals[sigtype]
-        if not sigs:
-            return False, False
-        vals = [s[0] for s in sigs]
-        return all(v > 0 for v in vals), all(v < 0 for v in vals)
+        return bool(sigs) and all(test(s[0]) for s in sigs)
+
+    def _ql_signal_next(self):
+        self._ql_signal_step()
+        custom = getattr(self, "_ql_next_custom", None)
+        if custom is not None:
+            custom(self)
 
     def next(self):
-        from .signal import (SIGNAL_LONG, SIGNAL_LONGEXIT, SIGNAL_LONGSHORT, SIGNAL_SHORT, SIGNAL_SHORTEXIT)
-        if self._sentinel is not None and self._sentinel.alive():
+        self._ql_signal_step()
+
+    def _ql_signal_step(self):
+        from . import signal as g
+        if self._sentinel is not None and not self._sentinel.alive():
+            self._sentinel = None
+        if self._sentinel is not None and not self.p._concurrent:
             return
-        lsl, lss = self._sig(SIGNAL_LONGSHORT)
-        ll, _ = self._sig(SIGNAL_LONG)
-        _, ss = self._sig(SIGNAL_SHORT)
-        _, lxs = self._sig(SIGNAL_LONGEXIT)
-        sxl, _ = self._sig(SIGNAL_SHORTEXIT)
-        golong = lsl or ll
-        goshort = lss or ss
-        size = self.position.size
-        if size > 0:
-            if goshort or lxs or (lss and self._longshort):
-                self._sentinel = self.close()
-                if goshort and (self._longshort or self._short):
-                    self._sentinel = self.sell()
-        elif size < 0:
-            if golong or sxl:
-                self._sentinel = self.close()
-                if golong and (self._longshort or self._long):
-                    self._sentinel = self.buy()
+        pos, neg, nz = (lambda v: v > 0.0), (lambda v: v < 0.0), (lambda v: bool(v))
+        a = self._ql_all
+        ls_long, ls_short = a(g.SIGNAL_LONGSHORT, pos), a(g.SIGNAL_LONGSHORT, neg)
+        l_enter = a(g.SIGNAL_LONG, pos) or a(g.SIGNAL_LONG_INV, neg) or a(g.SIGNAL_LONG_ANY, nz)
+        s_enter = a(g.SIGNAL_SHORT, neg) or a(g.SIGNAL_SHORT_INV, pos) or a(g.SIGNAL_SHORT_ANY, nz)
+        l_exit = a(g.SIGNAL_LONGEXIT, neg) or a(g.SIGNAL_LONGEXIT_INV, pos) or a(g.SIGNAL_LONGEXIT_ANY, nz)
+        s_exit = a(g.SIGNAL_SHORTEXIT, pos) or a(g.SIGNAL_SHORTEXIT_INV, neg) or a(g.SIGNAL_SHORTEXIT_ANY, nz)
+        has_lx, has_sx = self._longexit, self._shortexit
+        l_rev = not has_lx and s_enter
+        s_rev = not has_sx and l_enter
+        l_leave = not has_lx and (a(g.SIGNAL_LONG, neg) or a(g.SIGNAL_LONG_INV, pos) or a(g.SIGNAL_LONG_ANY, nz))
+        s_leave = not has_sx and (a(g.SIGNAL_SHORT, pos) or a(g.SIGNAL_SHORT_INV, neg) or a(g.SIGNAL_SHORT_ANY, nz))
+        data = self._ql_target()
+        size = self.getposition(data).size
+        if not size:
+            if ls_long or l_enter:
+                self._sentinel = self.buy(data)
+            elif ls_short or s_enter:
+                self._sentinel = self.sell(data)
+        elif size > 0:
+            if ls_short or l_exit or l_rev or l_leave:
+                self.close(data)
+            if ls_short or l_rev:
+                self._sentinel = self.sell(data)
+            if (ls_long or l_enter) and self.p._accumulate:
+                self._sentinel = self.buy(data)
         else:
-            if golong:
-                self._sentinel = self.buy()
-            elif goshort and (self._longshort or self._short):
-                self._sentinel = self.sell()
+            if ls_long or s_exit or s_rev or s_leave:
+                self.close(data)
+            if ls_long or s_rev:
+                self._sentinel = self.buy(data)
+            if (ls_short or s_enter) and self.p._accumulate:
+                self._sentinel = self.sell(data)
 
 
 StrategyBase = Strategy

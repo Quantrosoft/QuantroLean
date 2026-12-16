@@ -43,7 +43,9 @@ columns, default and short periods. The comparison checks result type, names, in
   signal strategies, cheat-on-open / -close, timers, fillers, observers, user indicators, OLS / cointegration,
   Fractal, trading calendars, data filters - `HeikinAshi`, `Renko`, `SessionFilter` / `SessionFilterSimple`,
   `SessionFiller`, `CalendarDays` and strategies' own filters that drop, split, hold back, rewrite or add bars -,
-  the quickstart strategy): equal (float rounding aside). Known differences: `cerebro.replaydata` delivers the
+  optimisations (`optstrategy`: every combination in backtrader's order, each a run of its own on a fresh broker,
+  `OptReturn` results, `optcallback`), the quickstart strategy): equal (float rounding aside). A whole corpus of
+  backtrader files is checked against the original as well (see "Running a strategy and a corpus"). Known differences: `cerebro.replaydata` delivers the
   replayed bars like `resampledata` (one step per finished bar, not one per source bar with the bar still
   forming), and `DayStepsFilter` / `BarReplayer_Open` deliver each bar once, complete; a data that its filters
   empty runs with no bars (backtrader raises IndexError); a trading calendar does not end resampled bars at the
@@ -64,8 +66,10 @@ Behaviour that differs on purpose: a library function that looks ahead or is not
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
 the original (it raises). backtrader's own quirks are kept where strategies depend on them: a line read before its
 first bar counts from the end of the series (`close[-1]` on the first bar, `close[0]` in `__init__`, read the last
-bar), and Fractal writes its mark two bars back. Where backtrader raises a TypeError on a line used as a number
-(`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.
+bar), and Fractal writes its mark two bars back. A line handed to numpy or iterated (`np.asarray(self.data.close)`,
+`np.log(...)`, `list(...)`) gives what backtrader's indexing gives: the values from the current bar to the end of
+the data, in `__init__` the last value first and then the whole series. Where backtrader raises a TypeError on a
+line used as a number (`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.
 
 ## Running a strategy and a corpus
 
@@ -74,7 +78,10 @@ file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs th
 the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
 (details in its docstring); `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs,
 and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
-`vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars).
+`vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; a script
+that only defines functions which build portfolios has them called with corpus data). `--trades` adds the trade
+list to each result, `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
+the equity at the last step of each UTC day).
 With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original
 package, the backtrader / backtesting.py / vectorbt worker runs the file on the original instead, the same way
 on the same bars, for a differential test (the original vectorbt compiles with numba: the sandbox lets numba and

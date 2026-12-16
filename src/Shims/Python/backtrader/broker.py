@@ -115,6 +115,11 @@ class BackBroker(BrokerBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__()
+        self.init()
+
+    def init(self):
+        """the state of a fresh account; start() calls it before every run (each combination of an optimisation)"""
+        super().init()
         self.startingcash = self.cash = self.p.cash
         self._value = self._valuelever = self.cash
         self._valuemkt = 0.0

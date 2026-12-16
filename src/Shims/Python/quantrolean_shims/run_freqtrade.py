@@ -22,7 +22,7 @@
 
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
-                                [--trades]
+                                [--trades] [--equity]
 
 The shim packages (src/Shims/Python) come first on sys.path, so `talib`, `freqtrade`, `technical`, `pandas_ta` are
 QuantroLean's. The sandbox (quantrolean_shims.sandbox) is installed before the strategy file is executed; the run
@@ -58,8 +58,8 @@ from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, analyze  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
-                                             user_data, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
+                                             preload, user_data, utf8_output)
 
 OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
                 "quantrolean_shims", "LeanSeries")
@@ -177,6 +177,8 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         equity = eng.run(adf)
         res.update(stats(eng, equity, adf))
         res["status"] = "ok"
+        if ARGS.equity:
+            res["_equity"] = (adf["date"].values, equity)
         if want_trades:
             res["trade_list"] = [[str(t.open_date), str(t.close_date), "short" if t.is_short else "long",
                                   round(t.open_rate, 8), round(t.close_rate, 8), round(t.close_profit_abs, 4),
@@ -240,6 +242,7 @@ def main():
     out["substituted_pairs"] = bars.substituted
     out["sandbox"] = sandbox.events()
     out["seconds"] = round(time.time() - t0, 2)
+    flush_equity(run_dir, out.get("results"))
     Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
 
 
@@ -252,5 +255,6 @@ if __name__ == "__main__":
     ap.add_argument("--symbol", default="BTCUSD")
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--equity", action="store_true")
     ARGS = ap.parse_args()
     main()

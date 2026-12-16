@@ -68,7 +68,7 @@ class CommInfoBase(MetaBase):
     def getsize(self, price, cash):
         if not self._stocklike:
             return int(self.p.leverage * (cash // self.get_margin(price)))
-        return self.p.leverage * (cash // price)
+        return int(self.p.leverage * (cash // price))
 
     def getoperationcost(self, size, price):
         if not self._stocklike:

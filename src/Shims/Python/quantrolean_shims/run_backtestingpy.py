@@ -21,7 +21,7 @@
 """Worker: run the backtesting.py strategies of ONE file on the corpus bars and write a result JSON.
 
   python -I -B run_backtestingpy.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
-                                    [--bars <folder>] [--max-classes 4] [--max-bars 5000] [--trades]
+                                    [--bars <folder>] [--max-classes 4] [--max-bars 5000] [--trades] [--equity]
 
 The shim packages (src/Shims/Python) come first on sys.path, so `backtesting` and `talib` are QuantroLean's. The file
 runs as __main__ under the sandbox (quantrolean_shims.sandbox), with an empty argv and stdin. When it calls
@@ -80,8 +80,8 @@ import backtesting.test  # noqa: E402,F401
 from backtesting import Backtest, Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
-                                             symbols_for, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
+                                             preload, symbols_for, utf8_output)
 
 OWN_PACKAGES = ("backtesting", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta")
 OPTIMIZE_ARGS = ("maximize", "method", "max_tries", "constraint", "return_heatmap", "return_optimization",
@@ -181,6 +181,8 @@ def run_result(label: str, stats, cash: float, want_trades: bool) -> dict:
                          or not np.isfinite(stats.get(k)) else round(float(stats.get(k)), 6)) for k in STATS}}
     strat = stats["_strategy"]
     res["open_at_end"] = len(getattr(strat, "trades", ()) or ())
+    if ARGS.equity:
+        res["_equity"] = (stats["_equity_curve"].index, eq)
     if want_trades:
         res["trade_list"] = [[str(r.EntryTime), str(r.ExitTime), float(r.Size), round(float(r.EntryPrice), 8),
                               round(float(r.ExitPrice), 8), round(float(r.PnL), 4)] for r in trades.itertuples()]
@@ -354,6 +356,7 @@ def main():
     sys.stdout.flush()
     sys.stdout = real_stdout
     out["seconds"] = round(time.time() - t0, 2)
+    flush_equity(run_dir, out.get("results"))
     Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
 
 
@@ -365,5 +368,6 @@ if __name__ == "__main__":
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--max-bars", type=int, default=5000)
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--equity", action="store_true")
     ARGS = ap.parse_args()
     main()

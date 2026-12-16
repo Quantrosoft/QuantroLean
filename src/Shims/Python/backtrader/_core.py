@@ -225,6 +225,8 @@ class MetaParams(type):
             p = getattr(b, "params", None)
             if isinstance(p, type) and issubclass(p, ParamsBase):
                 base_items = _merge_items(base_items, p._items)
+            elif isinstance(p, (tuple, list, dict)):  # a plain mixin's params declaration counts, as in backtrader
+                base_items = _merge_items(base_items, _param_items(p))
             bl = getattr(b, "_ql_lines", None)
             if bl:
                 base_lines = base_lines + tuple(n for n in bl if n not in base_lines)
@@ -235,10 +237,10 @@ class MetaParams(type):
         cls._ql_lines = names
         if isinstance(alias, str):
             cls.alias = (alias,)
-        for attr in ("plotinfo", "plotlines"):
-            v = dct.get(attr)
-            if isinstance(v, dict):
-                setattr(cls, attr, PlotInfo(**v))
+        v = dct.get("plotinfo")
+        if isinstance(v, dict):
+            cls.plotinfo = PlotInfo(**v)
+        cls.plotlines = _plotlines_for(cls, dct.get("plotlines"))
         return cls
 
     def __call__(cls, *args, **kwargs):
@@ -297,6 +299,30 @@ class PlotInfo:
 
     def _getitems(self):
         return tuple(self.__dict__.items())
+
+
+def _plotlines_for(cls, own):
+    """a class's plotlines: the base class's entries, its own (dicts become PlotInfo) and an empty entry for each of
+    its lines, each class with copies of its own (self.sma.plotlines.sma.color = 'blue' works as in backtrader)"""
+    base = next((b.__dict__["plotlines"] for b in cls.__mro__[1:] if isinstance(b.__dict__.get("plotlines"), PlotInfo)),
+                None)
+    items = {}
+    if base is not None:
+        for k, v in base.__dict__.items():
+            items[k] = PlotInfo(**v.__dict__) if isinstance(v, PlotInfo) else v
+    if isinstance(own, PlotInfo):
+        own = own.__dict__
+    for k, v in (own if isinstance(own, dict) else {}).items():
+        if isinstance(v, dict):
+            prev = items.get(k)
+            merged = dict(prev.__dict__) if isinstance(prev, PlotInfo) else {}
+            merged.update(v)
+            items[k] = PlotInfo(**merged)
+        else:
+            items[k] = v
+    for name in getattr(cls, "_ql_lines", ()) or ():
+        items.setdefault(name, PlotInfo())
+    return PlotInfo(**items)
 
 
 class MetaBase(metaclass=MetaParams):
@@ -451,8 +477,22 @@ class LineBuffer(LineRoot):
     def __len__(self):
         return self.clock.idx + 1
 
+    def _ql_forward(self, c):
+        """what iterating a backtrader line yields (it has no __iter__, so Python and numpy read line[0], line[1] ...
+        until an IndexError): the values from the current bar to the end of the data; before the first bar
+        (__init__) the last value comes first, then the whole series. Measured on backtrader 1.9.78.123."""
+        a = self.arr
+        n = a.shape[0]
+        if c >= 0:
+            return a[c:].copy()
+        return np.concatenate([a[max(c, -n):], a]) if n else a[:0].copy()
+
     def __iter__(self):
-        return iter(self.arr[:self.clock.idx + 1].tolist())
+        return iter(self._ql_forward(self.clock.idx).tolist())
+
+    def __array__(self, dtype=None, copy=None):
+        out = self._ql_forward(self.clock.idx)
+        return out if dtype is None else out.astype(dtype)
 
     def set(self, value, ago=0):
         self[ago] = value
@@ -470,11 +510,10 @@ class LineBuffer(LineRoot):
     def buflen(self):
         return self.clock.length
 
-    def idx(self):
-        return self.clock.idx
-
     def get_idx(self):
         return self.clock.idx
+
+    idx = property(get_idx)  # an attribute in backtrader (self.datetime.idx % 31)
 
     @property
     def array(self):
@@ -551,7 +590,11 @@ class FeedLineBuffer(LineBuffer):
         return self._pos() + 1
 
     def __iter__(self):
-        return iter(self.arr[:self._pos() + 1].tolist())
+        return iter(self._ql_forward(self._pos()).tolist())
+
+    def __array__(self, dtype=None, copy=None):
+        out = self._ql_forward(self._pos())
+        return out if dtype is None else out.astype(dtype)
 
     def get(self, ago=0, size=1):
         end = self._pos() + int(ago) + 1
@@ -560,11 +603,10 @@ class FeedLineBuffer(LineBuffer):
             return []
         return self.arr[start:end].tolist()
 
-    def idx(self):
-        return self._pos()
-
     def get_idx(self):
         return self._pos()
+
+    idx = property(get_idx)
 
 
 class LineOp(LineBuffer):
@@ -622,12 +664,16 @@ class LineFunc(LineBuffer):
 
     def __init__(self, fn, *args, scalar=None):
         lines = [a for a in args if _is_line(a)]
-        if not lines:
-            raise TypeError("needs at least one line")
-        super().__init__(_as_line(lines[0]).clock)
+        if lines:
+            clock = _as_line(lines[0]).clock
+        else:  # only numbers (bt.And(True, False)): a constant line on the clock of the object being built
+            clock = _owner_clock()
+            if clock is None:
+                raise TypeError("needs at least one line")
+        super().__init__(clock)
         self.fn, self.scalar = fn, scalar
         self.args = [(_as_line(a) if _is_line(a) else a) for a in args]
-        self._minperiod = max(a._minperiod for a in self.args if isinstance(a, LineBuffer))
+        self._minperiod = max([a._minperiod for a in self.args if isinstance(a, LineBuffer)] + [1])
         self._ql_natmp = self._minperiod
         _register(self)
 
@@ -642,6 +688,15 @@ class LineFunc(LineBuffer):
         self.arr[:] = r
 
 
+def _owner_clock():
+    """the clock of the first data of the strategy / indicator under construction, None outside one"""
+    for owner in reversed(_Ctx.owners):
+        datas = getattr(owner, "__dict__", {}).get("datas")
+        if datas:
+            return _as_line(datas[0].lines[0]).clock
+    return None
+
+
 def _now(x):
     return x._cur() if _is_line(x) else x
 
@@ -649,13 +704,15 @@ def _now(x):
 def And(*args):
     if _Ctx.stage == 2:
         return all(bool(_now(a)) for a in args)
-    return LineFunc(lambda *v: np.logical_and.reduce([np.asarray(x, dtype=float) != 0 for x in v]), *args)
+    return LineFunc(lambda *v: np.logical_and.reduce(np.broadcast_arrays(*[np.asarray(x, dtype=float) != 0 for x in v])),
+                    *args)
 
 
 def Or(*args):
     if _Ctx.stage == 2:
         return any(bool(_now(a)) for a in args)
-    return LineFunc(lambda *v: np.logical_or.reduce([np.asarray(x, dtype=float) != 0 for x in v]), *args)
+    return LineFunc(lambda *v: np.logical_or.reduce(np.broadcast_arrays(*[np.asarray(x, dtype=float) != 0 for x in v])),
+                    *args)
 
 
 def If(cond, a, b):
@@ -818,6 +875,9 @@ class LineSeries(MetaBase, LineRoot):
             return getattr(lines, name)
         if name.startswith("line") and name[4:].isdigit():
             return lines[int(name[4:])]
+        own = lines.__dict__  # anything else a strategy set on its lines (self.lines.TR = {}) reads as self.TR
+        if name in own:
+            return own[name]
         raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
     def __setattr__(self, name, value):

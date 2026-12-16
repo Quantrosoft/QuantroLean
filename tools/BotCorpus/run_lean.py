@@ -23,7 +23,8 @@
   python -I -B run_lean.py --file <algorithm.cs|.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                            [--tool <LeanCorpus.exe>] [--shim-root <src/Shims/Python>] [--lean-data <folder>]
                            [--period-start 2025-12-01]
-                           [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades] [--reparse]
+                           [--period-end 2026-11-30] [--max-classes 2] [--run-timeout 480] [--trades] [--equity]
+                           [--reparse]
 
 Each algorithm class (leaf classes first) runs as one backtest of tools/LeanCorpus (`LeanCorpus run`) over the corpus
 test period on the Lean data folder that tools/BotCorpus/lean_bars.py writes: the algorithm's own dates are replaced by
@@ -40,8 +41,10 @@ Result: per class status (ok / error), trades (closed trades), orders, net (end 
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
 refused, initialize, runtime, timeout) and where it lies (strategy, missing-module, lean, sandbox, refused, data -
 prices of a kind the corpus has not: futures, options, indexes, alternative data; listed in missing_data). A class is
-ok when LeanCorpus exits 0 (the algorithm completed) with statistics. --reparse re-evaluates an existing run folder
-from its logs and Lean result files without running anything (after a change of this evaluation)."""
+ok when LeanCorpus exits 0 (the algorithm completed) with statistics. --trades adds the closed trades, --equity
+writes the daily equity of each class beside result.json (equity_<class>.csv, date_utc,equity: the last value of
+Lean's Strategy Equity chart on each UTC day). --reparse re-evaluates an existing run folder from its logs and Lean
+result files without running anything (after a change of this evaluation, or to add --trades / --equity)."""
 from __future__ import annotations
 
 import argparse
@@ -220,6 +223,25 @@ def equity_dd(result: dict) -> tuple:
     return round(worst, 2), len(values)
 
 
+def daily_equity(result: dict) -> list:
+    """[UTC date, last equity of that day] from Lean's Strategy Equity chart (candles [t, o, h, l, c], points
+    [t, v] or {x, y}; t in Unix seconds)"""
+    series = ((result.get("charts") or {}).get("Strategy Equity") or {}).get("series") or {}
+    days = {}
+    for v in (series.get("Equity") or {}).get("values") or []:
+        if isinstance(v, dict):
+            t, y = v.get("x"), v.get("y")
+        elif len(v) >= 5:
+            t, y = v[0], v[4]
+        else:
+            t, y = v[0], v[1]
+        if t is None or y is None:
+            continue
+        day = time.strftime("%Y-%m-%d", time.gmtime(float(t)))
+        days[day] = round(float(y), 4)
+    return sorted(days.items())
+
+
 def stat(stats: dict, key: str) -> float | None:
     v = str(stats.get(key, "")).replace("$", "").replace(",", "").replace("%", "").strip()
     try:
@@ -290,6 +312,12 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
         if args.trades:
             res["trade_list"] = [[t.get("entryTime"), t.get("exitTime"), t.get("quantity"), t.get("entryPrice"),
                                   t.get("exitPrice"), t.get("profitLoss")] for t in closed]
+        if getattr(args, "equity", False):
+            name = f"equity_{cls}.csv"
+            with open(out_dir.parent / name, "w", encoding="utf-8", newline="") as f:
+                f.write("date_utc,equity\n")
+                f.writelines(f"{day},{v}\n" for day, v in daily_equity(result))
+            res["equity_file"] = name
     err = lean_error(log, text)
     if res.get("stage") == "timeout":
         res["error"] = {"type": "Timeout", "msg": f"over {args.run_timeout} s", "where": "lean"}
@@ -325,6 +353,7 @@ def main():
     ap.add_argument("--max-classes", type=int, default=2)
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--equity", action="store_true")
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()

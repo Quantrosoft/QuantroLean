@@ -21,14 +21,18 @@
 """Worker: run the backtrader strategies of ONE file on the corpus bars and write a result JSON.
 
   python -I -B run_backtrader.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
-                                 [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--trades]
+                                 [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--max-opt 4] [--trades]
+                                 [--equity]
 
 The shim packages (src/Shims/Python) come first on sys.path, so `backtrader` and `talib` are QuantroLean's. The file
 runs as __main__ under the sandbox (quantrolean_shims.sandbox), with an empty argv and stdin. When it calls
 Cerebro.run(), that Cerebro is taken over ("captured"): its own broker, sizers, analyzers, observers, timers and
 strategy parameters stay; every data source is replaced by corpus bars - name, filters and resample / replay links
-kept, fromdate / todate dropped - and it runs once (an optimisation: its first parameter combination, as the shim's
-Cerebro does); a captured Cerebro without any data (the script globbed a folder that is not here) gets one. A file
+kept, fromdate / todate dropped - and it runs once. An optimisation (optstrategy) runs its first --max-opt parameter
+combinations in backtrader's order (every argument at its first value, the last keyword argument at its first
+--max-opt values), in this process (maxcpus=1) and with full strategies (optreturn=False), whatever the file asked
+for - the same on the shim and on the original; a captured Cerebro without any data (the script globbed a folder that
+is not here) gets one. A file
 that never gets there (a data file or download it cannot have, arguments it demands, a run inside a function nobody
 calls) runs each leaf Strategy subclass it defines in a Cerebro of its own ("own") on one data, and again on three
 when the first run fails for want of a second data; the file's global name `cerebro` (which its strategies may read,
@@ -60,6 +64,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import io
+import itertools
 import json
 import os
 import sys
@@ -101,8 +106,8 @@ else:
     from backtrader.feed import _ResampledData, dates_to_num  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
-                                             symbols_for, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
+                                             preload, symbols_for, utf8_output)
 
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims")
@@ -308,6 +313,8 @@ def strategy_result(s, want_trades: bool) -> dict:
                 else 0.0,
                 "dd_at": str(bt.num2date(st.stamps[i])) if len(dd) else "", "steps": len(vals),
                 "days": round(span, 1), "orders": dict(st.orders)})
+    if ARGS.equity:
+        res["_equity"] = ([bt.num2date(x) for x in st.stamps], list(st.values))
     if want_trades:
         res["trade_list"] = [[str(bt.num2date(t.dtopen)), str(bt.num2date(t.dtclose)), getattr(t.data, "_name", ""),
                               round(t.price, 8), round(t.pnlcomm, 4), t.barlen] for t in st.closed]
@@ -324,7 +331,7 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         feeder.apply()
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
         stage = "run"
-        out = cerebro.run(**run_kwargs)
+        out = cerebro.run(**dict(run_kwargs, maxcpus=1, optreturn=False))
         strats = [x for r in (out or []) for x in (r if isinstance(r, (list, tuple)) else [r])]
         results = [strategy_result(s, want_trades) for s in strats if isinstance(s, bt.Strategy)]
         if not results:
@@ -450,6 +457,23 @@ def main():
         raise _Captured()
 
     bt.Cerebro.run = capture
+    real_opt = bt.Cerebro.optstrategy
+
+    def first_combos(self, strategy, *args, **kwargs):
+        def first(v):
+            if isinstance(v, (str, bytes)) or not hasattr(v, "__iter__"):
+                return v
+            return tuple(itertools.islice(iter(v), 1))
+
+        keys = list(kwargs)
+        cut = {k: first(v) for k, v in kwargs.items()}
+        if keys:
+            last = kwargs[keys[-1]]
+            if not isinstance(last, (str, bytes)) and hasattr(last, "__iter__"):
+                cut[keys[-1]] = tuple(itertools.islice(iter(last), ARGS.max_opt))
+        return real_opt(self, strategy, *[first(a) for a in args], **cut)
+
+    bt.Cerebro.optstrategy = first_combos
     spec = importlib.util.spec_from_file_location("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
     argv, worker_main = sys.argv, sys.modules["__main__"]
@@ -465,6 +489,7 @@ def main():
         out["main_error"] = describe_exc(e)
     finally:
         bt.Cerebro.run = real_run
+        bt.Cerebro.optstrategy = real_opt
         sys.argv = argv
         sys.modules["__main__"] = worker_main
     compat.numpy1_view(mod)
@@ -494,6 +519,7 @@ def main():
     sys.stdout.flush()
     sys.stdout = real_stdout
     out["seconds"] = round(time.time() - t0, 2)
+    flush_equity(run_dir, out.get("results"))
     Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
 
 
@@ -504,6 +530,8 @@ if __name__ == "__main__":
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--max-bars", type=int, default=20000)
+    ap.add_argument("--max-opt", type=int, default=4)
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--equity", action="store_true")
     ARGS = ap.parse_args()
     main()

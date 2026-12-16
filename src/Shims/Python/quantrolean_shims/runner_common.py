@@ -28,7 +28,9 @@
 - installed_imports / preload: the installed libraries a file imports are imported before the sandbox, because some
   load native parts (DLL calls) when imported, which the sandbox refuses for a strategy.
 - utf8_output: print() of any character (emoji in log lines) never fails on a Windows code page.
-- user_data: the folders a freqtrade-style strategy expects in its working folder."""
+- user_data: the folders a freqtrade-style strategy expects in its working folder.
+- daily_equity / flush_equity: --equity, the daily equity of every result as a file beside result.json (date_utc,equity:
+  the equity at the last step of each UTC day)."""
 from __future__ import annotations
 
 import ast
@@ -187,3 +189,36 @@ def symbols_for(text: str) -> list:
     rest = [s for s in FALLBACK_ORDER if s not in first]
     lead = FAMILY[(first or rest)[0]]
     return first + sorted(rest, key=lambda s: FAMILY[s] != lead)
+
+
+def daily_equity(stamps, values) -> list:
+    """[UTC date, equity at the last step of that day] of an equity series (stamps: datetimes, naive = UTC)"""
+    import numpy as np
+    import pandas as pd
+    idx = pd.DatetimeIndex(pd.to_datetime(list(stamps) if not hasattr(stamps, "dtype") else stamps))
+    if idx.tz is not None:
+        idx = idx.tz_convert("UTC").tz_localize(None)
+    s = pd.Series(np.asarray(values, dtype=float), index=idx)
+    s = s[~s.index.isna()]
+    last = s.groupby(s.index.normalize()).last()
+    return [[str(k.date()), round(float(v), 4)] for k, v in last.items()]
+
+
+def flush_equity(run_dir: str, results) -> None:
+    """write the equity series the runner kept on its results (key "_equity": (stamps, values)) as daily files
+    equity_<result>.csv / equity_<result>_<column>.csv (date_utc,equity) beside result.json; the result names its file
+    ("equity_file")"""
+    def write(item, name):
+        stamps, values = item.pop("_equity")
+        rows = daily_equity(stamps, values)
+        with open(os.path.join(run_dir, name), "w", encoding="utf-8", newline="") as f:
+            f.write("date_utc,equity\n")
+            f.writelines(f"{day},{v}\n" for day, v in rows)
+        item["equity_file"] = name
+
+    for i, r in enumerate(results or []):
+        if "_equity" in r:
+            write(r, f"equity_{i}.csv")
+        for j, c in enumerate(r.get("columns") or []):
+            if isinstance(c, dict) and "_equity" in c:
+                write(c, f"equity_{i}_{j}.csv")

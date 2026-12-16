@@ -22,6 +22,7 @@
 
   python -I -B run_vectorbt.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                [--bars <folder>] [--max-bars 5000] [--max-portfolios 4] [--max-columns 4] [--trades]
+                               [--max-driven 4] [--equity]
 
 A vectorbt script is a script, not a class: it fetches prices, computes signals and builds portfolios. The script
 runs as __main__ under the sandbox (quantrolean_shims.sandbox) with an empty argv and stdin; its price sources answer
@@ -32,6 +33,13 @@ portfolio the script builds with Portfolio.from_signals / from_orders / from_hol
 --max-portfolios are reported, each with its first --max-columns columns: trades, net (final minus initial value),
 equity drawdown (largest fall of the portfolio value from its running peak). Figures are not shown.
 
+A file that builds no portfolio when it runs but defines functions that do (a backtest module of a larger project) is
+driven: each module-level function that builds a portfolio, directly or through the file's other functions, is
+called - callers first, at most --max-driven - with its required parameters filled by name from the same corpus bars
+(close / open / high / low / volume / returns -> that Series; df / data / ohlcv / prices ... or a DataFrame annotation
+-> the OHLCV frame; symbol / ticker -> the symbol; start / end -> the first / last date; interval / timeframe ->
+the time frame). A function with another required parameter is skipped: the runner invents no strategy values.
+
 Differential test: with the environment variable QL_VBT_REFERENCE set to the site folder of the original vectorbt
 package, that package is imported instead of the shim's, with the same stand-ins and bars; its compiled functions
 cache inside the run folder (removed at the end). The result names the engine ("engine": "reference").
@@ -41,7 +49,9 @@ Result: status (ok when at least one portfolio was built), the portfolios, and t
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -73,6 +83,8 @@ ap.add_argument("--max-bars", type=int, default=5000)
 ap.add_argument("--max-portfolios", type=int, default=4)
 ap.add_argument("--max-columns", type=int, default=4)
 ap.add_argument("--trades", action="store_true")
+ap.add_argument("--equity", action="store_true")
+ap.add_argument("--max-driven", type=int, default=4)
 ARGS = ap.parse_args()
 RUN_DIR = os.path.abspath(ARGS.run_dir)
 os.makedirs(RUN_DIR, exist_ok=True)
@@ -84,8 +96,8 @@ import pandas as pd  # noqa: E402
 import vectorbt as vbt  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, install_missing_finder, preload,  # noqa: E402
-                                             symbols_for, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
+                                             preload, symbols_for, utf8_output)
 
 OWN_PACKAGES = ("vectorbt", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 BUILDERS = ("from_signals", "from_orders", "from_holding")
@@ -169,6 +181,7 @@ def _tickers(symbols) -> list:
 def yfinance_module(prices: Prices) -> types.ModuleType:
     """yfinance as far as scripts fetch prices with it"""
     m = types.ModuleType("yfinance")
+    m.__spec__ = importlib.machinery.ModuleSpec("yfinance", None)  # find_spec("yfinance") must find it
 
     def download(tickers=None, start=None, end=None, interval="1d", period=None, *args, **kwargs):
         names = _tickers(tickers or "SPY")
@@ -200,6 +213,7 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
 def ccxt_module(prices: Prices) -> types.ModuleType:
     """ccxt exchanges as far as scripts fetch candles with them"""
     m = types.ModuleType("ccxt")
+    m.__spec__ = importlib.machinery.ModuleSpec("ccxt", None)  # find_spec("ccxt") must find it
 
     class Exchange:
         def __init__(self, config=None, *args, **kwargs):
@@ -358,11 +372,149 @@ def portfolio_result(builder: str, pf) -> dict:
         col = {"column": name, "trades": int(n), "start_value": round(start, 6),
                "net": round(float(v[-1]) - start, 4) if len(v) else 0.0,
                "equity_dd": round(float(np.max(peak - v)), 4) if len(v) else 0.0}
+        if ARGS.equity:
+            col["_equity"] = (value.index, v)
         if ARGS.trades and i == 0:
             rec = pf.trades.records_readable
             col["trade_list"] = rec.head(500).astype(str).values.tolist()
         out["columns"].append(col)
     return out
+
+
+# ---------------------------------------------------------------------------------------------- function driver
+SERIES_ARGS = {"close": "Close", "closes": "Close", "close_price": "Close", "close_prices": "Close", "price": "Close",
+               "prices": "Close", "price_series": "Close", "series": "Close", "src": "Close", "source": "Close",
+               "open": "Open", "open_price": "Open", "high": "High", "low": "Low", "volume": "Volume",
+               "vol": "Volume"}
+FRAME_ARGS = {"df", "data", "ohlcv", "ohlc", "bars", "candles", "dataframe", "frame", "df_ohlcv", "ohlcv_df",
+              "price_data", "prices_df", "market_data", "data_df", "stock_data", "hist", "history", "klines",
+              "df_price", "price_df", "dfs", "raw", "raw_data", "candle_data", "ohlcv_data"}
+SYMBOL_ARGS = {"symbol", "ticker", "pair", "asset", "coin", "instrument", "stock", "market"}
+SYMBOLS_ARGS = {"symbols", "tickers", "pairs", "assets", "coins", "instruments", "stocks"}
+START_ARGS = {"start", "start_date", "since", "from_date", "begin"}
+END_ARGS = {"end", "end_date", "until", "to_date"}
+TF_ARGS = {"interval", "timeframe", "tf", "freq", "granularity"}
+BUILD_NAMES = {"from_signals", "from_orders", "from_holding"}
+
+
+class AnyCaseFrame(pd.DataFrame):
+    """the OHLCV frame handed to a driven function: df["close"] and df.close find "Close" as well"""
+
+    @property
+    def _constructor(self):
+        return pd.DataFrame
+
+    def __getitem__(self, key):
+        try:
+            return super().__getitem__(key)
+        except KeyError:
+            if isinstance(key, str):
+                for c in self.columns:
+                    if isinstance(c, str) and c.lower() == key.lower():
+                        return super().__getitem__(c)
+            raise
+
+    def __getattr__(self, name):
+        if not name.startswith("_"):
+            for c in pd.DataFrame.__getattribute__(self, "columns"):
+                if isinstance(c, str) and c.lower() == name.lower():
+                    return pd.DataFrame.__getitem__(self, c)
+        return pd.DataFrame.__getattr__(self, name)
+
+
+def _code_names(code) -> set:
+    names = set(code.co_names)
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            names |= _code_names(c)
+    return names
+
+
+def driven_functions(mod) -> list:
+    """(name, function) of the file's module-level functions that build a portfolio, directly or through its other
+    functions; those no other such function calls first, then the rest, in file order"""
+    here = os.path.abspath(ARGS.file)
+    funcs = {n: f for n, f in vars(mod).items()
+             if isinstance(f, types.FunctionType) and os.path.abspath(f.__code__.co_filename) == here}
+    names = {n: _code_names(f.__code__) for n, f in funcs.items()}
+    reach = {n for n, used in names.items() if used & BUILD_NAMES}
+    grew = True
+    while grew:
+        grew = False
+        for n, used in names.items():
+            if n not in reach and used & reach:
+                reach.add(n)
+                grew = True
+    called = set()
+    for n in reach:
+        called |= names[n] & reach - {n}
+    order = [n for n in funcs if n in reach and n not in called] + [n for n in funcs if n in reach and n in called]
+    return [(n, funcs[n]) for n in order]
+
+
+_MISSING = object()
+
+
+def _arg_value(param, frame: pd.DataFrame, symbol: str, tf: str):
+    name = param.name.lower()
+    ann = param.annotation
+    ann_name = getattr(ann, "__name__", str(ann)) if ann is not inspect.Parameter.empty else ""
+    if name in SERIES_ARGS:
+        return frame[SERIES_ARGS[name]].rename(SERIES_ARGS[name])
+    if name in ("returns", "rets", "ret"):
+        return frame["Close"].pct_change().rename("Close")
+    if name in FRAME_ARGS or ann_name == "DataFrame":
+        return AnyCaseFrame(frame)
+    if ann_name == "Series":
+        return frame["Close"]
+    if name in SYMBOL_ARGS:
+        return symbol
+    if name in SYMBOLS_ARGS:
+        return [symbol]
+    if name in START_ARGS:
+        return str(frame.index[0].date())
+    if name in END_ARGS:
+        return str(frame.index[-1].date())
+    if name in TF_ARGS:
+        return tf
+    return _MISSING
+
+
+def drive(mod, prices: "Prices", symbol: str, tf: str, recorder: "Recorder") -> list:
+    """call the file's portfolio functions with corpus data until one builds a portfolio"""
+    report = []
+    frame = prices.frame(symbol)
+    for name, fn in driven_functions(mod)[:ARGS.max_driven]:
+        try:
+            sig = inspect.signature(fn)
+        except (TypeError, ValueError):
+            continue
+        kwargs, missing = {}, []
+        for prm in sig.parameters.values():
+            if prm.kind in (prm.VAR_POSITIONAL, prm.VAR_KEYWORD) or prm.default is not prm.empty:
+                continue
+            v = _arg_value(prm, frame, symbol, tf)
+            if v is _MISSING:
+                missing.append(prm.name)
+            else:
+                kwargs[prm.name] = v
+        if missing:
+            report.append({"function": name, "status": "skipped", "missing": missing})
+            continue
+        before = recorder.count
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fn(**kwargs)
+            report.append({"function": name, "status": "ok", "portfolios": recorder.count - before})
+        except BaseException as e:  # noqa: BLE001 - a failing function is reported, the next one is tried
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            report.append({"function": name, "status": "error", "portfolios": recorder.count - before,
+                           "error": describe_exc(e)})
+        if recorder.count:
+            break
+    return report
 
 
 class _Capped(io.TextIOBase):
@@ -390,6 +542,7 @@ class _Capped(io.TextIOBase):
 
 
 def write_result(out: dict) -> None:
+    flush_equity(RUN_DIR, out.get("results"))
     Path(RUN_DIR, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
 
 
@@ -436,6 +589,12 @@ def main():
     finally:
         sys.argv = argv
         sys.modules["__main__"] = worker_main
+    if not recorder.count:
+        sys.argv = [ARGS.file]
+        try:
+            out["driven"] = drive(mod, prices, symbols[0], tf, recorder)
+        finally:
+            sys.argv = argv
     results = []
     for builder, pf in recorder.portfolios:
         try:
@@ -454,6 +613,10 @@ def main():
     elif "main_error" in out:
         out["stage"] = "script"
         out["error"] = out["main_error"]
+    elif any(d.get("status") == "error" for d in out.get("driven") or []):
+        out["status"] = "error"
+        out["stage"] = "driver"
+        out["error"] = next(d["error"] for d in out["driven"] if d.get("status") == "error")
     else:
         out["status"] = "no_portfolio"
     out["sandbox"] = sandbox.events()

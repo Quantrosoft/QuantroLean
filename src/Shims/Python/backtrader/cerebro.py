@@ -171,17 +171,19 @@ class Cerebro(MetaBase):
         self.strats.append([(strategy, args, kwargs)])
         return len(self.strats) - 1
 
+    @staticmethod
+    def _ql_iterize(values):
+        """strings and single values become one-value tuples, iterables stay"""
+        return [(v,) if isinstance(v, (str, bytes)) or not hasattr(v, "__iter__") else v for v in values]
+
     def optstrategy(self, strategy, *args, **kwargs):
-        """the first value of every iterable parameter (strings and single values stay as they are)"""
+        """every combination of the iterable arguments (itertools.product, the last parameter varies fastest); run()
+        runs each combination as a run of its own"""
         self._opt = True
-        first = {}
-        for k, v in kwargs.items():
-            if isinstance(v, (str, bytes)) or not hasattr(v, "__iter__"):
-                first[k] = v
-            else:
-                vals = list(v)
-                first[k] = vals[0] if vals else None
-        self.strats.append([(strategy, args, first)])
+        keys = list(kwargs)
+        optargs = list(itertools.product(*self._ql_iterize(args)))
+        optkwargs = [dict(zip(keys, vals)) for vals in itertools.product(*self._ql_iterize(kwargs.values()))]
+        self.strats.append([(strategy, a, kw) for a in optargs for kw in optkwargs])
         return len(self.strats) - 1
 
     def optcallback(self, cb):
@@ -276,11 +278,20 @@ class Cerebro(MetaBase):
                     entry[0] = (cls, sargs, skw)
         if not self.datas:
             return []
-        strategies = self._run_once([e[0] for e in self.strats])
-        self.runstrats = strategies
-        if self._opt:
-            return [strategies]
-        return strategies
+        self.runstrats = []
+        for combo in itertools.product(*self.strats):  # one run per combination (optstrategy), else one run
+            strategies = self._run_once(list(combo))
+            if self._opt and self.p.optreturn:
+                strategies = [OptReturn(s.params, analyzers=s.analyzers, strategycls=type(s)) for s in strategies]
+            self.runstrats.append(strategies)
+            if self._opt:
+                for cb in self.optcbs:
+                    cb(strategies)
+            else:
+                break
+        if not self._opt:
+            return self.runstrats[0] if self.runstrats else []
+        return self.runstrats
 
     def _ql_resample_visibility(self):
         """a resampled bar whose source is a data of the run shows on the first step of any plain data after its
