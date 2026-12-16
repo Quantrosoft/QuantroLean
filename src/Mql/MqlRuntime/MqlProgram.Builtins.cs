@@ -156,6 +156,10 @@ namespace QuantroLean.Mql.Runtime
         protected static void ArrayInitialize(double[] array, double value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
         protected static void ArrayInitialize(int[] array, int value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
         protected static void ArrayInitialize(long[] array, long value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayInitialize(bool[] array, bool value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayInitialize(uint[] array, uint value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayInitialize(ulong[] array, ulong value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
+        protected static void ArrayInitialize(float[] array, float value) { if (array != null) for (int i = 0; i < array.Length; i++) array[i] = value; }
         // MQL arrays can have more than one dimension; ArrayInitialize fills every element whatever the rank.
         protected static void ArrayInitialize(double[,] array, double value)
         { if (array != null) for (int i = 0; i < array.GetLength(0); i++) for (int j = 0; j < array.GetLength(1); j++) array[i, j] = value; }
