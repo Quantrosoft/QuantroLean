@@ -50,9 +50,16 @@ The feed throttles heavy use; a day can take a few minutes with retries. This is
     QuantroLeanLauncher --algorithm-type-name DukascopyExampleAlgorithm --results-destination-folder out_duka
 
 Expected (DukascopyExampleAlgorithm on the EUR_USD minute data of 2024-01-02):
-- `STATISTICS:: Total Orders 30`
-- `STATISTICS:: End Equity 99643.87`
-- `STATISTICS:: OrderListHash ac53bdb0d460c031f9cf264b75e3a570`
+- `STATISTICS:: Total Orders 44`
+- `STATISTICS:: End Equity 99773.83`
+- `STATISTICS:: OrderListHash 7020dd046acd9b6f58f5158105f726b2`
+
+A Forex/CFD-currency backtest runs on the New York trading day: the session boundary is always 17:00 New York time
+(`exchangeTimeZone` `America/New_York` in `data-overlay/market-hours-dukascopy.json`), not the UTC day, even though the
+Dukascopy data is UTC. These figures are for QuantConnect.* 2.5.18257; a Lean market-hours bugfix at that 17:00-NY
+boundary shifted the result from the earlier 30 orders / 99643.87 (same data, same algorithm) - a Forex/CFD backtest
+can move between Lean package versions when Lean corrects its session handling, so `Total Orders` and `End Equity` are
+the primary checks and `OrderListHash` is the version tie-breaker.
 
 ## 6. Monte Carlo, trade resampling (no network)
 
