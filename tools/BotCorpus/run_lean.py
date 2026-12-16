@@ -39,8 +39,10 @@ custom data source (Lean's own downloader would fetch them); otherwise it runs i
 quantrolean_shims/sandbox.py (no network, no new processes, no native libraries, no file changes outside the run
 folder), loaded by a wrapper module (`ql_algo.py`) that keeps only the chosen class as the module's algorithm.
 --modules <folder>: <folder>/<stem of the file> holds the modules a Python file imports from its own repository; they
-pass the same refusal rules, are found after the installed packages, and what they import is answered like the
-file's own imports.
+are found after the installed packages, and what they import is answered like the file's own imports. A repository
+module (or package) that the refusal rules stop stays out of the run [DROP-REFUSED-MODULES] - the file's import of it
+then meets the placeholder of a missing module, as without --modules - and the result lists it in modules_dropped
+(the run uses a copy of the module folder without it, deleted after the run).
 
 Result: per class status (ok / error), trades (closed trades), orders, net (end minus start equity), the equity
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
@@ -463,14 +465,31 @@ def main():
             out.update(stage="import", error={"msg": f"SyntaxError line {e.lineno}: {e.msg}", "where": "strategy"})
         classes = python_classes(tree) if tree is not None else []
         refused = python_refused(tree) if tree is not None else []
-        if modules is not None:   # the file's repository modules run in the same Lean: the same refusal rules
+        if modules is not None and not refused:
+            # [DROP-REFUSED-MODULES] the file's repository modules run in the same Lean: one the refusal rules stop
+            # stays out (its whole top-level module or package), as a repository .cs file that does not compile does
+            # for NinjaCorpus
+            dropped = {}
             for p in sorted(modules.rglob("*.py")):
                 try:
                     sub = python_refused(ast.parse(p.read_text(encoding="utf-8-sig", errors="replace")))
                 except (SyntaxError, ValueError, RecursionError):
                     continue
-                refused += [f"{p.relative_to(modules).as_posix()} {x}" for x in sub]
-            refused = refused[:40]
+                if sub:
+                    dropped.setdefault(p.relative_to(modules).parts[0], f"{p.relative_to(modules).as_posix()} {sub[0]}")
+            if dropped:
+                kept = rd / "repo_modules"
+                shutil.rmtree(kept, ignore_errors=True)
+                kept.mkdir(parents=True)
+                for child in modules.iterdir():
+                    if child.name in dropped:
+                        continue
+                    if child.is_dir():
+                        shutil.copytree(child, kept / child.name)
+                    else:
+                        shutil.copy2(child, kept / child.name)
+                modules = kept
+                out["modules_dropped"] = sorted(dropped.values())
         if refused:
             out.update(status="refused", stage="refused", error={"msg": "; ".join(refused[:5]), "where": "refused"})
         location = str(rd / "ql_algo.py")
@@ -489,6 +508,7 @@ def main():
                 results.append(run_class(cls, lang, location, args, maps, text))
             out["results"] = results
             out["status"] = "ok" if any(r["status"] == "ok" for r in results) else "error"
+    shutil.rmtree(rd / "repo_modules", ignore_errors=True)   # [DROP-REFUSED-MODULES] the run's copy
     out["seconds"] = round(time.time() - t0, 1)
     (rd / "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
 
