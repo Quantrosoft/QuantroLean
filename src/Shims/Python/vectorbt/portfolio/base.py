@@ -135,6 +135,22 @@ class _Indexer:
         return self.pf[key]
 
 
+def _reject_all(reject_prob, raise_reject) -> bool:
+    """as vectorbt's execute_order_nb: reject_prob lies in [0, 1]; 1 rejects every order, which leaves cash and
+    positions as if no order was given; between 0 and 1 the original draws per order with numba's generator"""
+    if reject_prob is None:
+        return False
+    rp = np.asarray(reject_prob, dtype=float)
+    if not np.all(np.isfinite(rp)) or np.any(rp < 0) or np.any(rp > 1):
+        raise ValueError("order.reject_prob must be between 0 and 1")
+    if np.all(rp == 0):
+        return False
+    if np.all(rp == 1) and not raise_reject:
+        return True
+    raise NotImplementedError("reject_prob between 0 and 1 (random order rejections) or with raise_reject is not "
+                              "simulated by the shim")
+
+
 class Portfolio:
     """a simulated portfolio: orders per column, cash per column (or group with cash sharing)"""
 
@@ -197,6 +213,8 @@ class Portfolio:
                                   nan if low is None else low, np.inf if price is None else price,
                                   _stop_exit_codes(_cfg("stop_exit_price", stop_exit_price)))
         (c, le, lx, se, sx, sz, fe, ff, sl, mn, mx, gr, sls, tps, trl, o, h, lo, pr, sep) = arrs
+        if _reject_all(reject_prob, raise_reject):  # every order rejected: no signal reaches the book
+            le, lx, se, sx = (np.zeros(np.shape(x), dtype=bool) for x in (le, lx, se, sx))
         c_raw = np.asarray(c, dtype=float)
         c = _fill_close(c_raw)
         pr = _order_price(pr, c_raw, o)
@@ -235,6 +253,8 @@ class Portfolio:
                                   _cfg("slippage", slippage), _cfg("min_size", min_size), _cfg("max_size", max_size),
                                   _cfg("size_granularity", size_granularity), np.inf if price is None else price)
         c, sz, fe, ff, sl, mn, mx, gr, pr = arrs
+        if _reject_all(reject_prob, raise_reject):  # every order rejected: no order reaches the book
+            sz = np.full(np.shape(sz), np.nan)
         c_raw = np.asarray(c, dtype=float)
         c = _fill_close(c_raw)
         pr = _order_price(pr, c_raw, None)
