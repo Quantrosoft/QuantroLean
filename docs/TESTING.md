@@ -24,7 +24,12 @@ Expected: the SPY sample data and the data-folder files are written into `data/`
 Expected (SmaCrossoverAlgorithm on the SPY minute sample):
 - `STATISTICS:: Total Orders 85`
 - `STATISTICS:: End Equity 99889.20`
-- `STATISTICS:: OrderListHash a25e0d233a7cd30406944c0de2d1fd69`
+- `STATISTICS:: OrderListHash de803e729bf9ff126459e165d7f3ad0e`
+
+`OrderListHash` is Lean's own serialization of the order list and is specific to the Lean package version: it can change
+on a Lean upgrade even when the orders and the equity are identical (it changed with the upgrade to the current
+QuantConnect.* 2.5.18257 while `Total Orders` 85 and `End Equity` 99889.20 stayed the same), so `Total Orders` and `End
+Equity` are the primary checks and the hash is a tie-breaker for the pinned package version.
 
 ## 4. Dukascopy download and content check (network)
 
