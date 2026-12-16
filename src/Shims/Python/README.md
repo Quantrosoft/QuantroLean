@@ -39,12 +39,15 @@ columns, default and short periods. The comparison checks result type, names, in
 - `backtrader` against backtrader 1.9.78.123, case by case on the same bars (orders of every type with their
   notifications, trades, broker value per bar, margin and futures accounts, several datas with gaps, resampling,
   signal strategies, cheat-on-open / -close, timers, fillers, observers, user indicators, OLS / cointegration,
-  Fractal, trading calendars, the quickstart strategy): equal (float rounding aside) except the VWR analyzer (about
-  1e-3 relative). Known differences: data filters (`HeikinAshi`, `Renko`, `SessionFilter`, `SessionFiller` ...)
-  are accepted but not applied; a trading calendar does not end resampled bars at the session close;
-  `data.resample()` / `data.replay()` called on a data itself do nothing (`cerebro.resampledata` / `replaydata`
-  work); with `Cerebro(runonce=False)` indicators are still computed before the run, so an indicator that writes
-  into past bars (Fractal) shows the value at once.
+  Fractal, trading calendars, data filters - `HeikinAshi`, `Renko`, `SessionFilter` / `SessionFilterSimple`,
+  `SessionFiller`, `CalendarDays` and strategies' own filters that drop, split, hold back, rewrite or add bars -,
+  the quickstart strategy): equal (float rounding aside). Known differences: `cerebro.replaydata` delivers the
+  replayed bars like `resampledata` (one step per finished bar, not one per source bar with the bar still
+  forming), and `DayStepsFilter` / `BarReplayer_Open` deliver each bar once, complete; a data that its filters
+  empty runs with no bars (backtrader raises IndexError); a trading calendar does not end resampled bars at the
+  session close; `data.resample()` / `data.replay()` called on a data itself do nothing; with
+  `Cerebro(runonce=False)` indicators are still computed before the run, so an indicator that writes into past bars
+  (Fractal) shows the value at once.
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in

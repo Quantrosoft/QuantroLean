@@ -58,6 +58,38 @@ class OptReturn:
             setattr(self, k, v)
 
 
+
+def _master_times(clocks) -> np.ndarray:
+    """the steps of a run: one clock alone gives its bars in their order (bars with equal stamps, e.g. fill bars of
+    a filter, stay steps of their own, as backtrader delivers every bar); several are merged in time order, a stamp
+    repeated as often as the clock that has it most often has it"""
+    if not clocks:
+        return np.array([])
+    if len(clocks) == 1:
+        return np.array(clocks[0].dt, dtype=float)
+    allu = np.unique(np.concatenate([c.dt for c in clocks]))
+    rep = np.ones(len(allu), dtype=int)
+    for c in clocks:
+        u, cnt = np.unique(c.dt, return_counts=True)
+        pos = np.searchsorted(allu, u)
+        rep[pos] = np.maximum(rep[pos], cnt)
+    return np.repeat(allu, rep)
+
+
+def _clock_ends(times, clocks) -> list:
+    """per clock: how many of its bars are out after each step (the m-th step on a stamp takes up to the m-th bar
+    of the clock on that stamp)"""
+    n = len(times)
+    if len(clocks) == 1 and clocks[0].length == n:
+        return [np.arange(1, n + 1)]
+    occ = np.arange(n) - np.searchsorted(times, times, side="left")
+    out = []
+    for c in clocks:
+        left = np.searchsorted(c.dt, times, side="left")
+        right = np.searchsorted(c.dt, times, side="right")
+        out.append(left + np.minimum(occ + 1, right - left))
+    return out
+
 class Cerebro(MetaBase):
     params = (("preload", True), ("runonce", True), ("maxcpus", None), ("stdstats", True), ("oldbuysell", False),
               ("oldtrades", False), ("lookahead", 0), ("exactbars", False), ("optdatas", True), ("optreturn", True),
@@ -279,7 +311,7 @@ class Cerebro(MetaBase):
             c = d.clock
             if all(c is not x for x in clocks):
                 clocks.append(c)
-        times = np.unique(np.concatenate([c.dt for c in clocks])) if clocks else np.array([])
+        times = _master_times(clocks)
         master = Clock(times)
         _Ctx.run_clock = master
         _Ctx.clocks = clocks + [master]
@@ -382,14 +414,12 @@ class Cerebro(MetaBase):
         for c in clocks:
             c.idx = -1
         has_timers = bool(self._timers) or any(s._ql_timers for s in strats)
+        ends = _clock_ends(times, clocks)
         for i in range(n):
             t = times[i]
             before = list(heads)
-            for k, c in enumerate(clocks):
-                j = heads[k]
-                while j < c.length and c.dt[j] <= t:
-                    j += 1
-                heads[k] = j
+            for k in range(len(clocks)):
+                heads[k] = int(ends[k][i])
             now = num2date(t) if has_timers else None
             if has_timers or self.p.cheat_on_open:
                 # cheat-on-open phase: the feeds already show the new bar, the strategy, its indicators and its

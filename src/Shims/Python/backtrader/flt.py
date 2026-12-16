@@ -19,8 +19,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """Filter base for data filters (data.addfilter(MyFilter)): a filter is called once per bar with the data; the first
-call goes to nextstart(data), every call to next(data). QuantroLean feeds are complete before the run and do not call
-these filters (backtrader.filters)."""
+call goes to nextstart(data), every call to next(data); a call that returns nothing keeps the bar (the protocol:
+backtrader._filtering)."""
 from __future__ import annotations
 
 from ._core import MetaParams

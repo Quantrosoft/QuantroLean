@@ -74,10 +74,19 @@ class OHLCDateTime(OHLC):
 
 
 class SimpleFilterWrapper:
+    """a "simple" filter in the filter protocol: the wrapped callable (a class is instantiated with the data and
+    the arguments) returns True for a bar to drop, the wrapper takes the bar out of the stream"""
+
     def __init__(self, data, *args, **kwargs):
-        self.ffilter = args[0] if args else None
+        ffilter, args = (args[0], args[1:]) if args else (None, ())
+        if isinstance(ffilter, type):
+            ffilter, args, kwargs = ffilter(data, *args, **kwargs), (), {}
+        self.ffilter, self.args, self.kwargs = ffilter, args, kwargs
 
     def __call__(self, data):
+        if self.ffilter is not None and self.ffilter(data, *self.args, **self.kwargs):
+            data.backwards()
+            return True
         return False
 
 

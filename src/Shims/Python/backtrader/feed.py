@@ -28,6 +28,7 @@ import numpy as np
 
 from . import _core
 from ._core import Clock, FeedLineBuffer, LineBuffer, Lines, date2num, num2date
+from ._filtering import run_filters
 from .dataseries import OHLCDateTime, TimeFrame
 
 FIELDS = ("datetime", "open", "high", "low", "close", "volume", "openinterest")
@@ -76,6 +77,8 @@ class AbstractDataBase(OHLCDateTime):
         if self.p.sessionend is None:
             self.p.sessionend = _dt.time(23, 59, 59, 999990)
         self.lines = Lines([], [])
+        for fp in self.p.filters or ():
+            self._ql_addfilter(fp)
 
     def __getattr__(self, name):
         if name.startswith("__"):
@@ -104,8 +107,11 @@ class AbstractDataBase(OHLCDateTime):
                 td = _dt.datetime.combine(td, self.p.sessionend)
             keep &= dt <= date2num(td)
         visible = np.asarray(arrays.get("_visible", dt), dtype=float)[keep]
-        self._ql_set_arrays({k: np.asarray(v, dtype=float)[keep] for k, v in arrays.items() if k != "_visible"},
-                            visible)
+        cut = {k: np.asarray(v, dtype=float)[keep] for k, v in arrays.items() if k != "_visible"}
+        if self.__dict__.get("_ql_filters"):
+            cut = run_filters(self, cut)
+            visible = cut["datetime"]
+        self._ql_set_arrays(cut, visible)
         self._started = True
 
     def _ql_set_arrays(self, arrays: dict, visible: np.ndarray):
@@ -155,19 +161,67 @@ class AbstractDataBase(OHLCDateTime):
         return getattr(self, "_env", None)
 
     def addfilter(self, p, *args, **kwargs):
-        """a Resampler / Replayer class on a DataClone turns it into the resampled bars of its source
-        (backtrader.resamplerfilter); other filters are not applied (backtrader.filters)"""
+        """a filter for the bars of this data (backtrader._filtering): a class is instantiated now with the data and
+        the arguments, anything else is called with them for every bar. A Resampler / Replayer class on a DataClone
+        turns it into the resampled bars of its source instead (backtrader.resamplerfilter)."""
         tf = getattr(p, "_ql_timeframe", None)
-        if tf is None:
+        if tf is not None:
+            if isinstance(self, DataClone):
+                self.__class__ = _ResampledData
+                self._ql_opts = dict(kwargs, timeframe=tf)
+            elif isinstance(self, _ResampledData):
+                self._ql_opts.update(kwargs, timeframe=tf)
             return
-        if isinstance(self, DataClone):
-            self.__class__ = _ResampledData
-            self._ql_opts = dict(kwargs, timeframe=tf)
-        elif isinstance(self, _ResampledData):
-            self._ql_opts.update(kwargs, timeframe=tf)
+        self._ql_addfilter(p, *args, **kwargs)
+
+    def _ql_addfilter(self, p, *args, **kwargs):
+        filters = self.__dict__.setdefault("_ql_filters", [])
+        lasts = self.__dict__.setdefault("_ql_ffilters", [])
+        if isinstance(p, type):
+            obj = p(self, *args, **kwargs)
+            filters.append((obj, (), {}))
+            if hasattr(obj, "last"):
+                lasts.append((obj, (), {}))
+        else:
+            filters.append((p, args, kwargs))
 
     def addfilter_simple(self, f, *args, **kwargs):
-        pass
+        """a filter that only says True for a bar to drop (backtrader.dataseries.SimpleFilterWrapper)"""
+        from .dataseries import SimpleFilterWrapper
+        self._ql_addfilter(SimpleFilterWrapper, f, *args, **kwargs)
+
+    # -- the bar protocol of the filters (only while the data loads through them, backtrader._filtering)
+    def forward(self, value=float("nan"), size=1):
+        for ln in self.lines:
+            ln.vals.extend([float(value)] * int(size))
+
+    def backwards(self, size=1, force=False):
+        for ln in self.lines:
+            del ln.vals[len(ln.vals) - min(int(size), len(ln.vals)):]
+
+    def _add2stack(self, bar, stash=False):
+        (self._barstash if stash else self._barstack).append(list(bar))
+
+    def _save2stack(self, erase=False, force=False, stash=False):
+        self._add2stack([ln[0] for ln in self.lines], stash=stash)
+        if erase:
+            self.backwards(force=force)
+
+    def _updatebar(self, bar, forward=False, ago=0):
+        if forward:
+            self.forward()
+        for ln, v in zip(self.lines, bar):
+            ln[ago] = v
+
+    def _fromstack(self, forward=False, stash=False):
+        coll = self.__dict__.get("_barstash" if stash else "_barstack")
+        if not coll:
+            return False
+        if forward:
+            self.forward()
+        for ln, v in zip(self.lines, coll.popleft()):
+            ln[0] = v
+        return True
 
     def compensate(self, other):
         self._compensate = other

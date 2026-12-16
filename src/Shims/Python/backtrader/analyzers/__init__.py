@@ -512,9 +512,14 @@ class PeriodStats(Analyzer):
 
 
 class VWR(TimeFrameAnalyzerBase):
-    """Variability-weighted return: the annualised average log return of the periods, cut by how far the period
-    results stray from steady exponential growth: rnorm * (1 - (sdev / sdev_max) ** tau), in percent. sdev is the
-    sample deviation, over the periods i = 1..n, of end_i / (start_i * exp(ravg * i)) - 1."""
+    """Variability-weighted return: the annualised average log return, cut by how far the period results stray
+    from steady exponential growth: rnorm * (1 - (sdev / sdev_max) ** tau), in percent. ravg = log(end value /
+    start value) / the number of periods; sdev is the sample deviation, over the pairs i = 1..n, of
+    end_i / (start_i * exp(ravg * i)) - 1.
+
+    The pairs as backtrader 1.9.78.123 forms them (measured): a first pair (start value, value at the first bar),
+    then one pair per period, from the value at its first bar to the value at the first bar of the next period
+    (at the run's last bar for the last period, which is dropped when it has no bar after its first)."""
     alias = ("VariabilityWeightedReturn",)
     params = (("tann", None), ("tau", 0.20), ("sdev_max", 2.0), ("fund", None))
     _TANN = {TimeFrame.Days: 252.0, TimeFrame.Weeks: 52.0, TimeFrame.Months: 12.0, TimeFrame.Years: 1.0}
@@ -523,28 +528,34 @@ class VWR(TimeFrameAnalyzerBase):
         broker = self.strategy.broker
         self._fundmode = broker.fundmode if self.p.fund is None else self.p.fund
         self._now = broker.fundvalue if self._fundmode else broker.getvalue()
-        self._closed_at = self._now
-        self._periods = []                       # [start value, end value] per period
+        self._start_value = self._now
+        self._pairs = [[self._now, None]]        # [start value, end value]
+        self._count = 0                          # periods begun
+        self._fresh = False
 
     def notify_fund(self, cash, value, fundvalue, shares):
         self._now = fundvalue if self._fundmode else value
 
     def on_dt_over(self):
-        self._periods.append([self._closed_at, None])
+        self._pairs[-1][1] = self._now
+        self._pairs.append([self._now, None])
+        self._count += 1
+        self._fresh = True
 
     def next(self):
-        if self._periods:
-            self._periods[-1][1] = self._now
-        self._closed_at = self._now
+        if self._fresh:
+            self._fresh = False
+        else:
+            self._pairs[-1][1] = self._now
 
     def stop(self):
-        periods = [p for p in self._periods if p[1] is not None]
-        if not periods or periods[0][0] <= 0 or periods[-1][1] <= 0:
+        pairs = self._pairs[:-1] if self._pairs[-1][1] is None else self._pairs
+        start, end = self._start_value, self._now
+        if not self._count or len(pairs) < 2 or start <= 0 or end <= 0:
             self.rets["vwr"] = 0.0
             return
-        n = len(periods)
-        ravg = math.log(periods[-1][1] / periods[0][0]) / n
-        devs = [end / (start * math.exp(ravg * i)) - 1.0 for i, (start, end) in enumerate(periods, 1) if start]
+        ravg = math.log(end / start) / self._count
+        devs = [pn / (pi * math.exp(ravg * i)) - 1.0 for i, (pi, pn) in enumerate(pairs, 1) if pi]
         sdev = standarddev(devs, bessel=True) if len(devs) > 1 else 0.0
         tann = self.p.tann or self._TANN.get(self.timeframe, 1.0)
         rnorm = math.expm1(ravg * tann)

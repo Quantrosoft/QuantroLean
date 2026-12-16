@@ -337,6 +337,8 @@ def _aligned(line, clock):
     each bar of `clock` (lines of another timeline, e.g. a second data feed or a resampled one)"""
     if line.clock is clock:
         return line.arr
+    if line.clock.length == clock.length and np.array_equal(line.clock.dt, clock.dt):
+        return line.arr                    # the same bars (also when stamps repeat, as fill bars of a filter do)
     pos = np.searchsorted(line.clock.dt, clock.dt, side="right") - 1
     out = np.full(clock.length, np.nan)
     ok = pos >= 0
