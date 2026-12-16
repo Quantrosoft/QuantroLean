@@ -321,6 +321,9 @@ namespace QuantroLean.Mql.Runtime
         protected long OrderGetTicket(int index) => 0;
         protected bool PositionSelectByTicket(long ticket) => false;
         protected bool OrderSelect(long ticket) => false;
+        protected long OrderGetInteger(int propId) => 0;
+        protected double OrderGetDouble(int propId) => 0.0;
+        protected string OrderGetString(int propId) => "";
 
         // ---- Trade history (MQL5) -------------------------------------------------------------------------------
         // The deal-history selectors live in MqlProgram.cs (they delegate to the environment); these are the rest,
@@ -354,11 +357,34 @@ namespace QuantroLean.Mql.Runtime
 
         // ---- Account / tester / misc built-ins ------------------------------------------------------------------
         protected string AccountInfoString(int propId) => "";   // NOT-WIRED: ACCOUNT_NAME/COMPANY/CURRENCY/SERVER
+        protected long FileGetInteger(int handle, int propId, bool common = false) => 0;   // NOT-WIRED file property
         protected double TesterStatistics(int statId) => 0.0;
         protected static void ArrayFree<T>(ref T[] array) => array = System.Array.Empty<T>();
         protected int Digits() => _Digits;
         protected double Point() => _Point;
         protected void ResetLastError() { }   // NOT-WIRED: the environment owns the last-error state (GetLastError)
+        protected long MQL5InfoInteger(int propId) => MQLInfoInteger(propId);   // pre-build-600 alias
+        protected string MQL5InfoString(int propId) => MQLInfoString(propId);
+        protected int GlobalVariablesDeleteAll(string prefix = "", long limitTime = 0) => 0;
+        protected string GlobalVariableName(int index) => "";
+
+        // String <-> char array (NOT-WIRED character conversion; the codepage is ignored for now).
+        protected int StringToCharArray(string text, ref int[] array, int start = 0, int count = -1, int codepage = MqlEnums.CP_ACP)
+        {
+            text ??= "";
+            int n = count < 0 ? text.Length + 1 : count;
+            array = new int[n];
+            for (int i = 0; i < text.Length && i < n; i++) array[i] = text[i];
+            return n;
+        }
+        protected string CharArrayToString(int[] array, int start = 0, int count = -1, int codepage = MqlEnums.CP_ACP)
+        {
+            if (array == null) return "";
+            int end = count < 0 ? array.Length : System.Math.Min(start + count, array.Length);
+            var sb = new StringBuilder();
+            for (int i = start; i < end; i++) { if (array[i] == 0) break; sb.Append((char)array[i]); }
+            return sb.ToString();
+        }
         protected static T GetPointer<T>(T obj) => obj;   // MQL pointers are object references; C# needs no wrapper
         protected static void MathSrand(int seed) => _randField = new System.Random(seed);
 

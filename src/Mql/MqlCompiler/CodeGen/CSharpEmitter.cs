@@ -117,6 +117,7 @@ namespace QuantroLean.Mql.CodeGen
             ["SymbolInfoSessionQuote"] = new[] { 3, 4 },
             ["PositionGetDouble"] = new[] { 1 },
             ["PositionGetInteger"] = new[] { 1 },
+            ["StringToCharArray"] = new[] { 1 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();

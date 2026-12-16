@@ -185,6 +185,8 @@ namespace QuantroLean.Mql.Runtime
         public const int DEAL_SWAP = 13;
         public const int DEAL_PROFIT = 14;
         public const int DEAL_FEE = 15;
+        public const int DEAL_SL = 16;              // ENUM_DEAL_PROPERTY_DOUBLE: the deal's stop loss
+        public const int DEAL_TP = 17;              // ENUM_DEAL_PROPERTY_DOUBLE: the deal's take profit
 
         // ENUM_ACCOUNT_INFO_DOUBLE - double properties of the account.
         public const int ACCOUNT_BALANCE = 0;
@@ -371,6 +373,32 @@ namespace QuantroLean.Mql.Runtime
         // SYMBOL_TRADE_CONTRACT_SIZE are defined above with the other symbol properties).
         public const int SYMBOL_TRADE_FREEZE_LEVEL = 41;
 
+        // Code pages for StringToCharArray/CharArrayToString.
+        public const int CP_ACP = 0;
+        public const int CP_OEMCP = 1;
+        public const int CP_MACCP = 2;
+        public const int CP_THREAD_ACP = 3;
+        public const int CP_SYMBOL = 42;
+        public const int CP_UTF7 = 65000;
+        public const int CP_UTF8 = 65001;
+
+        // The pre-build-600 MQL5 beta names (MQL5_*), kept as aliases of the ENUM_MQL_INFO_INTEGER values so old EAs
+        // that call MQL5InfoInteger(MQL5_DEBUGGING) still compile.
+        public const int MQL5_PROGRAM_TYPE = MQL_PROGRAM_TYPE;
+        public const int MQL5_DLLS_ALLOWED = MQL_DLLS_ALLOWED;
+        public const int MQL5_TRADE_ALLOWED = MQL_TRADE_ALLOWED;
+        public const int MQL5_DEBUGGING = MQL_DEBUG;
+        public const int MQL5_PROFILER = MQL_PROFILER;
+        public const int MQL5_TESTER = MQL_TESTER;
+        public const int MQL5_OPTIMIZATION = MQL_OPTIMIZATION;
+        public const int MQL5_FORWARD = MQL_FORWARD;
+        public const int MQL5_PROGRAM_NAME = MQL_PROGRAM_NAME;
+        public const int MQL5_PROGRAM_PATH = MQL_PROGRAM_PATH;
+        public const int MQL5_TESTING = MQL_TESTER;
+        public const int MQL5_VISUAL_MODE = MQL_VISUAL_MODE;
+        public const int MQL5_FRAME_MODE = MQL_FRAME_MODE;
+        public const int MQL5_LICENSE_TYPE = MQL_LICENSE_TYPE;
+
         // ENUM_DEAL_REASON - why a deal happened.
         public const int DEAL_REASON_CLIENT = 0;
         public const int DEAL_REASON_MOBILE = 1;
@@ -426,6 +454,16 @@ namespace QuantroLean.Mql.Runtime
         public const int STAT_LOSS_TRADES = 33;
         public const int STAT_SHORT_TRADES = 34;
         public const int STAT_LONG_TRADES = 35;
+        public const int STAT_BALANCE_DD_RELATIVE = 19;
+        public const int STAT_EQUITY_DD_RELATIVE = 24;
+
+        // ENUM_CUSTOMIND_PROPERTY_INTEGER - custom indicator properties (IndicatorSetInteger).
+        public const int INDICATOR_DIGITS = 0;
+        public const int INDICATOR_HEIGHT = 1;
+        public const int INDICATOR_LEVELS = 2;
+        public const int INDICATOR_LEVELCOLOR = 3;
+        public const int INDICATOR_LEVELSTYLE = 4;
+        public const int INDICATOR_LEVELWIDTH = 5;
 
         // ENUM_DAY_OF_WEEK.
         public const int SUNDAY = 0;
