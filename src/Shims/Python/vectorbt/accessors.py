@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 
 from ._plotting import empty_figure
-from .indicators.factory import _crossed
+from .indicators.factory import _crossed, _stack_indexes
 from .returns_acc import ReturnsAccessor
 
 
@@ -52,35 +52,6 @@ def _other(obj, other):
             b = b[:, None]
         return b
     return np.asarray(other, dtype=float)
-
-
-def _stack_levels(top, cols):
-    """top stacked over cols as column levels, then - as vectorbt does - a level repeating another one (same name,
-    same values) dropped keeping the last, and unnamed levels holding one value or the range 0..n-1 dropped while
-    another level remains"""
-    arrays = [top] + [cols.get_level_values(i) for i in range(cols.nlevels)]
-    mi = pd.MultiIndex.from_arrays(arrays)
-    seen, drop = [], []
-    for i in range(mi.nlevels - 1, -1, -1):
-        key = (mi.names[i], tuple(mi.get_level_values(i).tolist()))
-        if key in seen:
-            drop.append(i)
-        else:
-            seen.append(key)
-    if drop:
-        mi = mi.droplevel(drop)
-    if not isinstance(mi, pd.MultiIndex):
-        return mi
-    drop = []
-    for i in range(mi.nlevels):
-        vals = mi.get_level_values(i)
-        if mi.names[i] is not None:
-            continue
-        if (len(mi) > 1 and vals.nunique(dropna=False) == 1) or list(vals) == list(range(len(vals))):
-            drop.append(i)
-    if drop and len(drop) < mi.nlevels:
-        mi = mi.droplevel(drop)
-    return mi
 
 
 class SignalsAccessor:
@@ -465,7 +436,7 @@ class VbtAccessor:
                 indexes.append(pd.Index(o.index[pos], name=keys[kk] if keys is not None else f"split_{kk}"))
             df = pd.concat(frames, axis=1).reset_index(drop=True)
             top = keys if keys is not None else pd.Index(np.arange(len(indexes)), name="split_idx")
-            df.columns = _stack_levels(top.repeat(ncols), df.columns)
+            df.columns = _stack_indexes(top.repeat(ncols), df.columns)
             out.append((df, indexes))
         return out[0] if len(out) == 1 else tuple(out)
 

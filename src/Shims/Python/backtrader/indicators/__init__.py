@@ -152,12 +152,16 @@ MaxN, MinN = Highest, Lowest
 
 
 class ReduceN(OperationN):
+    """functools.reduce(function, last period values); function is a required first argument, as in backtrader. An
+    initializer keyword fails when the indicator is computed (TypeError: reduce() takes no keyword arguments), as in
+    backtrader, which hands it to reduce as a keyword."""
     lines = ("reduced",)
-    params = (("function", None),)
 
-    def __init__(self, function=None, **kwargs):
-        fn = function or self.p.function
-        self.func = lambda x: functools.reduce(fn, x)
+    def __init__(self, function, **kwargs):
+        if "initializer" in kwargs:
+            self.func = functools.partial(functools.reduce, function, initializer=kwargs["initializer"])
+        else:
+            self.func = functools.partial(functools.reduce, function)
         super().__init__()
 
 

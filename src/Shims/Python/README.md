@@ -84,8 +84,14 @@ as in backtrader. A run with a resampled or replayed data is in next mode: backt
 Resampling to minutes or seconds follows backtrader's resampler bar by bar: a bar takes the source bars after the
 previous boundary up to and including its own (a source bar stamped on the boundary closes the bar at once), a bar
 closed by a later source bar is stamped at its boundary, or at the end of the session when the later bar is past
-it, and beside plain datas a resampled bar shows on the first of their steps at or after its stamp. The corpus
-runner seeds `random` and `numpy.random` with 0 before a file runs and before every run, on both engines.
+it, and beside plain datas a resampled bar shows on the first of their steps at or after its stamp. A line pushed
+forward n bars (`data.close(26)`, Ichimoku's chikou span) has backtrader's minimum period and, in vectorised mode,
+its last bar holds the source's value at bar n - 1 when n is at least the source's minimum period (backtrader's
+first vectorised step writes there). Not modelled: in
+next mode an indicator that writes into its own past in `next()` (`self.l.x[-2] = ...`, the contrib Fractal) or
+a line pushed forward shows the values written for later bars already on the current bar, where backtrader shows
+them only from the bar that writes them on (none of the corpus bots does either in next mode). The corpus runner
+seeds `random` and `numpy.random` with 0 before a file runs and before every run, on both engines.
 
 ## Running a strategy and a corpus
 

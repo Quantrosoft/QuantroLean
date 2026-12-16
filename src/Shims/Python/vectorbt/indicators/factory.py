@@ -262,6 +262,11 @@ class Indicator:
                     cols = other.columns
                 elif b.shape[1] == 1:
                     b = np.repeat(b, a.shape[1], axis=1)
+                else:
+                    pos = _align_to_level(cols, other.columns)
+                    if pos is not None:
+                        b = b[:, pos]
+                        cols = _stack_indexes(cols, other.columns[pos])
             elif isinstance(other, pd.DataFrame) and self._ndim == 2 and not cols.equals(other.columns):
                 cols = _combine_columns(cols, other.columns)
             elif isinstance(other, pd.DataFrame) and self._ndim == 1:
@@ -338,27 +343,52 @@ def _np_scalar(v):
     return v
 
 
-def _combine_columns(a: pd.Index, b: pd.Index) -> pd.Index:
-    """element-wise pairing of two column indexes of equal length (fast window x slow window)"""
-    if len(a) != len(b):
-        return a
-    la = [a.get_level_values(i) for i in range(a.nlevels)]
-    lb = [b.get_level_values(i) for i in range(b.nlevels)]
-    na = list(a.names)
-    nb = list(b.names)
+def _stack_indexes(*indexes) -> pd.Index:
+    """the levels of the indexes side by side, as vectorbt stacks columns: a level repeating another one (same name,
+    same values) is dropped keeping the last, then unnamed levels that hold a single value or the range 0..n-1 are
+    dropped while another level remains"""
     arrays, names = [], []
-    for vals, nm in list(zip(la, na)) + list(zip(lb, nb)):
-        if nm is not None and nm in names and list(vals) == list(arrays[names.index(nm)]):
-            continue
-        arrays.append(vals)
-        names.append(nm)
-    keep = [i for i, v in enumerate(arrays) if len(set(map(str, v))) > 1 or names[i] is None]
-    if keep and len(keep) < len(arrays):
-        arrays = [arrays[i] for i in keep]
-        names = [names[i] for i in keep]
+    for ix in indexes:
+        for i in range(ix.nlevels):
+            arrays.append(list(ix.get_level_values(i)))
+            names.append(ix.names[i])
+    seen, keep = [], []
+    for i in range(len(arrays) - 1, -1, -1):
+        key = (names[i], tuple(arrays[i]))
+        if key not in seen:
+            seen.append(key)
+            keep.append(i)
+    keep.reverse()
+    arrays, names = [arrays[i] for i in keep], [names[i] for i in keep]
+    if len(arrays) > 1:
+        n = len(arrays[0])
+        drop = [i for i, (v, nm) in enumerate(zip(arrays, names))
+                if nm is None and ((n > 1 and len(set(map(repr, v))) == 1) or v == list(range(n)))]
+        if drop and len(drop) < len(arrays):
+            arrays = [a for i, a in enumerate(arrays) if i not in drop]
+            names = [nm for i, nm in enumerate(names) if i not in drop]
     if len(arrays) == 1:
         return pd.Index(arrays[0], name=names[0])
     return pd.MultiIndex.from_arrays(arrays, names=names)
+
+
+def _combine_columns(a: pd.Index, b: pd.Index) -> pd.Index:
+    """the columns of an element-wise operation on two frames of as many columns (fast window x slow window)"""
+    if len(a) != len(b):
+        return a
+    return _stack_indexes(a, b)
+
+
+def _align_to_level(a: pd.Index, b: pd.Index):
+    """positions in b of a's labels on the level of a that holds b's labels (same name), last level first; None if
+    no level does - vectorbt's column alignment of a frame with fewer columns"""
+    if not b.is_unique:
+        return None
+    for i in range(a.nlevels - 1, -1, -1):
+        vals = a.get_level_values(i)
+        if a.names[i] == b.name and set(vals) <= set(b):
+            return b.get_indexer(vals)
+    return None
 
 
 def _crossed(a, b, above):

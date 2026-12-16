@@ -647,13 +647,21 @@ class LineOp(LineBuffer):
 
 
 class LineDelay(LineBuffer):
-    """line(-n): the line n bars ago (line(+n): n bars ahead, as backtrader allows on preloaded data)"""
+    """line(-n): the line n bars ago (line(+n): n bars ahead, as backtrader allows on preloaded data)
+
+    line(+n) as in backtrader: its minimum period is n when n exceeds the line's own, and in the vectorised mode the
+    first step of backtrader's pass writes n bars back from bar n - 1, i.e. into the last element - so when n is at
+    least the line's minimum period the last bar holds the line's value at bar n - 1 (Ichimoku's chikou span on the
+    last bar is the close of bar 25)."""
 
     def __init__(self, line, ago):
         line = _as_line(line)
         super().__init__(line.clock)
         self.src, self.ago = line, ago
-        self._minperiod = line._minperiod + max(0, -ago)
+        if ago <= 0:
+            self._minperiod = line._minperiod - ago
+        else:
+            self._minperiod = ago if ago > line._minperiod else line._minperiod
         _register(self)
 
     def _ql_compute(self):
@@ -663,6 +671,8 @@ class LineDelay(LineBuffer):
             out[-a:] = self.src.arr[:n + a] if a else self.src.arr
         else:
             out[:n - a] = self.src.arr[a:]
+            if _ql_runonce() and a >= self.src._minperiod and n >= a:
+                out[-1] = self.src.arr[a - 1]
         self.arr[:] = out
 
 
@@ -763,10 +773,10 @@ def _ql_freeze(strats):
 
 def _couple(obj):
     """backtrader's LinesCoupler (ind(), data.close(), ind(data0)): the object on the owner's clock. backtrader computes
-    couplers only in next mode - runonce=False, exactbars, a replayed or live data, a Heikin-Ashi indicator - and in
-    its default vectorised mode leaves them NaN from the first bar to the last (its source says so: "Will only work
-    when runonce=False"). QuantroLean reads every object on its own data's clock, so in next mode the object is used
-    as it is; in vectorised mode the result is an object with the same lines, all NaN."""
+    couplers only in next mode - runonce=False, exactbars, a resampled, replayed or live data, a Heikin-Ashi
+    indicator - and in its default vectorised mode leaves them NaN from the first bar to the last (its source says so:
+    "Will only work when runonce=False"). QuantroLean reads every object on its own data's clock, so in next mode the
+    object is used as it is; in vectorised mode the result is an object with the same lines, all NaN."""
     if not _ql_runonce():
         return obj
     if isinstance(obj, LineBuffer):
