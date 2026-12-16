@@ -167,7 +167,9 @@ of the bot's own repository, other packages) becomes a placeholder, so the class
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
 The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
-folder).
+folder). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
+and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the
+workers therefore never load the data packages `yfinance` and `ccxt` but answer them with corpus bars.
 
 `tools/BotCorpus/run_corpus.py` runs a worker over every bot of a corpus, N at a time at idle priority, and
 `tools/BotCorpus/gap_report.py` lists what the shims lack (missing names, exceptions inside the shims) ranked by the

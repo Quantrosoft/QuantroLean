@@ -82,8 +82,9 @@ from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
                                              preload, symbols_for, utf8_output)
+from quantrolean_shims.standins import Prices, ccxt_module, yfinance_module  # noqa: E402
 
-OWN_PACKAGES = ("backtesting", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta")
+OWN_PACKAGES = ("backtesting", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 OPTIMIZE_ARGS = ("maximize", "method", "max_tries", "constraint", "return_heatmap", "return_optimization",
                  "random_state")
 SETTINGS = ("cash", "spread", "commission", "margin", "trade_on_close", "hedging", "exclusive_orders",
@@ -273,6 +274,11 @@ def main():
     from quantrolean_shims import compat
     compat.install()  # numpy 1 / pandas 1 names the strategy may still use
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
+    # yfinance / ccxt answered with corpus bars, the same on both engines (the real yfinance reaches the network
+    # through a native library the sandbox cannot see)
+    prices = Prices(bars, tf, ARGS.max_bars)
+    sys.modules["yfinance"] = yfinance_module(prices)
+    sys.modules["ccxt"] = ccxt_module(prices)
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     real_stdout = sys.stdout
