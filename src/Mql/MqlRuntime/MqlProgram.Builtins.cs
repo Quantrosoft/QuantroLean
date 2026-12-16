@@ -197,6 +197,9 @@ namespace QuantroLean.Mql.Runtime
         protected string SymbolInfoString(string symbol, int propId) { string v = ""; Env.SymbolInfoString(symbol, propId, ref v); return v; }
         protected bool SymbolInfoString(string symbol, int propId, ref string value) => Env.SymbolInfoString(symbol, propId, ref value);
         protected bool SymbolSelect(string symbol, bool select) => true;                    // NOT-WIRED
+        protected int SymbolsTotal(bool selected) => 1;                                      // only the run's symbol
+        protected string SymbolName(int pos, bool selected) => Env.Symbol;
+        protected bool SymbolExist(string name, ref bool isCustom) { isCustom = false; return name == Env.Symbol; }
         protected bool SymbolIsSynchronized(string symbol) => true;                         // NOT-WIRED
         protected long MQLInfoInteger(int propId) => Env.MqlInfoInteger(propId);
         protected string MQLInfoString(int propId) => Env.MqlInfoString(propId);

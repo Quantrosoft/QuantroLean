@@ -568,6 +568,75 @@ namespace QuantroLean.Mql.Runtime
         public const int OBJPROP_BMPFILE = 2105;
         public const int OBJPROP_SYMBOL = 2106;
 
+        // ENUM_OBJECT - chart object types (ObjectCreate).
+        public const int OBJ_VLINE = 0;
+        public const int OBJ_HLINE = 1;
+        public const int OBJ_TREND = 2;
+        public const int OBJ_TRENDBYANGLE = 3;
+        public const int OBJ_CYCLES = 4;
+        public const int OBJ_ARROWED_LINE = 5;
+        public const int OBJ_CHANNEL = 6;
+        public const int OBJ_STDDEVCHANNEL = 7;
+        public const int OBJ_REGRESSION = 8;
+        public const int OBJ_PITCHFORK = 9;
+        public const int OBJ_GANNLINE = 10;
+        public const int OBJ_GANNFAN = 11;
+        public const int OBJ_GANNGRID = 12;
+        public const int OBJ_FIBO = 13;
+        public const int OBJ_FIBOTIMES = 14;
+        public const int OBJ_FIBOFAN = 15;
+        public const int OBJ_FIBOARC = 16;
+        public const int OBJ_FIBOCHANNEL = 17;
+        public const int OBJ_EXPANSION = 18;
+        public const int OBJ_ELLIOTWAVE5 = 19;
+        public const int OBJ_ELLIOTWAVE3 = 20;
+        public const int OBJ_RECTANGLE = 21;
+        public const int OBJ_TRIANGLE = 22;
+        public const int OBJ_ELLIPSE = 23;
+        public const int OBJ_ARROW_THUMB_UP = 24;
+        public const int OBJ_ARROW_THUMB_DOWN = 25;
+        public const int OBJ_ARROW_UP = 26;
+        public const int OBJ_ARROW_DOWN = 27;
+        public const int OBJ_ARROW_STOP = 28;
+        public const int OBJ_ARROW_CHECK = 29;
+        public const int OBJ_ARROW_LEFT_PRICE = 30;
+        public const int OBJ_ARROW_RIGHT_PRICE = 31;
+        public const int OBJ_ARROW_BUY = 32;
+        public const int OBJ_ARROW_SELL = 33;
+        public const int OBJ_ARROW = 34;
+        public const int OBJ_TEXT = 35;
+        public const int OBJ_LABEL = 36;
+        public const int OBJ_BUTTON = 37;
+        public const int OBJ_CHART = 38;
+        public const int OBJ_BITMAP = 39;
+        public const int OBJ_BITMAP_LABEL = 40;
+        public const int OBJ_EDIT = 41;
+        public const int OBJ_EVENT = 42;
+        public const int OBJ_RECTANGLE_LABEL = 43;
+
+        // ENUM_BASE_CORNER / ENUM_ANCHOR_POINT / ENUM_ALIGN_MODE / ENUM_BORDER_TYPE - object placement.
+        public const int CORNER_LEFT_UPPER = 0;
+        public const int CORNER_LEFT_LOWER = 1;
+        public const int CORNER_RIGHT_LOWER = 2;
+        public const int CORNER_RIGHT_UPPER = 3;
+        public const int ANCHOR_LEFT_UPPER = 0;
+        public const int ANCHOR_LEFT = 1;
+        public const int ANCHOR_LEFT_LOWER = 2;
+        public const int ANCHOR_LOWER = 3;
+        public const int ANCHOR_RIGHT_LOWER = 4;
+        public const int ANCHOR_RIGHT = 5;
+        public const int ANCHOR_RIGHT_UPPER = 6;
+        public const int ANCHOR_UPPER = 7;
+        public const int ANCHOR_CENTER = 8;
+        public const int ANCHOR_TOP = 9;
+        public const int ANCHOR_BOTTOM = 10;
+        public const int ALIGN_LEFT = 0;
+        public const int ALIGN_RIGHT = 1;
+        public const int ALIGN_CENTER = 2;
+        public const int BORDER_FLAT = 0;
+        public const int BORDER_RAISED = 1;
+        public const int BORDER_SUNKEN = 2;
+
         // SYMBOL_TRADE_MODE (ENUM_SYMBOL_INFO_INTEGER) and its ENUM_SYMBOL_TRADE_MODE values.
         public const int SYMBOL_TRADE_MODE = 35;
         public const int SYMBOL_TRADE_MODE_DISABLED = 0;

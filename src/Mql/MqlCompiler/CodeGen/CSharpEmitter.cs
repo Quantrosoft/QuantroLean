@@ -120,9 +120,19 @@ namespace QuantroLean.Mql.CodeGen
             ["PositionGetInteger"] = new[] { 1 },
             ["StringToCharArray"] = new[] { 1 },
             ["WebRequest"] = new[] { 4, 5, 6 },
+            ["SymbolExist"] = new[] { 1 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
+
+        // Built-ins whose by-ref positions apply only at one exact argument count: the MQL5 two-argument trade calls
+        // (request&, result&). The MQL4 same-named forms take many by-value arguments and must get no ref.
+        private static readonly Dictionary<string, int> RefArgsExactCount = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["OrderSend"] = 2,
+            ["OrderSendAsync"] = 2,
+            ["OrderCheck"] = 2,
+        };
 
         private CSharpEmitter(BoundProgram program)
         {
@@ -373,6 +383,12 @@ namespace QuantroLean.Mql.CodeGen
                             set.Add(i);
                     return set;
                 }
+            // OrderSend/OrderSendAsync/OrderCheck exist in both an MQL5 form (request&, result&: two by-ref args) and
+            // an MQL4 form (symbol, cmd, volume, ... : eleven by-value args). The ref positions apply only to the MQL5
+            // form, so a call with another argument count takes none (otherwise OrderSend(Symbol(), OP_SELL, ...) would
+            // wrongly pass its first two by-value args as ref, CS1510).
+            if (RefArgsExactCount.TryGetValue(name, out var reqCount) && argCount != reqCount)
+                return EmptyRefs;
             if (BuiltinRefArgs.TryGetValue(name, out var positions))
             {
                 var set = new HashSet<int>();
