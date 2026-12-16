@@ -90,6 +90,7 @@ ap.add_argument("--max-columns", type=int, default=4)
 ap.add_argument("--trades", action="store_true")
 ap.add_argument("--equity", action="store_true")
 ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
 ap.add_argument("--max-driven", type=int, default=4)
 ARGS = ap.parse_args()
 RUN_DIR = os.path.abspath(ARGS.run_dir)
@@ -102,7 +103,7 @@ import pandas as pd  # noqa: E402
 import vectorbt as vbt  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_repo_modules, flush_equity,  # noqa: E402
+from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, preload, repo_modules, repo_sources,
                                              source_spec, symbols_for, utf8_output)
 
@@ -462,6 +463,7 @@ def main():
     lean.indicators()  # load the .NET runtime and Lean before the sandbox: it blocks loading native libraries
     from quantrolean_shims import compat
     compat.install()  # numpy 1 / pandas 1 names the script may still use
+    add_libs(ARGS.libs)  # --libs: extra library packages, before preload
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
     modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their
     for source in repo_sources(modules):  # installed imports load before the sandbox as well

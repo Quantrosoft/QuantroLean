@@ -623,9 +623,11 @@ class Portfolio:
                     out[key] = pd.Series(vals).mean()
                 else:
                     out[key] = vals[0]
-            s = pd.Series(out, name="agg_func_mean", dtype=object)
+            s = pd.Series(out, name="agg_func_" + getattr(agg_func, "__name__", "mean"), dtype=object)
         else:
-            s = pd.Series(self._stats_one(0), name=ow.columns[0], dtype=object)
+            # as vectorbt: a Series result is named after the Series (None when unnamed), a frame after the aggregation
+            name = ow.name if ow.ndim == 1 else "agg_func_" + getattr(agg_func, "__name__", "mean")
+            s = pd.Series(self._stats_one(0), name=name, dtype=object)
         if metrics is not None and metrics != "all":
             want = [metrics] if isinstance(metrics, str) else list(metrics)
             names = {k.lower().split(" [")[0].replace(" ", "_"): k for k in s.index}

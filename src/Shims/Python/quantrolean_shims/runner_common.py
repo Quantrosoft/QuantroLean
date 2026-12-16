@@ -161,6 +161,15 @@ def repo_modules(root: str | None, file: str) -> str | None:
     return folder if os.path.isdir(folder) else None
 
 
+def add_libs(folder: str | None) -> bool:
+    """--libs <folder>: a folder of extra library packages (pure Python, e.g. the plotting package the original
+    library's own environment has) goes last on sys.path before preload, so both sides of a comparison have it"""
+    if not folder or not os.path.isdir(folder):
+        return False
+    sys.path.append(os.path.abspath(folder))
+    return True
+
+
 def repo_sources(folder: str | None, limit: int = 400) -> list:
     """the texts of a repository module folder, for preload before the sandbox (nothing of them runs)"""
     texts = []

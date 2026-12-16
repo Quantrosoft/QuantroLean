@@ -79,13 +79,15 @@ def total_return_from_returns(r):
 
 
 def annualized_return(r, af):
-    n = np.sum(~np.isnan(r), axis=0)
+    # as vectorbt's annualized_return_1d_nb: the exponent counts every row, NaN rows included
+    n = r.shape[0]
     with np.errstate(divide="ignore", invalid="ignore"):
-        return (np.nanprod(r + 1.0, axis=0)) ** (af / n) - 1.0
+        return (np.nanprod(r + 1.0, axis=0)) ** (af / n) - 1.0 if n else np.full(r.shape[1:], np.nan)
 
 
 def max_drawdown_from_returns(r):
-    v = np.nancumprod(r + 1.0, axis=0)
+    # as vectorbt's drawdown_1d_nb: the cumulative product from 100 (a NaN row keeps the value)
+    v = np.nancumprod(r + 1.0, axis=0) * 100.0
     return max_drawdown_from_value(v)
 
 
