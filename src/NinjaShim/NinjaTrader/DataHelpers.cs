@@ -77,6 +77,16 @@ namespace NinjaTrader.Data
          ActualTradingDayExchange = NextBoundaryUtc(time).Date;
       }
 
+      /// <summary>NT8: the trading day of the session that contains <paramref name="time"/> - the exchange-local
+      /// date of that session's end. <paramref name="time"/> is a bar time as the strategy reads it: PC wall time
+      /// when the series has local bar times (<see cref="Bars.LocalWallTimes"/>), else UTC.</summary>
+      public DateTime GetTradingDay(DateTime time)
+      {
+         var utc = Bars != null ? Bars.StrategyTimeToUtc(time) : time;
+         var end = NextBoundaryUtc(utc);
+         return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(end, DateTimeKind.Utc), Zone).Date;
+      }
+
       // ---- Boundary calculation ----------------------------------------------
       // The session boundary is a point in time LOCAL to the exchange zone (e.g.
       // 17:00 New York). Convert UTC -> local -> form the boundary -> back to UTC,
@@ -116,6 +126,8 @@ namespace NinjaTrader.Data
       // [NO-UTC-DEFAULT] No default zone any more (it was UTC): every series ShimRuntime attaches gets it
       // (NewSessionTradingHours); one without it stops at its first session boundary (SessionIterator.Zone).
       public TimeZoneInfo SessionEndTimeZone   { get; set; }
+      /// <summary>NT8: the zone of the trading hours - here the exchange zone the session end is given in.</summary>
+      public TimeZoneInfo TimeZoneInfo => SessionEndTimeZone;
       public int          SessionEndMinuteOfDay { get; set; }
    }
 

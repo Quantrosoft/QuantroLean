@@ -29,6 +29,14 @@ namespace NinjaTrader.NinjaScript
       // `BarBrushes[0] = brush;` - per-bar candle colouring.
       private BrushSeries _barBrushes;
       public BrushSeries BarBrushes => _barBrushes ?? (_barBrushes = new BrushSeries());
+      private BrushSeries _candleOutlineBrushes;
+      public BrushSeries CandleOutlineBrushes => _candleOutlineBrushes ?? (_candleOutlineBrushes = new BrushSeries());
+
+      // chart display state; a backtest draws nothing
+      public bool IsVisible { get; set; } = true;
+      public int ZOrder { get; set; }
+      public void SetZOrder(int zOrder) => ZOrder = zOrder;
+      public bool ShowTransparentPlotsInDataBox { get; set; }
    }
 }
 

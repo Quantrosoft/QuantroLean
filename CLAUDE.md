@@ -194,6 +194,10 @@ Lean's indicators are used where Lean computes the same thing the same way.
 - Lean algorithms of a corpus (C# and Python): `tools/BotCorpus/lean_bars.py` writes a Lean data folder from the corpus
   bars, `tools/BotCorpus/run_lean.py` runs one file through `tools/LeanCorpus` (compile with a refusal scan, then a
   backtest with tickers mapped to corpus symbols) - docs/TESTING.md section 18.
+- NinjaTrader 8 strategies of a corpus: `tools/BotCorpus/lean_ticks.py` writes Lean ticks from the corpus bars,
+  `tools/BotCorpus/run_nt8.py` compiles one file with `tools/NinjaCorpus` (NinjaShim + NinjaHost + the local NT8 stock
+  files in one assembly, repository files with `--deps`) and runs each strategy class on `NinjaScriptAlgorithm` -
+  docs/TESTING.md section 19. NT8 stock sources are read from the local installation, never copied into the repository.
 - A corpus: `tools/BotCorpus/run_corpus.py` (one process per bot, N at a time) and `tools/BotCorpus/gap_report.py`
   (what stops how many bots). The corpus stays outside the repository.
 - Fidelity and the known differences per package: `src/Shims/Python/README.md`. A gap is fixed in the shim, never

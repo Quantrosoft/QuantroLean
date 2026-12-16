@@ -1,0 +1,76 @@
+<!--
+  MIT License
+  Copyright (c) 2026 Quantrosoft Pte. Ltd.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    NinjaCorpus: runs the NinjaTrader 8 strategies of a bot corpus on QuantroLean. `compile` turns one NinjaScript file
+    into a Lean algorithm assembly with Roslyn - the file, the NinjaShim, the Lean host and NinjaTrader's stock
+    indicators of the local installation in one assembly; `run` is LeanCorpus's backtest (its job queue and corpus
+    data provider, linked from tools/LeanCorpus) in a Windows desktop process, as NinjaScript uses WPF types.
+    The worker that drives it is tools/BotCorpus/run_nt8.py. NinjaTrader's own sources are read from the local
+    installation when a file is compiled; they are never copied into this repository or the tool's folder.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RootNamespace>QuantroLean.Tools.NinjaCorpus</RootNamespace>
+    <AssemblyName>NinjaCorpus</AssemblyName>
+    <StartupObject>QuantroLean.Tools.NinjaCorpus.Program</StartupObject>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <Description>QuantroLean: runs the NinjaTrader 8 strategies of a bot corpus on the corpus data</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DynamicInterop" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="QuantConnect.Algorithm" />
+    <PackageReference Include="QuantConnect.Algorithm.Framework" />
+    <PackageReference Include="QuantConnect.AlgorithmFactory" />
+    <PackageReference Include="QuantConnect.Api" />
+    <PackageReference Include="QuantConnect.Brokerages" />
+    <PackageReference Include="QuantConnect.Common" />
+    <PackageReference Include="QuantConnect.Compression" />
+    <PackageReference Include="QuantConnect.Configuration" />
+    <PackageReference Include="QuantConnect.Indicators" />
+    <PackageReference Include="QuantConnect.Lean.Engine" />
+    <PackageReference Include="QuantConnect.Logging" />
+    <PackageReference Include="QuantConnect.Messaging" />
+    <PackageReference Include="QuantConnect.Optimizer" />
+    <PackageReference Include="QuantConnect.Queues" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- LeanCorpus's backtest, job queue, data provider and refusal rules -->
+    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusJobQueue.cs"
+             Link="LeanCorpus\%(Filename)%(Extension)" />
+    <!-- the NinjaShim and the Lean host as sources: compiled into each strategy's assembly -->
+    <None Include="..\..\src\NinjaShim\**\*.cs" Exclude="..\..\src\NinjaShim\bin\**;..\..\src\NinjaShim\obj\**"
+          Link="ninja_src\NinjaShim\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\NinjaHost\*.cs" Link="ninja_src\NinjaHost\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Lean's configuration, as the launcher has it -->
+    <None Include="..\..\src\Lean\QuantroLeanLauncher\config.json" Link="config.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Algorithms\QuantroLeanAlgo.Python\AlgorithmImports.py" Link="AlgorithmImports.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

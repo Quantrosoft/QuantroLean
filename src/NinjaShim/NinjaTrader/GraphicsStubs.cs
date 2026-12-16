@@ -63,6 +63,13 @@ namespace NinjaTrader.Gui
       public static System.Windows.Media.Brush ToSolidColorBrush(this System.Windows.Media.Brush brush)
          => brush;
    }
+
+   public static class BrushExtensions
+   {
+      /// <summary>NT8: whether the brush draws nothing (no brush, or a solid colour with alpha 0).</summary>
+      public static bool IsTransparent(this System.Windows.Media.Brush brush)
+         => brush == null || (brush is System.Windows.Media.SolidColorBrush s && s.Color.A == 0) || brush.Opacity == 0;
+   }
 }
 
 namespace NinjaTrader.Gui.Chart
@@ -127,6 +134,7 @@ namespace NinjaTrader.Gui.Chart
    {
       public System.Windows.Media.Brush ChartBackground { get; set; }
       public System.Windows.Media.Brush ChartText { get; set; }
+      public NinjaTrader.Gui.Stroke AxisPen { get; set; } = new NinjaTrader.Gui.Stroke();
    }
 }
 

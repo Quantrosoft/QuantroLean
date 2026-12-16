@@ -43,6 +43,8 @@ namespace NinjaTrader.NinjaScript
          Category = category;
          Order = order;
       }
+      // the category name comes from a resource class (display text only)
+      public CategoryOrderAttribute(Type resourceType, string category, int order) : this(category, order) { }
    }
 
    // Range / numeric constraint attributes (used heavily in strategy parameters).
@@ -66,6 +68,8 @@ namespace NinjaTrader.NinjaScript
          Category = category;
          Expanded = expanded;
       }
+      // the category name comes from a resource class (display text only)
+      public CategoryExpandedAttribute(Type resourceType, string category, bool expanded) : this(category, expanded) { }
    }
 
    // NT8 uses [Browsable(false)] from System.ComponentModel — already in BCL,

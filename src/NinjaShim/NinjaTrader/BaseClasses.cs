@@ -111,6 +111,15 @@ namespace NinjaTrader.Gui.NinjaScript
       public NinjaTrader.Gui.Chart.ChartBars   ChartBars   { get; set; }
       public NinjaTrader.Gui.Chart.ChartPanel  ChartPanel  { get; set; }
       public SharpDX.Direct2D1.RenderTarget    RenderTarget { get; set; }
+
+      // chart scaling and selection; a backtest has no chart
+      public double MinValue { get; set; }
+      public double MaxValue { get; set; }
+      public bool IsSelected { get; set; }
+      public virtual void OnCalculateMinMax() { }
+      protected virtual System.Windows.Point[] OnGetSelectionPoints(NinjaTrader.Gui.Chart.ChartControl chartControl,
+                                                                    NinjaTrader.Gui.Chart.ChartScale chartScale) =>
+         System.Array.Empty<System.Windows.Point>();
    }
 
    public abstract class StrategyRenderBase : NinjaTrader.NinjaScript.StrategyBase
@@ -122,6 +131,15 @@ namespace NinjaTrader.Gui.NinjaScript
       public NinjaTrader.Gui.Chart.ChartBars   ChartBars   { get; set; }
       public NinjaTrader.Gui.Chart.ChartPanel  ChartPanel  { get; set; }
       public SharpDX.Direct2D1.RenderTarget    RenderTarget { get; set; }
+
+      // chart scaling and selection; a backtest has no chart
+      public double MinValue { get; set; }
+      public double MaxValue { get; set; }
+      public bool IsSelected { get; set; }
+      public virtual void OnCalculateMinMax() { }
+      protected virtual System.Windows.Point[] OnGetSelectionPoints(NinjaTrader.Gui.Chart.ChartControl chartControl,
+                                                                    NinjaTrader.Gui.Chart.ChartScale chartScale) =>
+         System.Array.Empty<System.Windows.Point>();
    }
 
    public abstract class MarketAnalyzerColumnRenderBase : NinjaTrader.NinjaScript.MarketAnalyzerColumnBase { }

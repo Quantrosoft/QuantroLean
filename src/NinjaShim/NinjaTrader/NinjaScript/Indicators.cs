@@ -453,6 +453,10 @@ namespace NinjaTrader.NinjaScript.Indicators
       public T GetValueAt(int barIndex)
          => (barIndex >= 0 && barIndex < _buf.Count) ? _buf[barIndex] : default;
 
+      /// <summary>NT8: whether the slot at absolute bar index <paramref name="barIndex"/> was written.</summary>
+      public bool IsValidDataPointAt(int barIndex)
+         => barIndex >= 0 && barIndex < _buf.Count && _valid[barIndex];
+
       public T this[int barsAgo]
       {
          get

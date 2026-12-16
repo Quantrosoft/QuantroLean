@@ -110,6 +110,9 @@ namespace NinjaTrader.NinjaScript.Strategies
          _runtime?.EnterShort(this, barsInProgress, quantity, signalName);
 
       public Order ExitLong() => ExitLong((int)DefaultQuantity, "", "");
+      public Order ExitLong(int quantity) => ExitLong(quantity, "", "");
+      // NT8: the single string is the entry signal the exit belongs to ("" = all entries)
+      public Order ExitLong(string fromEntrySignal) => ExitLong("", fromEntrySignal);
       public Order ExitLong(string signalName, string fromEntrySignal) =>
          ExitLong(_runtime?.OpenQuantityOf(fromEntrySignal) ?? 0, signalName, fromEntrySignal);
       public Order ExitLong(int quantity, string signalName, string fromEntrySignal) =>
@@ -119,6 +122,8 @@ namespace NinjaTrader.NinjaScript.Strategies
          _runtime?.ExitLong(this, barsInProgress, quantity, signalName, fromEntrySignal);
 
       public Order ExitShort() => ExitShort((int)DefaultQuantity, "", "");
+      public Order ExitShort(int quantity) => ExitShort(quantity, "", "");
+      public Order ExitShort(string fromEntrySignal) => ExitShort("", fromEntrySignal);
       public Order ExitShort(string signalName, string fromEntrySignal) =>
          ExitShort(_runtime?.OpenQuantityOf(fromEntrySignal) ?? 0, signalName, fromEntrySignal);
       public Order ExitShort(int quantity, string signalName, string fromEntrySignal) =>
@@ -145,8 +150,17 @@ namespace NinjaTrader.NinjaScript.Strategies
       public void SetProfitTarget(string fromEntrySignal, CalculationMode mode, double value) =>
          _runtime?.SetProfitTarget(this, fromEntrySignal, mode, value);
 
+      public void SetProfitTarget(CalculationMode mode, double value, bool isMIT) =>
+         _runtime?.SetProfitTarget(this, "", mode, value);
+
+      public void SetProfitTarget(string fromEntrySignal, CalculationMode mode, double value, bool isMIT) =>
+         _runtime?.SetProfitTarget(this, fromEntrySignal, mode, value);
+
       public void SetTrailStop(double currency) =>
          _runtime?.SetTrailStop(this, "", CalculationMode.Currency, currency, false);
+
+      public void SetTrailStop(CalculationMode mode, double value) =>
+         _runtime?.SetTrailStop(this, "", mode, value, false);
 
       public void SetTrailStop(string fromEntrySignal, CalculationMode mode, double value, bool isSimulatedStop) =>
          _runtime?.SetTrailStop(this, fromEntrySignal, mode, value, isSimulatedStop);

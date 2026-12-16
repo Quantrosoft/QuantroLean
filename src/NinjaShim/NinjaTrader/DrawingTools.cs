@@ -58,7 +58,8 @@ namespace NinjaTrader.NinjaScript.DrawingTools
 
    public enum TextPosition { TopLeft, TopRight, Center, BottomLeft, BottomRight }
 
-   public static class Draw
+   // partial: tools/NinjaCorpus adds the other Draw overloads of the local NinjaTrader installation as stubs
+   public static partial class Draw
    {
       public static Text Text(NinjaScriptBase owner, string tag, string text, int barsAgo, double y, Brush brush)
          => new Text { Tag = tag, DisplayText = text, TextBrush = brush };

@@ -71,6 +71,15 @@ namespace QuantroLean.NinjaShim
       public DateTime PendingTargetActiveTs;
       public DateTime StopTriggerTs = DateTime.MinValue;
       public NinjaTrader.Cbi.Order PendingExitOrder;
+
+      /// <summary>SetTrailStop: the stop follows the price at this distance (NaN = no trailing stop).</summary>
+      public double TrailDistance = double.NaN;
+      /// <summary>Exit orders at a price of the managed approach (ExitLongStopMarket, ExitLongLimit, ...): their level
+      /// (NaN = none), the primary bar they were (re)submitted on and whether they live until cancelled - otherwise
+      /// NT8 cancels them when the strategy does not submit them again on the next bar.</summary>
+      public double OrderStopPx = double.NaN, OrderLimitPx = double.NaN;
+      public int OrderStopBar, OrderLimitBar;
+      public bool OrderStopLive, OrderLimitLive;
    }
 
    /// <summary>
@@ -119,11 +128,14 @@ namespace QuantroLean.NinjaShim
       private readonly Dictionary<string, ShimPosition> _openPositions = new();
 
       private struct PendingProtection {
-         public double SlValue, TpValue;
-         public NinjaTrader.NinjaScript.Strategies.CalculationMode SlMode, TpMode;
-         public bool SlSet, TpSet;
+         public double SlValue, TpValue, TrailValue;
+         public NinjaTrader.NinjaScript.Strategies.CalculationMode SlMode, TpMode, TrailMode;
+         public bool SlSet, TpSet, TrailSet;
       }
+      // NT8: SetStopLoss / SetProfitTarget / SetTrailStop with a signal name apply to every entry of that name, without
+      // one to every entry; the values stay until they are set again (they are not used up by an entry).
       private readonly Dictionary<string, PendingProtection> _pendingProtection = new();
+      private PendingProtection _allProtection;
       public readonly List<ShimTrade> TradeLedger = new();
 
       public double OpenFloatingPoints(double lastPrice)
@@ -204,6 +216,14 @@ namespace QuantroLean.NinjaShim
          // strategy holds NtOrder and gets OnOrderUpdate/OnExecutionUpdate on it.
          public bool   RaiseOrderEvents;
          public bool   CheckMarketableNext;
+         // managed stop entries (EnterLongStopMarket, ...) wait here too: IsStop = triggered by a trade at or beyond
+         // LimitPrice (the stop price) and filled at that trade's price
+         public bool   IsStop;
+         // the managed approach: the signal name the strategy gave (empty = the default entry of its direction), the
+         // primary bar of the last (re)submission and whether the order lives until cancelled
+         public string RequestedSignal;
+         public int    SubmitBar;
+         public bool   LiveUntilCancelled = true;
       }
       private readonly List<PendingLimit> _pendingLimits = new();
       private readonly HashSet<string> _limitOrigin = new();
@@ -577,6 +597,7 @@ namespace QuantroLean.NinjaShim
             FromDate    = bars.FromDate,
             ToDate      = bars.ToDate,
             IsResetOnNewTradingDay = isResetOnNewTradingDay,
+            LocalWallTimes = bars.LocalWallTimes,
             TradingHours = NewSessionTradingHours(),   // [NO-UTC-DEFAULT] was `?? TimeZoneInfo.Utc`
          };
          // The strategy series inherits the same session settings so that a
@@ -829,6 +850,7 @@ namespace QuantroLean.NinjaShim
             catch (Exception ex) { LogShimError(ns, "OnBarUpdate", ex); }
             ns.IsFirstTickOfBar = false;   // clear for secondary + per-tick OnMarketData passes
          }
+         ExpireManagedOrders();   // orders of the managed approach the strategy did not submit again on this bar
       }
 
       public void PumpTick(ShimTick t, string symbol = null)
@@ -1399,18 +1421,31 @@ namespace QuantroLean.NinjaShim
                var side = pos.IsLong ? t.Bid : t.Ask;
                if (side > 0) trigPx = side;
             }
-            bool stopHit = pos.IsLong ? (slLive && trigPx <= pos.StopLossPx) : (slLive && trigPx >= pos.StopLossPx);
+            // SetTrailStop: the stop follows every new extreme of the trade price at its distance
+            if (!double.IsNaN(pos.TrailDistance) && t.IsLast && t.Price > 0)
+            {
+               var trail = pos.IsLong ? t.Price - pos.TrailDistance : t.Price + pos.TrailDistance;
+               if (pos.IsLong ? trail > pos.StopLossPx : trail < pos.StopLossPx) pos.StopLossPx = trail;
+            }
+            // the exit orders at a price of the managed approach (ExitAtPrice) work beside the stop / target
+            double slPx = pos.StopLossPx, tpPx = pos.TakeProfitPx;
+            string slReason = "SL", tpReason = "TP";
+            if (!double.IsNaN(pos.OrderStopPx) && (pos.IsLong ? pos.OrderStopPx > slPx : pos.OrderStopPx < slPx))
+            { slPx = pos.OrderStopPx; slReason = "Stop"; }
+            if (!double.IsNaN(pos.OrderLimitPx) && (pos.IsLong ? pos.OrderLimitPx < tpPx : pos.OrderLimitPx > tpPx))
+            { tpPx = pos.OrderLimitPx; tpReason = "Limit"; }
+            bool stopHit = pos.IsLong ? (slLive && trigPx <= slPx) : (slLive && trigPx >= slPx);
             if (stopHit)
             {
                // [NEXT-EVENT-FILL] on the grid the stop is only TRIGGERED here; its market order fills on
                // the next market data event at that event's price (FillTriggeredStops). Off the grid the
                // level is booked at once, as before.
                if (Nt8SecondGrid) { pos.StopTriggerTs = t.Ts; continue; }
-               reason = "SL"; exitPx = pos.StopLossPx;
+               reason = slReason; exitPx = slPx;
             }
-            else if (pos.IsLong ? (tpLive && trigPx >= pos.TakeProfitPx) : (tpLive && trigPx <= pos.TakeProfitPx))
+            else if (pos.IsLong ? (tpLive && trigPx >= tpPx) : (tpLive && trigPx <= tpPx))
             {
-               reason = "TP"; exitPx = pos.TakeProfitPx;
+               reason = tpReason; exitPx = tpPx;
             }
             if (reason != null)
                BookExit(label, pos, reason, exitPx, t.Ts, ref slTpClose, ref nt8Exits);
@@ -1518,7 +1553,7 @@ namespace QuantroLean.NinjaShim
       /// <summary>the order whose fill closes the position: a market exit the strategy submitted itself,
       /// else the bracket leg the reason names.</summary>
       private static Order ExitLegFor(ShimPosition pos, string reason)
-         => pos.PendingExitOrder ?? (reason == "SL" ? pos.StopOrder : pos.TargetOrder);
+         => pos.PendingExitOrder ?? (reason == "SL" || reason == "Stop" ? pos.StopOrder : pos.TargetOrder);
 
       // ---- Output forwarders -----------------------------------------------
       public void Print(NinjaScriptBase from, string msg)
@@ -1621,6 +1656,7 @@ namespace QuantroLean.NinjaShim
             BarsPeriod = new NinjaTrader.Data.BarsPeriod { BarsPeriodType = type, Value = value },
             FromDate   = _bars?.FromDate ?? default,
             ToDate     = _bars?.ToDate ?? default,
+            LocalWallTimes = Nt8LocalBarTimes,
             TradingHours = NewSessionTradingHours(),   // [NO-UTC-DEFAULT] the session of every series from the one source
          };
          BarStream secStream;
@@ -1635,6 +1671,7 @@ namespace QuantroLean.NinjaShim
                BarsPeriod = new NinjaTrader.Data.BarsPeriod
                             { BarsPeriodType = type, Value = value },
                IsResetOnNewTradingDay = true,
+               LocalWallTimes = secBars.LocalWallTimes,
                // [NO-UTC-DEFAULT] was `_bars?.TradingHours ?? new TradingHours()` (UTC midnight); secBars now
                // carries the real session hours (NewSessionTradingHours).
                TradingHours = secBars.TradingHours,
@@ -1898,10 +1935,107 @@ namespace QuantroLean.NinjaShim
             : inDirection >= perDirection;
       }
 
+      /// <summary>NT8's managed approach: an entry against an open position first closes that position with a
+      /// market order named "Close position", then enters (the reversal of EnterLong / EnterShort).</summary>
+      private void CloseOpposite(NinjaScriptBase from, int bip, bool enteringLong, double price = double.NaN)
+      {
+         var opposite = new List<ShimPosition>();
+         foreach (var p in _openPositions.Values)
+            if (p.IsLong != enteringLong) opposite.Add(p);
+         foreach (var p in opposite)
+            if (enteringLong) ExitShort(from, bip, p.Quantity, "Close position", p.SignalName, price);
+            else              ExitLong(from, bip, p.Quantity, "Close position", p.SignalName, price);
+      }
+
+      /// <summary>Protection of a new position: the values set for every entry (SetStopLoss etc. without a signal
+      /// name), overlaid by the values set for its signal name. A stop loss takes precedence over a trailing stop,
+      /// as in NT8.</summary>
+      private void ApplyProtection(ShimPosition pos, bool has, PendingProtection own)
+      {
+         var pp = _allProtection;
+         if (has)
+         {
+            if (own.SlSet) { pp.SlSet = true; pp.SlMode = own.SlMode; pp.SlValue = own.SlValue; }
+            if (own.TpSet) { pp.TpSet = true; pp.TpMode = own.TpMode; pp.TpValue = own.TpValue; }
+            if (own.TrailSet) { pp.TrailSet = true; pp.TrailMode = own.TrailMode; pp.TrailValue = own.TrailValue; }
+         }
+         if (pp.SlSet)
+            pos.StopLossPx = ResolveStopPrice(pos, pp.SlMode, pp.SlValue, isLossSide: true);
+         else if (pp.TrailSet)
+         {
+            pos.StopLossPx = ResolveStopPrice(pos, pp.TrailMode, pp.TrailValue, isLossSide: true);
+            pos.TrailDistance = Math.Abs(pos.EntryPrice - pos.StopLossPx);
+         }
+         if (pp.TpSet)
+            pos.TakeProfitPx = ResolveStopPrice(pos, pp.TpMode, pp.TpValue, isLossSide: false);
+      }
+
+      /// <summary>The managed approach's exit orders at a price (ExitLongStopMarket, ExitLongLimit, ExitLongStopLimit
+      /// and the short ones): they work on the open positions of their direction (all of them, or the entry named by
+      /// fromEntrySignal) until the position closes or, unless they live until cancelled, the strategy does not
+      /// submit them again on the next bar. A stop-limit exit is handled as its stop.</summary>
+      public Order ExitAtPrice(NinjaScriptBase from, bool exitsLong, bool isStop, double price, string signalName,
+                               string fromEntrySignal, bool liveUntilCancelled)
+      {
+         foreach (var p in _openPositions.Values)
+         {
+            if (p.IsLong != exitsLong) continue;
+            if (!string.IsNullOrEmpty(fromEntrySignal) && p.SignalName != fromEntrySignal) continue;
+            if (isStop) { p.OrderStopPx = price; p.OrderStopBar = ClosedBarIndex; p.OrderStopLive = liveUntilCancelled; }
+            else { p.OrderLimitPx = price; p.OrderLimitBar = ClosedBarIndex; p.OrderLimitLive = liveUntilCancelled; }
+         }
+         return new Order
+         {
+            OrderAction = exitsLong ? OrderAction.Sell : OrderAction.BuyToCover,
+            OrderType = isStop ? OrderType.StopMarket : OrderType.Limit,
+            LimitPrice = isStop ? 0 : price, StopPrice = isStop ? price : 0,
+            SignalName = signalName, Name = signalName, FromEntrySignal = fromEntrySignal,
+            Instrument = DefaultInstrument, OrderState = OrderState.Working, Time = Now,
+         };
+      }
+
+      /// <summary>NT8 cancels a working order of the managed approach that is not live until cancelled when the
+      /// strategy does not submit it again while processing the next bar: called after OnBarUpdate of a primary bar.</summary>
+      private void ExpireManagedOrders()
+      {
+         int bar = ClosedBarIndex;
+         for (int i = _pendingLimits.Count - 1; i >= 0; i--)
+         {
+            var w = _pendingLimits[i];
+            if (w.LiveUntilCancelled || w.SubmitBar >= bar) continue;
+            _pendingLimits.RemoveAt(i);
+            w.NtOrder.OrderState = OrderState.Cancelled;
+            FireOrderUpdate(w.Owner, w.NtOrder, OrderState.Cancelled, 0, 0);
+         }
+         foreach (var p in _openPositions.Values)
+         {
+            if (!double.IsNaN(p.OrderStopPx) && !p.OrderStopLive && p.OrderStopBar < bar) p.OrderStopPx = double.NaN;
+            if (!double.IsNaN(p.OrderLimitPx) && !p.OrderLimitLive && p.OrderLimitBar < bar) p.OrderLimitPx = double.NaN;
+         }
+      }
+
+      /// <summary>Bars since the last entry (exit) execution of the primary series, of all entries or of the named one;
+      /// -1 when there was none. executionsAgo counts back over earlier executions (0 = the last).</summary>
+      public int BarsSinceExecution(bool entry, string signalName, int executionsAgo)
+      {
+         var bars = new List<int>();
+         foreach (var tr in TradeLedger)
+            if (string.IsNullOrEmpty(signalName) || tr.SignalName == signalName)
+               bars.Add(entry ? tr.EntryBarIdx : tr.ExitBarIdx);
+         if (entry)
+            foreach (var p in _openPositions.Values)
+               if (string.IsNullOrEmpty(signalName) || p.SignalName == signalName)
+                  bars.Add(p.EntryBarIdx);
+         if (bars.Count <= executionsAgo) return -1;
+         bars.Sort();
+         return Math.Max(0, ClosedBarIndex - bars[bars.Count - 1 - Math.Max(0, executionsAgo)]);
+      }
+
       public Order EnterLong(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterLongCallCount++;
          if (EntryBlocked(from, isLong: true, sig)) return null;   // NT8 EntriesPerDirection / EntryHandling of the strategy
+         CloseOpposite(from, bip, enteringLong: true);
          LogPositionsSnapshot(from, $"EnterLong sig='{sig}'");
          var label = string.IsNullOrEmpty(sig) ? $"long_{TradeLedger.Count + 1}" : sig;
          EnqueuePendingEntry(label, isLong: true, qty);
@@ -1922,6 +2056,7 @@ namespace QuantroLean.NinjaShim
       {
          EnterShortCallCount++;
          if (EntryBlocked(from, isLong: false, sig)) return null;  // NT8 EntriesPerDirection / EntryHandling of the strategy
+         CloseOpposite(from, bip, enteringLong: false);
          LogPositionsSnapshot(from, $"EnterShort sig='{sig}'");
          var label = string.IsNullOrEmpty(sig) ? $"short_{TradeLedger.Count + 1}" : sig;
          EnqueuePendingEntry(label, isLong: false, qty);
@@ -1957,9 +2092,8 @@ namespace QuantroLean.NinjaShim
          };
          if (_pendingProtection.TryGetValue(label, out var pp))
          {
-            entry.Protection    = pp;
+            entry.Protection    = pp;   // NT8: the values stay for the next entry of this name as well
             entry.HasProtection = true;
-            _pendingProtection.Remove(label);
          }
          _pendingEntries.Enqueue(entry);
          _lastEnqueuedEntry = entry;
@@ -2037,13 +2171,7 @@ namespace QuantroLean.NinjaShim
                StopLossPx   = p.IsLong ? -FAR_PRICE :  FAR_PRICE,
                TakeProfitPx = p.IsLong ?  FAR_PRICE : -FAR_PRICE,
             };
-            if (p.HasProtection)
-            {
-               if (p.Protection.SlSet)
-                  pos.StopLossPx   = ResolveStopPrice(pos, p.Protection.SlMode, p.Protection.SlValue, isLossSide: true);
-               if (p.Protection.TpSet)
-                  pos.TakeProfitPx = ResolveStopPrice(pos, p.Protection.TpMode, p.Protection.TpValue, isLossSide: false);
-            }
+            ApplyProtection(pos, p.HasProtection, p.Protection);
             _openPositions[p.SignalName] = pos;
             pos.EntryOrder       = p.NtOrder;
             pos.Owner            = p.Owner;
@@ -2071,10 +2199,20 @@ namespace QuantroLean.NinjaShim
          }
       }
 
-      public Order EnterLongLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig)
-         => EnterLimitImpl(from, qty, limitPrice, isLong: true, sig);
-      public Order EnterShortLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig)
-         => EnterLimitImpl(from, qty, limitPrice, isLong: false, sig);
+      public Order EnterLongLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig,
+                                  bool liveUntilCancelled = true)
+         => EnterLimitImpl(from, qty, limitPrice, isLong: true, sig, liveUntilCancelled: liveUntilCancelled);
+      public Order EnterShortLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig,
+                                   bool liveUntilCancelled = true)
+         => EnterLimitImpl(from, qty, limitPrice, isLong: false, sig, liveUntilCancelled: liveUntilCancelled);
+      /// <summary>Stop entries of the managed approach (EnterLongStopMarket, EnterShortStopMarket; a stop-limit entry
+      /// is handled as its stop).</summary>
+      public Order EnterLongStop(NinjaScriptBase from, int bip, int qty, double stopPrice, string sig,
+                                 bool liveUntilCancelled)
+         => EnterLimitImpl(from, qty, stopPrice, isLong: true, sig, isStop: true, liveUntilCancelled: liveUntilCancelled);
+      public Order EnterShortStop(NinjaScriptBase from, int bip, int qty, double stopPrice, string sig,
+                                  bool liveUntilCancelled)
+         => EnterLimitImpl(from, qty, stopPrice, isLong: false, sig, isStop: true, liveUntilCancelled: liveUntilCancelled);
 
       private void LimitJournal(string what, DateTime ts, bool isLong, double limit, string sig, string extra = "", NinjaScriptBase from = null)
       {
@@ -2086,8 +2224,27 @@ namespace QuantroLean.NinjaShim
       }
 
       private Order EnterLimitImpl(NinjaScriptBase from, int qty, double limitPrice, bool isLong, string sig,
-                                   string oco = null, bool raiseOrderEvents = false)
+                                   string oco = null, bool raiseOrderEvents = false, bool isStop = false,
+                                   bool liveUntilCancelled = true)
       {
+         if (!raiseOrderEvents && !liveUntilCancelled)
+         {
+            // NT8's managed approach: submitting an entry of the same direction, type and signal name again changes
+            // the working order (its price) and keeps it alive for one more bar instead of placing a second one
+            // (orders that live until cancelled keep their earlier handling here: a second one is refused)
+            var reqSig = sig ?? "";
+            foreach (var w in _pendingLimits)
+               if (!w.RaiseOrderEvents && !w.LiveUntilCancelled && w.IsLong == isLong && w.IsStop == isStop
+                   && w.RequestedSignal == reqSig)
+               {
+                  w.LimitPrice = limitPrice;
+                  w.Quantity = qty;
+                  w.SubmitBar = ClosedBarIndex;
+                  w.LiveUntilCancelled = liveUntilCancelled;
+                  if (isStop) w.NtOrder.StopPrice = limitPrice; else w.NtOrder.LimitPrice = limitPrice;
+                  return w.NtOrder;
+               }
+         }
          if (EntryBlocked(from, isLong, sig))      // NT8 EntriesPerDirection / EntryHandling of the strategy
          {
             LimitJournal("blocked", Now, isLong, limitPrice, sig,
@@ -2099,11 +2256,12 @@ namespace QuantroLean.NinjaShim
          var ntOrder = new Order
          {
             OrderAction = isLong ? OrderAction.Buy : OrderAction.SellShort,
-            OrderType   = OrderType.Limit,
+            OrderType   = isStop ? OrderType.StopMarket : OrderType.Limit,
             Quantity    = qty,
             SignalName  = label,
             Name        = label,
-            LimitPrice  = limitPrice,
+            LimitPrice  = isStop ? 0 : limitPrice,
+            StopPrice   = isStop ? limitPrice : 0,
             Oco         = oco,
             Instrument  = DefaultInstrument,
             OrderState  = OrderState.Working,
@@ -2114,11 +2272,13 @@ namespace QuantroLean.NinjaShim
             SignalName = label, IsLong = isLong, Quantity = qty,
             LimitPrice = limitPrice, SubmitTs = Now, ActiveTs = ActivationFor(Now), NtOrder = ntOrder, Owner = from,
             RaiseOrderEvents = raiseOrderEvents,
-            CheckMarketableNext = Nt8SecondGrid,   // [NEXT-EVENT-FILL] the next tick decides
+            CheckMarketableNext = Nt8SecondGrid && !isStop,   // [NEXT-EVENT-FILL] the next tick decides
+            IsStop = isStop, RequestedSignal = sig ?? "", SubmitBar = ClosedBarIndex,
+            LiveUntilCancelled = raiseOrderEvents || liveUntilCancelled,
          };
          if (_pendingProtection.TryGetValue(label, out var pp))
          {
-            pl.Protection = pp; pl.HasProtection = true; _pendingProtection.Remove(label);
+            pl.Protection = pp; pl.HasProtection = true;   // NT8: the values stay for the next entry of this name
          }
          _pendingLimits.Add(pl);
          LimitJournal("submit", Now, isLong, limitPrice, label, $"active={pl.ActiveTs:HH:mm:ss.fff}", from);
@@ -2137,6 +2297,17 @@ namespace QuantroLean.NinjaShim
             if (OrderActivationInUse ? t.Ts < pl.ActiveTs : t.Ts <= pl.SubmitTs) continue;
             bool hit;
             double fillPx = pl.LimitPrice;
+            if (pl.IsStop)
+            {
+               // a stop entry becomes a market order at the first trade at or beyond its stop price and fills there
+               hit = t.IsLast && t.Price > 0
+                     && (pl.IsLong ? t.Price >= pl.LimitPrice - TickSizeEpsilon : t.Price <= pl.LimitPrice + TickSizeEpsilon);
+               if (!hit) continue;
+               fillPx = t.Price;
+               _pendingLimits.RemoveAt(i);
+               FillPendingLimit(pl, t, fillPx);
+               continue;
+            }
             if (QuoteDrivenExecution)
             {
                hit = pl.IsLong ? (t.Ask > 0 && t.Ask <= pl.LimitPrice)
@@ -2207,6 +2378,8 @@ namespace QuantroLean.NinjaShim
       /// at the next event's price). The caller has already removed `pl` from _pendingLimits.</summary>
       private void FillPendingLimit(PendingLimit pl, ShimTick t, double fillPx)
       {
+         // the managed approach reverses: an entry against an open position closes it when the entry fills
+         if (!pl.RaiseOrderEvents) CloseOpposite(pl.Owner, 0, enteringLong: pl.IsLong, price: fillPx);
          var pos = new ShimPosition
          {
             SignalName   = pl.SignalName,
@@ -2219,13 +2392,7 @@ namespace QuantroLean.NinjaShim
             StopLossPx   = pl.IsLong ? -FAR_PRICE :  FAR_PRICE,
             TakeProfitPx = pl.IsLong ?  FAR_PRICE : -FAR_PRICE,
          };
-         if (pl.HasProtection)
-         {
-            if (pl.Protection.SlSet)
-               pos.StopLossPx   = ResolveStopPrice(pos, pl.Protection.SlMode, pl.Protection.SlValue, isLossSide: true);
-            if (pl.Protection.TpSet)
-               pos.TakeProfitPx = ResolveStopPrice(pos, pl.Protection.TpMode, pl.Protection.TpValue, isLossSide: false);
-         }
+         ApplyProtection(pos, pl.HasProtection, pl.Protection);
          pos.EntryOrder = pl.NtOrder; pos.Owner = pl.Owner; pos.RaiseOrderEvents = pl.RaiseOrderEvents;
          _openPositions[pl.SignalName] = pos;
          _limitOrigin.Add(pl.SignalName);
@@ -2393,13 +2560,23 @@ namespace QuantroLean.NinjaShim
          if (mpChanged) RaiseHostedPositionUpdates(net, lastEntry, newMp);
       }
 
-      public Order ExitLong(NinjaScriptBase from, int bip, int qty, string sig, string fes)
+      public Order ExitLong(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
+         if (string.IsNullOrEmpty(fes) && FindOpenSignal(isLong: true).Length > 0)
+         {
+            // NT8: an exit without fromEntrySignal closes the whole long position, every entry of it
+            Order last = null;
+            var labels = new List<string>();
+            foreach (var p in _openPositions.Values) if (p.IsLong) labels.Add(p.SignalName);
+            foreach (var l in labels)
+               last = ExitLong(from, bip, _openPositions[l].Quantity, string.IsNullOrEmpty(sig) ? "Exit" : sig, l, price);
+            return last;
+         }
          bool had = _openPositions.TryGetValue(fes ?? "", out var pos);
          double px = 0;
          if (had)
          {
-            px = FillPx(isBuy: false);
+            px = double.IsNaN(price) ? FillPx(isBuy: false) : price;
             TradeLedger.Add(new ShimTrade
             {
                Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
@@ -2421,13 +2598,23 @@ namespace QuantroLean.NinjaShim
          return new Order { OrderAction = OrderAction.Sell, Quantity = qty, SignalName = sig, FromEntrySignal = fes };
       }
 
-      public Order ExitShort(NinjaScriptBase from, int bip, int qty, string sig, string fes)
+      public Order ExitShort(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
+         if (string.IsNullOrEmpty(fes) && FindOpenSignal(isLong: false).Length > 0)
+         {
+            // NT8: an exit without fromEntrySignal closes the whole short position, every entry of it
+            Order last = null;
+            var labels = new List<string>();
+            foreach (var p in _openPositions.Values) if (!p.IsLong) labels.Add(p.SignalName);
+            foreach (var l in labels)
+               last = ExitShort(from, bip, _openPositions[l].Quantity, string.IsNullOrEmpty(sig) ? "Exit" : sig, l, price);
+            return last;
+         }
          bool had = _openPositions.TryGetValue(fes ?? "", out var pos);
          double px = 0;
          if (had)
          {
-            px = FillPx(isBuy: true);
+            px = double.IsNaN(price) ? FillPx(isBuy: true) : price;
             TradeLedger.Add(new ShimTrade
             {
                Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
@@ -2454,41 +2641,74 @@ namespace QuantroLean.NinjaShim
       // do NOT submit a separate Lean StopMarketOrder/LimitOrder.
       // CheckOpenPositionsExit enforces SL/TP on every tick and emits an
       // ExitLong/ExitShort MarketOrder when hit.
+      // NT8: the values are kept for the next entries of that signal name (empty = every entry) and change the stop /
+      // target of the open positions it names at once.
       public void SetStopLoss(NinjaScriptBase from, string fromSig,
          NinjaTrader.NinjaScript.Strategies.CalculationMode mode, double value, bool isSimulated)
       {
-         if (string.IsNullOrEmpty(fromSig)) return;
+         if (string.IsNullOrEmpty(fromSig))
+         {
+            _allProtection.SlValue = value; _allProtection.SlMode = mode; _allProtection.SlSet = true;
+            foreach (var open in _openPositions.Values)
+            {
+               open.StopLossPx = ResolveStopPrice(open, mode, value, isLossSide: true);
+               open.TrailDistance = double.NaN;
+            }
+            return;
+         }
+         _pendingProtection.TryGetValue(fromSig, out var p);
+         p.SlValue = value; p.SlMode = mode; p.SlSet = true;
+         _pendingProtection[fromSig] = p;
          if (_openPositions.TryGetValue(fromSig, out var pos))
          {
             pos.StopLossPx = ResolveStopPrice(pos, mode, value, isLossSide: true);
-         }
-         else
-         {
-            _pendingProtection.TryGetValue(fromSig, out var p);
-            p.SlValue = value; p.SlMode = mode; p.SlSet = true;
-            _pendingProtection[fromSig] = p;
+            pos.TrailDistance = double.NaN;
          }
       }
 
       public void SetProfitTarget(NinjaScriptBase from, string fromSig,
          NinjaTrader.NinjaScript.Strategies.CalculationMode mode, double value)
       {
-         if (string.IsNullOrEmpty(fromSig)) return;
+         if (string.IsNullOrEmpty(fromSig))
+         {
+            _allProtection.TpValue = value; _allProtection.TpMode = mode; _allProtection.TpSet = true;
+            foreach (var open in _openPositions.Values)
+               open.TakeProfitPx = ResolveStopPrice(open, mode, value, isLossSide: false);
+            return;
+         }
+         _pendingProtection.TryGetValue(fromSig, out var p);
+         p.TpValue = value; p.TpMode = mode; p.TpSet = true;
+         _pendingProtection[fromSig] = p;
          if (_openPositions.TryGetValue(fromSig, out var pos))
-         {
             pos.TakeProfitPx = ResolveStopPrice(pos, mode, value, isLossSide: false);
-         }
-         else
-         {
-            _pendingProtection.TryGetValue(fromSig, out var p);
-            p.TpValue = value; p.TpMode = mode; p.TpSet = true;
-            _pendingProtection[fromSig] = p;
-         }
       }
 
+      /// <summary>NT8's trailing stop: starts at the stop SetStopLoss would place and follows every new extreme of the
+      /// price at that distance (a stop loss of the same entry takes precedence).</summary>
       public void SetTrailStop(NinjaScriptBase from, string fromSig,
          NinjaTrader.NinjaScript.Strategies.CalculationMode mode, double value, bool isSimulated)
-         => SetStopLoss(from, fromSig, mode, value, isSimulated);   // simplest impl
+      {
+         void Trail(ShimPosition open)
+         {
+            var level = ResolveStopPrice(open, mode, value, isLossSide: true);
+            var distance = Math.Abs(open.EntryPrice - level);
+            open.TrailDistance = distance;
+            var fromLast = open.IsLong ? LastPrice - distance : LastPrice + distance;
+            if (LastPrice > 0 && (open.IsLong ? fromLast > open.StopLossPx : fromLast < open.StopLossPx))
+               open.StopLossPx = fromLast;
+         }
+         if (string.IsNullOrEmpty(fromSig))
+         {
+            _allProtection.TrailValue = value; _allProtection.TrailMode = mode; _allProtection.TrailSet = true;
+            foreach (var open in _openPositions.Values)
+               if (!_allProtection.SlSet) Trail(open);
+            return;
+         }
+         _pendingProtection.TryGetValue(fromSig, out var p);
+         p.TrailValue = value; p.TrailMode = mode; p.TrailSet = true;
+         _pendingProtection[fromSig] = p;
+         if (_openPositions.TryGetValue(fromSig, out var pos) && !p.SlSet) Trail(pos);
+      }
 
       private double ResolveStopPrice(ShimPosition pos,
          NinjaTrader.NinjaScript.Strategies.CalculationMode mode, double value, bool isLossSide)
@@ -2516,10 +2736,17 @@ namespace QuantroLean.NinjaShim
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Ticks:
                return pos.EntryPrice + sign * value * tickSize;
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Currency:
-               // value is currency; per-tick currency = tickSize * pointValue
-               return pos.EntryPrice + sign * value;
+            {
+               // value is the profit / loss of the position in the account currency: price distance =
+               // value / (quantity * point value)
+               double pointValue = DefaultInstrument.MasterInstrument.PointValue;
+               double units = Math.Max(1, pos.Quantity) * (pointValue > 0 ? pointValue : 1.0);
+               return pos.EntryPrice + sign * value / units;
+            }
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Percent:
-               return pos.EntryPrice * (1.0 + sign * value / 100.0);
+               // a fraction of the entry price: 0.01 = 1 % (NT8's own Strategy Generator steps its percent stops by
+               // 0.0025 = 0.25 %, Optimizers/@StrategyGenerator.cs)
+               return pos.EntryPrice * (1.0 + sign * value);
             default:
                return pos.EntryPrice + sign * value * tickSize;
          }

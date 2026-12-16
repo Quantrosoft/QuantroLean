@@ -71,7 +71,11 @@ namespace NinjaTrader.NinjaScript
 
       public TimeZoneInfo PlatformTimeZoneInfo { get; set; } = TimeZoneInfo.Utc;
       public bool IsOverlay { get; set; }
+      public bool IsChartOnly { get; set; }
       public bool IsAutoScale { get; set; } = true;
+      // chart price-marker text; nothing is drawn in a backtest
+      public virtual string FormatPriceMarker(double price) =>
+         price.ToString(System.Globalization.CultureInfo.InvariantCulture);
       public bool DisplayInDataBox { get; set; } = true;
       public bool DrawOnPricePanel { get; set; }
       public bool IsSuspendedWhileInactive { get; set; }

@@ -105,17 +105,107 @@ namespace NinjaTrader.NinjaScript.Strategies
 {
    public partial class Strategy
    {
-      public Order EnterLongLimit(double limitPrice)                                        => _runtime?.EnterLongLimit(this, 0, (int)DefaultQuantity, limitPrice, "");
-      public Order EnterLongLimit(int quantity, double limitPrice, string signalName)       => _runtime?.EnterLongLimit(this, 0, quantity, limitPrice, signalName);
+      // ---- Managed approach: entries at a price -----------------------------------------------------------------
+      // Without isLiveUntilCancelled an order lives for the bar it is submitted on: NT8 cancels it when the strategy
+      // does not submit it again while processing the next bar (ShimRuntime.ExpireManagedOrders).
+      public Order EnterLongLimit(double limitPrice)                                        => EnterLongLimit(0, false, (int)DefaultQuantity, limitPrice, "");
+      public Order EnterLongLimit(double limitPrice, string signalName)                     => EnterLongLimit(0, false, (int)DefaultQuantity, limitPrice, signalName);
+      public Order EnterLongLimit(int quantity, double limitPrice)                          => EnterLongLimit(0, false, quantity, limitPrice, "");
+      public Order EnterLongLimit(int quantity, double limitPrice, string signalName)       => EnterLongLimit(0, false, quantity, limitPrice, signalName);
       public Order EnterLongLimit(int barsInProgress, bool isLiveUntilCancelled,
-                                  int quantity, double limitPrice, string signalName)      => _runtime?.EnterLongLimit(this, barsInProgress, quantity, limitPrice, signalName);
-      public Order EnterShortLimit(double limitPrice)                                       => _runtime?.EnterShortLimit(this, 0, (int)DefaultQuantity, limitPrice, "");
-      public Order EnterShortLimit(int quantity, double limitPrice, string signalName)      => _runtime?.EnterShortLimit(this, 0, quantity, limitPrice, signalName);
+                                  int quantity, double limitPrice, string signalName)      => _runtime?.EnterLongLimit(this, barsInProgress, quantity, limitPrice, signalName, isLiveUntilCancelled);
+      public Order EnterShortLimit(double limitPrice)                                       => EnterShortLimit(0, false, (int)DefaultQuantity, limitPrice, "");
+      public Order EnterShortLimit(double limitPrice, string signalName)                    => EnterShortLimit(0, false, (int)DefaultQuantity, limitPrice, signalName);
+      public Order EnterShortLimit(int quantity, double limitPrice)                         => EnterShortLimit(0, false, quantity, limitPrice, "");
+      public Order EnterShortLimit(int quantity, double limitPrice, string signalName)      => EnterShortLimit(0, false, quantity, limitPrice, signalName);
       public Order EnterShortLimit(int barsInProgress, bool isLiveUntilCancelled,
-                                   int quantity, double limitPrice, string signalName)     => _runtime?.EnterShortLimit(this, barsInProgress, quantity, limitPrice, signalName);
+                                   int quantity, double limitPrice, string signalName)     => _runtime?.EnterShortLimit(this, barsInProgress, quantity, limitPrice, signalName, isLiveUntilCancelled);
 
-      public Order EnterLongStopMarket (int quantity, double stopPrice, string signalName)  => _runtime?.EnterLong(this, 0, quantity, signalName);
-      public Order EnterShortStopMarket(int quantity, double stopPrice, string signalName)  => _runtime?.EnterShort(this, 0, quantity, signalName);
+      public Order EnterLongStopMarket(double stopPrice)                                    => EnterLongStopMarket(0, false, (int)DefaultQuantity, stopPrice, "");
+      public Order EnterLongStopMarket(double stopPrice, string signalName)                 => EnterLongStopMarket(0, false, (int)DefaultQuantity, stopPrice, signalName);
+      public Order EnterLongStopMarket(int quantity, double stopPrice)                      => EnterLongStopMarket(0, false, quantity, stopPrice, "");
+      public Order EnterLongStopMarket(int quantity, double stopPrice, string signalName)   => EnterLongStopMarket(0, false, quantity, stopPrice, signalName);
+      public Order EnterLongStopMarket(int barsInProgress, bool isLiveUntilCancelled,
+                                       int quantity, double stopPrice, string signalName) => _runtime?.EnterLongStop(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
+      public Order EnterShortStopMarket(double stopPrice)                                   => EnterShortStopMarket(0, false, (int)DefaultQuantity, stopPrice, "");
+      public Order EnterShortStopMarket(double stopPrice, string signalName)                => EnterShortStopMarket(0, false, (int)DefaultQuantity, stopPrice, signalName);
+      public Order EnterShortStopMarket(int quantity, double stopPrice)                     => EnterShortStopMarket(0, false, quantity, stopPrice, "");
+      public Order EnterShortStopMarket(int quantity, double stopPrice, string signalName)  => EnterShortStopMarket(0, false, quantity, stopPrice, signalName);
+      public Order EnterShortStopMarket(int barsInProgress, bool isLiveUntilCancelled,
+                                        int quantity, double stopPrice, string signalName) => _runtime?.EnterShortStop(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
+
+      // a stop-limit entry is handled as its stop (filled at the trade that reaches the stop price)
+      public Order EnterLongStopLimit(double limitPrice, double stopPrice)                  => EnterLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "");
+      public Order EnterLongStopLimit(double limitPrice, double stopPrice, string signalName) => EnterLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, signalName);
+      public Order EnterLongStopLimit(int quantity, double limitPrice, double stopPrice)    => EnterLongStopLimit(0, false, quantity, limitPrice, stopPrice, "");
+      public Order EnterLongStopLimit(int quantity, double limitPrice, double stopPrice, string signalName) => EnterLongStopLimit(0, false, quantity, limitPrice, stopPrice, signalName);
+      public Order EnterLongStopLimit(int barsInProgress, bool isLiveUntilCancelled, int quantity, double limitPrice,
+                                      double stopPrice, string signalName)                 => _runtime?.EnterLongStop(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
+      public Order EnterShortStopLimit(double limitPrice, double stopPrice)                 => EnterShortStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "");
+      public Order EnterShortStopLimit(double limitPrice, double stopPrice, string signalName) => EnterShortStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, signalName);
+      public Order EnterShortStopLimit(int quantity, double limitPrice, double stopPrice)   => EnterShortStopLimit(0, false, quantity, limitPrice, stopPrice, "");
+      public Order EnterShortStopLimit(int quantity, double limitPrice, double stopPrice, string signalName) => EnterShortStopLimit(0, false, quantity, limitPrice, stopPrice, signalName);
+      public Order EnterShortStopLimit(int barsInProgress, bool isLiveUntilCancelled, int quantity, double limitPrice,
+                                       double stopPrice, string signalName)                => _runtime?.EnterShortStop(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
+
+      // ---- Managed approach: exits at a price ------------------------------------------------------------------
+      // They work on the open position of their direction (all entries, or the one named by fromEntrySignal); the
+      // quantity is the whole entry (ShimRuntime.ExitAtPrice).
+      public Order ExitLongLimit(double limitPrice)                                         => ExitLongLimit(0, false, (int)DefaultQuantity, limitPrice, "", "");
+      public Order ExitLongLimit(int quantity, double limitPrice)                           => ExitLongLimit(0, false, quantity, limitPrice, "", "");
+      public Order ExitLongLimit(double limitPrice, string fromEntrySignal)                 => ExitLongLimit(0, false, (int)DefaultQuantity, limitPrice, "", fromEntrySignal);
+      public Order ExitLongLimit(double limitPrice, string signalName, string fromEntrySignal) => ExitLongLimit(0, false, (int)DefaultQuantity, limitPrice, signalName, fromEntrySignal);
+      public Order ExitLongLimit(int quantity, double limitPrice, string signalName, string fromEntrySignal) => ExitLongLimit(0, false, quantity, limitPrice, signalName, fromEntrySignal);
+      public Order ExitLongLimit(int barsInProgress, bool isLiveUntilCancelled, int quantity, double limitPrice,
+                                 string signalName, string fromEntrySignal)                => _runtime?.ExitAtPrice(this, true, false, limitPrice, signalName, fromEntrySignal, isLiveUntilCancelled);
+      public Order ExitShortLimit(double limitPrice)                                        => ExitShortLimit(0, false, (int)DefaultQuantity, limitPrice, "", "");
+      public Order ExitShortLimit(int quantity, double limitPrice)                          => ExitShortLimit(0, false, quantity, limitPrice, "", "");
+      public Order ExitShortLimit(double limitPrice, string fromEntrySignal)                => ExitShortLimit(0, false, (int)DefaultQuantity, limitPrice, "", fromEntrySignal);
+      public Order ExitShortLimit(double limitPrice, string signalName, string fromEntrySignal) => ExitShortLimit(0, false, (int)DefaultQuantity, limitPrice, signalName, fromEntrySignal);
+      public Order ExitShortLimit(int quantity, double limitPrice, string signalName, string fromEntrySignal) => ExitShortLimit(0, false, quantity, limitPrice, signalName, fromEntrySignal);
+      public Order ExitShortLimit(int barsInProgress, bool isLiveUntilCancelled, int quantity, double limitPrice,
+                                  string signalName, string fromEntrySignal)               => _runtime?.ExitAtPrice(this, false, false, limitPrice, signalName, fromEntrySignal, isLiveUntilCancelled);
+
+      public Order ExitLongStopMarket(double stopPrice)                                     => ExitLongStopMarket(0, false, (int)DefaultQuantity, stopPrice, "", "");
+      public Order ExitLongStopMarket(int quantity, double stopPrice)                       => ExitLongStopMarket(0, false, quantity, stopPrice, "", "");
+      public Order ExitLongStopMarket(double stopPrice, string fromEntrySignal)             => ExitLongStopMarket(0, false, (int)DefaultQuantity, stopPrice, "", fromEntrySignal);
+      public Order ExitLongStopMarket(double stopPrice, string signalName, string fromEntrySignal) => ExitLongStopMarket(0, false, (int)DefaultQuantity, stopPrice, signalName, fromEntrySignal);
+      public Order ExitLongStopMarket(int quantity, double stopPrice, string signalName, string fromEntrySignal) => ExitLongStopMarket(0, false, quantity, stopPrice, signalName, fromEntrySignal);
+      public Order ExitLongStopMarket(int barsInProgress, bool isLiveUntilCancelled, int quantity, double stopPrice,
+                                      string signalName, string fromEntrySignal)           => _runtime?.ExitAtPrice(this, true, true, stopPrice, signalName, fromEntrySignal, isLiveUntilCancelled);
+      public Order ExitShortStopMarket(double stopPrice)                                    => ExitShortStopMarket(0, false, (int)DefaultQuantity, stopPrice, "", "");
+      public Order ExitShortStopMarket(int quantity, double stopPrice)                      => ExitShortStopMarket(0, false, quantity, stopPrice, "", "");
+      public Order ExitShortStopMarket(double stopPrice, string fromEntrySignal)            => ExitShortStopMarket(0, false, (int)DefaultQuantity, stopPrice, "", fromEntrySignal);
+      public Order ExitShortStopMarket(double stopPrice, string signalName, string fromEntrySignal) => ExitShortStopMarket(0, false, (int)DefaultQuantity, stopPrice, signalName, fromEntrySignal);
+      public Order ExitShortStopMarket(int quantity, double stopPrice, string signalName, string fromEntrySignal) => ExitShortStopMarket(0, false, quantity, stopPrice, signalName, fromEntrySignal);
+      public Order ExitShortStopMarket(int barsInProgress, bool isLiveUntilCancelled, int quantity, double stopPrice,
+                                       string signalName, string fromEntrySignal)          => _runtime?.ExitAtPrice(this, false, true, stopPrice, signalName, fromEntrySignal, isLiveUntilCancelled);
+
+      // a stop-limit exit is handled as its stop
+      public Order ExitLongStopLimit(double limitPrice, double stopPrice)                   => ExitLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "", "");
+      public Order ExitLongStopLimit(int quantity, double limitPrice, double stopPrice)     => ExitLongStopLimit(0, false, quantity, limitPrice, stopPrice, "", "");
+      public Order ExitLongStopLimit(double limitPrice, double stopPrice, string fromEntrySignal) => ExitLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "", fromEntrySignal);
+      public Order ExitLongStopLimit(double limitPrice, double stopPrice, string signalName, string fromEntrySignal) => ExitLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, signalName, fromEntrySignal);
+      public Order ExitLongStopLimit(int quantity, double limitPrice, double stopPrice, string signalName, string fromEntrySignal) => ExitLongStopLimit(0, false, quantity, limitPrice, stopPrice, signalName, fromEntrySignal);
+      public Order ExitLongStopLimit(int barsInProgress, bool isLiveUntilCancelled, int quantity, double limitPrice,
+                                     double stopPrice, string signalName, string fromEntrySignal) => _runtime?.ExitAtPrice(this, true, true, stopPrice, signalName, fromEntrySignal, isLiveUntilCancelled);
+      public Order ExitShortStopLimit(double limitPrice, double stopPrice)                  => ExitShortStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "", "");
+      public Order ExitShortStopLimit(int quantity, double limitPrice, double stopPrice)    => ExitShortStopLimit(0, false, quantity, limitPrice, stopPrice, "", "");
+      public Order ExitShortStopLimit(double limitPrice, double stopPrice, string fromEntrySignal) => ExitShortStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "", fromEntrySignal);
+      public Order ExitShortStopLimit(double limitPrice, double stopPrice, string signalName, string fromEntrySignal) => ExitShortStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, signalName, fromEntrySignal);
+      public Order ExitShortStopLimit(int quantity, double limitPrice, double stopPrice, string signalName, string fromEntrySignal) => ExitShortStopLimit(0, false, quantity, limitPrice, stopPrice, signalName, fromEntrySignal);
+      public Order ExitShortStopLimit(int barsInProgress, bool isLiveUntilCancelled, int quantity, double limitPrice,
+                                      double stopPrice, string signalName, string fromEntrySignal) => _runtime?.ExitAtPrice(this, false, true, stopPrice, signalName, fromEntrySignal, isLiveUntilCancelled);
+
+      // ---- Executions ------------------------------------------------------------------------------------------
+      public int BarsSinceEntryExecution() => _runtime?.BarsSinceExecution(true, "", 0) ?? -1;
+      public int BarsSinceEntryExecution(string signalName) => _runtime?.BarsSinceExecution(true, signalName, 0) ?? -1;
+      public int BarsSinceEntryExecution(int barsInProgressIndex, string signalName, int entryExecutionsAgo)
+         => _runtime?.BarsSinceExecution(true, signalName, entryExecutionsAgo) ?? -1;
+      public int BarsSinceExitExecution() => _runtime?.BarsSinceExecution(false, "", 0) ?? -1;
+      public int BarsSinceExitExecution(string signalName) => _runtime?.BarsSinceExecution(false, signalName, 0) ?? -1;
+      public int BarsSinceExitExecution(int barsInProgressIndex, string signalName, int exitExecutionsAgo)
+         => _runtime?.BarsSinceExecution(false, signalName, exitExecutionsAgo) ?? -1;
 
       // Note: `Serialize` is NOT a method here — NT8 uses `Serialize` as a
       // static helper class (NinjaTrader.NinjaScript.Serialize.BrushToString,

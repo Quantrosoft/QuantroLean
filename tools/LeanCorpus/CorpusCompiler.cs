@@ -154,7 +154,7 @@ namespace QuantroLean.Tools.LeanCorpus
         }
 
         /// <summary>The managed assemblies of this process (framework and Lean), as compile references.</summary>
-        private static List<MetadataReference> References()
+        internal static List<MetadataReference> References()
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string tpa)
@@ -185,7 +185,7 @@ namespace QuantroLean.Tools.LeanCorpus
         }
 
         /// <summary>Every use of a denied namespace, type or member, every extern method and every URL literal.</summary>
-        private static List<string> Refused(SyntaxTree tree, SemanticModel model)
+        internal static List<string> Refused(SyntaxTree tree, SemanticModel model)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
             var root = tree.GetRoot();
@@ -279,7 +279,7 @@ namespace QuantroLean.Tools.LeanCorpus
             var algorithms = all.Where(t => t.TypeKind == TypeKind.Class && baseType != null && Derives(t, baseType)).ToList();
             return algorithms
                 .Where(t => !t.IsAbstract && !t.IsGenericType &&
-                            (t.InstanceConstructors.Length == 0 || t.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public)))
+                            (t.InstanceConstructors.Length == 0 || t.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public)))
                 .Select(t => new Dictionary<string, object>
                 {
                     ["name"] = t.Name,

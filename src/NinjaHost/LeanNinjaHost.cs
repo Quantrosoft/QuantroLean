@@ -218,6 +218,7 @@ namespace QuantroLean.NinjaHost
             BarsPeriod = new NinjaTrader.Data.BarsPeriod { BarsPeriodType = bars.Type, Value = bars.Value },
             FromDate = algorithm.StartDate,
             ToDate = algorithm.EndDate,
+            LocalWallTimes = localBarTimes,
          };
          if (bars.IsHosted) _runtime.AttachPrimaryHostedBars(_bars, bars.Type, bars.Value, _resetOnNewTradingDay);
          else _runtime.AttachPrimaryBars(_bars, bars.Span);

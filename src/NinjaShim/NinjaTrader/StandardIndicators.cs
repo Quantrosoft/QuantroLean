@@ -132,11 +132,43 @@ namespace NinjaTrader.NinjaScript
       public NinjaTrader.NinjaScript.Indicators.VolumeUpDown VolumeUpDown(ISeries<double> input)
          => StdCache(input, t => true, () => new NinjaTrader.NinjaScript.Indicators.VolumeUpDown());
 
-      public bool CrossAbove(ISeries<double> series1, ISeries<double> series2, int lookBack) => false;
-      public bool CrossAbove(ISeries<double> series1, double value, int lookBack)            => false;
-      public bool CrossBelow(ISeries<double> series1, ISeries<double> series2, int lookBack) => false;
-      public bool CrossBelow(ISeries<double> series1, double value, int lookBack)            => false;
-      public bool Rising (ISeries<double> series) => false;
-      public bool Falling(ISeries<double> series) => false;
+      // ---- Cross / slope conditions (NinjaScript's documented semantics) ----
+      // CrossAbove: within the last lookBack bars (0 counts as 1) there is a bar where series1 is above series2 and
+      // was at or below it one bar before; CrossBelow the other way round. Rising / Falling: the current value is
+      // above / below the value one bar ago. A bar whose bar before does not exist yet does not count.
+      public bool CrossAbove(ISeries<double> series1, ISeries<double> series2, int lookBack)
+         => Crossed(series1, i => series2[i], lookBack, above: true, other: series2);
+      public bool CrossAbove(ISeries<double> series1, double value, int lookBack)
+         => Crossed(series1, _ => value, lookBack, above: true, other: null);
+      public bool CrossBelow(ISeries<double> series1, ISeries<double> series2, int lookBack)
+         => Crossed(series1, i => series2[i], lookBack, above: false, other: series2);
+      public bool CrossBelow(ISeries<double> series1, double value, int lookBack)
+         => Crossed(series1, _ => value, lookBack, above: false, other: null);
+      public bool Rising (ISeries<double> series) => series.Count > 1 && series[0] > series[1];
+      public bool Falling(ISeries<double> series) => series.Count > 1 && series[0] < series[1];
+      public bool IsRising (ISeries<double> series) => Rising(series);
+      public bool IsFalling(ISeries<double> series) => Falling(series);
+
+      // ---- Time helpers: NinjaScript's integer time (HHmmss) and date (yyyyMMdd) ----
+      public int ToTime(DateTime time) => time.Hour * 10000 + time.Minute * 100 + time.Second;
+      public int ToTime(int hour, int minute, int second) => hour * 10000 + minute * 100 + second;
+      public int ToDay(DateTime time) => time.Year * 10000 + time.Month * 100 + time.Day;
+
+      /// <summary>Plays a sound file in NinjaTrader; nothing to play in a backtest.</summary>
+      public void PlaySound(string fileName) { }
+
+      private static bool Crossed(ISeries<double> series1, Func<int, double> series2, int lookBack, bool above,
+         ISeries<double> other)
+      {
+         var bars = Math.Max(1, lookBack);
+         var count = other == null ? series1.Count : Math.Min(series1.Count, other.Count);
+         for (var i = 0; i < bars && i + 1 < count; i++)
+         {
+            double now = series1[i], before = series1[i + 1], levelNow = series2(i), levelBefore = series2(i + 1);
+            if (above ? now > levelNow && before <= levelBefore : now < levelNow && before >= levelBefore)
+               return true;
+         }
+         return false;
+      }
    }
 }

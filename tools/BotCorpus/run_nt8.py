@@ -1,0 +1,228 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Worker: run the NinjaTrader 8 strategies of ONE corpus file (NinjaScript .cs) on QuantroLean and write a result JSON.
+
+  python -I -B run_nt8.py --file <strategy.cs> --run-dir <empty folder>   (writes <run-dir>/result.json)
+                          [--tool <NinjaCorpus.exe>] [--lean-data <folder>] [--nt8-custom <NinjaTrader 8 bin/Custom>]
+                          [--stock-cache <stock.json>] [--period-start 2025-12-01] [--period-end 2026-11-30]
+                          [--bars Minute,1] [--max-classes 2] [--run-timeout 480] [--trades] [--equity] [--reparse]
+                          [--deps <folder>]
+
+`NinjaCorpus compile` builds the file together with QuantroLean.NinjaShim, QuantroLean.NinjaHost and the stock
+indicators of the local NinjaTrader 8 installation into one assembly (a NinjaScript strategy is a partial class of
+NinjaTrader's Strategy: the shim and the strategy have to be one assembly). --deps <folder>: <folder>/<stem of the file>
+holds .cs files of the file's own repository it uses types of (its indicators, enums, helpers); they compile into the
+same assembly, a file of them that does not compile is left out. It refuses a file that reaches the file
+system, the network, other processes, native code or a URL. Each strategy class (leaf classes first) then runs as one
+backtest of NinjaScriptAlgorithm (src/NinjaHost) on ticks over the corpus test period: the ticks are the corpus
+minute bars of SPY, or of QQQ when the file speaks of the Nasdaq (nq, mnq, nasdaq, ndx, qqq), that
+tools/BotCorpus/lean_ticks.py writes (four ticks per minute bar). The strategy runs with its own default parameters on
+the --bars series, its Time[] in this PC's time zone as NinjaTrader shows it.
+
+Result: per class status (ok / error), trades, orders, net, the equity drawdown and statistics from Lean's result (the
+same evaluation as run_lean.py), the closed trades with --trades, the daily equity with --equity (equity_<class>.csv),
+the strategy's own trade count from the NinjaHost end line and the exceptions the strategy raised in its event
+handlers (the host logs them and carries on, as NinjaTrader does not: count and the first messages). An error names
+its stage (compile, refused, initialize, runtime, timeout) and where it lies (strategy, missing-module - a type of the
+file's repository that the corpus does not hold, shim, lean, data)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
+
+REPO = HERE.parent.parent
+DEFAULT_TOOL = REPO / "tools" / "NinjaCorpus" / "bin" / "Debug" / "NinjaCorpus.exe"
+IDLE = run_lean.IDLE
+NASDAQ = re.compile(r"\b(nq|mnq|nasdaq\w*|ndx|qqq)\b", re.IGNORECASE)
+SHIM_EXCEPTION = re.compile(r"\[SHIM\]\[[^\]]+\]\[([^\]]+)\] (\w+): (.*)")
+END_LINE = re.compile(r"\[NINJAHOST\]\[END\].*?strategy trades (\d+)")
+MISSING_IDS = {"CS0246", "CS0234", "CS0103", "CS0117", "CS1061", "CS0012"}
+
+
+def compile_file(file: Path, rd: Path, args) -> dict:
+    dll, report = rd / "strategy.dll", rd / "compile.json"
+    cmd = [args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
+    if args.nt8_custom:
+        cmd += ["--nt8-custom", args.nt8_custom]
+    if args.stock_cache:
+        cmd += ["--stock-cache", args.stock_cache]
+    deps = Path(args.deps) / file.stem if args.deps else None
+    if deps is not None and deps.is_dir():
+        cmd += ["--deps", str(deps)]
+    try:
+        subprocess.run(cmd, cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
+        return json.loads(report.read_text(encoding="utf-8"))
+    except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+        return {"compiled": False, "errors": [{"id": "tool", "file": "", "line": 0, "message": str(e)}],
+                "refused": [], "strategies": []}
+
+
+def compile_error(comp: dict) -> dict:
+    """stage/where of a failed compilation: errors in the corpus file itself (file "") are the strategy's or, for an
+    unknown name, a type of its repository the corpus does not hold; errors only inside shim / stock files are shim"""
+    errs = comp.get("errors") or []
+    own = [e for e in errs if not e.get("file")]
+    first = (own or errs or [{"message": "no compile report"}])[0]
+    ids = {e.get("id") for e in own}
+    if not own and errs:
+        where = "shim"
+    elif any(str(i).startswith("CS1") and len(str(i)) == 6 and str(i) < "CS1100" for i in ids):
+        where = "strategy"  # CS1001..CS1099: syntax errors of the file
+    elif ids & MISSING_IDS:
+        where = "missing-module"
+    else:
+        where = "strategy"
+    msg = f"{first.get('id', '')} line {first.get('line', 0)}: {first.get('message', '')}"[:500]
+    return {"msg": msg, "where": where}
+
+
+def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
+    rd = Path(args.run_dir)
+    out_dir = rd / f"out_{cls}"
+    out_dir.mkdir(exist_ok=True)
+    corpus = {
+        "algorithm-type-name": "QuantroLean.NinjaHost.NinjaScriptAlgorithm", "algorithm-id": cls,
+        "algorithm-language": "CSharp", "algorithm-location": location,
+        "data-folder": str(Path(args.lean_data)) + os.sep, "results-destination-folder": str(out_dir),
+        "object-store-root": str(rd / "storage"), "log-handler": "QuantConnect.Logging.ConsoleLogHandler",
+        "corpus-period-start": args.period_start, "corpus-period-end": args.period_end,
+        "corpus-redirect-log": str(out_dir / "redirects.txt"), "show-missing-data-logs": False,
+        "debugging": False, "close-automatically": True,
+        "parameters": {"strategy": cls, "symbol": symbol, "security-type": "Equity", "market": "usa",
+                       "start": args.period_start, "end": args.period_end, "cash": "100000", "bars": args.bars},
+    }
+    (rd / f"corpus_{cls}.json").write_text(json.dumps(corpus, indent=1), encoding="utf-8")
+    tool = Path(args.tool)
+    cmd = [str(tool), "run", "--config", str(tool.parent / "config.json"), "--corpus", str(rd / f"corpus_{cls}.json")]
+    t0 = time.time()
+    res = {"class": cls, "status": "error", "symbol": symbol}
+    try:
+        with open(out_dir / "lean.log", "w", encoding="utf-8", errors="replace") as log:
+            p = subprocess.run(cmd, cwd=str(rd), stdout=log, stderr=subprocess.STDOUT, timeout=args.run_timeout,
+                               creationflags=IDLE)
+        res["exit"] = p.returncode
+    except subprocess.TimeoutExpired:
+        res["stage"] = "timeout"
+    res["seconds"] = round(time.time() - t0, 1)
+    return evaluate(res, cls, out_dir, args, text)
+
+
+def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
+    res = run_lean.evaluate(res, cls, out_dir, args, text)
+    log_path = out_dir / "lean.log"
+    log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+    exceptions = [m.groups() for m in SHIM_EXCEPTION.finditer(log)]
+    if exceptions:
+        res["strategy_exceptions"] = len(exceptions)
+        res["exception_samples"] = sorted({f"{h} {t}: {m[:200]}" for h, t, m in exceptions})[:5]
+    end = END_LINE.search(log)
+    if end:
+        res["strategy_trades"] = int(end.group(1))
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--file", required=True)
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--tool", default=str(DEFAULT_TOOL))
+    ap.add_argument("--lean-data", default=str(Path(os.environ.get("LOCALAPPDATA", ".")) / "Quantrosoft" / "BotCorpus"
+                                               / "lean_data"))
+    ap.add_argument("--nt8-custom", default=None)
+    ap.add_argument("--stock-cache", default=None)
+    ap.add_argument("--deps", default=None)  # folder of repository file folders, one per corpus file stem
+    ap.add_argument("--period-start", default="2025-12-01")
+    ap.add_argument("--period-end", default="2026-11-30")
+    ap.add_argument("--bars", default="Minute,1")
+    ap.add_argument("--max-classes", type=int, default=2)
+    ap.add_argument("--run-timeout", type=int, default=480)
+    ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--reparse", action="store_true",
+                    help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
+    args = ap.parse_args()
+    rd = Path(args.run_dir).resolve()
+    rd.mkdir(parents=True, exist_ok=True)
+    args.run_dir = str(rd)
+    file = Path(args.file).resolve()
+    text = file.read_text(encoding="utf-8-sig", errors="replace")
+    symbol = "QQQ" if NASDAQ.search(text) else "SPY"
+    if args.reparse:
+        reparse(rd, args, text)
+        return
+    out = {"file": str(file), "status": "error", "symbol": symbol, "bars": args.bars,
+           "period": [args.period_start, args.period_end]}
+    t0 = time.time()
+    comp = compile_file(file, rd, args)
+    out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "stock_dropped", "deps",
+                                                "deps_dropped")}
+    classes = [s["name"] for s in sorted(comp.get("strategies") or [], key=lambda s: not s.get("leaf"))]
+    out["classes_found"] = classes
+    if comp.get("refused"):
+        out.update(status="refused", stage="refused", error={"msg": "; ".join(comp["refused"][:5]), "where": "refused"})
+    elif not comp.get("compiled"):
+        out.update(stage="compile", error=compile_error(comp))
+    elif not classes:
+        out["status"] = "no_strategy"
+    else:
+        results = [run_class(cls, str(rd / "strategy.dll"), symbol, args, text) for cls in classes[:args.max_classes]]
+        out["results"] = results
+        out["status"] = "ok" if any(r["status"] == "ok" for r in results) else "error"
+    out["seconds"] = round(time.time() - t0, 1)
+    (rd / "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
+
+
+def reparse(rd: Path, args, text: str) -> None:
+    path = rd / "result.json"
+    if not path.exists():
+        return
+    out = json.loads(path.read_text(encoding="utf-8"))
+    results = []
+    for old in out.get("results") or []:
+        cls = old.get("class")
+        out_dir = rd / f"out_{cls}"
+        if not cls or not out_dir.is_dir():
+            results.append(old)
+            continue
+        res = {"class": cls, "status": "error", "symbol": old.get("symbol"), "exit": old.get("exit"),
+               "seconds": old.get("seconds")}
+        if old.get("stage") == "timeout" or (old.get("error") or {}).get("type") == "Timeout":
+            res["stage"] = "timeout"
+        results.append(evaluate(res, cls, out_dir, args, text))
+    if results:
+        out["results"] = results
+        out["status"] = "ok" if any(r["status"] == "ok" for r in results) else "error"
+    out["reparsed"] = True
+    path.write_text(json.dumps(out, default=str), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

@@ -37,6 +37,7 @@ namespace NinjaTrader.Data
    {
       Tick, Volume, Range, Second, Minute, Hour, Day, Week, Month, Year,
       HeikenAshi, Renko, LineBreak, PointAndFigure, Kagi, Custom,
+      PriceOnVolume, Volumetric,
    }
 
    public enum MarketDataType { Last, Bid, Ask, DailyHigh, DailyLow, DailyVolume, Unknown }
@@ -61,6 +62,9 @@ namespace NinjaTrader.Data
 
       public NinjaTrader.Cbi.Instrument Instrument { get; set; }
       public BarsPeriod BarsPeriod { get; set; }
+      /// <summary>true when the strategy reads this series' bar times as PC wall time (NinjaScriptAlgorithm
+      /// local-bar-times), false = UTC. The Time series itself is stored in UTC either way.</summary>
+      public bool LocalWallTimes { get; set; }
       public int Count { get; internal set; }
       public int CurrentBar => Count - 1;
 
@@ -92,6 +96,32 @@ namespace NinjaTrader.Data
       public long   GetVolume(int barIndex) => (long)Volume.GetValueAt(barIndex);
       public DateTime GetTime(int barIndex) => Time.GetValueAt(barIndex);
 
+      /// <summary>A bar time as the strategy reads it (PC wall time when <see cref="LocalWallTimes"/>) in UTC, the
+      /// zone the Time series is stored in.</summary>
+      internal DateTime StrategyTimeToUtc(DateTime time) =>
+         LocalWallTimes && time != default
+            ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(time, DateTimeKind.Unspecified), TimeZoneInfo.Local)
+            : time;
+
+      /// <summary>NT8: the absolute index of the first bar whose time stamp is at or after <paramref name="time"/>
+      /// (a time as the strategy reads it); the last bar when every bar is earlier, -1 without bars.</summary>
+      public int GetBar(DateTime time)
+      {
+         var utc = StrategyTimeToUtc(time);
+         int lo = 0, hi = Time.Count - 1;
+         if (hi < 0) return -1;
+         if (Time.GetValueAt(hi) < utc) return hi;
+         while (lo < hi)
+         {
+            var mid = (lo + hi) / 2;
+            if (Time.GetValueAt(mid) < utc) lo = mid + 1; else hi = mid;
+         }
+         return lo;
+      }
+
+      /// <summary>NT8: how far the real-time bar has progressed; historical processing has no forming bar.</summary>
+      public double PercentComplete => 0;
+
       public double   LastPrice   { get; set; }
       public DateTime LastBarTime { get; set; }
       public int      TickCount   { get; set; }
@@ -120,6 +150,10 @@ namespace NinjaTrader.Data
    {
       public string Name { get; set; } = "Shim";
       public BarsPeriod BarsPeriod { get; set; } = new BarsPeriod();
+      // bars shorter than a day (NT8: Day, Week, Month and Year bars are not intraday)
+      public bool IsIntraday =>
+         BarsPeriod == null || (BarsPeriod.BarsPeriodType != BarsPeriodType.Day && BarsPeriod.BarsPeriodType != BarsPeriodType.Week &&
+                                BarsPeriod.BarsPeriodType != BarsPeriodType.Month && BarsPeriod.BarsPeriodType != BarsPeriodType.Year);
       public void SetState(NinjaTrader.NinjaScript.State state) { }
       public bool IsRemoveLastBarSupported { get; set; } = true;
    }

@@ -579,6 +579,35 @@ or an error with where it lies: `lean` (Lean API or data QuantroLean does not pr
 type-like name such as `CBOE` counts here), `strategy` (syntax, compile errors of the file itself, its own exceptions,
 an undefined variable or constant name), `missing-module`, `sandbox`, `refused`.
 
+## 19. NinjaTrader 8 strategies of a strategy corpus
+
+Needs the Lean data folder of step 18, a local NinjaTrader 8 installation (its stock indicators, bars types and drawing
+tools are read from `Documents\NinjaTrader 8\bin\Custom`, never copied into the repository) and a corpus folder of
+NinjaScript files `<sha256>.cs` with the inventory CSV (platform `nt8`), outside the repository.
+
+```
+dotnet build tools/NinjaCorpus/NinjaCorpus.csproj -c Debug
+python -I tools/BotCorpus/lean_ticks.py --tickers spy,qqq
+python -I tools/BotCorpus/run_nt8.py --file <strategy.cs> --run-dir <empty folder> --stock-cache <stock.json>
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform nt8 --corpus <folder>
+       --worker tools/BotCorpus/run_nt8.py --out <out> --workers 16 --timeout 900
+```
+
+`lean_ticks.py` writes Lean trade and quote ticks from the corpus minute bars (four ticks per bar: open, low, high,
+close for a bar that closes at or above its open, open, high, low, close for one that closes below), as the NinjaHost
+runs on ticks. `NinjaCorpus compile` builds the file with
+the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of
+NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which
+and why), the Draw methods of the stock drawing tools come in as generated stubs, and the same refusal rules as for
+Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/<sha256>`) adds .cs files of the strategy's own repository
+(its indicators, enums, helpers); one of them that does not compile is left out (`deps_dropped`). Each strategy class
+then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
+file speaks of the Nasdaq).
+
+Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown, the strategy's own
+trade count, the exceptions its event handlers raised) or an error with its stage (compile, refused, initialize,
+runtime, timeout) and where it lies (`strategy`, `missing-module`, `shim`, `lean`, `data`).
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

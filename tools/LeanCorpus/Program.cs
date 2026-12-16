@@ -61,7 +61,7 @@ namespace QuantroLean.Tools.LeanCorpus
             return null;
         }
 
-        private static int RunBacktest(string[] args)
+        internal static int RunBacktest(string[] args)
         {
             if (OS.IsWindows)
                 Console.OutputEncoding = Encoding.UTF8;
