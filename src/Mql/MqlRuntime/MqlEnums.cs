@@ -351,5 +351,34 @@ namespace QuantroLean.Mql.Runtime
         // More ENUM_SYMBOL_INFO_INTEGER properties seen in the corpus (SYMBOL_SPREAD, SYMBOL_TRADE_STOPS_LEVEL and
         // SYMBOL_TRADE_CONTRACT_SIZE are defined above with the other symbol properties).
         public const int SYMBOL_TRADE_FREEZE_LEVEL = 41;
+
+        // ENUM_DAY_OF_WEEK.
+        public const int SUNDAY = 0;
+        public const int MONDAY = 1;
+        public const int TUESDAY = 2;
+        public const int WEDNESDAY = 3;
+        public const int THURSDAY = 4;
+        public const int FRIDAY = 5;
+        public const int SATURDAY = 6;
+
+        // MQL4 order-selection pools and modes.
+        public const int SELECT_BY_POS = 0;
+        public const int SELECT_BY_TICKET = 1;
+        public const int MODE_TRADES = 0;
+        public const int MODE_HISTORY = 1;
+        public const int WHOLE_ARRAY = -1;
+
+        // MQL4 order operation codes (OrderSend cmd / OrderType result).
+        public const int OP_BUY = 0;
+        public const int OP_SELL = 1;
+        public const int OP_BUYLIMIT = 2;
+        public const int OP_SELLLIMIT = 3;
+        public const int OP_BUYSTOP = 4;
+        public const int OP_SELLSTOP = 5;
+
+        // ENUM_DATETIME flags for TimeToString.
+        public const int TIME_DATE = 1;
+        public const int TIME_MINUTES = 2;
+        public const int TIME_SECONDS = 4;
     }
 }

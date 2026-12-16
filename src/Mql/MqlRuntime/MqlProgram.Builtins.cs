@@ -46,6 +46,15 @@ namespace QuantroLean.Mql.Runtime
 
         // ---- Number / time formatting and parsing (pure) ---------------------------------------------------------
 
+        // MQL's cast-to-string, (string)x. MetaTrader shows a double with 8 digits after the point and a bool as
+        // true/false; the emitter routes every string cast here so the overload is chosen by the operand's type.
+        protected static string MqlStr(double v) => DoubleToString(v, 8);
+        protected static string MqlStr(long v) => v.ToString(CultureInfo.InvariantCulture);
+        protected static string MqlStr(int v) => v.ToString(CultureInfo.InvariantCulture);
+        protected static string MqlStr(bool v) => v ? "true" : "false";
+        protected static string MqlStr(string v) => v ?? "";
+        protected static string MqlStr(object v) => System.Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
+
         protected static string DoubleToString(double value, int digits = 8)
         {
             if (digits < 0) return value.ToString("E" + Math.Min(16, -digits), CultureInfo.InvariantCulture);
@@ -129,7 +138,8 @@ namespace QuantroLean.Mql.Runtime
             var a = s.ToCharArray(); if (pos == a.Length) s += (char)value; else { a[pos] = (char)value; s = new string(a); }
             return true;
         }
-        protected static int StringConcatenate(params object[] args) => 0;   // MQL5: StringConcatenate(string&,...) - rare; the host form is StringFormat
+        protected static string StringConcatenate(params object[] args)   // MQL5 returns the concatenation; no ref argument.
+        { var sb = new StringBuilder(); foreach (var a in args) sb.Append(System.Convert.ToString(a, CultureInfo.InvariantCulture)); return sb.ToString(); }
         protected static int StringCompare(string s1, string s2, bool caseSensitive = true)
             => string.Compare(s1, s2, caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
@@ -266,6 +276,54 @@ namespace QuantroLean.Mql.Runtime
         protected bool PlotIndexSetInteger(int plotIndex, int propId, int value) => true;
         protected bool PlotIndexSetString(int plotIndex, int propId, string value) => true;
         protected bool PlotIndexSetDouble(int plotIndex, int propId, double value) => true;
+
+        // ---- Timeseries copy helpers (NOT-WIRED: resize the buffer and report the count) -------------------------
+        private static int CopyFill(ref double[] buffer, int count)
+        { if (count > 0) System.Array.Resize(ref buffer, count); return count; }
+        private static int CopyFill(ref long[] buffer, int count)
+        { if (count > 0) System.Array.Resize(ref buffer, count); return count; }
+
+        protected int CopyClose(string symbol, int period, int startPos, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyClose(string symbol, int period, long startTime, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyOpen(string symbol, int period, int startPos, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyOpen(string symbol, int period, long startTime, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyHigh(string symbol, int period, int startPos, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyHigh(string symbol, int period, long startTime, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyLow(string symbol, int period, int startPos, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyLow(string symbol, int period, long startTime, int count, ref double[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyTickVolume(string symbol, int period, int startPos, int count, ref long[] buffer) => CopyFill(ref buffer, count);
+        protected int CopyRealVolume(string symbol, int period, int startPos, int count, ref long[] buffer) => CopyFill(ref buffer, count);
+        protected int CopySpread(string symbol, int period, int startPos, int count, ref int[] buffer)
+        { if (count > 0) System.Array.Resize(ref buffer, count); return count; }
+        protected int CopyTime(string symbol, int period, int startPos, int count, ref long[] buffer) => CopyFill(ref buffer, count);
+
+        protected static bool ArrayRemove<T>(ref T[] array, int start, int count = MqlEnums.WHOLE_ARRAY)
+        {
+            if (array == null || start < 0 || start >= array.Length) return false;
+            int n = count < 0 ? array.Length - start : System.Math.Min(count, array.Length - start);
+            var result = new T[array.Length - n];
+            System.Array.Copy(array, 0, result, 0, start);
+            System.Array.Copy(array, start + n, result, start, array.Length - start - n);
+            array = result;
+            return true;
+        }
+
+        // ---- Symbol session / latest-tick info (NOT-WIRED where no environment method exists) --------------------
+        protected bool SymbolInfoTick(string symbol, ref MqlTick tick)
+        { tick = default; tick.bid = Env.SymbolInfoDouble(symbol, MqlEnums.SYMBOL_BID); tick.ask = Env.SymbolInfoDouble(symbol, MqlEnums.SYMBOL_ASK); tick.last = tick.bid; tick.time = Env.TimeCurrent(); return true; }
+        protected bool SymbolInfoSessionTrade(string symbol, int dayOfWeek, int sessionIndex, ref long from, ref long to)
+        { from = 0; to = 0; return false; }
+        protected bool SymbolInfoSessionQuote(string symbol, int dayOfWeek, int sessionIndex, ref long from, ref long to)
+        { from = 0; to = 0; return false; }
+
+        // ---- Order selection (NOT-WIRED: no broker state yet; the position selectors live in MqlProgram.cs) ------
+        protected int OrdersTotal() => 0;
+        protected long OrderGetTicket(int index) => 0;
+        protected bool PositionSelectByTicket(long ticket) => false;
+        protected bool OrderSelect(long ticket) => false;
+
+        // ---- ZeroMemory: MQL fills a variable with zeroes ------------------------------------------------------
+        protected static void ZeroMemory<T>(ref T variable) => variable = default;
 
         // ---- Low-level trade API (NOT-WIRED: reports success, no broker yet) -------------------------------------
 

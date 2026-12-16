@@ -91,7 +91,6 @@ namespace QuantroLean.Mql.CodeGen
             ["StringToUpper"] = new[] { 0 },
             ["StringToLower"] = new[] { 0 },
             ["StringSetCharacter"] = new[] { 0 },
-            ["StringConcatenate"] = new[] { 0 },
             ["StringAdd"] = new[] { 0 },
             ["SeriesInfoInteger"] = new[] { 3 },
             ["GlobalVariableGet"] = new[] { 1 },
@@ -101,6 +100,20 @@ namespace QuantroLean.Mql.CodeGen
             ["OrderSend"] = new[] { 0, 1 },
             ["OrderSendAsync"] = new[] { 0, 1 },
             ["OrderCheck"] = new[] { 0, 1 },
+            // Timeseries copies resize their destination buffer; ZeroMemory and the tick/session fills take an out var.
+            ["CopyClose"] = new[] { 4 },
+            ["CopyOpen"] = new[] { 4 },
+            ["CopyHigh"] = new[] { 4 },
+            ["CopyLow"] = new[] { 4 },
+            ["CopyTickVolume"] = new[] { 4 },
+            ["CopyRealVolume"] = new[] { 4 },
+            ["CopySpread"] = new[] { 4 },
+            ["CopyTime"] = new[] { 4 },
+            ["ZeroMemory"] = new[] { 0 },
+            ["ArrayRemove"] = new[] { 0 },
+            ["SymbolInfoTick"] = new[] { 1 },
+            ["SymbolInfoSessionTrade"] = new[] { 3, 4 },
+            ["SymbolInfoSessionQuote"] = new[] { 3, 4 },
         };
 
         private static readonly HashSet<int> EmptyRefs = new HashSet<int>();
@@ -267,7 +280,12 @@ namespace QuantroLean.Mql.CodeGen
             // MQL function-style type cast: int(x) / double(x) / datetime(x) / ... is (type)(x), not a call. A cast
             // target is a bare reserved type word, never a user function name, so matching the name is unambiguous.
             if (c.Callee is NameExpr castName && c.Arguments.Count == 1 && CastTypeNames.Contains(castName.Name))
+            {
+                // MQL allows (string)number / (string)bool (C# does not): route a string cast through the runtime
+                // formatter, which gives MetaTrader's own rendering. Every other cast is a plain C# cast.
+                if (castName.Name == "string") return "MqlStr(" + Expr(c.Arguments[0]) + ")";
                 return "(" + MapType(castName.Name) + ")(" + Expr(c.Arguments[0]) + ")";
+            }
             string callee = Expr(c.Callee);
             string name = c.Callee switch { NameExpr ne => ne.Name, MemberExpr me => me.Name, _ => null };
             var refs = name != null ? RefPositions(name, c.Arguments.Count) : EmptyRefs;
@@ -334,8 +352,10 @@ namespace QuantroLean.Mql.CodeGen
                 {
                     var set = new HashSet<int>();
                     var ps = fn.Declaration.Parameters;
+                    // Mark every by-reference parameter, arrays included: the signature emits `ref` for each
+                    // IsReference parameter (an MQL `&array[]` becomes a resizable `ref T[]`), so the call must match.
                     for (int i = 0; i < ps.Count && i < argCount; i++)
-                        if (ps[i].IsReference && (ps[i].ArrayDimensions == null || ps[i].ArrayDimensions.Count == 0))
+                        if (ps[i].IsReference)
                             set.Add(i);
                     return set;
                 }
@@ -598,9 +618,13 @@ namespace QuantroLean.Mql.CodeGen
 
         private string BraceInit(TypeRef type, Declarator d)
         {
+            // A scalar struct brace-init (MqlTradeRequest req = {0};) just zero-initialises the struct in MQL; C# has
+            // no positional struct literal, so default-initialise it (a brace-init carrying real field values is rare
+            // and would need the field names - a later refinement; default keeps it compiling and zeroed).
+            if (d.ArrayDimensions.Count == 0) return "default";
             var parts = new List<string>();
             foreach (var e in d.BraceInitializer!) parts.Add(Expr(e));
-            return "new " + TypeName(type, Math.Max(1, d.ArrayDimensions.Count)) + " { " + string.Join(", ", parts) + " }";
+            return "new " + TypeName(type, d.ArrayDimensions.Count) + " { " + string.Join(", ", parts) + " }";
         }
 
         private string NewArray(TypeRef type, Declarator d)
@@ -658,7 +682,10 @@ namespace QuantroLean.Mql.CodeGen
                 case IndexExpr ix: return Expr(ix.Target) + "[" + Expr(ix.Index) + "]";
                 case MemberExpr m: return Expr(m.Target) + "." + Id(m.Name);
                 case ScopeExpr sc: return sc.Qualifier != null ? sc.Qualifier + "." + sc.Name : sc.Name;
-                case CastExpr cast: return "(" + TypeName(cast.Type, 0) + ")(" + Expr(cast.Operand) + ")";
+                case CastExpr cast:
+                    // MQL's (string)number / (string)bool has no C# equivalent; route it through the runtime formatter.
+                    if (cast.Type.Name == "string") return "MqlStr(" + Expr(cast.Operand) + ")";
+                    return "(" + TypeName(cast.Type, 0) + ")(" + Expr(cast.Operand) + ")";
                 case NewExpr nw: return "new " + TypeName(nw.Type, 0) + "(" + Args(nw.Arguments) + ")";
                 case SizeofExpr sz: return "sizeof(" + (sz.Type != null ? TypeName(sz.Type, 0) : "int") + ")";
                 default: Error(e, "unsupported expression " + e.GetType().Name); return "default";

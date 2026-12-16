@@ -156,7 +156,9 @@ namespace QuantroLean.Mql.RunTest
 
             int ok = 0, fail = 0, crash = 0;
             var tally = new Dictionary<string, int>(StringComparer.Ordinal);
+            var example = new Dictionary<string, string>(StringComparer.Ordinal);  // one sample file + full diagnostic per blocker
             void Bump(string key) => tally[key] = tally.TryGetValue(key, out var n) ? n + 1 : 1;
+            void Keep(string key, string f, string diag) { if (!example.ContainsKey(key)) example[key] = f + "  ||  " + diag; }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             foreach (var f in picked)
             {
@@ -170,15 +172,19 @@ namespace QuantroLean.Mql.RunTest
                     try { c.Unload(); } catch { }
                     if (success) { ok++; continue; }
                     fail++;
-                    Bump(Categorize(d0));
+                    string key = Categorize(d0);
+                    Bump(key); Keep(key, f, d0);
                 }
-                catch (Exception ex) { crash++; Bump("CRASH: " + ex.GetType().Name + ": " + Clip(ex.Message, 40)); }
+                catch (Exception ex) { crash++; var k = "CRASH: " + ex.GetType().Name + ": " + Clip(ex.Message, 40); Bump(k); Keep(k, f, ex.Message); }
             }
             sw.Stop();
             Console.WriteLine($"TOTAL={picked.Count} OK={ok} FAIL={fail} CRASH={crash}  ({sw.Elapsed.TotalSeconds:F0}s)");
             Console.WriteLine("---- blockers (most frequent first) ----");
             foreach (var kv in tally.OrderByDescending(k => k.Value).ThenBy(k => k.Key, StringComparer.Ordinal))
                 Console.WriteLine($"{kv.Value,6}  {kv.Key}");
+            Console.WriteLine("---- one example per blocker (file || full diagnostic) ----");
+            foreach (var kv in tally.OrderByDescending(k => k.Value).ThenBy(k => k.Key, StringComparer.Ordinal))
+                if (example.TryGetValue(kv.Key, out var ex)) Console.WriteLine($"[{kv.Key}] {ex}");
             return 0;
         }
 
@@ -376,6 +382,12 @@ namespace QuantroLean.Mql.RunTest
         public bool PositionModify(string symbol, double sl, double tp, long magic)
         {
             Log.Add($"MODIFY {symbol} sl={sl} tp={tp}");
+            return true;
+        }
+
+        public bool PositionModifyByTicket(long ticket, double sl, double tp)
+        {
+            Log.Add($"MODIFY #{ticket} sl={sl} tp={tp}");
             return true;
         }
     }

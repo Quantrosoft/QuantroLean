@@ -99,5 +99,6 @@ namespace QuantroLean.Mql.Runtime
         bool PositionClose(string symbol, long deviation, long magic);
         bool PositionCloseByTicket(long ticket, long deviation);
         bool PositionModify(string symbol, double sl, double tp, long magic);
+        bool PositionModifyByTicket(long ticket, double sl, double tp);
     }
 }

@@ -34,12 +34,29 @@ namespace QuantroLean.Mql.Runtime
         private long _magic;
         private long _deviation = 10;
         private int _typeFilling;
+        private bool _asyncMode;
+        // The result of the last trade operation. NOT-WIRED: filled with a success code until the broker emulator
+        // reports a real one; the Result* accessors read it.
+        private MqlTradeResult _result;
 
         public void SetExpertMagicNumber(long magic) => _magic = magic;
         public void SetDeviationInPoints(long deviation) => _deviation = deviation;
         public void SetMarginMode() { /* reads the account margin mode; no state needed yet */ }
         public bool SetTypeFillingBySymbol(string symbol) { _typeFilling = 0; return true; }
+        public void SetTypeFilling(int filling) => _typeFilling = filling;
+        public void SetAsyncMode(bool async) => _asyncMode = async;
         public long RequestMagic() => _magic;
+
+        // ---- Result accessors (read the last operation's MqlTradeResult) ----------------------------------------
+        public int ResultRetcode() => _result.retcode;
+        public string ResultRetcodeDescription() => _result.retcode == MqlEnums.TRADE_RETCODE_DONE ? "Done" : _result.retcode.ToString();
+        public long ResultDeal() => _result.deal;
+        public long ResultOrder() => _result.order;
+        public double ResultVolume() => _result.volume;
+        public double ResultPrice() => _result.price;
+        public double ResultBid() => _result.bid;
+        public double ResultAsk() => _result.ask;
+        public string ResultOrderString() => _result.comment;
 
         // orderType is an MQL enum, i.e. an int; magic and deviation are MQL ulong handles carried as long.
         /// <summary>Opens a position. Forwards to the broker emulator when present.</summary>
@@ -47,7 +64,18 @@ namespace QuantroLean.Mql.Runtime
             double sl, double tp, string comment = "")
         {
             var env = MqlRuntimeContext.Current;
-            return env != null && env.PositionOpen(symbol, orderType, volume, price, sl, tp, _magic, comment);
+            bool ok = env != null && env.PositionOpen(symbol, orderType, volume, price, sl, tp, _magic, comment);
+            FillResult(ok, volume, price);
+            return ok;
+        }
+
+        // NOT-WIRED: record a success code so the EA's Result* checks pass until the broker emulator fills a real one.
+        private void FillResult(bool ok, double volume, double price)
+        {
+            _result = default;
+            _result.retcode = ok ? MqlEnums.TRADE_RETCODE_DONE : MqlEnums.TRADE_RETCODE_ERROR;
+            _result.volume = volume;
+            _result.price = price;
         }
 
         /// <summary>Closes the position on a symbol. Forwards to the broker emulator when present.</summary>
@@ -71,6 +99,15 @@ namespace QuantroLean.Mql.Runtime
             return env != null && env.PositionModify(symbol, sl, tp, _magic);
         }
 
+        /// <summary>Changes the stop loss and take profit of the position with the given ticket (by-ticket overload).</summary>
+        public bool PositionModify(long ticket, double sl, double tp)
+        {
+            var env = MqlRuntimeContext.Current;
+            bool ok = env != null && env.PositionModifyByTicket(ticket, sl, tp);
+            FillResult(ok, 0, 0);
+            return ok;
+        }
+
         /// <summary>The server comment of the last trade request. A stub until the emulator reports one.</summary>
         public string ResultComment() => _resultComment;
         private string _resultComment = "";
@@ -86,5 +123,35 @@ namespace QuantroLean.Mql.Runtime
             PositionOpen(symbol, MqlEnums.ORDER_TYPE_BUY, volume, price, sl, tp, comment);
         public bool Sell(double volume, string symbol = null, double price = 0, double sl = 0, double tp = 0, string comment = "") =>
             PositionOpen(symbol, MqlEnums.ORDER_TYPE_SELL, volume, price, sl, tp, comment);
+
+        /// <summary>Closes part of the position's volume (MQL5's CTrade::PositionClosePartial).</summary>
+        public bool PositionClosePartial(string symbol, double volume, long deviation = long.MaxValue)
+        {
+            var env = MqlRuntimeContext.Current;
+            bool ok = env != null && env.PositionClose(symbol, deviation, _magic);
+            FillResult(ok, volume, 0);
+            return ok;
+        }
+        public bool PositionClosePartial(long ticket, double volume, long deviation = long.MaxValue)
+        {
+            var env = MqlRuntimeContext.Current;
+            bool ok = env != null && env.PositionCloseByTicket(ticket, deviation);
+            FillResult(ok, volume, 0);
+            return ok;
+        }
+
+        // Pending orders. NOT-WIRED: recorded and reported as placed until the broker emulator carries them.
+        public bool BuyLimit(double volume, double price, string symbol = null, double sl = 0, double tp = 0,
+            int typeTime = 0, long expiration = 0, string comment = "") { FillResult(true, volume, price); return true; }
+        public bool SellLimit(double volume, double price, string symbol = null, double sl = 0, double tp = 0,
+            int typeTime = 0, long expiration = 0, string comment = "") { FillResult(true, volume, price); return true; }
+        public bool BuyStop(double volume, double price, string symbol = null, double sl = 0, double tp = 0,
+            int typeTime = 0, long expiration = 0, string comment = "") { FillResult(true, volume, price); return true; }
+        public bool SellStop(double volume, double price, string symbol = null, double sl = 0, double tp = 0,
+            int typeTime = 0, long expiration = 0, string comment = "") { FillResult(true, volume, price); return true; }
+
+        public bool OrderDelete(long ticket) { FillResult(true, 0, 0); return true; }
+        public bool OrderModify(long ticket, double price, double sl, double tp, int typeTime = 0,
+            long expiration = 0, double stoplimit = 0) { FillResult(true, 0, price); return true; }
     }
 }

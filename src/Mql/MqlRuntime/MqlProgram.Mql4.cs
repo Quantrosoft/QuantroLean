@@ -1,0 +1,113 @@
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+namespace QuantroLean.Mql.Runtime
+{
+    // The MQL4 trade API and the MQL4 predefined series arrays. MQL4 EAs call these as free functions; they become
+    // methods on MqlProgram the way the MQL5 built-ins do. NOT-WIRED for now: the selectors report no order and the
+    // operations report rejection, so an MQL4 EA compiles and smoke-runs without placing a real fill. The order
+    // accessors (OrderType/OrderLots/...) read the order last selected through OrderSelect once the broker is wired.
+    public abstract partial class MqlProgram
+    {
+        // ---- MQL4 order selection and operations -------------------------------------------------------------
+        // OrderSelect has two MQL4 forms (by position or by ticket), told apart by the `select` argument.
+        protected bool OrderSelect(int index, int select, int pool = MqlEnums.MODE_TRADES) => false;
+        protected int OrdersHistoryTotal() => 0;
+
+        protected int OrderSend(string symbol, int cmd, double volume, double price, int slippage,
+            double stoploss, double takeprofit, string comment = "", int magic = 0, long expiration = 0, int arrowColor = 0) => -1;
+        protected bool OrderClose(int ticket, double lots, double price, int slippage, int arrowColor = 0) => false;
+        protected bool OrderCloseBy(int ticket, int opposite, int arrowColor = 0) => false;
+        protected bool OrderModify(int ticket, double price, double stoploss, double takeprofit, long expiration, int arrowColor = 0) => false;
+        protected bool OrderDelete(int ticket, int arrowColor = 0) => false;
+        protected bool OrderPrint() => false;
+
+        // ---- MQL4 accessors of the selected order (NOT-WIRED defaults) ---------------------------------------
+        protected int OrderTicket() => 0;
+        protected int OrderType() => 0;
+        protected int OrderMagicNumber() => 0;
+        protected double OrderLots() => 0.0;
+        protected double OrderOpenPrice() => 0.0;
+        protected double OrderClosePrice() => 0.0;
+        protected double OrderStopLoss() => 0.0;
+        protected double OrderTakeProfit() => 0.0;
+        protected double OrderProfit() => 0.0;
+        protected double OrderSwap() => 0.0;
+        protected double OrderCommission() => 0.0;
+        protected long OrderOpenTime() => 0;
+        protected long OrderCloseTime() => 0;
+        protected long OrderExpiration() => 0;
+        protected string OrderSymbol() => "";
+        protected string OrderComment() => "";
+
+        // ---- MQL4 predefined series arrays -------------------------------------------------------------------
+        // NOT-WIRED: empty arrays so the EA compiles; the real series come from the environment with the backtest.
+        private readonly double[] _emptyD = System.Array.Empty<double>();
+        private readonly long[] _emptyL = System.Array.Empty<long>();
+        protected double[] Open => _emptyD;
+        protected double[] High => _emptyD;
+        protected double[] Low => _emptyD;
+        protected double[] Close => _emptyD;
+        protected long[] Time => _emptyL;
+        protected long[] Volume => _emptyL;
+
+        // ---- MQL4 technical indicators ------------------------------------------------------------------------
+        // The MQL4 forms return the value directly at a given shift (an extra trailing argument), unlike the MQL5
+        // forms that return an int handle; C# tells them apart by the argument count. NOT-WIRED: return 0 until the
+        // Lean indicator binding arrives. iAD/iAO/iAC are omitted here because their MQL4 and MQL5 forms share the
+        // same argument count and C# cannot overload on the return type alone.
+        protected double iMA(string symbol, int tf, int period, int maShift, int maMethod, int appliedPrice, int shift) => 0.0;
+        protected double iRSI(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
+        protected double iCCI(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
+        protected double iATR(string symbol, int tf, int period, int shift) => 0.0;
+        protected double iMACD(string symbol, int tf, int fastEma, int slowEma, int signal, int appliedPrice, int mode, int shift) => 0.0;
+        protected double iStochastic(string symbol, int tf, int kPeriod, int dPeriod, int slowing, int method, int priceField, int mode, int shift) => 0.0;
+        protected double iBands(string symbol, int tf, int period, double deviation, int bandsShift, int appliedPrice, int mode, int shift) => 0.0;
+        protected double iSAR(string symbol, int tf, double step, double maximum, int shift) => 0.0;
+        protected double iADX(string symbol, int tf, int period, int appliedPrice, int mode, int shift) => 0.0;
+        protected double iMomentum(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
+        protected double iWPR(string symbol, int tf, int period, int shift) => 0.0;
+        protected double iForce(string symbol, int tf, int period, int maMethod, int appliedPrice, int shift) => 0.0;
+        protected double iDeMarker(string symbol, int tf, int period, int shift) => 0.0;
+        protected double iOsMA(string symbol, int tf, int fastEma, int slowEma, int signal, int appliedPrice, int shift) => 0.0;
+        protected double iBullsPower(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
+        protected double iBearsPower(string symbol, int tf, int period, int appliedPrice, int shift) => 0.0;
+        protected double iStdDev(string symbol, int tf, int maPeriod, int maShift, int maMethod, int appliedPrice, int shift) => 0.0;
+        protected double iEnvelopes(string symbol, int tf, int period, int maMethod, int maShift, int appliedPrice, double deviation, int mode, int shift) => 0.0;
+
+        // MQL4 bar locators and series accessors (return the value at a shift directly).
+        protected int iBars(string symbol, int tf) => 0;
+        protected int iBarShift(string symbol, int tf, long time, bool exact = false) => 0;
+        protected int iHighest(string symbol, int tf, int type, int count, int start) => 0;
+        protected int iLowest(string symbol, int tf, int type, int count, int start) => 0;
+        protected double iVolume(string symbol, int tf, int shift) => 0.0;
+
+        // MQL4 account / market helpers that the corpus calls directly.
+        protected double AccountBalance() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_BALANCE);
+        protected double AccountEquity() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_EQUITY);
+        protected double AccountFreeMargin() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_FREE);
+        protected double AccountMargin() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN);
+        protected double AccountProfit() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_PROFIT);
+        protected long AccountNumber() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_LOGIN);
+        protected int AccountLeverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
+    }
+}
