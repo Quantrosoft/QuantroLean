@@ -407,8 +407,9 @@ def new_feed(cls):
     src = _empty_csv() if issubclass(cls, bt.feed.CSVDataBase) else _EMPTY
     try:
         return cls(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
-    except Exception:  # noqa: BLE001 - a feed class of the file that will not build: the shim's own
-        return bt.feeds.PandasData(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
+    except Exception:  # noqa: BLE001 - a feed class of the file that will not build: the engine's own PandasData,
+        # which takes a frame (the empty CSV path is only for the file's CSV feed classes)
+        return bt.feeds.PandasData(dataname=_EMPTY, timeframe=bt.TimeFrame.Minutes, compression=60)
 
 
 def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bool, mod=None) -> list:
