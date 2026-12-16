@@ -123,6 +123,7 @@ namespace QuantroLean.Mql.Runtime
         public int Leverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
         public int MarginMode() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_MARGIN_MODE);
         public double MarginLevel() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_LEVEL);
+        public bool MarginCheck(string symbol, int orderType, double volume, double price, ref double margin) { margin = 0; return true; } // NOT-WIRED
         public double MarginCall() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_SO_CALL);
         public double MarginStopOut() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_MARGIN_SO_SO);
         public int TradeMode() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_TRADE_MODE);

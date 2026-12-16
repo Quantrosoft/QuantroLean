@@ -114,6 +114,16 @@ namespace QuantroLean.Mql.CodeGen
             ["ArrayRemove"] = new[] { 0 },
             ["ArrayFree"] = new[] { 0 },
             ["SymbolInfoTick"] = new[] { 1 },
+            // CopyTicks/CopyTicksRange fill their tick array (arg 2); the File/Socket readers and
+            // SymbolInfoMarginRate fill out-parameters; TimeGMT/TimeTradeServer have a struct-out overload.
+            ["CopyTicks"] = new[] { 1 },
+            ["CopyTicksRange"] = new[] { 1 },
+            ["FileFindFirst"] = new[] { 1 },
+            ["FileFindNext"] = new[] { 1 },
+            ["SocketRead"] = new[] { 1 },
+            ["SymbolInfoMarginRate"] = new[] { 2, 3 },
+            ["TimeGMT"] = new[] { 0 },
+            ["TimeTradeServer"] = new[] { 0 },
             ["SymbolInfoSessionTrade"] = new[] { 3, 4 },
             ["SymbolInfoSessionQuote"] = new[] { 3, 4 },
             ["PositionGetDouble"] = new[] { 1 },
@@ -423,6 +433,12 @@ namespace QuantroLean.Mql.CodeGen
             }
         }
 
+        // An MQL `&` parameter is emitted as C# `ref` only when it is a mutable reference: a non-const scalar
+        // out/inout, or a non-const resizable `&array[]`. A `const &` is read-only input - a scalar passed by
+        // value, an array passed as a plain (already shared) C# array - so it gets no `ref`, which also lets a
+        // const& take a default value and be called with an expression.
+        private static bool EmitsRef(Parameter p) => p.IsReference && !p.IsConst;
+
         private HashSet<int> RefPositions(string name, int argCount)
         {
             foreach (var fn in _program.Functions)
@@ -430,10 +446,11 @@ namespace QuantroLean.Mql.CodeGen
                 {
                     var set = new HashSet<int>();
                     var ps = fn.Declaration.Parameters;
-                    // Mark every by-reference parameter, arrays included: the signature emits `ref` for each
-                    // IsReference parameter (an MQL `&array[]` becomes a resizable `ref T[]`), so the call must match.
+                    // Mark every by-reference parameter the signature emits `ref` for (see EmitsRef): a non-const
+                    // `&x` / resizable `&array[]`. A `const &` is read-only input (arrays are already shared in C#),
+                    // so it is a plain parameter and the call must not pass ref.
                     for (int i = 0; i < ps.Count && i < argCount; i++)
-                        if (ps[i].IsReference)
+                        if (EmitsRef(ps[i]))
                             set.Add(i);
                     return set;
                 }
@@ -582,10 +599,10 @@ namespace QuantroLean.Mql.CodeGen
             foreach (var p in parameters)
             {
                 var sb = new StringBuilder();
-                if (p.IsReference) sb.Append("ref ");
+                if (EmitsRef(p)) sb.Append("ref ");
                 int rank = p.ArrayDimensions?.Count ?? 0;
                 sb.Append(TypeName(p.Type, rank)).Append(' ').Append(Id(p.Name));
-                if (p.DefaultValue != null && !p.IsReference) sb.Append(" = ").Append(Expr(p.DefaultValue));
+                if (p.DefaultValue != null && !EmitsRef(p)) sb.Append(" = ").Append(Expr(p.DefaultValue));
                 parts.Add(sb.ToString());
             }
             return string.Join(", ", parts);

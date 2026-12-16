@@ -54,6 +54,7 @@ namespace QuantroLean.Mql.Runtime
         // ---- Result accessors (read the last operation's MqlTradeResult) ----------------------------------------
         public int ResultRetcode() => _result.retcode;
         public string ResultRetcodeDescription() => _result.retcode == MqlEnums.TRADE_RETCODE_DONE ? "Done" : _result.retcode.ToString();
+        public int ResultCode() => _result.retcode;
         public int CheckResultRetcode() => _result.retcode;
         public string CheckResultRetcodeDescription() => ResultRetcodeDescription();
         public long ResultDeal() => _result.deal;
