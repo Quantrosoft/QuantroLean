@@ -339,8 +339,11 @@ namespace QuantroLean.Mql.CodeGen
                  || _enumTypes.Contains(castName.Name)))
             {
                 // MQL allows (string)number / (string)bool (C# does not): route a string cast through the runtime
-                // formatter, which gives MetaTrader's own rendering. Every other cast is a plain C# cast.
+                // formatter. (bool)x and (int)boolExpr also have no C# cast, so route them through B()/I(). Every
+                // other cast is a plain C# cast.
                 if (castName.Name == "string") return "MqlStr(" + Expr(c.Arguments[0]) + ")";
+                if (castName.Name == "bool") return "B(" + Expr(c.Arguments[0]) + ")";
+                if (IsBoolExpr(c.Arguments[0]) && NumericTypeNames.Contains(castName.Name)) return "I(" + Expr(c.Arguments[0]) + ")";
                 return "(" + MapType(castName.Name) + ")(" + Expr(c.Arguments[0]) + ")";
             }
             // Bars/Point/Digits as a call are the MQL5 methods; the bare-name mapping to the MQL4 predefined variable
@@ -816,6 +819,8 @@ namespace QuantroLean.Mql.CodeGen
                 case CastExpr cast:
                     // MQL's (string)number / (string)bool has no C# equivalent; route it through the runtime formatter.
                     if (cast.Type.Name == "string") return "MqlStr(" + Expr(cast.Operand) + ")";
+                    if (cast.Type.Name == "bool") return "B(" + Expr(cast.Operand) + ")";
+                    if (IsBoolExpr(cast.Operand) && NumericTypeNames.Contains(cast.Type.Name)) return "I(" + Expr(cast.Operand) + ")";
                     return "(" + TypeName(cast.Type, 0) + ")(" + Expr(cast.Operand) + ")";
                 case NewExpr nw: return "new " + TypeName(nw.Type, 0) + "(" + Args(nw.Arguments) + ")";
                 case SizeofExpr sz: return "sizeof(" + (sz.Type != null ? TypeName(sz.Type, 0) : "int") + ")";
