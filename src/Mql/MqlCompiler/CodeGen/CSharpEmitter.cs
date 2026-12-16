@@ -400,8 +400,8 @@ namespace QuantroLean.Mql.CodeGen
                 // formatter. (bool)x and (int)boolExpr also have no C# cast, so route them through B()/I(). Every
                 // other cast is a plain C# cast.
                 if (castName.Name == "string") return "MqlStr(" + Expr(c.Arguments[0]) + ")";
-                if (castName.Name == "bool") return "B(" + Expr(c.Arguments[0]) + ")";
-                if (IsBoolExpr(c.Arguments[0]) && NumericTypeNames.Contains(castName.Name)) return "I(" + Expr(c.Arguments[0]) + ")";
+                if (castName.Name == "bool") return "MqlConv.B(" + Expr(c.Arguments[0]) + ")";
+                if (IsBoolExpr(c.Arguments[0]) && NumericTypeNames.Contains(castName.Name)) return "MqlConv.I(" + Expr(c.Arguments[0]) + ")";
                 return "(" + MapType(castName.Name) + ")(" + Expr(c.Arguments[0]) + ")";
             }
             // Bars/Point/Digits as a call are the MQL5 methods; the bare-name mapping to the MQL4 predefined variable
@@ -443,10 +443,10 @@ namespace QuantroLean.Mql.CodeGen
         private string CoerceValue(TypeRef targetType, Expression value, bool isArray = false)
         {
             string v = Expr(value);
-            if (targetType != null && IsBoolExpr(value) && NumericTypeNames.Contains(targetType.Name)) return "I(" + v + ")";
+            if (targetType != null && IsBoolExpr(value) && NumericTypeNames.Contains(targetType.Name)) return "MqlConv.I(" + v + ")";
             // The mirror case: a numeric value assigned to a bool (MQL: bool flag = someInt;). B's overloads cover
             // bool/int/long/double/object, so wrapping is safe whatever the value already is (CS0029 int -> bool).
-            if (!isArray && targetType != null && targetType.Name == "bool") return "B(" + v + ")";
+            if (!isArray && targetType != null && targetType.Name == "bool") return "MqlConv.B(" + v + ")";
             // MQL assigns a double to an int by truncation (input int level = 25.0;); C# needs the cast made explicit.
             // A scalar integer target gets a cast - harmless when the value is already that integer; never for arrays.
             if (!isArray && targetType != null && IntegerTypeNames.Contains(targetType.Name))
@@ -923,8 +923,8 @@ namespace QuantroLean.Mql.CodeGen
                     // bool-vs-non-bool rule was tried and regressed: IsBoolExpr does not match C#'s own inference
                     // closely enough, so it mis-wraps more than it fixes.)
                     string l = Expr(b.Left), r = Expr(b.Right);
-                    if (IsBoolExpr(b.Left) && b.Right is LiteralExpr { Kind: LiteralKind.Int }) l = "I(" + l + ")";
-                    else if (IsBoolExpr(b.Right) && b.Left is LiteralExpr { Kind: LiteralKind.Int }) r = "I(" + r + ")";
+                    if (IsBoolExpr(b.Left) && b.Right is LiteralExpr { Kind: LiteralKind.Int }) l = "MqlConv.I(" + l + ")";
+                    else if (IsBoolExpr(b.Right) && b.Left is LiteralExpr { Kind: LiteralKind.Int }) r = "MqlConv.I(" + r + ")";
                     return "(" + l + " " + OpText(b.Op) + " " + r + ")";
                 }
                 case BinaryExpr b: return "(" + Expr(b.Left) + " " + OpText(b.Op) + " " + Expr(b.Right) + ")";
@@ -937,8 +937,8 @@ namespace QuantroLean.Mql.CodeGen
                 case CastExpr cast:
                     // MQL's (string)number / (string)bool has no C# equivalent; route it through the runtime formatter.
                     if (cast.Type.Name == "string") return "MqlStr(" + Expr(cast.Operand) + ")";
-                    if (cast.Type.Name == "bool") return "B(" + Expr(cast.Operand) + ")";
-                    if (IsBoolExpr(cast.Operand) && NumericTypeNames.Contains(cast.Type.Name)) return "I(" + Expr(cast.Operand) + ")";
+                    if (cast.Type.Name == "bool") return "MqlConv.B(" + Expr(cast.Operand) + ")";
+                    if (IsBoolExpr(cast.Operand) && NumericTypeNames.Contains(cast.Type.Name)) return "MqlConv.I(" + Expr(cast.Operand) + ")";
                     return "(" + TypeName(cast.Type, 0) + ")(" + Expr(cast.Operand) + ")";
                 case NewExpr nw: return "new " + TypeName(nw.Type, 0) + "(" + Args(nw.Arguments) + ")";
                 case SizeofExpr sz: return "sizeof(" + (sz.Type != null ? TypeName(sz.Type, 0) : "int") + ")";
@@ -957,7 +957,7 @@ namespace QuantroLean.Mql.CodeGen
 
         // A value used as a truth test (if/while/for/do condition, &&/|| operand, ! operand, ?: condition). The
         // runtime's B overloads turn a non-zero int/long/double or a non-null object into true, as MQL does.
-        private string Cond(Expression e) => "B(" + Expr(e) + ")";
+        private string Cond(Expression e) => "MqlConv.B(" + Expr(e) + ")";
 
         private string Args(List<Expression> args)
         {
