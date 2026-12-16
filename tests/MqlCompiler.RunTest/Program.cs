@@ -46,6 +46,7 @@ namespace QuantroLean.Mql.RunTest
             int ticks = 250;
             int sample = 0;             // --sample K: take every K-th file (0 = all)
             int limit = 0;              // --limit N: stop after N files (0 = no limit)
+            string? filter = null;      // --filter S: only files whose full path contains S (e.g. Experts)
             string? file = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -54,6 +55,7 @@ namespace QuantroLean.Mql.RunTest
                 else if (args[i] == "--batch") batch = true;
                 else if (args[i] == "--sample" && i + 1 < args.Length) sample = int.Parse(args[++i]);
                 else if (args[i] == "--limit" && i + 1 < args.Length) limit = int.Parse(args[++i]);
+                else if (args[i] == "--filter" && i + 1 < args.Length) filter = args[++i];
                 else if (args[i] == "--ticks" && i + 1 < args.Length) ticks = int.Parse(args[++i]);
                 else file = args[i];
             }
@@ -63,7 +65,7 @@ namespace QuantroLean.Mql.RunTest
                 Console.Error.WriteLine("       MqlCompiler.RunTest --batch [--sample K] [--limit N] <dir>");
                 return 2;
             }
-            if (batch) return RunBatch(file, sample, limit);
+            if (batch) return RunBatch(file, sample, limit, filter);
             if (!File.Exists(file)) { Console.Error.WriteLine($"not found: {file}"); return 2; }
 
             string text = File.ReadAllText(file);
@@ -142,13 +144,14 @@ namespace QuantroLean.Mql.RunTest
         // --batch: compile (not run) every .mq4/.mq5 under a directory and tally the compile blockers, so the corpus
         // tells us which parser feature / missing built-in is worth building next. Run, not smoke, is skipped on
         // purpose - the blocker we care about is whether the pipeline produces an assembly at all.
-        private static int RunBatch(string dir, int sample, int limit)
+        private static int RunBatch(string dir, int sample, int limit, string? filter = null)
         {
             if (!Directory.Exists(dir)) { Console.Error.WriteLine($"not a directory: {dir}"); return 2; }
             var all = new List<string>();
             foreach (var f in Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories))
                 if (f.EndsWith(".mq5", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".mq4", StringComparison.OrdinalIgnoreCase))
-                    all.Add(f);
+                    if (filter == null || f.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                        all.Add(f);
             all.Sort(StringComparer.OrdinalIgnoreCase);
             var picked = new List<string>();
             int step = sample > 0 ? sample : 1;

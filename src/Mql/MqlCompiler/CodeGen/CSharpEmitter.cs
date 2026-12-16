@@ -454,6 +454,28 @@ namespace QuantroLean.Mql.CodeGen
                             set.Add(i);
                     return set;
                 }
+            // A method call `obj.Method(...)`: the callee name is the method's simple name. Its parameters live on a
+            // class method (an in-class FunctionDecl or an out-of-line `CFoo::Method`), not in _program.Functions, so
+            // scan the class methods too - otherwise the generated method's `ref` params go unmatched at the call
+            // (CS1620), which is the dominant blocker for the smoothing-library EAs (CMovSeriesTools and friends).
+            foreach (var decl in _program.File.Declarations)
+            {
+                FunctionDecl method = null;
+                if (decl is FunctionDecl fd && fd.QualifierClass != null && fd.Name == name)
+                    method = fd;
+                else if (decl is AggregateDecl agg)
+                    foreach (var m in agg.Members)
+                        if (m is FunctionDecl mfd && mfd.Name == name) { method = mfd; break; }
+                if (method != null)
+                {
+                    var set = new HashSet<int>();
+                    var ps = method.Parameters;
+                    for (int i = 0; i < ps.Count && i < argCount; i++)
+                        if (EmitsRef(ps[i]))
+                            set.Add(i);
+                    return set;
+                }
+            }
             // OrderSend/OrderSendAsync/OrderCheck exist in both an MQL5 form (request&, result&: two by-ref args) and
             // an MQL4 form (symbol, cmd, volume, ... : eleven by-value args). The ref positions apply only to the MQL5
             // form, so a call with another argument count takes none (otherwise OrderSend(Symbol(), OP_SELL, ...) would
