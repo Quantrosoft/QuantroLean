@@ -80,15 +80,17 @@ def LineSeriesMaker(arg, slave=False):
 
 def LinesCoupler(cdata, clock=None, **kwargs):
     """backtrader couples an object of another timeframe to the owner's clock; QuantroLean reads every object on its
-    own data's clock, so the object is used as it is"""
-    return cdata
+    own data's clock, so the object is used as it is in next mode, and is NaN in vectorised mode as backtrader's
+    coupler (see _core._couple)"""
+    return _core._couple(cdata)
 
 
 LineCoupler = LinesCoupler
 
 
 class SingleCoupler(LineBuffer):
-    """backtrader's coupled single line (QuantroLean creates none: LinesCoupler returns the line itself)"""
+    """backtrader's coupled single line (QuantroLean creates none: LinesCoupler returns the line itself, or a NaN
+    line in vectorised mode)"""
 
 
 def as_data(x):
@@ -269,8 +271,8 @@ def run_loop(obj):
     clock = obj.lines[0].clock if len(obj.lines) else clock_of(obj.datas[0])
     others = [c for c in getattr(_Ctx, "clocks", []) if c is not clock]
     saved = [(c, c.idx) for c in [clock] + others]
-    stage = _Ctx.stage
-    _Ctx.stage = 2
+    stage, frozen = _Ctx.stage, _Ctx.frozen
+    _Ctx.stage, _Ctx.frozen = 2, False
     mp = obj._minperiod
     try:
         for i in range(clock.length):
@@ -286,10 +288,11 @@ def run_loop(obj):
             else:
                 obj.next()
     finally:
-        _Ctx.stage = stage
+        _Ctx.stage, _Ctx.frozen = stage, frozen
         for c, ix in saved:
             c.idx = ix
 
 
 class MultiCoupler(LineIterator):
-    """backtrader's coupled line series (QuantroLean creates none: LinesCoupler returns the object itself)"""
+    """backtrader's coupled line series (QuantroLean creates none: LinesCoupler returns the object itself, or a NaN
+    copy of its lines in vectorised mode)"""

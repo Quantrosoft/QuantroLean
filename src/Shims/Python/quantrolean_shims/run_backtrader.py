@@ -32,7 +32,8 @@ kept, fromdate / todate dropped - and it runs once. An optimisation (optstrategy
 combinations in backtrader's order (every argument at its first value, the last keyword argument at its first
 --max-opt values), in this process (maxcpus=1) and with full strategies (optreturn=False), whatever the file asked
 for - the same on the shim and on the original; a captured Cerebro without any data (the script globbed a folder that
-is not here) gets one. A file
+is not here) gets one. random and numpy.random are seeded with 0 before the file runs and before every run, so a
+strategy that draws random numbers draws the same ones on both engines and in every run. A file
 that never gets there (a data file or download it cannot have, arguments it demands, a run inside a function nobody
 calls) runs each leaf Strategy subclass it defines in a Cerebro of its own ("own") on one data, and again on three
 when the first run fails for want of a second data; the file's global name `cerebro` (which its strategies may read,
@@ -67,6 +68,7 @@ import io
 import itertools
 import json
 import os
+import random
 import sys
 import time
 import traceback
@@ -331,6 +333,8 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         feeder.apply()
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
         stage = "run"
+        random.seed(0)  # strategies that draw random numbers run the same draws on every engine and in every run
+        np.random.seed(0)
         out = cerebro.run(**dict(run_kwargs, maxcpus=1, optreturn=False))
         strats = [x for r in (out or []) for x in (r if isinstance(r, (list, tuple)) else [r])]
         results = [strategy_result(s, want_trades) for s in strats if isinstance(s, bt.Strategy)]
@@ -480,6 +484,8 @@ def main():
     sys.argv = [ARGS.file]
     sys.modules["__main__"] = mod  # pickle, dataclasses and `import __main__` see the file, not the worker
     try:
+        random.seed(0)
+        np.random.seed(0)
         spec.loader.exec_module(mod)
     except _Captured:
         pass

@@ -36,9 +36,10 @@ equity drawdown (largest fall of the portfolio value from its running peak). Fig
 A file that builds no portfolio when it runs but defines functions that do (a backtest module of a larger project) is
 driven: each module-level function that builds a portfolio, directly or through the file's other functions, is
 called - callers first, at most --max-driven - with its required parameters filled by name from the same corpus bars
-(close / open / high / low / volume / returns -> that Series; df / data / ohlcv / prices ... or a DataFrame annotation
--> the OHLCV frame; symbol / ticker -> the symbol; start / end -> the first / last date; interval / timeframe ->
-the time frame). A function with another required parameter is skipped: the runner invents no strategy values.
+(close / open / high / low / volume / returns, also in Turkish -> that Series; df / data / ohlcv / prices ... or a
+DataFrame annotation -> the OHLCV frame; symbol / ticker -> the symbol, a title / label / name too; start / end ->
+the first / last date; interval / timeframe -> the time frame; initial cash -> 10000; fees / slippage -> 0). A
+function with another required parameter is skipped: the runner invents no strategy values.
 
 Differential test: with the environment variable QL_VBT_REFERENCE set to the site folder of the original vectorbt
 package, that package is imported instead of the shim's, with the same stand-ins and bars; its compiled functions
@@ -385,7 +386,8 @@ def portfolio_result(builder: str, pf) -> dict:
 SERIES_ARGS = {"close": "Close", "closes": "Close", "close_price": "Close", "close_prices": "Close", "price": "Close",
                "prices": "Close", "price_series": "Close", "series": "Close", "src": "Close", "source": "Close",
                "open": "Open", "open_price": "Open", "high": "High", "low": "Low", "volume": "Volume",
-               "vol": "Volume"}
+               "vol": "Volume", "kapanis": "Close", "acilis": "Open", "yuksek": "High", "dusuk": "Low",
+               "hacim": "Volume"}
 FRAME_ARGS = {"df", "data", "ohlcv", "ohlc", "bars", "candles", "dataframe", "frame", "df_ohlcv", "ohlcv_df",
               "price_data", "prices_df", "market_data", "data_df", "stock_data", "hist", "history", "klines",
               "df_price", "price_df", "dfs", "raw", "raw_data", "candle_data", "ohlcv_data"}
@@ -394,6 +396,9 @@ SYMBOLS_ARGS = {"symbols", "tickers", "pairs", "assets", "coins", "instruments",
 START_ARGS = {"start", "start_date", "since", "from_date", "begin"}
 END_ARGS = {"end", "end_date", "until", "to_date"}
 TF_ARGS = {"interval", "timeframe", "tf", "freq", "granularity"}
+TITLE_ARGS = {"title", "label", "name", "baslik", "tag"}
+CASH_ARGS = {"init_cash", "initial_cash", "cash", "capital", "initial_capital", "starting_cash", "start_cash"}
+COST_ARGS = {"fees", "fee", "fee_rate", "commission", "slippage", "slippage_fraction", "fixed_fees"}
 BUILD_NAMES = {"from_signals", "from_orders", "from_holding"}
 
 
@@ -477,6 +482,12 @@ def _arg_value(param, frame: pd.DataFrame, symbol: str, tf: str):
         return str(frame.index[-1].date())
     if name in TF_ARGS:
         return tf
+    if name in TITLE_ARGS:
+        return symbol
+    if name in CASH_ARGS:
+        return 10000.0
+    if name in COST_ARGS:
+        return 0.0
     return _MISSING
 
 

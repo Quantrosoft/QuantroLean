@@ -70,6 +70,13 @@ bar), and Fractal writes its mark two bars back. A line handed to numpy or itera
 `np.log(...)`, `list(...)`) gives what backtrader's indexing gives: the values from the current bar to the end of
 the data, in `__init__` the last value first and then the whole series. Where backtrader raises a TypeError on a
 line used as a number (`float(self.data.close)`, `'%.2f' % self.data.close`), the shim uses the current value.
+In backtrader's default vectorised mode (runonce and preload on, no exactbars, no replayed or live data, no
+Heikin-Ashi indicator) two more quirks hold, measured on backtrader 1.9.78.123: a coupled object (`ind()`,
+`data.close()`, `ind(data0)`) reads NaN on every bar, as backtrader's couplers compute only in next mode; and an
+object an indicator built inside itself (`self.ind.inner[0]`, an indicator or a line operation that is not one of
+its own lines) reads the last value of the series from the strategy, as backtrader steps only the strategy's own
+indicators. With `runonce=False` both read the current bar, as in backtrader. The corpus runner seeds `random` and
+`numpy.random` with 0 before a file runs and before every run, on both engines.
 
 ## Running a strategy and a corpus
 

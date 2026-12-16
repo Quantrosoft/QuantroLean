@@ -32,7 +32,7 @@ import math
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from .._core import (And, Cmp, CmpEx, DivByZero, DivZeroByZero, If, Max, Min, Or, Sum, _as_line)  # noqa: F401
+from .._core import (And, Cmp, CmpEx, DivByZero, DivZeroByZero, If, Max, Min, Or, Sum, _as_line, _Ctx)  # noqa: F401
 from ..indicator import Indicator, IndicatorBase, LinePlotterIndicator, MtLinePlotterIndicator, builtin  # noqa: F401
 
 NAN = float("nan")
@@ -1495,9 +1495,13 @@ class HeikinAshi(Indicator):
     """ha_open starts at (open + close) / 2 of the first bar and ha_close is there from the first bar; ha_high and
     ha_low, and the indicator as a whole, count from the second bar"""
     lines = ("ha_open", "ha_high", "ha_low", "ha_close")
+    _nextforce = True
 
     def __init__(self, *args, **kwargs):
         self.addminperiod(2)
+        cerebro = _Ctx.cerebro  # backtrader runs a strategy with this indicator in next mode
+        if cerebro is not None and hasattr(cerebro, "_disable_runonce"):
+            cerebro._disable_runonce()
 
     @builtin
     def _ql_vec(self):

@@ -24,7 +24,10 @@ The run follows backtrader's preloaded, vectorised mode: all feeds are loaded, t
 indicators only describe the computation), every indicator is computed over the whole series, then the run steps
 through the union of the feeds' bar times. Each step: the feeds whose next bar has that time advance, the broker
 works the orders, order and trade notifications reach the strategy, then prenext / nextstart / next, then the
-analyzers and observers. An optimisation (optstrategy) runs its first parameter combination only."""
+analyzers and observers. An optimisation (optstrategy) runs every parameter combination in backtrader's order,
+each on a fresh broker account. The run notes whether backtrader would be vectorised (runonce and preload on, no
+exactbars, no replayed or live data, no Heikin-Ashi indicator): coupled objects (ind(), data.close()) read NaN then,
+as backtrader's couplers do, and the objects inside an indicator read their last value (see _core._ql_freeze)."""
 from __future__ import annotations
 
 import collections
@@ -155,7 +158,15 @@ class Cerebro(MetaBase):
         data._name = name if name is not None else getattr(dataname, "_name", "")
         return self.adddata(data, name=name)
 
-    replaydata = resampledata
+    def replaydata(self, dataname, name=None, **kwargs):
+        """as resampledata; backtrader preloads no replayed data, so such a run is in next mode"""
+        data = self.resampledata(dataname, name=name, **kwargs)
+        data._ql_replay = True
+        return data
+
+    def _disable_runonce(self):
+        """backtrader's switch to next mode (an indicator that needs it, such as Heikin-Ashi)"""
+        self._dorunonce = False
 
     def chaindata(self, *args, **kwargs):
         from .feeds import Chainer
@@ -312,6 +323,10 @@ class Cerebro(MetaBase):
         _reset_ctx()
         _Ctx.cerebro = self
         _Ctx.datas = list(self.datas)
+        p = self.p
+        self._dorunonce = bool(p.runonce) and bool(p.preload) and not int(p.exactbars or 0) \
+            and not any(getattr(d, "_ql_replay", False) for d in self.datas) \
+            and not (p.live or any(d.islive() for d in self.datas))
         for d in self.datas:
             if isinstance(d, _ResampledData):           # its source not among the datas: bars show at their stamp
                 d._ql_opts["_rsonly"] = all(d.data is not x for x in self.datas)
@@ -370,7 +385,13 @@ class Cerebro(MetaBase):
             for o in strat._ql_all_observers():
                 o._start()
             strat.start()
-        self._loop(strats, master, clocks)
+        if self._dorunonce:
+            _core._ql_freeze(strats)
+        _Ctx.frozen = self._dorunonce
+        try:
+            self._loop(strats, master, clocks)
+        finally:
+            _Ctx.frozen = False
         for strat in strats:
             strat.stop()
             for a in strat._ql_all_analyzers():

@@ -35,6 +35,7 @@ Model (own design, same behaviour as backtrader's default preload + runonce mode
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import math
 import operator
 
@@ -52,6 +53,7 @@ class _Ctx:
     run_clock = None
     cerebro = None
     strategy = None
+    frozen = False        # the strategies of a vectorised run are stepping (see _ql_freeze)
 
 
 def _reset_ctx():
@@ -459,7 +461,7 @@ class LineBuffer(LineRoot):
         last bar of the data - strategies written against backtrader run on that (the quickstart's
         `dataclose[0] < dataclose[-1]` does on its first bar). Past the end, or more than the whole series back,
         is an IndexError."""
-        i = self.clock.idx + int(ago)
+        i = self._pos() + int(ago)
         n = self.arr.shape[0]
         if i >= n or i < -n:
             raise IndexError("array index out of range")
@@ -474,8 +476,13 @@ class LineBuffer(LineRoot):
     def __setitem__(self, ago, value):
         self.arr[self._i(ago)] = value
 
+    def _pos(self):
+        """the position the line is read at: its clock's (an indicator's inner line in a vectorised run: see
+        _ql_freeze)"""
+        return self.clock.idx
+
     def __len__(self):
-        return self.clock.idx + 1
+        return self._pos() + 1
 
     def _ql_forward(self, c):
         """what iterating a backtrader line yields (it has no __iter__, so Python and numpy read line[0], line[1] ...
@@ -488,17 +495,17 @@ class LineBuffer(LineRoot):
         return np.concatenate([a[max(c, -n):], a]) if n else a[:0].copy()
 
     def __iter__(self):
-        return iter(self._ql_forward(self.clock.idx).tolist())
+        return iter(self._ql_forward(self._pos()).tolist())
 
     def __array__(self, dtype=None, copy=None):
-        out = self._ql_forward(self.clock.idx)
+        out = self._ql_forward(self._pos())
         return out if dtype is None else out.astype(dtype)
 
     def set(self, value, ago=0):
         self[ago] = value
 
     def get(self, ago=0, size=1):
-        end = self.clock.idx + int(ago) + 1
+        end = self._pos() + int(ago) + 1
         start = end - int(size)
         if start < 0 or end > self.arr.shape[0]:
             return []
@@ -511,7 +518,7 @@ class LineBuffer(LineRoot):
         return self.clock.length
 
     def get_idx(self):
-        return self.clock.idx
+        return self._pos()
 
     idx = property(get_idx)  # an attribute in backtrader (self.datetime.idx % 31)
 
@@ -524,8 +531,8 @@ class LineBuffer(LineRoot):
         return Lines([self], [self._name or "line"])
 
     def __call__(self, ago=None, size=None):
-        if ago is None:
-            return self
+        if ago is None or isinstance(ago, LineRoot):
+            return self if _Ctx.stage == 2 else _couple(self)
         if _Ctx.stage == 2:
             return self[ago] if size is None else self.get(ago, size)
         return LineDelay(self, int(ago))
@@ -695,6 +702,83 @@ def _owner_clock():
         if datas:
             return _as_line(datas[0].lines[0]).clock
     return None
+
+
+def _ql_runonce() -> bool:
+    """True while the run is in backtrader's vectorised mode (Cerebro._dorunonce)"""
+    return bool(getattr(_Ctx.cerebro, "_dorunonce", False))
+
+
+class _CoupledLine(LineBuffer):
+    """a line of a coupler made while the run was vectorised: NaN, as backtrader's coupler (whose next() never runs in
+    that mode), unless something switches the run to next mode later (a Heikin-Ashi indicator) - then it reads its
+    source line"""
+
+    def __init__(self, src):
+        self._src = src
+        super().__init__(src.clock, minperiod=src._minperiod, name=getattr(src, "_name", ""))
+
+    @property
+    def arr(self):
+        return self._nan if _ql_runonce() else self._src.arr
+
+    @arr.setter
+    def arr(self, value):
+        self._nan = value
+
+
+def _frozen_pos(line):
+    return -1 if _Ctx.frozen else line.clock.idx
+
+
+def _ql_freeze(strats):
+    """backtrader's vectorised mode (runonce) computes every indicator once over the whole series, then steps the
+    datas and, per strategy, only its own indicators and line operations; the objects inside an indicator (an
+    indicator or a line operation it built) stay where that computation left them - before the first bar, which
+    backtrader's buffers read from the end. A strategy reading such an object (self.ind.inner[0]) therefore reads the
+    last value of the series on every bar (measured on backtrader 1.9.78.123). Those lines are read so while the
+    strategies step (_Ctx.frozen); an inner object that is also one of the indicator's own lines stays current."""
+    live, inner = set(), []
+
+    def own(x):
+        return [x] if isinstance(x, LineBuffer) else list(getattr(x, "lines", ()))
+
+    def walk(obj):
+        for c in getattr(obj, "_ql_children", ()):
+            if c is obj:
+                continue
+            inner.extend(own(c))
+            walk(c)
+
+    for st in strats:
+        for c in getattr(st, "_ql_children", ()):
+            if getattr(c, "_ql_kind", "") == "obs":
+                continue
+            live.update(id(x) for x in own(c))
+            walk(c)
+    for ln in inner:
+        if id(ln) not in live and not isinstance(ln, FeedLineBuffer):
+            ln._pos = functools.partial(_frozen_pos, ln)
+
+
+def _couple(obj):
+    """backtrader's LinesCoupler (ind(), data.close(), ind(data0)): the object on the owner's clock. backtrader computes
+    couplers only in next mode - runonce=False, exactbars, a replayed or live data, a Heikin-Ashi indicator - and in
+    its default vectorised mode leaves them NaN from the first bar to the last (its source says so: "Will only work
+    when runonce=False"). QuantroLean reads every object on its own data's clock, so in next mode the object is used
+    as it is; in vectorised mode the result is an object with the same lines, all NaN."""
+    if not _ql_runonce():
+        return obj
+    if isinstance(obj, LineBuffer):
+        return _CoupledLine(obj)
+    names = list(obj.lines.getlinealiases())
+    nan = object.__new__(_CoupledSeries)
+    object.__setattr__(nan, "lines", Lines([_CoupledLine(ln) for ln in obj.lines], names))
+    object.__setattr__(nan, "l", nan.lines)
+    for k in ("p", "params"):
+        if hasattr(obj, k):
+            object.__setattr__(nan, k, getattr(obj, k))
+    return nan
 
 
 def _now(x):
@@ -900,9 +984,12 @@ class LineSeries(MetaBase, LineRoot):
         return len(self.lines[0])
 
     def __call__(self, ago=None, line=-1):
-        if ago is None:
-            return self
-        return self.lines[0](ago)
+        """ago None or a line object: this object (line -1) or one of its lines (index or name) coupled to the
+        owner's clock (see _couple); a number: line (0 for -1) delayed by ago bars"""
+        if ago is None or isinstance(ago, LineRoot):
+            target = self if line == -1 else (getattr(self.lines, line) if isinstance(line, str) else self.lines[line])
+            return target if _Ctx.stage == 2 else _couple(target)
+        return (getattr(self.lines, line) if isinstance(line, str) else self.lines[max(line, 0)])(ago)
 
     @property
     def array(self):
@@ -942,6 +1029,10 @@ class LineSeries(MetaBase, LineRoot):
     def incminperiod(self, minperiod):
         for ln in self.lines:
             ln._minperiod += minperiod
+
+
+class _CoupledSeries(LineSeries):
+    """the coupler of a multi-line object made while the run was vectorised (see _couple)"""
 
 
 # ---------------------------------------------------------------------------------------------- data access
