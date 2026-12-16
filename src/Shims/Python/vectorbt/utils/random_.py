@@ -18,13 +18,15 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""vbt.utils.random_: set_seed seeds Python's random and numpy's global generator (QuantroLean's vectorbt uses no
-numba generator of its own)"""
+"""vbt.utils.random_: set_seed seeds Python's random, numpy's global generator and the generator the random signals
+draw from (vectorbt.signals, numba's generator in the original)"""
 import random
 
 import numpy as np
 
 
 def set_seed(seed):
+    from .. import signals
     random.seed(seed)
     np.random.seed(seed)
+    signals.seed(seed)

@@ -567,12 +567,17 @@ python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform l
 (equity, trade bars), EURUSD and GBPUSD (forex, quote bars), BTCUSD and ETHUSD (crypto, trade and quote bars), XAUUSD,
 SPX500USD and NAS100USD (CFD, quote bars). A C# file is compiled by `LeanCorpus compile`; a file that reaches files,
 the network, processes or native code is refused, not run. A Python file runs behind `quantrolean_shims/sandbox.py`.
-`LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
+Lean's own Python framework models (`Alphas`, `Execution`, `Portfolio`, `Risk`, `Selection`, as
+`from Selection.FundamentalUniverseSelectionModel import ...`) lie in the LeanCorpus output folder (copied there by
+`Directory.Build.targets` from the QuantConnect packages); `quantrolean_shims/lean_compat.py` gives a Python file the
+option price model names of older Lean versions (`OptionPriceModels.CrankNicolsonFD()`, now under
+`OptionPriceModels.QuantLib`). `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
 `result.json`) and runs the test period (default 2025-12-01 to 2026-11-30).
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)
-or an error with where it lies: `lean` (Lean API or data QuantroLean does not provide - a gap), `strategy`
-(syntax, compile errors of the file itself, its own exceptions), `missing-module`, `sandbox`, `refused`.
+or an error with where it lies: `lean` (Lean API or data QuantroLean does not provide - a gap; an undefined
+type-like name such as `CBOE` counts here), `strategy` (syntax, compile errors of the file itself, its own exceptions,
+an undefined variable or constant name), `missing-module`, `sandbox`, `refused`.
 
 ## Reporting
 

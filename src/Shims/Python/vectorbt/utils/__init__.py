@@ -18,10 +18,13 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""vbt.utils: the helpers scripts reach for - Config (utils.config), parameter grids (utils.params), seeding
-(utils.random_); the rest of vectorbt's utilities is not part of QuantroLean's vectorbt."""
-from . import config, params, random_  # noqa: F401
-from .config import Config  # noqa: F401
+"""vbt.utils: the helpers scripts reach for - Config, atomic_dict and merge_dicts (utils.config), parameter grids
+(utils.params), seeding (utils.random_), save_animation (utils.image_, draws nothing); the rest of vectorbt's
+utilities is not part of QuantroLean's vectorbt."""
+from . import config, image_, params, random_  # noqa: F401
+from .config import Config, atomic_dict, merge_dicts  # noqa: F401
+from .image_ import save_animation  # noqa: F401
+from .random_ import set_seed  # noqa: F401
 
 
 def get_dict_attr(obj, attr):

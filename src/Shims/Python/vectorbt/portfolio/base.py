@@ -43,6 +43,15 @@ def _cfg(name, value):
     return settings["portfolio"][name] if value is None else value
 
 
+def _seed(seed):
+    """vectorbt's from_signals / from_orders: a seed (or settings['portfolio']['seed']) seeds Python's random, numpy's
+    global generator and the random-signal generator before the simulation"""
+    seed = _cfg("seed", seed)
+    if seed is not None:
+        from ..utils.random_ import set_seed
+        set_seed(seed)
+
+
 _STOP_EXIT = {"stoplimit": 0, "stopmarket": 1, "price": 2, "close": 3}
 
 
@@ -210,6 +219,7 @@ class Portfolio:
                      high=None, low=None, sl_stop=None, sl_trail=None, tp_stop=None, stop_entry_price=None,
                      stop_exit_price=None, upon_stop_exit=None, upon_stop_update=None, init_cash=None,
                      cash_sharing=None, call_seq=None, group_by=None, freq=None, seed=None, **kwargs):
+        _seed(seed)
         for name in ("signal_func_nb", "adjust_sl_func_nb", "adjust_tp_func_nb"):
             if kwargs.get(name) is not None:  # a numba callback decides per bar: not simulated here, never ignored
                 raise NotImplementedError(f"from_signals({name}=...): callbacks per bar are not supported by the shim")
@@ -281,7 +291,8 @@ class Portfolio:
     def from_orders(cls, close, size=None, size_type=None, direction=None, price=None, fees=None, fixed_fees=None,
                     slippage=None, min_size=None, max_size=None, size_granularity=None, reject_prob=None,
                     lock_cash=None, allow_partial=None, raise_reject=None, log=None, val_price=None, init_cash=None,
-                    cash_sharing=None, call_seq=None, group_by=None, freq=None, **kwargs):
+                    cash_sharing=None, call_seq=None, group_by=None, freq=None, seed=None, **kwargs):
+        _seed(seed)
         if hasattr(close, "get") and not isinstance(close, (pd.Series, pd.DataFrame, dict)):
             close = close.get("Close")
         # size_type and direction may be given per element (a list per column, a Series, a DataFrame), as in vectorbt:
@@ -320,10 +331,29 @@ class Portfolio:
         return cls.from_signals(close, entries=True, exits=False, **kwargs)
 
     @classmethod
-    def from_random_signals(cls, close, n=None, prob=None, entry_prob=None, exit_prob=None, seed=None, **kwargs):
-        from ..signals import random_signals
-        en, ex = random_signals(close, n=n, prob=prob, entry_prob=entry_prob, exit_prob=exit_prob, seed=seed)
-        return cls.from_signals(close, en, ex, **kwargs)
+    def from_random_signals(cls, close, n=None, prob=None, entry_prob=None, exit_prob=None, param_product=False,
+                            seed=None, run_kwargs=None, **kwargs):
+        """random entries and exits as vectorbt draws them (vbt.RANDNX with n, vbt.RPROBNX with the probabilities),
+        one column per parameter value stacked on close's columns, then from_signals"""
+        from ..signals import RANDNX, RPROBNX
+        if not isinstance(close, (pd.Series, pd.DataFrame)):
+            a = np.asarray(close)
+            close = pd.Series(a) if a.ndim == 1 else pd.DataFrame(a)
+        entry_prob = prob if entry_prob is None else entry_prob
+        exit_prob = prob if exit_prob is None else exit_prob
+        seed = _cfg("seed", seed)
+        cols = close.columns if isinstance(close, pd.DataFrame) else pd.Index([close.name])
+        run = dict(input_shape=close.shape, input_index=close.index, input_columns=cols, seed=seed,
+                   **(run_kwargs or {}))
+        if n is not None and (entry_prob is not None or exit_prob is not None):
+            raise ValueError("Either n or entry_prob and exit_prob should be set")
+        if n is not None:
+            r = RANDNX.run(n=n, **run)
+        elif entry_prob is not None and exit_prob is not None:
+            r = RPROBNX.run(entry_prob=entry_prob, exit_prob=exit_prob, param_product=param_product, **run)
+        else:
+            raise ValueError("At least n or entry_prob and exit_prob should be set")
+        return cls.from_signals(close, r.entries, r.exits, seed=seed, **kwargs)
 
     @classmethod
     def from_order_func(cls, *args, **kwargs):

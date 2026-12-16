@@ -49,4 +49,31 @@
           Retries="3"
           RetryDelayMilliseconds="300" />
   </Target>
+
+  <!--
+    Ship Lean's Python framework modules in every output folder that has an AlgorithmImports.py.
+
+    Lean's own Python models - Alphas, Execution, Portfolio, Risk and Selection (RsiAlphaModel,
+    FundamentalUniverseSelectionModel, EqualWeightingPortfolioConstructionModel, ImmediateExecutionModel ...) and
+    Orders/Slippage/VolumeShareSlippageModel - come as content files of the QuantConnect.* NuGet packages, which NuGet
+    lists but does not copy. Lean keeps them in its own folder, so a Python algorithm imports them as
+    "from Selection.FundamentalUniverseSelectionModel import FundamentalUniverseSelectionModel". Copy them, with the
+    folder each package gives (its Link), next to AlgorithmImports.py, which is on the algorithm's module search path.
+    AlgorithmImports.py itself stays the trimmed copy of the target above.
+  -->
+  <Target Name="QuantroLeanShipLeanPythonModels"
+          AfterTargets="Build"
+          BeforeTargets="QuantroLeanShipTrimmedAlgorithmImports"
+          Condition="Exists('$(OutDir)AlgorithmImports.py')">
+    <ItemGroup>
+      <_QuantroLeanPythonModel Include="@(Content)"
+                               Condition="'%(Content.Extension)' == '.py' and '%(Content.Link)' != '' and '%(Content.Link)' != 'AlgorithmImports.py' and $([System.String]::Copy('%(Content.NuGetPackageId)').StartsWith('QuantConnect.'))" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_QuantroLeanPythonModel)"
+          DestinationFiles="@(_QuantroLeanPythonModel->'$(OutDir)%(Link)')"
+          OverwriteReadOnlyFiles="true"
+          SkipUnchangedFiles="true"
+          Retries="3"
+          RetryDelayMilliseconds="300" />
+  </Target>
 </Project>

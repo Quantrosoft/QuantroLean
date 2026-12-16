@@ -29,9 +29,11 @@ from ._settings import settings
 from .data import AlpacaData, BinanceData, CCXTData, Data, GBMData, SyntheticData, YahooData, YFData  # noqa: F401
 from .indicators import ATR, BBANDS, MA, MACD, MSTD, OBV, RSI, STOCH, IndicatorFactory  # noqa: F401
 from .portfolio import Portfolio  # noqa: F401
+from .signals import RAND, RANDNX, RANDX, RPROB, RPROBNX, RPROBX  # noqa: F401
 from .portfolio.records import Drawdowns, Orders, Positions, Trades  # noqa: F401
 from . import _plotting as plotting  # noqa: F401
 from . import utils  # noqa: F401
+from .utils import atomic_dict, merge_dicts, save_animation, set_seed  # noqa: F401
 
 __version__ = "1.2.2"  # the vectorbt API level this shim follows
 

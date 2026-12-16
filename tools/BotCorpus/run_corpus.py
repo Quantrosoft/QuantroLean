@@ -28,10 +28,17 @@ mode (-X utf8).
 
     python -I run_corpus.py --inventory <inventory.csv> --platform freqtrade --corpus <dir with <sha256>.<ext>>
                             --worker <worker.py> --out <dir> [--workers 8] [--timeout 600] [--limit N] [--resume]
-                            [-- <extra worker args>]
+                            [--no-modules-fallback] [-- <extra worker args>]
 
 With `--reparse` among the worker args (a worker that can re-evaluate a finished run, such as run_lean.py) every bot
 that has a result.json is handed to the worker with it kept, the others are skipped.
+
+With `--modules <dir>` among the worker args a bot runs with its repository's own modules. When that run fails and
+the bot's modules were loaded (result `repo_modules` true), the bot runs once more without them (the modules become
+placeholders, as without --modules): a repository module often pulls in packages the run does not have (plotting
+servers, data vendors, databases) or writes outside the run folder on import. The second result is kept when it is
+ok, with `modules_fallback` holding the first error; otherwise the first result stays. --no-modules-fallback turns
+this off.
 
 Output: <out>/<sha256[:12]>/result.json per bot, <out>/progress.log, <out>/done.txt at the end."""
 from __future__ import annotations
@@ -86,9 +93,44 @@ def run_one(args, row, extra) -> dict:
                                              "inner": "", "strategy_line": "", "tb": tail},
                                    "seconds": round(time.time() - t0, 2)}), encoding="utf-8")
     try:
-        return json.loads(res.read_text(encoding="utf-8"))
+        out = json.loads(res.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"status": "error"}
+    if (out.get("status") == "error" and out.get("repo_modules") is True and "--modules" in extra
+            and args.modules_fallback and not reparse):
+        out = modules_fallback(args, row, extra, out)
+    return out
+
+
+def without_modules(extra: list[str]) -> list[str]:
+    """the worker args without `--modules <dir>`"""
+    out, skip = [], False
+    for x in extra:
+        if skip:
+            skip = False
+        elif x == "--modules":
+            skip = True
+        elif not x.startswith("--modules="):
+            out.append(x)
+    return out
+
+
+def modules_fallback(args, row, extra, first: dict) -> dict:
+    """runs the bot again without its repository modules; keeps that result when it is ok"""
+    rd = Path(args.out) / row["sha256"][:12]
+    res = rd / "result.json"
+    keep = rd / "result_modules.json"
+    res.replace(keep)
+    second = run_one(args, row, without_modules(extra))
+    if second.get("status") == "ok":
+        err = first.get("main_error") or first.get("error") or {}
+        second["modules_fallback"] = {"type": err.get("type"), "msg": str(err.get("msg", ""))[:300],
+                                      "stage": first.get("stage")}
+        res.write_text(json.dumps(second), encoding="utf-8")
+        keep.unlink()
+        return second
+    keep.replace(res)
+    return first
 
 
 def main():
@@ -102,6 +144,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--no-modules-fallback", dest="modules_fallback", action="store_false")
     args, extra = ap.parse_known_args()
     extra = [x for x in extra if x != "--"]
     Path(args.out).mkdir(parents=True, exist_ok=True)

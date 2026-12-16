@@ -54,9 +54,78 @@ def _other(obj, other):
     return np.asarray(other, dtype=float)
 
 
+def _rand_shape(shape):
+    """vectorbt's generate_random shape: an int or a 1-tuple is one column read row-wise (flex_2d False)"""
+    if not isinstance(shape, tuple):
+        return (shape, 1), False
+    if len(shape) == 1:
+        return (shape[0], 1), False
+    return shape, True
+
+
 class SignalsAccessor:
+    _series = None  # pd.Series.vbt.signals / pd.DataFrame.vbt.signals: which pandas class the accessor belongs to
+
     def __init__(self, obj):
         self.obj = obj
+
+    @classmethod
+    def _wrap_random(cls, a, kwargs):
+        if cls._series:
+            if a.shape[1] > 1:
+                raise ValueError("Use DataFrame accessor")
+            return pd.Series(a[:, 0], **kwargs)
+        return pd.DataFrame(a, **kwargs)
+
+    @classmethod
+    def generate_random(cls, shape, n=None, prob=None, pick_first=False, seed=None, **kwargs):
+        """n random signals per column, or each bar with probability prob (vectorbt's draws, signals.py)"""
+        from . import signals
+        shape, flex_2d = _rand_shape(shape)
+        if n is not None and prob is not None:
+            raise ValueError("Either n or prob should be set, not both")
+        if n is not None:
+            a = signals.generate_rand(shape, np.broadcast_to(np.asarray(n), shape[1]), seed_=seed)
+        elif prob is not None:
+            a = signals.generate_rand_by_prob(shape, np.broadcast_to(np.asarray(prob, dtype=float), shape),
+                                              pick_first, flex_2d, seed_=seed)
+        else:
+            raise ValueError("At least n or prob should be set")
+        return cls._wrap_random(a, kwargs)
+
+    @classmethod
+    def generate_random_both(cls, shape, n=None, entry_prob=None, exit_prob=None, seed=None, entry_wait=1,
+                             exit_wait=1, entry_pick_first=True, exit_pick_first=True, **kwargs):
+        """n random entries and exits per column, or by their probabilities (vectorbt's draws, signals.py)"""
+        from . import signals
+        shape, flex_2d = _rand_shape(shape)
+        if n is not None and (entry_prob is not None or exit_prob is not None):
+            raise ValueError("Either n or any of the entry_prob and exit_prob should be set")
+        if n is not None:
+            en, ex = signals.generate_rand_enex(shape, np.broadcast_to(np.asarray(n), shape[1]), entry_wait,
+                                                exit_wait, seed_=seed)
+        elif entry_prob is not None and exit_prob is not None:
+            en, ex = signals.generate_rand_enex_by_prob(
+                shape, np.broadcast_to(np.asarray(entry_prob, dtype=float), shape),
+                np.broadcast_to(np.asarray(exit_prob, dtype=float), shape), entry_wait, exit_wait,
+                entry_pick_first, exit_pick_first, flex_2d, seed_=seed)
+        else:
+            raise ValueError("At least n, or entry_prob and exit_prob should be set")
+        return cls._wrap_random(en, kwargs), cls._wrap_random(ex, kwargs)
+
+    def generate_random_exits(self, prob=None, seed=None, wait=1, until_next=True, skip_until_exit=False,
+                              wrap_kwargs=None):
+        """one random exit after each entry, or each bar after it with probability prob (vectorbt's draws)"""
+        from . import signals
+        en = _2d(self.obj).astype(bool)
+        if prob is not None:
+            p = prob.to_numpy(dtype=float) if isinstance(prob, (pd.Series, pd.DataFrame)) else \
+                np.asarray(prob, dtype=float)
+            ex = signals.generate_rand_ex_by_prob(en, p, wait, until_next, skip_until_exit, self.obj.ndim == 2,
+                                                  seed_=seed)
+        else:
+            ex = signals.generate_rand_ex(en, wait, until_next, skip_until_exit, seed_=seed)
+        return _like(self.obj, ex)
 
     @classmethod
     def empty(cls, shape, fill_value=False, **kwargs):
@@ -582,9 +651,27 @@ class VbtAccessor:
         return self
 
 
+class _SeriesSignals(SignalsAccessor):
+    _series = True
+
+
+class _FrameSignals(SignalsAccessor):
+    _series = False
+
+
+class SeriesVbtAccessor(VbtAccessor):
+    """pd.Series.vbt"""
+    signals = _SubAccessor(_SeriesSignals)
+
+
+class FrameVbtAccessor(VbtAccessor):
+    """pd.DataFrame.vbt"""
+    signals = _SubAccessor(_FrameSignals)
+
+
 def register():
     for cls in (pd.Series, pd.DataFrame):
         if "vbt" in getattr(cls, "_accessors", set()):
             continue
-        pd.api.extensions.register_series_accessor("vbt")(VbtAccessor) if cls is pd.Series else \
-            pd.api.extensions.register_dataframe_accessor("vbt")(VbtAccessor)
+        pd.api.extensions.register_series_accessor("vbt")(SeriesVbtAccessor) if cls is pd.Series else \
+            pd.api.extensions.register_dataframe_accessor("vbt")(FrameVbtAccessor)

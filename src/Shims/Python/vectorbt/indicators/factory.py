@@ -225,9 +225,7 @@ class Indicator:
             return self._wrap(outs[name])
         ins = self.__dict__.get("_inputs", {})
         if name in ins:
-            f = ins[name]
-            n = len(self.columns) // max(len(f.columns), 1)
-            return self._wrap(np.tile(f.to_numpy(dtype=float), (1, max(n, 1))))
+            return self._wrap(ins[name].to_numpy(dtype=float)[:, self._input_map()])
         params = self.__dict__.get("_params", {})
         if name in params:
             v = params[name]
@@ -277,28 +275,86 @@ class Indicator:
             return pd.Series(res[:, 0], index=self.index, name=name)
         return pd.DataFrame(res, index=self.index, columns=cols)
 
-    def __getitem__(self, key):
-        cols = self.columns
-        loc = cols.get_loc(key)
-        pos = list(range(len(cols)))[loc] if isinstance(loc, slice) else (
-            list(np.flatnonzero(loc)) if isinstance(loc, np.ndarray) else [int(loc)])
+    # ------------------------------------------------------------------ indexing
+    def _input_map(self):
+        """the input column of each output column (the inputs repeat once per parameter combination)"""
+        m = self.__dict__.get("_in_map")
+        if m is None:
+            ins = self.__dict__.get("_inputs", {})
+            k = max(len(next(iter(ins.values())).columns), 1) if ins else 1
+            m = np.arange(len(self.columns)) % k
+        return m
+
+    def _indexing(self, pd_func):
+        """vectorbt's indexing (ArrayWrapper.indexing_func_meta): pd_func runs on a frame of row positions and one of
+        column positions shaped like the outputs; what it selects is selected from outputs, inputs and parameters"""
+        index, columns = self.index, self.columns
+        n_rows, n_cols = len(index), len(columns)
+        if self._ndim == 1:
+            im = pd_func(pd.Series(np.arange(n_rows), index=index, name=self._name))
+        else:
+            im = pd_func(pd.DataFrame(np.broadcast_to(np.arange(n_rows)[:, None], (n_rows, n_cols)), index=index,
+                                      columns=columns))
+        if not isinstance(im, (pd.Series, pd.DataFrame)):
+            raise pd.errors.IndexingError("Selection of a scalar is not allowed")
+        if self._ndim == 1:
+            rows, cols = im.to_numpy(), 0
+        else:
+            cm = pd_func(pd.DataFrame(np.broadcast_to(np.arange(n_cols), (n_rows, n_cols)), index=index,
+                                      columns=columns))
+            if isinstance(im, pd.DataFrame):
+                rows, cols = im.to_numpy()[:, 0], cm.to_numpy()[0]
+            else:
+                one_col = bool(np.all(cm.to_numpy() == cm.to_numpy().item(0)))
+                one_idx = bool(np.all(im.to_numpy() == im.to_numpy().item(0)))
+                if one_col and one_idx:
+                    raise pd.errors.IndexingError("Must select at least two unique indices in one of both axes")
+                if one_col:
+                    rows, cols = im.to_numpy(), int(cm.to_numpy()[0])
+                elif one_idx:  # one row of several columns: vectorbt's indicator cannot hold it
+                    raise AssertionError(f"{len(cm)} and 1 do not match")
+                else:
+                    raise pd.errors.IndexingError()
+        if isinstance(cols, np.ndarray):
+            new_columns, pos = im.columns, [int(c) for c in cols]
+        else:
+            new_columns, pos = columns[[cols]], [cols]
+        rows = np.asarray(rows, dtype=np.int64)
         new = object.__new__(type(self))
         new.__dict__.update(self.__dict__)
-        new._outputs = {k: v[:, pos] for k, v in self._outputs.items()}
+        new.index = im.index
+        new.columns = new_columns
+        new._ndim = im.ndim
+        new._name = new_columns[0] if im.ndim == 1 else None
+        new._outputs = {k: v[rows][:, pos] for k, v in self._outputs.items()}
+        new._inputs = {k: f.iloc[rows] for k, f in self._inputs.items()}
+        new._in_map = self._input_map()[pos]
         new._params = {k: [v[p] for p in pos] for k, v in self._params.items()}
-        new.columns = cols[pos]
-        new._ndim = 1 if len(pos) == 1 and not isinstance(loc, (slice, np.ndarray)) else 2
-        new._name = cols[pos[0]] if new._ndim == 1 else None
         return new
+
+    def __getitem__(self, key):
+        return self._indexing(lambda x: x.__getitem__(key))
+
+    def xs(self, *args, **kwargs):
+        return self._indexing(lambda x: x.xs(*args, **kwargs))
 
     @property
     def iloc(self):
         ind = self
 
-        class _I:
+        class _ILoc:
             def __getitem__(self, key):
-                return ind[ind.columns[key]] if not isinstance(key, slice) else ind[ind.columns[key]]
-        return _I()
+                return ind._indexing(lambda x: x.iloc.__getitem__(key))
+        return _ILoc()
+
+    @property
+    def loc(self):
+        ind = self
+
+        class _Loc:
+            def __getitem__(self, key):
+                return ind._indexing(lambda x: x.loc.__getitem__(key))
+        return _Loc()
 
     @property
     def wrapper(self):
