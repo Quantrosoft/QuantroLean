@@ -81,7 +81,7 @@ from backtesting import Backtest, Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
-                                             preload, symbols_for, utf8_output)
+                                             preload, source_spec, symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("backtesting", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
@@ -302,7 +302,7 @@ def main():
         raise _Captured()
 
     Backtest.__init__, Backtest.run, Backtest.optimize = init, capture_run, capture_opt
-    spec = importlib.util.spec_from_file_location("__main__", ARGS.file)
+    spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]

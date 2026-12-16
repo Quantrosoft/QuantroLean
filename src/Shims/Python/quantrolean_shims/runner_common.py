@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ast
 import importlib.abc
+import importlib.machinery
 import importlib.util
 import os
 import re
@@ -138,6 +139,13 @@ def installed_imports(text: str, own_packages) -> list:
             continue
         out.append(name)
     return out
+
+
+def source_spec(name: str, path: str):
+    """the import spec of a script file read as Python source whatever its extension (a corpus file may be saved as
+    .bak, .txt or .pyi; spec_from_file_location finds no loader for those and returns None)"""
+    return importlib.util.spec_from_file_location(name, path,
+                                                  loader=importlib.machinery.SourceFileLoader(name, path))
 
 
 def preload(text: str, own_packages) -> None:

@@ -114,7 +114,7 @@ _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume",
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
-                                             preload, symbols_for, utf8_output)
+                                             preload, source_spec, symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 FIELDS = ("open", "high", "low", "close", "volume")
@@ -507,7 +507,7 @@ def main():
         return real_opt(self, strategy, *[first(a) for a in args], **cut)
 
     bt.Cerebro.optstrategy = first_combos
-    spec = importlib.util.spec_from_file_location("__main__", ARGS.file)
+    spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]

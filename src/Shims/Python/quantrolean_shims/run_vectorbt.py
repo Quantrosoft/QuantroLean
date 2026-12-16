@@ -97,7 +97,7 @@ import vectorbt as vbt  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
-                                             preload, symbols_for, utf8_output)
+                                             preload, source_spec, symbols_for, utf8_output)
 
 OWN_PACKAGES = ("vectorbt", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 BUILDERS = ("from_signals", "from_orders", "from_holding")
@@ -468,7 +468,7 @@ def main():
     random.seed(0)  # scripts that draw random numbers draw the same ones on every engine and in every run
     np.random.seed(0)
     t0 = time.time()
-    spec = importlib.util.spec_from_file_location("__main__", ARGS.file)
+    spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]

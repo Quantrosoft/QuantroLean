@@ -61,7 +61,7 @@ from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, analyze  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, flush_equity, install_missing_finder,  # noqa: E402
-                                             preload, user_data, utf8_output)
+                                             preload, source_spec, user_data, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
@@ -226,7 +226,7 @@ def main():
     finder = install_missing_finder(ARGS.file)
     t0 = time.time()
     try:
-        spec = importlib.util.spec_from_file_location("ql_strategy", ARGS.file)
+        spec = source_spec("ql_strategy", ARGS.file)
         mod = importlib.util.module_from_spec(spec)
         sys.modules["ql_strategy"] = mod
         spec.loader.exec_module(mod)
