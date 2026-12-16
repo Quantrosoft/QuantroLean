@@ -282,7 +282,10 @@ namespace QuantroLean.Mql.Syntax
                 }, at);
                 fn.QualifierClass = qualifierClass;
                 ParseParameterList(fn.Parameters);
-                if (AcceptWord("const")) { /* a const method */ }
+                // Method qualifiers after the parameter list, in any order: `const`, and the MQL5/C++ virtual
+                // specifiers `override` / `final`. None affects codegen (the body is emitted the same way), so just
+                // consume them; without this an `override` method ended parsing with "expected '{' but found override".
+                while (AcceptWord("const") || AcceptWord("override") || AcceptWord("final")) { }
                 // Pure virtual: `= 0;` or `= NULL;`
                 if (Accept(TokenKind.Assign)) { ParseConditional(); }
                 // Constructor member-initializer list: `: m_a(0), m_b{1}`.
