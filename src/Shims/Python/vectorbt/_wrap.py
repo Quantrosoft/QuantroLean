@@ -87,11 +87,12 @@ class Wrapper:
 
     @property
     def shape(self):
-        return (len(self.index), len(self.columns))
+        """as vectorbt's ArrayWrapper.shape: (rows,) for a Series result"""
+        return (len(self.index),) if self.ndim == 1 else (len(self.index), len(self.columns))
 
     @property
     def shape_2d(self):
-        return self.shape
+        return (len(self.index), len(self.columns))
 
     @property
     def freq(self):
@@ -162,7 +163,9 @@ def _fit_columns(f: pd.DataFrame, target: pd.Index) -> np.ndarray:
 def broadcast(*args, dtypes=None):
     """inputs (scalars, arrays, Series, DataFrames) to 2-D arrays of one shape; returns (arrays, wrapper).
     Columns come from the widest DataFrame (a narrower one is aligned to a matching level of it or tiled);
-    Series keep their name only if all named Series agree."""
+    Series keep their name only if all named Series agree. Lists and tuples count as arrays (np.asarray), as in
+    vectorbt: from_signals(close=[1, 2, ...], entries=[True, ...]) has as many rows as the lists."""
+    args = tuple(np.asarray(a) if isinstance(a, (list, tuple)) else a for a in args)
     frames, index, n = [], None, None
     for a in args:
         if isinstance(a, (pd.Series, pd.DataFrame)):
@@ -175,6 +178,9 @@ def broadcast(*args, dtypes=None):
             n = a.shape[0] if n is None else n
     any_df = bool(frames)
     if index is None:
+        rows_2d = [a.shape[0] for a in args if isinstance(a, np.ndarray) and a.ndim == 2]
+        if rows_2d:   # with 2-D data a 1-D array is a row, its length is not the number of rows
+            n = rows_2d[0]
         index = pd.RangeIndex(n or 1)
     n = len(index)
     if any_df:
@@ -186,6 +192,18 @@ def broadcast(*args, dtypes=None):
     sr_name = names.pop() if len(names) == 1 else None
     out = []
     width = len(target) if target is not None else 1
+    # vectorbt broadcasts by numpy's rule on the raw shapes (np.broadcast_shapes after turning Series into one-column
+    # frames when any input is 2-D): with 2-D data a raw 1-D array is a ROW - it has the width of the result, or it
+    # widens a one-column result to its own length (the column label repeated, a default range renumbered)
+    two_d = any_df or any(isinstance(a, np.ndarray) and a.ndim == 2 for a in args)
+    if two_d:
+        for a in args:
+            if isinstance(a, np.ndarray) and a.ndim == 1 and len(a) > 1 and len(a) != width:
+                if width != 1:
+                    raise ValueError(f"operands could not be broadcast together with shapes ({len(a)},) ({n},{width})")
+                width = len(a)
+                target = (pd.RangeIndex(width) if isinstance(target, pd.RangeIndex) and target.name is None
+                          else target.repeat(width))
     for i, a in enumerate(args):
         dt = dtypes[i] if dtypes else None
         if a is None:
@@ -203,7 +221,9 @@ def broadcast(*args, dtypes=None):
                 v = np.full((n, width), v.item() if hasattr(v, "item") else v,
                             dtype=v.dtype if v.dtype != object else object)
             elif v.ndim == 1:
-                if len(v) == n:
+                if two_d and len(v) == width:
+                    v = np.repeat(v[None, :], n, axis=0)
+                elif len(v) == n:
                     v = np.repeat(v[:, None], width, axis=1)
                 elif len(v) == width:
                     v = np.repeat(v[None, :], n, axis=0)

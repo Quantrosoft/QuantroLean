@@ -43,6 +43,23 @@ def _cfg(name, value):
     return settings["portfolio"][name] if value is None else value
 
 
+_STOP_EXIT = {"stoplimit": 0, "stopmarket": 1, "price": 2, "close": 3}
+
+
+def _stop_exit_codes(v):
+    """stop_exit_price (StopExitPrice names or numbers, one or per element) as the numbers of vectorbt's enum"""
+    def one(x):
+        if isinstance(x, str):
+            key = x.lower().replace("_", "")
+            if key not in _STOP_EXIT:
+                raise ValueError(f"StopExitPrice '{x}' not supported")
+            return _STOP_EXIT[key]
+        return int(x)
+    if isinstance(v, (str, int, np.integer)):
+        return one(v)
+    return np.vectorize(one, otypes=[int])(np.asarray(v, dtype=object))
+
+
 def _size_type(v):
     if isinstance(v, str):
         key = v.lower().replace("_", "")
@@ -149,12 +166,15 @@ class Portfolio:
             close = close.close
         if hasattr(close, "get") and not isinstance(close, (pd.Series, pd.DataFrame, dict)):
             close = close.get("Close")
-        if entries is None:
-            entries = True
+        ls_mode = short_entries is not None or short_exits is not None
+        if entries is None:  # vectorbt: buy and hold only when no signal at all is given
+            entries = exits is None and not ls_mode
         if exits is None:
             exits = False
+        if direction is not None and ls_mode:
+            warnings.warn("direction has no effect if short_entries and short_exits are set", stacklevel=2)
         direction = _direction(_cfg("signal_direction", direction))
-        if short_entries is not None or short_exits is not None:
+        if ls_mode:
             le, lx = entries, exits
             se = False if short_entries is None else short_entries
             sx = False if short_exits is None else short_exits
@@ -171,10 +191,14 @@ class Portfolio:
                                   _cfg("size_granularity", size_granularity), _cfg("sl_stop", sl_stop),
                                   _cfg("tp_stop", tp_stop), _cfg("sl_trail", sl_trail),
                                   nan if open is None else open, nan if high is None else high,
-                                  nan if low is None else low, nan if price is None else price)
-        (c, le, lx, se, sx, sz, fe, ff, sl, mn, mx, gr, sls, tps, trl, o, h, lo, pr) = arrs
-        c = _fill_close(c)
-        pr = np.where(np.isnan(pr.astype(float)) | np.isinf(pr.astype(float)), c, pr.astype(float))
+                                  nan if low is None else low, np.inf if price is None else price,
+                                  _stop_exit_codes(_cfg("stop_exit_price", stop_exit_price)))
+        (c, le, lx, se, sx, sz, fe, ff, sl, mn, mx, gr, sls, tps, trl, o, h, lo, pr, sep) = arrs
+        c_raw = np.asarray(c, dtype=float)
+        c = _fill_close(c_raw)
+        pr = _order_price(pr, c_raw, o)
+        if _cfg("cash_sharing", cash_sharing) and group_by is None:  # vectorbt: cash sharing groups all columns
+            group_by = True
         groups, labels = _groups(wrapper.columns, group_by)
         cs = bool(_cfg("cash_sharing", cash_sharing)) and labels is not None
         init = _init_cash(_cfg("init_cash", init_cash), groups, cs)
@@ -193,8 +217,9 @@ class Portfolio:
                                        fe.astype(float), ff.astype(float), sl.astype(float), mn.astype(float),
                                        mx.astype(float), gr.astype(float), sls.astype(float), tps.astype(float),
                                        trl.astype(bool), _cfg("accumulate", accumulate), conflicts, opp,
-                                       bool(_cfg("allow_partial", allow_partial)))
-        return cls(wrapper, c, _orders_frame(orders), init, groups, labels, cs, freq)
+                                       bool(_cfg("allow_partial", allow_partial)), stop_exit=sep.astype(int),
+                                       close_raw=c_raw)
+        return cls(wrapper, c_raw, _orders_frame(orders), init, groups, labels, cs, freq)
 
     @classmethod
     def from_orders(cls, close, size=None, size_type=None, direction=None, price=None, fees=None, fixed_fees=None,
@@ -203,13 +228,15 @@ class Portfolio:
                     cash_sharing=None, call_seq=None, group_by=None, freq=None, **kwargs):
         if hasattr(close, "get") and not isinstance(close, (pd.Series, pd.DataFrame, dict)):
             close = close.get("Close")
-        nan = np.nan
         arrs, wrapper = broadcast(close, _cfg("size", size), _cfg("fees", fees), _cfg("fixed_fees", fixed_fees),
                                   _cfg("slippage", slippage), _cfg("min_size", min_size), _cfg("max_size", max_size),
-                                  _cfg("size_granularity", size_granularity), nan if price is None else price)
+                                  _cfg("size_granularity", size_granularity), np.inf if price is None else price)
         c, sz, fe, ff, sl, mn, mx, gr, pr = arrs
-        c = _fill_close(c)
-        pr = np.where(np.isnan(pr.astype(float)) | np.isinf(pr.astype(float)), c, pr.astype(float))
+        c_raw = np.asarray(c, dtype=float)
+        c = _fill_close(c_raw)
+        pr = _order_price(pr, c_raw, None)
+        if _cfg("cash_sharing", cash_sharing) and group_by is None:  # vectorbt: cash sharing groups all columns
+            group_by = True
         groups, labels = _groups(wrapper.columns, group_by)
         cs = bool(_cfg("cash_sharing", cash_sharing)) and labels is not None
         init = _init_cash(_cfg("init_cash", init_cash), groups, cs)
@@ -222,7 +249,7 @@ class Portfolio:
         orders = _sim.simulate_orders(sim_groups, sim_init, c, pr, sz.astype(float), st, d, fe.astype(float),
                                       ff.astype(float), sl.astype(float), mn.astype(float), mx.astype(float),
                                       gr.astype(float), bool(_cfg("allow_partial", allow_partial)))
-        return cls(wrapper, c, _orders_frame(orders), init, groups, labels, cs, freq)
+        return cls(wrapper, c_raw, _orders_frame(orders), init, groups, labels, cs, freq)
 
     @classmethod
     def from_holding(cls, close, **kwargs):
@@ -406,8 +433,18 @@ class Portfolio:
             return np.stack([c[:, cols].sum(axis=1) for cols in self._groups], axis=1)
         return c
 
+    def _filled_close(self):
+        """close forward- then backward-filled, as vectorbt's get_filled_close (fillna_close)"""
+        if "filled_close" not in self._cache:
+            c = np.asarray(self._close, dtype=float)
+            if np.isnan(c).any():
+                c = pd.DataFrame(c).ffill().bfill().to_numpy()
+            self._cache["filled_close"] = c
+        return self._cache["filled_close"]
+
     def _asset_value2d(self, grouped=True):
-        av = self._assets2d() * self._close
+        assets = self._assets2d()
+        av = np.where(assets == 0, 0.0, assets * self._filled_close())  # no position: 0 even where close is NaN
         if self._grouped and grouped:
             return np.stack([av[:, cols].sum(axis=1) for cols in self._groups], axis=1)
         return av
@@ -491,7 +528,7 @@ class Portfolio:
         return self._out_wrapper.wrap_reduced(M.max_drawdown_from_value(self._value2d()), name="max_drawdown")
 
     def benchmark_value(self, *a, **k):
-        c = self._close
+        c = self._filled_close()
         first = np.array([c[np.flatnonzero(~np.isnan(c[:, j]))[0], j] if np.any(~np.isnan(c[:, j])) else np.nan
                           for j in range(c.shape[1])])
         bv = c / first[None, :] * _per_col_init(self._init_group, self._groups, c.shape[1])[None, :] \
@@ -718,6 +755,20 @@ class Portfolio:
         return f"<QuantroLean vectorbt Portfolio {self.wrapper.shape[0]} bars x {len(self.wrapper.columns)} columns>"
 
     StatsEntry = dict
+
+
+def _order_price(pr, close, opn):
+    """vectorbt's order price: price as given, np.inf = the bar's close, -np.inf = the bar's open, without an
+    open the previous close (none on the first bar); a NaN price (also a NaN close) leaves the order unfilled"""
+    pr = np.array(pr, dtype=float)
+    up = np.isposinf(pr)
+    pr[up] = close[up]
+    down = np.isneginf(pr)
+    if down.any():
+        prev = np.vstack([np.full((1, close.shape[1]), np.nan), close[:-1]])
+        o = np.full(close.shape, np.nan) if opn is None else np.asarray(opn, dtype=float)
+        pr[down] = np.where(np.isnan(o), prev, o)[down]
+    return pr
 
 
 def _fill_close(c):

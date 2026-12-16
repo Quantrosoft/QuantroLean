@@ -28,7 +28,8 @@ of a group are processed in column order.
 Book keeping per group: cash (short sales add their proceeds), free cash (what new positions may use: a short
 position ties up its entry value twice, like vectorbt) and per column the position (negative = short) and the
 entry value of a short position (its debt). Every order: price = order price (close by default) moved against the
-trader by the slippage; fees = size x price x fees + fixed fees."""
+trader by the slippage - a stop exit by default at the stop price without slippage, as vectorbt's
+stop_exit_price StopLimit; fees = size x price x fees + fixed fees."""
 from __future__ import annotations
 
 import numpy as np
@@ -62,9 +63,9 @@ class Book:
                 v += p * self.close[i, c]
         return v
 
-    def _adj(self, i, c, side, price=None):
+    def _adj(self, i, c, side, price=None, slip=True):
         p = self.price[i, c] if price is None else price
-        s = self.slip[i, c]
+        s = self.slip[i, c] if slip else 0.0
         return p * (1.0 + s) if side == BUY else p * (1.0 - s)
 
     def _round(self, size, i, c):
@@ -82,12 +83,13 @@ class Book:
             return 0.0
         return fc / (adj_price * (1.0 + f))
 
-    def order(self, i, c, size, side, price=None) -> bool:
+    def order(self, i, c, size, side, price=None, slip=True) -> bool:
         """fill `size` (> 0) at bar i on side BUY/SELL; a size above what free cash allows is cut (allow_partial)
-        or refused. Closing (part of) an opposite position needs no cash. Returns whether an order was filled."""
+        or refused. Closing (part of) an opposite position needs no cash. Returns whether an order was filled.
+        slip=False: the price as it is (a stop exit as a limit order)."""
         if not size > 0 or size != size:
             return False
-        adj = self._adj(i, c, side, price)
+        adj = self._adj(i, c, side, price, slip)
         if not adj > 0:
             return False
         pos = self.pos[c]
@@ -178,7 +180,8 @@ def _ohlc(o, h, lo, c, a, b, col):
 
 def first_stop(st: _Stop, o, h, lo, c, a, b, col):
     """the first bar in a..b where a stop of the position is hit: (bar, exit price) or None; the trailing base is
-    not changed here"""
+    not changed here. Hit as vectorbt's get_stop_price_nb: the open already beyond the level (exit at the open), or
+    the level inside the bar's low..high - a level outside a bar whose open lies outside its high/low is no hit"""
     if a > b:
         return None
     oo, hh, ll = _ohlc(o, h, lo, c, a, b, col)
@@ -191,13 +194,13 @@ def first_stop(st: _Stop, o, h, lo, c, a, b, col):
             else:
                 base = np.full(len(hh), st.base)
             lvl = base * (1.0 - st.sl)
-            k = np.flatnonzero(ll <= lvl)
+            k = np.flatnonzero((oo <= lvl) | ((ll <= lvl) & (lvl <= hh)))
             if len(k):
                 j = k[0]
                 hit_sl = (j, oo[j] if oo[j] <= lvl[j] else lvl[j])
         if st.tp == st.tp:
             lvl = st.entry * (1.0 + st.tp)
-            k = np.flatnonzero(hh >= lvl)
+            k = np.flatnonzero((oo >= lvl) | ((ll <= lvl) & (lvl <= hh)))
             if len(k):
                 j = k[0]
                 hit_tp = (j, oo[j] if oo[j] >= lvl else lvl)
@@ -209,13 +212,13 @@ def first_stop(st: _Stop, o, h, lo, c, a, b, col):
             else:
                 base = np.full(len(ll), st.base)
             lvl = base * (1.0 + st.sl)
-            k = np.flatnonzero(hh >= lvl)
+            k = np.flatnonzero((oo >= lvl) | ((ll <= lvl) & (lvl <= hh)))
             if len(k):
                 j = k[0]
                 hit_sl = (j, oo[j] if oo[j] >= lvl[j] else lvl[j])
         if st.tp == st.tp:
             lvl = st.entry * (1.0 - st.tp)
-            k = np.flatnonzero(ll <= lvl)
+            k = np.flatnonzero((oo <= lvl) | ((ll <= lvl) & (lvl <= hh)))
             if len(k):
                 j = k[0]
                 hit_tp = (j, oo[j] if oo[j] <= lvl else lvl)
@@ -294,8 +297,13 @@ def _entry_size(book: Book, i, c, size, stype, side, free=None):
 
 def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le, lx, se, sx, size, size_type,
                      fees, fixed_fees, slippage, min_size, max_size, gran, sl_stop, tp_stop, sl_trail,
-                     accumulate, conflicts, opposite, allow_partial):
-    """all groups; returns the list of filled orders (col, idx, size, price, fees, side) in fill order per group"""
+                     accumulate, conflicts, opposite, allow_partial, stop_exit=None, close_raw=None):
+    """all groups; returns the list of filled orders (col, idx, size, price, fees, side) in fill order per group.
+    stop_exit (per element, vectorbt's StopExitPrice): 0 StopLimit - the stop price without slippage (the default),
+    1 StopMarket - the stop price with slippage, 2 Price - the bar's order price, 3 Close - the bar's close, both
+    with slippage. close values the positions (forward-filled); close_raw (as given, NaN kept) is the close of the
+    stops - their entry price and the bar fallbacks - as in vectorbt's simulation"""
+    cr = close if close_raw is None else close_raw
     n = close.shape[0]
     orders = []
     any_sig = le | lx | se | sx
@@ -315,7 +323,7 @@ def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le
             if stops_on and stops:
                 upto = min(nxt, n - 1)
                 for c, st in stops.items():
-                    r = first_stop(st, o, h, lo, close, max(st.from_bar, last + 1), upto, c)
+                    r = first_stop(st, o, h, lo, cr, max(st.from_bar, last + 1), upto, c)
                     if r is not None:
                         hits[c] = r
             k = min([r[0] for r in hits.values()], default=n)
@@ -327,11 +335,13 @@ def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le
                 if st is not None and c in hits and hits[c][0] == bar:
                     pos = book.pos[c]
                     side = SELL if pos > 0 else BUY
-                    book.order(bar, c, abs(pos), side, price=hits[c][1])
+                    mode = 0 if stop_exit is None else int(stop_exit[bar, c])
+                    px = cr[bar, c] if mode == 3 else (price[bar, c] if mode == 2 else hits[c][1])
+                    book.order(bar, c, abs(pos), side, price=px, slip=mode != 0)
                     del stops[c]
                     continue
                 if st is not None:
-                    advance_trail(st, h, lo, close, o, max(st.from_bar, last + 1), bar, c)
+                    advance_trail(st, h, lo, cr, o, max(st.from_bar, last + 1), bar, c)
                 if bar != nxt or not any_sig[bar, c]:
                     continue
                 pos = book.pos[c]
@@ -388,7 +398,7 @@ def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le
                 if book.pos[c] == 0:
                     stops.pop(c, None)
                 elif opened is not None and stops_on:
-                    st = _Stop(opened, float(close[bar, c]), float(sl_stop[bar, c]), float(tp_stop[bar, c]),
+                    st = _Stop(opened, float(cr[bar, c]), float(sl_stop[bar, c]), float(tp_stop[bar, c]),
                                bool(sl_trail[bar, c]), bar + 1)
                     if st.active():
                         stops[c] = st

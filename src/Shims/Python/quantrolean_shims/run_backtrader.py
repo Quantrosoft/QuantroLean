@@ -142,13 +142,15 @@ class _Stats(bt.Analyzer):
     def start(self):
         self.start_value = float(self.strategy.broker.getvalue())
         self.values, self.stamps, self.closed = [], [], []
+        self.peak = {}  # trade ref -> largest absolute size the trade had (a closed trade's own size is 0)
         self.orders = Counter()
 
     def next(self):
         self.values.append(float(self.strategy.broker.getvalue()))
         self.stamps.append(float(self.strategy.datetime[0]))
 
-    def notify_trade(self, trade):
+    def notify_trade(self, trade):  # every update of a trade arrives here as a copy of it
+        self.peak[trade.ref] = max(self.peak.get(trade.ref, 0.0), abs(float(trade.size or 0.0)))
         if trade.isclosed:
             self.closed.append(trade)
 
@@ -336,9 +338,26 @@ def strategy_result(s, want_trades: bool) -> dict:
     if ARGS.equity:
         res["_equity"] = ([bt.num2date(x) for x in st.stamps], list(st.values))
     if want_trades:
-        res["trade_list"] = [[str(bt.num2date(t.dtopen)), str(bt.num2date(t.dtclose)), getattr(t.data, "_name", ""),
-                              round(t.price, 8), round(t.pnlcomm, 4), t.barlen] for t in st.closed]
+        res["trade_list"] = [trade_row(st, t) for t in st.closed]
     return res
+
+
+def trade_row(st, t) -> list:
+    """one closed trade: open, close, data name, entry price, net pnl, bars, then direction, largest size, average
+    exit price (from the gross pnl: entry +- pnl / (size x multiplier)) and commission"""
+    size = st.peak.get(t.ref, 0.0)
+    long = bool(t.long) if t.long is not None else True
+    try:
+        mult = float(st.strategy.broker.getcommissioninfo(t.data).p.mult or 1.0)
+    except Exception:  # noqa: BLE001 - a data without commission info counts as multiplier 1
+        mult = 1.0
+    exit_px = None
+    if size and mult:
+        move = t.pnl / (size * mult)
+        exit_px = round(t.price + move if long else t.price - move, 8)
+    return [str(bt.num2date(t.dtopen)), str(bt.num2date(t.dtclose)), getattr(t.data, "_name", ""),
+            round(t.price, 8), round(t.pnlcomm, 4), t.barlen, "long" if long else "short", round(size, 8), exit_px,
+            round(float(t.commission), 6)]
 
 
 def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trades: bool) -> list:

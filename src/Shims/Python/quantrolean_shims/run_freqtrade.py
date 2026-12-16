@@ -154,6 +154,18 @@ def stats(eng: Engine, equity: np.ndarray, df: pd.DataFrame) -> dict:
             "callback_errors": list(eng.callback_errors)[:10]}
 
 
+def trade_row(t) -> list:
+    """one trade: open, close, direction, open rate, close rate, net profit, exit reason, then pair, amount entered
+    (all filled entry orders), filled entries, filled exits and the entry fills (time, amount, price) - position
+    adjustments (DCA) show as several entries"""
+    entries = t.select_filled_orders(t.entry_side)
+    return [str(t.open_date), str(t.close_date), "short" if t.is_short else "long", round(t.open_rate, 8),
+            round(t.close_rate, 8), round(t.close_profit_abs, 4), t.exit_reason, t.pair,
+            round(sum(o.safe_filled for o in entries), 8), len(entries), t.nr_of_successful_exits,
+            [[str(o.order_filled_date or o.order_date), round(o.safe_filled, 8), round(o.safe_price, 8)]
+             for o in entries[:50]]]
+
+
 def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) -> dict:
     t0 = time.time()
     tf = getattr(cls, "timeframe", "") or getattr(cls, "ticker_interval", "") or "5m"
@@ -189,9 +201,7 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         if ARGS.equity:
             res["_equity"] = (adf["date"].values, equity)
         if want_trades:
-            res["trade_list"] = [[str(t.open_date), str(t.close_date), "short" if t.is_short else "long",
-                                  round(t.open_rate, 8), round(t.close_rate, 8), round(t.close_profit_abs, 4),
-                                  t.exit_reason] for t in eng.trades]
+            res["trade_list"] = [trade_row(t) for t in eng.trades]
     except BaseException as e:  # noqa: BLE001 - every failure is a result
         if isinstance(e, (KeyboardInterrupt, SystemExit)) and not isinstance(e, SystemExit):
             raise

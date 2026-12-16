@@ -67,7 +67,7 @@ class MappedArray:
 
     def to_pd(self, *a, **k):
         w = self.owner.wrapper
-        out = np.full(w.shape, np.nan)
+        out = np.full(w.shape_2d, np.nan)
         r = self.owner.records
         if len(r):
             idx = r[self.owner.idx_field].to_numpy()
@@ -343,7 +343,7 @@ TRADE_COLS = ["id", "col", "size", "entry_idx", "entry_price", "entry_fees", "ex
 
 def exit_trades(orders: pd.DataFrame, close: np.ndarray, ncols: int, positions=False) -> pd.DataFrame:
     """one trade per exit order (or one per position with positions=True); an open position at the end is an open
-    trade valued at the last close"""
+    trade valued at the close of the last bar"""
     rows = []
     n = close.shape[0]
     pid = -1  # position ids count on across columns
@@ -403,9 +403,7 @@ def exit_trades(orders: pd.DataFrame, close: np.ndarray, ncols: int, positions=F
                 agg["entry_fees"] += fee_open
         if pos != 0:
             last = n - 1
-            lc = close[:, col]
-            valid = np.flatnonzero(~np.isnan(lc))
-            px = lc[valid[-1]] if len(valid) else np.nan
+            px = float(close[last, col])  # vectorbt: the close of the last bar as given (NaN stays NaN)
             avg = entry_val / abs(pos)
             d = 1.0 if pos > 0 else -1.0
             if positions:

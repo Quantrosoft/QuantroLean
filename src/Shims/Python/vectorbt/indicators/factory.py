@@ -194,22 +194,17 @@ class Indicator:
             if not shown:
                 columns = in_cols
             else:
-                drop_input = not any_df and (len(in_cols) == 1)
-                if drop_input:
-                    arrays = [[_np_scalar(t[j]) for t in tuples] for j in range(len(shown))]
-                    if len(shown) == 1:
-                        columns = pd.Index(arrays[0], name=level_names[0])
-                    else:
-                        columns = pd.MultiIndex.from_arrays(arrays, names=level_names[:-1])
+                # the parameter levels stacked on the input columns, then vectorbt's redundant levels dropped
+                # (index_fns.stack_indexes): an unnamed input level of one value (more than one column) or of the
+                # range 0..n-1 (a NumPy input) goes, so MA.run(<2-D array>, 27).ma has the levels (window, ewm)
+                arrays = [[_np_scalar(t[j]) for t in tuples] for j in range(len(shown))]
+                if isinstance(in_cols, pd.MultiIndex):
+                    rest = [[t[-1][j] for t in tuples] for j in range(in_cols.nlevels)]
+                    names = level_names[:-1] + list(in_cols.names)
                 else:
-                    arrays = [[_np_scalar(t[j]) for t in tuples] for j in range(len(shown))]
-                    if isinstance(in_cols, pd.MultiIndex):
-                        rest = [[t[-1][j] for t in tuples] for j in range(in_cols.nlevels)]
-                        names = level_names[:-1] + list(in_cols.names)
-                    else:
-                        rest = [[t[-1] for t in tuples]]
-                        names = level_names
-                    columns = pd.MultiIndex.from_arrays(arrays + rest, names=names)
+                    rest = [[t[-1] for t in tuples]]
+                    names = level_names
+                columns = _stack_indexes(pd.MultiIndex.from_arrays(arrays + rest, names=names))
         outputs = {o: np.concatenate(v, axis=1) for o, v in outs.items()}
         param_cols = {p: [_np_scalar(c[j]) for c in combos for _ in in_cols] for j, p in enumerate(params)}
         obj = cls(index, columns, outputs, {k: f for k, (f, _) in frames.items()}, param_cols, ndim, sr_name)

@@ -44,7 +44,8 @@ Result: per class status (ok / error), trades (closed trades), orders, net (end 
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
 refused, initialize, runtime, timeout) and where it lies (strategy, missing-module, lean, sandbox, refused, data -
 prices of a kind the corpus has not: futures, options, indexes, alternative data; listed in missing_data). A class is
-ok when LeanCorpus exits 0 (the algorithm completed) with statistics. --trades adds the closed trades, --equity
+ok when LeanCorpus exits 0 (the algorithm completed) with statistics. --trades adds the closed trades (entry and exit time, quantity, entry and exit price, profit/loss, symbol,
+direction, fees, orders), --equity
 writes the daily equity of each class beside result.json (equity_<class>.csv, date_utc,equity: the last value of
 Lean's Strategy Equity chart on each UTC day). --reparse re-evaluates an existing run folder from its logs and Lean
 result files without running anything (after a change of this evaluation, or to add --trades / --equity)."""
@@ -258,6 +259,18 @@ def stat(stats: dict, key: str) -> float | None:
         return None
 
 
+def trade_row(t: dict) -> list:
+    """one closed trade of Lean's result: entry time, exit time, quantity (absolute), entry price, exit price,
+    profit/loss, then symbol, direction, fees and the number of orders of the trade"""
+    syms = t.get("symbols") or []
+    first = syms[0] if syms else t.get("symbol")
+    sym = first.get("value") if isinstance(first, dict) else first
+    d = t.get("direction")
+    direction = {0: "long", 1: "short", 2: "flat"}.get(d, str(d).lower() if d is not None else None)
+    return [t.get("entryTime"), t.get("exitTime"), t.get("quantity"), t.get("entryPrice"), t.get("exitPrice"),
+            t.get("profitLoss"), sym, direction, t.get("totalFees"), len(t.get("orderIds") or [])]
+
+
 def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -> dict:
     rd = Path(args.run_dir)
     out_dir = rd / f"out_{cls}"
@@ -318,8 +331,7 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
                     "stats": {k: stats.get(k) for k in ("Net Profit", "Drawdown", "Sharpe Ratio", "Sortino Ratio",
                                                          "Win Rate", "Compounding Annual Return")}})
         if args.trades:
-            res["trade_list"] = [[t.get("entryTime"), t.get("exitTime"), t.get("quantity"), t.get("entryPrice"),
-                                  t.get("exitPrice"), t.get("profitLoss")] for t in closed]
+            res["trade_list"] = [trade_row(t) for t in closed]
         if getattr(args, "equity", False):
             name = f"equity_{cls}.csv"
             with open(out_dir.parent / name, "w", encoding="utf-8", newline="") as f:

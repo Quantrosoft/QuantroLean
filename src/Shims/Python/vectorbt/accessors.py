@@ -58,6 +58,16 @@ class SignalsAccessor:
     def __init__(self, obj):
         self.obj = obj
 
+    @classmethod
+    def empty(cls, shape, fill_value=False, **kwargs):
+        """VbtAccessor.empty with fill_value False and a bool dtype"""
+        return VbtAccessor.empty(shape, fill_value=fill_value, dtype=np.bool_, **kwargs)
+
+    @classmethod
+    def empty_like(cls, other, fill_value=False, **kwargs):
+        """VbtAccessor.empty_like with fill_value False and a bool dtype"""
+        return VbtAccessor.empty_like(other, fill_value=fill_value, dtype=np.bool_, **kwargs)
+
     def fshift(self, n=1, **k):
         return self.obj.shift(n).fillna(False).astype(bool)
 
@@ -137,6 +147,17 @@ class OHLCVAccessor:
         return self.get_column("close")
 
 
+class _SubAccessor:
+    """a sub-accessor (vbt.signals, vbt.returns, vbt.ohlcv): on an object the accessor of that object, on the class the
+    accessor class itself, as vectorbt's CachedAccessor (pd.DataFrame.vbt.signals.empty_like(close))"""
+
+    def __init__(self, accessor):
+        self._accessor = accessor
+
+    def __get__(self, obj, owner=None):
+        return self._accessor if obj is None else self._accessor(obj._obj)
+
+
 class VbtAccessor:
     def __init__(self, obj):
         self._obj = obj
@@ -146,19 +167,25 @@ class VbtAccessor:
         return self._obj
 
     # ------------------------------------------------------------------ sub-accessors
-    @property
-    def signals(self):
-        return SignalsAccessor(self._obj)
-
-    @property
-    def returns(self):
-        return ReturnsAccessor(self._obj)
-
-    @property
-    def ohlcv(self):
-        return OHLCVAccessor(self._obj)
-
+    signals = _SubAccessor(SignalsAccessor)
+    returns = _SubAccessor(ReturnsAccessor)
+    ohlcv = _SubAccessor(OHLCVAccessor)
     ohlc = ohlcv
+
+    # ------------------------------------------------------------------ creation
+    @classmethod
+    def empty(cls, shape, fill_value=np.nan, **kwargs):
+        """a Series (shape n or (n,)) or a DataFrame of shape filled with fill_value; kwargs go to the constructor"""
+        if not isinstance(shape, tuple) or len(shape) == 1:
+            return pd.Series(np.full(shape, fill_value), **kwargs)
+        return pd.DataFrame(np.full(shape, fill_value), **kwargs)
+
+    @classmethod
+    def empty_like(cls, other, fill_value=np.nan, **kwargs):
+        """empty() of other's shape, index and name / columns"""
+        if isinstance(other, pd.Series):
+            return cls.empty(other.shape, fill_value=fill_value, index=other.index, name=other.name, **kwargs)
+        return cls.empty(other.shape, fill_value=fill_value, index=other.index, columns=other.columns, **kwargs)
 
     @property
     def px(self):
