@@ -147,6 +147,7 @@ namespace QuantroLean.Mql.Runtime
     {
         public bool SelectByIndex(int index) => false;
         public long Ticket() => 0;
+        public void Ticket(long ticket) { }  // MT5 CDealInfo setter form: select the deal by ticket. NOT-WIRED.
         public int DealType() => 0;          // ENUM_DEAL_TYPE
         public int Entry() => 0;             // ENUM_DEAL_ENTRY
         public double Profit() => 0.0;
@@ -170,6 +171,7 @@ namespace QuantroLean.Mql.Runtime
         public bool Select(long ticket) => false;
         public bool SelectByIndex(int index) => false;
         public long Ticket() => 0;
+        public void Ticket(long ticket) { }  // MT5 COrderInfo setter form: select the order by ticket. NOT-WIRED.
         public int OrderType() => 0;         // ENUM_ORDER_TYPE
         public int State() => 0;             // ENUM_ORDER_STATE
         public long Magic() => 0;
