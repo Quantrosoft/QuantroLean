@@ -336,6 +336,7 @@ namespace QuantroLean.Mql.Syntax
                 bool isConst = AcceptWord("const");
                 var type = ParseType();
                 bool isRef = Accept(TokenKind.Amp);
+                Accept(TokenKind.Star);   // object-pointer parameter `Type *name`: a class is a reference in C# anyway
                 string pname = At(TokenKind.Identifier) ? Advance().Text : "";
                 var param = Pos(new Parameter { Type = type, Name = pname, IsReference = isRef, IsConst = isConst }, at);
                 if (At(TokenKind.LBracket))
