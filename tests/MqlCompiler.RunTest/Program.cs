@@ -319,7 +319,24 @@ namespace QuantroLean.Mql.RunTest
             int method, int priceField) => 6;
         public double SeriesDouble(string symbol, int period, int field, int shift) => Bid - shift * 0.00001;
         public long SeriesTime(string symbol, int period, int shift) => ServerTime - shift * 60;
-        public bool SeriesInfoInteger(string symbol, int period, int propId, ref long value) { value = 0; return true; }
+        public bool SeriesInfoInteger(string symbol, int period, int propId, ref long value)
+        {
+            // A backtest runs with its history already loaded and synchronized, so report a ready series (matching
+            // Bars() = 10000) rather than an empty, never-synchronized one. Otherwise a history-aware EA's wait loop
+            // - while (!SeriesInfoInteger(sym, tf, SERIES_SYNCHRONIZED) && !IsStopped()) - spins forever, because the
+            // stub used to answer 0 for every property and IsStopped() is always false.
+            value = propId switch
+            {
+                SERIES_BARS_COUNT => 10000,
+                SERIES_FIRSTDATE => ServerTime - 10000L * 60,
+                SERIES_SERVER_FIRSTDATE => ServerTime - 10000L * 60,
+                SERIES_TERMINAL_FIRSTDATE => ServerTime - 10000L * 60,
+                SERIES_LASTBAR_DATE => ServerTime,
+                SERIES_SYNCHRONIZED => 1,
+                _ => 0,
+            };
+            return true;
+        }
         public int PeriodSeconds(int period) => period <= 1 ? 60 : period * 60;
         public int GetLastError() => 0;
 
