@@ -282,28 +282,28 @@ namespace QuantroLean.Mql.Runtime
 
         // Chart API - NOT-WIRED (no chart in a headless backtest). The current chart's id is 0.
         protected long ChartID() => 0;
-        protected bool ChartRedraw(long chartId = 0) => true;
-        protected bool ChartIndicatorDelete(long chartId, int subWindow, string indicatorShortname) => true;
-        protected bool ChartIndicatorAdd(long chartId, int subWindow, int indicatorHandle) => true;
-        protected int ChartIndicatorsTotal(long chartId, int subWindow) => 0;
-        protected string ChartIndicatorName(long chartId, int subWindow, int index) => "";
-        protected long ChartPeriod(long chartId = 0) => _Period;
-        protected string ChartSymbol(long chartId = 0) => Env.Symbol;
-        protected bool ChartSetInteger(long chartId, int propId, long value) => true;
-        protected bool ChartSetInteger(long chartId, int propId, int subWindow, long value) => true;
-        protected bool ChartSetDouble(long chartId, int propId, double value) => true;
-        protected bool ChartSetString(long chartId, int propId, string value) => true;
-        protected long ChartGetInteger(long chartId, int propId, int subWindow = 0) => 0;
-        protected double ChartGetDouble(long chartId, int propId, int subWindow = 0) => 0.0;
-        protected string ChartGetString(long chartId, int propId) => "";
-        protected bool ChartApplyTemplate(long chartId, string filename) => true;
-        protected bool ChartNavigate(long chartId, int position, int shift = 0) => true;
+        protected bool ChartRedraw(object chartId = null) => true;
+        protected bool ChartIndicatorDelete(object chartId, int subWindow, string indicatorShortname) => true;
+        protected bool ChartIndicatorAdd(object chartId, int subWindow, int indicatorHandle) => true;
+        protected int ChartIndicatorsTotal(object chartId, int subWindow) => 0;
+        protected string ChartIndicatorName(object chartId, int subWindow, int index) => "";
+        protected long ChartPeriod(object chartId = null) => _Period;
+        protected string ChartSymbol(object chartId = null) => Env.Symbol;
+        protected bool ChartSetInteger(object chartId, int propId, long value) => true;
+        protected bool ChartSetInteger(object chartId, int propId, int subWindow, long value) => true;
+        protected bool ChartSetDouble(object chartId, int propId, double value) => true;
+        protected bool ChartSetString(object chartId, int propId, string value) => true;
+        protected long ChartGetInteger(object chartId, int propId, int subWindow = 0) => 0;
+        protected double ChartGetDouble(object chartId, int propId, int subWindow = 0) => 0.0;
+        protected string ChartGetString(object chartId, int propId) => "";
+        protected bool ChartApplyTemplate(object chartId, string filename) => true;
+        protected bool ChartNavigate(object chartId, int position, int shift = 0) => true;
         protected long ChartOpen(string symbol, int period) => 0;
-        protected bool ChartClose(long chartId = 0) => true;
-        protected bool ChartSetSymbolPeriod(long chartId, string symbol, int period) => true;
+        protected bool ChartClose(object chartId = null) => true;
+        protected bool ChartSetSymbolPeriod(object chartId, string symbol, int period) => true;
         protected int ChartWindowFind() => 0;
         protected long ChartFirst() => 0;
-        protected long ChartNext(long chartId) => -1;
+        protected long ChartNext(object chartId) => -1;
         protected int ChartWindowOnDropped() => 0;
         protected double ChartPriceOnDropped() => 0.0;
         protected long ChartTimeOnDropped() => 0;
@@ -377,22 +377,22 @@ namespace QuantroLean.Mql.Runtime
         protected string HistoryOrderGetString(long ticket, int propId) => "";
 
         // ---- Chart object API (NOT-WIRED: charts are a stub, like NinjaTrader's drawing in the NinjaShim) --------
-        protected bool ObjectCreate(long chartId, string name, int type, int subWindow, long time1, double price1,
+        protected bool ObjectCreate(object chartId, string name, int type, int subWindow, long time1, double price1,
             long time2 = 0, double price2 = 0, long time3 = 0, double price3 = 0) => true;
-        protected bool ObjectDelete(long chartId, string name) => true;
-        protected int ObjectsDeleteAll(long chartId, int subWindow = -1, int type = -1) => 0;
-        protected int ObjectsDeleteAll(long chartId, string prefix, int subWindow = -1, int type = -1) => 0;
-        protected bool ObjectSetInteger(long chartId, string name, int propId, long value) => true;
-        protected bool ObjectSetInteger(long chartId, string name, int propId, int modifier, long value) => true;
-        protected bool ObjectSetDouble(long chartId, string name, int propId, double value) => true;
-        protected bool ObjectSetString(long chartId, string name, int propId, string value) => true;
-        protected long ObjectGetInteger(long chartId, string name, int propId, int modifier = 0) => 0;
-        protected double ObjectGetDouble(long chartId, string name, int propId, int modifier = 0) => 0.0;
-        protected string ObjectGetString(long chartId, string name, int propId, int modifier = 0) => "";
-        protected bool ObjectMove(long chartId, string name, int pointIndex, long time, double price) => true;
-        protected int ObjectFind(long chartId, string name) => -1;
-        protected string ObjectName(long chartId, int index, int subWindow = -1, int type = -1) => "";
-        protected int ObjectsTotal(long chartId, int subWindow = -1, int type = -1) => 0;
+        protected bool ObjectDelete(object chartId, string name) => true;
+        protected int ObjectsDeleteAll(object chartId, int subWindow = -1, int type = -1) => 0;
+        protected int ObjectsDeleteAll(object chartId, string prefix, int subWindow = -1, int type = -1) => 0;
+        protected bool ObjectSetInteger(object chartId, string name, int propId, long value) => true;
+        protected bool ObjectSetInteger(object chartId, string name, int propId, int modifier, long value) => true;
+        protected bool ObjectSetDouble(object chartId, string name, int propId, double value) => true;
+        protected bool ObjectSetString(object chartId, string name, int propId, string value) => true;
+        protected long ObjectGetInteger(object chartId, string name, int propId, int modifier = 0) => 0;
+        protected double ObjectGetDouble(object chartId, string name, int propId, int modifier = 0) => 0.0;
+        protected string ObjectGetString(object chartId, string name, int propId, int modifier = 0) => "";
+        protected bool ObjectMove(object chartId, string name, int pointIndex, long time, double price) => true;
+        protected int ObjectFind(object chartId, string name) => -1;
+        protected string ObjectName(object chartId, int index, int subWindow = -1, int type = -1) => "";
+        protected int ObjectsTotal(object chartId, int subWindow = -1, int type = -1) => 0;
 
         // ---- Account / tester / misc built-ins ------------------------------------------------------------------
         protected string AccountInfoString(int propId) => "";   // NOT-WIRED: ACCOUNT_NAME/COMPANY/CURRENCY/SERVER
