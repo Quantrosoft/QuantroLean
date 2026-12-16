@@ -69,6 +69,38 @@ def _size_type(v):
     return int(v)
 
 
+_CALL_SEQ = {"default": 0, "reversed": 1, "random": 2, "auto": 3}
+
+
+def _call_seq(v):
+    """call_seq as vectorbt's CallSeqType number: 'default', 'reversed' and 'auto' are simulated; 'random' and an
+    explicit order per element are not (never silently replaced by another order)"""
+    if v is None:
+        return 0
+    if isinstance(v, str):
+        key = v.lower()
+        if key not in _CALL_SEQ:
+            raise ValueError(f"CallSeqType '{v}' not supported")
+        k = _CALL_SEQ[key]
+    elif np.ndim(v) == 0:
+        k = int(v)
+    else:
+        raise NotImplementedError("call_seq as an array is not supported by the shim")
+    if k == 2:
+        raise NotImplementedError("call_seq='random' is not supported by the shim")
+    return k
+
+
+def _per_element(v, conv):
+    """an enum input (one value, or one per element: list, array, Series, DataFrame) as its numbers, the container
+    kept so that broadcast aligns it like the other inputs"""
+    if isinstance(v, (pd.Series, pd.DataFrame)):
+        return v.map(conv)
+    if isinstance(v, (list, tuple, np.ndarray)):
+        return np.vectorize(conv, otypes=[int])(np.asarray(v, dtype=object))
+    return conv(v)
+
+
 def _direction(v):
     if isinstance(v, str):
         return {"longonly": "longonly", "shortonly": "shortonly", "both": "both", "all": "both"}[
@@ -211,8 +243,9 @@ class Portfolio:
                                   _cfg("tp_stop", tp_stop), _cfg("sl_trail", sl_trail),
                                   nan if open is None else open, nan if high is None else high,
                                   nan if low is None else low, np.inf if price is None else price,
-                                  _stop_exit_codes(_cfg("stop_exit_price", stop_exit_price)))
-        (c, le, lx, se, sx, sz, fe, ff, sl, mn, mx, gr, sls, tps, trl, o, h, lo, pr, sep) = arrs
+                                  _stop_exit_codes(_cfg("stop_exit_price", stop_exit_price)),
+                                  _cfg("val_price", val_price))
+        (c, le, lx, se, sx, sz, fe, ff, sl, mn, mx, gr, sls, tps, trl, o, h, lo, pr, sep, vp) = arrs
         if _reject_all(reject_prob, raise_reject):  # every order rejected: no signal reaches the book
             le, lx, se, sx = (np.zeros(np.shape(x), dtype=bool) for x in (le, lx, se, sx))
         c_raw = np.asarray(c, dtype=float)
@@ -239,7 +272,9 @@ class Portfolio:
                                        mx.astype(float), gr.astype(float), sls.astype(float), tps.astype(float),
                                        trl.astype(bool), _cfg("accumulate", accumulate), conflicts, opp,
                                        bool(_cfg("allow_partial", allow_partial)), stop_exit=sep.astype(int),
-                                       close_raw=c_raw)
+                                       close_raw=c_raw, val_price=vp.astype(float),
+                                       lock_cash=bool(_cfg("lock_cash", lock_cash)),
+                                       call_seq=_call_seq(_cfg("call_seq", call_seq)))
         return cls(wrapper, c_raw, _orders_frame(orders), init, groups, labels, cs, freq)
 
     @classmethod
@@ -249,10 +284,15 @@ class Portfolio:
                     cash_sharing=None, call_seq=None, group_by=None, freq=None, **kwargs):
         if hasattr(close, "get") and not isinstance(close, (pd.Series, pd.DataFrame, dict)):
             close = close.get("Close")
+        # size_type and direction may be given per element (a list per column, a Series, a DataFrame), as in vectorbt:
+        # as their enum numbers they are broadcast with the other inputs
+        st = _per_element(_cfg("size_type", size_type), _size_type)
+        d = _per_element(_cfg("order_direction", direction), lambda v: _sim.direction_code(_direction(v)))
         arrs, wrapper = broadcast(close, _cfg("size", size), _cfg("fees", fees), _cfg("fixed_fees", fixed_fees),
                                   _cfg("slippage", slippage), _cfg("min_size", min_size), _cfg("max_size", max_size),
-                                  _cfg("size_granularity", size_granularity), np.inf if price is None else price)
-        c, sz, fe, ff, sl, mn, mx, gr, pr = arrs
+                                  _cfg("size_granularity", size_granularity), np.inf if price is None else price,
+                                  _cfg("val_price", val_price), st, d)
+        c, sz, fe, ff, sl, mn, mx, gr, pr, vp, st, d = arrs
         if _reject_all(reject_prob, raise_reject):  # every order rejected: no order reaches the book
             sz = np.full(np.shape(sz), np.nan)
         c_raw = np.asarray(c, dtype=float)
@@ -265,13 +305,13 @@ class Portfolio:
         init = _init_cash(_cfg("init_cash", init_cash), groups, cs)
         sim_groups = groups if cs else [[k] for k in range(len(wrapper.columns))]
         sim_init = init if cs else _per_col_init(init, groups, len(wrapper.columns))
-        st = _cfg("size_type", size_type)
-        st = _size_type(st) if not isinstance(st, (pd.Series, pd.DataFrame, np.ndarray)) else np.vectorize(
-            _size_type)(np.asarray(st))
-        d = _direction(_cfg("order_direction", direction))
-        orders = _sim.simulate_orders(sim_groups, sim_init, c, pr, sz.astype(float), st, d, fe.astype(float),
+        orders = _sim.simulate_orders(sim_groups, sim_init, c, pr, sz.astype(float), st.astype(int), d.astype(int),
+                                      fe.astype(float),
                                       ff.astype(float), sl.astype(float), mn.astype(float), mx.astype(float),
-                                      gr.astype(float), bool(_cfg("allow_partial", allow_partial)))
+                                      gr.astype(float), bool(_cfg("allow_partial", allow_partial)), cash_sharing=cs,
+                                      val_price=vp.astype(float), close_raw=c_raw,
+                                      lock_cash=bool(_cfg("lock_cash", lock_cash)),
+                                      call_seq=_call_seq(_cfg("call_seq", call_seq)))
         return cls(wrapper, c_raw, _orders_frame(orders), init, groups, labels, cs, freq)
 
     @classmethod
