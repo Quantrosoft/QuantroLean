@@ -177,6 +177,7 @@ namespace QuantroLean.Mql.CodeGen
             Line("using static QuantroLean.Mql.Runtime.MqlEnums;");
             Line("using static QuantroLean.Mql.Runtime.MqlColors;");
             Line("using static QuantroLean.Mql.Runtime.MqlErrors;");
+            Line("using static QuantroLean.Mql.Runtime.MqlConv;");
             // The EA's own globals, inputs, #defines and enums live in the holder G, imported so every generated
             // class sees them unqualified, the way MQL globals are visible everywhere.
             Line("using static QuantroLean.Mql.Generated.G;");

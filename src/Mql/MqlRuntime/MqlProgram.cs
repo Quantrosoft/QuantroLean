@@ -176,17 +176,8 @@ namespace QuantroLean.Mql.Runtime
         protected string PositionGetString(int property) => Env.PositionGetString(property);
         protected long PositionGetTicket(int index) => Env.PositionGetTicket(index);
 
-        // ---- Truthiness: a numeric value in a logical context (if/while/for/&&/||/!) is true when non-zero --------
-
-        protected static bool B(bool value) => value;
-        protected static bool B(long value) => value != 0;
-        protected static bool B(int value) => value != 0;
-        protected static bool B(double value) => value != 0.0;
-        protected static bool B(object value) => value != null;
-
-        // A bool used as a number (MQL mixes bool with int freely: false==0, true==1, bool compared with or assigned
-        // to an integer). The emitter wraps a bool operand in I(...) when the other side of a comparison is numeric.
-        protected static int I(bool value) => value ? 1 : 0;
+        // Truthiness (B) and bool-as-number (I) live in MqlConv so both the generated class and its static globals
+        // holder G can see them via `using static`; see MqlConv.cs.
 
         // ---- Numeric and output built-ins ------------------------------------------------------------------------
 

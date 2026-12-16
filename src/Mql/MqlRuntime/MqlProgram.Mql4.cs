@@ -110,6 +110,28 @@ namespace QuantroLean.Mql.Runtime
         protected long AccountNumber() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_LOGIN);
         protected int AccountLeverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
 
+        // MQL4 date/time built-ins. A datetime is a long of Unix seconds; the components are in the server (UTC here)
+        // time zone, matching how MQL treats TimeCurrent(). CurTime/LocalTime are the MQL4 names of TimeCurrent/TimeLocal.
+        protected long CurTime() => TimeCurrent();
+        protected long LocalTime() => TimeCurrent();
+        private static System.DateTime Dt(long t) => System.DateTimeOffset.FromUnixTimeSeconds(t).UtcDateTime;
+        protected static int TimeYear(long t) => Dt(t).Year;
+        protected static int TimeMonth(long t) => Dt(t).Month;
+        protected static int TimeDay(long t) => Dt(t).Day;
+        protected static int TimeHour(long t) => Dt(t).Hour;
+        protected static int TimeMinute(long t) => Dt(t).Minute;
+        protected static int TimeSeconds(long t) => Dt(t).Second;
+        protected static int TimeDayOfWeek(long t) => (int)Dt(t).DayOfWeek;
+        protected static int TimeDayOfYear(long t) => Dt(t).DayOfYear - 1;
+        protected int Year() => TimeYear(TimeCurrent());
+        protected int Month() => TimeMonth(TimeCurrent());
+        protected int Day() => TimeDay(TimeCurrent());
+        protected int Hour() => TimeHour(TimeCurrent());
+        protected int Minute() => TimeMinute(TimeCurrent());
+        protected int Seconds() => TimeSeconds(TimeCurrent());
+        protected int DayOfWeek() => TimeDayOfWeek(TimeCurrent());
+        protected int DayOfYear() => TimeDayOfYear(TimeCurrent());
+
         // MQL4 conversion names kept as aliases of the MQL5 String*/Time* functions.
         protected static string DoubleToStr(double value, int digits = 8) => DoubleToString(value, digits);
         protected static double StrToDouble(string value) => StringToDouble(value);

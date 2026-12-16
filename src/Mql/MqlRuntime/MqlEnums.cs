@@ -640,6 +640,15 @@ namespace QuantroLean.Mql.Runtime
         public const int OBJPROP_ZORDER = 207;
         public const int OBJPROP_HIDDEN = 208;
         public const int OBJPROP_PRICE = 1;          // _DOUBLE
+        // MQL4 legacy ObjectSet property ids (anchor point coordinates and a few drawing attributes).
+        public const int OBJPROP_TIME1 = 0;
+        public const int OBJPROP_PRICE1 = 1;
+        public const int OBJPROP_TIME2 = 2;
+        public const int OBJPROP_PRICE2 = 3;
+        public const int OBJPROP_TIME3 = 4;
+        public const int OBJPROP_PRICE3 = 5;
+        public const int OBJPROP_FIBOLEVELS = 200;
+        public const int OBJPROP_FIRSTLEVEL = 210;
         public const int OBJPROP_LEVELVALUE = 1012;
         public const int OBJPROP_SCALE = 1013;
         public const int OBJPROP_ANGLE = 1014;
