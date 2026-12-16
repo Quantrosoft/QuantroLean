@@ -109,5 +109,25 @@ namespace QuantroLean.Mql.Runtime
         protected double AccountProfit() => Env.AccountInfoDouble(MqlEnums.ACCOUNT_PROFIT);
         protected long AccountNumber() => Env.AccountInfoInteger(MqlEnums.ACCOUNT_LOGIN);
         protected int AccountLeverage() => (int)Env.AccountInfoInteger(MqlEnums.ACCOUNT_LEVERAGE);
+
+        // MQL4 conversion names kept as aliases of the MQL5 String*/Time* functions.
+        protected static string DoubleToStr(double value, int digits = 8) => DoubleToString(value, digits);
+        protected static double StrToDouble(string value) => StringToDouble(value);
+        protected static string TimeToStr(long time, int mode = 1) => TimeToString(time, mode);
+        protected static long StrToTime(string value)
+        { return System.DateTimeOffset.TryParse(value, out var o) ? o.ToUnixTimeSeconds() : 0L; }
+        protected static int StrToInteger(string value)
+        { return int.TryParse(value, out var n) ? n : 0; }
+
+        // MQL4 chart-object API (NOT-WIRED, no chart in a headless backtest).
+        protected double ObjectGet(string name, int prop) => 0.0;
+        protected bool ObjectSet(string name, int prop, double value) => true;
+        protected bool ObjectSetText(string name, string text, int fontSize = 0, string font = "", int color = 0) => true;
+        protected bool ObjectDelete(string name) => true;
+        protected bool ObjectMove(string name, int pointIndex, long time, double price) => true;
+        protected int ObjectsTotal() => 0;
+        protected string ObjectName(int index) => "";
+        protected int ObjectType(string name) => -1;
+        protected string ObjectDescription(string name) => "";
     }
 }
