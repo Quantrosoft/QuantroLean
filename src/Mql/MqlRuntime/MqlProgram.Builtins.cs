@@ -408,6 +408,27 @@ namespace QuantroLean.Mql.Runtime
         protected void ResetLastError() { }   // NOT-WIRED: the environment owns the last-error state (GetLastError)
         protected bool RefreshRates() => true;   // MQL4: refresh predefined vars; they are always current here
         protected void HideTestIndicators(bool hide) { }   // MQL4 tester cosmetic, NOT-WIRED
+
+        // The C-library math names MQL accepts as aliases of the Math* functions.
+        protected static double fabs(double x) => System.Math.Abs(x);
+        protected static double pow(double b, double e) => System.Math.Pow(b, e);
+        protected static double sqrt(double x) => System.Math.Sqrt(x);
+        protected static double log(double x) => System.Math.Log(x);
+        protected static double log10(double x) => System.Math.Log10(x);
+        protected static double exp(double x) => System.Math.Exp(x);
+        protected static double sin(double x) => System.Math.Sin(x);
+        protected static double cos(double x) => System.Math.Cos(x);
+        protected static double tan(double x) => System.Math.Tan(x);
+        protected static double asin(double x) => System.Math.Asin(x);
+        protected static double acos(double x) => System.Math.Acos(x);
+        protected static double atan(double x) => System.Math.Atan(x);
+        protected static double atan2(double y, double x) => System.Math.Atan2(y, x);
+        protected static double ceil(double x) => System.Math.Ceiling(x);
+        protected static double floor(double x) => System.Math.Floor(x);
+        protected static double round(double x) => System.Math.Round(x);
+        protected static double fmod(double a, double b) => a % b;
+        protected static double fmin(double a, double b) => System.Math.Min(a, b);
+        protected static double fmax(double a, double b) => System.Math.Max(a, b);
         protected long MQL5InfoInteger(int propId) => MQLInfoInteger(propId);   // pre-build-600 alias
         protected string MQL5InfoString(int propId) => MQLInfoString(propId);
         protected int GlobalVariablesDeleteAll(string prefix = "", long limitTime = 0) => 0;
