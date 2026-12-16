@@ -100,7 +100,8 @@ namespace QuantroLean.Mql.Runtime
             return sb.ToString();
         }
 
-        protected static string CharToString(ushort symbol) => ((char)symbol).ToString();
+        protected static string CharToString(int symbol) => ((char)symbol).ToString();   // int accepts MQL uchar/ushort/int alike
+        protected static string ShortToString(int symbol) => ((char)symbol).ToString();
         protected static ushort StringGetCharacter(string s, int pos) => (pos >= 0 && pos < (s?.Length ?? 0)) ? s[pos] : (ushort)0;
         protected static string ColorToString(int color, bool colorFormat = false) => color.ToString(CultureInfo.InvariantCulture);
 
@@ -132,7 +133,7 @@ namespace QuantroLean.Mql.Runtime
         protected static bool StringTrimRight(ref string s) { string o = s; s = (s ?? "").TrimEnd(); return s.Length != (o?.Length ?? 0); }
         protected static bool StringToUpper(ref string s) { s = (s ?? "").ToUpperInvariant(); return true; }
         protected static bool StringToLower(ref string s) { s = (s ?? "").ToLowerInvariant(); return true; }
-        protected static bool StringSetCharacter(ref string s, int pos, ushort value)
+        protected static bool StringSetCharacter(ref string s, int pos, int value)
         {
             if (s == null || pos < 0 || pos > s.Length) return false;
             var a = s.ToCharArray(); if (pos == a.Length) s += (char)value; else { a[pos] = (char)value; s = new string(a); }
