@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>MqlCompiler.RunTest</AssemblyName>
+    <RootNamespace>QuantroLean.Mql.RunTest</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mql\MqlCompiler\MqlCompiler.csproj" />
+    <ProjectReference Include="..\..\src\Mql\MqlRuntime\MqlRuntime.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,144 @@
+/* MIT License
+Copyright (c) 2025 Quantrosoft Pte. Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using QuantroLean.Mql.CodeGen;
+using QuantroLean.Mql.Runtime;
+
+namespace QuantroLean.Mql.RunTest
+{
+    /// <summary>
+    /// End-to-end run test of the MQL compiler: compile an EA (parse, bind, emit C#, Roslyn), then drive it through a
+    /// small in-memory environment - OnInit, a stream of synthetic ticks, OnDeinit - and check it behaved. Exit code 0
+    /// means the EA compiled and ran as expected. <c>--dump</c> prints the generated C#. Usage:
+    /// <c>MqlCompiler.RunTest [--dump] [--ticks N] &lt;file.mq5&gt;</c>.
+    /// </summary>
+    internal static class Program
+    {
+        private static int Main(string[] args)
+        {
+            bool dump = false;
+            int ticks = 250;
+            string? file = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--dump") dump = true;
+                else if (args[i] == "--ticks" && i + 1 < args.Length) ticks = int.Parse(args[++i]);
+                else file = args[i];
+            }
+            if (file == null)
+            {
+                Console.Error.WriteLine("usage: MqlCompiler.RunTest [--dump] [--ticks N] <file.mq5>");
+                return 2;
+            }
+            if (!File.Exists(file)) { Console.Error.WriteLine($"not found: {file}"); return 2; }
+
+            string text = File.ReadAllText(file);
+            var compiled = MqlProgramCompiler.Compile(text, file);
+
+            if (dump && compiled.CSharp != null)
+            {
+                Console.WriteLine("---- generated C# ----");
+                Console.WriteLine(compiled.CSharp);
+                Console.WriteLine("---- end ----");
+            }
+
+            if (!compiled.Success)
+            {
+                Console.Error.WriteLine($"FAIL {Path.GetFileName(file)} did not compile:");
+                foreach (var d in compiled.Diagnostics) Console.Error.WriteLine("  " + d);
+                return 1;
+            }
+
+            var ea = compiled.Factory!();
+            var env = new TestEnvironment();
+            ea.Attach(env);
+
+            int init = ea.DispatchInit();
+            Console.WriteLine($"OnInit returned {init}");
+            if (init != MqlConstants.INIT_SUCCEEDED)
+            {
+                Console.Error.WriteLine($"FAIL OnInit did not return INIT_SUCCEEDED ({init})");
+                return 1;
+            }
+
+            for (int t = 1; t <= ticks; t++)
+            {
+                env.Bid = 1.10000 + t * 0.00001;
+                env.Ask = env.Bid + 0.00002;
+                env.ServerTime += 1;
+                ea.DispatchTick();
+            }
+
+            ea.DispatchDeinit(0);
+            compiled.Unload();
+
+            Console.WriteLine($"\n{env.Log.Count} log line(s):");
+            foreach (var l in env.Log) Console.WriteLine("  " + l);
+
+            // Checks: init + deinit printed, and one tick line per 100 ticks.
+            bool sawInit = env.Log.Exists(l => l.Contains("init"));
+            bool sawDeinit = env.Log.Exists(l => l.Contains("deinit"));
+            int tickLines = env.Log.FindAll(l => l.StartsWith("tick ")).Count;
+            int expectedTickLines = ticks / 100;
+            bool ok = sawInit && sawDeinit && tickLines == expectedTickLines;
+
+            Console.WriteLine($"\ninit={sawInit} deinit={sawDeinit} tickLines={tickLines} (expected {expectedTickLines})");
+            if (!ok) { Console.Error.WriteLine("FAIL run did not behave as expected"); return 1; }
+            Console.WriteLine($"OK   {Path.GetFileName(file)} compiled and ran");
+            return 0;
+        }
+    }
+
+    /// <summary>A minimal in-memory world: one symbol, a settable quote, a captured log.</summary>
+    internal sealed class TestEnvironment : IMqlEnvironment
+    {
+        public string Symbol => "EURUSD";
+        public ENUM_TIMEFRAMES Period => ENUM_TIMEFRAMES.PERIOD_M1;
+        public double Bid { get; set; } = 1.10000;
+        public double Ask { get; set; } = 1.10002;
+        public long ServerTime { get; set; } = 1704067200;   // 2024-01-01 00:00:00 UTC
+        public List<string> Log { get; } = new List<string>();
+
+        public long TimeCurrent() => ServerTime;
+
+        public double SymbolInfoDouble(string symbol, ENUM_SYMBOL_INFO_DOUBLE property) => property switch
+        {
+            ENUM_SYMBOL_INFO_DOUBLE.SYMBOL_BID => Bid,
+            ENUM_SYMBOL_INFO_DOUBLE.SYMBOL_ASK => Ask,
+            ENUM_SYMBOL_INFO_DOUBLE.SYMBOL_LAST => Bid,
+            ENUM_SYMBOL_INFO_DOUBLE.SYMBOL_POINT => 0.00001,
+            _ => 0.0,
+        };
+
+        public long SymbolInfoInteger(string symbol, ENUM_SYMBOL_INFO_INTEGER property) => property switch
+        {
+            ENUM_SYMBOL_INFO_INTEGER.SYMBOL_DIGITS => 5,
+            _ => 0,
+        };
+
+        public void Print(string message) => Log.Add(message);
+        public void Comment(string message) { /* a chart comment; ignored in the test */ }
+    }
+}

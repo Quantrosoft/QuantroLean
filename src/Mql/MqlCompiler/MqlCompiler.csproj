@@ -36,4 +36,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <ProjectReference Include="../MqlRuntime/MqlRuntime.csproj" />
+  </ItemGroup>
 </Project>
