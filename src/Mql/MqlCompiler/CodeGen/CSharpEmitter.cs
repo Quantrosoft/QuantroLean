@@ -383,6 +383,9 @@ namespace QuantroLean.Mql.CodeGen
         {
             string v = Expr(value);
             if (targetType != null && IsBoolExpr(value) && NumericTypeNames.Contains(targetType.Name)) return "I(" + v + ")";
+            // The mirror case: a numeric value assigned to a bool (MQL: bool flag = someInt;). B's overloads cover
+            // bool/int/long/double/object, so wrapping is safe whatever the value already is (CS0029 int -> bool).
+            if (!isArray && targetType != null && targetType.Name == "bool") return "B(" + v + ")";
             // MQL assigns a double to an int by truncation (input int level = 25.0;); C# needs the cast made explicit.
             // A scalar integer target gets a cast - harmless when the value is already that integer; never for arrays.
             if (!isArray && targetType != null && IntegerTypeNames.Contains(targetType.Name))
