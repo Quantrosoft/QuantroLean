@@ -113,6 +113,16 @@ namespace NinjaTrader.NinjaScript.Indicators
 
       internal void EnsureUpdated()
       {
+         // [COUNT-IF] an indicator catching up inside a CountIf condition computes on its own bars, unshifted
+         int shift = SeriesReadShift.Current;
+         if (shift == 0) { EnsureUpdatedCore(); return; }
+         SeriesReadShift.Current = 0;
+         try { EnsureUpdatedCore(); }
+         finally { SeriesReadShift.Current = shift; }
+      }
+
+      private void EnsureUpdatedCore()
+      {
          if (_runtime == null || _driving) return;
          int target = (CurrentBars != null && _hostIdx >= 0 && _hostIdx < CurrentBars.Length)
                         ? CurrentBars[_hostIdx] : CurrentBar;
@@ -263,7 +273,8 @@ namespace NinjaTrader.NinjaScript.Indicators
       { _f = f; _count = count; _valid = valid; }
       public int Count => _count();
       public double this[int barsAgo] => _f(barsAgo);
-      public double GetValueAt(int barIndex) => _f(Count - 1 - barIndex);
+      // absolute: the barsAgo _f reads is shifted again inside a CountIf condition ([COUNT-IF])
+      public double GetValueAt(int barIndex) => _f(Count - 1 - barIndex - SeriesReadShift.Current);
       public bool IsValidDataPoint(int barsAgo) => _valid(barsAgo);
    }
 
@@ -416,6 +427,14 @@ namespace NinjaTrader.NinjaScript
 
    internal interface IAnchorableSeries { void SetAnchor(int absIndex); void ClearAnchor(); }
 
+   /// <summary>[COUNT-IF] The bars a series read looks further back while CountIf evaluates its condition for an
+   /// earlier bar: every Series read adds it to its barsAgo, so `Close[0]` in the condition is that bar's close.
+   /// 0 outside CountIf; an indicator catching up meanwhile reads unshifted (Indicator.EnsureUpdated).</summary>
+   internal static class SeriesReadShift
+   {
+      [System.ThreadStatic] internal static int Current;
+   }
+
    public class Series<T> : ISeries<T>, IAdvanceableSeries, IAnchorableSeries
    {
       private readonly System.Collections.Generic.List<T> _buf;
@@ -496,7 +515,8 @@ namespace NinjaTrader.NinjaScript
          get
          {
             Sync();
-            // [CATCHUP-ANCHOR] read head = anchor (catch-up phase) or end of series.
+            // [CATCHUP-ANCHOR] read head = anchor (catch-up phase) or end of series; [COUNT-IF] read shift.
+            barsAgo += SeriesReadShift.Current;
             int idx = Head - barsAgo;
             if (idx < 0 || idx >= _buf.Count)
                throw new System.ArgumentOutOfRangeException(nameof(barsAgo), barsAgo,
@@ -523,7 +543,7 @@ namespace NinjaTrader.NinjaScript
       public bool IsValidDataPoint(int barsAgo)
       {
          Sync();
-         int idx = Head - barsAgo;   // [CATCHUP-ANCHOR] like the indexer
+         int idx = Head - barsAgo - SeriesReadShift.Current;   // [CATCHUP-ANCHOR], [COUNT-IF] like the indexer
          return idx >= 0 && idx < _buf.Count && _valid[idx];
       }
 

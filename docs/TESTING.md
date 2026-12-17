@@ -647,7 +647,13 @@ where `Print` writes; `Bars.BarsSeries` gives the series' bars type, period, tra
 returns carries its points (`StartAnchor`, `EndAnchor`, `Anchor`; `[DRAW-ANCHORS]`): price, bars ago and time as the
 call gave them (a time missing beside its bars ago is read from the bars) and the bar it was drawn on; nothing moves
 them, there is no chart. Check with a strategy that prints `Account.Connection.Options` (`'' Unknown Simulation` in a
-backtest) and one that draws a horizontal line at a price and reads `StartAnchor.Price` back (the same price). Check with a
+backtest) and one that draws a horizontal line at a price and reads `StartAnchor.Price` back (the same price).
+`CountIf(condition, period)` evaluates the condition once for each of the last `period` bars, this one included, with
+every series read shifted back to that bar (`[COUNT-IF]`, `SeriesReadShift`: `Close[0]` and an indicator's `[0]` in the
+condition are that bar's values; an indicator catching up meanwhile computes unshifted); before the data holds `period`
+bars only the bars it holds count (what the platform counts there is being measured). Check with a strategy that
+compares `CountIf` over prices and over two moving averages with a count by hand on every bar (0 differences). Check
+with a
 strategy that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).

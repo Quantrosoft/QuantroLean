@@ -95,6 +95,26 @@ namespace NinjaTrader.NinjaScript
       public Bars[] BarsArray { get; internal set; } = Array.Empty<Bars>();
       public int BarsInProgress { get; internal set; }
       public int CurrentBar { get; internal set; }
+
+      /// <summary>[COUNT-IF] How many of the last <paramref name="period"/> bars (this one included) meet the
+      /// condition: it is evaluated once per bar with every series read shifted back to that bar (SeriesReadShift).
+      /// Before the series holds that many bars, only the bars it holds count.</summary>
+      public int CountIf(System.Func<bool> condition, int period)
+      {
+         int bars = System.Math.Min(period, CurrentBar + 1);
+         int saved = SeriesReadShift.Current;
+         int count = 0;
+         try
+         {
+            for (int ago = 0; ago < bars; ago++)
+            {
+               SeriesReadShift.Current = saved + ago;
+               if (condition()) count++;
+            }
+         }
+         finally { SeriesReadShift.Current = saved; }
+         return count;
+      }
       public int[] CurrentBars { get; internal set; } = Array.Empty<int>();
       public BarsPeriod[] BarsPeriods
       {
