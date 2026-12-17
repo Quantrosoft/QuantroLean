@@ -122,7 +122,10 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         "corpus-redirect-log": str(out_dir / "redirects.txt"), "show-missing-data-logs": False,
         "debugging": False, "close-automatically": True,
         "parameters": {"strategy": cls, "symbol": symbol, "security-type": "Equity", "market": "usa",
-                       "start": args.period_start, "end": args.period_end, "cash": "100000", "bars": args.bars},
+                       "start": args.period_start, "end": args.period_end, "cash": "100000", "bars": args.bars,
+                       # as the platform runs every strategy: SystemPerformance holds its trades, and a strategy
+                       # with IsExitOnSessionCloseStrategy closes before the session end
+                       "book-managed-trades": "true", "exit-on-session-close": "true"},
     }
     (rd / f"corpus_{cls}.json").write_text(json.dumps(corpus, indent=1), encoding="utf-8")
     tool = Path(args.tool)

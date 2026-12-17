@@ -157,6 +157,8 @@ namespace NinjaTrader.Cbi
 
       public System.Collections.ObjectModel.Collection<Order> Orders { get; } = new System.Collections.ObjectModel.Collection<Order>();
       public System.Collections.ObjectModel.Collection<Position> Positions { get; } = new System.Collections.ObjectModel.Collection<Position>();
+      // the platform's signature (reflection); like Orders and Positions empty until their backtest values are measured
+      public System.Collections.ObjectModel.Collection<Execution> Executions { get; } = new System.Collections.ObjectModel.Collection<Execution>();
       public void Flatten(System.Collections.Generic.ICollection<Instrument> instruments) { }
 
       // ---- [NO-ACCOUNT-ORDERS] the account's own order API (the platform's signatures, read by reflection) ------
@@ -264,11 +266,15 @@ namespace NinjaTrader.Cbi
       public int Quantity { get; set; }
    }
 
+   /// <summary>The platform's account items, its names in its order (reflection on its metadata).</summary>
    public enum AccountItem
    {
-      CashValue, RealizedProfitLoss, UnrealizedProfitLoss, BuyingPower,
-      ExcessIntradayMargin, ExcessInitialMargin, GrossRealizedProfitLoss,
-      InitialMargin, NetLiquidation, TotalCashBalance,
+      BuyingPower, CashValue, Commission, ExcessIntradayMargin, ExcessInitialMargin, ExcessMaintenanceMargin,
+      ExcessPositionMargin, Fee, GrossRealizedProfitLoss, InitialMargin, IntradayMargin, LongOptionValue,
+      LookAheadMaintenanceMargin, LongStockValue, MaintenanceMargin, NetLiquidation, NetLiquidationByCurrency,
+      PositionMargin, RealizedProfitLoss, ShortOptionValue, ShortStockValue, SodCashValue, SodLiquidatingValue,
+      UnrealizedProfitLoss, TotalCashBalance, DailyLossLimit, WeeklyProfitLoss, WeeklyLossLimit, DailyProfitTrigger,
+      WeeklyProfitTrigger, TrailingMaxDrawdown,
    }
 
    public enum Currency

@@ -622,7 +622,11 @@ refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/
 with a type or member that is already there (in the shim, a stock file or another repository file - a repository's
 stub of the platform's types, for example) is left out before any stock file; a stock file goes only when the corpus
 file itself has its own copy of its type [STOCK-BEFORE-DEPS]. `clashes` in the compile report lists the first
-duplicates of every round. Each strategy class
+duplicates of every round. run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
+SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]) and `exit-on-session-close` (a strategy with
+IsExitOnSessionCloseStrategy closes before the session end). Check: a strategy that prints
+`SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit` shows each closed trade's profit from the exit's
+execution event on (0 without the switch). Each strategy class
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
 file speaks of the Nasdaq).
 

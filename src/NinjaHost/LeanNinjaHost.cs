@@ -127,7 +127,8 @@ namespace QuantroLean.NinjaHost
                            bool localBarTimes, bool verifyBars, bool resetOnNewTradingDay = false,
                            bool marketReplay = false, bool formingBar = false, bool nt8SecondGrid = false,
                            bool gridEntryAtGridBook = false, bool gridStopFillWorst = false, bool exitOnSessionClose = false,
-                           bool gridStrategyBookAtBatchEnd = true, bool quotesUpdateBookOnly = false)
+                           bool gridStrategyBookAtBatchEnd = true, bool quotesUpdateBookOnly = false,
+                           bool bookManagedTrades = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -181,6 +182,7 @@ namespace QuantroLean.NinjaHost
          _runtime.Nt8SecondGridEntryAtGridBook = gridEntryAtGridBook;
          _runtime.Nt8SecondGridStopFillWorst = gridStopFillWorst;
          _runtime.Nt8SecondGridStrategyBookAtBatchEnd = gridStrategyBookAtBatchEnd;
+         _runtime.BookManagedTrades = bookManagedTrades;
          if (marketReplay)
          {
             // NinjaTrader's Market Replay: the strategy is no Strategy Analyzer run, the playback connection is
@@ -239,12 +241,13 @@ namespace QuantroLean.NinjaHost
             "[NINJAHOST] strategy {0} on {1} ({2}, tick size {3}, point value {4}), bars {5}, session end {6:D2}:{7:D2} {8}, "
             + "{9} order handling, fill at next tick {10}, local bar times {11}, verify bars {12}, reset on new day {13}, "
             + "market replay {14}, forming bar {15}, second grid {16} (entry at grid book {17}, stop fill worst {18}, "
-            + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}",
+            + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}, "
+            + "book managed trades {22}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
             resetOnNewTradingDay, marketReplay, formingBar, nt8SecondGrid, gridEntryAtGridBook, gridStopFillWorst,
-            exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly));
+            exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>

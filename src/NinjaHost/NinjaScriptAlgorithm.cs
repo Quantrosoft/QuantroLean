@@ -71,6 +71,8 @@ namespace QuantroLean.NinjaHost
    ///   exit-on-session-close true/false, default false: a strategy with IsExitOnSessionCloseStrategy closes its positions
    ///                      from ExitOnSessionCloseSeconds before the session end on, as NinjaTrader does (otherwise the
    ///                      first tick after the end closes them at the last price before it)
+   ///   book-managed-trades true/false, default false: the strategy's SystemPerformance (AllTrades, TradesPerformance)
+   ///                      holds its managed trades too, as the platform keeps it for every strategy [BOOK-MANAGED-TRADES]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -128,7 +130,8 @@ namespace QuantroLean.NinjaHost
             Flag("reset-on-new-day", false), Flag("market-replay", false),
             Flag("forming-bar", false), Flag("nt8-second-grid", false), Flag("nt8-second-grid-entry-at-grid-book", false),
             Flag("nt8-second-grid-stop-fill-worst", false), Flag("exit-on-session-close", false),
-            Flag("nt8-second-grid-strategy-book-at-batch-end", true), Flag("quotes-update-book-only", false));
+            Flag("nt8-second-grid-strategy-book-at-batch-end", true), Flag("quotes-update-book-only", false),
+            Flag("book-managed-trades", false));
       }
 
       public override void OnData(Slice slice)

@@ -357,6 +357,13 @@ namespace QuantroLean.NinjaShim
 
       public bool UnmanagedNt8Events { get; internal set; } = false;
 
+      /// <summary>[BOOK-MANAGED-TRADES] true: every closed trade goes into the hosted strategy's SystemPerformance
+      /// (AllTrades, its winning/losing lists and TradesPerformance; RealTimeTrades in market replay and live) also for
+      /// managed entries, as the platform keeps it for every strategy - a strategy's daily profit target or loss limit
+      /// reads it. Default false: managed entries stay out of it unless an unmanaged order armed the trade list (the
+      /// behaviour hosts had before this switch).</summary>
+      public bool BookManagedTrades { get; set; }
+
       public bool ExecutionsFromLedger { get; internal set; } = false;
 
       private int _ledgerExecSeq;
@@ -443,7 +450,7 @@ namespace QuantroLean.NinjaShim
 
       private void AppendStrategyTrade(ShimTrade t, string exitName)
       {
-         if (!_unmanagedLifecycleActive && !UnmanagedNt8Events) return;
+         if (!_unmanagedLifecycleActive && !UnmanagedNt8Events && !BookManagedTrades) return;
          double pointValue = DefaultInstrument?.MasterInstrument?.PointValue ?? 1.0;
          double tickSize   = DefaultInstrument?.MasterInstrument?.TickSize ?? 0.01;
          double dir        = t.IsLong ? 1.0 : -1.0;
