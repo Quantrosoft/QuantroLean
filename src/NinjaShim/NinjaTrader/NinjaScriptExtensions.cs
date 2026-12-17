@@ -140,6 +140,21 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order EnterShortStopMarket(int barsInProgress, bool isLiveUntilCancelled,
                                         int quantity, double stopPrice, string signalName) => _runtime?.EnterShortStop(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
 
+      // [MIT-ORDERS] market-if-touched entries: a trade at or through the price (stopPrice, as the platform names it)
+      // turns the order into a market order
+      public Order EnterLongMIT(double stopPrice)                                           => EnterLongMIT(0, false, (int)DefaultQuantity, stopPrice, "");
+      public Order EnterLongMIT(double stopPrice, string signalName)                        => EnterLongMIT(0, false, (int)DefaultQuantity, stopPrice, signalName);
+      public Order EnterLongMIT(int quantity, double stopPrice)                             => EnterLongMIT(0, false, quantity, stopPrice, "");
+      public Order EnterLongMIT(int quantity, double stopPrice, string signalName)          => EnterLongMIT(0, false, quantity, stopPrice, signalName);
+      public Order EnterLongMIT(int barsInProgress, bool isLiveUntilCancelled,
+                                int quantity, double stopPrice, string signalName)         => _runtime?.EnterLongMit(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
+      public Order EnterShortMIT(double stopPrice)                                          => EnterShortMIT(0, false, (int)DefaultQuantity, stopPrice, "");
+      public Order EnterShortMIT(double stopPrice, string signalName)                       => EnterShortMIT(0, false, (int)DefaultQuantity, stopPrice, signalName);
+      public Order EnterShortMIT(int quantity, double stopPrice)                            => EnterShortMIT(0, false, quantity, stopPrice, "");
+      public Order EnterShortMIT(int quantity, double stopPrice, string signalName)         => EnterShortMIT(0, false, quantity, stopPrice, signalName);
+      public Order EnterShortMIT(int barsInProgress, bool isLiveUntilCancelled,
+                                 int quantity, double stopPrice, string signalName)        => _runtime?.EnterShortMit(this, barsInProgress, quantity, stopPrice, signalName, isLiveUntilCancelled);
+
       // a stop-limit entry is handled as its stop (filled at the trade that reaches the stop price)
       public Order EnterLongStopLimit(double limitPrice, double stopPrice)                  => EnterLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, "");
       public Order EnterLongStopLimit(double limitPrice, double stopPrice, string signalName) => EnterLongStopLimit(0, false, (int)DefaultQuantity, limitPrice, stopPrice, signalName);

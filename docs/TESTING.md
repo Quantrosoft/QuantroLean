@@ -685,8 +685,20 @@ size; the quantity factor of the currency value is not measured beyond one contr
 as well (whether the platform does is not measured: in the 7 trades the exit price lay inside the bars' range). Check
 with a strategy that holds a position over 20 one-minute bars and prints the trade's MAE/MFE next to the high and low
 of those bars: 240 of 251 trades equal, the other 11 exit at a price beyond that range, and their MAE or MFE is the
-distance to the exit price. Check with a
-strategy
+distance to the exit price. A market-if-touched entry (`EnterLongMIT`, `EnterShortMIT`, an unmanaged
+`OrderType.MIT` entry; `[MIT-ORDERS]`) waits until a trade reaches its trigger - a buy's at or below it, a sell's at or
+above it, the trade it is submitted on included - and then becomes a market order that fills like `EnterLong` /
+`EnterShort`. Measured on a replay of the platform against the recorded trades and quotes (8 orders): each filled at
+the ask (buy) or bid (sell) of the event after the touching trade, from 5 ticks worse to 11 ticks better than the
+trigger. Check
+with a strategy that places a long one 4 ticks below the close, a short one 4 ticks above and a long one above the
+market: on four-tick minute bars 497 of 500 fill at the bar's open, at its low or high, or are cancelled with the
+bar as the rule says; the other 3 fill on the next bar's opening trade, which the runtime checks before it cancels an
+order that was not submitted again (limit orders too). Times handed to the script - of an order (`OnOrderUpdate`,
+`Order.Time`), an execution and a trade in `SystemPerformance` - are in the zone of its bar times
+(`[SCRIPT-TIME-ZONE]`), as on the platform (measured: a bar closing at 08:30:00, the order submitted on that close
+and its execution at 08:30:03); before, they were UTC beside local bar times. The time of a market data event
+(`OnMarketData`) stays UTC: what the platform reports there is not measured yet. Check with a strategy
 that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).

@@ -228,6 +228,9 @@ namespace QuantroLean.NinjaShim
          // managed stop entries (EnterLongStopMarket, ...) wait here too: IsStop = triggered by a trade at or beyond
          // LimitPrice (the stop price) and filled at that trade's price
          public bool   IsStop;
+         // [MIT-ORDERS] market-if-touched entries (EnterLongMIT, ...) wait here as well: a trade at or through
+         // LimitPrice (the trigger; below the market for a buy) turns the order into a market order (TriggerMit)
+         public bool   IsMit;
          // the managed approach: the signal name the strategy gave (empty = the default entry of its direction), the
          // primary bar of the last (re)submission and whether the order lives until cancelled
          public string RequestedSignal;
@@ -390,7 +393,7 @@ namespace QuantroLean.NinjaShim
          {
             QuantroLean.NinjaShim.Hosting.ShimFillBridge.RaiseFill(strat,
                isEntry: isEntry, signal: signal, fromSignal: fromSignal, exitSignal: exitSignal,
-               isLong: isLong, qty: qty, price: price, timeUtc: tsUtc,
+               isLong: isLong, qty: qty, price: price, time: ScriptTime(tsUtc),
                orderId: "ledger_" + _ledgerExecSeq.ToString(System.Globalization.CultureInfo.InvariantCulture),
                instrument: DefaultInstrument);
          }
@@ -476,8 +479,8 @@ namespace QuantroLean.NinjaShim
             if (trades == null) continue;
             var trade = new NinjaTrader.NinjaScript.Trade
             {
-               EntryTime  = t.EntryTs,
-               ExitTime   = t.ExitTs,
+               EntryTime  = ScriptTime(t.EntryTs),   // [SCRIPT-TIME-ZONE]
+               ExitTime   = ScriptTime(t.ExitTs),
                EntryPrice = t.EntryPrice,
                ExitPrice  = t.ExitPrice,
                Quantity   = t.Quantity,
@@ -490,14 +493,14 @@ namespace QuantroLean.NinjaShim
                // [TRADE-EXECUTIONS] the platform's trade holds its entry and exit executions
                Entry = new Execution
                {
-                  Time = t.EntryTs, Price = t.EntryPrice, Quantity = t.Quantity,
+                  Time = ScriptTime(t.EntryTs), Price = t.EntryPrice, Quantity = t.Quantity,
                   Name = t.SignalName, Instrument = DefaultInstrument, BarsInProgress = t.EntryBip,
                   MarketPosition = t.IsLong ? NinjaTrader.Cbi.MarketPosition.Long
                                             : NinjaTrader.Cbi.MarketPosition.Short,
                },
                Exit = new Execution
                {
-                  Time = t.ExitTs, Price = t.ExitPrice, Quantity = t.Quantity,
+                  Time = ScriptTime(t.ExitTs), Price = t.ExitPrice, Quantity = t.Quantity,
                   Name = exitName ?? t.ExitReason, Instrument = DefaultInstrument, BarsInProgress = t.ExitBip,
                },
             };
@@ -781,6 +784,12 @@ namespace QuantroLean.NinjaShim
       public bool DiscardNonTradeTicks { get; internal set; } = false;
 
       public bool Nt8LocalBarTimes { get; internal set; } = false;
+
+      /// <summary>[SCRIPT-TIME-ZONE] A time handed to the script (an order's, an execution's, a trade's) in the zone of
+      /// its bar times: the platform reports them in the same zone as Time[0] (measured on a replay: a bar closing at
+      /// 08:30:00, the order submitted on that close and its execution both at 08:30:03). The shim's own bookkeeping
+      /// stays in UTC.</summary>
+      internal DateTime ScriptTime(DateTime utc) => Nt8LocalBarTimes ? LocalWallTimeSeries.ToLocalWall(utc) : utc;
 
       /// <summary>Fill price of a market order. `isBuy` = buy (long entry
       /// or short exit). Falls back to LastPrice when the BBO is missing
@@ -2030,7 +2039,7 @@ namespace QuantroLean.NinjaShim
             OrderType = isStop ? OrderType.StopMarket : OrderType.Limit,
             LimitPrice = isStop ? 0 : price, StopPrice = isStop ? price : 0,
             SignalName = signalName, Name = signalName, FromEntrySignal = fromEntrySignal,
-            Instrument = DefaultInstrument, OrderState = OrderState.Working, Time = Now,
+            Instrument = DefaultInstrument, OrderState = OrderState.Working, Time = ScriptTime(Now),
          };
       }
 
@@ -2160,7 +2169,7 @@ namespace QuantroLean.NinjaShim
          try
          {
             strat.RaiseOrderUpdate(o, o.LimitPrice, o.StopPrice, o.Quantity, filled,
-               avgFill, st, Now, error, nativeError ?? "");
+               avgFill, st, ScriptTime(Now), error, nativeError ?? "");   // [SCRIPT-TIME-ZONE]
          }
          catch (Exception ex) { LogShimError((NinjaScriptBase)strat, "OnOrderUpdate", ex); }
       }
@@ -2218,6 +2227,11 @@ namespace QuantroLean.NinjaShim
             pos.EntryOrder       = p.NtOrder;
             pos.Owner            = p.Owner;
             pos.RaiseOrderEvents = p.RaiseOrderEvents;
+            if (p.NtOrder != null && !p.RaiseOrderEvents)
+            {
+               // [MIT-ORDERS] the strategy's own order object of a touched market-if-touched entry
+               p.NtOrder.OrderState = OrderState.Filled; p.NtOrder.AverageFillPrice = fillPrice; p.NtOrder.Filled = p.Quantity;
+            }
             if (UnmanagedNt8Events && p.RaiseOrderEvents)
             {
                // [NT8-UNMANAGED] as in CheckPendingLimits: fields first,
@@ -2256,6 +2270,54 @@ namespace QuantroLean.NinjaShim
                                   bool liveUntilCancelled)
          => EnterLimitImpl(from, qty, stopPrice, isLong: false, sig, isStop: true, liveUntilCancelled: liveUntilCancelled, bip: bip);
 
+      /// <summary>[MIT-ORDERS] Market-if-touched entries (EnterLongMIT, EnterShortMIT; unmanaged OrderType.MIT). Measured
+      /// on a replay of the platform (8 orders against the recorded trades and quotes): a trade at or through the trigger
+      /// - a buy's at or below it, a sell's at or above it, the trade the order was submitted on included - turns the
+      /// order into a market order, which filled at the ask (buy) or bid (sell) of the next event, above or below the
+      /// trigger as the book stood. Here the touched order becomes a market entry and fills like EnterLong/EnterShort.
+      /// </summary>
+      public Order EnterLongMit(NinjaScriptBase from, int bip, int qty, double triggerPrice, string sig,
+                                bool liveUntilCancelled)
+         => SubmitMit(from, bip, qty, triggerPrice, isLong: true, sig, liveUntilCancelled);
+      public Order EnterShortMit(NinjaScriptBase from, int bip, int qty, double triggerPrice, string sig,
+                                 bool liveUntilCancelled)
+         => SubmitMit(from, bip, qty, triggerPrice, isLong: false, sig, liveUntilCancelled);
+
+      private Order SubmitMit(NinjaScriptBase from, int bip, int qty, double triggerPrice, bool isLong, string sig,
+                              bool liveUntilCancelled, string oco = null, bool raiseOrderEvents = false)
+      {
+         var order = EnterLimitImpl(from, qty, triggerPrice, isLong, sig, oco: oco, raiseOrderEvents: raiseOrderEvents,
+                                    liveUntilCancelled: liveUntilCancelled, bip: bip, isMit: true);
+         if (order == null || !MitTouched(isLong, triggerPrice, LastPrice)) return order;
+         // the trade the order is submitted on touches the trigger already
+         for (int i = _pendingLimits.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(_pendingLimits[i].NtOrder, order))
+            {
+               var pl = _pendingLimits[i];
+               _pendingLimits.RemoveAt(i);
+               TriggerMit(pl);
+               break;
+            }
+         return order;
+      }
+
+      private bool MitTouched(bool isLong, double trigger, double tradePrice)
+         => tradePrice > 0 && (isLong ? tradePrice <= trigger + TickSizeEpsilon : tradePrice >= trigger - TickSizeEpsilon);
+
+      /// <summary>[MIT-ORDERS] The touched order (already out of _pendingLimits) becomes a market entry: it fills on a
+      /// later tick like EnterLong/EnterShort, with the same fill rule (FillAtNextTick, FillAtBbo).</summary>
+      private void TriggerMit(PendingLimit pl)
+      {
+         LimitJournal("touched", Now, pl.IsLong, pl.LimitPrice, pl.SignalName, $"mit last={LastPrice}");
+         if (!pl.RaiseOrderEvents) CloseOpposite(pl.Owner, pl.Bip, enteringLong: pl.IsLong);
+         EnqueuePendingEntry(pl.SignalName, pl.IsLong, pl.Quantity, pl.Bip);
+         var pe = _lastEnqueuedEntry;
+         pe.Protection = pl.Protection; pe.HasProtection = pl.HasProtection;
+         pe.NtOrder = pl.NtOrder; pe.Owner = pl.Owner; pe.RaiseOrderEvents = pl.RaiseOrderEvents;
+         if (pl.IsLong) OrderRouter?.MarketLong(pl.Quantity, pl.SignalName);
+         else           OrderRouter?.MarketShort(pl.Quantity, pl.SignalName);
+      }
+
       private void LimitJournal(string what, DateTime ts, bool isLong, double limit, string sig, string extra = "", NinjaScriptBase from = null)
       {
          if (!Nt8SecondGrid && !LimitJournalAlways) return;
@@ -2267,7 +2329,7 @@ namespace QuantroLean.NinjaShim
 
       private Order EnterLimitImpl(NinjaScriptBase from, int qty, double limitPrice, bool isLong, string sig,
                                    string oco = null, bool raiseOrderEvents = false, bool isStop = false,
-                                   bool liveUntilCancelled = true, int bip = 0)
+                                   bool liveUntilCancelled = true, int bip = 0, bool isMit = false)
       {
          if (!raiseOrderEvents && !liveUntilCancelled)
          {
@@ -2277,13 +2339,14 @@ namespace QuantroLean.NinjaShim
             var reqSig = sig ?? "";
             foreach (var w in _pendingLimits)
                if (!w.RaiseOrderEvents && !w.LiveUntilCancelled && w.IsLong == isLong && w.IsStop == isStop
+                   && w.IsMit == isMit
                    && w.RequestedSignal == reqSig)
                {
                   w.LimitPrice = limitPrice;
                   w.Quantity = qty;
                   w.SubmitBar = ClosedBarIndex;
                   w.LiveUntilCancelled = liveUntilCancelled;
-                  if (isStop) w.NtOrder.StopPrice = limitPrice; else w.NtOrder.LimitPrice = limitPrice;
+                  if (isStop || isMit) w.NtOrder.StopPrice = limitPrice; else w.NtOrder.LimitPrice = limitPrice;
                   return w.NtOrder;
                }
          }
@@ -2298,24 +2361,24 @@ namespace QuantroLean.NinjaShim
          var ntOrder = new Order
          {
             OrderAction = isLong ? OrderAction.Buy : OrderAction.SellShort,
-            OrderType   = isStop ? OrderType.StopMarket : OrderType.Limit,
+            OrderType   = isMit ? OrderType.MIT : isStop ? OrderType.StopMarket : OrderType.Limit,
             Quantity    = qty,
             SignalName  = label,
             Name        = label,
-            LimitPrice  = isStop ? 0 : limitPrice,
-            StopPrice   = isStop ? limitPrice : 0,
+            LimitPrice  = isStop || isMit ? 0 : limitPrice,
+            StopPrice   = isStop || isMit ? limitPrice : 0,
             Oco         = oco,
             Instrument  = DefaultInstrument,
             OrderState  = OrderState.Working,
-            Time        = Now,
+            Time        = ScriptTime(Now),
          };
          var pl = new PendingLimit
          {
             SignalName = label, Bip = bip, IsLong = isLong, Quantity = qty,
             LimitPrice = limitPrice, SubmitTs = Now, ActiveTs = ActivationFor(Now), NtOrder = ntOrder, Owner = from,
             RaiseOrderEvents = raiseOrderEvents,
-            CheckMarketableNext = Nt8SecondGrid && !isStop,   // [NEXT-EVENT-FILL] the next tick decides
-            IsStop = isStop, RequestedSignal = sig ?? "", SubmitBar = ClosedBarIndex,
+            CheckMarketableNext = Nt8SecondGrid && !isStop && !isMit,   // [NEXT-EVENT-FILL] the next tick decides
+            IsStop = isStop, IsMit = isMit, RequestedSignal = sig ?? "", SubmitBar = ClosedBarIndex,
             LiveUntilCancelled = raiseOrderEvents || liveUntilCancelled,
          };
          if (_pendingProtection.TryGetValue(label, out var pp))
@@ -2339,6 +2402,14 @@ namespace QuantroLean.NinjaShim
             if (OrderActivationInUse ? t.Ts < pl.ActiveTs : t.Ts <= pl.SubmitTs) continue;
             bool hit;
             double fillPx = pl.LimitPrice;
+            if (pl.IsMit)
+            {
+               // [MIT-ORDERS] a trade at or through the trigger turns the order into a market order
+               if (!(t.IsLast && MitTouched(pl.IsLong, pl.LimitPrice, t.Price))) continue;
+               _pendingLimits.RemoveAt(i);
+               TriggerMit(pl);
+               continue;
+            }
             if (pl.IsStop)
             {
                // a stop entry becomes a market order at the first trade at or beyond its stop price and fills there
@@ -2474,14 +2545,14 @@ namespace QuantroLean.NinjaShim
          var exec = new NinjaTrader.Cbi.Execution
          {
             ExecutionId = o.Name + "_lim",
-            Order = o, Price = price, Quantity = qty, Time = Now,
+            Order = o, Price = price, Quantity = qty, Time = ScriptTime(Now),
             MarketPosition = mp, Instrument = DefaultInstrument,
             Name = o.Name, OrderAction = o.OrderAction,
             IsEntry = true, IsExit = false,
          };
          try
          {
-            strat.RaiseExecutionUpdate(exec, exec.ExecutionId, price, qty, mp, o.Name, Now);
+            strat.RaiseExecutionUpdate(exec, exec.ExecutionId, price, qty, mp, o.Name, exec.Time);
          }
          catch (Exception ex) { LogShimError((NinjaScriptBase)strat, "OnExecutionUpdate(limit)", ex); }
       }
@@ -2513,14 +2584,14 @@ namespace QuantroLean.NinjaShim
          var exec = new NinjaTrader.Cbi.Execution
          {
             ExecutionId = pos.SignalName + "_limx",
-            Order = exitOrder, Price = FillPx(isBuy: !pos.IsLong), Quantity = pos.Quantity, Time = Now,
+            Order = exitOrder, Price = FillPx(isBuy: !pos.IsLong), Quantity = pos.Quantity, Time = ScriptTime(Now),
             MarketPosition = mp, Instrument = DefaultInstrument,
             Name = reason ?? "exit", OrderAction = exitOrder.OrderAction,
             IsEntry = false, IsExit = true,
          };
          try
          {
-            strat.RaiseExecutionUpdate(exec, exec.ExecutionId, LastPrice, pos.Quantity, mp, exitOrder.Name, Now);
+            strat.RaiseExecutionUpdate(exec, exec.ExecutionId, LastPrice, pos.Quantity, mp, exitOrder.Name, exec.Time);
          }
          catch (Exception ex) { LogShimError((NinjaScriptBase)strat, "OnExecutionUpdate(limit-exit)", ex); }
       }
@@ -2542,7 +2613,7 @@ namespace QuantroLean.NinjaShim
                Name        = exitName,
                FromEntrySignal = pos.SignalName,
                Instrument  = DefaultInstrument,
-               Time        = Now,
+               Time        = ScriptTime(Now),
             };
          exitOrder.OrderState       = OrderState.Filled;
          exitOrder.AverageFillPrice = price;
@@ -2550,14 +2621,14 @@ namespace QuantroLean.NinjaShim
          var exec = new NinjaTrader.Cbi.Execution
          {
             ExecutionId = pos.SignalName + "_x" + TradeLedger.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Order = exitOrder, Price = price, Quantity = pos.Quantity, Time = Now,
+            Order = exitOrder, Price = price, Quantity = pos.Quantity, Time = ScriptTime(Now),
             MarketPosition = mpAfter, Instrument = DefaultInstrument,
             Name = exitOrder.Name, OrderAction = exitOrder.OrderAction,
             IsEntry = false, IsExit = true,
          };
          try
          {
-            strat.RaiseExecutionUpdate(exec, exec.ExecutionId, price, pos.Quantity, mpAfter, exitOrder.Name, Now);
+            strat.RaiseExecutionUpdate(exec, exec.ExecutionId, price, pos.Quantity, mpAfter, exitOrder.Name, exec.Time);
          }
          catch (Exception ex) { LogShimError((NinjaScriptBase)strat, "OnExecutionUpdate(exit)", ex); }
       }
@@ -3028,6 +3099,9 @@ namespace QuantroLean.NinjaShim
                return EnterLimitImpl(from, qty, limit, action == OrderAction.Buy, sig,
                                      oco: oco, raiseOrderEvents: true, bip: bip);
             }
+            if (UnmanagedNt8Events && type == OrderType.MIT)   // [MIT-ORDERS] the trigger is the stop price
+               return SubmitMit(from, bip, qty, stop, action == OrderAction.Buy, sig, liveUntilCancelled: true,
+                                oco: oco, raiseOrderEvents: true);
             var entryOrder = action == OrderAction.Buy
                ? EnterLong(from, bip, qty, sig)
                : EnterShort(from, bip, qty, sig);

@@ -29,7 +29,7 @@ namespace QuantroLean.NinjaShim.Hosting
    {
       public static void RaiseFill(StrategyBase s, bool isEntry, string signal,
          string fromSignal, string exitSignal, bool isLong, int qty, double price,
-         DateTime timeUtc, string orderId, NinjaTrader.Cbi.Instrument instrument)
+         DateTime time, string orderId, NinjaTrader.Cbi.Instrument instrument)
       {
          if (s == null)
             throw new ArgumentNullException(nameof(s),
@@ -73,7 +73,7 @@ namespace QuantroLean.NinjaShim.Hosting
             Order       = nt8Order,
             Price       = price,
             Quantity    = qty,
-            Time        = timeUtc,
+            Time        = time,   // in the zone of the script's bar times (ShimRuntime.ScriptTime)
             MarketPosition = nt8Side == NinjaTrader.Cbi.OrderAction.Buy
                ? NinjaTrader.Cbi.MarketPosition.Long
                : NinjaTrader.Cbi.MarketPosition.Short,
