@@ -93,16 +93,19 @@ namespace QuantroLean.Mql.RunTest
                 if (ci < 0) { Console.Error.WriteLine($"bar {maProbe} not found"); return 2; }
                 var penv = new MqlBacktestEnvironment(mqlSymbol, mqlPeriod, pbars, digits, spreadPts, contract, balance);
                 int h = penv.MovingAverageHandle(mqlSymbol, mqlPeriod, 12, 6, 0, 1); // SMA, PRICE_CLOSE
-                Console.WriteLine("time              ma(R)                 o(R)             c(R)             SELLopen BUYopen");
+                int hr = penv.RsiHandle(mqlSymbol, mqlPeriod, 14, 1);                 // RSI(14) PRICE_CLOSE
+                int hm = penv.MacdHandle(mqlSymbol, mqlPeriod, 12, 26, 9, 1);         // MACD(12,26,9) PRICE_CLOSE
+                Console.WriteLine("time              ma(R)                 rsi14(R)             macdMain(R)           macdSig(R)");
                 for (int idx = ci - 4; idx <= ci + 2 && idx < pbars.Length; idx++)
                 {
                     if (idx < 0) continue;
                     penv.SetBarOpen(idx);
-                    double[] ma = null; penv.CopyBuffer(h, 0, 0, 1, ref ma);
-                    MqlRates[] rt = null; penv.CopyRates(mqlSymbol, mqlPeriod, 0, 2, ref rt);
-                    bool sell = rt[0].open > ma[0] && rt[0].close < ma[0];
-                    bool buy = rt[0].open < ma[0] && rt[0].close > ma[0];
-                    Console.WriteLine($"{UnixToText(pbars[idx].time)}  {ma[0].ToString("R", CultureInfo.InvariantCulture),-20}  {rt[0].open.ToString("R", CultureInfo.InvariantCulture),-15}  {rt[0].close.ToString("R", CultureInfo.InvariantCulture),-15}  {sell,-8} {buy}");
+                    double[] ma = null, rsi = null, mm = null, ms = null;
+                    penv.CopyBuffer(h, 0, 0, 1, ref ma);
+                    penv.CopyBuffer(hr, 0, 0, 1, ref rsi);
+                    penv.CopyBuffer(hm, 0, 0, 1, ref mm);
+                    penv.CopyBuffer(hm, 1, 0, 1, ref ms);
+                    Console.WriteLine($"{UnixToText(pbars[idx].time)}  {ma[0].ToString("R", CultureInfo.InvariantCulture),-20}  {rsi[0].ToString("R", CultureInfo.InvariantCulture),-19}  {mm[0].ToString("R", CultureInfo.InvariantCulture),-20}  {ms[0].ToString("R", CultureInfo.InvariantCulture)}");
                 }
                 return 0;
             }

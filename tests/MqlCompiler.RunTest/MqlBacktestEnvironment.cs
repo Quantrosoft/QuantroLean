@@ -322,8 +322,13 @@ namespace QuantroLean.Mql.RunTest
         public int GetLastError() => 0;
 
         // ---- indicators: a real moving-average handle; others return the current price (v1) --------------------------
-        private sealed class MaSpec { public int MaPeriod, MaShift, Method, AppliedPrice; public double[] BaseSma; }
+        private sealed class MaSpec { public int MaPeriod, MaShift, Method, AppliedPrice; public double[] BaseSeries; }
+        private sealed class RsiSpec { public int Period, AppliedPrice; public double[] Series; }
+        private sealed class MacdSpec { public int Fast, Slow, Signal, AppliedPrice; public double[] Main, Sig; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
+        private readonly Dictionary<int, RsiSpec> _rsiHandles = new();
+        private readonly Dictionary<int, MacdSpec> _macdHandles = new();
+        private readonly Dictionary<int, double[]> _appliedCache = new();
         private int _nextHandle = 1;
 
         public int MovingAverageHandle(string symbol, int period, int maPeriod, int maShift, int method, int appliedPrice)
@@ -332,9 +337,19 @@ namespace QuantroLean.Mql.RunTest
             _maHandles[h] = new MaSpec { MaPeriod = Math.Max(1, maPeriod), MaShift = maShift, Method = method, AppliedPrice = appliedPrice };
             return h;
         }
-        public int MacdHandle(string s, int p, int f, int sl, int sig, int ap) => _nextHandle++;
-        public int RsiHandle(string s, int p, int mp, int ap) => _nextHandle++;
-        public int CciHandle(string s, int p, int mp, int ap) => _nextHandle++;
+        public int MacdHandle(string s, int p, int f, int sl, int sig, int ap)
+        {
+            int h = _nextHandle++;
+            _macdHandles[h] = new MacdSpec { Fast = Math.Max(1, f), Slow = Math.Max(1, sl), Signal = Math.Max(1, sig), AppliedPrice = ap };
+            return h;
+        }
+        public int RsiHandle(string s, int p, int mp, int ap)
+        {
+            int h = _nextHandle++;
+            _rsiHandles[h] = new RsiSpec { Period = Math.Max(1, mp), AppliedPrice = ap };
+            return h;
+        }
+        public int CciHandle(string s, int p, int mp, int ap) => _nextHandle++;        // flat (current price) until wired + verified
         public int MfiHandle(string s, int p, int mp, int vt) => _nextHandle++;
         public int StochasticHandle(string s, int p, int k, int d, int sw, int m, int pf) => _nextHandle++;
 
@@ -345,9 +360,17 @@ namespace QuantroLean.Mql.RunTest
             for (int k = 0; k < count; k++)
             {
                 int shift = start + (count - 1 - k);   // oldest-first, like CopyRates
-                destination[k] = _maHandles.TryGetValue(handle, out var ma) ? MovingAverage(ma, shift) : SeriesDouble(_symbol, _period, 3, Math.Max(0, shift));
+                destination[k] = IndicatorValue(handle, bufferNum, shift);
             }
             return count;
+        }
+
+        private double IndicatorValue(int handle, int bufferNum, int shift)
+        {
+            if (_maHandles.TryGetValue(handle, out var ma)) return MovingAverage(ma, shift);
+            if (_rsiHandles.TryGetValue(handle, out var rsi)) return RsiAt(rsi, shift);
+            if (_macdHandles.TryGetValue(handle, out var macd)) return MacdAt(macd, bufferNum, shift);
+            return SeriesDouble(_symbol, _period, 3, Math.Max(0, shift)); // unknown handle: current close (flat)
         }
 
         // Moving average of the applied price over [shift+maShift .. shift+maShift+maPeriod-1] completed bars.
@@ -363,28 +386,26 @@ namespace QuantroLean.Mql.RunTest
             // tie (price == MA to full precision). We cache that exact series once so a bar's MA matches MT5 bit for bit.
             if (ma.Method == 0)
             {
-                if (ma.BaseSma == null)
+                if (ma.BaseSeries == null)
                 {
-                    var bs = new double[_bars.Length];
+                    var p = AppliedSeries(ma.AppliedPrice);
+                    var bs = new double[p.Length];
                     double first = 0.0;
-                    for (int k = 0; k < n && k < _bars.Length; k++) first += Field(_bars[k], ma.AppliedPrice);
-                    if (n - 1 < _bars.Length) bs[n - 1] = first / n;
-                    for (int k = n; k < _bars.Length; k++)
-                        bs[k] = bs[k - 1] + (Field(_bars[k], ma.AppliedPrice) - Field(_bars[k - n], ma.AppliedPrice)) / n;
-                    ma.BaseSma = bs;
+                    for (int k = 0; k < n && k < p.Length; k++) first += p[k];
+                    if (n - 1 < p.Length) bs[n - 1] = first / n;
+                    for (int k = n; k < p.Length; k++) bs[k] = bs[k - 1] + (p[k] - p[k - n]) / n;
+                    ma.BaseSeries = bs;
                 }
                 int b = _i - baseShift;   // base SMA at bar (_i - shift - maShift)
-                return b >= 0 && b < ma.BaseSma.Length ? ma.BaseSma[b] : 0.0;
+                return b >= 0 && b < ma.BaseSeries.Length ? ma.BaseSeries[b] : 0.0;
             }
             switch (ma.Method)
             {
-                case 1: // EMA
+                case 1: // EMA - MetaTrader's from-first-bar recurrence (ExponentialMAOnBuffer), cached over the series.
                 {
-                    double k = 2.0 / (n + 1);
-                    double ema = Field(BarAtShift(baseShift + n - 1), ma.AppliedPrice);
-                    for (int s = baseShift + n - 2; s >= baseShift; s--)
-                        ema = Field(BarAtShift(s), ma.AppliedPrice) * k + ema * (1 - k);
-                    return ema;
+                    if (ma.BaseSeries == null) ma.BaseSeries = EmaSeries(AppliedSeries(ma.AppliedPrice), n);
+                    int b = _i - baseShift;
+                    return b >= 0 && b < ma.BaseSeries.Length ? ma.BaseSeries[b] : 0.0;
                 }
                 case 2: // SMMA (Wilder)
                 {
@@ -408,6 +429,83 @@ namespace QuantroLean.Mql.RunTest
                     return sum / n;
                 }
             }
+        }
+
+        // The applied price (close/open/high/low/...) of every bar, cached by applied-price id, so an indicator series
+        // is built once from the same figures MetaTrader uses.
+        private double[] AppliedSeries(int appliedPrice)
+        {
+            if (_appliedCache.TryGetValue(appliedPrice, out var s)) return s;
+            var arr = new double[_bars.Length];
+            for (int i = 0; i < _bars.Length; i++) arr[i] = Field(_bars[i], appliedPrice);
+            _appliedCache[appliedPrice] = arr;
+            return arr;
+        }
+
+        // MetaTrader's ExponentialMAOnBuffer: ema[0] = src[0], then ema[i] = src[i]*k + ema[i-1]*(1-k), k = 2/(period+1),
+        // carried forward from the first bar (not a fresh window), as for the SMA.
+        private static double[] EmaSeries(double[] src, int period)
+        {
+            int n = src.Length; var e = new double[n];
+            if (n == 0) return e;
+            double k = 2.0 / (period + 1);
+            e[0] = src[0];
+            for (int i = 1; i < n; i++) e[i] = src[i] * k + e[i - 1] * (1 - k);
+            return e;
+        }
+
+        // RSI with Wilder smoothing (MetaTrader iRSI): seed average gain/loss with the plain mean of the first `period`
+        // one-bar changes, then avg = (avg*(period-1) + change)/period. Cached over the series. PENDING MT5 differential
+        // verification (next reference requested from "MT4/MT5 (Server2)").
+        private double RsiAt(RsiSpec r, int shift)
+        {
+            if (r.Series == null)
+            {
+                var p = AppliedSeries(r.AppliedPrice); int n = p.Length, per = r.Period;
+                var rsi = new double[n];
+                if (n > per)
+                {
+                    double avgG = 0, avgL = 0;
+                    for (int i = 1; i <= per; i++) { double d = p[i] - p[i - 1]; if (d > 0) avgG += d; else avgL += -d; }
+                    avgG /= per; avgL /= per;
+                    rsi[per] = avgL == 0 ? 100.0 : 100.0 - 100.0 / (1.0 + avgG / avgL);
+                    for (int i = per + 1; i < n; i++)
+                    {
+                        double d = p[i] - p[i - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+                        avgG = (avgG * (per - 1) + g) / per; avgL = (avgL * (per - 1) + l) / per;
+                        rsi[i] = avgL == 0 ? 100.0 : 100.0 - 100.0 / (1.0 + avgG / avgL);
+                    }
+                }
+                r.Series = rsi;
+            }
+            int b = _i - shift;
+            return b >= 0 && b < r.Series.Length ? r.Series[b] : 0.0;
+        }
+
+        // MACD (MetaTrader iMACD): main = EMA(fast) - EMA(slow) of the applied price; the signal line is a SIMPLE MA of
+        // the main line over `Signal` bars (MetaTrader's built-in MACD smooths the signal with an SMA, not an EMA).
+        // buffer 0 = MAIN, buffer 1 = SIGNAL. PENDING MT5 differential verification (reference requested from
+        // "MT4/MT5 (Server2)").
+        private double MacdAt(MacdSpec m, int bufferNum, int shift)
+        {
+            if (m.Main == null)
+            {
+                var p = AppliedSeries(m.AppliedPrice);
+                var ef = EmaSeries(p, m.Fast); var es = EmaSeries(p, m.Slow);
+                int n = p.Length; var main = new double[n];
+                for (int i = 0; i < n; i++) main[i] = ef[i] - es[i];
+                var sig = new double[n]; int per = m.Signal;
+                if (n >= per && per > 0)
+                {
+                    double first = 0; for (int k = 0; k < per; k++) first += main[k];
+                    sig[per - 1] = first / per;
+                    for (int k = per; k < n; k++) sig[k] = sig[k - 1] + (main[k] - main[k - per]) / per;
+                }
+                m.Main = main; m.Sig = sig;
+            }
+            var buf = bufferNum == 1 ? m.Sig : m.Main;
+            int b = _i - shift;
+            return b >= 0 && b < buf.Length ? buf[b] : 0.0;
         }
 
         // ---- account / terminal --------------------------------------------------------------------------------------

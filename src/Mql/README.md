@@ -140,9 +140,12 @@ Under construction (started 2026-12-16).
   last Close; each deal's profit is rounded to the account currency's cents, so an EA that sizes from its own deal history
   counts the same wins and losses MT5 does. A moving-average handle (SMA/EMA/SMMA/LWMA, `iMA`) is computed from the bars —
   the SMA by MetaTrader's own carried-forward recurrence (`SimpleMAOnBuffer`, seed then `prev + (new − dropped)/period`),
-  not a fresh window sum, so its last floating-point bit matches MT5 at an exact price-vs-MA tie; the other indicator
-  handles still return the current price. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the
-  emulator's open / SL / TP / trade-list path.
+  not a fresh window sum, so its last floating-point bit matches MT5 at an exact price-vs-MA tie. The EMA (iMA method 1,
+  `ExponentialMAOnBuffer` from the first bar), RSI (`iRSI`, Wilder smoothing) and MACD (`iMACD`, EMA(fast)−EMA(slow) with
+  a simple-MA signal line) are computed from the bars by the same carried-forward recurrences — their values match an
+  independent reference bit for bit, but the per-trade match to MT5 is still PENDING the MACD reference run from
+  "MT4/MT5 (Server2)"; CCI, MFI and Stochastic handles still return the current price until wired and verified.
+  `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the emulator's open / SL / TP / trade-list path.
 - **Differential test — PASSES for the first real EA.** The MetaQuotes **Moving Average** sample, run on MT5's own EURUSD
   M1 bars (dumped with `BarDump`, January 2024, warm-up history from 2023), is **trade-for-trade identical** to
   MetaTrader 5: all 1410 round trips match in time, type, price, volume and profit (`mql_diff` VERDICT IDENTICAL), net
@@ -152,8 +155,9 @@ Under construction (started 2026-12-16).
   same EA on the same bars (exit 0 = identical within tolerance); it reads a round-trip CSV (ours, NsHost `_trades.csv`,
   or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
   the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars.
-- **Next:** scale the differential test to the collected MQL corpus (one EA at a time through both engines on the same
-  bars); grow the real indicator set (RSI/MACD/Stochastic/CCI/Bands) so indicator EAs trade faithfully; a tick-replay
+- **Next:** verify the EMA/RSI/MACD handles against MT5 with the MACD-sample reference run, then add the rest of the
+  indicator set (Stochastic/CCI/Bands/ATR) and scale the differential test to the collected MQL corpus (one EA at a time
+  through both engines on the same bars); a tick-replay
   fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
   (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.
 
