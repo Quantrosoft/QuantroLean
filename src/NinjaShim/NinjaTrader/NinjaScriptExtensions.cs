@@ -276,22 +276,24 @@ namespace NinjaTrader.NinjaScript
       public double   ProfitCurrency { get; set; }
       public int      Quantity { get; set; }
 
-      // NT8 trade-entry/exit aggregate views (used in performance summary).
-      public TradeEntry Entry { get; set; } = new TradeEntry();
-      public TradeEntry Exit  { get; set; } = new TradeEntry();
+      /// <summary>[TRADE-EXECUTIONS] The entry and the exit execution of the trade, as on the platform (time, price,
+      /// quantity, name, instrument, the data series index of the order).</summary>
+      public Execution Entry { get; set; } = new Execution();
+      public Execution Exit  { get; set; } = new Execution();
       public NinjaTrader.Cbi.Commission Commission { get; set; } = new NinjaTrader.Cbi.Commission();
 
       public double ProfitTicks { get; set; }
       public int    TradeNumber { get; set; }
-   }
 
-   public class TradeEntry
-   {
-      public DateTime Time     { get; set; }
-      public double   Price    { get; set; }
-      public int      Quantity { get; set; }
-      public string   Name     { get; set; }
-      public NinjaTrader.Cbi.MarketPosition MarketPosition { get; set; }
+      /// <summary>[TRADE-MAE-MFE] Maximum adverse / favourable excursion: the distance from the entry price to the
+      /// worst / best trade price while the trade was open, in points, ticks and account currency (points x point
+      /// value x quantity), never negative.</summary>
+      public double MaePoints   { get; set; }
+      public double MaeTicks    { get; set; }
+      public double MaeCurrency { get; set; }
+      public double MfePoints   { get; set; }
+      public double MfeTicks    { get; set; }
+      public double MfeCurrency { get; set; }
    }
 
    public class TradePerformance

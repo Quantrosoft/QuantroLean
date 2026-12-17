@@ -669,8 +669,24 @@ indicators `AddChartIndicator` was given (`[CHART-INDICATORS]`). Check with a st
 this way in the middle of the run and compares it with the cached `MAX(High, 5)` on every bar (0 differences in 97414
 bars); with a corpus strategy that calls `ExitLong()` on every falling bar while flat (it stopped at its first trade
 with a position mismatch, now runs: 1177 trades) and one that trims its position with `ExitLong(quantity, name,
-entry)` (stopped after 2 trades, now trades until the engine refuses an entry for lack of money); and with a strategy that adds two lines and two chart
-indicators (prints `Floor:25 Ceiling:75`, the stock RSI's `Lower:30 Upper:70` and `RSI SMA`). Check with a strategy
+entry)` (stopped after 2 trades, now trades until the engine refuses an entry for lack of money); and with a strategy
+that adds two lines and two chart indicators (prints `Floor:25 Ceiling:75`, the stock RSI's `Lower:30 Upper:70` and
+`RSI SMA`). `Entry` and `Exit` of a trade in `SystemPerformance` are executions, as on the platform
+(`[TRADE-EXECUTIONS]`): time, price, quantity, name, direction of the entry, the instrument and the index of the data
+series the order was submitted to (an exit other than `ExitLong`/`ExitShort` - stop, target, session end - carries the
+entry's series). Check with a strategy that enters on a 5-minute series added with `AddDataSeries` and on the primary
+series and prints both trades (series 1 and 0 for entry and exit). What `Convert.ToString` of an instrument returns on
+the platform is not measured yet (its method body cannot be read from the assembly). A trade's MAE and MFE
+(`MaePoints`, `MaeTicks`, `MaeCurrency`, `MfePoints`, `MfeTicks`, `MfeCurrency`) are the distance from the entry price
+to the worst and the best trade price while the trade was open (`[TRADE-MAE-MFE]`). Measured on a replay of the
+platform (7 trades of one contract, entries and exits at a bar's open): its values equal the distance from the entry
+price to the high and low of the bars the position was open, currency = points x point value, ticks = points / tick
+size; the quantity factor of the currency value is not measured beyond one contract. The shim counts the exit price
+as well (whether the platform does is not measured: in the 7 trades the exit price lay inside the bars' range). Check
+with a strategy that holds a position over 20 one-minute bars and prints the trade's MAE/MFE next to the high and low
+of those bars: 240 of 251 trades equal, the other 11 exit at a price beyond that range, and their MAE or MFE is the
+distance to the exit price. Check with a
+strategy
 that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).

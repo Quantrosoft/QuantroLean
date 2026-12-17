@@ -54,6 +54,10 @@ namespace QuantroLean.NinjaShim
       public int      Quantity;
       public bool     IsLong;        // true=Long, false=Short
       public int      EntryBarIdx;
+      public int      EntryBip;      // [TRADE-EXECUTIONS] data series the entry order was submitted to
+      /// <summary>[TRADE-MAE-MFE] highest / lowest trade price since the entry (NaN before the first trade tick
+      /// after the fill; the entry price counts as well).</summary>
+      public double   MaxPx = double.NaN, MinPx = double.NaN;
       public double   StopLossPx;
       public double   TakeProfitPx;
 
@@ -97,6 +101,9 @@ namespace QuantroLean.NinjaShim
       public bool     IsLong;
       public int      EntryBarIdx;   // [BARINDEX] primary-bar index at entry
       public int      ExitBarIdx;    // [BARINDEX] primary-bar index at exit
+      public int      EntryBip;      // [TRADE-EXECUTIONS] data series of the entry order
+      public int      ExitBip;       // [TRADE-EXECUTIONS] data series of the exit order
+      public double   MaxPx = double.NaN, MinPx = double.NaN;   // [TRADE-MAE-MFE] see ShimPosition
       public string   ExitReason;    // "SL", "TP", "EmergencyClose", "EndOfData"
       /// <summary>[COMMISSION] round-turn commission of THIS trade in account currency
       /// (0 unless ShimRuntime.CommissionPerSide is set). Every consumer that turns
@@ -166,6 +173,7 @@ namespace QuantroLean.NinjaShim
       private sealed class PendingEntry
       {
          public string SignalName;
+         public int    Bip;           // [TRADE-EXECUTIONS]
          public bool   IsLong;
          public int    Quantity;
          public PendingProtection Protection;
@@ -203,6 +211,7 @@ namespace QuantroLean.NinjaShim
       private sealed class PendingLimit
       {
          public string SignalName;
+         public int    Bip;           // [TRADE-EXECUTIONS]
          public bool   IsLong;
          public int    Quantity;
          public double LimitPrice;
@@ -330,7 +339,7 @@ namespace QuantroLean.NinjaShim
             TradeLedger.Add(new ShimTrade
             {
                Idx = TradeLedger.Count + 1,
-               SignalName = pos.SignalName,
+               SignalName = pos.SignalName, EntryBip = pos.EntryBip, ExitBip = pos.EntryBip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
                EntryTs    = pos.EntryTs,
                EntryPrice = pos.EntryPrice,
                ExitTs     = exitTs,
@@ -455,6 +464,11 @@ namespace QuantroLean.NinjaShim
          double tickSize   = DefaultInstrument?.MasterInstrument?.TickSize ?? 0.01;
          double dir        = t.IsLong ? 1.0 : -1.0;
          double points     = (t.ExitPrice - t.EntryPrice) * dir;
+         // [TRADE-MAE-MFE] adverse / favourable excursion from the entry price, in points (never negative)
+         double hiPx = double.IsNaN(t.MaxPx) ? t.EntryPrice : Math.Max(t.MaxPx, t.EntryPrice);
+         double loPx = double.IsNaN(t.MinPx) ? t.EntryPrice : Math.Min(t.MinPx, t.EntryPrice);
+         double mae = t.IsLong ? t.EntryPrice - loPx : hiPx - t.EntryPrice;
+         double mfe = t.IsLong ? hiPx - t.EntryPrice : t.EntryPrice - loPx;
          foreach (var ns in _hosted)
          {
             if (ns is not NinjaTrader.NinjaScript.Strategies.Strategy st) continue;
@@ -469,19 +483,22 @@ namespace QuantroLean.NinjaShim
                Quantity   = t.Quantity,
                ProfitPoints   = points,
                ProfitTicks    = tickSize > 0 ? points / tickSize : 0,
+               MaePoints = mae, MaeTicks = tickSize > 0 ? mae / tickSize : 0, MaeCurrency = mae * pointValue * t.Quantity,
+               MfePoints = mfe, MfeTicks = tickSize > 0 ? mfe / tickSize : 0, MfeCurrency = mfe * pointValue * t.Quantity,
                ProfitCurrency = points * pointValue * t.Quantity,
                TradeNumber    = trades.Count + 1,
-               Entry = new NinjaTrader.NinjaScript.TradeEntry
+               // [TRADE-EXECUTIONS] the platform's trade holds its entry and exit executions
+               Entry = new Execution
                {
                   Time = t.EntryTs, Price = t.EntryPrice, Quantity = t.Quantity,
-                  Name = t.SignalName,
+                  Name = t.SignalName, Instrument = DefaultInstrument, BarsInProgress = t.EntryBip,
                   MarketPosition = t.IsLong ? NinjaTrader.Cbi.MarketPosition.Long
                                             : NinjaTrader.Cbi.MarketPosition.Short,
                },
-               Exit = new NinjaTrader.NinjaScript.TradeEntry
+               Exit = new Execution
                {
                   Time = t.ExitTs, Price = t.ExitPrice, Quantity = t.Quantity,
-                  Name = exitName ?? t.ExitReason,
+                  Name = exitName ?? t.ExitReason, Instrument = DefaultInstrument, BarsInProgress = t.ExitBip,
                },
             };
             trades.Add(trade);
@@ -925,6 +942,17 @@ namespace QuantroLean.NinjaShim
 
          FinalisePendingEntries(t);
 
+         // [TRADE-MAE-MFE] the trade prices an open position goes through (the platform's MAE/MFE of a trade is the
+         // distance from the entry price to the high/low of the bars the position was open, measured on a replay).
+         // After FinalisePendingEntries: a market entry is booked at the submit tick's price and time, but its position
+         // is created here on the next tick, and this tick's price already belongs to the trade.
+         if (t.IsLast && _openPositions.Count > 0)
+            foreach (var op in _openPositions.Values)
+            {
+               if (!(op.MaxPx >= t.Price)) op.MaxPx = t.Price;
+               if (!(op.MinPx <= t.Price)) op.MinPx = t.Price;
+            }
+
          // [LIMIT-ORDERS] fill any working limit whose price this tick reaches
          // (before SL/TP so a same-bar limit-fill→stop sequence is possible).
          CheckPendingLimits(t);
@@ -1289,7 +1317,7 @@ namespace QuantroLean.NinjaShim
             TradeLedger.Add(new ShimTrade
             {
                Idx = TradeLedger.Count + 1,
-               SignalName = pos.SignalName,
+               SignalName = pos.SignalName, EntryBip = pos.EntryBip, ExitBip = pos.EntryBip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
                EntryTs    = pos.EntryTs,
                EntryPrice = pos.EntryPrice,
                ExitTs     = emergencyTs,
@@ -1471,7 +1499,7 @@ namespace QuantroLean.NinjaShim
          TradeLedger.Add(new ShimTrade
          {
             Idx = TradeLedger.Count + 1,
-            SignalName = pos.SignalName,
+            SignalName = pos.SignalName, EntryBip = pos.EntryBip, ExitBip = pos.EntryBip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
             EntryTs    = pos.EntryTs,
             EntryPrice = pos.EntryPrice,
             ExitTs     = exitTs,
@@ -2050,7 +2078,7 @@ namespace QuantroLean.NinjaShim
          CloseOpposite(from, bip, enteringLong: true);
          LogPositionsSnapshot(from, $"EnterLong sig='{sig}'");
          var label = string.IsNullOrEmpty(sig) ? $"long_{TradeLedger.Count + 1}" : sig;
-         EnqueuePendingEntry(label, isLong: true, qty);
+         EnqueuePendingEntry(label, isLong: true, qty, bip);
          var ntOrder = new Order
          {
             OrderAction = OrderAction.Buy,
@@ -2071,7 +2099,7 @@ namespace QuantroLean.NinjaShim
          CloseOpposite(from, bip, enteringLong: false);
          LogPositionsSnapshot(from, $"EnterShort sig='{sig}'");
          var label = string.IsNullOrEmpty(sig) ? $"short_{TradeLedger.Count + 1}" : sig;
-         EnqueuePendingEntry(label, isLong: false, qty);
+         EnqueuePendingEntry(label, isLong: false, qty, bip);
          var ntOrder = new Order
          {
             OrderAction = OrderAction.SellShort,
@@ -2087,11 +2115,12 @@ namespace QuantroLean.NinjaShim
          return ntOrder;
       }
 
-      private void EnqueuePendingEntry(string label, bool isLong, int qty)
+      private void EnqueuePendingEntry(string label, bool isLong, int qty, int bip)
       {
          var entry = new PendingEntry
          {
             SignalName  = label,
+            Bip         = bip,
             IsLong      = isLong,
             Quantity    = qty,
             SubmitTs    = Now,
@@ -2175,6 +2204,7 @@ namespace QuantroLean.NinjaShim
                EntryTs      = fillTs,
                EntryPrice   = fillPrice,
                EntryBarIdx  = _bars?.Count ?? 0,   // [BARINDEX] primary series
+               EntryBip     = p.Bip,
                StopActiveTs   = LegActivationFor(t.Ts),   // [NT8-SECOND-GRID]
                TargetActiveTs = LegActivationFor(t.Ts),
 
@@ -2213,18 +2243,18 @@ namespace QuantroLean.NinjaShim
 
       public Order EnterLongLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig,
                                   bool liveUntilCancelled = true)
-         => EnterLimitImpl(from, qty, limitPrice, isLong: true, sig, liveUntilCancelled: liveUntilCancelled);
+         => EnterLimitImpl(from, qty, limitPrice, isLong: true, sig, liveUntilCancelled: liveUntilCancelled, bip: bip);
       public Order EnterShortLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig,
                                    bool liveUntilCancelled = true)
-         => EnterLimitImpl(from, qty, limitPrice, isLong: false, sig, liveUntilCancelled: liveUntilCancelled);
+         => EnterLimitImpl(from, qty, limitPrice, isLong: false, sig, liveUntilCancelled: liveUntilCancelled, bip: bip);
       /// <summary>Stop entries of the managed approach (EnterLongStopMarket, EnterShortStopMarket; a stop-limit entry
       /// is handled as its stop).</summary>
       public Order EnterLongStop(NinjaScriptBase from, int bip, int qty, double stopPrice, string sig,
                                  bool liveUntilCancelled)
-         => EnterLimitImpl(from, qty, stopPrice, isLong: true, sig, isStop: true, liveUntilCancelled: liveUntilCancelled);
+         => EnterLimitImpl(from, qty, stopPrice, isLong: true, sig, isStop: true, liveUntilCancelled: liveUntilCancelled, bip: bip);
       public Order EnterShortStop(NinjaScriptBase from, int bip, int qty, double stopPrice, string sig,
                                   bool liveUntilCancelled)
-         => EnterLimitImpl(from, qty, stopPrice, isLong: false, sig, isStop: true, liveUntilCancelled: liveUntilCancelled);
+         => EnterLimitImpl(from, qty, stopPrice, isLong: false, sig, isStop: true, liveUntilCancelled: liveUntilCancelled, bip: bip);
 
       private void LimitJournal(string what, DateTime ts, bool isLong, double limit, string sig, string extra = "", NinjaScriptBase from = null)
       {
@@ -2237,7 +2267,7 @@ namespace QuantroLean.NinjaShim
 
       private Order EnterLimitImpl(NinjaScriptBase from, int qty, double limitPrice, bool isLong, string sig,
                                    string oco = null, bool raiseOrderEvents = false, bool isStop = false,
-                                   bool liveUntilCancelled = true)
+                                   bool liveUntilCancelled = true, int bip = 0)
       {
          if (!raiseOrderEvents && !liveUntilCancelled)
          {
@@ -2281,7 +2311,7 @@ namespace QuantroLean.NinjaShim
          };
          var pl = new PendingLimit
          {
-            SignalName = label, IsLong = isLong, Quantity = qty,
+            SignalName = label, Bip = bip, IsLong = isLong, Quantity = qty,
             LimitPrice = limitPrice, SubmitTs = Now, ActiveTs = ActivationFor(Now), NtOrder = ntOrder, Owner = from,
             RaiseOrderEvents = raiseOrderEvents,
             CheckMarketableNext = Nt8SecondGrid && !isStop,   // [NEXT-EVENT-FILL] the next tick decides
@@ -2395,6 +2425,7 @@ namespace QuantroLean.NinjaShim
          var pos = new ShimPosition
          {
             SignalName   = pl.SignalName,
+            EntryBip     = pl.Bip,
             EntryTs      = t.Ts,
             EntryPrice   = fillPx,
             StopActiveTs   = LegActivationFor(t.Ts),   // [NT8-SECOND-GRID]
@@ -2556,6 +2587,7 @@ namespace QuantroLean.NinjaShim
          TradeLedger.Add(new ShimTrade
          {
             Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
+            EntryBip = pos.EntryBip, ExitBip = pos.EntryBip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
             EntryTs = pos.EntryTs, EntryPrice = pos.EntryPrice,
             ExitTs = Now, ExitPrice = px, Quantity = pos.Quantity,
             IsLong = pos.IsLong, ExitReason = exitName,
@@ -2596,7 +2628,7 @@ namespace QuantroLean.NinjaShim
                Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
                EntryTs = pos.EntryTs, EntryPrice = pos.EntryPrice,
                ExitTs = Now, ExitPrice = px, Quantity = closeQty,
-               IsLong = true, ExitReason = "ExitLong",
+               IsLong = true, ExitReason = "ExitLong", EntryBip = pos.EntryBip, ExitBip = bip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
                EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
             });
             AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], sig ?? "ExitLong");
@@ -2647,7 +2679,7 @@ namespace QuantroLean.NinjaShim
                Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
                EntryTs = pos.EntryTs, EntryPrice = pos.EntryPrice,
                ExitTs = Now, ExitPrice = px, Quantity = closeQty,
-               IsLong = false, ExitReason = "ExitShort",
+               IsLong = false, ExitReason = "ExitShort", EntryBip = pos.EntryBip, ExitBip = bip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
                EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
             });
             AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], sig ?? "ExitShort");
@@ -2994,7 +3026,7 @@ namespace QuantroLean.NinjaShim
             if (UnmanagedNt8Events && type == OrderType.Limit)
             {
                return EnterLimitImpl(from, qty, limit, action == OrderAction.Buy, sig,
-                                     oco: oco, raiseOrderEvents: true);
+                                     oco: oco, raiseOrderEvents: true, bip: bip);
             }
             var entryOrder = action == OrderAction.Buy
                ? EnterLong(from, bip, qty, sig)

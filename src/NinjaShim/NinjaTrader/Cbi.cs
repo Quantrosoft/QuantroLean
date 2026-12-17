@@ -113,6 +113,8 @@ namespace NinjaTrader.Cbi
       public DateTime Time { get; set; }
       public MarketPosition MarketPosition { get; set; }
       public Instrument Instrument { get; set; }
+      /// <summary>[TRADE-EXECUTIONS] index of the data series the order was submitted to.</summary>
+      public int BarsInProgress { get; set; }
       public string Name { get; set; }
       public OrderAction OrderAction { get; set; }
       public Position Position { get; set; }
