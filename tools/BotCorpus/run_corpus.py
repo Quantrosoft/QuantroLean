@@ -22,7 +22,8 @@
 
 The worker (for freqtrade src/Shims/Python/quantrolean_shims/run_freqtrade.py) takes `--file <source> --run-dir
 <empty folder>` and writes <run-dir>/result.json; each bot runs in its own process so a strategy cannot leave state
-behind for the next one. A worker that outlives --timeout is killed and recorded as stage "timeout"; one that exits
+behind for the next one. A worker that runs longer than --timeout seconds (time it is suspended does not count,
+active_run.py [ACTIVE-TIMEOUT]) is killed with the processes it started and recorded as stage "timeout"; one that exits
 without a result as stage "crash" with the tail of its stderr. Processes start at idle priority, in Python's UTF-8
 mode (-X utf8).
 
@@ -54,6 +55,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT]
+
 IDLE = 0x00000040 if os.name == "nt" else 0
 
 
@@ -81,7 +85,7 @@ def run_one(args, row, extra) -> dict:
     t0 = time.time()
     stage, tail = None, ""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        p = active_run.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=args.timeout, creationflags=IDLE)
         if not res.exists():
             stage, tail = "crash", (p.stderr or p.stdout or "")[-2000:]

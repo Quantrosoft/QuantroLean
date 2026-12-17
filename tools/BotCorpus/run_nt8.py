@@ -61,6 +61,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
 
 REPO = HERE.parent.parent
 DEFAULT_TOOL = REPO / "tools" / "NinjaCorpus" / "bin" / "Debug" / "NinjaCorpus.exe"
@@ -82,7 +83,7 @@ def compile_file(file: Path, rd: Path, args) -> dict:
     if deps is not None and deps.is_dir():
         cmd += ["--deps", str(deps)]
     try:
-        subprocess.run(cmd, cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
+        active_run.run(cmd, cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
         return json.loads(report.read_text(encoding="utf-8"))
     except (subprocess.TimeoutExpired, OSError, ValueError) as e:
         return {"compiled": False, "errors": [{"id": "tool", "file": "", "line": 0, "message": str(e)}],
@@ -133,7 +134,7 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
     sandbox = run_lean.sandbox_env(env, out_dir)
     try:
         with open(out_dir / "lean.log", "w", encoding="utf-8", errors="replace") as log:
-            p = subprocess.run(cmd, cwd=str(rd), env=env, stdout=log, stderr=subprocess.STDOUT,
+            p = active_run.run(cmd, cwd=str(rd), env=env, stdout=log, stderr=subprocess.STDOUT,
                                timeout=args.run_timeout, creationflags=IDLE)
         res["exit"] = p.returncode
     except subprocess.TimeoutExpired:

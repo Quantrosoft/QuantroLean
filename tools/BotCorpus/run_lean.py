@@ -74,6 +74,8 @@ REPO = HERE.parent.parent
 SHIM_ROOT = REPO / "src" / "Shims" / "Python"
 DEFAULT_TOOL = REPO / "tools" / "LeanCorpus" / "bin" / "Debug" / "LeanCorpus.exe"
 IDLE = 0x00000040 if os.name == "nt" else 0
+sys.path.insert(0, str(HERE))
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
 
 WORDS = {
     "equity": (("usa/qqq", r"\b(qqq|nasdaq|ndx|aapl|msft|tsla|nvda|amzn|goog\w*|meta|nflx|amd)\b"),
@@ -320,7 +322,7 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
     log_path = out_dir / "lean.log"
     try:
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
-            p = subprocess.run(cmd, cwd=str(rd), env=env, stdout=log, stderr=subprocess.STDOUT,
+            p = active_run.run(cmd, cwd=str(rd), env=env, stdout=log, stderr=subprocess.STDOUT,
                                timeout=args.run_timeout, creationflags=IDLE)
         res["exit"] = p.returncode
     except subprocess.TimeoutExpired:
@@ -447,7 +449,7 @@ def main():
         deps = deps if deps is not None and deps.is_dir() else None
         out["repo_deps"] = deps is not None
         try:
-            subprocess.run([args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
+            active_run.run([args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
                            + (["--deps", str(deps)] if deps else []),
                            cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
             comp = json.loads(report.read_text(encoding="utf-8"))
