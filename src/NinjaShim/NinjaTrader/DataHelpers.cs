@@ -30,8 +30,20 @@ namespace NinjaTrader.Data
    public partial class SessionIterator
    {
       public Bars Bars { get; set; }
-      public DateTime ActualSessionBegin { get; set; }
-      public DateTime ActualSessionEnd   { get; set; }
+
+      // [SESSION-SCRIPT-TIMES] The session window is kept in UTC; a script passes and reads times as it reads its
+      // bar times (PC wall time, Kind Unspecified, when the series has local bar times; the platform works in the
+      // zone of its general options, which the shim sets to that zone). Before, a script's bar time went in as if
+      // it were UTC and the session end came back in UTC with Kind Utc: the stock Pivots indicator, which converts
+      // the session end from the general options' zone to the exchange zone, threw on every new session.
+      private DateTime _beginUtc, _endUtc;
+      private bool ScriptTimes => Bars != null && Bars.LocalWallTimes && !Bars.UtcFeed;
+      private DateTime FromScriptTime(DateTime time) => ScriptTimes ? Bars.StrategyTimeToUtc(time) : time;
+      private DateTime ToScriptTime(DateTime utc)
+         => ScriptTimes ? NinjaTrader.NinjaScript.LocalWallTimeSeries.ToLocalWall(utc) : utc;
+
+      public DateTime ActualSessionBegin { get => ToScriptTime(_beginUtc); set => _beginUtc = FromScriptTime(value); }
+      public DateTime ActualSessionEnd   { get => ToScriptTime(_endUtc); set => _endUtc = FromScriptTime(value); }
       public DateTime ActualTradingDayExchange { get; set; }
 
       public SessionIterator() { }
@@ -53,7 +65,7 @@ namespace NinjaTrader.Data
       /// the currently held session. The caller acknowledges that with
       /// GetNextSession — exactly the order the NT8 bar types run.</summary>
       public bool IsNewSession(DateTime time, bool includesEndTime)
-         => ActualSessionEnd == default || time >= ActualSessionEnd;
+         => _endUtc == default || FromScriptTime(time) >= _endUtc;
 
       /// <summary>Sets the window to the session that contains <paramref name="time"/>:
       /// [last boundary <= time, next boundary > time).</summary>
@@ -64,17 +76,18 @@ namespace NinjaTrader.Data
             // Before the first data point there is no session — the first tick
             // then triggers exactly one change via IsNewSession(ActualSessionEnd
             // == default), as with NT8's first bar of a run.
-            ActualSessionBegin = ActualSessionEnd = default;
+            _beginUtc = _endUtc = default;
             return;
          }
-         ActualSessionEnd   = NextBoundaryUtc(time);
-         ActualSessionBegin = PrevBoundaryUtc(time);
-         ActualTradingDayExchange = ActualSessionEnd.Date;
+         var utc = FromScriptTime(time);
+         _endUtc   = NextBoundaryUtc(utc);
+         _beginUtc = PrevBoundaryUtc(utc);
+         ActualTradingDayExchange = _endUtc.Date;
       }
 
       public void CalculateTradingDay(DateTime time, bool includesEndTime)
       {
-         ActualTradingDayExchange = NextBoundaryUtc(time).Date;
+         ActualTradingDayExchange = NextBoundaryUtc(FromScriptTime(time)).Date;
       }
 
       /// <summary>NT8: the trading day of the session that contains <paramref name="time"/> - the exchange-local
@@ -82,8 +95,7 @@ namespace NinjaTrader.Data
       /// when the series has local bar times (<see cref="Bars.LocalWallTimes"/>), else UTC.</summary>
       public DateTime GetTradingDay(DateTime time)
       {
-         var utc = Bars != null ? Bars.StrategyTimeToUtc(time) : time;
-         var end = NextBoundaryUtc(utc);
+         var end = NextBoundaryUtc(FromScriptTime(time));
          return TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(end, DateTimeKind.Utc), Zone).Date;
       }
 

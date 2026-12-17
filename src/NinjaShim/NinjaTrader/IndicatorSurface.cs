@@ -24,7 +24,22 @@ namespace NinjaTrader.NinjaScript.Indicators
 {
    public partial class Indicator : NinjaTrader.NinjaScript.ISeries<double>
    {
-      public int Count => Value != null ? Value.Count : 0;
+      /// <summary>[INDICATOR-COUNT] The platform's Count is the number of bars, also before the indicator has computed
+      /// the current one: the stock Swing tests `barsAgo >= Count` before its Update() (@Swing.cs SwingHighBar), so
+      /// the stock TrendLines, which calls it on a Swing it created, threw on its first bar while Count was the
+      /// length of the still empty value series. Outside its own computation an indicator gives the bar count of its
+      /// host series (its values follow on the next read); inside, the bars it has computed.</summary>
+      public int Count
+      {
+         get
+         {
+            int own = Value != null ? Value.Count : 0;
+            if (_runtime == null || _driving) return own;
+            int host = (CurrentBars != null && _hostIdx >= 0 && _hostIdx < CurrentBars.Length)
+                          ? CurrentBars[_hostIdx] + 1 : own;
+            return System.Math.Max(own, host);
+         }
+      }
    }
 }
 

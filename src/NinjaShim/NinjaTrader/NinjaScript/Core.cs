@@ -141,6 +141,12 @@ namespace NinjaTrader.NinjaScript
          => Values != null && Values.Length > 0 && Values[0] != null
             && Values[0].IsValidDataPoint(barsAgo);
 
+      /// <summary>The same test at an absolute bar index (the platform's NinjaScriptBase.IsValidDataPointAt; the
+      /// stock ZigZag calls it in OnRender to have itself computed up to the last bar).</summary>
+      public virtual bool IsValidDataPointAt(int barIndex)
+         => Values != null && Values.Length > 0 && Values[0] != null
+            && Values[0].IsValidDataPointAt(barIndex);
+
       public ISeriesCollection<double>   Closes  => new ISeriesCollection<double>(BarsArray, b => b.Close);
       public ISeriesCollection<double>   Opens   => new ISeriesCollection<double>(BarsArray, b => b.Open);
       public ISeriesCollection<double>   Highs   => new ISeriesCollection<double>(BarsArray, b => b.High);

@@ -25,7 +25,7 @@ using NinjaTrader.Data;
 
 namespace NinjaTrader.NinjaScript.Indicators
 {
-   public partial class Indicator : NinjaTrader.Gui.NinjaScript.IndicatorRenderBase
+   public partial class Indicator : NinjaTrader.Gui.NinjaScript.IndicatorRenderBase, IAnchorableSeries
    {
       public new Series<double> Value => Values[0];
 
@@ -42,6 +42,7 @@ namespace NinjaTrader.NinjaScript.Indicators
       public void Update() => EnsureUpdated();
 
       public override bool IsValidDataPoint(int barsAgo) { EnsureUpdated(); return base.IsValidDataPoint(barsAgo); }
+      public override bool IsValidDataPointAt(int barIndex) { EnsureUpdated(); return base.IsValidDataPointAt(barIndex); }
 
       public int BarsRequiredToPlot { get; set; }
 
@@ -63,6 +64,33 @@ namespace NinjaTrader.NinjaScript.Indicators
 
       internal int _lastDrivenBar = -1;
       private bool _driving;
+
+      // [CATCHUP-ANCHOR-INDICATOR] An indicator that is the input of another one which catches up (created during
+      // the run, e.g. EMA(E1) inside an indicator's OnBarUpdate) is read at the bar the other one computes, as on
+      // the platform: barsAgo counts from the bar being processed. Before, only price series took the anchor, so
+      // the consumer read the input's current value for every past bar (the corpus TillsonT3 differed in its first
+      // 95 bars). The input is brought up to date once, then its series are anchored; it does not compute while
+      // anchored. An anchor past its last computed bar is not set (the read stays at its head).
+      private int _anchoredAt = -1;
+      void IAnchorableSeries.SetAnchor(int absIndex)
+      {
+         if (_anchoredAt < 0) EnsureUpdated();
+         if (Values == null || Values.Length == 0 || Values[0] == null || absIndex < 0 || absIndex > Values[0].Count - 1)
+         {
+            ((IAnchorableSeries)this).ClearAnchor();
+            return;
+         }
+         _anchoredAt = absIndex;
+         for (int i = 0; i < Values.Length; i++) Values[i]?.SetAnchor(absIndex);
+         for (int i = 0; i < _ownedSeries.Count; i++) (_ownedSeries[i] as IAnchorableSeries)?.SetAnchor(absIndex);
+      }
+      void IAnchorableSeries.ClearAnchor()
+      {
+         if (_anchoredAt < 0) return;
+         _anchoredAt = -1;
+         for (int i = 0; i < Values.Length; i++) Values[i]?.ClearAnchor();
+         for (int i = 0; i < _ownedSeries.Count; i++) (_ownedSeries[i] as IAnchorableSeries)?.ClearAnchor();
+      }
       internal readonly System.Collections.Generic.List<IAdvanceableSeries> _ownedSeries
          = new System.Collections.Generic.List<IAdvanceableSeries>();
 
@@ -123,7 +151,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 
       private void EnsureUpdatedCore()
       {
-         if (_runtime == null || _driving) return;
+         if (_runtime == null || _driving || _anchoredAt >= 0) return;
          int target = (CurrentBars != null && _hostIdx >= 0 && _hostIdx < CurrentBars.Length)
                         ? CurrentBars[_hostIdx] : CurrentBar;
          if (_runtime.DriveIndicatorInputFirst && Input is Indicator inputIndicator)

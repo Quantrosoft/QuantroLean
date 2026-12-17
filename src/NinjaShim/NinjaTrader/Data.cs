@@ -67,6 +67,9 @@ namespace NinjaTrader.Data
       /// <summary>true when the strategy reads this series' bar times as PC wall time (NinjaScriptAlgorithm
       /// local-bar-times), false = UTC. The Time series itself is stored in UTC either way.</summary>
       public bool LocalWallTimes { get; set; }
+      /// <summary>[SESSION-SCRIPT-TIMES] true for the shadow series a hosted bars type builds on: it is fed the
+      /// tick times in UTC, so its SessionIterator works in UTC whatever <see cref="LocalWallTimes"/> says.</summary>
+      internal bool UtcFeed { get; set; }
       public int Count { get; internal set; }
       public int CurrentBar => Count - 1;
 

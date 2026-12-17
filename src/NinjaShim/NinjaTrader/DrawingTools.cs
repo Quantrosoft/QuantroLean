@@ -82,16 +82,20 @@ namespace NinjaTrader.NinjaScript.DrawingTools
       public int YPixelOffset { get; set; }
    }
 
-   public class Line : DrawingTool { }
-   public class HorizontalLine : DrawingTool { }
-   public class VerticalLine : DrawingTool { }
+   // the platform's chain: HorizontalLine, VerticalLine and Ray derive from Line, which carries the Stroke
+   public class Line : DrawingTool
+   {
+      public Gui.Stroke Stroke { get; set; } = new Gui.Stroke();
+   }
+   public class HorizontalLine : Line { }
+   public class VerticalLine : Line { }
    // the platform's chain: TextFixed : TextFixedBase : Text (reflection on its metadata)
    public class TextFixedBase : Text { }
    public class TextFixed : TextFixedBase { }
    public class Rectangle : DrawingTool { }
    public class Dot : DrawingTool { }
    public class Square : DrawingTool { }
-   public class Ray : DrawingTool { }
+   public class Ray : Line { }
    public class Arrow : DrawingTool { }
    public class ArrowUp : DrawingTool { }
    public class ArrowDown : DrawingTool { }

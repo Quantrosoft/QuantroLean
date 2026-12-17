@@ -632,6 +632,7 @@ namespace QuantroLean.NinjaShim
             ToDate      = bars.ToDate,
             IsResetOnNewTradingDay = isResetOnNewTradingDay,
             LocalWallTimes = bars.LocalWallTimes,
+            UtcFeed = true,   // [SESSION-SCRIPT-TIMES] the bars type gets the tick times in UTC
             TradingHours = NewSessionTradingHours(),   // [NO-UTC-DEFAULT] was `?? TimeZoneInfo.Utc`
          };
          // The strategy series inherits the same session settings so that a
@@ -790,7 +791,20 @@ namespace QuantroLean.NinjaShim
 
       public bool DiscardNonTradeTicks { get; internal set; } = false;
 
-      public bool Nt8LocalBarTimes { get; internal set; } = false;
+      /// <summary>Bar times (Time[0]) in the PC's local zone, as the platform stamps them, instead of UTC.
+      /// [GENERAL-OPTIONS-ZONE] Setting it also sets Globals.GeneralOptions.TimeZoneInfo, the platform's zone of its
+      /// bar times, to the same zone: a script converting Time[0] from it to the exchange zone (67 corpus files read
+      /// it) was an hour off with the UTC it kept until 17.12.2026 (bar closing 09:36 New York read as 10:36).</summary>
+      public bool Nt8LocalBarTimes
+      {
+         get => _nt8LocalBarTimes;
+         internal set
+         {
+            _nt8LocalBarTimes = value;
+            NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo = value ? TimeZoneInfo.Local : TimeZoneInfo.Utc;
+         }
+      }
+      private bool _nt8LocalBarTimes;
 
       /// <summary>[SCRIPT-TIME-ZONE] A time handed to the script (an order's, an execution's, a trade's) in the zone of
       /// its bar times: the platform reports them in the same zone as Time[0] (measured on a replay: a bar closing at
@@ -832,7 +846,31 @@ namespace QuantroLean.NinjaShim
          _hosted.Add(ns);
       }
       public void DriveLifecycle(NinjaScriptBase ns, State target)
-         => ns.DispatchStateChange(target);
+      {
+         AdvanceHostedIndicators(target);   // [INDICATOR-STATES]
+         ns.DispatchStateChange(target);
+      }
+
+      /// <summary>[INDICATOR-STATES] An indicator follows the state of the script that hosts it: one created in
+      /// State.Configure (a common place for it) is registered at Configure and must still run its DataLoaded branch,
+      /// where the stock indicators create their working series (RSI, ADX ...); without it every bar threw a null
+      /// reference and the indicator stayed at 0 for the whole run (corpus: 154 files create stock indicators in
+      /// Configure). One created in DataLoaded or later likewise reaches Historical, Transition and Realtime with its
+      /// host. The indicators move first, so the host's handler for the new state reads them already in it; one
+      /// created by that handler is registered at the new state and is not moved again.</summary>
+      private void AdvanceHostedIndicators(State target)
+      {
+         int to = System.Array.IndexOf(_indiLifecycle, target);
+         if (to < 0) return;
+         // index loop: a state handler may create and register further indicators
+         for (int i = 0; i < _indicators.Count; i++)
+         {
+            var indi = _indicators[i];
+            int at = System.Array.IndexOf(_indiLifecycle, indi.State);
+            if (at < 0) continue;
+            for (int k = at + 1; k <= to; k++) indi.DispatchStateChange(_indiLifecycle[k]);
+         }
+      }
 
       public IReadOnlyList<NinjaScriptBase> HostedStrategies => _hosted;
 
@@ -1236,12 +1274,20 @@ namespace QuantroLean.NinjaShim
       public NinjaTrader.Data.TradingHours NewSessionTradingHours()
          => new NinjaTrader.Data.TradingHours
             {
-               Name                  = "ShimSession",
+               Name                  = TradingHoursName,
                SessionEndTimeZone    = RequireSessionZone("session trading hours of a bar series"),
                SessionEndMinuteOfDay = SessionEndMinuteOfDay,
             };
 
       public int SessionEndMinuteOfDay { get; set; } = 1020;
+
+      /// <summary>[TRADING-HOURS-NAME] The name of the trading hours template every bar series carries
+      /// (Bars.TradingHours.Name), set by the host from the instrument as the platform's instrument database names
+      /// it (measured there: SPY, QQQ and the other US stocks "US Equities RTH", the CME index futures "CME US
+      /// Index Futures ETH"). Scripts check it: a corpus strategy that trades only on an RTH template refused the
+      /// name "ShimSession" used until 17.12.2026. Default: the platform's template for an instrument without
+      /// another one.</summary>
+      public string TradingHoursName { get; set; } = "Default 24 x 7";
 
       /// <summary>The latest tick observed with localMinute &lt;
       /// SessionEndMinuteOfDay. Reset at the start of each new
@@ -1759,8 +1805,18 @@ namespace QuantroLean.NinjaShim
          // indicators index the full array.
          foreach (var ns in _hosted)
          {
+            var oldBarsArray = ns.BarsArray;
+            var oldCurrentBars = ns.CurrentBars;
             ns.BarsArray   = AppendArray(ns.BarsArray, secBars);
             ns.CurrentBars = AppendArray(ns.CurrentBars, -1);
+            // [INDICATOR-HOST-ARRAYS] an indicator created before this call (State.Configure, ahead of the
+            // AddDataSeries) holds the host's arrays by reference; it must follow the grown ones, or its bar count
+            // stays at the old array's value (0) and it never computes past its first bar
+            foreach (var indi in _indicators)
+            {
+               if (ReferenceEquals(indi.CurrentBars, oldCurrentBars)) indi.CurrentBars = ns.CurrentBars;
+               if (ReferenceEquals(indi.BarsArray, oldBarsArray)) indi.BarsArray = ns.BarsArray;
+            }
          }
          WriteLine?.Invoke($"[SHIM] AddDataSeries: secondary {type} {value} → BarsArray[{_secondaries.Count}].");
       }
@@ -2057,9 +2113,14 @@ namespace QuantroLean.NinjaShim
       private void ExpireManagedOrders()
       {
          int bar = ClosedBarIndex;
-         for (int i = _pendingLimits.Count - 1; i >= 0; i--)
+         // [ORDER-SCAN-SNAPSHOT] a fill or cancellation below raises the script's events, which may cancel or submit
+         // orders: run over a snapshot and skip an order that is gone by its turn
+         var scan = _pendingLimits.ToArray();
+         for (int k = scan.Length - 1; k >= 0; k--)
          {
-            var w = _pendingLimits[i];
+            var w = scan[k];
+            int i = _pendingLimits.IndexOf(w);
+            if (i < 0) continue;
             if (w.LiveUntilCancelled || w.SubmitBar >= bar) continue;
             _pendingLimits.RemoveAt(i);
             w.NtOrder.OrderState = OrderState.Cancelled;
@@ -2424,9 +2485,14 @@ namespace QuantroLean.NinjaShim
       private void CheckPendingLimits(ShimTick t)
       {
          if (_pendingLimits.Count == 0) return;
-         for (int i = _pendingLimits.Count - 1; i >= 0; i--)
+         // [ORDER-SCAN-SNAPSHOT] a fill or cancellation below raises the script's events, which may cancel or submit
+         // orders: run over a snapshot and skip an order that is gone by its turn
+         var scan = _pendingLimits.ToArray();
+         for (int k = scan.Length - 1; k >= 0; k--)
          {
-            var pl = _pendingLimits[i];
+            var pl = scan[k];
+            int i = _pendingLimits.IndexOf(pl);
+            if (i < 0) continue;
             // never on the submit tick; [NT8-SECOND-GRID] not before the next whole second
             if (OrderActivationInUse ? t.Ts < pl.ActiveTs : t.Ts <= pl.SubmitTs) continue;
             bool hit;
@@ -2481,9 +2547,14 @@ namespace QuantroLean.NinjaShim
 
       private void CheckMarketableLimits(ShimTick t)
       {
-         for (int i = _pendingLimits.Count - 1; i >= 0; i--)
+         // [ORDER-SCAN-SNAPSHOT] a fill or cancellation below raises the script's events, which may cancel or submit
+         // orders: run over a snapshot and skip an order that is gone by its turn
+         var scan = _pendingLimits.ToArray();
+         for (int k = scan.Length - 1; k >= 0; k--)
          {
-            var pl = _pendingLimits[i];
+            var pl = scan[k];
+            int i = _pendingLimits.IndexOf(pl);
+            if (i < 0) continue;
             if (!pl.CheckMarketableNext || t.Ts <= pl.SubmitTs) continue;
             if (t.Ts >= pl.ActiveTs)
             {

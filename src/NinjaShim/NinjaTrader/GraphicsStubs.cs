@@ -30,6 +30,8 @@ namespace NinjaTrader.Gui
    {
       public System.Windows.Media.Brush Brush { get; set; }
       public DashStyleHelper DashStyle { get; set; }
+      /// <summary>The platform's name of the dash style property.</summary>
+      public DashStyleHelper DashStyleHelper { get => DashStyle; set => DashStyle = value; }
       public double Width { get; set; } = 1;
       public float Opacity { get; set; } = 100;
       public bool IsColorDisabled { get; set; }
@@ -90,6 +92,10 @@ namespace NinjaTrader.Gui
          }
          return dx;
       }
+
+      /// <summary>The platform's point conversion for Direct2D calls (nothing is drawn here).</summary>
+      public static SharpDX.Vector2 ToVector2(this System.Windows.Point point)
+         => new SharpDX.Vector2((float)point.X, (float)point.Y);
    }
 }
 
@@ -103,7 +109,8 @@ namespace NinjaTrader.Gui.Chart
       public List<NinjaTrader.Gui.Chart.ChartBars> ChartBarsArray { get; } = new List<ChartBars>();
 
       public int GetXByBarIndex(NinjaTrader.Gui.Chart.ChartBars bars, int barIndex) => 0;
-      public double GetXByTime(DateTime time) => 0;
+      public int GetXByTime(DateTime time) => 0;   // Int32 as on the platform
+      public double GetSlotIndexByTime(DateTime time) => 0;
       public DateTime GetTimeByX(double x) => DateTime.MinValue;
       public int GetSlotIndexByX(double x) => 0;
       public int GetBarPaintWidth(NinjaTrader.Gui.Chart.ChartBars bars) => 1;
@@ -112,7 +119,12 @@ namespace NinjaTrader.Gui.Chart
       public DateTime FirstTimePainted { get; set; }
       public DateTime LastTimePainted  { get; set; }
       public int      LastSlotPainted  { get; set; }
+      /// <summary>How the chart spaces its bars (nothing is drawn here; the stock ZigZag reads it in OnRender).</summary>
+      public BarSpacingType BarSpacingType { get; set; } = BarSpacingType.EquidistantSingle;
    }
+
+   /// <summary>The platform's bar spacing modes (names as in its assembly).</summary>
+   public enum BarSpacingType { EquidistantFirstSeries, EquidistantMulti, EquidistantSingle, TimeBased }
 
    public partial class ChartScale
    {
@@ -132,15 +144,19 @@ namespace NinjaTrader.Gui.Chart
       public int ToIndex   { get; set; }
       public int Count { get; set; }
       public DateTime GetTimeByBarIdx(int idx) => DateTime.MinValue;
+      /// <summary>The platform's signature (chart control, bar index); no chart exists here.</summary>
+      public DateTime GetTimeByBarIdx(ChartControl chartControl, int barIndex) => DateTime.MinValue;
       public int GetBarIdxByTime(DateTime time) => 0;
+      public int GetBarIdxByTime(ChartControl chartControl, DateTime time) => 0;
    }
 
    public partial class ChartPanel
    {
-      public double X { get; set; }
-      public double Y { get; set; }
-      public double W { get; set; }
-      public double H { get; set; }
+      // the platform's panel bounds are whole pixels (Int32)
+      public int X { get; set; }
+      public int Y { get; set; }
+      public int W { get; set; }
+      public int H { get; set; }
       public int PanelIndex { get; set; }
       public double Width => W;
       public double Height => H;
@@ -207,7 +223,34 @@ namespace SharpDX.Direct2D1
       public void FillRoundedRectangle(object rect, Brush brush) { }
       public void DrawArc(object arc, Brush brush, float w) { }
       public void FillGeometry(object geom, Brush brush) { }
+      public void DrawGeometry(Geometry geometry, Brush brush, float strokeWidth) { }
+      public void DrawGeometry(Geometry geometry, Brush brush, float strokeWidth, StrokeStyle strokeStyle) { }
    }
+
+   // Path geometries as the stock ZigZag and IchimokuCloud build them in OnRender; nothing is drawn here.
+   public class Geometry : System.IDisposable
+   {
+      public void Dispose() { }
+   }
+
+   public class PathGeometry : Geometry
+   {
+      public PathGeometry(Factory factory) { }
+      public GeometrySink Open() => new GeometrySink();
+   }
+
+   public class GeometrySink : System.IDisposable
+   {
+      public void BeginFigure(SharpDX.Vector2 startPoint, FigureBegin figureBegin) { }
+      public void AddLine(SharpDX.Vector2 point) { }
+      public void AddLines(SharpDX.Vector2[] points) { }
+      public void EndFigure(FigureEnd figureEnd) { }
+      public void Close() { }
+      public void Dispose() { }
+   }
+
+   public enum FigureBegin { Filled, Hollow }
+   public enum FigureEnd { Open, Closed }
 
    public enum DrawTextOptions { None, Clip, NoSnap }
 

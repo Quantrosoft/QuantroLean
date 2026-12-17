@@ -740,6 +740,56 @@ own assembly, `ToDxBrush` (the colour of a solid brush; nothing renders), `Simpl
 `OutlineStroke` with `TextFixed : TextFixedBase : Text`, `Order.Id` / `Execution.Id` unique in a run,
 `Execution.OrderId` and `Fee` (0, the backtest charges none). `DefaultQuantity` is an `int`, as on the platform;
 `ISeries<T>.IsValidDataPointAt` (absolute bar index) is a member of every series, as on the platform.
+An indicator follows the state of the strategy hosting it (`[INDICATOR-STATES]`): one created in `State.Configure`
+(154 corpus files do) reached only Configure, never ran its `DataLoaded` branch where the stock indicators create
+their working series, and RSI and ADX threw a null reference on every bar and stayed at 0; one created before an
+`AddDataSeries` call kept the strategy's old bar count array and never computed past its first bar
+(`[INDICATOR-HOST-ARRAYS]`; a corpus strategy read 97461 times out of range). Check with a strategy that creates EMA,
+RSI and ADX in Configure before and after an `AddDataSeries` and the same ones in DataLoaded, and prints `Count` and
+`[0]` of each every 60 bars (Configure and DataLoaded equal, no exception). The loops over the working orders that fill
+or cancel one of them run over a snapshot (`[ORDER-SCAN-SNAPSHOT]`): a strategy that cancels the other stop of its pair
+in `OnExecutionUpdate` stopped the run with an index out of range. `Bars.TradingHours.Name` is the template the
+platform's instrument database assigns (`[TRADING-HOURS-NAME]`: US stocks "US Equities RTH", the CME index futures "CME
+US Index Futures ETH"; a strategy that trades only on an RTH template refused the shim's former name), and
+`Globals.GeneralOptions.TimeZoneInfo` is the zone of the bar times (`[GENERAL-OPTIONS-ZONE]`; it stayed UTC while
+`Time[0]` is in the PC's zone, so a script converting a bar time to the exchange zone was an hour off). `run_nt8.py
+--param NAME=VALUE` sets a strategy property before the run (a strategy whose automatic mode is a property that
+defaults to off). `--market-replay` runs a file as the platform's market replay: the strategy reaches
+`State.Realtime`, so one that trades only in real time trades (62 corpus files with such a check ran with 0 trades
+without it); the first `--replay-history-days` (7) of the period run as `State.Historical` before it
+(`market-replay-start`, `[REPLAY-HISTORY]`: the history the platform processes before it plays back; without it the
+strategy reached Realtime without a bar, and one reading `Time[0]` in its Realtime branch threw). The stock
+indicators Pivots, CamarillaPivots and FibonacciPivots compile (`[PERIOD-END-TIMES]`: `GetEndOfWeekTime` and
+`GetEndOfMonthTime` as measured on the platform, the Friday of the week and the last day of the month at 00:00;
+`[PROPERTY-DESCRIPTOR-EXTENDED]`; `Point.ToVector2`; the chart panel bounds are `int` as on the platform), and so do
+ZigZag and IchimokuCloud (their OnRender parts: path geometries, `BarSpacingType`, `ChartBars.GetTimeByBarIdx(chartControl,
+index)`, and `IsValidDataPointAt` on the script as on the platform's NinjaScriptBase), so the corpus files that build
+on them are no longer left without them. A script's own `SessionIterator` takes and gives times as
+the script reads its bar times (`[SESSION-SCRIPT-TIMES]`: PC wall time, Kind Unspecified, when the series has local
+bar times; it took them as UTC and gave the session end in UTC, so Pivots, which converts the session end from the
+general options' zone to the exchange zone, threw on every new session); the shadow series of a hosted bars type is
+fed in UTC and stays in UTC. `ActualSessionBegin` is the previous session end: the shim has no session begin. Check
+with a strategy that prints, at the first bar of each session, the bar time, `ActualSessionBegin`/`End` with their
+Kind, `GetTradingDay` and the session end converted to the exchange zone the way Pivots does (SPY on a PC in Central European Time:
+bar 15:31, end 22:00, 15:59:59 exchange time on the bar's day). Scripts that test the time left in the session
+change with it: one that compares the bar time with the session end minus some seconds stopped trading, and stopped
+setting its targets, one hour before the close in winter and two in summer; one that allows a trade only when its
+holding time fits before the close let a trade 13 minutes before the close run overnight, because the bar time read
+as UTC lay after the session end and the iterator gave the next session's end. The stock TrendLines compiles too
+(the platform's chain HorizontalLine, VerticalLine and Ray : Line with its `Stroke`, `Stroke.DashStyleHelper`,
+`ChartControl.GetXByTime` as `int` and `GetSlotIndexByTime`, `ChartBars.GetBarIdxByTime(chartControl, time)`,
+`PropertyEditorAttribute.Filter`), and it ran into the stock Swing's range test: Swing checks `barsAgo >= Count`
+before it updates itself, and an indicator's `Count` was the length of its value series, empty before the first
+read. `[INDICATOR-COUNT]`: outside its own computation an indicator's `Count` is the bar count of its host series,
+as on the platform; check with the stock TrendLines on its first bars (no exception from `SwingHighBar`). The same
+`Count` limited how far an indicator catches up when its input is another indicator that had not computed the
+current bar yet: an indicator that creates EMA(Close), EMA(E1) ... EMA(E5) in its OnBarUpdate and reads E6 first
+(the corpus TillsonT3) gave the value of the bar before on every bar, and so did the stock ChoppinessIndex, which
+reads `SUM(ATR(1), Period)[0]`. `[CATCHUP-ANCHOR-INDICATOR]`: an indicator that is the input of one catching up is
+read at the bar being computed, as price series are; before, a child created during the run read its input's
+current value for every past bar. Check with a strategy that compares TillsonT3(Close, 8, 0.7) with the same six
+EMAs computed by the stock formula from bar 0: before 0 of 97463 bars equal (97367 one bar late, the rest in the
+first 95 bars), now 97463 of 97463; and EMA(EMA(Close, 5), 5) created in DataLoaded stays equal on 97464 of 97464.
 Check with a strategy that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).

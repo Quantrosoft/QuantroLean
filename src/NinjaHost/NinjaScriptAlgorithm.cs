@@ -54,6 +54,9 @@ namespace QuantroLean.NinjaHost
    ///   market-replay      true/false, default false (backtests only): run the strategy as NinjaTrader's Market Replay
    ///                      runs it - the playback connection is connected (IsPlayback), the strategy is no Strategy
    ///                      Analyzer run, and it goes through Transition to State.Realtime at the first tick
+   ///   market-replay-start yyyy-MM-dd (needs market-replay): the replay starts that day (exchange time); the ticks
+   ///                      before it run as State.Historical, the history the platform loads and processes before it
+   ///                      plays back, so the strategy reaches State.Realtime with bars [REPLAY-HISTORY]
    ///   forming-bar        true/false, default false: NinjaTrader's view for a Calculate.OnEachTick strategy - [0] is the
    ///                      bar that is forming, the strategy and its hosted indicators are driven on every tick of it
    ///   nt8-second-grid    true/false, default false: NinjaTrader Market Replay's order timing - orders become marketable at
@@ -140,7 +143,9 @@ namespace QuantroLean.NinjaHost
             Flag("forming-bar", false), Flag("nt8-second-grid", false), Flag("nt8-second-grid-entry-at-grid-book", false),
             Flag("nt8-second-grid-stop-fill-worst", false), Flag("exit-on-session-close", false),
             Flag("nt8-second-grid-strategy-book-at-batch-end", true), Flag("quotes-update-book-only", false),
-            Flag("book-managed-trades", false));
+            Flag("book-managed-trades", false),
+            parameters.TryGetValue("market-replay-start", out var replayStart) && !string.IsNullOrWhiteSpace(replayStart)
+               ? Day("market-replay-start") : (DateTime?)null);
       }
 
       public override void OnData(Slice slice)

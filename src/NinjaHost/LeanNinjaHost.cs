@@ -114,6 +114,8 @@ namespace QuantroLean.NinjaHost
       private int _sessionClosesBeforeEnd;
 
       private bool _started;
+      private bool _realtime;
+      private readonly DateTime? _marketReplayStartUtc;
       private bool _finished;
       private double _bid, _ask;
       private long _tradeTicks, _quoteTicks;
@@ -128,7 +130,7 @@ namespace QuantroLean.NinjaHost
                            bool marketReplay = false, bool formingBar = false, bool nt8SecondGrid = false,
                            bool gridEntryAtGridBook = false, bool gridStopFillWorst = false, bool exitOnSessionClose = false,
                            bool gridStrategyBookAtBatchEnd = true, bool quotesUpdateBookOnly = false,
-                           bool bookManagedTrades = false)
+                           bool bookManagedTrades = false, DateTime? marketReplayStart = null)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -137,6 +139,10 @@ namespace QuantroLean.NinjaHost
          _verifyBars = verifyBars;
          _resetOnNewTradingDay = resetOnNewTradingDay;
          _marketReplay = marketReplay;
+         if (marketReplayStart.HasValue && !marketReplay)
+            throw new ArgumentException("[NINJAHOST] market-replay-start needs market-replay.");
+         // [REPLAY-HISTORY] the replay's first day in exchange time, as the run's start date is
+         _marketReplayStartUtc = marketReplayStart?.ConvertToUtc(security.Exchange.TimeZone);
          _formingBar = formingBar;
          _exitOnSessionClose = exitOnSessionClose;
          _quotesUpdateBookOnly = quotesUpdateBookOnly;
@@ -168,6 +174,7 @@ namespace QuantroLean.NinjaHost
             DefaultInstrument = spec.ToInstrument(),
             SessionEndTimeZone = spec.ResolveSessionEndTimeZone(),
             SessionEndMinuteOfDay = sessionEndMinute,
+            TradingHoursName = TradingHoursTemplateName(security),
          };
          _runtime.FillAtBbo = true;
          _runtime.ExitTriggerAtBbo = true;
@@ -262,12 +269,16 @@ namespace QuantroLean.NinjaHost
             _started = true;
             _runtime.DriveLifecycle(_strategy, State.DataLoaded);
             _runtime.DriveLifecycle(_strategy, State.Historical);
-            if (_algorithm.LiveMode || _marketReplay)
-            {
-               _runtime.DriveLifecycle(_strategy, State.Transition);
-               _runtime.DriveLifecycle(_strategy, State.Realtime);
-            }
+            // [REPLAY-HISTORY] a replay with a start day runs the ticks before it as history
+            if (_algorithm.LiveMode || (_marketReplay && !(_marketReplayStartUtc > utc))) GoRealtime();
             _algorithm.Log(string.Format(CultureInfo.InvariantCulture, "[NINJAHOST] first tick {0:yyyy-MM-dd HH:mm:ss.fff}Z", utc));
+         }
+         else if (_marketReplay && !_realtime && utc >= _marketReplayStartUtc)
+         {
+            GoRealtime();
+            _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
+               "[NINJAHOST][REPLAY-HISTORY] replay starts at {0:yyyy-MM-dd HH:mm:ss}Z: the ticks before it ran as "
+             + "State.Historical, the strategy is in State.Realtime from this tick on", utc));
          }
 
          if (tick.TickType == TickType.Quote)
@@ -386,6 +397,33 @@ namespace QuantroLean.NinjaHost
             throw new InvalidOperationException($"[NINJAHOST] no regular session end within 31 trading days from {startDate:yyyy-MM-dd}: "
                + "every market close Lean's market hours give for that span is an early close.");
          return (int)close.TimeOfDay.TotalMinutes;
+      }
+
+      /// <summary>[TRADING-HOURS-NAME] US index futures roots the platform's instrument database files under the
+      /// template "CME US Index Futures ETH" (measured, with their micro contracts).</summary>
+      private static readonly HashSet<string> UsIndexFutureRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+      {
+         "ES", "NQ", "YM", "RTY", "EMD", "MES", "MNQ", "MYM", "M2K",
+      };
+
+      /// <summary>[TRADING-HOURS-NAME] The trading hours template name of the instrument as the platform's
+      /// instrument database gives it: a US stock "US Equities RTH" (the regular session the corpus data covers), a
+      /// US index future "CME US Index Futures ETH", anything else "Default 24 x 7".</summary>
+      private static string TradingHoursTemplateName(Security security)
+      {
+         if (security.Type == SecurityType.Equity) return "US Equities RTH";
+         if (security.Type == SecurityType.Future && UsIndexFutureRoots.Contains(security.Symbol.ID.Symbol))
+            return "CME US Index Futures ETH";
+         return "Default 24 x 7";
+      }
+
+      /// <summary>Transition, then Realtime: live, a market replay from its first tick, or a replay with a start
+      /// day from that day on [REPLAY-HISTORY].</summary>
+      private void GoRealtime()
+      {
+         _realtime = true;
+         _runtime.DriveLifecycle(_strategy, State.Transition);
+         _runtime.DriveLifecycle(_strategy, State.Realtime);
       }
 
       /// <summary>Account equity with the open position valued at its market exit price.</summary>

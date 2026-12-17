@@ -24,7 +24,8 @@
                           [--tool <NinjaCorpus.exe>] [--lean-data <folder>] [--nt8-custom <NinjaTrader 8 bin/Custom>]
                           [--stock-cache <stock.json>] [--period-start 2025-12-01] [--period-end 2026-11-30]
                           [--bars Minute,1] [--max-classes 2] [--run-timeout 480] [--trades] [--equity] [--reparse]
-                          [--deps <folder>] [--keep-sandbox] [--market-replay]
+                          [--deps <folder>] [--keep-sandbox] [--market-replay [--replay-history-days 7]]
+                          [--param NAME=VALUE ...]
 
 `NinjaCorpus compile` builds the file together with QuantroLean.NinjaShim, QuantroLean.NinjaHost and the stock
 indicators of the local NinjaTrader 8 installation into one assembly (a NinjaScript strategy is a partial class of
@@ -50,6 +51,7 @@ file's repository that the corpus does not hold, shim, lean, data)."""
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -133,6 +135,18 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real
         # time (State != State.Realtime -> return) trades
         corpus["parameters"]["market-replay"] = "true"
+        if args.replay_history_days > 0:
+            # the history the platform processes before it plays back: the first days of the period run as
+            # State.Historical, the replay (State.Realtime) starts after them; 0 = Realtime from the first tick
+            start = datetime.date.fromisoformat(args.period_start) + datetime.timedelta(days=args.replay_history_days)
+            corpus["parameters"]["market-replay-start"] = start.isoformat()
+    for item in args.param or []:
+        # a strategy property set before the run (the host applies p_<name> after State.SetDefaults), e.g. the
+        # automatic mode of a strategy that starts in its manual mode
+        name, sep, value = item.partition("=")
+        if not sep or not name.strip():
+            raise SystemExit(f"--param needs NAME=VALUE, got {item!r}")
+        corpus["parameters"]["p_" + name.strip()] = value.strip()
     (rd / f"corpus_{cls}.json").write_text(json.dumps(corpus, indent=1), encoding="utf-8")
     tool = Path(args.tool)
     cmd = [str(tool), "run", "--config", str(tool.parent / "config.json"), "--corpus", str(rd / f"corpus_{cls}.json")]
@@ -185,6 +199,10 @@ def main():
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--market-replay", action="store_true")
+    ap.add_argument("--replay-history-days", type=int, default=7,
+                    help="with --market-replay: days of the period that run as history before the replay (0 = none)")
+    ap.add_argument("--param", action="append", metavar="NAME=VALUE",
+                    help="set a strategy property before the run (repeatable)")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a strategy wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--reparse", action="store_true",
