@@ -228,7 +228,7 @@ namespace QuantroLean.Mql.RunTest
             int digits, int spreadPts, double contract, double balance, int warmup, string? outTrades)
         {
             MqlRates[] bars;
-            try { bars = LoadBars(barsCsv); }
+            try { bars = LoadBars(barsCsv, period); }
             catch (Exception ex) { Console.Error.WriteLine($"bars: {ex.Message}"); compiled.Unload(); return 2; }
             if (bars.Length < 2) { Console.Error.WriteLine($"bars: only {bars.Length} loaded from {barsCsv}"); compiled.Unload(); return 2; }
 
@@ -311,31 +311,77 @@ namespace QuantroLean.Mql.RunTest
             return 0;
         }
 
-        // Load OHLC bars from a CSV. Accepts a MetaTrader-style export (Date<TAB>Time<TAB>Open..High..Low..Close..) and
-        // a simple "time,open,high,low,close[,volume]" where time is unix seconds or "yyyy.MM.dd[ HH:mm[:ss]]". A
-        // non-numeric first row is treated as a header and skipped. Bars are returned ascending by time.
-        private static MqlRates[] LoadBars(string path)
+        // Load OHLC bars from a CSV. Three shapes are recognised, so a file is fed in whichever form it came:
+        //   - a header line maps the columns by name (open/high/low/close/volume, and for time: endUtc, or a combined
+        //     time/datetime, or separate date + time columns; MetaTrader's "<DATE> <TIME> <OPEN> ..." export angle
+        //     brackets are stripped). NsHost's "idx,endUtc,open,high,low,close,volume" is this case; endUtc is the bar
+        //     END time, so the bar open time is endUtc - period, which is why the period is needed here.
+        //   - no header, a MetaTrader export "Date Time Open High Low Close ..." (date then time of day).
+        //   - no header, a simple "time,open,high,low,close[,volume]" with unix seconds or "yyyy.MM.dd[ HH:mm[:ss]]".
+        // Stored time is always the bar OPEN time (MqlRates.time, MT5 convention). Bars come back ascending by time.
+        private static MqlRates[] LoadBars(string path, int periodMinutes)
         {
             if (!File.Exists(path)) throw new FileNotFoundException(path);
-            var list = new List<MqlRates>();
-            foreach (var line0 in File.ReadLines(path))
+            var sep = new[] { '\t', ',', ';' };
+            var lines = File.ReadAllLines(path);
+            int first = 0;
+            // header?
+            int di = -1, ti = -1, tod = -1, oi = -1, hi = -1, li = -1, ci = -1, vi = -1; bool endTime = false, haveHeader = false;
+            if (lines.Length > 0)
             {
-                string line = line0.Trim();
+                var h = lines[0].Split(sep, StringSplitOptions.RemoveEmptyEntries);
+                for (int j = 0; j < h.Length; j++)
+                {
+                    string x = h[j].Trim().Trim('<', '>').ToLowerInvariant();
+                    switch (x)
+                    {
+                        case "open": oi = j; haveHeader = true; break;
+                        case "high": hi = j; haveHeader = true; break;
+                        case "low": li = j; haveHeader = true; break;
+                        case "close": ci = j; haveHeader = true; break;
+                        case "volume": case "tickvol": case "tick_volume": case "vol": if (vi < 0) vi = j; haveHeader = true; break;
+                        case "date": di = j; haveHeader = true; break;
+                        case "time": if (di >= 0) tod = j; else ti = j; haveHeader = true; break;
+                        case "datetime": ti = j; haveHeader = true; break;
+                        case "endutc": ti = j; endTime = true; haveHeader = true; break;
+                    }
+                }
+                if (haveHeader) first = 1;
+            }
+            long shift = endTime ? (long)(periodMinutes <= 0 ? 1 : periodMinutes) * 60 : 0;
+            var list = new List<MqlRates>();
+            for (int k = first; k < lines.Length; k++)
+            {
+                string line = lines[k].Trim();
                 if (line.Length == 0) continue;
-                var tok = line.Split(new[] { '\t', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                var tok = line.Split(sep, StringSplitOptions.RemoveEmptyEntries);
+                long time; int o;
+                if (haveHeader && oi >= 0 && ci >= 0 && hi >= 0 && li >= 0)
+                {
+                    int need = Math.Max(Math.Max(oi, ci), Math.Max(hi, li));
+                    if (di >= 0 && tod >= 0) { if (Math.Max(need, Math.Max(di, tod)) >= tok.Length) continue; time = ParseTime(tok[di] + " " + tok[tod]); }
+                    else if (ti >= 0) { if (Math.Max(need, ti) >= tok.Length) continue; if (!TryParseTime(tok[ti], out time)) continue; }
+                    else if (di >= 0) { if (Math.Max(need, di) >= tok.Length) continue; time = ParseTime(tok[di]); }
+                    else continue;
+                    if (!double.TryParse(tok[oi], NumberStyles.Any, CultureInfo.InvariantCulture, out double hop)) continue;
+                    double hhi = double.Parse(tok[hi], CultureInfo.InvariantCulture);
+                    double hlo = double.Parse(tok[li], CultureInfo.InvariantCulture);
+                    double hcl = double.Parse(tok[ci], CultureInfo.InvariantCulture);
+                    long hvol = (vi >= 0 && vi < tok.Length && long.TryParse(tok[vi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hv)) ? hv : 0;
+                    list.Add(new MqlRates { time = time - shift, open = hop, high = hhi, low = hlo, close = hcl, tick_volume = hvol });
+                    continue;
+                }
                 if (tok.Length < 5) continue;
-                int o;
-                long time;
                 bool dateThenTime = LooksLikeDate(tok[0]) && tok.Length >= 6 && LooksLikeTime(tok[1]);
                 if (dateThenTime) { time = ParseTime(tok[0] + " " + tok[1]); o = 2; }
                 else { if (!TryParseTime(tok[0], out time)) continue; o = 1; }
                 if (o + 3 >= tok.Length) continue;   // need open, high, low, close
                 if (!double.TryParse(tok[o], NumberStyles.Any, CultureInfo.InvariantCulture, out double op)) continue;
-                double hi = double.Parse(tok[o + 1], CultureInfo.InvariantCulture);
-                double lo = double.Parse(tok[o + 2], CultureInfo.InvariantCulture);
-                double cl = double.Parse(tok[o + 3], CultureInfo.InvariantCulture);
-                long vol = (o + 4 < tok.Length && long.TryParse(tok[o + 4], NumberStyles.Any, CultureInfo.InvariantCulture, out var v)) ? v : 0;
-                list.Add(new MqlRates { time = time, open = op, high = hi, low = lo, close = cl, tick_volume = vol });
+                double lhi = double.Parse(tok[o + 1], CultureInfo.InvariantCulture);
+                double llo = double.Parse(tok[o + 2], CultureInfo.InvariantCulture);
+                double lcl = double.Parse(tok[o + 3], CultureInfo.InvariantCulture);
+                long lvol = (o + 4 < tok.Length && long.TryParse(tok[o + 4], NumberStyles.Any, CultureInfo.InvariantCulture, out var v)) ? v : 0;
+                list.Add(new MqlRates { time = time, open = op, high = lhi, low = llo, close = lcl, tick_volume = lvol });
             }
             list.Sort((a, b) => a.time.CompareTo(b.time));
             return list.ToArray();
