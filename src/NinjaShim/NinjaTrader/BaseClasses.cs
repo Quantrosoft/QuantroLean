@@ -136,9 +136,34 @@ namespace NinjaTrader.NinjaScript
 
 namespace NinjaTrader.Gui.NinjaScript
 {
+   using NinjaTrader.NinjaScript.DrawingTools;
+
+   /// <summary>The platform's IDrawObjects (reflection on its metadata): the drawing tools of a chart, by tag.
+   /// [NO-DRAW-OBJECTS] A backtest has no chart and Draw keeps nothing, so the collection is empty: Count 0, a tag
+   /// gives null.</summary>
+   public interface IDrawObjects : System.Collections.Generic.IEnumerable<IDrawingTool>
+   {
+      int Count { get; }
+      IDrawingTool this[string tag] { get; }
+      System.Collections.Generic.List<IDrawingTool> ToList();
+   }
+
+   internal sealed class NoDrawObjects : IDrawObjects
+   {
+      internal static readonly NoDrawObjects Instance = new NoDrawObjects();
+      public int Count => 0;
+      public IDrawingTool this[string tag] => null;
+      public System.Collections.Generic.List<IDrawingTool> ToList() =>
+         new System.Collections.Generic.List<IDrawingTool>();
+      public System.Collections.Generic.IEnumerator<IDrawingTool> GetEnumerator() =>
+         System.Linq.Enumerable.Empty<IDrawingTool>().GetEnumerator();
+      System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+   }
 
    public abstract class IndicatorRenderBase : NinjaTrader.NinjaScript.IndicatorBase
    {
+      /// <summary>[NO-DRAW-OBJECTS] empty.</summary>
+      public IDrawObjects DrawObjects => NoDrawObjects.Instance;
       public virtual void OnRenderTargetChanged() { }
       protected virtual void OnRender(NinjaTrader.Gui.Chart.ChartControl chartControl,
                                       NinjaTrader.Gui.Chart.ChartScale chartScale) { }
@@ -159,6 +184,8 @@ namespace NinjaTrader.Gui.NinjaScript
 
    public abstract class StrategyRenderBase : NinjaTrader.NinjaScript.StrategyBase
    {
+      /// <summary>[NO-DRAW-OBJECTS] empty.</summary>
+      public IDrawObjects DrawObjects => NoDrawObjects.Instance;
       public virtual void OnRenderTargetChanged() { }
       protected virtual void OnRender(NinjaTrader.Gui.Chart.ChartControl chartControl,
                                       NinjaTrader.Gui.Chart.ChartScale chartScale) { }

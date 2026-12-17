@@ -779,6 +779,11 @@ namespace QuantroLean.NinjaShim
       // ---- Output ----------------------------------------------------------
       public Action<string> WriteLine { get; set; } = Console.WriteLine;
 
+      /// <summary>The runtime created last: the platform's static output (Code.Output.Process) writes through its
+      /// WriteLine, where Print writes.</summary>
+      internal static ShimRuntime Current { get; private set; }
+      public ShimRuntime() { Current = this; }
+
       private bool _warmupGateOpen;
       private int _warmupLastTicks;
       public bool SeriesWarmup { get; set; }

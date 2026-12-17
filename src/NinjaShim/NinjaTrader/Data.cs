@@ -30,6 +30,7 @@ SOFTWARE.
 using System;
 using NinjaTrader.NinjaScript;
 using NinjaTrader.NinjaScript.Indicators;
+using ConnectOptions = NinjaTrader.Cbi.ConnectOptions;
 
 namespace NinjaTrader.Data
 {
@@ -198,6 +199,22 @@ namespace NinjaTrader.Data
       public string SessionIterator_ToString() => "";
 
       public BarsType BarsType { get; set; } = new BarsType();
+
+      /// <summary>The platform's Bars.BarsSeries: the request behind the series, read from this Bars object.</summary>
+      public BarsSeries BarsSeries => new BarsSeries(this);
+   }
+
+   /// <summary>The platform's BarsSeries (reflection on its metadata): bars type, period, trading hours and date
+   /// range of a series; every value is the one of the Bars object it belongs to.</summary>
+   public class BarsSeries
+   {
+      private readonly Bars _bars;
+      internal BarsSeries(Bars bars) { _bars = bars; }
+      public BarsType BarsType => _bars.BarsType;
+      public BarsPeriod BarsPeriod => _bars.BarsPeriod;
+      public TradingHours TradingHours => _bars.TradingHours;
+      public DateTime FromDate => _bars.FromDate;
+      public DateTime ToDate => _bars.ToDate;
    }
 
    /// <summary>NT8: which price of a bar a tool reads (the values NinjaTrader's own @VolumeZones.cs and
@@ -261,5 +278,15 @@ namespace NinjaTrader.Data
    public class PlaybackConnectionInfo
    {
       public ConnectionStatus Status { get; set; } = ConnectionStatus.Disconnected;
+      public ConnectionStatus PriceStatus { get; set; } = ConnectionStatus.Disconnected;
+      /// <summary>The connection's options [CONNECT-OPTIONS] (ConnectOptions).</summary>
+      public ConnectOptions Options { get; set; } = new ConnectOptions();
+
+      /// <summary>A market replay's connection: connected, with the playback options.</summary>
+      public static PlaybackConnectionInfo Replay() => new PlaybackConnectionInfo
+      {
+         Status = ConnectionStatus.Connected, PriceStatus = ConnectionStatus.Connected,
+         Options = ConnectOptions.ForPlayback(),
+      };
    }
 }

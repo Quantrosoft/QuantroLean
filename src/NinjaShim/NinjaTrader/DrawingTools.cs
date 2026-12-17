@@ -31,10 +31,24 @@ using NinjaTrader.NinjaScript;
 
 namespace NinjaTrader.NinjaScript.DrawingTools
 {
-   public class DrawingTool
+   /// <summary>The platform's IDrawingTool, the members a strategy reads of a drawing (reflection on its
+   /// metadata).</summary>
+   public interface IDrawingTool
+   {
+      string Tag { get; set; }
+      string Id { get; set; }
+      bool IsLocked { get; set; }
+      bool IsGlobalDrawingTool { get; set; }
+      int PanelIndex { get; set; }
+   }
+
+   public class DrawingTool : IDrawingTool
    {
       public string Tag { get; set; }
+      public string Id { get; set; }
       public bool IsLocked { get; set; }
+      public bool IsGlobalDrawingTool { get; set; }
+      public int PanelIndex { get; set; }
       public bool IsAutoScale { get; set; }
    }
 

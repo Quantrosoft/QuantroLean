@@ -639,8 +639,14 @@ bar whose close stamp reaches its session end (a shortened trading day has none)
 order methods, e.g. a trade copier's) throw a `[NO-ACCOUNT-ORDERS]` exception - the backtest routes only the strategy's
 own orders; the run records it under `strategy_exceptions`. Check with a strategy that creates an order on its account
 and trades with its own order methods (runs, trades) and one that submits the order (`strategy_exceptions` 1 with that
-message, no trade). Check with a strategy that writes a series every
-second bar and prints `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
+message, no trade). The account's connection carries its options (`Account.Connection.Options`: name, provider, mode;
+`[CONNECT-OPTIONS]`): every run is no live connection (`Mode.Simulation`), a market replay's provider is `Playback`;
+what the platform reports there for a replay or backtest account is not measured yet. `Code.Output.Process` writes
+where `Print` writes; `Bars.BarsSeries` gives the series' bars type, period, instrument, trading hours and dates
+of its `Bars`; `DrawObjects` is empty (`[NO-DRAW-OBJECTS]`: no chart, Draw keeps nothing - a tag gives null). Check
+with a strategy that prints `Account.Connection.Options` (`'' Unknown Simulation` in a backtest). Check with a
+strategy that writes a series every second bar and prints
+`Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown, the strategy's own

@@ -267,6 +267,39 @@ namespace NinjaTrader.Cbi
    }
 
    /// <summary>The platform's account items, its names in its order (reflection on its metadata).</summary>
+   /// <summary>The platform's connection modes (reflection on its metadata).</summary>
+   public enum Mode { Live, Simulation }
+
+   /// <summary>The platform's connection providers, its names in its order (reflection on its metadata).</summary>
+   public enum Provider
+   {
+      Collective2, CyberTrader, Dtn, ESignal, External, FFastFill, Gain, Hosted, InteractiveBrokers, MBTrading,
+      OpenTick, Patsystems, Photon, Playback, RolfeAndNolan, Simulator, Tda, TrackData, TradingTechnologies, Yahoo,
+      Provider1, Provider2, Provider3, Provider4, Provider5, Provider6, Provider7, Provider8, Provider9, Provider10,
+      Provider11, Provider12, Provider13, Provider14, Provider15, Provider16, Provider17, Provider18, Provider19,
+      Provider20, Provider21, Provider22, Provider23, Provider24, Provider25, Provider26, Provider27, Provider28,
+      Provider29, Provider30, Provider31, Provider32, Provider33, Provider34, Provider35, Provider36, Provider37,
+      Provider38, Provider39, Provider40, Custom0, Custom1, Custom2, Custom3, Custom4, Custom5, Custom6, Custom7,
+      Custom8, Custom9, Custom10, Custom11, Custom12, Custom13, Custom14, Custom15, Custom16, Custom17, Custom18,
+      Custom19, Custom20, Custom21, Custom22, Custom23, Custom24, Custom25, Custom26, Custom27, Custom28, Custom29,
+      Custom30, Custom31, Custom32, Custom33, Custom34, Custom35, Custom36, Custom37, Custom38, Custom39, Custom40,
+      Custom41, Custom42, Custom43, Custom44, Custom45, Unknown
+   }
+
+   /// <summary>A connection's options (the platform's ConnectOptions: name, provider, mode). [CONNECT-OPTIONS] The
+   /// host fills them for the run: a backtest is no live connection (Mode.Simulation); the values a market
+   /// replay or backtest account reports on the platform are not measured yet.</summary>
+   public class ConnectOptions
+   {
+      public string Name { get; set; } = "";
+      public Provider Provider { get; set; } = Provider.Unknown;
+      public Mode Mode { get; set; } = Mode.Simulation;
+
+      /// <summary>A market replay's options: the playback connection's provider, name and mode as for every
+      /// non-live run.</summary>
+      public static ConnectOptions ForPlayback() => new ConnectOptions { Provider = Provider.Playback };
+   }
+
    public enum AccountItem
    {
       BuyingPower, CashValue, Commission, ExcessIntradayMargin, ExcessInitialMargin, ExcessMaintenanceMargin,

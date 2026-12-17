@@ -189,7 +189,7 @@ namespace QuantroLean.NinjaHost
             // connected (a strategy's IsPlayback test reads Connection.PlaybackConnection.Status), and the replay
             // account sits on that connection.
             _runtime.PlaybackMode = true;
-            var playback = new NinjaTrader.Data.PlaybackConnectionInfo { Status = NinjaTrader.Data.ConnectionStatus.Connected };
+            var playback = NinjaTrader.Data.PlaybackConnectionInfo.Replay();   // [CONNECT-OPTIONS]
             _strategy.Connection.PlaybackConnection = playback;
             _strategy.Account.Connection = playback;
          }
