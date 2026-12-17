@@ -54,6 +54,8 @@ namespace NinjaTrader.NinjaScript
       public void AddChartIndicator(NinjaTrader.NinjaScript.Indicators.Indicator indicator)
       {
          if (indicator == null) return;
+         if (!_chartIndicators.Contains(indicator))
+            _chartIndicators.Add(indicator);
          indicator.Bars = Bars;
          indicator.BarsArray = BarsArray;
          // Some indicator stubs expose their own _runtime back-reference
@@ -67,6 +69,10 @@ namespace NinjaTrader.NinjaScript
             f?.SetValue(indicator, rt);
          }
       }
+      // [CHART-INDICATORS] the indicators AddChartIndicator was given, in order (StrategyBase.ChartIndicators)
+      internal readonly System.Collections.Generic.List<IndicatorBase> _chartIndicators
+         = new System.Collections.Generic.List<IndicatorBase>();
+
       public void RemoveDrawObject(string tag) { /* no-op */ }
       public void RemoveDrawObject(object drawingTool) { /* no-op */ }
 

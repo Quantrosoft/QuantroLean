@@ -52,6 +52,32 @@ namespace NinjaTrader.Cbi
 
    public enum LogLevel { Information, Warning, Error, Alert }
 
+   /// <summary>The platform's log categories (reflection on its metadata).</summary>
+   public enum LogCategories
+   {
+      Ati, Connection, Default, Execution, NinjaScript, Order, Position, Strategy, Account, LicenseManagement, DB,
+      System, User,
+   }
+
+   /// <summary>The platform's log (signatures by reflection on its metadata): a run has no log tab, a resource
+   /// entry is written to the run log by name with its arguments.</summary>
+   public static class Log
+   {
+      public static void Process(Type resourceType, string name, object[] args, LogLevel logLevel,
+                                 LogCategories logCategory)
+      {
+         var line = "[LOG] " + logLevel + " " + name
+                    + (args != null && args.Length > 0 ? ": " + string.Join(" | ", args) : "");
+         var runtime = QuantroLean.NinjaShim.ShimRuntime.Current;
+         if (runtime?.WriteLine != null) runtime.WriteLine(line);
+         else Console.WriteLine(line);
+      }
+
+      public static void Process(Type resourceType, string name, object[] args, LogLevel logLevel,
+                                 LogCategories logCategory, Account account)
+         => Process(resourceType, name, args, logLevel, logCategory);
+   }
+
    // ---- Order / Execution / Position --------------------------------------
    public partial class Order
    {

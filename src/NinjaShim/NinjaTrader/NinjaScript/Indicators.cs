@@ -45,7 +45,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 
       public int BarsRequiredToPlot { get; set; }
 
-      public LineCollection Lines { get; } = new LineCollection();
+      // `Lines` lives on the script base class ([SCRIPT-LINES], Core.cs), filled by AddLine.
       // `Plots` lives on IndicatorBase — ONE collection for both views
       // (see BaseClasses.cs). A second one here would be
       // exactly the duplication that made NT8's export run into nothing.
@@ -241,9 +241,12 @@ namespace NinjaTrader.NinjaScript.Indicators
       public SharpDX.Direct2D1.StrokeStyle StrokeStyle { get; set; }
    }
 
+   /// <summary>The lines AddLine added, in order; an index past them gives an empty line (value 0) instead of
+   /// throwing.</summary>
    public class LineCollection : System.Collections.Generic.List<Line>
    {
-      public LineCollection() { for (int i = 0; i < 4; i++) Add(new Line()); }
+      public LineCollection() { }
+      public int Length => Count;
       public new Line this[int index]
       {
          get { EnsureSize(index + 1); return ((System.Collections.Generic.List<Line>)this)[index]; }

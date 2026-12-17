@@ -205,8 +205,16 @@ namespace NinjaTrader.NinjaScript
       public void AddDataSeries(BarsPeriod barsPeriod) =>
          _runtime?.AddDataSeries(null, barsPeriod.BarsPeriodType, barsPeriod.Value, MarketDataType.Last);
 
-      protected void AddLine(System.Windows.Media.Brush brush, double value, string name) { /* no-op */ }
-      protected void AddLine(NinjaTrader.Gui.Stroke stroke, double value, string name) { /* no-op */ }
+      /// <summary>[SCRIPT-LINES] Every script has its lines (strategies too, as on the platform); each
+      /// AddLine appends one with its value, so `Lines[0].Value` reads what the script gave. Nothing is drawn.</summary>
+      public Indicators.LineCollection Lines { get; }
+         = new Indicators.LineCollection();
+
+      protected void AddLine(System.Windows.Media.Brush brush, double value, string name)
+         => Lines.Add(new Indicators.Line { Brush = brush, Value = value, Name = name ?? "" });
+      protected void AddLine(NinjaTrader.Gui.Stroke stroke, double value, string name)
+         => Lines.Add(new Indicators.Line
+            { Stroke = stroke, Brush = stroke?.Brush, Value = value, Name = name ?? "" });
 
       // ---- Misc -----------------------------------------------------------
       public DateTime Now => _runtime?.Now ?? DateTime.MinValue;

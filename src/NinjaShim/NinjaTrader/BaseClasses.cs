@@ -50,6 +50,10 @@ namespace NinjaTrader.NinjaScript
       // inheritance chain (Strategy → StrategyRenderBase → StrategyBase).
       public NinjaTrader.Cbi.Account Account { get; protected set; } = new NinjaTrader.Cbi.Account();
 
+      /// <summary>[CHART-INDICATORS] The indicators the strategy added with AddChartIndicator, in order (the
+      /// platform's StrategyBase.ChartIndicators, IndicatorBase[]). Nothing is drawn in a backtest.</summary>
+      public IndicatorBase[] ChartIndicators => _chartIndicators.ToArray();
+
       // [STRATEGY-PLOTS] NT8 strategies add plots like indicators; each plot is a Values series of the strategy,
       // one slot per primary bar ([STRATEGY-SERIES-SYNC]). Nothing is drawn in a backtest.
       public NinjaTrader.NinjaScript.Indicators.PlotCollection Plots { get; }

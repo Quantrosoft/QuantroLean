@@ -357,6 +357,8 @@ namespace QuantroLean.Tools.NinjaCorpus
                 draw = DrawStubs(shim, drawFiles, options, drawPath, drawDrop);
             }
             var left = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            // [STOCK-LEFT-OUT-ERRORS] every distinct error of a stock file left out, so the shim gap behind it shows whole
+            var leftErrors = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
             for (var round = 0; round < 40; round++)
             {
                 var compilation = ResourceLiterals(Compile("stock", shim.Append(draw).Concat(trees.Values), references));
@@ -372,6 +374,9 @@ namespace QuantroLean.Tools.NinjaCorpus
                     trees.Remove(group.Key);
                     var first = group.First();
                     left[Path.GetFileName(group.Key)] = $"{first.Id} {first.GetMessage()}";
+                    leftErrors[Path.GetFileName(group.Key)] = group
+                        .Select(d => $"{d.Location.GetLineSpan().StartLinePosition.Line + 1} {d.Id} {d.GetMessage()}")
+                        .Distinct().Take(60).ToList();
                 }
             }
             if (cachePath != null)
@@ -381,6 +386,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                     ["key"] = key,
                     ["keep"] = trees.Keys.Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToList(),
                     ["left_out"] = left,
+                    ["left_out_errors"] = leftErrors,
                     ["draw_dropped"] = drawDrop.ToList(),
                 });
                 var temp = cachePath + "." + Environment.ProcessId + ".tmp";

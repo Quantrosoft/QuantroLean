@@ -2586,29 +2586,42 @@ namespace QuantroLean.NinjaShim
          }
          bool had = _openPositions.TryGetValue(fes ?? "", out var pos);
          double px = 0;
+         int closeQty = 0;
          if (had)
          {
             px = double.IsNaN(price) ? FillPx(isBuy: false) : price;
+            closeQty = ExitQuantity(qty, pos);
             TradeLedger.Add(new ShimTrade
             {
                Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
                EntryTs = pos.EntryTs, EntryPrice = pos.EntryPrice,
-               ExitTs = Now, ExitPrice = px, Quantity = pos.Quantity,
+               ExitTs = Now, ExitPrice = px, Quantity = closeQty,
                IsLong = true, ExitReason = "ExitLong",
                EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
             });
             AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], sig ?? "ExitLong");
-            _openPositions.Remove(fes);
+            if (closeQty < pos.Quantity) pos.Quantity -= closeQty;   // [PARTIAL-EXIT] the rest stays open
+            else _openPositions.Remove(fes);
             SyncHostedPositions();
          }
-         OrderRouter?.ExitLong(qty, sig ?? "exit", fes ?? "");
+         // [NO-EXIT-WITHOUT-POSITION] the platform ignores an exit that has no matching position ("This was an exit
+         // order but no position exists to exit."), so the engine gets the order only when the ledger closed one -
+         // a strategy that calls ExitLong() on every bar while flat would otherwise open a short in the engine.
+         // The engine sells exactly what the ledger closed.
+         if (had)
+            OrderRouter?.ExitLong(closeQty, sig ?? "exit", fes ?? "");
          // [EXECUTIONS-FROM-LEDGER] the mirror raised this exit only when it
          // found an engine position to close; the ledger's equivalent is "had".
          if (had && ExecutionsFromLedger)
             RaiseLedgerFill(from, isEntry: false, signal: null, fromSignal: fes ?? "",
-                            exitSignal: sig ?? "exit", isLong: true, qty: qty, price: px, tsUtc: Now);
+                            exitSignal: sig ?? "exit", isLong: true, qty: closeQty, price: px, tsUtc: Now);
          return new Order { OrderAction = OrderAction.Sell, Quantity = qty, SignalName = sig, FromEntrySignal = fes };
       }
+
+      /// <summary>[PARTIAL-EXIT] The quantity an exit of one entry closes: the quantity asked for when it is less than
+      /// the entry's open quantity (the entry stays open with the rest), else the whole entry. An exit asking for more
+      /// than is open closes what is open (what the platform does with such an exit is not measured).</summary>
+      private static int ExitQuantity(int qty, ShimPosition pos) => qty > 0 && qty < pos.Quantity ? qty : pos.Quantity;
 
       public Order ExitShort(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
@@ -2624,26 +2637,31 @@ namespace QuantroLean.NinjaShim
          }
          bool had = _openPositions.TryGetValue(fes ?? "", out var pos);
          double px = 0;
+         int closeQty = 0;
          if (had)
          {
             px = double.IsNaN(price) ? FillPx(isBuy: true) : price;
+            closeQty = ExitQuantity(qty, pos);
             TradeLedger.Add(new ShimTrade
             {
                Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
                EntryTs = pos.EntryTs, EntryPrice = pos.EntryPrice,
-               ExitTs = Now, ExitPrice = px, Quantity = pos.Quantity,
+               ExitTs = Now, ExitPrice = px, Quantity = closeQty,
                IsLong = false, ExitReason = "ExitShort",
                EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
             });
             AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], sig ?? "ExitShort");
-            _openPositions.Remove(fes);
+            if (closeQty < pos.Quantity) pos.Quantity -= closeQty;   // [PARTIAL-EXIT] see ExitLong
+            else _openPositions.Remove(fes);
             SyncHostedPositions();
          }
-         OrderRouter?.ExitShort(qty, sig ?? "exit", fes ?? "");
+         // [NO-EXIT-WITHOUT-POSITION] see ExitLong.
+         if (had)
+            OrderRouter?.ExitShort(closeQty, sig ?? "exit", fes ?? "");
          // [EXECUTIONS-FROM-LEDGER] see ExitLong.
          if (had && ExecutionsFromLedger)
             RaiseLedgerFill(from, isEntry: false, signal: null, fromSignal: fes ?? "",
-                            exitSignal: sig ?? "exit", isLong: false, qty: qty, price: px, tsUtc: Now);
+                            exitSignal: sig ?? "exit", isLong: false, qty: closeQty, price: px, tsUtc: Now);
          return new Order { OrderAction = OrderAction.BuyToCover, Quantity = qty, SignalName = sig, FromEntrySignal = fes };
       }
 

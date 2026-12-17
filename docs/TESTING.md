@@ -616,7 +616,7 @@ close for a bar that closes at or above its open, open, high, low, close for one
 runs on ticks. `NinjaCorpus compile` builds the file with
 the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of
 NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which
-and why), the Draw methods of the stock drawing tools come in as generated stubs, and the same file sandbox and
+and why, `left_out_errors`: up to 60 different compiler errors per file), the Draw methods of the stock drawing tools come in as generated stubs, and the same file sandbox and
 refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/<sha256>`) adds .cs files of the strategy's own repository
 (its indicators, enums, helpers); one of them that does not compile is left out (`deps_dropped`). A repository file
 with a type or member that is already there (in the shim, a stock file or another repository file - a repository's
@@ -652,9 +652,26 @@ backtest) and one that draws a horizontal line at a price and reads `StartAnchor
 every series read shifted back to that bar (`[COUNT-IF]`, `SeriesReadShift`: `Close[0]` and an indicator's `[0]` in the
 condition are that bar's values; an indicator catching up meanwhile computes unshifted); before the data holds `period`
 bars only the bars it holds count (what the platform counts there is being measured). Check with a strategy that
-compares `CountIf` over prices and over two moving averages with a count by hand on every bar (0 differences). Check
-with a
-strategy that writes a series every second bar and prints
+compares `CountIf` over prices and over two moving averages with a count by hand on every bar (0 differences).
+An indicator a script creates itself (`new MAX { Period = 5 }`) gets its lifecycle when it joins its parent's
+`NinjaScripts` (`[CHILD-INDICATORS]`; `Parent` and `SetInput(series)` are kept): the runtime hosts it like a cached
+indicator, drives it to the parent's state and catches it up to the current bar at once, as the platform's
+`Swing.SwingLowBar` checks `barsAgo` against `Count` before its own `Update()`. `SetState` on an indicator before that,
+or to a state it has already reached, does nothing. The platform's `Log.Process` writes to the run log
+(`[LOG] level name: arguments`). An exit without a matching position (`ExitLong()` while flat) closes nothing and sends
+no engine order (`[NO-EXIT-WITHOUT-POSITION]`; the platform ignores it: "This was an exit order but no position exists
+to exit."); before, the engine sold and held a short the strategy did not have. An exit of one entry with a quantity
+below its open quantity closes that much and leaves the rest open (`[PARTIAL-EXIT]`, one trade per exit); an exit
+asking for more closes what is open (what the platform does then is not measured yet). The engine always gets the
+quantity the ledger closed. Every script has `Lines` (strategies too, as on the platform);
+`AddLine` appends a line with its value and name (`[SCRIPT-LINES]`), and `ChartIndicators` of a strategy lists the
+indicators `AddChartIndicator` was given (`[CHART-INDICATORS]`). Check with a strategy that creates `MAX` of the highs
+this way in the middle of the run and compares it with the cached `MAX(High, 5)` on every bar (0 differences in 97414
+bars); with a corpus strategy that calls `ExitLong()` on every falling bar while flat (it stopped at its first trade
+with a position mismatch, now runs: 1177 trades) and one that trims its position with `ExitLong(quantity, name,
+entry)` (stopped after 2 trades, now trades until the engine refuses an entry for lack of money); and with a strategy that adds two lines and two chart
+indicators (prints `Floor:25 Ceiling:75`, the stock RSI's `Lower:30 Upper:70` and `RSI SMA`). Check with a strategy
+that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
 

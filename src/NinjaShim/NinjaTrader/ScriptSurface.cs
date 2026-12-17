@@ -24,7 +24,48 @@ namespace NinjaTrader.NinjaScript
 {
    public partial class NinjaScriptBase
    {
-      public void SetState(State state) => DispatchStateChange(state);
+      /// <summary>[CHILD-INDICATORS] An indicator a script creates itself (`new MAX { Period = n }`) gets its
+      /// lifecycle when it joins its parent's <see cref="NinjaScripts"/>: the runtime hosts it like a cached
+      /// indicator, drives it to the host's state, its script properties kept, and catches it up to the host's bar at
+      /// once, so a method of it that checks Count before its own Update (Swing.SwingLowBar) sees every bar. Before
+      /// that, and for a state it has already reached, SetState on an indicator changes nothing; every other call
+      /// reaches OnStateChange.
+      /// </summary>
+      public void SetState(State state)
+      {
+         if (this is Indicators.Indicator ind && (ind._runtime == null || state <= State))
+            return;
+         DispatchStateChange(state);
+      }
+
+      /// <summary>[CHILD-INDICATORS] The script that created this one.</summary>
+      public NinjaScriptBase Parent { get; set; }
+
+      /// <summary>[CHILD-INDICATORS] The input series of a script created by another one.</summary>
+      public void SetInput(ISeries<double> input) => Input = input;
+
+      /// <summary>[CHILD-INDICATORS] The scripts this one created; an indicator that joins is hosted (see
+      /// SetState).</summary>
+      public System.Collections.ObjectModel.Collection<NinjaScriptBase> NinjaScripts
+         => _childScripts ?? (_childScripts = new ChildScripts(this));
+      private ChildScripts _childScripts;
+
+      private sealed class ChildScripts : System.Collections.ObjectModel.Collection<NinjaScriptBase>
+      {
+         private readonly NinjaScriptBase _owner;
+         internal ChildScripts(NinjaScriptBase owner) { _owner = owner; }
+
+         protected override void InsertItem(int index, NinjaScriptBase item)
+         {
+            base.InsertItem(index, item);
+            if (item is Indicators.Indicator child && child._runtime == null
+                && _owner._runtime != null)
+            {
+               _owner._runtime.RegisterHostedIndicator(child, child.Input, _owner);
+               child.EnsureUpdated();
+            }
+         }
+      }
 
       public void RemoveDrawObjects() { }
       public System.Windows.Media.Brush BackBrush { get; set; }
