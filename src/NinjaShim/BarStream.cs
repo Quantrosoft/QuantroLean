@@ -187,7 +187,7 @@ namespace QuantroLean.NinjaShim
             if (price <= 0) return;   // quote-only ticks don't count
             if (!_hasOpenBar)
             {
-               StartBar(ts, price);
+               StartBar(ts, price, bid, ask);
                _hasOpenBar = true;
             }
             if (_o <= 0)               _o = price;
@@ -213,7 +213,7 @@ namespace QuantroLean.NinjaShim
          if (!_hasOpenBar)
          {
             // First tick — open the very first bar
-            StartBar(barTs, price);
+            StartBar(barTs, price, bid, ask);
             _hasOpenBar = true;
             if (EmulateFormingBar) OpenFormingSlot(price, barTs);
          }
@@ -225,7 +225,7 @@ namespace QuantroLean.NinjaShim
             // Same order as in NT8/OnEachTick: first the forming bar exists on
             // index 0, THEN OnBarUpdate fires. Only that way is [1] the bar that
             // just closed. The dispatch must therefore come AFTER OpenFormingSlot.
-            StartBar(barTs, price);
+            StartBar(barTs, price, bid, ask);
             if (EmulateFormingBar) OpenFormingSlot(price, barTs);
             onBarClosed();
          }
@@ -255,7 +255,7 @@ namespace QuantroLean.NinjaShim
       private void OpenFormingSlot(double seedPrice, DateTime barTs)
       {
          AppendBar(seedPrice, seedPrice, seedPrice, seedPrice, 0,
-                   _period > TimeSpan.Zero ? barTs + _period : barTs);
+                   _period > TimeSpan.Zero ? barTs + _period : barTs, _openBid, _openAsk);
          _formingSlotOpen = true;
          _bars.FormingSlotMirrored = true;   // [FORMING-BLIND]
       }
@@ -291,22 +291,29 @@ namespace QuantroLean.NinjaShim
          }
       }
 
-      private void StartBar(DateTime barTs, double seedPrice)
+      private double _openBid, _openAsk;   // [BAR-OPEN-QUOTE] the quote of the bar's opening tick
+
+      private void StartBar(DateTime barTs, double seedPrice, double bid, double ask)
       {
          _currentBarTs = barTs;
          _o = _h = _l = _c = seedPrice;
+         _openBid = bid > 0 ? bid : seedPrice;
+         _openAsk = ask > 0 ? ask : seedPrice;
          _vol = _askVol = _bidVol = 0;
       }
 
       private void CloseBarAndAppend()
       {
          DateTime closeTs = _period > TimeSpan.Zero ? _currentBarTs + _period : _lastTickTs;
-         AppendBar(_o, _h, _l, _c, _vol, closeTs);
+         AppendBar(_o, _h, _l, _c, _vol, closeTs, _openBid, _openAsk);
       }
 
       // Append one fully-specified closed bar to every series.
-      private void AppendBar(double o, double h, double l, double c, long vol, DateTime closeTs)
+      private void AppendBar(double o, double h, double l, double c, long vol, DateTime closeTs, double openBid,
+                             double openAsk)
       {
+         _bars.OpenBids.Add(openBid);
+         _bars.OpenAsks.Add(openAsk);
          ((Series<double>)_bars.Open) .Append(o);
          ((Series<double>)_bars.High) .Append(h);
          ((Series<double>)_bars.Low)  .Append(l);
@@ -320,7 +327,8 @@ namespace QuantroLean.NinjaShim
       {
          AppendBar(SnapToTickGrid(_shadow.GetOpen(idx)),  SnapToTickGrid(_shadow.GetHigh(idx)),
                    SnapToTickGrid(_shadow.GetLow(idx)),   SnapToTickGrid(_shadow.GetClose(idx)),
-                   _shadow.GetVolume(idx), _shadow.GetTime(idx));
+                   _shadow.GetVolume(idx), _shadow.GetTime(idx),
+                   SnapToTickGrid(_shadow.GetOpen(idx)), SnapToTickGrid(_shadow.GetOpen(idx)));   // no quote: its open
       }
 
       private double SnapToTickGrid(double px)
@@ -342,6 +350,8 @@ namespace QuantroLean.NinjaShim
          ((Series<double>)_bars.Close).RemoveLast();
          ((Series<double>)_bars.Volume).RemoveLast();
          ((Series<DateTime>)_bars.Time).RemoveLast();
+         _bars.OpenBids.RemoveAt(_bars.OpenBids.Count - 1);
+         _bars.OpenAsks.RemoveAt(_bars.OpenAsks.Count - 1);
          _bars.Count = --Count;
       }
 

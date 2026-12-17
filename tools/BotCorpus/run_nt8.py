@@ -24,7 +24,7 @@
                           [--tool <NinjaCorpus.exe>] [--lean-data <folder>] [--nt8-custom <NinjaTrader 8 bin/Custom>]
                           [--stock-cache <stock.json>] [--period-start 2025-12-01] [--period-end 2026-11-30]
                           [--bars Minute,1] [--max-classes 2] [--run-timeout 480] [--trades] [--equity] [--reparse]
-                          [--deps <folder>] [--keep-sandbox]
+                          [--deps <folder>] [--keep-sandbox] [--market-replay]
 
 `NinjaCorpus compile` builds the file together with QuantroLean.NinjaShim, QuantroLean.NinjaHost and the stock
 indicators of the local NinjaTrader 8 installation into one assembly (a NinjaScript strategy is a partial class of
@@ -123,10 +123,16 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         "debugging": False, "close-automatically": True,
         "parameters": {"strategy": cls, "symbol": symbol, "security-type": "Equity", "market": "usa",
                        "start": args.period_start, "end": args.period_end, "cash": "100000", "bars": args.bars,
-                       # as the platform runs every strategy: SystemPerformance holds its trades, and a strategy
-                       # with IsExitOnSessionCloseStrategy closes before the session end
-                       "book-managed-trades": "true", "exit-on-session-close": "true"},
+                       # as the platform runs every strategy: SystemPerformance holds its trades, a strategy
+                       # with IsExitOnSessionCloseStrategy closes before the session end, and no order is refused
+                       # for lack of money (a replay run has no buying-power check)
+                       "book-managed-trades": "true", "exit-on-session-close": "true",
+                       "no-buying-power-check": "true"},
     }
+    if args.market_replay:
+        # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real
+        # time (State != State.Realtime -> return) trades
+        corpus["parameters"]["market-replay"] = "true"
     (rd / f"corpus_{cls}.json").write_text(json.dumps(corpus, indent=1), encoding="utf-8")
     tool = Path(args.tool)
     cmd = [str(tool), "run", "--config", str(tool.parent / "config.json"), "--corpus", str(rd / f"corpus_{cls}.json")]
@@ -178,6 +184,7 @@ def main():
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--market-replay", action="store_true")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a strategy wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--reparse", action="store_true",

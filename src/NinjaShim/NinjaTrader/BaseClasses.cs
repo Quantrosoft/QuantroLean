@@ -112,21 +112,40 @@ namespace NinjaTrader.NinjaScript
          NinjaTrader.Cbi.Execution execution, string executionId, double price,
          int quantity, NinjaTrader.Cbi.MarketPosition marketPosition,
          string orderId, System.DateTime time)
-         => OnExecutionUpdate(execution, executionId, price, quantity,
-                              marketPosition, orderId, time);
+      {
+         // [ACCOUNT-VALUES] the account holds the execution already; its position follows after the event
+         var book = Account != null ? QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(Account) : null;
+         if (book != null)
+         {
+            if (execution?.IsEntry == true) book.EntryExecution();
+            book.ExecutionSeen(Account, execution);
+         }
+         OnExecutionUpdate(execution, executionId, price, quantity, marketPosition, orderId, time);
+         QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();   // [SCRIPT-DISPATCHER]
+         if (book != null && this is Strategies.Strategy strategy)
+            book.SyncPosition(Account, strategy.Position, execution?.Instrument);
+      }
 
       public void RaiseOrderUpdate(
          NinjaTrader.Cbi.Order order, double limitPrice, double stopPrice,
          int quantity, int filled, double averageFillPrice,
          NinjaTrader.Cbi.OrderState orderState, System.DateTime time,
          NinjaTrader.Cbi.ErrorCode error, string nativeError)
-         => OnOrderUpdate(order, limitPrice, stopPrice, quantity, filled,
-                          averageFillPrice, orderState, time, error, nativeError);
+      {
+         if (Account != null)   // [ACCOUNT-VALUES] the account keeps every order of the strategy
+            QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(Account).OrderSeen(Account, order);
+         OnOrderUpdate(order, limitPrice, stopPrice, quantity, filled, averageFillPrice, orderState, time, error,
+                       nativeError);
+         QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();
+      }
 
       public void RaisePositionUpdate(
          NinjaTrader.Cbi.Position position, double averagePrice, int quantity,
          NinjaTrader.Cbi.MarketPosition marketPosition)
-         => OnPositionUpdate(position, averagePrice, quantity, marketPosition);
+      {
+         OnPositionUpdate(position, averagePrice, quantity, marketPosition);
+         QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();
+      }
    }
 
    public abstract class MarketAnalyzerColumnBase : NinjaScriptBase { }

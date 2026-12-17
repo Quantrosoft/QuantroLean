@@ -23,6 +23,7 @@ SOFTWARE.
 using System;
 using System.Collections.Generic;
 using NinjaTrader.Data;
+using ConnectionStatusEventArgs = NinjaTrader.Cbi.ConnectionStatusEventArgs;
 
 namespace NinjaTrader.NinjaScript
 {
@@ -280,19 +281,38 @@ namespace NinjaTrader.NinjaScript
          State = newState;
          try { OnStateChange(); }
          catch (Exception ex) { _runtime?.LogShimError(this, "OnStateChange", ex); }
+         QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();   // [SCRIPT-DISPATCHER]
       }
 
       internal void DispatchBarUpdate()
       {
          _runtime?.NotifyBarUpdateCalled(this);
+         if (this is StrategyBase strategy && strategy.Account != null)   // [ACCOUNT-VALUES]
+            QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(strategy.Account).BarUpdate();
          try { OnBarUpdate(); }
          catch (Exception ex) { _runtime?.LogShimError(this, "OnBarUpdate", ex); }
+         QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();
       }
 
       internal void DispatchMarketData(MarketDataEventArgs ev)
       {
          try { OnMarketData(ev); }
          catch (Exception ex) { _runtime?.LogShimError(this, "OnMarketData", ex); }
+         QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();
+      }
+
+      /// <summary>[SCRIPT-DISPATCHER] The dispatcher of the user-interface thread, as on the platform: CheckAccess() is
+      /// false on the script's thread, Invoke runs the action before it returns, InvokeAsync / BeginInvoke run their
+      /// actions on that thread, done before the next event (QuantroLean.NinjaShim.Hosting.ShimUiThread). An exception
+      /// in such an action is logged for this script.</summary>
+      public System.Windows.Threading.Dispatcher Dispatcher
+      {
+         get
+         {
+            var runtime = _runtime;
+            QuantroLean.NinjaShim.Hosting.ShimUiThread.ErrorSink = ex => runtime?.LogShimError(this, "Dispatcher action", ex);
+            return QuantroLean.NinjaShim.Hosting.ShimUiThread.Dispatcher;
+         }
       }
    }
 
@@ -302,6 +322,9 @@ namespace NinjaTrader.NinjaScript
       T this[int barsAgo] { get; }
       int Count { get; }
       bool IsValidDataPoint(int barsAgo);
+      /// <summary>The platform's form with an absolute bar index (a member of its ISeries&lt;T&gt;, by reflection);
+      /// a series without its own keeps the bars-ago test of that slot.</summary>
+      bool IsValidDataPointAt(int barIndex) => barIndex >= 0 && barIndex < Count && IsValidDataPoint(Count - 1 - barIndex);
    }
 
    // Indexable wrapper for the per-bars-stream series accessors (Closes,

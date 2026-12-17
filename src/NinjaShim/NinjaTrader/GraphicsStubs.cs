@@ -70,6 +70,27 @@ namespace NinjaTrader.Gui
       public static bool IsTransparent(this System.Windows.Media.Brush brush)
          => brush == null || (brush is System.Windows.Media.SolidColorBrush s && s.Color.A == 0) || brush.Opacity == 0;
    }
+
+   /// <summary>[PLATFORM-HELPERS] The platform's brush conversion for render code. Nothing renders here: the result
+   /// only carries the colour (and opacity) of a solid WPF brush, so that render code runs without a chart.</summary>
+   public static class DxExtensions
+   {
+      public static SharpDX.Direct2D1.Brush ToDxBrush(this System.Windows.Media.Brush brush,
+                                                      SharpDX.Direct2D1.RenderTarget renderTarget)
+         => ToDxBrush(brush, renderTarget, (float)(brush?.Opacity ?? 1.0));
+
+      public static SharpDX.Direct2D1.Brush ToDxBrush(this System.Windows.Media.Brush brush,
+                                                      SharpDX.Direct2D1.RenderTarget renderTarget, float opacity)
+      {
+         var dx = new SharpDX.Direct2D1.SolidColorBrush { Opacity = opacity };
+         if (brush is System.Windows.Media.SolidColorBrush solid)
+         {
+            var c = solid.Color;
+            dx.Color = new SharpDX.Color4(c.R / 255f, c.G / 255f, c.B / 255f, c.A / 255f);
+         }
+         return dx;
+      }
+   }
 }
 
 namespace NinjaTrader.Gui.Chart
@@ -133,6 +154,7 @@ namespace NinjaTrader.Gui.Chart
       public System.Windows.Media.Brush ChartBackground { get; set; }
       public System.Windows.Media.Brush ChartText { get; set; }
       public NinjaTrader.Gui.Stroke AxisPen { get; set; } = new NinjaTrader.Gui.Stroke();
+      public Tools.SimpleFont LabelFont { get; set; } = new Tools.SimpleFont("Arial", 12);
    }
 }
 
@@ -226,7 +248,7 @@ namespace SharpDX.DirectWrite
 {
    public partial class TextFormat
    {
-      public TextFormat(Factory f, string family, float size) { }
+      public TextFormat(Factory f, string family, float size) { FontFamilyName = family; FontSize = size; }
       public TextAlignment TextAlignment { get; set; }
       public ParagraphAlignment ParagraphAlignment { get; set; }
       public void Dispose() { }

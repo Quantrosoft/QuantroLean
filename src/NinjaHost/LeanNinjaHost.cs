@@ -196,7 +196,7 @@ namespace QuantroLean.NinjaHost
          else
             _strategy.Account.Connection = new NinjaTrader.Data.PlaybackConnectionInfo
             {
-               Status = algorithm.LiveMode ? NinjaTrader.Data.ConnectionStatus.Connected : NinjaTrader.Data.ConnectionStatus.Disconnected,
+               Status = algorithm.LiveMode ? NinjaTrader.Cbi.ConnectionStatus.Connected : NinjaTrader.Cbi.ConnectionStatus.Disconnected,
             };
          // NinjaTrader's accounts always carry a name (the Strategy Analyzer's is "Backtest", Market Replay's
          // "Playback101"); strategies read it, e.g. Account.Name.ToLower(), and a null name throws there.
@@ -206,6 +206,9 @@ namespace QuantroLean.NinjaHost
             _strategy.Account.DisplayName = _strategy.Account.Name;
          }
 
+         // [ACCOUNT-VALUES] the account's values start from the run's starting cash
+         QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(_strategy.Account).StartCash =
+            (double)algorithm.Portfolio.Cash;
          _runtime.Host(_strategy);
          _runtime.DriveLifecycle(_strategy, State.SetDefaults);
          ShimParamOverrides.Apply(_strategy, strategyOverrides ?? Array.Empty<KeyValuePair<string, string>>(),

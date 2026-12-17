@@ -74,12 +74,20 @@ namespace NinjaTrader.NinjaScript.DrawingTools
    {
       public string DisplayText { get; set; }
       public Brush TextBrush { get; set; }
+      // members of the platform's text tool (reflection on its metadata); nothing draws here
+      public Gui.Tools.SimpleFont Font { get; set; } = new Gui.Tools.SimpleFont("Arial", 12);
+      public Gui.Stroke OutlineStroke { get; set; } = new Gui.Stroke();
+      public Brush AreaBrush { get; set; }
+      public int AreaOpacity { get; set; }
+      public int YPixelOffset { get; set; }
    }
 
    public class Line : DrawingTool { }
    public class HorizontalLine : DrawingTool { }
    public class VerticalLine : DrawingTool { }
-   public class TextFixed : DrawingTool { }
+   // the platform's chain: TextFixed : TextFixedBase : Text (reflection on its metadata)
+   public class TextFixedBase : Text { }
+   public class TextFixed : TextFixedBase { }
    public class Rectangle : DrawingTool { }
    public class Dot : DrawingTool { }
    public class Square : DrawingTool { }

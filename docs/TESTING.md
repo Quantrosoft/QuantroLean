@@ -623,8 +623,11 @@ with a type or member that is already there (in the shim, a stock file or anothe
 stub of the platform's types, for example) is left out before any stock file; a stock file goes only when the corpus
 file itself has its own copy of its type [STOCK-BEFORE-DEPS]. `clashes` in the compile report lists the first
 duplicates of every round. run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
-SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]) and `exit-on-session-close` (a strategy with
-IsExitOnSessionCloseStrategy closes before the session end). Check: a strategy that prints
+SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]), `exit-on-session-close` (a strategy with
+IsExitOnSessionCloseStrategy closes before the session end) and `no-buying-power-check` (Lean fills every order
+whatever the account's money and makes no margin call, [NO-BUYING-POWER-CHECK]: measured on a replay of the platform, a
+market entry of 100000 contracts on an account of 100000 filled in full; before, Lean refused such entries and the run
+stopped with a position mismatch). Check: a strategy that prints
 `SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit` shows each closed trade's profit from the exit's
 execution event on (0 without the switch). Each strategy class
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
@@ -659,10 +662,11 @@ indicator, drives it to the parent's state and catches it up to the current bar 
 `Swing.SwingLowBar` checks `barsAgo` against `Count` before its own `Update()`. `SetState` on an indicator before that,
 or to a state it has already reached, does nothing. The platform's `Log.Process` writes to the run log
 (`[LOG] level name: arguments`). An exit without a matching position (`ExitLong()` while flat) closes nothing and sends
-no engine order (`[NO-EXIT-WITHOUT-POSITION]`; the platform ignores it: "This was an exit order but no position exists
-to exit."); before, the engine sold and held a short the strategy did not have. An exit of one entry with a quantity
-below its open quantity closes that much and leaves the rest open (`[PARTIAL-EXIT]`, one trade per exit); an exit
-asking for more closes what is open (what the platform does then is not measured yet). The engine always gets the
+no engine order (`[NO-EXIT-WITHOUT-POSITION]`; measured on a replay of the platform: it ignores the call with "This
+was an exit order but no position exists to exit."); before, the engine sold and held a short the strategy did not
+have. An exit of one entry with a quantity below its open quantity closes that much and leaves the rest open
+(`[PARTIAL-EXIT]`, one trade per exit); an exit asking for more closes what is open (measured: an exit of 5 with 2 open
+sent an order of 2). The engine always gets the
 quantity the ledger closed. Every script has `Lines` (strategies too, as on the platform);
 `AddLine` appends a line with its value and name (`[SCRIPT-LINES]`), and `ChartIndicators` of a strategy lists the
 indicators `AddChartIndicator` was given (`[CHART-INDICATORS]`). Check with a strategy that creates `MAX` of the highs
@@ -698,8 +702,45 @@ order that was not submitted again (limit orders too). Times handed to the scrip
 `Order.Time`), an execution and a trade in `SystemPerformance` - are in the zone of its bar times
 (`[SCRIPT-TIME-ZONE]`), as on the platform (measured: a bar closing at 08:30:00, the order submitted on that close
 and its execution at 08:30:03); before, they were UTC beside local bar times. The time of a market data event
-(`OnMarketData`) stays UTC: what the platform reports there is not measured yet. Check with a strategy
-that writes a series every second bar and prints
+(`OnMarketData`) stays UTC: what the platform reports there is not measured yet. A script's `Dispatcher` is the
+dispatcher of a user-interface thread (`[SCRIPT-DISPATCHER]`, one per process): as measured on a replay of the
+platform, `CheckAccess()` is false on the script's thread, `Invoke` runs its action before it returns, and the actions
+of `InvokeAsync` / `BeginInvoke` run on that thread after the bar update that posted them - the ones posted on bar 10
+had run when bar 11 began, all 101 of the run ran. The runtime waits after every call into the script until the
+actions posted meanwhile have run, so that a run gives the same result every time; an exception in such an action is
+logged for the script. `ChartControl` stays null, as on the platform. Check with the same strategy in the shim (bar
+10's actions run before bar 11, `Invoke` inline, 101 of 101 run, `CheckAccess` false). `Account.Get` gives the
+account's values (`[ACCOUNT-VALUES]`, before always 0), as measured on the platform's replay account (39 readings over
+four days, seven trades of one contract, no commission): `CashValue` is the starting cash plus the realized profit, and a closed
+trade shows there only from the bar update after its exit execution (inside the exit's `OnExecutionUpdate` the old
+value stands); `RealizedProfitLoss` and `GrossRealizedProfitLoss` follow the same way. `UnrealizedProfitLoss` is 0 at
+every bar update while a position is open; at the exit execution it holds the closing position marked at the last
+trade price before the fill (7 of 7 exits against the tick tape of those days; 0 to 30 currency units from the
+trade's profit, which uses the fill) and keeps that value until the next entry execution sets it to 0.
+`NetLiquidation` is the cash plus that unrealized value as of the last of those events. `BuyingPower` and `Commission`
+are 0, `ExcessInitialMargin` the starting cash; any other item is not measured and throws. The account's `Orders` and
+`Executions` gain an order and its execution at the execution event (inside the first `OnExecutionUpdate` both count
+1); its `Positions` change only after the execution event (still flat inside the entry's, still open inside the
+exit's, as of the next bar update). Check with the same strategy in the shim (the values at each bar and execution
+as listed, the counts and the position the same). `Account.ConnectionStatus` is the status of the account's
+connection, and `ConnectionStatus` with `ConnectionStatusEventArgs` sit in the platform's namespace with its enum
+values (`[CONNECTION-STATUS]`, by reflection: `Connected` is 3). Two entries without a signal name before a trade
+closes (`EntriesPerDirection` 2) are two positions (`[UNNAMED-ENTRY-LABELS]`): the second got the first one's internal
+label, replaced it, and the run stopped at the next exit with the broker holding one more than the strategy (a corpus
+strategy with 7780 trades runs now).
+`Bars.GetAsk` / `GetBid` give the ask / bid of the bar's opening tick (`[BAR-OPEN-QUOTE]`; measured on a replay of
+the platform: in 644 of 644 one-minute bars one of the two equals the bar's open; which quote the platform takes
+exactly is not identified - the tape's quote at the bar's first trade matched both in 19 of 643); a bar built from
+other bars has no quote and gives its open. The platform's helpers for render code compile and keep their values
+(`[PLATFORM-HELPERS]`, signatures by reflection on its metadata): the library's named colours with the values of its
+own assembly, `ToDxBrush` (the colour of a solid brush; nothing renders), `SimpleFont` with a `FontFamily` and a
+`double` size and `ToDirectWriteTextFormat` (measured on the platform's type: Arial 12 bold gives family Arial, size
+12, weight Bold, style Normal, wrapping Wrap, alignment Leading / Near; italic gives weight 400 and style Italic),
+`Extensions.IsNullOrEmpty` (measured: null and an empty list true, one element false), the text tool's `Font` and
+`OutlineStroke` with `TextFixed : TextFixedBase : Text`, `Order.Id` / `Execution.Id` unique in a run,
+`Execution.OrderId` and `Fee` (0, the backtest charges none). `DefaultQuantity` is an `int`, as on the platform;
+`ISeries<T>.IsValidDataPointAt` (absolute bar index) is a member of every series, as on the platform.
+Check with a strategy that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
 

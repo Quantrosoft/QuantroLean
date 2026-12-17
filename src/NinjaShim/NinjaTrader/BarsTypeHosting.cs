@@ -73,7 +73,13 @@ namespace NinjaTrader.NinjaScript
 
       protected void AddBar(NinjaTrader.Data.Bars bars, double open, double high, double low,
                             double close, DateTime time, long volume)
+         => AddBar(bars, open, high, low, close, time, volume, open, open);   // no quote: [BAR-OPEN-QUOTE] its open
+
+      protected void AddBar(NinjaTrader.Data.Bars bars, double open, double high, double low,
+                            double close, DateTime time, long volume, double bid, double ask)
       {
+         bars.OpenBids.Add(bid > 0 ? bid : open);   // [BAR-OPEN-QUOTE]
+         bars.OpenAsks.Add(ask > 0 ? ask : open);
          ((Series<double>)bars.Open) .Append(open);
          ((Series<double>)bars.High) .Append(high);
          ((Series<double>)bars.Low)  .Append(low);
@@ -83,10 +89,6 @@ namespace NinjaTrader.NinjaScript
          bars.Count       = bars.Open.Count;
          bars.LastBarTime = time;
       }
-
-      protected void AddBar(NinjaTrader.Data.Bars bars, double open, double high, double low,
-                            double close, DateTime time, long volume, double bid, double ask)
-         => AddBar(bars, open, high, low, close, time, volume);
 
       /// <summary>NT8 UpdateBar: WIDEN high/low, set close and time,
       /// add up volume. For the derivation see the file header.</summary>
@@ -119,6 +121,8 @@ namespace NinjaTrader.NinjaScript
          ((Series<double>)bars.Close).RemoveLast();
          ((Series<double>)bars.Volume).RemoveLast();
          ((Series<DateTime>)bars.Time).RemoveLast();
+         bars.OpenBids.RemoveAt(bars.OpenBids.Count - 1);
+         bars.OpenAsks.RemoveAt(bars.OpenAsks.Count - 1);
          bars.Count = bars.Open.Count;
       }
    }

@@ -296,6 +296,8 @@ namespace NinjaTrader.NinjaScript
       public Execution Entry { get; set; } = new Execution();
       public Execution Exit  { get; set; } = new Execution();
       public NinjaTrader.Cbi.Commission Commission { get; set; } = new NinjaTrader.Cbi.Commission();
+      /// <summary>Exchange fees of the trade; the backtest charges none.</summary>
+      public double Fee { get; set; }
 
       public double ProfitTicks { get; set; }
       public int    TradeNumber { get; set; }
@@ -341,6 +343,9 @@ namespace NinjaTrader.Cbi
 {
    public partial class Order
    {
+      private static long _nextId;
+      /// <summary>A number unique in the run (a long on the platform), so that scripts may key on it.</summary>
+      public long Id { get; } = System.Threading.Interlocked.Increment(ref _nextId);
       public bool IsLong   => OrderAction == OrderAction.Buy || OrderAction == OrderAction.BuyToCover;
       public bool IsShort  => OrderAction == OrderAction.Sell || OrderAction == OrderAction.SellShort;
       public bool IsMarket => OrderType   == OrderType.Market;

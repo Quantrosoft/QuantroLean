@@ -106,6 +106,14 @@ namespace NinjaTrader.Cbi
 
    public partial class Execution
    {
+      private static long _nextId;
+      private string _orderId;
+      /// <summary>A number unique in the run (a long on the platform), so that scripts may key on it.</summary>
+      public long Id { get; } = System.Threading.Interlocked.Increment(ref _nextId);
+      /// <summary>The id of the order this execution filled.</summary>
+      public string OrderId { get => _orderId ?? Order?.OrderId; set => _orderId = value; }
+      /// <summary>Exchange fees of the fill; the backtest charges none.</summary>
+      public double Fee { get; set; }
       public string ExecutionId { get; set; }
       public Order Order { get; set; }
       public double Price { get; set; }
@@ -177,11 +185,16 @@ namespace NinjaTrader.Cbi
 
       public NinjaTrader.Data.PlaybackConnectionInfo Connection { get; set; }
 
+      /// <summary>[CONNECTION-STATUS] The status of the connection the account sits on (none: disconnected).</summary>
+      public ConnectionStatus ConnectionStatus => Connection?.Status ?? ConnectionStatus.Disconnected;
+
       public string Name { get; set; }
       public string AccountId { get; set; }
       public string DisplayName { get; set; }
       public Currency Denomination { get; set; } = Currency.UsDollar;
-      public double Get(AccountItem item, Currency currency) => 0;
+      /// <summary>[ACCOUNT-VALUES] the measured account values (Hosting/ShimAccountValues).</summary>
+      public double Get(AccountItem item, Currency currency)
+         => QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(this).Get(item);
 
       public System.Collections.ObjectModel.Collection<Order> Orders { get; } = new System.Collections.ObjectModel.Collection<Order>();
       public System.Collections.ObjectModel.Collection<Position> Positions { get; } = new System.Collections.ObjectModel.Collection<Position>();
@@ -394,4 +407,15 @@ namespace NinjaTrader.Cbi
    public enum InstrumentType { Stock, Future, Option, Forex, Cfd, Cash, Crypto, CryptoCurrency, Index, Unknown, ETF, Index_, Equity }
 
    public enum Exchange { Default, Globex, Nyse, Nasdaq, Eurex, Liffe, Other }
+
+   /// <summary>[CONNECTION-STATUS] The platform's connection states, in this namespace and with its values (read from
+   /// its assembly).</summary>
+   public enum ConnectionStatus { Disconnected = 0, Disconnecting = 1, ConnectionLost = 2, Connected = 3, Connecting = 4 }
+
+   public class ConnectionStatusEventArgs : EventArgs
+   {
+      public ConnectionStatus Status { get; set; }
+      public ConnectionStatus PriceStatus { get; set; }
+      public ConnectionStatus OrderStatus { get; set; }
+   }
 }

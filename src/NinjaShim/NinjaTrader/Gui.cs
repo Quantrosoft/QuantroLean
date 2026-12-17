@@ -45,14 +45,52 @@ namespace NinjaTrader.Gui
 
 namespace NinjaTrader.Gui.Tools
 {
-   public class SimpleFont
+   /// <summary>The platform's font of drawings and texts, with its member types (reflection on its metadata): Family a
+   /// FontFamily, Size a double. Measured on the platform's own type: new SimpleFont("Arial", 12) has Family Arial,
+   /// Size 12, TextFormatHeight 12 and an empty FamilySerialize. Nothing renders it here.</summary>
+   public class SimpleFont : System.ICloneable
    {
-      public string Family { get; set; } = "Arial";
-      public int Size { get; set; } = 10;
+      public System.Windows.Media.FontFamily Family { get; set; } = new System.Windows.Media.FontFamily("Arial");
+      public string FamilySerialize { get; set; }
+      public double Size { get; set; } = 10;
       public bool Bold { get; set; }
       public bool Italic { get; set; }
+      public System.Windows.Media.Typeface Typeface => new System.Windows.Media.Typeface(Family,
+         Italic ? System.Windows.FontStyles.Italic : System.Windows.FontStyles.Normal,
+         Bold ? System.Windows.FontWeights.Bold : System.Windows.FontWeights.Normal, System.Windows.FontStretches.Normal);
+      public float TextFormatHeight => (float)Size;
       public SimpleFont() { }
-      public SimpleFont(string family, int size) { Family = family; Size = size; }
+      public SimpleFont(string familyName, int size) : this(familyName, (double)size) { }
+      public SimpleFont(string familyName, double size) { Family = new System.Windows.Media.FontFamily(familyName); Size = size; }
+      public SimpleFont(System.Windows.DependencyObject parent) { }
+      public object Clone() => MemberwiseClone();
+      public void CopyTo(SimpleFont simpleFont)
+      {
+         if (simpleFont == null) return;
+         simpleFont.Family = Family; simpleFont.Size = Size; simpleFont.Bold = Bold; simpleFont.Italic = Italic;
+      }
+      public void ApplyTo(System.Windows.DependencyObject target) { }
+
+      /// <summary>Measured on the platform's type: ("Arial", 12) bold gives family Arial, size 12, weight Bold, style Normal,
+      /// stretch Normal, word wrapping Wrap, alignment Leading / Near; italic gives weight Regular (400) and style
+      /// Italic.</summary>
+      public SharpDX.DirectWrite.TextFormat ToDirectWriteTextFormat()
+         => new SharpDX.DirectWrite.TextFormat(null, Family?.Source,
+               Bold ? SharpDX.DirectWrite.FontWeight.Bold : SharpDX.DirectWrite.FontWeight.Normal,
+               Italic ? SharpDX.DirectWrite.FontStyle.Italic : SharpDX.DirectWrite.FontStyle.Normal, (float)Size);
+   }
+
+   /// <summary>The platform's collection helper. Measured: null and an empty list give true, a list with one element
+   /// false.</summary>
+   public static class Extensions
+   {
+      public static bool IsNullOrEmpty(this System.Collections.IEnumerable collection)
+      {
+         if (collection == null) return true;
+         var e = collection.GetEnumerator();
+         try { return !e.MoveNext(); }
+         finally { (e as System.IDisposable)?.Dispose(); }
+      }
    }
 
    public class AccountSelector : System.Windows.Controls.ComboBox

@@ -70,7 +70,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       public int Position_Quantity => _runtime?.GetPositionQuantity(0) ?? 0;
       public Position Position { get; internal set; } = new Position();
 
-      public double DefaultQuantity { get; set; } = 1;
+      public int DefaultQuantity { get; set; } = 1;   // an int on the platform (reflection on its metadata)
       public OrderFillResolution OrderFillResolution { get; set; } = OrderFillResolution.Standard;
       public BarsPeriodType OrderFillResolutionType { get; set; } = BarsPeriodType.Tick;
       public int            OrderFillResolutionValue { get; set; } = 1;

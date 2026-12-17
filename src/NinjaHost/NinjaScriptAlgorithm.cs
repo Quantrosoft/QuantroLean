@@ -73,6 +73,9 @@ namespace QuantroLean.NinjaHost
    ///                      first tick after the end closes them at the last price before it)
    ///   book-managed-trades true/false, default false: the strategy's SystemPerformance (AllTrades, TradesPerformance)
    ///                      holds its managed trades too, as the platform keeps it for every strategy [BOOK-MANAGED-TRADES]
+   ///   no-buying-power-check true/false, default false: Lean fills every order whatever the account's money and makes
+   ///                      no margin call, as the platform does in a replay run (measured: a market entry of 100000
+   ///                      contracts on an account of 100000 filled in full) [NO-BUYING-POWER-CHECK]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -123,6 +126,12 @@ namespace QuantroLean.NinjaHost
          }
          else
             throw new ArgumentException($"[NINJAHOST] security-type '{securityType}' is not supported (Equity, Forex, Cfd, Future).");
+
+         if (Flag("no-buying-power-check", false))   // [NO-BUYING-POWER-CHECK]
+         {
+            _security.SetBuyingPowerModel(BuyingPowerModel.Null);
+            Portfolio.MarginCallModel = MarginCallModel.Null;
+         }
 
          var overrides = parameters.Where(kv => kv.Key.StartsWith("p_", StringComparison.Ordinal)).ToList();
          _host = new LeanNinjaHost(this, _security, Required("strategy"), PrimarySeriesSpec.Parse(Required("bars")),

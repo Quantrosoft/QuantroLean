@@ -472,6 +472,10 @@ namespace QuantroLean.NinjaShim
          double loPx = double.IsNaN(t.MinPx) ? t.EntryPrice : Math.Min(t.MinPx, t.EntryPrice);
          double mae = t.IsLong ? t.EntryPrice - loPx : hiPx - t.EntryPrice;
          double mfe = t.IsLong ? hiPx - t.EntryPrice : t.EntryPrice - loPx;
+         // [ACCOUNT-VALUES] the account's unrealized value at the exit execution: the position marked at the last
+         // trade before the filling tick (no trade yet: the fill)
+         double markPx = double.IsNaN(_tradePxBeforeTick) ? t.ExitPrice : _tradePxBeforeTick;
+         double unrealizedAtExit = (markPx - t.EntryPrice) * dir * pointValue * t.Quantity;
          foreach (var ns in _hosted)
          {
             if (ns is not NinjaTrader.NinjaScript.Strategies.Strategy st) continue;
@@ -506,6 +510,9 @@ namespace QuantroLean.NinjaShim
             };
             trades.Add(trade);
             AddToPerformance(trades.TradesPerformance, trade);
+            if (st.Account != null)   // [ACCOUNT-VALUES] before the exit execution reaches the script
+               QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(st.Account)
+                  .TradeClosed(trade.ProfitCurrency, t.Commission, unrealizedAtExit);
 
             trades.TradesCount++;
             var bucket = trade.ProfitCurrency > 0 ? trades.WinningTrades
@@ -929,6 +936,8 @@ namespace QuantroLean.NinjaShim
          if (!hasPrice && !hasBbo) return;
 
          _prevBid = LastBid; _prevAsk = LastAsk;   // [SIDE-EVENTS] the book before this tick, see SideEventPx
+         _tradePxBeforeTick = _lastTradePx;        // [ACCOUNT-VALUES]
+         if (hasPrice && t.IsLast) _lastTradePx = t.Price;
          if (hasBbo) { LastBid = t.Bid; LastAsk = t.Ask; }
          if (hasPrice) LastPrice = t.Price;
          LastVol  = t.Volume;
@@ -2086,7 +2095,7 @@ namespace QuantroLean.NinjaShim
          if (EntryBlocked(from, isLong: true, sig)) return null;   // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: true);
          LogPositionsSnapshot(from, $"EnterLong sig='{sig}'");
-         var label = string.IsNullOrEmpty(sig) ? $"long_{TradeLedger.Count + 1}" : sig;
+         var label = string.IsNullOrEmpty(sig) ? UnnamedEntryLabel("long_") : sig;
          EnqueuePendingEntry(label, isLong: true, qty, bip);
          var ntOrder = new Order
          {
@@ -2107,7 +2116,7 @@ namespace QuantroLean.NinjaShim
          if (EntryBlocked(from, isLong: false, sig)) return null;  // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: false);
          LogPositionsSnapshot(from, $"EnterShort sig='{sig}'");
-         var label = string.IsNullOrEmpty(sig) ? $"short_{TradeLedger.Count + 1}" : sig;
+         var label = string.IsNullOrEmpty(sig) ? UnnamedEntryLabel("short_") : sig;
          EnqueuePendingEntry(label, isLong: false, qty, bip);
          var ntOrder = new Order
          {
@@ -2122,6 +2131,26 @@ namespace QuantroLean.NinjaShim
          // tick-check — see EnterLong comment.
          OrderRouter?.MarketShort(qty, label);
          return ntOrder;
+      }
+
+      /// <summary>[UNNAMED-ENTRY-LABELS] The internal label of an entry without a signal name: prefix + (closed
+      /// trades + 1), with a suffix when an open or pending entry holds that label already - two unnamed entries
+      /// before a trade closes (EntriesPerDirection 2) are two positions, as on the platform; with one label the
+      /// second overwrote the first while the broker held both.</summary>
+      private string UnnamedEntryLabel(string prefix)
+      {
+         string baseLabel = prefix + (TradeLedger.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+         string label = baseLabel;
+         for (int k = 2; LabelInUse(label); k++)
+            label = baseLabel + "_" + k.ToString(System.Globalization.CultureInfo.InvariantCulture);
+         return label;
+      }
+
+      private bool LabelInUse(string label)
+      {
+         if (_openPositions.ContainsKey(label)) return true;
+         foreach (var e in _pendingEntries) if (e.SignalName == label) return true;
+         return false;
       }
 
       private void EnqueuePendingEntry(string label, bool isLong, int qty, int bip)
@@ -2475,6 +2504,9 @@ namespace QuantroLean.NinjaShim
 
       // [SIDE-EVENTS] the book before the current tick (set at the top of PumpTickCore)
       private double _prevBid, _prevAsk;
+      // [ACCOUNT-VALUES] the latest trade price, and the one before the tick being processed (the platform marks
+      // the unrealized value at an exit execution at the last trade before the fill)
+      private double _lastTradePx = double.NaN, _tradePxBeforeTick = double.NaN;
 
       private double SideEventPx(ShimTick t, bool orderIsBuy)
       {

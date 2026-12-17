@@ -22,7 +22,7 @@ SOFTWARE.
 
 // Shim — NinjaTrader.Data namespace.
 // Bars (OHLCV time-series for one subscribed instrument/period), BarsPeriod,
-// MarketDataEventArgs, MarketDepthEventArgs, ConnectionStatusEventArgs.
+// MarketDataEventArgs, MarketDepthEventArgs.
 //
 // Bars is the per-(instrument, period) container. NinjaScriptBase.BarsArray
 // is a Bars[] indexed by AddDataSeries-order (BarsArray[0] = primary instrument).
@@ -31,6 +31,7 @@ using System;
 using NinjaTrader.NinjaScript;
 using NinjaTrader.NinjaScript.Indicators;
 using ConnectOptions = NinjaTrader.Cbi.ConnectOptions;
+using ConnectionStatus = NinjaTrader.Cbi.ConnectionStatus;
 
 namespace NinjaTrader.Data
 {
@@ -96,6 +97,14 @@ namespace NinjaTrader.Data
       public double GetClose(int barIndex)  => Close.GetValueAt(barIndex);
       public long   GetVolume(int barIndex) => (long)Volume.GetValueAt(barIndex);
       public DateTime GetTime(int barIndex) => Time.GetValueAt(barIndex);
+
+      /// <summary>[BAR-OPEN-QUOTE] The ask / bid of the bar's opening tick (absolute bar index). Measured on a replay
+      /// of the platform (644 one-minute bars): in every bar one of the two equals the bar's open and the other lies
+      /// 2 or 3 ticks away. A bar without a quote (a bars type built from other bars) gives its open.</summary>
+      public double GetAsk(int barIndex) => OpenAsks[barIndex];
+      public double GetBid(int barIndex) => OpenBids[barIndex];
+      internal readonly System.Collections.Generic.List<double> OpenAsks = new System.Collections.Generic.List<double>();
+      internal readonly System.Collections.Generic.List<double> OpenBids = new System.Collections.Generic.List<double>();
 
       /// <summary>A bar time as the strategy reads it (PC wall time when <see cref="LocalWallTimes"/>) in UTC, the
       /// zone the Time series is stored in.</summary>
@@ -258,14 +267,6 @@ namespace NinjaTrader.Data
 
    public enum Operation { Add, Remove, Update }
 
-   public class ConnectionStatusEventArgs : EventArgs
-   {
-      public ConnectionStatus Status { get; set; }
-      public ConnectionStatus PriceStatus { get; set; }
-      public ConnectionStatus OrderStatus { get; set; }
-   }
-
-   public enum ConnectionStatus { Disconnected, Connecting, Connected, ConnectionLost }
 
    public class ConnectionInfo
    {
