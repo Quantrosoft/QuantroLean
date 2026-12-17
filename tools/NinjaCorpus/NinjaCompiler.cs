@@ -392,7 +392,8 @@ namespace QuantroLean.Tools.NinjaCorpus
         }
 
         /// <summary>The <c>Draw</c> methods of NinjaTrader's stock drawing tools as stubs, one generated file: the same
-        /// signatures, each returns a new drawing object of its return type with the tag (a backtest draws nothing).
+        /// signatures, each returns a new drawing object of its return type with the tag and its anchors set from the
+        /// call through the shim's Draw.Place ([DRAW-ANCHORS]; a backtest draws nothing).
         /// Overloads the shim's Draw class has are left to it; a return type the shim does not have becomes an empty class
         /// derived from the shim's DrawingTool. <paramref name="drop"/> lists members to leave out (see
         /// <see cref="MemberKey"/>).</summary>
@@ -442,7 +443,8 @@ namespace QuantroLean.Tools.NinjaCorpus
                         have.Add(k);
                         var returnType = Simple(m.ReturnType.ToString());
                         var hasTag = m.ParameterList.Parameters.Any(p => p.Identifier.ValueText == "tag");
-                        var body = returnType == "void" ? "{ }" : $"=> new {returnType}(){(hasTag ? " { Tag = tag }" : "")};";
+                        var body = returnType == "void" ? "{ }"
+                            : $"=> Place(new {returnType}(){(hasTag ? " { Tag = tag }" : "")}, {PlaceArguments(m)});";
                         methods.Add($"      public static {returnType} {m.Identifier.ValueText}{m.ParameterList.ToFullString().Trim()} {body}");
                         if (returnType != "void" && !shimTypes.Contains(returnType))
                             returnTypes.Add(returnType);
@@ -465,6 +467,23 @@ namespace QuantroLean.Tools.NinjaCorpus
             text.AppendLine("   }");
             text.AppendLine("}");
             return CSharpSyntaxTree.ParseText(text.ToString(), options, path: path, encoding: Encoding.UTF8);
+        }
+
+        /// <summary>[DRAW-ANCHORS] The arguments of the shim's Draw.Place for a generated Draw stub: its owner, start and
+        /// end price, bars ago and time, taken from the stub's parameters by the names the platform's Draw methods use
+        /// (NaN, int.MinValue and default where the method has none).</summary>
+        private static string PlaceArguments(MethodDeclarationSyntax m)
+        {
+            var types = m.ParameterList.Parameters.ToDictionary(p => p.Identifier.ValueText,
+                p => Simple(p.Type?.ToString() ?? ""), StringComparer.Ordinal);
+            string Pick(string type, string fallback, params string[] names)
+                => names.FirstOrDefault(n => types.TryGetValue(n, out var t) && t == type) ?? fallback;
+            return string.Join(", ",
+                types.ContainsKey("owner") ? "owner" : "null",
+                Pick("double", "double.NaN", "startY", "y"), Pick("double", "double.NaN", "endY", "y"),
+                Pick("int", "int.MinValue", "startBarsAgo", "barsAgo"), Pick("int", "int.MinValue", "endBarsAgo", "barsAgo"),
+                Pick("DateTime", "default(System.DateTime)", "startTime", "time"),
+                Pick("DateTime", "default(System.DateTime)", "endTime", "time"));
         }
 
         /// <summary>The key of the generated member a node lies in: "M:" + method signature, "T:" + class, "U:" + using.</summary>

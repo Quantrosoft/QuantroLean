@@ -642,9 +642,12 @@ and trades with its own order methods (runs, trades) and one that submits the or
 message, no trade). The account's connection carries its options (`Account.Connection.Options`: name, provider, mode;
 `[CONNECT-OPTIONS]`): every run is no live connection (`Mode.Simulation`), a market replay's provider is `Playback`;
 what the platform reports there for a replay or backtest account is not measured yet. `Code.Output.Process` writes
-where `Print` writes; `Bars.BarsSeries` gives the series' bars type, period, instrument, trading hours and dates
-of its `Bars`; `DrawObjects` is empty (`[NO-DRAW-OBJECTS]`: no chart, Draw keeps nothing - a tag gives null). Check
-with a strategy that prints `Account.Connection.Options` (`'' Unknown Simulation` in a backtest). Check with a
+where `Print` writes; `Bars.BarsSeries` gives the series' bars type, period, trading hours and dates of its `Bars`;
+`DrawObjects` is empty (`[NO-DRAW-OBJECTS]`: no chart, Draw keeps nothing - a tag gives null). A drawing a Draw method
+returns carries its points (`StartAnchor`, `EndAnchor`, `Anchor`; `[DRAW-ANCHORS]`): price, bars ago and time as the
+call gave them (a time missing beside its bars ago is read from the bars) and the bar it was drawn on; nothing moves
+them, there is no chart. Check with a strategy that prints `Account.Connection.Options` (`'' Unknown Simulation` in a
+backtest) and one that draws a horizontal line at a price and reads `StartAnchor.Price` back (the same price). Check with a
 strategy that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
