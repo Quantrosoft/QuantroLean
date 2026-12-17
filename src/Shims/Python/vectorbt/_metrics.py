@@ -88,7 +88,9 @@ def rolling_mean(a, window, minp=None):
     minp = w if minp is None else int(minp)
     if minp > w:
         raise ValueError("minp must be <= window")
-    a2 = a.reshape(a.shape[0], -1)
+    # columns spelled out, not -1: numpy cannot infer -1 for an array with 0 rows, and vectorbt returns an empty
+    # mean for empty input
+    a2 = a.reshape(a.shape[0], int(np.prod(a.shape[1:], dtype=np.int64)))
     isn = np.isnan(a2)
     cs = np.cumsum(np.where(isn, 0.0, a2), axis=0)
     nc = np.cumsum(isn, axis=0)
