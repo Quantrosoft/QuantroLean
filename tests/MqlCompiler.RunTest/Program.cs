@@ -22,6 +22,7 @@ SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using QuantroLean.Mql.CodeGen;
@@ -44,17 +45,32 @@ namespace QuantroLean.Mql.RunTest
             bool expectTicks = false;   // the mini.mq5 log check: one "tick " line per 100 ticks plus init/deinit
             bool batch = false;         // --batch <dir>: compile every EA under the dir and tally the blockers
             bool compileOnly = false;   // --compile-only: compile one file and print its diagnostics, never run it
+            bool backtest = false;      // --backtest --bars <csv>: compile the EA and run it on real bars (trade list)
             int ticks = 250;
             int sample = 0;             // --sample K: take every K-th file (0 = all)
             int limit = 0;              // --limit N: stop after N files (0 = no limit)
             string? filter = null;      // --filter S: only files whose full path contains S (e.g. Experts)
             string? file = null;
+            // backtest spec (CFD/forex defaults, start balance 10000 per the house rule)
+            string? barsCsv = null, outTrades = null, mqlSymbol = "EURUSD";
+            int mqlPeriod = 1, digits = 5, spreadPts = 10, warmup = 0;
+            double contract = 100000.0, balance = 10000.0;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--dump") dump = true;
                 else if (args[i] == "--expect-ticks") expectTicks = true;
                 else if (args[i] == "--batch") batch = true;
                 else if (args[i] == "--compile-only") compileOnly = true;
+                else if (args[i] == "--backtest") backtest = true;
+                else if (args[i] == "--bars" && i + 1 < args.Length) barsCsv = args[++i];
+                else if (args[i] == "--out" && i + 1 < args.Length) outTrades = args[++i];
+                else if (args[i] == "--mql-symbol" && i + 1 < args.Length) mqlSymbol = args[++i];
+                else if (args[i] == "--mql-period" && i + 1 < args.Length) mqlPeriod = int.Parse(args[++i]);
+                else if (args[i] == "--digits" && i + 1 < args.Length) digits = int.Parse(args[++i]);
+                else if (args[i] == "--spread" && i + 1 < args.Length) spreadPts = int.Parse(args[++i]);
+                else if (args[i] == "--contract" && i + 1 < args.Length) contract = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (args[i] == "--balance" && i + 1 < args.Length) balance = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (args[i] == "--warmup" && i + 1 < args.Length) warmup = int.Parse(args[++i]);
                 else if (args[i] == "--sample" && i + 1 < args.Length) sample = int.Parse(args[++i]);
                 else if (args[i] == "--limit" && i + 1 < args.Length) limit = int.Parse(args[++i]);
                 else if (args[i] == "--filter" && i + 1 < args.Length) filter = args[++i];
@@ -65,6 +81,8 @@ namespace QuantroLean.Mql.RunTest
             {
                 Console.Error.WriteLine("usage: MqlCompiler.RunTest [--dump] [--compile-only] [--ticks N] <file.mq5>");
                 Console.Error.WriteLine("       MqlCompiler.RunTest --batch [--sample K] [--limit N] <dir>");
+                Console.Error.WriteLine("       MqlCompiler.RunTest --backtest --bars <csv> [--out trades.csv]");
+                Console.Error.WriteLine("           [--mql-symbol S] [--mql-period M] [--digits D] [--spread PTS] [--contract C] [--balance B] [--warmup N] <file.mq5>");
                 return 2;
             }
             if (batch) return RunBatch(file, sample, limit, filter);
@@ -90,6 +108,12 @@ namespace QuantroLean.Mql.RunTest
             // --compile-only stops here: the assembly built, but running it would execute the EA (an indicator EA
             // loops over rates_total on the synthetic ticks and never returns), which the near-miss scan must avoid.
             if (compileOnly) { Console.WriteLine($"OK   {Path.GetFileName(file)} compiled"); return 0; }
+
+            if (backtest)
+            {
+                if (barsCsv == null) { Console.Error.WriteLine("--backtest needs --bars <csv>"); compiled.Unload(); return 2; }
+                return RunBacktest(compiled, file, barsCsv, mqlSymbol, mqlPeriod, digits, spreadPts, contract, balance, warmup, outTrades);
+            }
 
             var ea = compiled.Factory!();
             var env = new TestEnvironment();
@@ -196,6 +220,147 @@ namespace QuantroLean.Mql.RunTest
                 if (example.TryGetValue(kv.Key, out var ex)) Console.WriteLine($"[{kv.Key}] {ex}");
             return 0;
         }
+
+        // --backtest: compile the EA, then drive it over real bars with the broker emulator and print the trade list.
+        // MT5 "open prices only": per bar the quote is the open, OnTick fires once, then the bar's O->H->L->C path is
+        // played for SL/TP. This is the EA side of the differential test against MetaTrader 5 (same EA, same bars).
+        private static int RunBacktest(CompiledExpert compiled, string file, string barsCsv, string symbol, int period,
+            int digits, int spreadPts, double contract, double balance, int warmup, string? outTrades)
+        {
+            MqlRates[] bars;
+            try { bars = LoadBars(barsCsv); }
+            catch (Exception ex) { Console.Error.WriteLine($"bars: {ex.Message}"); compiled.Unload(); return 2; }
+            if (bars.Length < 2) { Console.Error.WriteLine($"bars: only {bars.Length} loaded from {barsCsv}"); compiled.Unload(); return 2; }
+
+            var env = new MqlBacktestEnvironment(symbol, period, bars, digits, spreadPts, contract, balance);
+            var ea = compiled.Factory!();
+            int init;
+            int start = Math.Min(Math.Max(0, warmup), bars.Length - 1);
+            try
+            {
+                ea.Attach(env);
+                env.SetBarOpen(start);
+                init = ea.DispatchInit();
+                Console.WriteLine($"OnInit returned {init}");
+                if (init != MqlConstants.INIT_SUCCEEDED)
+                { Console.Error.WriteLine($"FAIL OnInit did not return INIT_SUCCEEDED ({init})"); return 1; }
+
+                for (int i = start; i < bars.Length; i++)
+                {
+                    env.SetBarOpen(i);        // quote = bar open
+                    ea.DispatchTick();         // the EA acts at the open
+                    env.PlayBarExtremes(i);    // then the bar's high/low/close fill any SL/TP
+                }
+                ea.DispatchDeinit(0);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"FAIL {Path.GetFileName(file)} threw at run time: {ex.GetType().Name}: {ex.Message}");
+                Console.Error.WriteLine(ex.StackTrace);
+                return 1;
+            }
+            finally { compiled.Unload(); }
+
+            // Pair each entry deal with its exit (same position id) into a round-trip trade row.
+            var entries = new Dictionary<long, MqlBacktestEnvironment.Deal>();
+            var rows = new List<string> { "open_time,type,volume,open_price,close_time,close_price,profit" };
+            int closed = 0, wins = 0; double gross = 0, loss = 0;
+            string fmtP = "F" + digits;
+            foreach (var d in env.Deals)
+            {
+                if (d.Entry == DEAL_ENTRY_IN) { entries[d.PositionId] = d; continue; }
+                if (!entries.TryGetValue(d.PositionId, out var e)) continue;
+                entries.Remove(d.PositionId);
+                closed++;
+                if (d.Profit >= 0) { wins++; gross += d.Profit; } else loss += -d.Profit;
+                string type = e.Type == DEAL_TYPE_BUY ? "BUY" : "SELL";
+                rows.Add(string.Join(",",
+                    UnixToText(e.Time), type, e.Volume.ToString(CultureInfo.InvariantCulture),
+                    e.Price.ToString(fmtP, CultureInfo.InvariantCulture), UnixToText(d.Time),
+                    d.Price.ToString(fmtP, CultureInfo.InvariantCulture), d.Profit.ToString("F2", CultureInfo.InvariantCulture)));
+            }
+
+            double net = env.Balance - balance;
+            double equity = env.Balance;   // floating is 0 after the loop (last SetBarOpen is the final bar; open positions still count)
+            // Equity including the still-open positions valued at the final bar.
+            double floating = 0;
+            foreach (var p in env.OpenPositions)
+            {
+                int dir = p.Type == POSITION_TYPE_BUY ? 1 : -1;
+                double cur = bars[bars.Length - 1].close;
+                floating += (cur - p.OpenPrice) * dir * p.Volume * contract;
+            }
+            equity = env.Balance + floating;
+
+            Console.WriteLine($"bars={bars.Length} from {UnixToText(bars[0].time)} to {UnixToText(bars[bars.Length - 1].time)}  symbol={symbol} period=M{period}");
+            Console.WriteLine($"closed trades={closed}  wins={wins}  losses={closed - wins}  open at end={env.OpenPositions.Count}");
+            Console.WriteLine($"gross profit={gross.ToString("F2", CultureInfo.InvariantCulture)}  gross loss={loss.ToString("F2", CultureInfo.InvariantCulture)}  profit factor={(loss > 0 ? (gross / loss).ToString("F2", CultureInfo.InvariantCulture) : "inf")}");
+            Console.WriteLine($"start balance={balance.ToString("F2", CultureInfo.InvariantCulture)}  final balance={env.Balance.ToString("F2", CultureInfo.InvariantCulture)}  net={net.ToString("F2", CultureInfo.InvariantCulture)}  equity={equity.ToString("F2", CultureInfo.InvariantCulture)}");
+
+            if (outTrades != null)
+            {
+                File.WriteAllLines(outTrades, rows);
+                Console.WriteLine($"trade list -> {outTrades} ({rows.Count - 1} rows)");
+            }
+            else
+            {
+                Console.WriteLine("---- trades ----");
+                foreach (var r in rows) Console.WriteLine(r);
+            }
+            Console.WriteLine($"OK   {Path.GetFileName(file)} backtested");
+            return 0;
+        }
+
+        // Load OHLC bars from a CSV. Accepts a MetaTrader-style export (Date<TAB>Time<TAB>Open..High..Low..Close..) and
+        // a simple "time,open,high,low,close[,volume]" where time is unix seconds or "yyyy.MM.dd[ HH:mm[:ss]]". A
+        // non-numeric first row is treated as a header and skipped. Bars are returned ascending by time.
+        private static MqlRates[] LoadBars(string path)
+        {
+            if (!File.Exists(path)) throw new FileNotFoundException(path);
+            var list = new List<MqlRates>();
+            foreach (var line0 in File.ReadLines(path))
+            {
+                string line = line0.Trim();
+                if (line.Length == 0) continue;
+                var tok = line.Split(new[] { '\t', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                if (tok.Length < 5) continue;
+                int o;
+                long time;
+                bool dateThenTime = LooksLikeDate(tok[0]) && tok.Length >= 6 && LooksLikeTime(tok[1]);
+                if (dateThenTime) { time = ParseTime(tok[0] + " " + tok[1]); o = 2; }
+                else { if (!TryParseTime(tok[0], out time)) continue; o = 1; }
+                if (o + 3 >= tok.Length) continue;   // need open, high, low, close
+                if (!double.TryParse(tok[o], NumberStyles.Any, CultureInfo.InvariantCulture, out double op)) continue;
+                double hi = double.Parse(tok[o + 1], CultureInfo.InvariantCulture);
+                double lo = double.Parse(tok[o + 2], CultureInfo.InvariantCulture);
+                double cl = double.Parse(tok[o + 3], CultureInfo.InvariantCulture);
+                long vol = (o + 4 < tok.Length && long.TryParse(tok[o + 4], NumberStyles.Any, CultureInfo.InvariantCulture, out var v)) ? v : 0;
+                list.Add(new MqlRates { time = time, open = op, high = hi, low = lo, close = cl, tick_volume = vol });
+            }
+            list.Sort((a, b) => a.time.CompareTo(b.time));
+            return list.ToArray();
+        }
+
+        private static bool LooksLikeDate(string s) => s.Length >= 8 && (s.IndexOf('.') >= 0 || s.IndexOf('-') >= 0) && char.IsDigit(s[0]);
+        private static bool LooksLikeTime(string s) => s.IndexOf(':') >= 0 && char.IsDigit(s[0]);
+
+        private static bool TryParseTime(string s, out long unix)
+        {
+            if (long.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out unix) && s.IndexOf('.') < 0 && s.IndexOf('-') < 0 && s.IndexOf(':') < 0)
+                return true;
+            try { unix = ParseTime(s); return true; } catch { unix = 0; return false; }
+        }
+
+        // Parse "yyyy.MM.dd[ HH:mm[:ss]]" (or '-' separators) as UTC and return MetaTrader datetime (unix seconds).
+        private static long ParseTime(string s)
+        {
+            s = s.Trim().Replace('.', '-');   // 2024-01-02[ 00:00]
+            var dt = DateTime.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+            return (long)(dt - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        }
+
+        private static string UnixToText(long unix) =>
+            new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(unix).ToString("yyyy.MM.dd HH:mm", CultureInfo.InvariantCulture);
 
         // Reduce one diagnostic to a stable bucket key: the parser limit, the C# error code with the offending name,
         // or the trimmed parse message.
