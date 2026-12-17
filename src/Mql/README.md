@@ -43,6 +43,14 @@ MetaTrader as a custom symbol with those exact ticks imported (`MTx\MT5\Scripts\
 ticks, so the comparison is on ticks, not bars. `tools/MqlCorpus` collects freely obtainable EAs (MQL5 CodeBase,
 GitHub) into a working folder outside the repository, the way `tools/PineCorpus` does for Pine.
 
+It is built in two fidelity stages. **First (done): "open prices only".** The standalone backtest host (Status below)
+runs an EA on bars and `tools/mql_diff.py` compares its trade list against MetaTrader 5 run in "open prices only" mode;
+to remove any bar-aggregation doubt the exact MT5 bars are taken with `tools/BarDump.mq5` and fed to our host, so both
+sides use byte-identical bars. **Then: "every tick based on real ticks" (Model 4).** The full-fidelity target replays
+the same imported ticks on both sides (the ticks-parity paragraph above), which most intrabar-sensitive EAs need; the
+host grows a tick-replay model to match it. A construct the host cannot execute faithfully is still refused, never
+silently approximated.
+
 ## MT4 vs MT5
 
 Both are compiled by the same front end, with the version taken from the file extension (`.mq4` / `.mq5`) and the
@@ -117,10 +125,27 @@ Under construction (started 2026-12-16).
   dispatch, `Print`/`Comment`, `_Symbol`/`_Period`, a starter built-in set), the `IMqlEnvironment` the host attaches,
   and the market enums/constants. `src/Mql/examples/mini.mq5` compiles through the whole pipeline and runs:
   `tests/MqlCompiler.RunTest` drives `OnInit`/`OnTick`/`OnDeinit` with synthetic ticks.
-- **Next:** grow the runtime's built-in set (indicators via Lean, the trade functions and `CTrade`, `MqlRates`/
-  `CopyRates`/`CopyBuffer`) and the emitter (classes, dynamic arrays, `#include` resolution) to carry the real example
-  EAs; the broker emulator with MT5 fill/position rules; the Lean host (`MqlExpertAlgorithm : QCAlgorithm`) and
-  launcher; then the first EA checked trade-for-trade against the MT5 tester on identical Dukascopy ticks.
+- **Backtest host with a broker emulator — done (standalone); an EA produces a real trade list on bars.**
+  `tests/MqlCompiler.RunTest/MqlBacktestEnvironment.cs` is an `IMqlEnvironment` that serves real OHLC bars and emulates
+  the broker, so a compiled EA trades deterministically — the EA side of the differential test. Run it with
+  `MqlCompiler.RunTest --backtest --bars <csv> [--out trades.csv] [--mql-symbol|--mql-period|--digits|--spread|`
+  `--contract|--balance|--warmup]`; it prints the trade list and a summary (closed trades, wins/losses, gross, profit
+  factor, balance, equity). Fidelity model: MetaTrader 5 **"open prices only"** — per bar the quote is the open, `OnTick`
+  fires once, then the bar's O→H→L→C path fills any stop-loss / take-profit at the level; the forming bar shows only its
+  open and `tick_volume` 1, so an EA that gates on the first tick of a new bar behaves as in MT5. Hedging account; market
+  orders through `CTrade`; a real moving-average handle (SMA/EMA/SMMA/LWMA) is computed from the bars, the other
+  indicator handles still return the current price. Verified: `examples/btsmoke.mq5` (always in the market, fixed SL/TP)
+  runs 71 round trips with correct level fills and spread; the MetaQuotes Moving Average sample trades its MA crossover
+  with real `iMA` values and money-managed lots.
+- **Differential-test tooling — done.** `tools/mql_diff.py` compares our host's trade list against MetaTrader 5's for the
+  same EA on the same bars (exit 0 = identical within tolerance); it reads a round-trip CSV (ours, NsHost `_trades.csv`,
+  or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
+  the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars.
+- **Next:** the MT5 reference run for the first case (the Moving Average sample, MT5 "open prices only"), coordinated
+  with "MT4/MT5 (Server2)", then iterate the fill model until trade-identical and scale to the collected corpus; grow the
+  real indicator set (RSI/MACD/Stochastic/CCI/Bands) so indicator EAs trade faithfully; a tick-replay fidelity model to
+  match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
+  (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.
 
 Reference semantics and the MT5 tester are owned by "MT4/MT5 (Server2)".
 
