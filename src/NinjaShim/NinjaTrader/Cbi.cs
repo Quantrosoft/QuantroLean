@@ -158,6 +158,110 @@ namespace NinjaTrader.Cbi
       public System.Collections.ObjectModel.Collection<Order> Orders { get; } = new System.Collections.ObjectModel.Collection<Order>();
       public System.Collections.ObjectModel.Collection<Position> Positions { get; } = new System.Collections.ObjectModel.Collection<Position>();
       public void Flatten(System.Collections.Generic.ICollection<Instrument> instruments) { }
+
+      // ---- [NO-ACCOUNT-ORDERS] the account's own order API (the platform's signatures, read by reflection) ------
+      // A script can build orders on an account and submit them itself, outside the strategy's order methods (trade
+      // copiers send them to further accounts). Building the order object works; routing it does not: the shim's
+      // backtest knows only the strategy's own orders, and how the platform treats account orders of a strategy in a
+      // backtest is not measured. Submit, Change, Cancel and CancelAllOrders throw with a clear message instead of
+      // doing nothing (the host records it as an exception of the strategy's event handler).
+
+      // Scripts subscribe to the account's update events; the shim never raises them (no account orders are routed).
+#pragma warning disable CS0067
+      public event EventHandler<OrderEventArgs> OrderUpdate;
+      public event EventHandler<ExecutionEventArgs> ExecutionUpdate;
+      public event EventHandler<PositionEventArgs> PositionUpdate;
+      public event EventHandler<AccountItemEventArgs> AccountItemUpdate;
+#pragma warning restore CS0067
+
+      public Order CreateOrder(Instrument instrument, OrderAction action, OrderType orderType, TimeInForce timeInForce,
+         int quantity, double limitPrice, double stopPrice, string oco, string name, CustomOrder customOrder)
+         => NewOrder(instrument, action, orderType, timeInForce, quantity, limitPrice, stopPrice, oco, name);
+
+      public Order CreateOrder(Instrument instrument, OrderAction action, OrderType orderType, OrderEntry orderEntry,
+         TimeInForce timeInForce, int quantity, double limitPrice, double stopPrice, string oco, string name,
+         DateTime gtd, CustomOrder customOrder)
+         => NewOrder(instrument, action, orderType, timeInForce, quantity, limitPrice, stopPrice, oco, name);
+
+      public Order CreateOrder(Instrument instrument, OrderAction action, OrderType orderType, OrderEntry orderEntry,
+         TimeInForce timeInForce, int quantity, double limitPrice, double stopPrice, int filled, double averageFillPrice,
+         OrderState initialOrderState, string initialOrderId, DateTime time, string oco, string name, DateTime gtd,
+         string comment, DateTime statementDate, CustomOrder customOrder, bool raiseOrderUpdate, long id = -1)
+      {
+         var order = NewOrder(instrument, action, orderType, timeInForce, quantity, limitPrice, stopPrice, oco, name);
+         order.Filled = filled;
+         order.AverageFillPrice = averageFillPrice;
+         order.OrderState = initialOrderState;
+         order.OrderId = initialOrderId;
+         order.Time = time;
+         return order;
+      }
+
+      public void Submit(System.Collections.Generic.IEnumerable<Order> orders) => throw NotRouted("Submit");
+      public void Change(System.Collections.Generic.IEnumerable<Order> orders) => throw NotRouted("Change");
+      public void Cancel(System.Collections.Generic.IEnumerable<Order> orders) => throw NotRouted("Cancel");
+      public void CancelAllOrders(Instrument instrument) => throw NotRouted("CancelAllOrders");
+
+      private Order NewOrder(Instrument instrument, OrderAction action, OrderType orderType, TimeInForce timeInForce,
+         int quantity, double limitPrice, double stopPrice, string oco, string name)
+         => new Order
+         {
+            Instrument = instrument, OrderAction = action, OrderType = orderType, TimeInForce = timeInForce,
+            Quantity = quantity, LimitPrice = limitPrice, StopPrice = stopPrice, Oco = oco, Name = name,
+            Account = this, OrderState = OrderState.Initialized,
+         };
+
+      private static NotSupportedException NotRouted(string method)
+         => new NotSupportedException(
+            $"[SHIM] Account.{method}: orders a script submits on an account itself, outside the strategy's order "
+            + "methods, are not routed in a backtest [NO-ACCOUNT-ORDERS]. No fallback.");
+   }
+
+   /// <summary>Whether an order was placed by a script or by hand.</summary>
+   public enum OrderEntry { Automated, Manual }
+
+   /// <summary>A broker-specific order type extension; scripts pass null.</summary>
+   public class CustomOrder { }
+
+   public class OrderEventArgs : EventArgs
+   {
+      public double AverageFillPrice { get; set; }
+      public string Comment { get; set; }
+      public ErrorCode Error { get; set; }
+      public int Filled { get; set; }
+      public double LimitPrice { get; set; }
+      public Order Order { get; set; }
+      public string OrderId { get; set; }
+      public OrderState OrderState { get; set; }
+      public int Quantity { get; set; }
+      public double StopPrice { get; set; }
+      public DateTime Time { get; set; }
+      public string ServerName { get; set; }
+      public DateTime StatementDate { get; set; }
+   }
+
+   public class ExecutionEventArgs : EventArgs
+   {
+      public Exchange Exchange { get; set; }
+      public Execution Execution { get; set; }
+      public string ExecutionId { get; set; }
+      public bool IsSod { get; set; }
+      public MarketPosition MarketPosition { get; set; }
+      public Data.Operation Operation { get; set; }
+      public string OrderId { get; set; }
+      public double Price { get; set; }
+      public int Quantity { get; set; }
+      public DateTime StatementDate { get; set; }
+      public DateTime Time { get; set; }
+   }
+
+   public class PositionEventArgs : EventArgs
+   {
+      public double AveragePrice { get; set; }
+      public MarketPosition MarketPosition { get; set; }
+      public Data.Operation Operation { get; set; }
+      public Position Position { get; set; }
+      public int Quantity { get; set; }
    }
 
    public enum AccountItem

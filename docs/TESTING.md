@@ -612,7 +612,11 @@ the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript 
 NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which
 and why), the Draw methods of the stock drawing tools come in as generated stubs, and the same file sandbox and
 refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/<sha256>`) adds .cs files of the strategy's own repository
-(its indicators, enums, helpers); one of them that does not compile is left out (`deps_dropped`). Each strategy class
+(its indicators, enums, helpers); one of them that does not compile is left out (`deps_dropped`). A repository file
+with a type or member that is already there (in the shim, a stock file or another repository file - a repository's
+stub of the platform's types, for example) is left out before any stock file; a stock file goes only when the corpus
+file itself has its own copy of its type [STOCK-BEFORE-DEPS]. `clashes` in the compile report lists the first
+duplicates of every round. Each strategy class
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
 file speaks of the Nasdaq).
 
@@ -620,7 +624,12 @@ A strategy's own `Series<T>` (`new Series<double>(this)`) grows with the strateg
 invalid until written [STRATEGY-SERIES-SYNC]; `AddPlot` on a strategy adds a `Values` series of the same kind
 [STRATEGY-PLOTS]. `Series<T>` lies in `NinjaTrader.NinjaScript` as in NinjaTrader 8. `Bars.IsLastBarOfSession` flags a
 bar whose close stamp reaches its session end (a shortened trading day has none); `Bars.BarsSinceNewTradingDay` and
-`Bars.IsFirstBarOfSessionByIndex` follow the same session of a bar. Check with a strategy that writes a series every
+`Bars.IsFirstBarOfSessionByIndex` follow the same session of a bar. `Account.CreateOrder` builds an order object;
+`Account.Submit`, `Change`, `Cancel` and `CancelAllOrders` (a script's own orders on an account, outside the strategy's
+order methods, e.g. a trade copier's) throw a `[NO-ACCOUNT-ORDERS]` exception - the backtest routes only the strategy's
+own orders; the run records it under `strategy_exceptions`. Check with a strategy that creates an order on its account
+and trades with its own order methods (runs, trades) and one that submits the order (`strategy_exceptions` 1 with that
+message, no trade). Check with a strategy that writes a series every
 second bar and prints `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
 

@@ -98,12 +98,27 @@ namespace QuantroLean.Tools.NinjaCorpus
             CSharpCompilation Build() =>
                 ResourceLiterals(Compile(output, shim.Concat(stock.Values).Concat(deps.Values).Append(tree), references));
             var compilation = Build();
-            // a corpus file with its own copy of a stock type: the stock file goes; two copies among the repository
-            // files or one beside the corpus file: the repository file goes
-            for (var round = 0; round < 6; round++)
+            var clashLog = new List<string>();
+            // [STOCK-BEFORE-DEPS] a repository file with a type or member that is already there (in the shim, a stock
+            // file, another repository file or the corpus file) goes first, one per round, the last in order: on
+            // the platform the stock files always sit beside the repository's files, so a repository copy of a stock
+            // type (a stub of the platform's types for building outside it) never compiled there. Only when no
+            // repository file clashes any more does a clashing stock file go: then the corpus file has its own copy.
+            // Until 17.12.2026 a clash that named a stock file took the stock file out first; a repository stub of
+            // the platform's types took 103 stock indicators with it, and the corpus file then missed SMA.
+            for (var round = 0; round < 10; round++)
             {
-                var clash = compilation.GetDiagnostics()
+                var duplicates = compilation.GetDiagnostics()
                     .Where(d => d.Severity == DiagnosticSeverity.Error && s_duplicateIds.Contains(d.Id))
+                    .ToList();
+                foreach (var d in duplicates.Take(5))
+                    clashLog.Add($"round {round}: {d.Id} " + string.Join(" + ", new[] { d.Location }
+                        .Concat(d.AdditionalLocations)
+                        .Select(l => l.SourceTree?.FilePath == null ? "?" : l.SourceTree.FilePath == file ? "(file)"
+                            : stock.ContainsKey(l.SourceTree.FilePath) ? "stock " + Path.GetFileName(l.SourceTree.FilePath)
+                            : deps.ContainsKey(l.SourceTree.FilePath) ? "dep " + DepName(l.SourceTree.FilePath)
+                            : "shim " + Path.GetFileName(l.SourceTree.FilePath))) + ": " + d.GetMessage());
+                var clash = duplicates
                     .SelectMany(d => new[] { d.Location }.Concat(d.AdditionalLocations))
                     .Select(l => l.SourceTree?.FilePath)
                     .Where(p => p != null && (stock.ContainsKey(p) || deps.ContainsKey(p)))
@@ -111,19 +126,20 @@ namespace QuantroLean.Tools.NinjaCorpus
                     .ToList();
                 if (clash.Count == 0)
                     break;
-                var stockClash = clash.Where(stock.ContainsKey).ToList();
-                foreach (var path in stockClash)
+                var depClash = clash.Where(deps.ContainsKey).OrderBy(p => p, StringComparer.Ordinal).ToList();
+                if (depClash.Count > 0)
                 {
-                    stock.Remove(path);
-                    dropped.Add(Path.GetFileName(path));
-                }
-                if (stockClash.Count == 0)
-                {
-                    // one repository file per round, the last in order: the other copy stays
-                    var last = clash.Where(deps.ContainsKey).OrderBy(p => p, StringComparer.Ordinal).Last();
+                    // one repository file per round, the last in order: another copy among them stays
+                    var last = depClash.Last();
                     deps.Remove(last);
                     depsDropped.Add(DepName(last) + " (duplicate type)");
                 }
+                else
+                    foreach (var path in clash.Where(stock.ContainsKey))
+                    {
+                        stock.Remove(path);
+                        dropped.Add(Path.GetFileName(path));
+                    }
                 compilation = Build();
             }
             // a repository file that does not compile against the shim goes (the corpus file then shows what it misses)
@@ -203,6 +219,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                 ["stock_files"] = stock.Count,
                 ["deps"] = deps.Keys.Select(DepName).ToList(),
                 ["deps_dropped"] = depsDropped,
+                ["clashes"] = clashLog,
                 ["sandbox_io"] = sandboxed,
                 ["strategies"] = strategies,
             };

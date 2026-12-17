@@ -36,6 +36,10 @@ namespace NinjaTrader.Core
       public static string InstallDir { get; set; } = "";
       public static string TradingTimeZoneInfo_DisplayName { get; set; } = "UTC";
 
+      /// <summary>The latest date the platform uses (its value, read by reflection), e.g. as the
+      /// good-till date of an order without one (MinDate: BarsTypeSurface.cs).</summary>
+      public static readonly DateTime MaxDate = new DateTime(2099, 12, 1);
+
       // NT8 source uses `Globals.GeneralOptions.TimeZoneInfo` — namespace
       // pattern, single nested object holding general-options config.
       public static GeneralOptionsBundle GeneralOptions { get; } = new();
