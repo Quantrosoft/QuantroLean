@@ -125,26 +125,36 @@ Under construction (started 2026-12-16).
   dispatch, `Print`/`Comment`, `_Symbol`/`_Period`, a starter built-in set), the `IMqlEnvironment` the host attaches,
   and the market enums/constants. `src/Mql/examples/mini.mq5` compiles through the whole pipeline and runs:
   `tests/MqlCompiler.RunTest` drives `OnInit`/`OnTick`/`OnDeinit` with synthetic ticks.
-- **Backtest host with a broker emulator — done (standalone); an EA produces a real trade list on bars.**
+- **Backtest host with a broker emulator — done; an EA produces a real trade list on bars, trade-for-trade matched to MT5.**
   `tests/MqlCompiler.RunTest/MqlBacktestEnvironment.cs` is an `IMqlEnvironment` that serves real OHLC bars and emulates
   the broker, so a compiled EA trades deterministically — the EA side of the differential test. Run it with
-  `MqlCompiler.RunTest --backtest --bars <csv> [--out trades.csv] [--mql-symbol|--mql-period|--digits|--spread|`
-  `--contract|--balance|--warmup]`; it prints the trade list and a summary (closed trades, wins/losses, gross, profit
-  factor, balance, equity). Fidelity model: MetaTrader 5 **"open prices only"** — per bar the quote is the open, `OnTick`
-  fires once, then the bar's O→H→L→C path fills any stop-loss / take-profit at the level; the forming bar shows only its
-  open and `tick_volume` 1, so an EA that gates on the first tick of a new bar behaves as in MT5. Hedging account; market
-  orders through `CTrade`; a real moving-average handle (SMA/EMA/SMMA/LWMA) is computed from the bars, the other
-  indicator handles still return the current price. Verified: `examples/btsmoke.mq5` (always in the market, fixed SL/TP)
-  runs 71 round trips with correct level fills and spread; the MetaQuotes Moving Average sample trades its MA crossover
-  with real `iMA` values and money-managed lots.
+  `MqlCompiler.RunTest --backtest --bars <csv> [--out trades.csv] [--deals deals.csv] [--from D] [--to D] [--close-at-end]`
+  `[--mql-symbol|--mql-period|--digits|--spread|--contract|--balance|--warmup]` (`--ma-probe <time>` dumps the SMA at a
+  bar for diagnosis); it prints the trade list and a summary (closed trades, wins/losses, gross, profit factor, balance,
+  equity). Fidelity model: MetaTrader 5 **"open prices only"** — per bar the quote is the open, `OnTick` fires once, then
+  the bar's O→H→L→C path fills any stop-loss / take-profit at the level; the forming bar shows only its open and
+  `tick_volume` 1, so an EA that gates on the first tick of a new bar behaves as in MT5. The rules below were measured on
+  the GBE EURUSD reference: hedging account; a sell fills at the bar open (Bid), a buy at the open plus the bar's spread
+  (Ask), and a spread-0 bar carries the last non-zero spread forward; the trade session is Mon–Fri and opens in the first
+  five minutes of the server day are refused ("market closed"); at the end of the test the open position is closed at the
+  last Close; each deal's profit is rounded to the account currency's cents, so an EA that sizes from its own deal history
+  counts the same wins and losses MT5 does. A moving-average handle (SMA/EMA/SMMA/LWMA, `iMA`) is computed from the bars —
+  the SMA by MetaTrader's own carried-forward recurrence (`SimpleMAOnBuffer`, seed then `prev + (new − dropped)/period`),
+  not a fresh window sum, so its last floating-point bit matches MT5 at an exact price-vs-MA tie; the other indicator
+  handles still return the current price. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the
+  emulator's open / SL / TP / trade-list path.
+- **Differential test — PASSES for the first real EA.** The MetaQuotes **Moving Average** sample, run on MT5's own EURUSD
+  M1 bars (dumped with `BarDump`, January 2024, warm-up history from 2023), is **trade-for-trade identical** to
+  MetaTrader 5: all 1410 round trips match in time, type, price, volume and profit (`mql_diff` VERDICT IDENTICAL), net
+  −351.24 against MT5's −351.24 (the ≈0.83 balance gap is swap, which MT5 posts outside the profit column). The MT5
+  reference (2820 deals and the measured fill rules) came from "MT4/MT5 (Server2)".
 - **Differential-test tooling — done.** `tools/mql_diff.py` compares our host's trade list against MetaTrader 5's for the
   same EA on the same bars (exit 0 = identical within tolerance); it reads a round-trip CSV (ours, NsHost `_trades.csv`,
   or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
   the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars.
-- **Next:** the MT5 reference run for the first case (the Moving Average sample, MT5 "open prices only"), coordinated
-  with "MT4/MT5 (Server2)", then iterate the fill model until trade-identical and scale to the collected corpus; grow the
-  real indicator set (RSI/MACD/Stochastic/CCI/Bands) so indicator EAs trade faithfully; a tick-replay fidelity model to
-  match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
+- **Next:** scale the differential test to the collected MQL corpus (one EA at a time through both engines on the same
+  bars); grow the real indicator set (RSI/MACD/Stochastic/CCI/Bands) so indicator EAs trade faithfully; a tick-replay
+  fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
   (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.
 
 Reference semantics and the MT5 tester are owned by "MT4/MT5 (Server2)".

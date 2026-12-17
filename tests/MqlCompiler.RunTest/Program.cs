@@ -55,6 +55,7 @@ namespace QuantroLean.Mql.RunTest
             string? barsCsv = null, outTrades = null, mqlSymbol = "EURUSD";
             int mqlPeriod = 1, digits = 5, spreadPts = 10, warmup = 0;
             double contract = 100000.0, balance = 10000.0;
+            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--dump") dump = true;
@@ -71,11 +72,39 @@ namespace QuantroLean.Mql.RunTest
                 else if (args[i] == "--contract" && i + 1 < args.Length) contract = double.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (args[i] == "--balance" && i + 1 < args.Length) balance = double.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (args[i] == "--warmup" && i + 1 < args.Length) warmup = int.Parse(args[++i]);
+                else if (args[i] == "--from" && i + 1 < args.Length) fromStr = args[++i];
+                else if (args[i] == "--to" && i + 1 < args.Length) toStr = args[++i];
+                else if (args[i] == "--close-at-end") closeAtEnd = true;
+                else if (args[i] == "--ma-probe" && i + 1 < args.Length) maProbe = args[++i];
+                else if (args[i] == "--deals" && i + 1 < args.Length) dealsOut = args[++i];
                 else if (args[i] == "--sample" && i + 1 < args.Length) sample = int.Parse(args[++i]);
                 else if (args[i] == "--limit" && i + 1 < args.Length) limit = int.Parse(args[++i]);
                 else if (args[i] == "--filter" && i + 1 < args.Length) filter = args[++i];
                 else if (args[i] == "--ticks" && i + 1 < args.Length) ticks = int.Parse(args[++i]);
                 else file = args[i];
+            }
+            if (maProbe != null)
+            {
+                if (barsCsv == null) { Console.Error.WriteLine("--ma-probe needs --bars"); return 2; }
+                MqlRates[] pbars;
+                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                long tt = ParseTime(maProbe);
+                int ci = Array.FindIndex(pbars, b => b.time == tt);
+                if (ci < 0) { Console.Error.WriteLine($"bar {maProbe} not found"); return 2; }
+                var penv = new MqlBacktestEnvironment(mqlSymbol, mqlPeriod, pbars, digits, spreadPts, contract, balance);
+                int h = penv.MovingAverageHandle(mqlSymbol, mqlPeriod, 12, 6, 0, 1); // SMA, PRICE_CLOSE
+                Console.WriteLine("time              ma(R)                 o(R)             c(R)             SELLopen BUYopen");
+                for (int idx = ci - 4; idx <= ci + 2 && idx < pbars.Length; idx++)
+                {
+                    if (idx < 0) continue;
+                    penv.SetBarOpen(idx);
+                    double[] ma = null; penv.CopyBuffer(h, 0, 0, 1, ref ma);
+                    MqlRates[] rt = null; penv.CopyRates(mqlSymbol, mqlPeriod, 0, 2, ref rt);
+                    bool sell = rt[0].open > ma[0] && rt[0].close < ma[0];
+                    bool buy = rt[0].open < ma[0] && rt[0].close > ma[0];
+                    Console.WriteLine($"{UnixToText(pbars[idx].time)}  {ma[0].ToString("R", CultureInfo.InvariantCulture),-20}  {rt[0].open.ToString("R", CultureInfo.InvariantCulture),-15}  {rt[0].close.ToString("R", CultureInfo.InvariantCulture),-15}  {sell,-8} {buy}");
+                }
+                return 0;
             }
             if (file == null)
             {
@@ -112,7 +141,7 @@ namespace QuantroLean.Mql.RunTest
             if (backtest)
             {
                 if (barsCsv == null) { Console.Error.WriteLine("--backtest needs --bars <csv>"); compiled.Unload(); return 2; }
-                return RunBacktest(compiled, file, barsCsv, mqlSymbol, mqlPeriod, digits, spreadPts, contract, balance, warmup, outTrades);
+                return RunBacktest(compiled, file, barsCsv, mqlSymbol, mqlPeriod, digits, spreadPts, contract, balance, warmup, outTrades, fromStr, toStr, closeAtEnd, dealsOut);
             }
 
             var ea = compiled.Factory!();
@@ -225,32 +254,43 @@ namespace QuantroLean.Mql.RunTest
         // MT5 "open prices only": per bar the quote is the open, OnTick fires once, then the bar's O->H->L->C path is
         // played for SL/TP. This is the EA side of the differential test against MetaTrader 5 (same EA, same bars).
         private static int RunBacktest(CompiledExpert compiled, string file, string barsCsv, string symbol, int period,
-            int digits, int spreadPts, double contract, double balance, int warmup, string? outTrades)
+            int digits, int spreadPts, double contract, double balance, int warmup, string? outTrades,
+            string? fromStr = null, string? toStr = null, bool closeAtEnd = false, string? dealsOut = null)
         {
             MqlRates[] bars;
             try { bars = LoadBars(barsCsv, period); }
             catch (Exception ex) { Console.Error.WriteLine($"bars: {ex.Message}"); compiled.Unload(); return 2; }
             if (bars.Length < 2) { Console.Error.WriteLine($"bars: only {bars.Length} loaded from {barsCsv}"); compiled.Unload(); return 2; }
 
+            // OnTick fires only over [from, to) (bar open time); bars before `from` stay loaded as indicator warm-up,
+            // exactly as the MT5 tester loads history before FromDate. Without --from/--to the whole series is in range
+            // (minus the plain --warmup skip).
+            int startIdx = Math.Min(Math.Max(0, warmup), bars.Length - 1);
+            int endIdx = bars.Length;
+            if (fromStr != null) { long f = ParseTime(fromStr); startIdx = Array.FindIndex(bars, b => b.time >= f); if (startIdx < 0) startIdx = bars.Length; }
+            if (toStr != null) { long t = ParseTime(toStr); int e = Array.FindIndex(bars, b => b.time >= t); endIdx = e < 0 ? bars.Length : e; }
+            if (startIdx >= endIdx) { Console.Error.WriteLine($"bars: no bar in range [{fromStr},{toStr}) (startIdx={startIdx} endIdx={endIdx})"); compiled.Unload(); return 2; }
+
             var env = new MqlBacktestEnvironment(symbol, period, bars, digits, spreadPts, contract, balance);
             var ea = compiled.Factory!();
             int init;
-            int start = Math.Min(Math.Max(0, warmup), bars.Length - 1);
             try
             {
                 ea.Attach(env);
-                env.SetBarOpen(start);
+                env.SetBarOpen(startIdx);
                 init = ea.DispatchInit();
                 Console.WriteLine($"OnInit returned {init}");
                 if (init != MqlConstants.INIT_SUCCEEDED)
                 { Console.Error.WriteLine($"FAIL OnInit did not return INIT_SUCCEEDED ({init})"); return 1; }
 
-                for (int i = start; i < bars.Length; i++)
+                for (int i = startIdx; i < endIdx; i++)
                 {
                     env.SetBarOpen(i);        // quote = bar open
                     ea.DispatchTick();         // the EA acts at the open
                     env.PlayBarExtremes(i);    // then the bar's high/low/close fill any SL/TP
                 }
+                // MT5 closes any open position at the end of the test, at 23:59:59 of the last bar, at its Close.
+                if (closeAtEnd) env.CloseAllAtEnd(bars[endIdx - 1].close, bars[endIdx - 1].time + ((period <= 0 ? 1 : period) * 60L - 1));
                 ea.DispatchDeinit(0);
             }
             catch (Exception ex)
@@ -281,21 +321,36 @@ namespace QuantroLean.Mql.RunTest
             }
 
             double net = env.Balance - balance;
-            double equity = env.Balance;   // floating is 0 after the loop (last SetBarOpen is the final bar; open positions still count)
-            // Equity including the still-open positions valued at the final bar.
+            // Equity including any still-open positions valued at the last in-range bar's close.
             double floating = 0;
             foreach (var p in env.OpenPositions)
             {
                 int dir = p.Type == POSITION_TYPE_BUY ? 1 : -1;
-                double cur = bars[bars.Length - 1].close;
+                double cur = bars[endIdx - 1].close;
                 floating += (cur - p.OpenPrice) * dir * p.Volume * contract;
             }
-            equity = env.Balance + floating;
+            double equity = env.Balance + floating;
 
-            Console.WriteLine($"bars={bars.Length} from {UnixToText(bars[0].time)} to {UnixToText(bars[bars.Length - 1].time)}  symbol={symbol} period=M{period}");
+            Console.WriteLine($"bars={bars.Length} range [{UnixToText(bars[startIdx].time)} .. {UnixToText(bars[endIdx - 1].time)}]  symbol={symbol} period=M{period}");
             Console.WriteLine($"closed trades={closed}  wins={wins}  losses={closed - wins}  open at end={env.OpenPositions.Count}");
             Console.WriteLine($"gross profit={gross.ToString("F2", CultureInfo.InvariantCulture)}  gross loss={loss.ToString("F2", CultureInfo.InvariantCulture)}  profit factor={(loss > 0 ? (gross / loss).ToString("F2", CultureInfo.InvariantCulture) : "inf")}");
             Console.WriteLine($"start balance={balance.ToString("F2", CultureInfo.InvariantCulture)}  final balance={env.Balance.ToString("F2", CultureInfo.InvariantCulture)}  net={net.ToString("F2", CultureInfo.InvariantCulture)}  equity={equity.ToString("F2", CultureInfo.InvariantCulture)}");
+
+            if (dealsOut != null)
+            {
+                var drows = new List<string> { "time,type,direction,volume,price,profit,position_id" };
+                foreach (var d in env.Deals)
+                    drows.Add(string.Join(",",
+                        new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(d.Time).ToString("yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture),
+                        d.Type == DEAL_TYPE_BUY ? "buy" : "sell",
+                        d.Entry == DEAL_ENTRY_IN ? "in" : "out",
+                        d.Volume.ToString(CultureInfo.InvariantCulture),
+                        d.Price.ToString(fmtP, CultureInfo.InvariantCulture),
+                        d.Profit.ToString("F2", CultureInfo.InvariantCulture),
+                        d.PositionId.ToString(CultureInfo.InvariantCulture)));
+                File.WriteAllLines(dealsOut, drows);
+                Console.WriteLine($"deals -> {dealsOut} ({drows.Count - 1} rows)");
+            }
 
             if (outTrades != null)
             {
@@ -326,7 +381,7 @@ namespace QuantroLean.Mql.RunTest
             var lines = File.ReadAllLines(path);
             int first = 0;
             // header?
-            int di = -1, ti = -1, tod = -1, oi = -1, hi = -1, li = -1, ci = -1, vi = -1; bool endTime = false, haveHeader = false;
+            int di = -1, ti = -1, tod = -1, oi = -1, hi = -1, li = -1, ci = -1, vi = -1, spi = -1, rvi = -1; bool endTime = false, haveHeader = false;
             if (lines.Length > 0)
             {
                 var h = lines[0].Split(sep, StringSplitOptions.RemoveEmptyEntries);
@@ -340,6 +395,8 @@ namespace QuantroLean.Mql.RunTest
                         case "low": li = j; haveHeader = true; break;
                         case "close": ci = j; haveHeader = true; break;
                         case "volume": case "tickvol": case "tick_volume": case "vol": if (vi < 0) vi = j; haveHeader = true; break;
+                        case "spread": spi = j; haveHeader = true; break;
+                        case "real_volume": case "realvol": case "real_vol": rvi = j; haveHeader = true; break;
                         case "date": di = j; haveHeader = true; break;
                         case "time": if (di >= 0) tod = j; else ti = j; haveHeader = true; break;
                         case "datetime": ti = j; haveHeader = true; break;
@@ -368,7 +425,9 @@ namespace QuantroLean.Mql.RunTest
                     double hlo = double.Parse(tok[li], CultureInfo.InvariantCulture);
                     double hcl = double.Parse(tok[ci], CultureInfo.InvariantCulture);
                     long hvol = (vi >= 0 && vi < tok.Length && long.TryParse(tok[vi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hv)) ? hv : 0;
-                    list.Add(new MqlRates { time = time - shift, open = hop, high = hhi, low = hlo, close = hcl, tick_volume = hvol });
+                    int hsp = (spi >= 0 && spi < tok.Length && int.TryParse(tok[spi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hs)) ? hs : 0;
+                    long hrv = (rvi >= 0 && rvi < tok.Length && long.TryParse(tok[rvi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hr)) ? hr : 0;
+                    list.Add(new MqlRates { time = time - shift, open = hop, high = hhi, low = hlo, close = hcl, tick_volume = hvol, spread = hsp, real_volume = hrv });
                     continue;
                 }
                 if (tok.Length < 5) continue;
@@ -400,7 +459,11 @@ namespace QuantroLean.Mql.RunTest
         // Parse "yyyy.MM.dd[ HH:mm[:ss]]" (or '-' separators) as UTC and return MetaTrader datetime (unix seconds).
         private static long ParseTime(string s)
         {
-            s = s.Trim().Replace('.', '-');   // 2024-01-02[ 00:00]
+            s = s.Trim();
+            int c = s.LastIndexOf(':');
+            int dot = s.LastIndexOf('.');
+            if (c >= 0 && dot > c) s = s.Substring(0, dot);   // strip ".fff" fractional seconds (e.g. 00:01:00.000)
+            s = s.Replace('.', '-');   // 2024-01-02[ 00:00]
             var dt = DateTime.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
             return (long)(dt - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
         }

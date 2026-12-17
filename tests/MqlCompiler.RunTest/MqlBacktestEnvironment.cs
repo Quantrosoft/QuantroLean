@@ -54,7 +54,9 @@ namespace QuantroLean.Mql.RunTest
         private readonly int _period;          // timeframe in minutes (PERIOD_M1 == 1)
         private readonly double _point;        // one point in price (5-digit forex: 0.00001)
         private readonly int _digits;
-        private readonly double _spreadPrice;  // fixed spread in price (spreadPoints * point)
+        private readonly double _spreadPrice;  // fixed spread in price (spreadPoints * point), used when the bars carry no spread
+        private readonly int[] _effSpreadPts;  // per-bar effective spread in points: the bar's own, or the last non-zero before it
+        private readonly bool _useBarSpread;   // true when at least one bar carries a spread (then _effSpreadPts drives Ask)
         private readonly double _contractSize; // units per 1.0 lot (forex 100000)
         private readonly double _startBalance;
 
@@ -109,6 +111,19 @@ namespace QuantroLean.Mql.RunTest
             _contractSize = contractSize;
             _startBalance = startBalance;
             _balance = startBalance;
+
+            // MT5 fills a buy at the Ask = bar open + the bar's spread; a bar with spread 0 uses the last non-zero
+            // spread before it (measured on the GBE EURUSD reference, "MT4/MT5 (Server2)"). When no bar carries a
+            // spread (synthetic bars without the column) the fixed spreadPoints is used instead.
+            _effSpreadPts = new int[_bars.Length];
+            int carry = spreadPoints;
+            bool any = false;
+            for (int i = 0; i < _bars.Length; i++)
+            {
+                if (_bars[i].spread > 0) { carry = _bars[i].spread; any = true; }
+                _effSpreadPts[i] = carry;
+            }
+            _useBarSpread = any;
         }
 
         // ---- backtest stepping (called by the driver) ---------------------------------------------------------------
@@ -158,7 +173,7 @@ namespace QuantroLean.Mql.RunTest
                 else
                 {
                     // sell exits at ask; SL above, TP below
-                    double ask = price + _spreadPrice;
+                    double ask = price + SpreadPrice;
                     if (p.Sl > 0 && ask >= p.Sl) hit = p.Sl;
                     else if (p.Tp > 0 && ask <= p.Tp) hit = p.Tp;
                 }
@@ -166,12 +181,25 @@ namespace QuantroLean.Mql.RunTest
             }
         }
 
-        /// <summary>At the end of the run: leave open positions open (MT5 does not auto-close).</summary>
-        public void Finish() { }
+        /// <summary>At the end of the test MT5 closes every open position at the last bar's Close (comment "end of
+        /// test"). The driver calls this after the in-range loop with that price and 23:59:59 of the last bar.</summary>
+        public void CloseAllAtEnd(double price, long time)
+        {
+            for (int k = _positions.Count - 1; k >= 0; k--) CloseAt(k, price, time, "end of test");
+        }
+
+        /// <summary>The trade session starts at 00:05 server time (measured: EURUSD on GBE, trade 00:05-24:00). An
+        /// order in the 00:00-00:05 window is refused "[Market closed]", as in MT5.</summary>
+        private bool MarketClosed(long serverTime)
+        {
+            long tod = ((serverTime % 86400) + 86400) % 86400;
+            return tod < 5 * 60;
+        }
 
         // ---- prices --------------------------------------------------------------------------------------------------
+        private double SpreadPrice => _useBarSpread ? _effSpreadPts[_i] * _point : _spreadPrice;
         private double CurBid => _bars[_i].open;
-        private double CurAsk => _bars[_i].open + _spreadPrice;
+        private double CurAsk => _bars[_i].open + SpreadPrice;
 
         private double Field(MqlRates b, int priceType) => priceType switch
         {
@@ -210,7 +238,7 @@ namespace QuantroLean.Mql.RunTest
         public long SymbolInfoInteger(string symbol, int property) => property switch
         {
             SYMBOL_DIGITS => _digits,
-            SYMBOL_SPREAD => (long)Math.Round(_spreadPrice / _point),
+            SYMBOL_SPREAD => _useBarSpread ? _effSpreadPts[_i] : (long)Math.Round(_spreadPrice / _point),
             _ => 0,
         };
 
@@ -294,7 +322,7 @@ namespace QuantroLean.Mql.RunTest
         public int GetLastError() => 0;
 
         // ---- indicators: a real moving-average handle; others return the current price (v1) --------------------------
-        private sealed class MaSpec { public int MaPeriod, MaShift, Method, AppliedPrice; }
+        private sealed class MaSpec { public int MaPeriod, MaShift, Method, AppliedPrice; public double[] BaseSma; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
         private int _nextHandle = 1;
 
@@ -328,6 +356,26 @@ namespace QuantroLean.Mql.RunTest
             int baseShift = shift + ma.MaShift;
             int n = ma.MaPeriod;
             if (_i - (baseShift + n - 1) < 0) return 0.0;
+            // SMA: MetaTrader's iMA does not re-sum the window each bar. It carries the average forward from the first
+            // bar of the loaded history (SimpleMAOnBuffer): seed bar (period-1) with the plain average, then every later
+            // bar is prev + (newClose - droppedClose)/period. That recurrence, not a fresh window sum, decides the last
+            // floating-point bit, which flips an EA's strict < / > comparison of the price against the MA at an exact
+            // tie (price == MA to full precision). We cache that exact series once so a bar's MA matches MT5 bit for bit.
+            if (ma.Method == 0)
+            {
+                if (ma.BaseSma == null)
+                {
+                    var bs = new double[_bars.Length];
+                    double first = 0.0;
+                    for (int k = 0; k < n && k < _bars.Length; k++) first += Field(_bars[k], ma.AppliedPrice);
+                    if (n - 1 < _bars.Length) bs[n - 1] = first / n;
+                    for (int k = n; k < _bars.Length; k++)
+                        bs[k] = bs[k - 1] + (Field(_bars[k], ma.AppliedPrice) - Field(_bars[k - n], ma.AppliedPrice)) / n;
+                    ma.BaseSma = bs;
+                }
+                int b = _i - baseShift;   // base SMA at bar (_i - shift - maShift)
+                return b >= 0 && b < ma.BaseSma.Length ? ma.BaseSma[b] : 0.0;
+            }
             switch (ma.Method)
             {
                 case 1: // EMA
@@ -479,6 +527,7 @@ namespace QuantroLean.Mql.RunTest
             double sl, double tp, long magic, string comment)
         {
             if (orderType != ORDER_TYPE_BUY && orderType != ORDER_TYPE_SELL) return false; // market only (v1)
+            if (MarketClosed(_bars[_i].time)) { Log.Add("[Market closed] open refused"); return false; }
             int posType = orderType == ORDER_TYPE_BUY ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
             double fill = orderType == ORDER_TYPE_BUY ? CurAsk : CurBid;
             if (price > 0) fill = orderType == ORDER_TYPE_BUY ? Math.Max(price, 0) : price; // respect an explicit price, else market
@@ -502,17 +551,20 @@ namespace QuantroLean.Mql.RunTest
         }
 
         // Close the position at index k at the given price (for SL/TP) - records the exit deal and realizes profit.
-        private void CloseAt(int k, double price, long time)
+        private void CloseAt(int k, double price, long time, string commentOverride = null)
         {
             var p = _positions[k];
             int dir = p.Type == POSITION_TYPE_BUY ? 1 : -1;
-            double profit = (price - p.OpenPrice) * dir * p.Volume * _contractSize;
+            // MT5 posts each deal's profit rounded to the account currency's 2 decimals (cents), and the balance is the
+            // sum of those rounded figures. Leaving it unrounded let a -0.0003 count as a loss (or a +0.0003 break the
+            // run) in an EA that scans deal history by profit sign, which shifted the EA's own position sizing.
+            double profit = Math.Round((price - p.OpenPrice) * dir * p.Volume * _contractSize, 2, MidpointRounding.AwayFromZero);
             _balance += profit;
             _deals.Add(new Deal
             {
                 Ticket = _nextTicket++, PositionId = p.Ticket, Magic = p.Magic, Symbol = _symbol,
                 Type = p.Type == POSITION_TYPE_BUY ? DEAL_TYPE_SELL : DEAL_TYPE_BUY, Entry = DEAL_ENTRY_OUT,
-                Volume = p.Volume, Price = price, Profit = profit, Time = time, Comment = p.Comment,
+                Volume = p.Volume, Price = price, Profit = profit, Time = time, Comment = commentOverride ?? p.Comment,
             });
             Log.Add($"CLOSE #{p.Ticket} @ {price.ToString("F" + _digits, CultureInfo.InvariantCulture)} profit {profit.ToString("F2", CultureInfo.InvariantCulture)}");
             _positions.RemoveAt(k);
@@ -528,6 +580,7 @@ namespace QuantroLean.Mql.RunTest
 
         public bool PositionClose(string symbol, long deviation, long magic)
         {
+            if (MarketClosed(_bars[_i].time)) { Log.Add("[Market closed] close refused"); return false; }
             bool any = false;
             for (int k = _positions.Count - 1; k >= 0; k--)
                 if (symbol == _symbol && (magic == 0 || _positions[k].Magic == magic)) { CloseMarket(k); any = true; }
@@ -536,6 +589,7 @@ namespace QuantroLean.Mql.RunTest
 
         public bool PositionCloseByTicket(long ticket, long deviation)
         {
+            if (MarketClosed(_bars[_i].time)) { Log.Add("[Market closed] close refused"); return false; }
             int k = _positions.FindIndex(p => p.Ticket == ticket);
             if (k < 0) return false;
             return CloseMarket(k);
