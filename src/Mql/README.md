@@ -142,21 +142,31 @@ Under construction (started 2026-12-16).
   the SMA by MetaTrader's own carried-forward recurrence (`SimpleMAOnBuffer`, seed then `prev + (new − dropped)/period`),
   not a fresh window sum, so its last floating-point bit matches MT5 at an exact price-vs-MA tie. The EMA (iMA method 1,
   `ExponentialMAOnBuffer` from the first bar), RSI (`iRSI`, Wilder smoothing) and MACD (`iMACD`, EMA(fast)−EMA(slow) with
-  a simple-MA signal line) are computed from the bars by the same carried-forward recurrences — their values match an
-  independent reference bit for bit, but the per-trade match to MT5 is still PENDING the MACD reference run from
-  "MT4/MT5 (Server2)"; CCI, MFI and Stochastic handles still return the current price until wired and verified.
-  `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the emulator's open / SL / TP / trade-list path.
-- **Differential test — PASSES for the first real EA.** The MetaQuotes **Moving Average** sample, run on MT5's own EURUSD
-  M1 bars (dumped with `BarDump`, January 2024, warm-up history from 2023), is **trade-for-trade identical** to
-  MetaTrader 5: all 1410 round trips match in time, type, price, volume and profit (`mql_diff` VERDICT IDENTICAL), net
-  −351.24 against MT5's −351.24 (the ≈0.83 balance gap is swap, which MT5 posts outside the profit column). The MT5
-  reference (2820 deals and the measured fill rules) came from "MT4/MT5 (Server2)".
+  a simple-MA signal line whose SMA begins at `slowEMA−1`, as MetaTrader's built-in MACD does) are computed from the bars
+  by the same carried-forward recurrences. An indicator read at the **forming bar** (series 0) is recomputed with its
+  close equal to its open — MetaTrader's series 0 runs on a bar whose close is still its open — while series 1 is the
+  previous bar's final value; `CopyBuffer` honours the destination array's `ArraySetAsSeries` flag so element 0 is the
+  forming value, as MT5 delivers it. CCI, MFI and Stochastic handles still return the current price until wired and
+  verified. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the emulator's open / SL / TP path.
+- **Differential test — PASSES for two real EAs.** On MT5's own EURUSD M1 bars (dumped with `BarDump`, January 2024,
+  warm-up history from 2023), both samples are **trade-for-trade identical** to MetaTrader 5:
+  - **Moving Average** (SMA + money management): all 1410 round trips match in time, type, price, volume and profit
+    (`mql_diff` VERDICT IDENTICAL), net −351.24 against MT5's −351.24 (the ≈0.83 balance gap is swap, posted outside the
+    profit column).
+  - **MACD Sample** (OOP `CSampleExpert`, `iMACD` + `iMA` EMA, take-profit and trailing stop) with `InpMACDOpenLevel=0`:
+    all 50 round trips match (VERDICT IDENTICAL, 0 price and 0 profit mismatches), including the 1 take-profit fill and
+    33 trailing-stop modifications. The EMA, MACD main and the iMA EMA buffers also match MT5's per-bar `iMACD`/`iMA`
+    dump to ~1 ULP (the terminal's native indicators use 80-bit intermediates; the sub-ULP drift flips none of the 50
+    trades). A tighter variant (trailing 5, TP 10) is 195 of 196 — the one divergence is a trailing-stop trigger that sits
+    exactly on MetaTrader's strict `> distance` boundary and turns on the ask to the fifth digit, a precision limit of the
+    open-prices bar model, not a structural difference.
+  The MT5 references (deals ledgers, modification logs and the measured fill rules) came from "MT4/MT5 (Server2)".
 - **Differential-test tooling — done.** `tools/mql_diff.py` compares our host's trade list against MetaTrader 5's for the
   same EA on the same bars (exit 0 = identical within tolerance); it reads a round-trip CSV (ours, NsHost `_trades.csv`,
   or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
   the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars.
-- **Next:** verify the EMA/RSI/MACD handles against MT5 with the MACD-sample reference run, then add the rest of the
-  indicator set (Stochastic/CCI/Bands/ATR) and scale the differential test to the collected MQL corpus (one EA at a time
+- **Next:** add the rest of the indicator set (Stochastic/CCI/Bands/ATR, each verified against an MT5 reference the way
+  the MA and MACD samples were) and scale the differential test to the collected MQL corpus (one EA at a time
   through both engines on the same bars); a tick-replay
   fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
   (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.

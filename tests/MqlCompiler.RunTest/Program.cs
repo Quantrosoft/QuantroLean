@@ -55,7 +55,8 @@ namespace QuantroLean.Mql.RunTest
             string? barsCsv = null, outTrades = null, mqlSymbol = "EURUSD";
             int mqlPeriod = 1, digits = 5, spreadPts = 10, warmup = 0;
             double contract = 100000.0, balance = 10000.0;
-            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null;
+            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null, macdDump = null;
+            var inputs = new List<(string Name, string Value)>();
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--dump") dump = true;
@@ -76,6 +77,12 @@ namespace QuantroLean.Mql.RunTest
                 else if (args[i] == "--to" && i + 1 < args.Length) toStr = args[++i];
                 else if (args[i] == "--close-at-end") closeAtEnd = true;
                 else if (args[i] == "--ma-probe" && i + 1 < args.Length) maProbe = args[++i];
+                else if (args[i] == "--macd-dump" && i + 1 < args.Length) macdDump = args[++i];
+                else if (args[i] == "--input" && i + 1 < args.Length)
+                {
+                    string kv = args[++i]; int eq = kv.IndexOf('=');
+                    if (eq > 0) inputs.Add((kv.Substring(0, eq), kv.Substring(eq + 1)));
+                }
                 else if (args[i] == "--deals" && i + 1 < args.Length) dealsOut = args[++i];
                 else if (args[i] == "--sample" && i + 1 < args.Length) sample = int.Parse(args[++i]);
                 else if (args[i] == "--limit" && i + 1 < args.Length) limit = int.Parse(args[++i]);
@@ -107,6 +114,34 @@ namespace QuantroLean.Mql.RunTest
                     penv.CopyBuffer(hm, 1, 0, 1, ref ms);
                     Console.WriteLine($"{UnixToText(pbars[idx].time)}  {ma[0].ToString("R", CultureInfo.InvariantCulture),-20}  {rsi[0].ToString("R", CultureInfo.InvariantCulture),-19}  {mm[0].ToString("R", CultureInfo.InvariantCulture),-20}  {ms[0].ToString("R", CultureInfo.InvariantCulture)}");
                 }
+                return 0;
+            }
+            if (macdDump != null)
+            {
+                // Dump iMACD(12,26,9,PRICE_CLOSE) main/signal and iMA(26,0,EMA,PRICE_CLOSE) at series 0 (forming) and 1
+                // (previous), one row per bar in [from,to), to diff bit for bit against MT5's macddump_ticks.csv.
+                if (barsCsv == null) { Console.Error.WriteLine("--macd-dump needs --bars"); return 2; }
+                MqlRates[] pbars;
+                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                int s = 0, e = pbars.Length;
+                if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
+                if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
+                var penv = new MqlBacktestEnvironment(mqlSymbol, mqlPeriod, pbars, digits, spreadPts, contract, balance);
+                int hm = penv.MacdHandle(mqlSymbol, mqlPeriod, 12, 26, 9, 1);
+                int he = penv.MovingAverageHandle(mqlSymbol, mqlPeriod, 26, 0, 1, 1); // EMA(26), PRICE_CLOSE
+                using var w = new StreamWriter(macdDump);
+                w.WriteLine("barOpen,main0,main1,signal0,signal1,ema0,ema1");
+                string G17(double v) => v.ToString("G17", CultureInfo.InvariantCulture);
+                for (int idx = s; idx < e; idx++)
+                {
+                    penv.SetBarOpen(idx);
+                    double[] m0 = null, m1 = null, s0 = null, s1 = null, e0 = null, e1 = null;
+                    penv.CopyBuffer(hm, 0, 0, 2, ref m0); penv.CopyBuffer(hm, 1, 0, 2, ref s0);
+                    penv.CopyBuffer(he, 0, 0, 2, ref e0);
+                    // CopyBuffer with count 2 and ArraySetAsSeries not set fills [oldest..newest]; read [1]=forming,[0]=prev
+                    w.WriteLine($"{UnixToText(pbars[idx].time)},{G17(m0[1])},{G17(m0[0])},{G17(s0[1])},{G17(s0[0])},{G17(e0[1])},{G17(e0[0])}");
+                }
+                Console.WriteLine($"macd-dump: {e - s} rows -> {macdDump}");
                 return 0;
             }
             if (file == null)
@@ -144,7 +179,7 @@ namespace QuantroLean.Mql.RunTest
             if (backtest)
             {
                 if (barsCsv == null) { Console.Error.WriteLine("--backtest needs --bars <csv>"); compiled.Unload(); return 2; }
-                return RunBacktest(compiled, file, barsCsv, mqlSymbol, mqlPeriod, digits, spreadPts, contract, balance, warmup, outTrades, fromStr, toStr, closeAtEnd, dealsOut);
+                return RunBacktest(compiled, file, barsCsv, mqlSymbol, mqlPeriod, digits, spreadPts, contract, balance, warmup, outTrades, fromStr, toStr, closeAtEnd, dealsOut, inputs);
             }
 
             var ea = compiled.Factory!();
@@ -258,7 +293,8 @@ namespace QuantroLean.Mql.RunTest
         // played for SL/TP. This is the EA side of the differential test against MetaTrader 5 (same EA, same bars).
         private static int RunBacktest(CompiledExpert compiled, string file, string barsCsv, string symbol, int period,
             int digits, int spreadPts, double contract, double balance, int warmup, string? outTrades,
-            string? fromStr = null, string? toStr = null, bool closeAtEnd = false, string? dealsOut = null)
+            string? fromStr = null, string? toStr = null, bool closeAtEnd = false, string? dealsOut = null,
+            List<(string Name, string Value)>? inputs = null)
         {
             MqlRates[] bars;
             try { bars = LoadBars(barsCsv, period); }
@@ -276,6 +312,25 @@ namespace QuantroLean.Mql.RunTest
 
             var env = new MqlBacktestEnvironment(symbol, period, bars, digits, spreadPts, contract, balance);
             var ea = compiled.Factory!();
+            // Override EA inputs (--input Name=Value): the inputs are static fields of the generated holder "G". Set
+            // them after the static cctor has run (TryGetField triggers it) and before OnInit reads them.
+            if (inputs != null && inputs.Count > 0)
+            {
+                var gType = Array.Find(ea.GetType().Assembly.GetTypes(), t => t.Name == "G");
+                if (gType == null) { Console.Error.WriteLine("inputs: holder type G not found"); compiled.Unload(); return 2; }
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(gType.TypeHandle);
+                foreach (var (name, value) in inputs)
+                {
+                    var f = gType.GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                    if (f == null) { Console.Error.WriteLine($"inputs: no field {name} in G"); compiled.Unload(); return 2; }
+                    object conv = f.FieldType.IsEnum ? Enum.Parse(f.FieldType, value, true)
+                        : f.FieldType == typeof(bool) ? (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase))
+                        : f.FieldType == typeof(string) ? value
+                        : Convert.ChangeType(value, f.FieldType, CultureInfo.InvariantCulture);
+                    f.SetValue(null, conv);
+                    Console.WriteLine($"input {name} = {conv}");
+                }
+            }
             int init;
             try
             {

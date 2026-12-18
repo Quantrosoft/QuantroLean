@@ -124,6 +124,9 @@ namespace QuantroLean.Mql.Syntax
         public bool IsVirtual { get; init; }
         public bool IsConst { get; init; }          // a const method
         public BlockStmt? Body { get; set; }
+        /// <summary>A constructor's member-initializer list (<c>: m_a(0), m_b(x)</c>): each member name with its single
+        /// initializer expression (null for empty parens). Emitted as assignments at the start of the ctor body.</summary>
+        public List<(string Name, Expression? Value)> MemberInits { get; } = new();
     }
 
     public enum AggregateKind { Struct, Class }

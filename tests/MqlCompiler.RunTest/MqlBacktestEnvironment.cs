@@ -323,8 +323,8 @@ namespace QuantroLean.Mql.RunTest
 
         // ---- indicators: a real moving-average handle; others return the current price (v1) --------------------------
         private sealed class MaSpec { public int MaPeriod, MaShift, Method, AppliedPrice; public double[] BaseSeries; }
-        private sealed class RsiSpec { public int Period, AppliedPrice; public double[] Series; }
-        private sealed class MacdSpec { public int Fast, Slow, Signal, AppliedPrice; public double[] Main, Sig; }
+        private sealed class RsiSpec { public int Period, AppliedPrice; public double[] Series, AvgG, AvgL; }
+        private sealed class MacdSpec { public int Fast, Slow, Signal, AppliedPrice; public double[] Main, Sig, Ef, Es; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
         private readonly Dictionary<int, RsiSpec> _rsiHandles = new();
         private readonly Dictionary<int, MacdSpec> _macdHandles = new();
@@ -356,10 +356,14 @@ namespace QuantroLean.Mql.RunTest
         public int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination)
         {
             if (count <= 0) return 0;
-            if (destination == null || destination.Length != count) destination = new double[count];
+            // Honour the destination array's as-series flag (ArraySetAsSeries): with it, element [0] is the newest
+            // value (shift = start); without it, [0] is the oldest - exactly MT5's CopyBuffer. Carry the flag across a
+            // resize, as MT5 resizes the array in place and keeps its flag.
+            bool asSeries = MqlProgram.IsSeries(destination);
+            if (destination == null || destination.Length != count) { destination = new double[count]; MqlProgram.SetSeries(destination, asSeries); }
             for (int k = 0; k < count; k++)
             {
-                int shift = start + (count - 1 - k);   // oldest-first, like CopyRates
+                int shift = asSeries ? start + k : start + (count - 1 - k);
                 destination[k] = IndicatorValue(handle, bufferNum, shift);
             }
             return count;
@@ -397,6 +401,14 @@ namespace QuantroLean.Mql.RunTest
                     ma.BaseSeries = bs;
                 }
                 int b = _i - baseShift;   // base SMA at bar (_i - shift - maShift)
+                // Forming bar (b == _i, i.e. shift 0 and MaShift 0): MT5 computes series 0 on a bar whose close is
+                // still its open (measured by "MT4/MT5 (Server2)", 28902/31658 ticks differ from the final buffer).
+                // Recur one step from the previous final value with the forming close = open.
+                if (b == _i && b >= n)
+                {
+                    var p = AppliedSeries(ma.AppliedPrice);
+                    return ma.BaseSeries[b - 1] + (_bars[_i].open - p[b - n]) / n;
+                }
                 return b >= 0 && b < ma.BaseSeries.Length ? ma.BaseSeries[b] : 0.0;
             }
             switch (ma.Method)
@@ -405,6 +417,11 @@ namespace QuantroLean.Mql.RunTest
                 {
                     if (ma.BaseSeries == null) ma.BaseSeries = EmaSeries(AppliedSeries(ma.AppliedPrice), n);
                     int b = _i - baseShift;
+                    if (b == _i && b >= 1)   // forming bar: close = open
+                    {
+                        double kf = 2.0 / (n + 1);
+                        return _bars[_i].open * kf + ma.BaseSeries[b - 1] * (1 - kf);
+                    }
                     return b >= 0 && b < ma.BaseSeries.Length ? ma.BaseSeries[b] : 0.0;
                 }
                 case 2: // SMMA (Wilder)
@@ -455,37 +472,48 @@ namespace QuantroLean.Mql.RunTest
         }
 
         // RSI with Wilder smoothing (MetaTrader iRSI): seed average gain/loss with the plain mean of the first `period`
-        // one-bar changes, then avg = (avg*(period-1) + change)/period. Cached over the series. PENDING MT5 differential
-        // verification (next reference requested from "MT4/MT5 (Server2)").
+        // one-bar changes, then avg = (avg*(period-1) + change)/period. Cached over the series. The forming bar (shift
+        // 0) is recomputed with close = open (MT5 series-0 behaviour, section "MACD Sample" reference).
         private double RsiAt(RsiSpec r, int shift)
         {
             if (r.Series == null)
             {
                 var p = AppliedSeries(r.AppliedPrice); int n = p.Length, per = r.Period;
-                var rsi = new double[n];
+                var rsi = new double[n]; var ag = new double[n]; var al = new double[n];
                 if (n > per)
                 {
                     double avgG = 0, avgL = 0;
                     for (int i = 1; i <= per; i++) { double d = p[i] - p[i - 1]; if (d > 0) avgG += d; else avgL += -d; }
                     avgG /= per; avgL /= per;
+                    ag[per] = avgG; al[per] = avgL;
                     rsi[per] = avgL == 0 ? 100.0 : 100.0 - 100.0 / (1.0 + avgG / avgL);
                     for (int i = per + 1; i < n; i++)
                     {
                         double d = p[i] - p[i - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
                         avgG = (avgG * (per - 1) + g) / per; avgL = (avgL * (per - 1) + l) / per;
+                        ag[i] = avgG; al[i] = avgL;
                         rsi[i] = avgL == 0 ? 100.0 : 100.0 - 100.0 / (1.0 + avgG / avgL);
                     }
                 }
-                r.Series = rsi;
+                r.Series = rsi; r.AvgG = ag; r.AvgL = al;
             }
             int b = _i - shift;
+            if (b == _i && b > r.Period)   // forming bar: change measured against the forming close = open
+            {
+                var p = AppliedSeries(r.AppliedPrice);
+                double d = _bars[_i].open - p[b - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+                double aG = (r.AvgG[b - 1] * (r.Period - 1) + g) / r.Period;
+                double aL = (r.AvgL[b - 1] * (r.Period - 1) + l) / r.Period;
+                return aL == 0 ? 100.0 : 100.0 - 100.0 / (1.0 + aG / aL);
+            }
             return b >= 0 && b < r.Series.Length ? r.Series[b] : 0.0;
         }
 
         // MACD (MetaTrader iMACD): main = EMA(fast) - EMA(slow) of the applied price; the signal line is a SIMPLE MA of
         // the main line over `Signal` bars (MetaTrader's built-in MACD smooths the signal with an SMA, not an EMA).
-        // buffer 0 = MAIN, buffer 1 = SIGNAL. PENDING MT5 differential verification (reference requested from
-        // "MT4/MT5 (Server2)").
+        // buffer 0 = MAIN, buffer 1 = SIGNAL. The forming bar (shift 0) is recomputed with close = open: MT5's series 0
+        // runs on a bar whose close still equals its open ("MT4/MT5 (Server2)" measured 28902/31658 ticks differ from
+        // the final buffer; series 1 == the previous bar's final buffer, bit-equal).
         private double MacdAt(MacdSpec m, int bufferNum, int shift)
         {
             if (m.Main == null)
@@ -494,17 +522,29 @@ namespace QuantroLean.Mql.RunTest
                 var ef = EmaSeries(p, m.Fast); var es = EmaSeries(p, m.Slow);
                 int n = p.Length; var main = new double[n];
                 for (int i = 0; i < n; i++) main[i] = ef[i] - es[i];
-                var sig = new double[n]; int per = m.Signal;
-                if (n >= per && per > 0)
+                // MetaTrader's built-in MACD smooths the signal with SimpleMAOnBuffer(begin = SlowEMA-1): the SMA of the
+                // main line starts at bar Slow-1, so the seed sum is main[begin .. begin+per-1], not main[0 .. per-1].
+                // Starting the carried-forward recurrence there (not at 0) decides the last FP bit of every signal value.
+                var sig = new double[n]; int per = m.Signal; int begin = m.Slow - 1; int startSig = per + begin;
+                if (n >= startSig && per > 0)
                 {
-                    double first = 0; for (int k = 0; k < per; k++) first += main[k];
-                    sig[per - 1] = first / per;
-                    for (int k = per; k < n; k++) sig[k] = sig[k - 1] + (main[k] - main[k - per]) / per;
+                    double first = 0; for (int k = begin; k < startSig; k++) first += main[k];
+                    sig[startSig - 1] = first / per;
+                    for (int k = startSig; k < n; k++) sig[k] = sig[k - 1] + (main[k] - main[k - per]) / per;
                 }
-                m.Main = main; m.Sig = sig;
+                m.Main = main; m.Sig = sig; m.Ef = ef; m.Es = es;
+            }
+            int b = _i - shift;
+            if (b == _i && b >= 1)   // forming bar: EMAs recur one step with close = open
+            {
+                double kf = 2.0 / (m.Fast + 1), ks = 2.0 / (m.Slow + 1), o = _bars[_i].open;
+                double mainForming = (o * kf + m.Ef[b - 1] * (1 - kf)) - (o * ks + m.Es[b - 1] * (1 - ks));
+                if (bufferNum != 1) return mainForming;
+                int per = m.Signal;
+                if (per > 0 && b >= per) return m.Sig[b - 1] + (mainForming - m.Main[b - per]) / per;
+                return bufferNum == 1 ? m.Sig[b] : mainForming;
             }
             var buf = bufferNum == 1 ? m.Sig : m.Main;
-            int b = _i - shift;
             return b >= 0 && b < buf.Length ? buf[b] : 0.0;
         }
 

@@ -121,9 +121,23 @@ namespace QuantroLean.Mql.Runtime
         protected double iClose(string symbol, int period, int shift) => Env.SeriesDouble(symbol, period, 3, shift);
         protected long iTime(string symbol, int period, int shift) => Env.SeriesTime(symbol, period, shift);
 
-        // ArraySetAsSeries sets an array's indexing direction. The series layout is not modelled yet (a fidelity item
-        // for the emulator/host); here it is accepted and ignored.
-        protected static bool ArraySetAsSeries<T>(T[] array, bool flag) => true;
+        // ArraySetAsSeries sets an array's indexing direction: with the flag set, element [0] is the newest value.
+        // CopyBuffer/CopyRates in the host honour it (they physically arrange the copied data), so we record the flag
+        // per array instance. The table keys on the array reference and holds only the series arrays.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Array, object> _seriesArrays = new();
+        private static readonly object _seriesMark = new();
+        public static bool IsSeries(System.Array array)
+        {
+            return array != null && _seriesArrays.TryGetValue(array, out _);
+        }
+        /// <summary>Carry the as-series flag to a newly allocated array (used when CopyBuffer resizes in place).</summary>
+        public static void SetSeries(System.Array array, bool flag)
+        {
+            if (array == null) return;
+            if (flag) _seriesArrays.AddOrUpdate(array, _seriesMark);
+            else _seriesArrays.Remove(array);
+        }
+        protected static bool ArraySetAsSeries<T>(T[] array, bool flag) { SetSeries(array, flag); return true; }
         protected static int ArraySize<T>(T[] array) => array?.Length ?? 0;
         protected static bool IndicatorRelease(int handle) => true;
         protected void PrintFormat(string format, params object[] args) => Print(Sprintf(format, args));

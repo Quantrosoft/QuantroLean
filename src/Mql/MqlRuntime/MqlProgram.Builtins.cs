@@ -197,7 +197,7 @@ namespace QuantroLean.Mql.Runtime
             if (count < 0 || start + count > array.Length) count = array.Length - start;
             int best = start; for (int i = start; i < start + count; i++) if (array[i].CompareTo(array[best]) < 0) best = i; return best;
         }
-        protected static bool ArrayGetAsSeries<T>(T[] array) => false;
+        protected static bool ArrayGetAsSeries<T>(T[] array) => IsSeries(array);
 
         // ---- Series / market / terminal info (delegates where possible, else NOT-WIRED stub) ---------------------
 
@@ -312,7 +312,7 @@ namespace QuantroLean.Mql.Runtime
         protected int CopyTicksRange(string symbol, ref MqlTick[] ticks, uint flags, ulong fromMsc, ulong toMsc) => -1;
         protected int ArrayCopyRates(System.Array dest, string symbol = "", int timeframe = 0) => -1;
         protected bool ArrayIsDynamic(System.Array array) => true;
-        protected bool ArrayIsSeries(System.Array array) => false;
+        protected bool ArrayIsSeries(System.Array array) => IsSeries(array);
         protected bool SymbolInfoMarginRate(string symbol, int orderType, ref double initialMargin, ref double maintenanceMargin) { initialMargin = 0; maintenanceMargin = 0; return false; }
         protected double ObjectGetValueByTime(long chartId, string name, long time, int lineId = 0) => 0.0;
         protected double ObjectGetValueByShift(long chartId, string name, int shift) => 0.0;

@@ -289,7 +289,7 @@ namespace QuantroLean.Mql.Syntax
                 // Pure virtual: `= 0;` or `= NULL;`
                 if (Accept(TokenKind.Assign)) { ParseConditional(); }
                 // Constructor member-initializer list: `: m_a(0), m_b{1}`.
-                if (At(TokenKind.Colon)) ParseMemberInitList();
+                if (At(TokenKind.Colon)) ParseMemberInitList(fn);
                 if (Accept(TokenKind.Semicolon)) return fn;             // prototype
                 fn.Body = ParseBlock();
                 return fn;
@@ -304,25 +304,32 @@ namespace QuantroLean.Mql.Syntax
             return varDecl;
         }
 
-        // A constructor member-initializer list `: m_a(0), m_b{1}` after the parameter list. Parsed and (for now)
-        // discarded; it is handled by code generation later. The arguments are consumed so the body parses.
-        private void ParseMemberInitList()
+        // A constructor member-initializer list `: m_a(0), m_b{1}` after the parameter list. Each `member(expr)` is
+        // recorded on the constructor so code generation emits `member = expr;` at the start of the body (MQL runs the
+        // list before the body). The common form has one argument; extra arguments (a member object's ctor) are parsed
+        // and dropped - a scalar member is what every example needs.
+        private void ParseMemberInitList(FunctionDecl fn)
         {
             Expect(TokenKind.Colon, "':'");
             do
             {
-                ExpectIdentifier("a member name in the initializer list");
+                string member = ExpectIdentifier("a member name in the initializer list");
+                Expression? value = null;
                 if (At(TokenKind.LParen))
                 {
                     Advance();
                     if (!At(TokenKind.RParen))
-                        do { ParseAssignment(); } while (Accept(TokenKind.Comma));
+                    {
+                        value = ParseAssignment();
+                        while (Accept(TokenKind.Comma)) ParseAssignment();
+                    }
                     Expect(TokenKind.RParen, "')'");
                 }
                 else if (At(TokenKind.LBrace))
                 {
                     ParseBraceInitializer();
                 }
+                fn.MemberInits.Add((member, value));
             }
             while (Accept(TokenKind.Comma));
         }

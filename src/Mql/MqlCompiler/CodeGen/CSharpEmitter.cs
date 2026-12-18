@@ -654,7 +654,14 @@ namespace QuantroLean.Mql.CodeGen
         {
             Line($"public {className}({Parameters(f.Parameters)})");
             BeginLocalScope(f.Parameters);
-            EmitBlock(f.Body);
+            // MQL runs the member-initializer list (`: m_a(0), m_handle(INVALID_HANDLE)`) before the body. Emit each as
+            // an assignment at the start of the body, so a member set there (e.g. a handle seeded to INVALID_HANDLE
+            // that Init() then tests) holds its value and is not left at C#'s default.
+            OpenBrace();
+            foreach (var (name, value) in f.MemberInits)
+                if (value != null) Line($"{Id(name)} = {Expr(value)};");
+            if (f.Body != null) foreach (var s in f.Body.Statements) EmitStatement(s);
+            CloseBrace();
         }
 
         // MQL runs a destructor at object destruction; C# has no deterministic equivalent. Emit it as a plain method
