@@ -434,6 +434,14 @@ namespace QuantroLean.NinjaShim
       /// advances a secondary series at its own call, as for every secondary series.</summary>
       public bool DuplicateSeries { get; set; }
 
+      /// <summary>[HOSTED-INDICATOR-SERIES] The indicator whose State.Configure runs now (null: none). Its AddDataSeries
+      /// of a period the run already has uses that series, with or without DuplicateSeries; and a new series it adds
+      /// reaches its own BarsArray and CurrentBars. Before, with DuplicateSeries on, such an indicator added a series
+      /// of its own while it kept the old arrays and ran once only (HostedDupProbe: 1 OnBarUpdate instead of 97001;
+      /// corpus RenkoReversal_04_Exhaustion read a probability that never changed and made 7360 trades instead of
+      /// 1329). The platform's own behaviour for this case is not measured yet.</summary>
+      private NinjaTrader.NinjaScript.Indicators.Indicator _indiInConfigure;
+
       private void FillEntryInCall(NinjaScriptBase from)
       {
          if (!FillEntriesInCall || from == null || from.State != NinjaTrader.NinjaScript.State.Realtime) return;
@@ -441,10 +449,17 @@ namespace QuantroLean.NinjaShim
          FinalisePendingEntries(_curTick);
       }
 
+      /// <summary>[ORDER-PRICE-TICK-GRID] The nearest tick as the double a price of the data has: computed in decimal,
+      /// because round(price / tick) * tick in double is one unit off for many prices of a tick size that is not a binary
+      /// fraction (696.68 at 0.01 gave 696.6800000000001; for SPY 1800 of the 15000 prices 600.00-749.99), and a sell
+      /// limit there did not fill on a trade at 696.68 - on the platform a limit filled at its tick (20 of 20).</summary>
       private double OnTickGrid(double price)
-         => RoundOrderPrices && DefaultInstrument?.MasterInstrument != null && !double.IsNaN(price)
-            && Math.Abs(price) < FAR_PRICE
-            ? DefaultInstrument.MasterInstrument.RoundToTickSize(price) : price;
+      {
+         double tick = DefaultInstrument?.MasterInstrument?.TickSize ?? 0;
+         if (!RoundOrderPrices || tick <= 0 || double.IsNaN(price) || Math.Abs(price) >= FAR_PRICE) return price;
+         decimal t = (decimal)tick;
+         return (double)(Math.Round((decimal)price / t, MidpointRounding.AwayFromZero) * t);
+      }
 
       /// <summary>[OTHER-INSTRUMENT-SERIES] The message of the first AddDataSeries this run refused (null: none); a host
       /// stops the run with it after State.Configure, as the strategy's Configure did not run to its end.</summary>
@@ -1964,7 +1979,9 @@ namespace QuantroLean.NinjaShim
             }
          }
 
-         if (!DuplicateSeries)   // [DUPLICATE-SERIES]
+         // [DUPLICATE-SERIES] a period added before is a series of its own only when the strategy adds it; an indicator
+         // in its State.Configure that adds a period the run has uses that series [HOSTED-INDICATOR-SERIES]
+         if (!DuplicateSeries || _indiInConfigure != null)
          {
             if (_bars?.BarsPeriod != null &&
                 _bars.BarsPeriod.BarsPeriodType == type && _bars.BarsPeriod.Value == value)
@@ -2036,6 +2053,13 @@ namespace QuantroLean.NinjaShim
             {
                if (ReferenceEquals(indi.CurrentBars, oldCurrentBars)) indi.CurrentBars = ns.CurrentBars;
                if (ReferenceEquals(indi.BarsArray, oldBarsArray)) indi.BarsArray = ns.BarsArray;
+            }
+            // [HOSTED-INDICATOR-SERIES] the indicator whose State.Configure makes this call is not in _indicators yet
+            var cfg = _indiInConfigure;
+            if (cfg != null)
+            {
+               if (ReferenceEquals(cfg.CurrentBars, oldCurrentBars)) cfg.CurrentBars = ns.CurrentBars;
+               if (ReferenceEquals(cfg.BarsArray, oldBarsArray)) cfg.BarsArray = ns.BarsArray;
             }
          }
          WriteLine?.Invoke($"[SHIM] AddDataSeries: secondary {type} {value} → BarsArray[{_secondaries.Count}].");
@@ -2179,7 +2203,10 @@ namespace QuantroLean.NinjaShim
       {
          foreach (var st in _indiLifecycle)
          {
-            indi.DispatchStateChange(st);
+            var outer = _indiInConfigure;
+            if (st == NinjaTrader.NinjaScript.State.Configure) _indiInConfigure = indi;   // [HOSTED-INDICATOR-SERIES]
+            try { indi.DispatchStateChange(st); }
+            finally { _indiInConfigure = outer; }
             if (st == NinjaTrader.NinjaScript.State.SetDefaults) afterSetDefaults?.Invoke();
             if (st == target) break;
          }

@@ -644,14 +644,19 @@ tick in 20 of 20 cases and a limit filled at that tick; stops and targets in tic
 replay measured the same for stops and targets in percent and currency mode, a percent trail stop, `ChangeOrder` of a
 managed order and the prices of `SubmitOrderUnmanaged`; these go on the grid as well, `ChangeOrder` of an unmanaged
 order (not measured) does not. Before, the shim kept the strategy's price, so an off-grid limit filled between two
-ticks) and `duplicate-series`
+ticks. The tick is computed in decimal, so it is the double a price of the data has: `round(price / tick) * tick` in
+double put 696.68 at 696.6800000000001 (1800 of the 15000 SPY prices 600.00-749.99 one unit off), and a target
+there did not fill on a trade at 696.68) and `duplicate-series`
 (`[DUPLICATE-SERIES]`: `AddDataSeries` with the primary's period, or a period added before, is a series of its own;
 measured on a replay of the platform with a 1-minute chart and `AddDataSeries(Minute, 1)`,
 `AddDataSeries(Instrument.FullName, Minute, 1)` and `AddDataSeries(Minute, 5)`, `BarsArray.Length` was 4 and every
 minute `OnBarUpdate` came for `BarsInProgress` 0, 1, 2 in this order. Before, the shim dropped such a call, so a
 strategy that reads `BarsArray[1]` failed; not built: on the platform `CurrentBars` of all three 1-minute series had
-advanced already at the call for `BarsInProgress` 0, the shim advances a secondary series at its own call). Check: a
-strategy that prints
+advanced already at the call for `BarsInProgress` 0, the shim advances a secondary series at its own call; an
+indicator that adds in its `State.Configure` a period the run already has uses that series, and a new series it
+adds reaches its own `BarsArray` and `CurrentBars` (`[HOSTED-INDICATOR-SERIES]`; before, with the switch, such an
+indicator kept its old arrays and ran on its first bar only; the platform's behaviour for it is not measured yet)).
+Check: a strategy that prints
 `SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit` shows each closed trade's profit from the exit's
 execution event on (0 without the switch). Each strategy class
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
