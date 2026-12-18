@@ -158,9 +158,10 @@ Under construction (started 2026-12-16).
   (`NormalizeDouble(bid+spread·point, digits)`, as MetaTrader quotes it); the raw bid stays the exact feed double. At
   the end of the test the open position is closed at the last bar's close — a long at that close (Bid), a short at the
   close plus the bar's spread (the normalized Ask), the same side rule as any market close.
-- **Differential test — PASSES for 26 real EAs (5 reference samples + 21 Free Robots).** On MT5's own EURUSD M1 bars
+- **Differential test — PASSES for 34 real EAs (6 reference samples + all 28 Free Robots).** On MT5's own EURUSD M1 bars
   (dumped with `BarDump`, January 2024, warm-up history from 2023), all are **trade-for-trade identical** to MetaTrader
-  5 (`mql_diff` VERDICT IDENTICAL, 0 price and 0 profit mismatches each). The five reference samples:
+  5 (`mql_diff` VERDICT IDENTICAL, 0 price and 0 profit mismatches each), over nine indicators (SMA, EMA, RSI, MACD,
+  Stochastic, Bollinger, CCI, ATR, MFI). The six reference samples:
   - **Moving Average** (SMA + money management): all 1410 round trips match in time, type, price, volume and profit
     (`mql_diff` VERDICT IDENTICAL), net −351.24 against MT5's −351.24 (the ≈0.83 balance gap is swap, posted outside the
     profit column).
@@ -187,18 +188,23 @@ Under construction (started 2026-12-16).
     `Examples\ATR.mq5` (whose first values and scaling differ). The one exit that first came out a bar late is the fix
     above: MT5's Ask quote is the normalized `bid+spread·point`, and the raw binary sum was 1 ulp high, so the strict
     `Ask ≤ open−atr` compare missed; normalizing the Ask makes all 2202 match.
+  - **MfiSample** (`iMFI(14,VOLUME_TICK)` crosses of 20/80, exit at 50, the MACD Sample trade classes): all 248 round
+    trips match (VERDICT IDENTICAL, 0 price and 0 profit mismatches). `iMFI` is the built-in, not `Examples\MFI.mq5`:
+    `tp=(h+l+c)/3`; for each bar `i ≥ period` a fresh sum over `k=i-period+1..i` oldest first, `pos=fma(volume[k],tp[k],pos)`
+    when `tp[k]>tp[k-1]` and `neg=fma(…)` when `tp[k]<tp[k-1]` (the same fused multiply-add as the iBands std), then
+    `mfi = neg≠0 ? 100−100/(1+pos/neg) : 100`, first value at index `period`; volume is the bar tick volume, the forming
+    bar uses `tp=open` and tick volume 1. Bit-equal to MT5 on 402998/402998 (MFI 14) and 402975/402975 (MFI 37).
 
-  The 21 **Free Robots** are MetaQuotes' candlestick EAs (7 pattern families × the iCCI / iRSI / iStochastic filter
-  variants we have wired), each with an entry on a completed-bar pattern, a signal close and a bar-count hold timer
+  All 28 **Free Robots** are MetaQuotes' candlestick EAs (7 pattern families × the iCCI / iRSI / iStochastic / iMFI
+  filter variants), each with an entry on a completed-bar pattern, a signal close and a bar-count hold timer
   (`BarsHold` over `CopyRates(open_time, TimeCurrent())`), several of them on a hedging account (long and short open at
-  once). All 21 are trade-for-trade identical over the month (thousands of round trips in the DarkCloud/Engulfing pairs).
-  Reaching 21 took two measured MT5-fidelity fixes beyond the five samples: (1) no SL/TP fill in the 00:00–00:05
+  once). All 28 are trade-for-trade identical over the month (thousands of round trips in the DarkCloud/Engulfing pairs).
+  It took two measured MT5-fidelity fixes beyond the samples: (1) no SL/TP fill in the 00:00–00:05
   market-closed window (a session-open spread spike otherwise tripped a short's stop at a level MT5 never fills), and
   (2) consuming MT5's **exact open-tick time** (the bars file's `tickutc` column). MT5 "Open prices only" stamps most
   bars' open tick at the bar open, but ~95 of the month's 31658 bars at a sub-minute `+30 s` (no gap/spread/quiet rule
   reproduces which) — that sub-minute `POSITION_TIME` shifts the `BarsHold` `CopyRates` window by one bar, so a time exit
-  lands one M1 off; feeding MT5's own tick time (not a guessed rule) makes all three day-boundary cases match. The 7 MFI
-  variants wait for `iMFI`.
+  lands one M1 off; feeding MT5's own tick time (not a guessed rule) makes all three day-boundary cases match.
   The MT5 references (deals ledgers, modification logs, per-tick indicator dumps, per-bar tick times and the measured
   fill rules) came from "MT4/MT5 (Server2)".
 - **Differential-test tooling — done.** `tools/mql_diff.py` compares our host's trade list against MetaTrader 5's for the
@@ -208,8 +214,8 @@ Under construction (started 2026-12-16).
   reads an optional `tickutc` column (MT5's exact open-tick time per bar) that the host uses for `TimeCurrent` and
   `POSITION_TIME`. `BarDump` (1.10) writes it as its last column: the time of each bar's first tick in the pass, in the
   clock and format of `endUtc` (the broker's server time), empty for the warm-up bars before the tester range.
-- **Next:** wire `iMFI` (against an MT5 reference) to cover the 7 remaining MFI Free Robots, then widen the corpus to
-  further collected EAs; a tick-replay
+- **Next:** widen the corpus to further collected EAs (adding any new indicator the same verified way, each against an
+  MT5 reference); a tick-replay
   fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
   (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.
 
