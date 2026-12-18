@@ -62,7 +62,11 @@ namespace QuantroLean.Mql.RunTest
 
         // ---- bars ----------------------------------------------------------------------------------------------------
         private readonly MqlRates[] _bars;     // ascending by time
+        private readonly long[] _tickTimes;    // MT5's per-bar open-tick time (null => use the bar open time)
         private int _i;                        // index of the current (forming) bar; completed bars are < _i
+
+        // MT5's open-tick time for bar i: the bars file's tickutc column when present, else the bar open time.
+        private long TickTime(int i) => _tickTimes != null ? _tickTimes[i] : _bars[i].time;
 
         // ---- account / broker ----------------------------------------------------------------------------------------
         private double _balance;
@@ -100,11 +104,21 @@ namespace QuantroLean.Mql.RunTest
         }
 
         public MqlBacktestEnvironment(string symbol, int period, MqlRates[] bars,
-            int digits = 5, int spreadPoints = 10, double contractSize = 100000.0, double startBalance = 10000.0)
+            int digits = 5, int spreadPoints = 10, double contractSize = 100000.0, double startBalance = 10000.0,
+            long[] tickTimes = null)
         {
             _symbol = symbol;
             _period = period;
             _bars = bars ?? throw new ArgumentNullException(nameof(bars));
+            // MT5 "Open prices only" stamps a bar's open tick at the bar open time, except on a few low-liquidity minutes
+            // where it synthesises the tick at bar open + 30 s (measured: 95 of 31658 EURUSD M1 bars in January 2024).
+            // That sub-minute POSITION_TIME shifts the CopyRates(open_time, TimeCurrent()) window of a bar-count hold
+            // timer by one bar, so the candlestick EAs' time exits can land one M1 off. _tickTimes carries MT5's exact
+            // per-bar tick time when the bars file has a tickutc column (fed from MT5's own tick dump); without it every
+            // bar falls back to its open time, which is MT5's rule for the overwhelming majority of bars.
+            if (tickTimes != null && tickTimes.Length != _bars.Length)
+                throw new ArgumentException($"tickTimes length {tickTimes.Length} != bars {_bars.Length}");
+            _tickTimes = tickTimes;
             _digits = digits;
             _point = Math.Pow(10, -digits);
             _spreadPrice = spreadPoints * _point;
@@ -143,17 +157,18 @@ namespace QuantroLean.Mql.RunTest
         {
             var b = _bars[i];
             bool downFirst = b.close < b.open;   // bear bar: O->L->H->C; bull/flat: O->H->L->C
+            long t = TickTime(i);
             if (downFirst)
             {
-                ApplyStops(b.low, b.time);
-                ApplyStops(b.high, b.time);
+                ApplyStops(b.low, t);
+                ApplyStops(b.high, t);
             }
             else
             {
-                ApplyStops(b.high, b.time);
-                ApplyStops(b.low, b.time);
+                ApplyStops(b.high, t);
+                ApplyStops(b.low, t);
             }
-            ApplyStops(b.close, b.time);
+            ApplyStops(b.close, t);
         }
 
         // A single price touch: close every open position whose SL or TP the price reaches.
@@ -234,7 +249,7 @@ namespace QuantroLean.Mql.RunTest
         // ---- IMqlEnvironment: identity, time, logging ----------------------------------------------------------------
         public string Symbol => _symbol;
         public int Period => _period;
-        public long TimeCurrent() => _bars[_i].time;
+        public long TimeCurrent() => TickTime(_i);
         public void Print(string message) => Log.Add(message);
         public void Comment(string message) { }
 
@@ -910,7 +925,7 @@ namespace QuantroLean.Mql.RunTest
             double sl, double tp, long magic, string comment)
         {
             if (orderType != ORDER_TYPE_BUY && orderType != ORDER_TYPE_SELL) return false; // market only (v1)
-            if (MarketClosed(_bars[_i].time)) { Log.Add("[Market closed] open refused"); return false; }
+            if (MarketClosed(TickTime(_i))) { Log.Add("[Market closed] open refused"); return false; }
             int posType = orderType == ORDER_TYPE_BUY ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
             double fill = orderType == ORDER_TYPE_BUY ? CurAsk : CurBid;
             if (price > 0) fill = orderType == ORDER_TYPE_BUY ? Math.Max(price, 0) : price; // respect an explicit price, else market
@@ -920,13 +935,13 @@ namespace QuantroLean.Mql.RunTest
             {
                 Ticket = ticket, PositionId = ticket, Magic = magic, Symbol = symbol,
                 Type = orderType == ORDER_TYPE_BUY ? DEAL_TYPE_BUY : DEAL_TYPE_SELL, Entry = DEAL_ENTRY_IN,
-                Volume = volume, Price = fill, Profit = 0, Time = _bars[_i].time, Comment = comment ?? "",
+                Volume = volume, Price = fill, Profit = 0, Time = TickTime(_i), Comment = comment ?? "",
             };
             _deals.Add(entry);
             _positions.Add(new Pos
             {
                 Ticket = ticket, Identifier = ticket, Magic = magic, Type = posType, Volume = volume,
-                OpenPrice = fill, Sl = sl, Tp = tp, OpenTime = _bars[_i].time, Comment = comment ?? "",
+                OpenPrice = fill, Sl = sl, Tp = tp, OpenTime = TickTime(_i), Comment = comment ?? "",
                 OpenDealIndex = _deals.Count - 1,
             });
             Log.Add($"OPEN #{ticket} {(posType == POSITION_TYPE_BUY ? "BUY" : "SELL")} {volume} {symbol} @ {fill.ToString("F" + _digits, CultureInfo.InvariantCulture)}");
@@ -957,13 +972,13 @@ namespace QuantroLean.Mql.RunTest
         {
             var p = _positions[k];
             double price = p.Type == POSITION_TYPE_BUY ? CurBid : CurAsk;
-            CloseAt(k, price, _bars[_i].time);
+            CloseAt(k, price, TickTime(_i));
             return true;
         }
 
         public bool PositionClose(string symbol, long deviation, long magic)
         {
-            if (MarketClosed(_bars[_i].time)) { Log.Add("[Market closed] close refused"); return false; }
+            if (MarketClosed(TickTime(_i))) { Log.Add("[Market closed] close refused"); return false; }
             bool any = false;
             for (int k = _positions.Count - 1; k >= 0; k--)
                 if (symbol == _symbol && (magic == 0 || _positions[k].Magic == magic)) { CloseMarket(k); any = true; }
@@ -972,7 +987,7 @@ namespace QuantroLean.Mql.RunTest
 
         public bool PositionCloseByTicket(long ticket, long deviation)
         {
-            if (MarketClosed(_bars[_i].time)) { Log.Add("[Market closed] close refused"); return false; }
+            if (MarketClosed(TickTime(_i))) { Log.Add("[Market closed] close refused"); return false; }
             int k = _positions.FindIndex(p => p.Ticket == ticket);
             if (k < 0) return false;
             return CloseMarket(k);

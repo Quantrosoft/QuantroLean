@@ -97,7 +97,7 @@ namespace QuantroLean.Mql.RunTest
             {
                 if (barsCsv == null) { Console.Error.WriteLine("--ma-probe needs --bars"); return 2; }
                 MqlRates[] pbars;
-                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                try { pbars = LoadBars(barsCsv, mqlPeriod, out _); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
                 long tt = ParseTime(maProbe);
                 int ci = Array.FindIndex(pbars, b => b.time == tt);
                 if (ci < 0) { Console.Error.WriteLine($"bar {maProbe} not found"); return 2; }
@@ -125,7 +125,7 @@ namespace QuantroLean.Mql.RunTest
                 // (previous), one row per bar in [from,to), to diff bit for bit against MT5's macddump_ticks.csv.
                 if (barsCsv == null) { Console.Error.WriteLine("--macd-dump needs --bars"); return 2; }
                 MqlRates[] pbars;
-                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                try { pbars = LoadBars(barsCsv, mqlPeriod, out _); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
                 int s = 0, e = pbars.Length;
                 if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
                 if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
@@ -153,7 +153,7 @@ namespace QuantroLean.Mql.RunTest
                 // row per bar in [from,to), to diff against MT5's stochdump_ticks.csv (columns main0,main1,signal0,signal1).
                 if (barsCsv == null) { Console.Error.WriteLine("--stoch-dump needs --bars"); return 2; }
                 MqlRates[] pbars;
-                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                try { pbars = LoadBars(barsCsv, mqlPeriod, out _); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
                 int s = 0, e = pbars.Length;
                 if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
                 if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
@@ -178,7 +178,7 @@ namespace QuantroLean.Mql.RunTest
                 // one row per bar in [from,to), to diff against MT5's bandsdump_ticks.csv.
                 if (barsCsv == null) { Console.Error.WriteLine("--bands-dump needs --bars"); return 2; }
                 MqlRates[] pbars;
-                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                try { pbars = LoadBars(barsCsv, mqlPeriod, out _); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
                 int s = 0, e = pbars.Length;
                 if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
                 if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
@@ -204,7 +204,7 @@ namespace QuantroLean.Mql.RunTest
                 // [from,to), to diff against MT5's cciatrdump_ticks.csv (columns cci0,cci1,atr0,atr1).
                 if (barsCsv == null) { Console.Error.WriteLine("--cciatr-dump needs --bars"); return 2; }
                 MqlRates[] pbars;
-                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                try { pbars = LoadBars(barsCsv, mqlPeriod, out _); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
                 int s = 0, e = pbars.Length;
                 if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
                 if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
@@ -377,7 +377,8 @@ namespace QuantroLean.Mql.RunTest
             List<(string Name, string Value)>? inputs = null)
         {
             MqlRates[] bars;
-            try { bars = LoadBars(barsCsv, period); }
+            long[] tickTimes;
+            try { bars = LoadBars(barsCsv, period, out tickTimes); }
             catch (Exception ex) { Console.Error.WriteLine($"bars: {ex.Message}"); compiled.Unload(); return 2; }
             if (bars.Length < 2) { Console.Error.WriteLine($"bars: only {bars.Length} loaded from {barsCsv}"); compiled.Unload(); return 2; }
 
@@ -390,7 +391,7 @@ namespace QuantroLean.Mql.RunTest
             if (toStr != null) { long t = ParseTime(toStr); int e = Array.FindIndex(bars, b => b.time >= t); endIdx = e < 0 ? bars.Length : e; }
             if (startIdx >= endIdx) { Console.Error.WriteLine($"bars: no bar in range [{fromStr},{toStr}) (startIdx={startIdx} endIdx={endIdx})"); compiled.Unload(); return 2; }
 
-            var env = new MqlBacktestEnvironment(symbol, period, bars, digits, spreadPts, contract, balance);
+            var env = new MqlBacktestEnvironment(symbol, period, bars, digits, spreadPts, contract, balance, tickTimes);
             var ea = compiled.Factory!();
             // Override EA inputs (--input Name=Value): the inputs are static fields of the generated holder "G". Set
             // them after the static cctor has run (TryGetField triggers it) and before OnInit reads them.
@@ -512,14 +513,14 @@ namespace QuantroLean.Mql.RunTest
         //   - no header, a MetaTrader export "Date Time Open High Low Close ..." (date then time of day).
         //   - no header, a simple "time,open,high,low,close[,volume]" with unix seconds or "yyyy.MM.dd[ HH:mm[:ss]]".
         // Stored time is always the bar OPEN time (MqlRates.time, MT5 convention). Bars come back ascending by time.
-        private static MqlRates[] LoadBars(string path, int periodMinutes)
+        private static MqlRates[] LoadBars(string path, int periodMinutes, out long[] tickTimes)
         {
             if (!File.Exists(path)) throw new FileNotFoundException(path);
             var sep = new[] { '\t', ',', ';' };
             var lines = File.ReadAllLines(path);
             int first = 0;
-            // header?
-            int di = -1, ti = -1, tod = -1, oi = -1, hi = -1, li = -1, ci = -1, vi = -1, spi = -1, rvi = -1; bool endTime = false, haveHeader = false;
+            // header? tki = optional tickutc column (MT5's exact open-tick time, absolute, no bar-end shift)
+            int di = -1, ti = -1, tod = -1, oi = -1, hi = -1, li = -1, ci = -1, vi = -1, spi = -1, rvi = -1, tki = -1; bool endTime = false, haveHeader = false;
             if (lines.Length > 0)
             {
                 var h = lines[0].Split(sep, StringSplitOptions.RemoveEmptyEntries);
@@ -539,12 +540,13 @@ namespace QuantroLean.Mql.RunTest
                         case "time": if (di >= 0) tod = j; else ti = j; haveHeader = true; break;
                         case "datetime": ti = j; haveHeader = true; break;
                         case "endutc": ti = j; endTime = true; haveHeader = true; break;
+                        case "tickutc": case "ticktime": case "tick_time": tki = j; haveHeader = true; break;
                     }
                 }
                 if (haveHeader) first = 1;
             }
             long shift = endTime ? (long)(periodMinutes <= 0 ? 1 : periodMinutes) * 60 : 0;
-            var list = new List<MqlRates>();
+            var list = new List<(MqlRates bar, long tick)>();
             for (int k = first; k < lines.Length; k++)
             {
                 string line = lines[k].Trim();
@@ -565,7 +567,9 @@ namespace QuantroLean.Mql.RunTest
                     long hvol = (vi >= 0 && vi < tok.Length && long.TryParse(tok[vi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hv)) ? hv : 0;
                     int hsp = (spi >= 0 && spi < tok.Length && int.TryParse(tok[spi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hs)) ? hs : 0;
                     long hrv = (rvi >= 0 && rvi < tok.Length && long.TryParse(tok[rvi], NumberStyles.Any, CultureInfo.InvariantCulture, out var hr)) ? hr : 0;
-                    list.Add(new MqlRates { time = time - shift, open = hop, high = hhi, low = hlo, close = hcl, tick_volume = hvol, spread = hsp, real_volume = hrv });
+                    long hopen = time - shift;
+                    long htick = (tki >= 0 && tki < tok.Length && TryParseTime(tok[tki], out var ht)) ? ht : hopen;
+                    list.Add((new MqlRates { time = hopen, open = hop, high = hhi, low = hlo, close = hcl, tick_volume = hvol, spread = hsp, real_volume = hrv }, htick));
                     continue;
                 }
                 if (tok.Length < 5) continue;
@@ -578,10 +582,13 @@ namespace QuantroLean.Mql.RunTest
                 double llo = double.Parse(tok[o + 2], CultureInfo.InvariantCulture);
                 double lcl = double.Parse(tok[o + 3], CultureInfo.InvariantCulture);
                 long lvol = (o + 4 < tok.Length && long.TryParse(tok[o + 4], NumberStyles.Any, CultureInfo.InvariantCulture, out var v)) ? v : 0;
-                list.Add(new MqlRates { time = time, open = op, high = lhi, low = llo, close = lcl, tick_volume = lvol });
+                list.Add((new MqlRates { time = time, open = op, high = lhi, low = llo, close = lcl, tick_volume = lvol }, time));
             }
-            list.Sort((a, b) => a.time.CompareTo(b.time));
-            return list.ToArray();
+            list.Sort((a, b) => a.bar.time.CompareTo(b.bar.time));
+            tickTimes = new long[list.Count];
+            var bars = new MqlRates[list.Count];
+            for (int i = 0; i < list.Count; i++) { bars[i] = list[i].bar; tickTimes[i] = list[i].tick; }
+            return bars;
         }
 
         private static bool LooksLikeDate(string s) => s.Length >= 8 && (s.IndexOf('.') >= 0 || s.IndexOf('-') >= 0) && char.IsDigit(s[0]);
