@@ -140,22 +140,40 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Position[] PositionsAccount => Positions;
 
       // ---- Managed-approach order API --------------------------------------
-      public Order EnterLong() => EnterLong((int)DefaultQuantity, "");
+      /// <summary>[ORDER-QUANTITY-MODE] The quantity of a managed entry, as measured on market replays of the
+      /// platform. SetOrderQuantity.Strategy (also the value in the template of a probe that does not set it): the
+      /// quantity passed, and 1 for none, 0 or a negative one, in the call's own direction - EnterLong("D0"),
+      /// EnterLong(0), EnterShort(0) and EnterLongLimit(0, ...) gave 1 with DefaultQuantity 3, EnterLong(-1) and
+      /// EnterShort(-2) gave 1 with DefaultQuantity 1, EnterLong(2, "L2") gave 2. SetOrderQuantity.DefaultQuantity:
+      /// DefaultQuantity for every entry, whatever is passed - EnterLong("A"), EnterLong(2, "B"), EnterLong(0, "C")
+      /// and EnterShort() each gave 3 with DefaultQuantity 3; a negative quantity is not measured in this mode and
+      /// throws (no order). Before, an entry without a quantity took DefaultQuantity in either mode and one of 2 kept 2
+      /// in the DefaultQuantity mode.</summary>
+      internal int ShimEntryQuantity(int quantity)
+      {
+         if (SetOrderQuantity != SetOrderQuantity.DefaultQuantity) return quantity > 0 ? quantity : 1;
+         if (quantity < 0)
+            throw new NotSupportedException($"[SHIM] entry with quantity {quantity} under SetOrderQuantity."
+             + "DefaultQuantity: not measured on the platform; no order is submitted [ORDER-QUANTITY-MODE].");
+         return DefaultQuantity;
+      }
+
+      public Order EnterLong() => EnterLong(0, "");
       public Order EnterLong(int quantity) => EnterLong(quantity, "");
-      public Order EnterLong(string signalName) => EnterLong((int)DefaultQuantity, signalName);
+      public Order EnterLong(string signalName) => EnterLong(0, signalName);
       public Order EnterLong(int quantity, string signalName) =>
-         _runtime?.EnterLong(this, 0, quantity, signalName);
+         _runtime?.EnterLong(this, 0, ShimEntryQuantity(quantity), signalName);
       // 3-arg version: barsInProgress + quantity + signal
       public Order EnterLong(int barsInProgress, int quantity, string signalName) =>
-         _runtime?.EnterLong(this, barsInProgress, quantity, signalName);
+         _runtime?.EnterLong(this, barsInProgress, ShimEntryQuantity(quantity), signalName);
 
-      public Order EnterShort() => EnterShort((int)DefaultQuantity, "");
+      public Order EnterShort() => EnterShort(0, "");
       public Order EnterShort(int quantity) => EnterShort(quantity, "");
-      public Order EnterShort(string signalName) => EnterShort((int)DefaultQuantity, signalName);
+      public Order EnterShort(string signalName) => EnterShort(0, signalName);
       public Order EnterShort(int quantity, string signalName) =>
-         _runtime?.EnterShort(this, 0, quantity, signalName);
+         _runtime?.EnterShort(this, 0, ShimEntryQuantity(quantity), signalName);
       public Order EnterShort(int barsInProgress, int quantity, string signalName) =>
-         _runtime?.EnterShort(this, barsInProgress, quantity, signalName);
+         _runtime?.EnterShort(this, barsInProgress, ShimEntryQuantity(quantity), signalName);
 
       public Order ExitLong() => ExitLong((int)DefaultQuantity, "", "");
       public Order ExitLong(int quantity) => ExitLong(quantity, "", "");
@@ -163,11 +181,14 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order ExitLong(string fromEntrySignal) => ExitLong("", fromEntrySignal);
       public Order ExitLong(string signalName, string fromEntrySignal) =>
          ExitLong(_runtime?.OpenQuantityOf(fromEntrySignal) ?? 0, signalName, fromEntrySignal);
+      // [ORDER-QUANTITY-MODE] a negative exit quantity submits nothing and returns null, as measured on a market
+      // replay of the platform (ExitLong(-1, "XN", "P1") while long 2: no order, no message, the entry stays open);
+      // ExitShort is built the same way (not measured)
       public Order ExitLong(int quantity, string signalName, string fromEntrySignal) =>
-         _runtime?.ExitLong(this, 0, quantity, signalName, fromEntrySignal);
+         quantity < 0 ? null : _runtime?.ExitLong(this, 0, quantity, signalName, fromEntrySignal);
       // 4-arg version: barsInProgress + qty + signal + fromEntrySignal
       public Order ExitLong(int barsInProgress, int quantity, string signalName, string fromEntrySignal) =>
-         _runtime?.ExitLong(this, barsInProgress, quantity, signalName, fromEntrySignal);
+         quantity < 0 ? null : _runtime?.ExitLong(this, barsInProgress, quantity, signalName, fromEntrySignal);
 
       public Order ExitShort() => ExitShort((int)DefaultQuantity, "", "");
       public Order ExitShort(int quantity) => ExitShort(quantity, "", "");
@@ -175,9 +196,9 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order ExitShort(string signalName, string fromEntrySignal) =>
          ExitShort(_runtime?.OpenQuantityOf(fromEntrySignal) ?? 0, signalName, fromEntrySignal);
       public Order ExitShort(int quantity, string signalName, string fromEntrySignal) =>
-         _runtime?.ExitShort(this, 0, quantity, signalName, fromEntrySignal);
+         quantity < 0 ? null : _runtime?.ExitShort(this, 0, quantity, signalName, fromEntrySignal);
       public Order ExitShort(int barsInProgress, int quantity, string signalName, string fromEntrySignal) =>
-         _runtime?.ExitShort(this, barsInProgress, quantity, signalName, fromEntrySignal);
+         quantity < 0 ? null : _runtime?.ExitShort(this, barsInProgress, quantity, signalName, fromEntrySignal);
 
       /// <summary>[MANAGED-ORDER-EVENTS] every order the strategy submitted, in submission order (none is removed;
       /// filled and cancelled orders keep their final state) - filled by ShimRuntime (ShimManagedOrders.cs).</summary>
@@ -242,6 +263,17 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
                                         int quantity) =>
          SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, 0, 0, "", "");
+      // the platform's 5-, 6- and 7-parameter overloads (reflection: limitPrice, stopPrice, oco); what is left out
+      // is passed as in the 4-parameter one
+      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+                                        int quantity, double limitPrice) =>
+         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, limitPrice, 0, "", "");
+      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+                                        int quantity, double limitPrice, double stopPrice) =>
+         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, limitPrice, stopPrice, "", "");
+      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+                                        int quantity, double limitPrice, double stopPrice, string oco) =>
+         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, limitPrice, stopPrice, oco, "");
 
    }
 

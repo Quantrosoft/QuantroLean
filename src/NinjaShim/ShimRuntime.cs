@@ -1890,6 +1890,11 @@ namespace QuantroLean.NinjaShim
       public void AddDataSeries(string instrument, BarsPeriodType type, int value, MarketDataType mdt)
       {
          if (value <= 0) return;
+         // [SERIES-MARKET-DATA-TYPE] every series is built from the trade (Last) data; before, a Bid or Ask series got
+         // that data without a word.
+         if (mdt != MarketDataType.Last)
+            throw new NotSupportedException($"[SHIM] AddDataSeries: a {mdt} series is not served - every series of this "
+             + "run is built from the trade (Last) data [SERIES-MARKET-DATA-TYPE].");
          if (InstrumentStandIn != null && !string.IsNullOrWhiteSpace(instrument) && !ServesInstrument(instrument))
          {
             var served = _bars?.Instrument ?? DefaultInstrument;
@@ -2396,7 +2401,7 @@ namespace QuantroLean.NinjaShim
       public Order EnterLong(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterLongCallCount++;
-         qty = EntryQuantity(qty);   // [ZERO-QTY-ENTRY]
+         qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (EntryBlocked(from, isLong: true, sig)) return null;   // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: true);
          LogPositionsSnapshot(from, $"EnterLong sig='{sig}'");
@@ -2422,7 +2427,7 @@ namespace QuantroLean.NinjaShim
       public Order EnterShort(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterShortCallCount++;
-         qty = EntryQuantity(qty);   // [ZERO-QTY-ENTRY]
+         qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (EntryBlocked(from, isLong: false, sig)) return null;  // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: false);
          LogPositionsSnapshot(from, $"EnterShort sig='{sig}'");
@@ -2447,26 +2452,20 @@ namespace QuantroLean.NinjaShim
          return ntOrder;
       }
 
-      /// <summary>[ZERO-QTY-ENTRY] The quantity of a managed entry: one of quantity 0 is submitted with quantity 1, as
-      /// measured on a market replay of the platform (EnterLong(0), EnterShort(0) and EnterLongLimit(0, ...) each
-      /// submitted and filled 1, with DefaultQuantity 3 and SetOrderQuantity.Strategy; ZeroQty2Probe). Before, the
-      /// host stopped the run at an order of quantity 0. An exit of quantity 0 closes the whole entry
-      /// ([PARTIAL-EXIT] ExitQuantity), as measured as well.
-      /// [NEGATIVE-QTY] A negative quantity throws: what the platform does with it is not measured, and passed on it
-      /// reached the engine as the opposite order (EnterLong(-1) sold 1 while the strategy's position showed long).
-      /// The strategy's handler logs the error and the run goes on without that entry.</summary>
+      /// <summary>[ORDER-QUANTITY-MODE] A managed entry gets its quantity from Strategy.EntryQuantity (the measured
+      /// SetOrderQuantity rule, always 1 or more). Below 1 here is an unmanaged entry, whose quantity 0 or negative is
+      /// not measured: it throws, no order is submitted (passed on, a negative quantity reached the engine as the
+      /// opposite order, and the engine stopped the run at 0). The strategy's handler logs the error and the run goes
+      /// on without that entry. An exit of quantity 0 closes the whole entry ([PARTIAL-EXIT] ExitQuantity), as
+      /// measured.</summary>
       private static int EntryQuantity(int qty)
       {
-         if (qty < 0)
-            throw new NotSupportedException($"[SHIM] entry with quantity {qty}: what the platform does with a negative "
-             + "quantity is not measured; no order is submitted [NEGATIVE-QTY].");
-         return qty == 0 ? 1 : qty;
+         if (qty < 1)
+            throw new NotSupportedException($"[SHIM] unmanaged entry with quantity {qty}: what the platform does with "
+             + "it is not measured; no order is submitted [ORDER-QUANTITY-MODE].");
+         return qty;
       }
 
-      /// <summary>[UNNAMED-ENTRY-LABELS] The internal label of an entry without a signal name: prefix + (closed
-      /// trades + 1), with a suffix when an open or pending entry holds that label already - two unnamed entries
-      /// before a trade closes (EntriesPerDirection 2) are two positions, as on the platform; with one label the
-      /// second overwrote the first while the broker held both.</summary>
       /// <summary>[DEFAULT-ORDER-NAMES] The name the platform gives a market order without a signal name, measured on
       /// a market replay (OrderNameProbe, SyncFillProbe): EnterLong 'Buy', EnterShort 'Sell short', ExitLong 'Sell',
       /// ExitShort 'Buy to cover' - the name of the order and of its execution. An unnamed entry keeps its own
@@ -2476,6 +2475,10 @@ namespace QuantroLean.NinjaShim
           : isEntry ? (isLong ? "Buy" : "Sell short")
           : (isLong ? "Sell" : "Buy to cover");
 
+      /// <summary>[UNNAMED-ENTRY-LABELS] The internal label of an entry without a signal name: prefix + (closed
+      /// trades + 1), with a suffix when an open or pending entry holds that label already - two unnamed entries
+      /// before a trade closes (EntriesPerDirection 2) are two positions, as on the platform; with one label the
+      /// second overwrote the first while the broker held both.</summary>
       private string UnnamedEntryLabel(string prefix)
       {
          string baseLabel = prefix + (TradeLedger.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -2719,7 +2722,7 @@ namespace QuantroLean.NinjaShim
                                    bool liveUntilCancelled = true, int bip = 0, bool isMit = false)
       {
          limitPrice = OnTickGrid(limitPrice);   // [ORDER-PRICE-TICK-GRID]
-         if (!raiseOrderEvents) qty = EntryQuantity(qty);   // [ZERO-QTY-ENTRY] managed entries
+         qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (!raiseOrderEvents && !liveUntilCancelled)
          {
             // NT8's managed approach: submitting an entry of the same direction, type and signal name again changes

@@ -788,7 +788,15 @@ is not measured); the overridable `OnAccountItemUpdate(Account, AccountItem, dou
 platform's constructors (width `float`, opacity `int`, a copy constructor) - render code passes `Width` as the stroke
 width of `DrawLine`, which takes a float; `ChartTrader.AtmStrategy`, `Account`, `Quantity` and `Instrument` (no chart
 in a backtest, nothing sets them) and the type `AtmStrategy : StrategyBase` with `StrategyBase.Template` (no ATM
-strategy runs, `[NO-ATM]`).
+strategy runs, `[NO-ATM]`); `Closes`, `Opens`, ... have `Length` (the platform's are arrays, `PriceSeries[]`);
+`AddDataSeries(string, BarsPeriod)` (the overloads with a trading hours template are not built: a series on another
+template has other session bounds); `SubmitOrderUnmanaged` with 5, 6 and 7 parameters; `Share` (posts nothing);
+`AreaBrush`, `AreaOpacity` and `OutlineStroke` of a rectangle (the platform's `ShapeBase`); the edges of SharpDX's
+`RectangleF`. Each of these was checked against the platform assemblies' metadata. A `BarsPeriod` a strategy sets
+itself is kept, but the run's primary series is the one the host gives - as measured on a market replay, where a period
+set in `State.SetDefaults` only went into the strategy's template and the run kept the period it was given. A Bid or Ask
+series (`MarketDataType` other than Last) stops the run with a named error (`[SERIES-MARKET-DATA-TYPE]`): every series
+is built from the trade data, and before, such a series got that data without a word.
 An indicator follows the state of the strategy hosting it (`[INDICATOR-STATES]`): one created in `State.Configure`
 (154 corpus files do) reached only Configure, never ran its `DataLoaded` branch where the stock indicators create
 their working series, and RSI and ADX threw a null reference on every bar and stayed at 0; one created before an
@@ -870,10 +878,18 @@ through before the next one. Before, `Position` and `AllTrades` already showed t
 `OnOrderUpdate`, and two fills of one tick showed the final position in both. Market orders without a signal name
 carry the platform's names (`[DEFAULT-ORDER-NAMES]`, measured on the same replay): `EnterLong` 'Buy', `EnterShort`
 'Sell short', `ExitLong` 'Sell', `ExitShort` 'Buy to cover', for the order and its execution (before: the shim's
-internal labels such as 'long_3', and 'Exit' or an empty name for exits). A managed entry of quantity 0 is submitted
-with quantity 1 (`[ZERO-QTY-ENTRY]`: `EnterLong(0)`, `EnterShort(0)` and `EnterLongLimit(0, ...)` each filled 1 on the
-replay, with `DefaultQuantity` 3; before, the host stopped the run at an order of quantity 0), and an exit of quantity
-0 closes the whole entry, as measured. A filled stop or limit entry reaches the engine before the strategy hears of the fill
+internal labels such as 'long_3', and 'Exit' or an empty name for exits). The quantity of a managed entry follows
+`SetOrderQuantity` (`[ORDER-QUANTITY-MODE]`, measured on market replays): with `Strategy` (the shim's default, and the
+value in the template of a probe that does not set it) the quantity passed, and 1 for none, 0 or a negative one in the
+call's own direction (`EnterLong("D0")`, `EnterLong(0)`, `EnterShort(0)` and `EnterLongLimit(0, ...)` filled 1 with
+`DefaultQuantity` 3, `EnterLong(-1)` and `EnterShort(-2)` filled 1, `EnterLong(2, ...)` 2); with `DefaultQuantity` the
+strategy's `DefaultQuantity` for every entry, whatever is passed (`EnterLong("A")`, `EnterLong(2, "B")`,
+`EnterLong(0, "C")` and `EnterShort()` each filled 3 with `DefaultQuantity` 3; a negative quantity is not measured in
+this mode and throws). Before, the host stopped the run at an order of quantity 0, a negative one reached the engine as
+the opposite order, and an entry without a quantity took `DefaultQuantity` in either mode. An unmanaged entry of
+quantity 0 or below is not measured and throws (no order). An exit of quantity 0 closes the whole entry, and a managed
+market exit of negative quantity submits nothing and returns null (`ExitLong(-1, "XN", "P1")` while long 2: no order,
+no message, the entry stayed open; `ExitShort` is built the same way, not measured), as measured. A filled stop or limit entry reaches the engine before the strategy hears of the fill
 (`[ROUTE-ENTRY-FIRST]`): a strategy that exits at the market from `OnExecutionUpdate` reached the engine first and
 showed there as a short trade. `SetParabolicStop` (`[PARABOLIC-STOP]`, `ShimParabolicStop.cs`) follows the rule measured
 on a market replay with 1-minute bars and `Calculate.OnBarClose` (19 trades, 203 stop changes; the rule gives 200

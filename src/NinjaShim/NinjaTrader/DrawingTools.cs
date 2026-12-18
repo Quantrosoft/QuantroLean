@@ -92,7 +92,15 @@ namespace NinjaTrader.NinjaScript.DrawingTools
    // the platform's chain: TextFixed : TextFixedBase : Text (reflection on its metadata)
    public class TextFixedBase : Text { }
    public class TextFixed : TextFixedBase { }
-   public class Rectangle : DrawingTool { }
+   // the platform's chain: Rectangle : ShapeBase : DrawingTool (reflection on its metadata); ShapeBase carries the
+   // area and the outline - nothing draws here
+   public abstract class ShapeBase : DrawingTool
+   {
+      public Brush AreaBrush { get; set; }
+      public int AreaOpacity { get; set; }
+      public Gui.Stroke OutlineStroke { get; set; } = new Gui.Stroke();
+   }
+   public class Rectangle : ShapeBase { }
    public class Dot : DrawingTool { }
    public class Square : DrawingTool { }
    public class Ray : Line { }

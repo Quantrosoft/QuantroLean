@@ -192,6 +192,12 @@ namespace SharpDX
       public float X, Y, Width, Height;
       public RectangleF(float x, float y, float width, float height)
       { X = x; Y = y; Width = width; Height = height; }
+      // the edges of SharpDX's RectangleF (properties in its metadata): left/top = the position, right/bottom = the
+      // position plus the size
+      public float Left => X;
+      public float Top => Y;
+      public float Right => X + Width;
+      public float Bottom => Y + Height;
    }
 }
 

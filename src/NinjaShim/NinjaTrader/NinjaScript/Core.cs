@@ -193,6 +193,12 @@ namespace NinjaTrader.NinjaScript
       public void ClearOutputWindow() { /* no-op */ }
       /// <summary>The platform's signature (reflection: to, subject, text). A backtest here sends no mail.</summary>
       public void SendMail(string to, string subject, string text) { }
+      /// <summary>The platform's four overloads (reflection: service name, message, optional screenshot path,
+      /// optional arguments). A backtest here posts nothing to a share service.</summary>
+      public void Share(string serviceName, string message) { }
+      public void Share(string serviceName, string message, object[] args) { }
+      public void Share(string serviceName, string message, string screenshotPath) { }
+      public void Share(string serviceName, string message, string screenshotPath, object[] args) { }
       public PrintTo PrintTo { get; set; } = PrintTo.OutputTab1;
       /// <summary>NT8: has the chart call OnRender again; nothing is drawn in a backtest.</summary>
       public void ForceRefresh() { }
@@ -224,6 +230,12 @@ namespace NinjaTrader.NinjaScript
 
       public void AddDataSeries(BarsPeriod barsPeriod) =>
          _runtime?.AddDataSeries(null, barsPeriod.BarsPeriodType, barsPeriod.Value, MarketDataType.Last);
+
+      /// <summary>[PLATFORM-MEMBERS] The platform's overload with an instrument name and a BarsPeriod (read from the
+      /// assembly's metadata). The overloads with a trading hours template are not built: a series on another
+      /// template has other session bounds, which the shim does not serve.</summary>
+      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod) =>
+         _runtime?.AddDataSeries(instrumentName, barsPeriod.BarsPeriodType, barsPeriod.Value, barsPeriod.MarketDataType);
 
       /// <summary>[SCRIPT-LINES] Every script has its lines (strategies too, as on the platform); each
       /// AddLine appends one with its value, so `Lines[0].Value` reads what the script gave. Nothing is drawn.</summary>
@@ -357,6 +369,10 @@ namespace NinjaTrader.NinjaScript
 
       public ISeries<T> this[int barsArrayIdx] =>
          (barsArrayIdx >= 0 && barsArrayIdx < _bars.Length) ? _selector(_bars[barsArrayIdx]) : null;
+
+      /// <summary>[PLATFORM-MEMBERS] The number of series: on the platform Closes, Opens, ... are arrays
+      /// (PriceSeries[], read from the assembly's metadata), and scripts read their Length.</summary>
+      public int Length => _bars.Length;
    }
 
    public sealed class LocalWallTimeSeries : ISeries<DateTime>
