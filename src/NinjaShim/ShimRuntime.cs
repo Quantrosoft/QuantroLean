@@ -1352,7 +1352,17 @@ namespace QuantroLean.NinjaShim
             throw new InvalidOperationException(
                $"[EXEC-SESSION-CLOSE] tick {t.Ts:yyyy-MM-dd HH:mm:ss.fff}Z lies at/after the session end "
                + $"{boundaryLocal:yyyy-MM-dd HH:mm} (session zone) - the close before the end needs a tick before it.");
-         return CloseSessionPositions(t.Ts, t.Price, t.Bid, t.Ask, boundaryLocal);
+         // [SESSION-CLOSE-ONCE] the platform closes the session's positions once: a position the strategy opens after
+         // its exit on session close (inside the ExitOnSessionCloseSeconds window) is neither closed again in that
+         // window nor at that session's end; it is carried into the next session and closed by that session's exit on
+         // session close. Measured on a market replay (SessionCloseProbe, NQ 1-minute bars, Calculate.OnBarClose,
+         // ExitOnSessionCloseSeconds 600, 08.-10.12.2026): exit at 22:50:01, re-entry at 22:51:06, held to the next
+         // day's exit at 22:50:01, on each of the 3 sessions. Not measured: a strategy that is flat when the window
+         // begins and enters inside it (here closed at the next tick, as before).
+         if (_lastSessionEndCloseDate >= localT.Date) return 0;
+         int closed = CloseSessionPositions(t.Ts, t.Price, t.Bid, t.Ask, boundaryLocal);
+         if (closed > 0) _lastSessionEndCloseDate = localT.Date;   // also keeps the tick-driven close at the end out
+         return closed;
       }
 
       private double SessionClosePx(ShimPosition pos, double px, double bid, double ask)
