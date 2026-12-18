@@ -1973,8 +1973,27 @@ namespace QuantroLean.NinjaShim
          var arr = host?.BarsArray;
          if (input != null && arr != null)
             for (int k = 0; k < arr.Length; k++)
-               if (arr[k] != null && object.ReferenceEquals(input, arr[k].Close))
+               // BarsArray[k] itself (an ISeries<double> of its closes, Data.cs) as well as its price series
+               if (arr[k] != null && (object.ReferenceEquals(input, arr[k]) || object.ReferenceEquals(input, arr[k].Close) || object.ReferenceEquals(input, arr[k].Open)
+                     || object.ReferenceEquals(input, arr[k].High) || object.ReferenceEquals(input, arr[k].Low)
+                     || object.ReferenceEquals(input, arr[k].Volume)))
                   return k;
+         // [INPUT-HOST-SERIES] an indicator runs on the bars of its input: an input that is another indicator, one of
+         // its plots or one of its own series puts this one on that indicator's bar series. Before, an indicator a
+         // strategy builds on an indicator of a secondary series (SMA(ATR(BarsArray[1], 14), 5)) ran on the primary
+         // bars and read Input[Period] while its input held fewer values.
+         if (input != null)
+            for (int i = 0; i < _indicators.Count; i++)
+            {
+               var other = _indicators[i];
+               if (other == null) continue;
+               if (object.ReferenceEquals(input, other)) return other._hostIdx;
+               if (other.Values != null)
+                  for (int v = 0; v < other.Values.Length; v++)
+                     if (object.ReferenceEquals(input, other.Values[v])) return other._hostIdx;
+               for (int s = 0; s < other._ownedSeries.Count; s++)
+                  if (object.ReferenceEquals(input, other._ownedSeries[s])) return other._hostIdx;
+            }
          // Computed-series input (e.g. RSI on macdLine): inherit the creating
          // indicator's host series so it advances on the same timeline.
          if (caller is NinjaTrader.NinjaScript.Indicators.Indicator ci) return ci._hostIdx;

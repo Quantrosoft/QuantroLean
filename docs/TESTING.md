@@ -748,7 +748,14 @@ their working series, and RSI and ADX threw a null reference on every bar and st
 `AddDataSeries` call kept the strategy's old bar count array and never computed past its first bar
 (`[INDICATOR-HOST-ARRAYS]`; a corpus strategy read 97461 times out of range). Check with a strategy that creates EMA,
 RSI and ADX in Configure before and after an `AddDataSeries` and the same ones in DataLoaded, and prints `Count` and
-`[0]` of each every 60 bars (Configure and DataLoaded equal, no exception). The loops over the working orders that fill
+`[0]` of each every 60 bars (Configure and DataLoaded equal, no exception). An indicator runs on the bar series of its
+input (`[INPUT-HOST-SERIES]`): `BarsArray[k]` itself, its price series, another indicator, one of its plots or one of
+its own series. Before, `ATR(BarsArray[1], 14)` ran on the primary bars (the bars object was not matched, only its
+closes), and so did `SMA(atr, 5)` on it, which read `Input[5]` while the ATR held fewer values; 204 corpus files pass
+a secondary bars object or its price series to an indicator. Check with a strategy that adds a 5-minute series and
+compares `SMA(ATR(BarsArray[1], 14), 5)` with the mean of the last five ATR values on every primary bar: before 0 of
+97439 equal (the SMA on the primary bars), now 97439/97439 with the SMA's CurrentBar on the secondary series. The
+platform's own answer to this probe was requested on a market replay and is not in yet. The loops over the working orders that fill
 or cancel one of them run over a snapshot (`[ORDER-SCAN-SNAPSHOT]`): a strategy that cancels the other stop of its pair
 in `OnExecutionUpdate` stopped the run with an index out of range. `Bars.TradingHours.Name` is the template the
 platform's instrument database assigns (`[TRADING-HOURS-NAME]`: US stocks "US Equities RTH", the CME index futures "CME
