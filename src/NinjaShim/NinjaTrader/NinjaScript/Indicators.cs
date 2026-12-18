@@ -44,7 +44,10 @@ namespace NinjaTrader.NinjaScript.Indicators
       public override bool IsValidDataPoint(int barsAgo) { EnsureUpdated(); return base.IsValidDataPoint(barsAgo); }
       public override bool IsValidDataPointAt(int barIndex) { EnsureUpdated(); return base.IsValidDataPointAt(barIndex); }
 
-      public int BarsRequiredToPlot { get; set; }
+      /// <summary>[BARS-REQUIRED-TO-PLOT] 20 unless the script assigns it, measured on a replay of the platform: the stock
+      /// SMA and EMA (which do not assign it) read 20 in DataLoaded, Historical, Realtime and on their first bars, made by
+      /// a strategy or added with AddChartIndicator. Scripts guard with `CurrentBar &lt; BarsRequiredToPlot`.</summary>
+      public int BarsRequiredToPlot { get; set; } = 20;
 
       // `Lines` lives on the script base class ([SCRIPT-LINES], Core.cs), filled by AddLine.
       // `Plots` lives on IndicatorBase — ONE collection for both views

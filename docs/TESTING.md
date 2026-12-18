@@ -894,7 +894,11 @@ this mode and throws). Before, the host stopped the run at an order of quantity 
 the opposite order, and an entry without a quantity took `DefaultQuantity` in either mode. An unmanaged entry of
 quantity 0 or below is not measured and throws (no order). An exit of quantity 0 closes the whole entry, and a managed
 market exit of negative quantity submits nothing and returns null (`ExitLong(-1, "XN", "P1")` while long 2: no order,
-no message, the entry stayed open; `ExitShort` is built the same way, not measured), as measured. A filled stop or limit entry reaches the engine before the strategy hears of the fill
+no message, the entry stayed open; `ExitShort` is built the same way, not measured), as measured. An indicator's
+`BarsRequiredToPlot` is 20 unless the script assigns it (`[BARS-REQUIRED-TO-PLOT]`, measured on a market replay: the
+stock SMA and EMA, which do not assign it, read 20 in every state, made by a strategy or added with
+`AddChartIndicator`); before it was 0, and an indicator guarded with `CurrentBar < BarsRequiredToPlot` read two bars
+back on its second bar and threw. A filled stop or limit entry reaches the engine before the strategy hears of the fill
 (`[ROUTE-ENTRY-FIRST]`): a strategy that exits at the market from `OnExecutionUpdate` reached the engine first and
 showed there as a short trade. `SetParabolicStop` (`[PARABOLIC-STOP]`, `ShimParabolicStop.cs`) follows the rule measured
 on a market replay with 1-minute bars and `Calculate.OnBarClose` (19 trades, 203 stop changes; the rule gives 200
