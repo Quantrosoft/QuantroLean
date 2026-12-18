@@ -185,7 +185,14 @@ namespace QuantroLean.Mql.RunTest
         /// test"). The driver calls this after the in-range loop with that price and 23:59:59 of the last bar.</summary>
         public void CloseAllAtEnd(double price, long time)
         {
-            for (int k = _positions.Count - 1; k >= 0; k--) CloseAt(k, price, time, "end of test");
+            // MT5 closes the open position at the last bar's close: a long exits at that close (Bid), a short at the
+            // close plus the bar's spread (Ask) - the same side rule as a market close. `price` is the last bar's close
+            // and `_i` is still that bar, so SpreadPrice is its effective spread.
+            for (int k = _positions.Count - 1; k >= 0; k--)
+            {
+                double exit = _positions[k].Type == POSITION_TYPE_BUY ? price : price + SpreadPrice;
+                CloseAt(k, exit, time, "end of test");
+            }
         }
 
         /// <summary>The trade session starts at 00:05 server time (measured: EURUSD on GBE, trade 00:05-24:00). An
@@ -325,9 +332,11 @@ namespace QuantroLean.Mql.RunTest
         private sealed class MaSpec { public int MaPeriod, MaShift, Method, AppliedPrice; public double[] BaseSeries; }
         private sealed class RsiSpec { public int Period, AppliedPrice; public double[] Series, AvgG, AvgL; }
         private sealed class MacdSpec { public int Fast, Slow, Signal, AppliedPrice; public double[] Main, Sig, Ef, Es; }
+        private sealed class StochSpec { public int K, D, Slowing, PriceField; public double[] Main, Sig, Lo, Hi; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
         private readonly Dictionary<int, RsiSpec> _rsiHandles = new();
         private readonly Dictionary<int, MacdSpec> _macdHandles = new();
+        private readonly Dictionary<int, StochSpec> _stochHandles = new();
         private readonly Dictionary<int, double[]> _appliedCache = new();
         private int _nextHandle = 1;
 
@@ -351,7 +360,12 @@ namespace QuantroLean.Mql.RunTest
         }
         public int CciHandle(string s, int p, int mp, int ap) => _nextHandle++;        // flat (current price) until wired + verified
         public int MfiHandle(string s, int p, int mp, int vt) => _nextHandle++;
-        public int StochasticHandle(string s, int p, int k, int d, int sw, int m, int pf) => _nextHandle++;
+        public int StochasticHandle(string s, int p, int k, int d, int sw, int m, int pf)
+        {
+            int h = _nextHandle++;
+            _stochHandles[h] = new StochSpec { K = Math.Max(1, k), D = Math.Max(1, d), Slowing = Math.Max(1, sw), PriceField = pf };
+            return h;
+        }
 
         public int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination)
         {
@@ -374,6 +388,7 @@ namespace QuantroLean.Mql.RunTest
             if (_maHandles.TryGetValue(handle, out var ma)) return MovingAverage(ma, shift);
             if (_rsiHandles.TryGetValue(handle, out var rsi)) return RsiAt(rsi, shift);
             if (_macdHandles.TryGetValue(handle, out var macd)) return MacdAt(macd, bufferNum, shift);
+            if (_stochHandles.TryGetValue(handle, out var st)) return StochAt(st, bufferNum, shift);
             return SeriesDouble(_symbol, _period, 3, Math.Max(0, shift)); // unknown handle: current close (flat)
         }
 
@@ -545,6 +560,76 @@ namespace QuantroLean.Mql.RunTest
                 return bufferNum == 1 ? m.Sig[b] : mainForming;
             }
             var buf = bufferNum == 1 ? m.Sig : m.Main;
+            return b >= 0 && b < buf.Length ? buf[b] : 0.0;
+        }
+
+        // Stochastic oscillator (MetaTrader iStochastic), MetaQuotes' own Indicators\Examples\Stochastic.mq5 order, which
+        // decides the last floating-point bit (bit-equal to MT5 on 403012/403012 bars, measured by "MT4/MT5 (Server2)").
+        // Per bar j: lowest low (lo) and highest high (hi) over K bars (STO_LOWHIGH; STO_CLOSECLOSE uses the close for
+        // both). main = over the last `Slowing` bars, newest first, sumlow += close-lo, sumhigh += hi-lo; main =
+        // sumlow/sumhigh*100, and 100 when sumhigh is 0. signal = the RECURSIVE simple average of MovingAverages.mqh
+        // SimpleMAOnBuffer over D: first = mean of the first D main, then sig[i] = sig[i-1] + (main[i]-main[i-D])/D (a
+        // fresh D-value mean matches only ~1600 values - the recursion carries its rounding bar to bar). First main at
+        // bar (K-1)+(Slowing-1), first signal + (D-1). buffer 0 = MAIN, 1 = SIGNAL. The forming bar (shift 0) is the
+        // indicator on a bar whose close is still its open (MT5 series 0; series 1 == the previous bar's final buffer).
+        private double StochAt(StochSpec st, int bufferNum, int shift)
+        {
+            if (st.Main == null)
+            {
+                int n = _bars.Length, K = st.K, sw = st.Slowing, D = st.D;
+                var lo = new double[n]; var hi = new double[n]; var main = new double[n]; var sig = new double[n];
+                bool cc = st.PriceField == STO_CLOSECLOSE;
+                for (int j = K - 1; j < n; j++)
+                {
+                    double mn = double.MaxValue, mx = double.MinValue;
+                    for (int i = j - K + 1; i <= j; i++)
+                    {
+                        double l = cc ? _bars[i].close : _bars[i].low;
+                        double h2 = cc ? _bars[i].close : _bars[i].high;
+                        if (l < mn) mn = l;
+                        if (h2 > mx) mx = h2;
+                    }
+                    lo[j] = mn; hi[j] = mx;
+                }
+                int firstMain = (K - 1) + (sw - 1);
+                for (int j = firstMain; j < n; j++)
+                {
+                    double sumlow = 0, sumhigh = 0;
+                    for (int s = 0; s < sw; s++) { int g = j - s; sumlow += _bars[g].close - lo[g]; sumhigh += hi[g] - lo[g]; }
+                    main[j] = sumhigh == 0.0 ? 100.0 : sumlow / sumhigh * 100.0;
+                }
+                int firstSig = firstMain + (D - 1);
+                if (n > firstSig && D > 0)
+                {
+                    double first = 0; for (int k = firstMain; k < firstMain + D; k++) first += main[k];
+                    sig[firstSig] = first / D;
+                    for (int k = firstSig + 1; k < n; k++) sig[k] = sig[k - 1] + (main[k] - main[k - D]) / D;
+                }
+                st.Lo = lo; st.Hi = hi; st.Main = main; st.Sig = sig;
+            }
+            int b = _i - shift;
+            int fMain = (st.K - 1) + (st.Slowing - 1);
+            if (b == _i && b >= fMain)   // forming bar: bar b has high = low = close = open (MT5 open-prices series 0)
+            {
+                bool cc = st.PriceField == STO_CLOSECLOSE;
+                double o = _bars[_i].open;
+                double mn = o, mx = o;
+                for (int i = b - st.K + 1; i < b; i++)   // bars b-1..b-K+1 keep their final high/low; bar b is the open
+                {
+                    double l = cc ? _bars[i].close : _bars[i].low;
+                    double h2 = cc ? _bars[i].close : _bars[i].high;
+                    if (l < mn) mn = l;
+                    if (h2 > mx) mx = h2;
+                }
+                double sumlow = o - mn, sumhigh = mx - mn;
+                for (int s = 1; s < st.Slowing; s++) { int g = b - s; sumlow += _bars[g].close - st.Lo[g]; sumhigh += st.Hi[g] - st.Lo[g]; }
+                double mainForming = sumhigh == 0.0 ? 100.0 : sumlow / sumhigh * 100.0;
+                if (bufferNum != 1) return mainForming;
+                int D = st.D;
+                if (D > 0 && b - D >= 0 && b - 1 >= 0) return st.Sig[b - 1] + (mainForming - st.Main[b - D]) / D;
+                return st.Sig[b];
+            }
+            var buf = bufferNum == 1 ? st.Sig : st.Main;
             return b >= 0 && b < buf.Length ? buf[b] : 0.0;
         }
 

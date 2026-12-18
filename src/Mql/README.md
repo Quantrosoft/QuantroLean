@@ -146,10 +146,14 @@ Under construction (started 2026-12-16).
   by the same carried-forward recurrences. An indicator read at the **forming bar** (series 0) is recomputed with its
   close equal to its open — MetaTrader's series 0 runs on a bar whose close is still its open — while series 1 is the
   previous bar's final value; `CopyBuffer` honours the destination array's `ArraySetAsSeries` flag so element 0 is the
-  forming value, as MT5 delivers it. CCI, MFI and Stochastic handles still return the current price until wired and
-  verified. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the emulator's open / SL / TP path.
-- **Differential test — PASSES for two real EAs.** On MT5's own EURUSD M1 bars (dumped with `BarDump`, January 2024,
-  warm-up history from 2023), both samples are **trade-for-trade identical** to MetaTrader 5:
+  forming value, as MT5 delivers it. The Stochastic oscillator (`iStochastic`, MetaQuotes' `Stochastic.mq5` order: the
+  lowest low and highest high over K bars, the slowing sum over the last bars newest first, `sumlow/sumhigh*100`, and a
+  recursive simple-MA signal) is wired the same way. CCI and MFI handles still return the current price until wired and
+  verified. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the emulator's open / SL / TP path. At
+  the end of the test the open position is closed at the last bar's close — a long at that close (Bid), a short at the
+  close plus the bar's spread (Ask), the same side rule as any market close.
+- **Differential test — PASSES for three real EAs.** On MT5's own EURUSD M1 bars (dumped with `BarDump`, January 2024,
+  warm-up history from 2023), all three samples are **trade-for-trade identical** to MetaTrader 5:
   - **Moving Average** (SMA + money management): all 1410 round trips match in time, type, price, volume and profit
     (`mql_diff` VERDICT IDENTICAL), net −351.24 against MT5's −351.24 (the ≈0.83 balance gap is swap, posted outside the
     profit column).
@@ -160,13 +164,19 @@ Under construction (started 2026-12-16).
     trades). A tighter variant (trailing 5, TP 10) is 195 of 196 — the one divergence is a trailing-stop trigger that sits
     exactly on MetaTrader's strict `> distance` boundary and turns on the ask to the fifth digit, a precision limit of the
     open-prices bar model, not a structural difference.
-  The MT5 references (deals ledgers, modification logs and the measured fill rules) came from "MT4/MT5 (Server2)".
+  - **StochSample** (crosses of `iStochastic(5,3,3,MODE_SMA,STO_LOWHIGH)`, buy below 20 / sell above 80, close on the
+    opposite cross, no SL/TP): all 1417 round trips match (VERDICT IDENTICAL, 0 price and 0 profit mismatches). The
+    forming Stochastic main and signal at series 0 and 1 match MT5's per-tick dump bit for bit on all 31658 ticks, with
+    zero cross-relation flips. Fed with the %.17g OHLC MT5 dumped: 3540 of the range's bars carry a price 1 ulp off its
+    5-digit value, which shifts the oscillator by up to 4.4e-10, so the 5-digit bars of cases 1 and 2 cannot rebuild it.
+  The MT5 references (deals ledgers, modification logs, per-tick indicator dumps and the measured fill rules) came from
+  "MT4/MT5 (Server2)".
 - **Differential-test tooling — done.** `tools/mql_diff.py` compares our host's trade list against MetaTrader 5's for the
   same EA on the same bars (exit 0 = identical within tolerance); it reads a round-trip CSV (ours, NsHost `_trades.csv`,
   or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
   the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars.
-- **Next:** add the rest of the indicator set (Stochastic/CCI/Bands/ATR, each verified against an MT5 reference the way
-  the MA and MACD samples were) and scale the differential test to the collected MQL corpus (one EA at a time
+- **Next:** add the rest of the indicator set (CCI/Bands/ATR, each verified against an MT5 reference the way the MA,
+  MACD and Stochastic samples were) and scale the differential test to the collected MQL corpus (one EA at a time
   through both engines on the same bars); a tick-replay
   fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
   (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.

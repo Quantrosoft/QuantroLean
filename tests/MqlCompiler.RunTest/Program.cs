@@ -55,7 +55,7 @@ namespace QuantroLean.Mql.RunTest
             string? barsCsv = null, outTrades = null, mqlSymbol = "EURUSD";
             int mqlPeriod = 1, digits = 5, spreadPts = 10, warmup = 0;
             double contract = 100000.0, balance = 10000.0;
-            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null, macdDump = null;
+            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null, macdDump = null, stochDump = null;
             var inputs = new List<(string Name, string Value)>();
             for (int i = 0; i < args.Length; i++)
             {
@@ -78,6 +78,7 @@ namespace QuantroLean.Mql.RunTest
                 else if (args[i] == "--close-at-end") closeAtEnd = true;
                 else if (args[i] == "--ma-probe" && i + 1 < args.Length) maProbe = args[++i];
                 else if (args[i] == "--macd-dump" && i + 1 < args.Length) macdDump = args[++i];
+                else if (args[i] == "--stoch-dump" && i + 1 < args.Length) stochDump = args[++i];
                 else if (args[i] == "--input" && i + 1 < args.Length)
                 {
                     string kv = args[++i]; int eq = kv.IndexOf('=');
@@ -142,6 +143,31 @@ namespace QuantroLean.Mql.RunTest
                     w.WriteLine($"{UnixToText(pbars[idx].time)},{G17(m0[1])},{G17(m0[0])},{G17(s0[1])},{G17(s0[0])},{G17(e0[1])},{G17(e0[0])}");
                 }
                 Console.WriteLine($"macd-dump: {e - s} rows -> {macdDump}");
+                return 0;
+            }
+            if (stochDump != null)
+            {
+                // Dump iStochastic(5,3,3,MODE_SMA,STO_LOWHIGH) main/signal at series 0 (forming) and 1 (previous), one
+                // row per bar in [from,to), to diff against MT5's stochdump_ticks.csv (columns main0,main1,signal0,signal1).
+                if (barsCsv == null) { Console.Error.WriteLine("--stoch-dump needs --bars"); return 2; }
+                MqlRates[] pbars;
+                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                int s = 0, e = pbars.Length;
+                if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
+                if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
+                var penv = new MqlBacktestEnvironment(mqlSymbol, mqlPeriod, pbars, digits, spreadPts, contract, balance);
+                int hs = penv.StochasticHandle(mqlSymbol, mqlPeriod, 5, 3, 3, 0, 0); // K5 D3 slowing3 SMA LOWHIGH
+                using var w = new StreamWriter(stochDump);
+                w.WriteLine("barOpen,main0,main1,signal0,signal1");
+                string G17(double v) => v.ToString("G17", CultureInfo.InvariantCulture);
+                for (int idx = s; idx < e; idx++)
+                {
+                    penv.SetBarOpen(idx);
+                    double[] m0 = null, s0 = null;
+                    penv.CopyBuffer(hs, 0, 0, 2, ref m0); penv.CopyBuffer(hs, 1, 0, 2, ref s0);
+                    w.WriteLine($"{UnixToText(pbars[idx].time)},{G17(m0[1])},{G17(m0[0])},{G17(s0[1])},{G17(s0[0])}");
+                }
+                Console.WriteLine($"stoch-dump: {e - s} rows -> {stochDump}");
                 return 0;
             }
             if (file == null)
