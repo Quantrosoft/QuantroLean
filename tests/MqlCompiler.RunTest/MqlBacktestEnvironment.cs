@@ -159,6 +159,12 @@ namespace QuantroLean.Mql.RunTest
         // A single price touch: close every open position whose SL or TP the price reaches.
         private void ApplyStops(double price, long time)
         {
+            // MT5 fills no SL/TP while the market is closed (the 00:00-00:05 window): it processes no fills until the
+            // session opens, then closes by the EA's own logic at the reopening price. A session-open bar can carry a
+            // large spread spike (measured 250 points on the Monday open), so an ungated ask touch would trip a short's
+            // SL at a level MT5 never fills - the position must wait for 00:05 (measured by "MT4/MT5 (Server2)",
+            // Free Robots batch: two short SL closes at 00:02 that MT5 instead closes by time at 00:05).
+            if (MarketClosed(time)) return;
             for (int k = _positions.Count - 1; k >= 0; k--)
             {
                 var p = _positions[k];
