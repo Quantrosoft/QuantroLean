@@ -60,6 +60,7 @@ namespace QuantroLean.Mql.Runtime
         int MfiHandle(string symbol, int period, int maPeriod, int volumeType);
         int StochasticHandle(string symbol, int period, int kPeriod, int dPeriod, int slowing, int method, int priceField);
         int BandsHandle(string symbol, int period, int maPeriod, int bandsShift, double deviation, int appliedPrice);
+        int AtrHandle(string symbol, int period, int maPeriod);
         // Direct series access (iOpen/iHigh/iLow/iClose/iTime/iVolume) by shift.
         double SeriesDouble(string symbol, int period, int field, int shift);
         long SeriesTime(string symbol, int period, int shift);

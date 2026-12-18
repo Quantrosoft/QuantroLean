@@ -173,7 +173,7 @@ namespace QuantroLean.Mql.RunTest
                 else
                 {
                     // sell exits at ask; SL above, TP below
-                    double ask = price + SpreadPrice;
+                    double ask = NormalizeAsk(price);
                     if (p.Sl > 0 && ask >= p.Sl) hit = p.Sl;
                     else if (p.Tp > 0 && ask <= p.Tp) hit = p.Tp;
                 }
@@ -190,7 +190,7 @@ namespace QuantroLean.Mql.RunTest
             // and `_i` is still that bar, so SpreadPrice is its effective spread.
             for (int k = _positions.Count - 1; k >= 0; k--)
             {
-                double exit = _positions[k].Type == POSITION_TYPE_BUY ? price : price + SpreadPrice;
+                double exit = _positions[k].Type == POSITION_TYPE_BUY ? price : NormalizeAsk(price);
                 CloseAt(k, exit, time, "end of test");
             }
         }
@@ -206,7 +206,12 @@ namespace QuantroLean.Mql.RunTest
         // ---- prices --------------------------------------------------------------------------------------------------
         private double SpreadPrice => _useBarSpread ? _effSpreadPts[_i] * _point : _spreadPrice;
         private double CurBid => _bars[_i].open;
-        private double CurAsk => _bars[_i].open + SpreadPrice;
+        private double CurAsk => NormalizeAsk(_bars[_i].open);
+        // MT5's Ask quote is the bid plus the spread, NORMALIZED to the price grid (NormalizeDouble(bid+spread*point,
+        // digits)): bid+spread*point in raw binary is up to 1 ulp off the nearest `digits`-digit double, which flips a
+        // strict compare against a level computed from the position's open price (measured by "MT4/MT5 (Server2)",
+        // case 5: a short exit Ask was 1 ulp high and closed one bar late). The bid stays the raw feed double.
+        private double NormalizeAsk(double bid) => Math.Round(bid + SpreadPrice, _digits, MidpointRounding.AwayFromZero);
 
         private double Field(MqlRates b, int priceType) => priceType switch
         {
@@ -334,11 +339,15 @@ namespace QuantroLean.Mql.RunTest
         private sealed class MacdSpec { public int Fast, Slow, Signal, AppliedPrice; public double[] Main, Sig, Ef, Es; }
         private sealed class StochSpec { public int K, D, Slowing, PriceField; public double[] Main, Sig, Lo, Hi; }
         private sealed class BandsSpec { public int Period, AppliedPrice; public double Dev; public double[] Base, Upper, Lower; }
+        private sealed class CciSpec { public int Period, AppliedPrice; public double[] Cci, Sp; }
+        private sealed class AtrSpec { public int Period; public double[] Atr, Tr; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
         private readonly Dictionary<int, RsiSpec> _rsiHandles = new();
         private readonly Dictionary<int, MacdSpec> _macdHandles = new();
         private readonly Dictionary<int, StochSpec> _stochHandles = new();
         private readonly Dictionary<int, BandsSpec> _bandsHandles = new();
+        private readonly Dictionary<int, CciSpec> _cciHandles = new();
+        private readonly Dictionary<int, AtrSpec> _atrHandles = new();
         private readonly Dictionary<int, double[]> _appliedCache = new();
         private int _nextHandle = 1;
 
@@ -360,7 +369,18 @@ namespace QuantroLean.Mql.RunTest
             _rsiHandles[h] = new RsiSpec { Period = Math.Max(1, mp), AppliedPrice = ap };
             return h;
         }
-        public int CciHandle(string s, int p, int mp, int ap) => _nextHandle++;        // flat (current price) until wired + verified
+        public int CciHandle(string s, int p, int mp, int ap)
+        {
+            int h = _nextHandle++;
+            _cciHandles[h] = new CciSpec { Period = Math.Max(1, mp), AppliedPrice = ap };
+            return h;
+        }
+        public int AtrHandle(string s, int p, int mp)
+        {
+            int h = _nextHandle++;
+            _atrHandles[h] = new AtrSpec { Period = Math.Max(1, mp) };
+            return h;
+        }
         public int MfiHandle(string s, int p, int mp, int vt) => _nextHandle++;
         public int StochasticHandle(string s, int p, int k, int d, int sw, int m, int pf)
         {
@@ -398,6 +418,8 @@ namespace QuantroLean.Mql.RunTest
             if (_macdHandles.TryGetValue(handle, out var macd)) return MacdAt(macd, bufferNum, shift);
             if (_stochHandles.TryGetValue(handle, out var st)) return StochAt(st, bufferNum, shift);
             if (_bandsHandles.TryGetValue(handle, out var bd)) return BandsAt(bd, bufferNum, shift);
+            if (_cciHandles.TryGetValue(handle, out var cci2)) return CciAt(cci2, shift);
+            if (_atrHandles.TryGetValue(handle, out var atr)) return AtrAt(atr, shift);
             return SeriesDouble(_symbol, _period, 3, Math.Max(0, shift)); // unknown handle: current close (flat)
         }
 
@@ -685,6 +707,84 @@ namespace QuantroLean.Mql.RunTest
             }
             var buf = bufferNum == 1 ? bd.Upper : bufferNum == 2 ? bd.Lower : bd.Base;
             return b >= 0 && b < buf.Length ? buf[b] : 0.0;
+        }
+
+        // CCI (MetaTrader iCCI), the built-in indicator (NOT Indicators\Examples\CCI.mq5); bit-equal to MT5 on
+        // 402999/402999 bars, measured by "MT4/MT5 (Server2)". tp = the applied price (PRICE_TYPICAL = (h+l+c)/3);
+        // sp = its recursive simple average (seed = the first `period` tp summed newest first / period, then
+        // sp[i] = sp[i-1] + (tp[i]-tp[i-period])/period, as for Bands); s = sum over the window of |tp[j]-sp[i]|;
+        // d = s*0.015/period evaluated LEFT TO RIGHT, i.e. (s*0.015)/period (the example's s*(0.015/period) differs);
+        // cci = (tp[i]-sp[i])/d, first value at bar period-1. The forming bar (shift 0) uses tp = open (H=L=C=open).
+        private double CciAt(CciSpec c, int shift)
+        {
+            if (c.Cci == null)
+            {
+                var tp = AppliedSeries(c.AppliedPrice); int n = tp.Length, per = c.Period;
+                var sp = new double[n]; var cci = new double[n];
+                if (n >= per && per > 0)
+                {
+                    double first = 0; for (int k = per - 1; k >= 0; k--) first += tp[k];   // seed: newest first
+                    sp[per - 1] = first / per;
+                    for (int k = per; k < n; k++) sp[k] = sp[k - 1] + (tp[k] - tp[k - per]) / per;
+                    for (int i = per - 1; i < n; i++)
+                    {
+                        double s = 0;
+                        for (int j = i - per + 1; j <= i; j++) s += Math.Abs(tp[j] - sp[i]);
+                        double d = s * 0.015 / per;
+                        cci[i] = d == 0.0 ? 0.0 : (tp[i] - sp[i]) / d;
+                    }
+                }
+                c.Cci = cci; c.Sp = sp;
+            }
+            int b = _i - shift, per2 = c.Period;
+            if (b == _i && b >= per2)   // forming bar: tp = open
+            {
+                var tp = AppliedSeries(c.AppliedPrice);
+                double o = _bars[_i].open;
+                double spF = c.Sp[b - 1] + (o - tp[b - per2]) / per2;
+                double s = 0;
+                for (int j = b - per2 + 1; j <= b; j++) s += Math.Abs((j == b ? o : tp[j]) - spF);
+                double d = s * 0.015 / per2;
+                return d == 0.0 ? 0.0 : (o - spF) / d;
+            }
+            return b >= 0 && b < c.Cci.Length ? c.Cci[b] : 0.0;
+        }
+
+        // ATR (MetaTrader iATR), the built-in indicator (NOT Indicators\Examples\ATR.mq5, whose first value is at index
+        // `period`); bit-equal to MT5 on 402999/402999 bars, measured by "MT4/MT5 (Server2)". True range
+        // tr[i] = max(high[i],close[i-1]) - min(low[i],close[i-1]), tr[0] = high[0]-low[0]; atr seeded at bar period-1
+        // with (tr[0]+..+tr[period-1])/period, then atr[i] = atr[i-1] + (tr[i]-tr[i-period])/period. The forming bar
+        // (shift 0) has high = low = close = open, so tr = |open - close[i-1]|.
+        private double AtrAt(AtrSpec a, int shift)
+        {
+            if (a.Atr == null)
+            {
+                int n = _bars.Length, per = a.Period;
+                var tr = new double[n]; var atr = new double[n];
+                if (n > 0)
+                {
+                    tr[0] = _bars[0].high - _bars[0].low;
+                    for (int i = 1; i < n; i++)
+                    {
+                        double pc = _bars[i - 1].close;
+                        tr[i] = Math.Max(_bars[i].high, pc) - Math.Min(_bars[i].low, pc);
+                    }
+                    if (n >= per && per > 0)
+                    {
+                        double sum = 0; for (int k = 0; k < per; k++) sum += tr[k];
+                        atr[per - 1] = sum / per;
+                        for (int i = per; i < n; i++) atr[i] = atr[i - 1] + (tr[i] - tr[i - per]) / per;
+                    }
+                }
+                a.Atr = atr; a.Tr = tr;
+            }
+            int b = _i - shift, pern = a.Period;
+            if (b == _i && b >= pern)   // forming bar: high = low = close = open, so tr = |open - prev close|
+            {
+                double trF = Math.Abs(_bars[_i].open - _bars[b - 1].close);
+                return a.Atr[b - 1] + (trF - a.Tr[b - pern]) / pern;
+            }
+            return b >= 0 && b < a.Atr.Length ? a.Atr[b] : 0.0;
         }
 
         // ---- account / terminal --------------------------------------------------------------------------------------

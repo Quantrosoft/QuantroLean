@@ -558,7 +558,7 @@ namespace QuantroLean.Mql.Runtime
         private static int _indSeq = 1000;
         private static int NewHandle() => System.Threading.Interlocked.Increment(ref _indSeq);
 
-        protected int iATR(string symbol, int period, int maPeriod) => NewHandle();
+        protected int iATR(string symbol, int period, int maPeriod) => Env.AtrHandle(symbol, period, maPeriod);
         protected int iSAR(string symbol, int period, double step, double maximum) => NewHandle();
         protected int iADX(string symbol, int period, int maPeriod) => NewHandle();
         protected int iADXWilder(string symbol, int period, int maPeriod) => NewHandle();

@@ -150,12 +150,16 @@ Under construction (started 2026-12-16).
   lowest low and highest high over K bars, the slowing sum over the last bars newest first, `sumlow/sumhigh*100`, and a
   recursive simple-MA signal) is wired the same way, and so are the Bollinger Bands (`iBands`: a recursive simple-MA
   base, the population standard deviation over the window summed oldest-first with a fused multiply-add, the bands at
-  base ± deviation·std; buffer 0 = base, 1 = upper, 2 = lower). CCI and MFI handles still return the current price until
-  wired and verified. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the emulator's open / SL / TP path. At
+  base ± deviation·std; buffer 0 = base, 1 = upper, 2 = lower). `iCCI` (typical price, a recursive simple-MA mean, the
+  mean-deviation scaling `s*0.015/period` left to right) and `iATR` (true range `max(high,close₋₁)−min(low,close₋₁)`, a
+  simple moving average of it seeded at bar period−1) are wired the same way; only the MFI handle still returns the
+  current price until wired and verified. `examples/btsmoke.mq5` (always in the market, fixed SL/TP) exercises the
+  emulator's open / SL / TP path. The Ask quote the EA reads is the bid plus the spread normalized to the price grid
+  (`NormalizeDouble(bid+spread·point, digits)`, as MetaTrader quotes it); the raw bid stays the exact feed double. At
   the end of the test the open position is closed at the last bar's close — a long at that close (Bid), a short at the
-  close plus the bar's spread (Ask), the same side rule as any market close.
-- **Differential test — PASSES for four real EAs.** On MT5's own EURUSD M1 bars (dumped with `BarDump`, January 2024,
-  warm-up history from 2023), all four samples are **trade-for-trade identical** to MetaTrader 5:
+  close plus the bar's spread (the normalized Ask), the same side rule as any market close.
+- **Differential test — PASSES for five real EAs.** On MT5's own EURUSD M1 bars (dumped with `BarDump`, January 2024,
+  warm-up history from 2023), all five samples are **trade-for-trade identical** to MetaTrader 5:
   - **Moving Average** (SMA + money management): all 1410 round trips match in time, type, price, volume and profit
     (`mql_diff` VERDICT IDENTICAL), net −351.24 against MT5's −351.24 (the ≈0.83 balance gap is swap, posted outside the
     profit column).
@@ -176,15 +180,21 @@ Under construction (started 2026-12-16).
     round trips match (VERDICT IDENTICAL, 0 price and 0 profit mismatches). The forming base, upper and lower at series 0
     and 1 match MT5's per-tick dump bit for bit on all 31658 ticks. The built-in `iBands` is not `Examples\BB.mq5`; its
     standard deviation is the running fused-multiply-add sum over the window (without the FMA, 26 bars drift 1 ulp).
+  - **CciAtrSample** (`iCCI(14,PRICE_TYPICAL)` crosses of ±100, exit at `iATR(14)` from the open price): all 2202 round
+    trips match (VERDICT IDENTICAL, 0 price and 0 profit mismatches). The forming CCI and ATR at series 0 and 1 match
+    MT5's per-tick dump bit for bit on all 31658 ticks. Both are the built-in indicators, not `Examples\CCI.mq5` /
+    `Examples\ATR.mq5` (whose first values and scaling differ). The one exit that first came out a bar late is the fix
+    above: MT5's Ask quote is the normalized `bid+spread·point`, and the raw binary sum was 1 ulp high, so the strict
+    `Ask ≤ open−atr` compare missed; normalizing the Ask makes all 2202 match.
   The MT5 references (deals ledgers, modification logs, per-tick indicator dumps and the measured fill rules) came from
   "MT4/MT5 (Server2)".
 - **Differential-test tooling — done.** `tools/mql_diff.py` compares our host's trade list against MetaTrader 5's for the
   same EA on the same bars (exit 0 = identical within tolerance); it reads a round-trip CSV (ours, NsHost `_trades.csv`,
   or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
   the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars.
-- **Next:** add the rest of the indicator set (CCI/ATR, each verified against an MT5 reference the way the MA, MACD,
-  Stochastic and Bands samples were) and scale the differential test to the collected MQL corpus (one EA at a time
-  through both engines on the same bars); a tick-replay
+- **Next:** scale the differential test to the collected MQL corpus (one EA at a time through both engines on the same
+  bars), adding any further indicator an EA needs the same verified way (MFI and the rest, each against an MT5
+  reference); a tick-replay
   fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
   (`MqlExpertAlgorithm : QCAlgorithm`) and launcher, so an EA also runs inside Lean itself, not only the standalone host.
 
