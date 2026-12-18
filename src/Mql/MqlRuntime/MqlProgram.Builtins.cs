@@ -562,7 +562,8 @@ namespace QuantroLean.Mql.Runtime
         protected int iSAR(string symbol, int period, double step, double maximum) => NewHandle();
         protected int iADX(string symbol, int period, int maPeriod) => NewHandle();
         protected int iADXWilder(string symbol, int period, int maPeriod) => NewHandle();
-        protected int iBands(string symbol, int period, int maPeriod, int shift, double deviation, int appliedPrice) => NewHandle();
+        protected int iBands(string symbol, int period, int maPeriod, int shift, double deviation, int appliedPrice) =>
+            Env.BandsHandle(symbol, period, maPeriod, shift, deviation, appliedPrice);
         protected int iStdDev(string symbol, int period, int maPeriod, int maShift, int maMethod, int appliedPrice) => NewHandle();
         protected int iAC(string symbol, int period) => NewHandle();
         protected int iAD(string symbol, int period, int appliedVolume) => NewHandle();

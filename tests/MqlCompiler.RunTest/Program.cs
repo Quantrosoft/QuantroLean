@@ -55,7 +55,7 @@ namespace QuantroLean.Mql.RunTest
             string? barsCsv = null, outTrades = null, mqlSymbol = "EURUSD";
             int mqlPeriod = 1, digits = 5, spreadPts = 10, warmup = 0;
             double contract = 100000.0, balance = 10000.0;
-            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null, macdDump = null, stochDump = null;
+            string? fromStr = null, toStr = null; bool closeAtEnd = false; string? maProbe = null, dealsOut = null, macdDump = null, stochDump = null, bandsDump = null;
             var inputs = new List<(string Name, string Value)>();
             for (int i = 0; i < args.Length; i++)
             {
@@ -79,6 +79,7 @@ namespace QuantroLean.Mql.RunTest
                 else if (args[i] == "--ma-probe" && i + 1 < args.Length) maProbe = args[++i];
                 else if (args[i] == "--macd-dump" && i + 1 < args.Length) macdDump = args[++i];
                 else if (args[i] == "--stoch-dump" && i + 1 < args.Length) stochDump = args[++i];
+                else if (args[i] == "--bands-dump" && i + 1 < args.Length) bandsDump = args[++i];
                 else if (args[i] == "--input" && i + 1 < args.Length)
                 {
                     string kv = args[++i]; int eq = kv.IndexOf('=');
@@ -168,6 +169,32 @@ namespace QuantroLean.Mql.RunTest
                     w.WriteLine($"{UnixToText(pbars[idx].time)},{G17(m0[1])},{G17(m0[0])},{G17(s0[1])},{G17(s0[0])}");
                 }
                 Console.WriteLine($"stoch-dump: {e - s} rows -> {stochDump}");
+                return 0;
+            }
+            if (bandsDump != null)
+            {
+                // Dump iBands(20,0,2.0,PRICE_CLOSE) base/upper/lower at series 0 (forming) and 1 (previous) + close[1],
+                // one row per bar in [from,to), to diff against MT5's bandsdump_ticks.csv.
+                if (barsCsv == null) { Console.Error.WriteLine("--bands-dump needs --bars"); return 2; }
+                MqlRates[] pbars;
+                try { pbars = LoadBars(barsCsv, mqlPeriod); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 2; }
+                int s = 0, e = pbars.Length;
+                if (fromStr != null) { long f = ParseTime(fromStr); s = Array.FindIndex(pbars, b => b.time >= f); if (s < 0) s = pbars.Length; }
+                if (toStr != null) { long t = ParseTime(toStr); int ee = Array.FindIndex(pbars, b => b.time >= t); e = ee < 0 ? pbars.Length : ee; }
+                var penv = new MqlBacktestEnvironment(mqlSymbol, mqlPeriod, pbars, digits, spreadPts, contract, balance);
+                int hb = penv.BandsHandle(mqlSymbol, mqlPeriod, 20, 0, 2.0, 1); // period 20, dev 2.0, PRICE_CLOSE
+                using var w = new StreamWriter(bandsDump);
+                w.WriteLine("barOpen,close1,base0,base1,upper0,upper1,lower0,lower1");
+                string G17(double v) => v.ToString("G17", CultureInfo.InvariantCulture);
+                for (int idx = s; idx < e; idx++)
+                {
+                    penv.SetBarOpen(idx);
+                    double[] bb = null, uu = null, ll = null;
+                    penv.CopyBuffer(hb, 0, 0, 2, ref bb); penv.CopyBuffer(hb, 1, 0, 2, ref uu); penv.CopyBuffer(hb, 2, 0, 2, ref ll);
+                    double c1 = penv.SeriesDouble(mqlSymbol, mqlPeriod, 3, 1);
+                    w.WriteLine($"{UnixToText(pbars[idx].time)},{G17(c1)},{G17(bb[1])},{G17(bb[0])},{G17(uu[1])},{G17(uu[0])},{G17(ll[1])},{G17(ll[0])}");
+                }
+                Console.WriteLine($"bands-dump: {e - s} rows -> {bandsDump}");
                 return 0;
             }
             if (file == null)
@@ -675,6 +702,8 @@ namespace QuantroLean.Mql.RunTest
         public int MfiHandle(string symbol, int period, int maPeriod, int volumeType) => 5;
         public int StochasticHandle(string symbol, int period, int kPeriod, int dPeriod, int slowing,
             int method, int priceField) => 6;
+        public int BandsHandle(string symbol, int period, int maPeriod, int bandsShift, double deviation,
+            int appliedPrice) => 7;
         public double SeriesDouble(string symbol, int period, int field, int shift) => Bid - shift * 0.00001;
         public long SeriesTime(string symbol, int period, int shift) => ServerTime - shift * 60;
         public bool SeriesInfoInteger(string symbol, int period, int propId, ref long value)

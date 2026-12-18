@@ -333,10 +333,12 @@ namespace QuantroLean.Mql.RunTest
         private sealed class RsiSpec { public int Period, AppliedPrice; public double[] Series, AvgG, AvgL; }
         private sealed class MacdSpec { public int Fast, Slow, Signal, AppliedPrice; public double[] Main, Sig, Ef, Es; }
         private sealed class StochSpec { public int K, D, Slowing, PriceField; public double[] Main, Sig, Lo, Hi; }
+        private sealed class BandsSpec { public int Period, AppliedPrice; public double Dev; public double[] Base, Upper, Lower; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
         private readonly Dictionary<int, RsiSpec> _rsiHandles = new();
         private readonly Dictionary<int, MacdSpec> _macdHandles = new();
         private readonly Dictionary<int, StochSpec> _stochHandles = new();
+        private readonly Dictionary<int, BandsSpec> _bandsHandles = new();
         private readonly Dictionary<int, double[]> _appliedCache = new();
         private int _nextHandle = 1;
 
@@ -366,6 +368,12 @@ namespace QuantroLean.Mql.RunTest
             _stochHandles[h] = new StochSpec { K = Math.Max(1, k), D = Math.Max(1, d), Slowing = Math.Max(1, sw), PriceField = pf };
             return h;
         }
+        public int BandsHandle(string s, int p, int mp, int bshift, double dev, int ap)
+        {
+            int h = _nextHandle++;
+            _bandsHandles[h] = new BandsSpec { Period = Math.Max(1, mp), Dev = dev, AppliedPrice = ap };
+            return h;
+        }
 
         public int CopyBuffer(int handle, int bufferNum, int start, int count, ref double[] destination)
         {
@@ -389,6 +397,7 @@ namespace QuantroLean.Mql.RunTest
             if (_rsiHandles.TryGetValue(handle, out var rsi)) return RsiAt(rsi, shift);
             if (_macdHandles.TryGetValue(handle, out var macd)) return MacdAt(macd, bufferNum, shift);
             if (_stochHandles.TryGetValue(handle, out var st)) return StochAt(st, bufferNum, shift);
+            if (_bandsHandles.TryGetValue(handle, out var bd)) return BandsAt(bd, bufferNum, shift);
             return SeriesDouble(_symbol, _period, 3, Math.Max(0, shift)); // unknown handle: current close (flat)
         }
 
@@ -630,6 +639,51 @@ namespace QuantroLean.Mql.RunTest
                 return st.Sig[b];
             }
             var buf = bufferNum == 1 ? st.Sig : st.Main;
+            return b >= 0 && b < buf.Length ? buf[b] : 0.0;
+        }
+
+        // Bollinger Bands (MetaTrader iBands), the built-in indicator (NOT Indicators\Examples\BB.mq5, which matches only
+        // ~1600 values); bit-equal to MT5 on 402993/402993 bars, measured by "MT4/MT5 (Server2)". base = the recursive
+        // simple average of MovingAverages.mqh (seed = the first `period` prices summed NEWEST first / period, then
+        // base[i] = base[i-1] + (p[i]-p[i-period])/period). std at bar i: s = 0, then over the window oldest first
+        // d = p[j]-base[i], s = fma(d,d,s); std = sqrt(s/period) - the running-sum FMA and that order decide the last FP
+        // bit (without FMA 26 bars drift 1 ulp; newest-first or sqrt(s*(1/period)) lose more). upper/lower = base +/-
+        // dev*std, valid from bar period-1. buffer 0 = BASE, 1 = UPPER, 2 = LOWER. The forming bar (shift 0) uses the
+        // bar's close = open (MT5 open-prices series 0; series 1 == the previous bar's final buffer).
+        private double BandsAt(BandsSpec bd, int bufferNum, int shift)
+        {
+            if (bd.Base == null)
+            {
+                var p = AppliedSeries(bd.AppliedPrice); int n = p.Length, per = bd.Period;
+                var bs = new double[n]; var up = new double[n]; var lo = new double[n];
+                if (n >= per && per > 0)
+                {
+                    double first = 0; for (int k = per - 1; k >= 0; k--) first += p[k];   // seed: newest first
+                    bs[per - 1] = first / per;
+                    for (int k = per; k < n; k++) bs[k] = bs[k - 1] + (p[k] - p[k - per]) / per;
+                    for (int i = per - 1; i < n; i++)
+                    {
+                        double s = 0;
+                        for (int j = i - per + 1; j <= i; j++) { double d = p[j] - bs[i]; s = Math.FusedMultiplyAdd(d, d, s); }
+                        double std = Math.Sqrt(s / per);
+                        up[i] = bs[i] + bd.Dev * std; lo[i] = bs[i] - bd.Dev * std;
+                    }
+                }
+                bd.Base = bs; bd.Upper = up; bd.Lower = lo;
+            }
+            int b = _i - shift, pern = bd.Period;
+            if (b == _i && b >= pern)   // forming bar: p[b] = open (MT5 open-prices series 0)
+            {
+                var p = AppliedSeries(bd.AppliedPrice);
+                double o = _bars[_i].open;
+                double baseF = bd.Base[b - 1] + (o - p[b - pern]) / pern;
+                if (bufferNum == 0) return baseF;
+                double s = 0;
+                for (int j = b - pern + 1; j <= b; j++) { double d = (j == b ? o : p[j]) - baseF; s = Math.FusedMultiplyAdd(d, d, s); }
+                double std = Math.Sqrt(s / pern);
+                return bufferNum == 1 ? baseF + bd.Dev * std : baseF - bd.Dev * std;
+            }
+            var buf = bufferNum == 1 ? bd.Upper : bufferNum == 2 ? bd.Lower : bd.Base;
             return b >= 0 && b < buf.Length ? buf[b] : 0.0;
         }
 
