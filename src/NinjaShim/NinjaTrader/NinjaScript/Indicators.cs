@@ -75,6 +75,7 @@ namespace NinjaTrader.NinjaScript.Indicators
       // 95 bars). The input is brought up to date once, then its series are anchored; it does not compute while
       // anchored. An anchor past its last computed bar is not set (the read stays at its head).
       private int _anchoredAt = -1;
+      int IAnchorableSeries.AnchorIndex => _anchoredAt;
       void IAnchorableSeries.SetAnchor(int absIndex)
       {
          if (_anchoredAt < 0) EnsureUpdated();
@@ -161,6 +162,14 @@ namespace NinjaTrader.NinjaScript.Indicators
             inputIndicator.EnsureUpdated();
          if (Input != null && Input.Count - 1 < target)
             target = Input.Count - 1;
+         // [NESTED-CATCHUP] an input another indicator's catch-up holds at a past bar (this one is read from inside
+         // that catch-up): compute up to that bar only, as the reader is at that bar; after the drive the input gets
+         // that anchor back instead of losing it (before, the reader then read the input's last bar for the rest of
+         // its bar).
+         var inputAnchorable = Input as IAnchorableSeries;
+         int inputAnchor = inputAnchorable?.AnchorIndex ?? -1;
+         if (inputAnchor >= 0 && inputAnchor < target)
+            target = inputAnchor;
          var hostBars = (BarsArray != null && _hostIdx >= 0 && _hostIdx < BarsArray.Length)
                         ? BarsArray[_hostIdx] : null;
          bool followStrategy = _runtime != null && _runtime.FormingViewForAllHosted;
@@ -202,7 +211,8 @@ namespace NinjaTrader.NinjaScript.Indicators
                }
                finally
                {
-                  anchorableRedrive?.ClearAnchor();
+                  if (inputAnchor >= 0) anchorableRedrive?.SetAnchor(inputAnchor);   // [NESTED-CATCHUP]
+                  else anchorableRedrive?.ClearAnchor();
                   _driving = false;
                }
             }
@@ -236,7 +246,8 @@ namespace NinjaTrader.NinjaScript.Indicators
             }
             finally
             {
-               anchorable?.ClearAnchor();
+               if (inputAnchor >= 0) anchorable?.SetAnchor(inputAnchor);   // [NESTED-CATCHUP]
+               else anchorable?.ClearAnchor();
                if (formingBlind) hostBars.ClearSeriesAnchors();   // [FORMING-BLIND]
             }
             // [INDICATOR-FORMING-SLOT] current up to the last finished bar and
@@ -466,7 +477,7 @@ namespace NinjaTrader.NinjaScript
       void RemoveFormingSlot();
    }
 
-   internal interface IAnchorableSeries { void SetAnchor(int absIndex); void ClearAnchor(); }
+   internal interface IAnchorableSeries { void SetAnchor(int absIndex); void ClearAnchor(); int AnchorIndex { get; } }
 
    /// <summary>[COUNT-IF] The bars a series read looks further back while CountIf evaluates its condition for an
    /// earlier bar: every Series read adds it to its barsAgo, so `Close[0]` in the condition is that bar's close.
@@ -485,6 +496,7 @@ namespace NinjaTrader.NinjaScript
       private int _anchor = -1;
       public void SetAnchor(int absIndex) { _anchor = absIndex; }
       public void ClearAnchor() { _anchor = -1; }
+      int IAnchorableSeries.AnchorIndex => _anchor;
       private int Head => _anchor >= 0 ? _anchor : _buf.Count - 1;
       /// <summary>The absolute index barsAgo 0 reads ([CATCHUP-ANCHOR] aware).</summary>
       internal int HeadIndex { get { Sync(); return Head; } }
@@ -528,9 +540,20 @@ namespace NinjaTrader.NinjaScript
       // before each access, to the owner's primary bar count: one new slot per bar, invalid until written.
       private readonly NinjaScriptBase _syncOwner;
 
+      /// <summary>[PLOT-READ-UPDATES] The indicator whose plot this series is (set when the indicator is hosted). The
+      /// platform runs a hosted indicator only when it is read, then catches up every call it missed (HostedDupProbe on
+      /// a market replay), and reading a plot is such a read: an indicator made in DataLoaded and read only through
+      /// `dm.DiPlus[0]` had the current value on every bar, and DM(15), Bollinger(2, 21) and MACD(12, 26, 9) first
+      /// called on bar 30 had all 31 values at once, [1] and [29] included (LazyIndicatorProbe). Before, only the
+      /// indicator's own indexer caught it up: such a plot read right after the first call threw "Lookback outside the
+      /// series: [0] with 0 values present" (12 corpus files), and a plot of an indicator hosted after the reader showed
+      /// the previous bar. Series an indicator keeps that are not plots are not hooked (not measured).</summary>
+      internal Indicators.Indicator _plotOwner;
+
       private void Sync()
       {
          if (_anchor >= 0) return;
+         if (_plotOwner != null) { _plotOwner.EnsureUpdated(); return; }   // [PLOT-READ-UPDATES]
          int target;
          if (_syncBars != null) target = _syncBars.Count;   // [SERIES-OF-BARS]
          else if (_syncOwner != null)

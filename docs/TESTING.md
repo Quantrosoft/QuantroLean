@@ -914,6 +914,44 @@ with a position the platform then submits ONE market order named after the signa
 two entries with their stop and target: one `CS` Sell 3), which the strategy does not hear of; here it fills at the next
 tick. The platform called `OnStateChange` with Terminated once more (CurrentBar -1) when the host application exited after
 the replay; the shim does not. `IsEnabled` read False in every state on the market replays and changes nothing here.
+`MasterInstrument.RoundToTickSize` (`[ROUND-TO-TICK]`) follows the platform's rule, measured on a market replay for
+6 instruments with tick sizes 0.25, 0.01, 0.00005 and 0.1 (110 prices: on the grid, 0.3 and 0.5 tick either side):
+the quotient price / tick in double is rounded half away from zero, and the result is exactly the double of that grid
+price (696.68 for 696.68 and 696.683). A midpoint goes by that double quotient: 696.685 goes up to 696.69,
+690.56499999999994 (the double of 690.565) down to 690.56. The shim gives the platform's double in 110 of 110 cases; its
+old rule (`round(price / tick) * tick` in double) differed in 85, the order price rule (in decimal of the price's
+15 digits) in 14, all of them prices just below a midpoint. Order prices keep the decimal rule: the replays put them
+on the nearest tick 0.52 ticks off the grid, where both rules agree; a price on a midpoint is not measured for orders.
+The platform's `RoundDownToTickSize` drops a price on the
+grid one tick for tick sizes 0.01, 0.1 and 0.00005 (696.68 to 696.67); no corpus file calls it, the shim does not have
+it. A strategy that hosts an indicator which adds a series the strategy already has gets no third series: both see 2
+in every state, as measured. The platform runs such an indicator only when the strategy reads it, then catches up its
+calls on every series in time order; the shim drives it every bar on its first series only. Values agree; 2 corpus
+files have such an indicator that branches on `BarsInProgress`, both need another instrument and are refused.
+`[PLOT-READ-UPDATES]`: reading a plot series of an indicator brings the indicator up to date, as on the platform. A
+market replay measured DM, Bollinger, MACD and WMA created first on bar 30: on that bar their plots held 32 values and
+`[0]`, `[1]` and `[29]` were valid at once; indicators created in DataLoaded and read only through a plot
+(`dm.DiPlus[0]`, `bb.Upper[0]`) were current on every bar. Before, the shim brought an indicator up to date only when
+its own indexer was read; a plot read right after the indicator was created threw "Lookback outside the series"
+(12 corpus files), and an indicator that reads another one's plot as its input saw it one bar late.
+`[NESTED-CATCHUP]`: an indicator that catches up past bars and creates or reads another indicator on its own input
+brings that one only up to the bar it is computing, then returns its input to that bar. Check with a strategy that
+creates an indicator reading SMA, EMA and its own input in DataLoaded and the same indicator first on bar 300 through
+its plot only: 301 of 301 values of bars 0-300 and then 97163 of 97163 bars equal. Check with the corpus pattern
+amaDHMA (an indicator that creates `HMA(HMA(Input, 9).Value, 4)` in its OnBarUpdate) against the same chain computed
+from the closes by the stock formulas: before 0 of 97443 bars equal (97437 one bar late, a lookback exception on its
+first bar), now 97443 of 97443. Check with the corpus, 107 files that read plots: 12 lose their lookback exception,
+10 of them keep their trades, the 2 using amaDHMA trade more (23237 to 25508, 25798 to 28855); 95 are unchanged; one
+still throws later in its bar (it reads `EMA(Close, 20)[5]` on bar 4). Non-plot series of an indicator are not hooked
+(not measured).
+`[UNREALIZED-UNITS]`: `Position.GetUnrealizedProfitLoss(unit, price)` in every unit, as measured on a market replay
+(NQ, tick 0.25, point value 20): Points is the profit of one contract in price units, Ticks those points in ticks with
+an exact half going down (5 of 5 halves: 0.5 to 0, -34.5 to -35, -57.5 to -58, -88.5 to -89, -90.5 to -91), Currency
+the points times the point value times the quantity, Percent the points over the average price, Pips the ticks (NQ
+only). A check with the replay's inputs gives its values in 7 of 7 cases (long 2 at 26684.375 marked at 26670: -14.375
+points, -58 ticks, -575 currency, -0.000538704766366085 percent). Before, every unit but Currency threw; of the 6
+corpus files that run and call it, 2 lost their exception and SlopeWithLowVolume, which exits on points, trades 43
+times instead of 38. The overload without a price still throws (no live mark).
 A filled stop or limit entry reaches the engine before the strategy hears of the fill
 (`[ROUTE-ENTRY-FIRST]`): a strategy that exits at the market from `OnExecutionUpdate` reached the engine first and
 showed there as a short trade. `SetParabolicStop` (`[PARABOLIC-STOP]`, `ShimParabolicStop.cs`) follows the rule measured

@@ -2208,9 +2208,12 @@ namespace QuantroLean.NinjaShim
                    + ", Plots " + plots);
          var werte = new NinjaTrader.NinjaScript.Series<double>[plots];
          for (int i = 0; i < plots; i++)
+         {
             werte[i] = i < indi.Values.Length && indi.Values[i] != null
                      ? indi.Values[i]   // keep the series set in the constructor
                      : new NinjaTrader.NinjaScript.Series<double>();
+            werte[i]._plotOwner ??= indi;   // [PLOT-READ-UPDATES] a read of the plot brings the indicator up to date
+         }
          indi.Values = werte;
 
          _indicators.Add(indi);

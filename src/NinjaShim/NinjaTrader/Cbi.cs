@@ -155,19 +155,39 @@ namespace NinjaTrader.Cbi
          => throw new System.NotSupportedException(
                "[SHIM] Position.GetUnrealizedProfitLoss(unit) without a price: the shim has no live "
                + "mark - call GetUnrealizedProfitLoss(unit, currentPrice). No fallback.");
+      /// <summary>[UNREALIZED-UNITS] As measured on a market replay (NQ, tick 0.25, point value 20; long 2 at 26684.375
+      /// with the close at 26670: Points -14.375, Ticks -58, Currency -575, Percent -0.000538704766366085, Pips -58; short 1
+      /// at 26659.25 with the close at 26658.25: Points 1, Ticks 4, Currency 20). Points is the profit of one contract in
+      /// price units, Ticks those points in ticks with an exact half going down (0.5 to 0, -34.5 to -35, -57.5 to -58,
+      /// -88.5 to -89, -90.5 to -91), Currency the points times the point value times the quantity, Percent the points over
+      /// the average price, Pips the ticks (measured on NQ only).</summary>
       public double GetUnrealizedProfitLoss(PerformanceUnit unit, double currentPrice)
       {
          if (MarketPosition == MarketPosition.Flat || Quantity == 0) return 0;
-         if (unit != PerformanceUnit.Currency)
-            throw new System.NotSupportedException(
-               $"[SHIM] Position.GetUnrealizedProfitLoss({unit}) is not implemented - only Currency is "
-               + "(measured semantics: points x quantity x point value). No fallback.");
-         double pointValue = Instrument?.MasterInstrument?.PointValue
-            ?? throw new System.InvalidOperationException(
-               "[SHIM] Position.GetUnrealizedProfitLoss(Currency): the position has no instrument "
-               + "with a point value. No fallback.");
          double dir = MarketPosition == MarketPosition.Long ? 1.0 : -1.0;
-         return (currentPrice - AveragePrice) * dir * Quantity * pointValue;
+         double points = (currentPrice - AveragePrice) * dir;
+         switch (unit)
+         {
+            case PerformanceUnit.Points:
+               return points;
+            case PerformanceUnit.Percent:
+               return points / AveragePrice;
+            case PerformanceUnit.Ticks:
+            case PerformanceUnit.Pips:
+               double tick = Instrument?.MasterInstrument?.TickSize ?? 0;
+               if (!(tick > 0))
+                  throw new System.InvalidOperationException(
+                     $"[SHIM] Position.GetUnrealizedProfitLoss({unit}): the position has no instrument with a tick size. No fallback.");
+               return Math.Ceiling(points / tick - 0.5);
+            case PerformanceUnit.Currency:
+               double pointValue = Instrument?.MasterInstrument?.PointValue
+                  ?? throw new System.InvalidOperationException(
+                     "[SHIM] Position.GetUnrealizedProfitLoss(Currency): the position has no instrument "
+                     + "with a point value. No fallback.");
+               return points * Quantity * pointValue;
+            default:
+               throw new System.NotSupportedException($"[SHIM] Position.GetUnrealizedProfitLoss({unit}) is not known. No fallback.");
+         }
       }
    }
 
@@ -403,10 +423,21 @@ namespace NinjaTrader.Cbi
       /// are not futures: empty.</summary>
       public RolloverCollection RolloverCollection { get; } = new RolloverCollection();
 
-      public double RoundToTickSize(double price)
-         => TickSize > 0
-            ? Math.Round(price / TickSize, MidpointRounding.AwayFromZero) * TickSize
-            : price;
+      public double RoundToTickSize(double price) => RoundToTick(price, TickSize);
+
+      /// <summary>[ROUND-TO-TICK] The platform's rule, measured on a market replay (RoundProbe: 6 instruments, tick sizes
+      /// 0.25, 0.01, 0.00005 and 0.1, every price on the grid, 0.3 and 0.5 tick either side): the quotient price / tick in
+      /// double, rounded half away from zero, and the result is exactly the double of that grid price (696.68 for 696.68
+      /// and 696.683, never 696.6800000000001). A midpoint goes by the double quotient: 696.685 / 0.01 is 69668.5 and goes
+      /// up to 696.69, 690.56499999999994 / 0.01 is 69056.49999999999 and goes down to 690.56. Before, the shim returned
+      /// round(price / tick) * tick in double, one unit off the grid for many prices.</summary>
+      internal static double RoundToTick(double price, double tick)
+      {
+         if (!(tick > 0) || double.IsNaN(price) || double.IsInfinity(price)) return price;
+         double ticks = Math.Round(price / tick, MidpointRounding.AwayFromZero);
+         // decimal holds the grid price exactly; past 15 digits of ticks the double product is all there is
+         return Math.Abs(ticks) < 1e15 ? (double)((decimal)ticks * (decimal)tick) : ticks * tick;
+      }
 
       public string FormatPrice(double price)
       {
