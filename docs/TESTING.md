@@ -622,7 +622,9 @@ refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/
 with a type or member that is already there (in the shim, a stock file or another repository file - a repository's
 stub of the platform's types, for example) is left out before any stock file; a stock file goes only when the corpus
 file itself has its own copy of its type [STOCK-BEFORE-DEPS]. `clashes` in the compile report lists the first
-duplicates of every round. run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
+duplicates of every round. When `NinjaCorpus compile` ends without writing its report, run_nt8.py keeps the tool's exit
+code and the end of its output in the error message [COMPILE-NO-REPORT] (in one corpus run two files failed this way
+once and compiled on a rerun with the same build; the run had kept no cause). run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
 SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]), `exit-on-session-close` (a strategy with
 IsExitOnSessionCloseStrategy closes before the session end) and `no-buying-power-check` (Lean fills every order
 whatever the account's money and makes no margin call, [NO-BUYING-POWER-CHECK]: measured on a replay of the platform, a

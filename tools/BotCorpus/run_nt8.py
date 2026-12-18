@@ -84,11 +84,22 @@ def compile_file(file: Path, rd: Path, args) -> dict:
     deps = Path(args.deps) / file.stem if args.deps else None
     if deps is not None and deps.is_dir():
         cmd += ["--deps", str(deps)]
+    proc = None
     try:
-        active_run.run(cmd, cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
+        proc = active_run.run(cmd, cwd=str(rd), capture_output=True, timeout=300, creationflags=IDLE)
         return json.loads(report.read_text(encoding="utf-8"))
     except (subprocess.TimeoutExpired, OSError, ValueError) as e:
-        return {"compiled": False, "errors": [{"id": "tool", "file": "", "line": 0, "message": str(e)}],
+        msg = str(e)
+        if proc is not None:
+            # [COMPILE-NO-REPORT] the tool ended without a report: keep its exit code and the end of its output, so a
+            # failure that does not repeat on a rerun still names its cause
+            raw = proc.stderr or proc.stdout or b""
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("oem" if os.name == "nt" else "latin-1", "replace")  # console code page
+            msg += f" (tool exit {proc.returncode}: {text.strip()[-300:]})"
+        return {"compiled": False, "errors": [{"id": "tool", "file": "", "line": 0, "message": msg}],
                 "refused": [], "strategies": []}
 
 
