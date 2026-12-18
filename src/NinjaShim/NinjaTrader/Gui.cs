@@ -171,6 +171,12 @@ namespace NinjaTrader.Gui.Chart
    public class ChartTrader
    {
       public object Content => null;
+      /// <summary>The platform's members (reflection: AtmStrategy, Account, Quantity, Instrument). The chart trader
+      /// is a chart control; a backtest has no chart, so nothing sets them here.</summary>
+      public NinjaTrader.NinjaScript.AtmStrategy AtmStrategy { get; set; }
+      public NinjaTrader.Cbi.Account Account { get; set; }
+      public int Quantity { get; set; }
+      public NinjaTrader.Cbi.Instrument Instrument { get; set; }
    }
 
    public partial class ChartControl

@@ -79,6 +79,16 @@ namespace QuantroLean.NinjaHost
    ///   no-buying-power-check true/false, default false: Lean fills every order whatever the account's money and makes
    ///                      no margin call, as the platform does in a replay run (measured: a market entry of 100000
    ///                      contracts on an account of 100000 filled in full) [NO-BUYING-POWER-CHECK]
+   ///   instrument-stand-in comma-separated names, default unset: AddDataSeries gives every instrument name the hosted
+   ///                      instrument's data. Set (also empty): the names the hosted data stands for besides its own
+   ///                      (first word of a name, case ignored); a series of any other instrument stops the run
+   ///                      [OTHER-INSTRUMENT-SERIES]
+   ///   round-order-prices true/false, default false: true puts the price of a managed order on the tick grid when it
+   ///                      is submitted, as the platform does [ORDER-PRICE-TICK-GRID]
+   ///   fill-entries-in-call true/false, default false: in State.Realtime a market entry fills inside its EnterLong /
+   ///                      EnterShort call, as on the platform [FILL-IN-CALL]
+   ///   duplicate-series   true/false, default false: AddDataSeries with a period added before (also the primary's) is a
+   ///                      series of its own, as on the platform [DUPLICATE-SERIES]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -145,7 +155,10 @@ namespace QuantroLean.NinjaHost
             Flag("nt8-second-grid-strategy-book-at-batch-end", true), Flag("quotes-update-book-only", false),
             Flag("book-managed-trades", false),
             parameters.TryGetValue("market-replay-start", out var replayStart) && !string.IsNullOrWhiteSpace(replayStart)
-               ? Day("market-replay-start") : (DateTime?)null);
+               ? Day("market-replay-start") : (DateTime?)null,
+            parameters.TryGetValue("instrument-stand-in", out var standIn) && standIn != null
+               ? standIn.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray() : null,
+            Flag("round-order-prices", false), Flag("fill-entries-in-call", false), Flag("duplicate-series", false));
       }
 
       public override void OnData(Slice slice)

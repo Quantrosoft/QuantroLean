@@ -631,7 +631,27 @@ replay of the platform, a position opened after that exit inside the window is c
 closed by its exit on session close) and `no-buying-power-check` (Lean fills every order
 whatever the account's money and makes no margin call, [NO-BUYING-POWER-CHECK]: measured on a replay of the platform, a
 market entry of 100000 contracts on an account of 100000 filled in full; before, Lean refused such entries and the run
-stopped with a position mismatch). Check: a strategy that prints
+stopped with a position mismatch) and `instrument-stand-in` (`[OTHER-INSTRUMENT-SERIES]`: the run serves one
+instrument's data; `AddDataSeries` of the run's instrument or of a name it stands for - ES, MES, SPX, US500 for SPY;
+NQ, MNQ, NDX, NAS100 for QQQ, by the name's first word - gets the run's series, any other instrument stops the run with
+a named error after `State.Configure` (the rest of that Configure did not run). Before, the shim ignored the instrument name: a strategy that adds MSFT on a 1-minute chart got no
+second series and failed on `BarsArray[1]`, one that adds another instrument on another period got a copy of its own
+series - a pair or spread strategy then traded two equal legs. Without the switch, as for other hosts, every name
+still gets the hosted data) and `round-order-prices` (`[ORDER-PRICE-TICK-GRID]`: the price of a managed order goes on
+the tick grid when it is submitted; measured on a replay of the platform, SetStopLoss and SetProfitTarget in price
+mode, EnterLongLimit, EnterShortStopMarket and ExitShortStopMarket 0.52 ticks off the grid were submitted at the nearest
+tick in 20 of 20 cases and a limit filled at that tick; stops and targets in ticks mode go on the grid too. A second
+replay measured the same for stops and targets in percent and currency mode, a percent trail stop, `ChangeOrder` of a
+managed order and the prices of `SubmitOrderUnmanaged`; these go on the grid as well, `ChangeOrder` of an unmanaged
+order (not measured) does not. Before, the shim kept the strategy's price, so an off-grid limit filled between two
+ticks) and `duplicate-series`
+(`[DUPLICATE-SERIES]`: `AddDataSeries` with the primary's period, or a period added before, is a series of its own;
+measured on a replay of the platform with a 1-minute chart and `AddDataSeries(Minute, 1)`,
+`AddDataSeries(Instrument.FullName, Minute, 1)` and `AddDataSeries(Minute, 5)`, `BarsArray.Length` was 4 and every
+minute `OnBarUpdate` came for `BarsInProgress` 0, 1, 2 in this order. Before, the shim dropped such a call, so a
+strategy that reads `BarsArray[1]` failed; not built: on the platform `CurrentBars` of all three 1-minute series had
+advanced already at the call for `BarsInProgress` 0, the shim advances a secondary series at its own call). Check: a
+strategy that prints
 `SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit` shows each closed trade's profit from the exit's
 execution event on (0 without the switch). Each strategy class
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
@@ -764,7 +784,11 @@ whether the platform then runs the strategy on that period is not measured, the 
 `Order.IsLiveUntilCancelled` (from the order method's argument; an unmanaged order carries true, the platform's value
 is not measured); the overridable `OnAccountItemUpdate(Account, AccountItem, double)`, which the shim never raises
 (when the platform raises it in a backtest or a replay is not measured); `VendorLicense` by vendor and product name
-(no license check, as the vendor id form).
+(no license check, as the vendor id form); `Stroke.Width` is a `float` and `Stroke.Opacity` an `int`, with the
+platform's constructors (width `float`, opacity `int`, a copy constructor) - render code passes `Width` as the stroke
+width of `DrawLine`, which takes a float; `ChartTrader.AtmStrategy`, `Account`, `Quantity` and `Instrument` (no chart
+in a backtest, nothing sets them) and the type `AtmStrategy : StrategyBase` with `StrategyBase.Template` (no ATM
+strategy runs, `[NO-ATM]`).
 An indicator follows the state of the strategy hosting it (`[INDICATOR-STATES]`): one created in `State.Configure`
 (154 corpus files do) reached only Configure, never ran its `DataLoaded` branch where the stock indicators create
 their working series, and RSI and ADX threw a null reference on every bar and stayed at 0; one created before an
@@ -788,7 +812,10 @@ US Index Futures ETH"; a strategy that trades only on an RTH template refused th
 --param NAME=VALUE` sets a strategy property before the run (a strategy whose automatic mode is a property that
 defaults to off). `--market-replay` runs a file as the platform's market replay: the strategy reaches
 `State.Realtime`, so one that trades only in real time trades (62 corpus files with such a check ran with 0 trades
-without it); the first `--replay-history-days` (7) of the period run as `State.Historical` before it
+without it), and a market entry in real time fills inside its `EnterLong` / `EnterShort` call (`fill-entries-in-call`,
+`[FILL-IN-CALL]`: measured on a market replay, 44 of 44 market and marketable calls returned their order filled with
+`Position` already updated and all its events inside the call; without it an `EnterLong` followed by an `ExitLong` in
+one `OnBarUpdate` left the shim long, as the exit found no position yet); the first `--replay-history-days` (7) of the period run as `State.Historical` before it
 (`market-replay-start`, `[REPLAY-HISTORY]`: the history the platform processes before it plays back; without it the
 strategy reached Realtime without a bar, and one reading `Time[0]` in its Realtime branch threw). The stock
 indicators Pivots, CamarillaPivots and FibonacciPivots compile (`[PERIOD-END-TIMES]`: `GetEndOfWeekTime` and
@@ -834,7 +861,19 @@ strategy that enters long at the market with a stop loss and a profit target, ex
 then places and cancels a limit entry, and prints every order event with name, type, state and `Orders.Count`: on a
 market replay of the platform (NQ, 4 sessions) and in the shim the 25 events of each session are the same (247 of the
 shim's 251 sessions have this shape; the other 4 end at the stop or the target, a path the 4 replay sessions do not
-contain). A filled stop or limit entry reaches the engine before the strategy hears of the fill
+contain). The events of one fill come in the platform's order (`[MANAGED-EXIT-ORDER]`, measured on a market replay
+with two entries whose stops fill on one tick, a profit target that fills and market exits): the order's `Filled` and
+the cancelled stop or target while `Position` still shows the position before the fill, then for an entry its stop
+loss and profit target orders, then `OnExecutionUpdate` (the exit's trade is in `SystemPerformance.AllTrades` from
+there), then `OnPositionUpdate` - also when only the quantity changed (Long 1 to Long 2 and back); each fill runs
+through before the next one. Before, `Position` and `AllTrades` already showed the state after the fill in its
+`OnOrderUpdate`, and two fills of one tick showed the final position in both. Market orders without a signal name
+carry the platform's names (`[DEFAULT-ORDER-NAMES]`, measured on the same replay): `EnterLong` 'Buy', `EnterShort`
+'Sell short', `ExitLong` 'Sell', `ExitShort` 'Buy to cover', for the order and its execution (before: the shim's
+internal labels such as 'long_3', and 'Exit' or an empty name for exits). A managed entry of quantity 0 is submitted
+with quantity 1 (`[ZERO-QTY-ENTRY]`: `EnterLong(0)`, `EnterShort(0)` and `EnterLongLimit(0, ...)` each filled 1 on the
+replay, with `DefaultQuantity` 3; before, the host stopped the run at an order of quantity 0), and an exit of quantity
+0 closes the whole entry, as measured. A filled stop or limit entry reaches the engine before the strategy hears of the fill
 (`[ROUTE-ENTRY-FIRST]`): a strategy that exits at the market from `OnExecutionUpdate` reached the engine first and
 showed there as a short trade. `SetParabolicStop` (`[PARABOLIC-STOP]`, `ShimParabolicStop.cs`) follows the rule measured
 on a market replay with 1-minute bars and `Calculate.OnBarClose` (19 trades, 203 stop changes; the rule gives 200

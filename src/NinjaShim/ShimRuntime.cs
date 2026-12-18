@@ -381,6 +381,10 @@ namespace QuantroLean.NinjaShim
 
       private bool _unmanagedLifecycleActive;
       private NinjaTrader.Cbi.MarketPosition _lastSyncedNetMp = NinjaTrader.Cbi.MarketPosition.Flat;
+      // [MANAGED-EXIT-ORDER] the net quantity of the last field sync and whether that sync changed it: the platform
+      // raises OnPositionUpdate also when only the quantity changes (Long 1 -> Long 2 -> Long 1, TickRoundProbe)
+      private int _lastSyncedNet;
+      private bool _syncNetChanged;
 
       public bool UnmanagedNt8Events { get; internal set; } = false;
 
@@ -390,6 +394,74 @@ namespace QuantroLean.NinjaShim
       /// reads it. Default false: managed entries stay out of it unless an unmanaged order armed the trade list (the
       /// behaviour hosts had before this switch).</summary>
       public bool BookManagedTrades { get; set; }
+
+      /// <summary>[OTHER-INSTRUMENT-SERIES] The shim serves the data of one instrument. Null (the default, the behaviour
+      /// hosts had before): AddDataSeries gives every instrument name the hosted instrument's data. Set: the names the
+      /// hosted data stands for besides its own (compared by the name's first word, case ignored, e.g. "ES" for
+      /// "ES 03-26"); AddDataSeries for any other instrument throws, so that a strategy that needs a second
+      /// instrument's data (a pair, a spread, an index filter) does not run on a copy of its own series.</summary>
+      public ISet<string> InstrumentStandIn { get; set; }
+
+      /// <summary>[ORDER-PRICE-TICK-GRID] True: the price of a managed order is put on the instrument's tick grid when
+      /// it is submitted (MasterInstrument.RoundToTickSize), as the platform does: measured on a replay of the platform,
+      /// SetStopLoss and SetProfitTarget in price mode, EnterLongLimit, EnterShortStopMarket and ExitShortStopMarket
+      /// 0.52 ticks off the grid were submitted at the nearest tick in 20 of 20 cases, and a limit filled at that tick.
+      /// Stops and targets in ticks mode are put on the grid too (entry price plus whole ticks). A second replay
+      /// measured the formula's result on the nearest tick for stops and targets in percent and currency mode (4 of 4
+      /// each), a percent trail stop (4 of 4), ChangeOrder of a managed order (3 of 3) and SubmitOrderUnmanaged
+      /// limit and stop prices (16 of 16); all of these go on the grid as well (the trail stop at every move).
+      /// Not measured: ChangeOrder of an unmanaged order (stays as given). Default false: prices stay as the strategy
+      /// gave them (the behaviour hosts had before this switch).</summary>
+      public bool RoundOrderPrices { get; set; }
+
+      /// <summary>[FILL-IN-CALL] True: in State.Realtime a managed market entry (EnterLong, EnterShort) fills inside the
+      /// call, as on the platform: measured on a market replay, 44 of 44 market and marketable calls returned their order
+      /// Filled with the strategy's Position already updated, all order, execution and position events inside the call
+      /// (SyncFillProbe) - an EnterLong followed by an ExitLong in one OnBarUpdate leaves the strategy flat. The fill is
+      /// the submit tick's price and time as without the switch; only the position and the events come at once instead
+      /// of at the next tick. Not in State.Historical (the platform fills there at the next bar) and not for an entry
+      /// submitted from OnMarketData before the tick reached the bars. Limit and stop entries keep their own fill rule.
+      /// Default false (the behaviour hosts had before this switch).</summary>
+      public bool FillEntriesInCall { get; set; }
+
+      /// <summary>[DUPLICATE-SERIES] True: AddDataSeries with the period of the primary series or of a series added
+      /// before is a series of its own, as on the platform: measured on a market replay (DupSeriesProbe, 1-minute chart
+      /// with AddDataSeries(Minute, 1), AddDataSeries(Instrument.FullName, Minute, 1) and AddDataSeries(Minute, 5)),
+      /// BarsArray.Length was 4, series 1 and 2 had the primary's bars, and every minute OnBarUpdate came for
+      /// BarsInProgress 0, 1, 2 in this order (4139 calls each over 4 sessions). False (the behaviour hosts had before
+      /// this switch): such a call adds nothing, and BarsArray[1] does not exist. Not built: on the platform the
+      /// CurrentBars of all three 1-minute series had advanced already at the call for BarsInProgress 0; the shim
+      /// advances a secondary series at its own call, as for every secondary series.</summary>
+      public bool DuplicateSeries { get; set; }
+
+      private void FillEntryInCall(NinjaScriptBase from)
+      {
+         if (!FillEntriesInCall || from == null || from.State != NinjaTrader.NinjaScript.State.Realtime) return;
+         if (_curTick == null || _curTick.Ts != Now) return;
+         FinalisePendingEntries(_curTick);
+      }
+
+      private double OnTickGrid(double price)
+         => RoundOrderPrices && DefaultInstrument?.MasterInstrument != null && !double.IsNaN(price)
+            && Math.Abs(price) < FAR_PRICE
+            ? DefaultInstrument.MasterInstrument.RoundToTickSize(price) : price;
+
+      /// <summary>[OTHER-INSTRUMENT-SERIES] The message of the first AddDataSeries this run refused (null: none); a host
+      /// stops the run with it after State.Configure, as the strategy's Configure did not run to its end.</summary>
+      public string UnservedInstrument { get; private set; }
+
+      private bool ServesInstrument(string name)
+      {
+         var hosted = _bars?.Instrument ?? DefaultInstrument;
+         string trimmed = name.Trim();
+         string root = trimmed.Split(' ')[0];
+         if (hosted != null && (string.Equals(trimmed, hosted.FullName, StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(root, hosted.MasterInstrument?.Name, StringComparison.OrdinalIgnoreCase)))
+            return true;
+         foreach (var s in InstrumentStandIn)
+            if (string.Equals(root, s, StringComparison.OrdinalIgnoreCase)) return true;
+         return false;
+      }
 
       public bool ExecutionsFromLedger { get; internal set; } = false;
 
@@ -428,7 +500,8 @@ namespace QuantroLean.NinjaShim
       // ledger. Returns true when the market position changed; the caller
       // decides WHEN OnPositionUpdate fires (see [NT8-UNMANAGED]).
       private bool SyncHostedPositionFields(out int net, out double lastEntry,
-                                            out NinjaTrader.Cbi.MarketPosition newMp)
+                                            out NinjaTrader.Cbi.MarketPosition newMp,
+                                            IReadOnlyList<ShimPosition> alsoOpen = null)
       {
          net = 0; lastEntry = 0;
          double notional = 0; int gross = 0;
@@ -440,6 +513,16 @@ namespace QuantroLean.NinjaShim
             notional += p.EntryPrice * p.Quantity;
             gross += p.Quantity;
          }
+         // [MANAGED-EXIT-ORDER] positions an exit sequence has taken out already but whose fill comes later
+         if (alsoOpen != null)
+            foreach (var p in alsoOpen)
+            {
+               net += p.IsLong ? p.Quantity : -p.Quantity;
+               notional += p.EntryPrice * p.Quantity;
+               gross += p.Quantity;
+            }
+         _syncNetChanged = net != _lastSyncedNet;
+         _lastSyncedNet = net;
          newMp = net > 0
             ? NinjaTrader.Cbi.MarketPosition.Long
             : net < 0 ? NinjaTrader.Cbi.MarketPosition.Short
@@ -1412,6 +1495,7 @@ namespace QuantroLean.NinjaShim
       {
          List<string> toClose = null;
          List<ShimPosition> closedPositions = null;
+         Dictionary<ShimPosition, ShimTrade> sessionTrades = null;
          foreach (var (label, pos) in _openPositions)
          {
             if (ToSessionLocal(pos.EntryTs) >= boundaryLocal) continue;
@@ -1433,7 +1517,11 @@ namespace QuantroLean.NinjaShim
                   ExitBarIdx  = _bars?.Count ?? 0,
                ExitReason = "EmergencyClose",
             });
-            AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], "EmergencyClose");
+            // [MANAGED-EXIT-ORDER] a managed exit's trade goes into SystemPerformance at its execution (below)
+            if (ManagedOrderEvents && !pos.RaiseOrderEvents)
+               (sessionTrades ??= new Dictionary<ShimPosition, ShimTrade>())[pos] = TradeLedger[TradeLedger.Count - 1];
+            else
+               AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], "EmergencyClose");
             (toClose ??= new List<string>()).Add(label);
             (closedPositions ??= new List<ShimPosition>()).Add(pos);
             // Flatten Lean's position to match.
@@ -1462,12 +1550,13 @@ namespace QuantroLean.NinjaShim
          }
          if (managedClose)
          {
-            // [MANAGED-ORDER-EVENTS] the exit on session close as an order of the strategy: its events, the
-            // execution, the cancelled stop / target orders, then the position event
-            bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM);
-            foreach (var pos in closedPositions)
+            // [MANAGED-ORDER-EVENTS] the exit on session close as an order of the strategy; [MANAGED-EXIT-ORDER] per
+            // position: its events and the cancelled stop / target orders with the position before it, then the
+            // position fields, the trade in SystemPerformance, the execution, the position event
+            var managedClosed = closedPositions.FindAll(p => !p.RaiseOrderEvents);
+            for (int i = 0; i < managedClosed.Count; i++)
             {
-               if (pos.RaiseOrderEvents) continue;
+               var pos = managedClosed[i];
                var closeOrder = new NinjaTrader.Cbi.Order
                {
                   OrderAction = pos.IsLong ? OrderAction.Sell : OrderAction.BuyToCover,
@@ -1478,13 +1567,18 @@ namespace QuantroLean.NinjaShim
                };
                var closePx = SessionClosePx(pos, emergencyPx, emergencyBid, emergencyAsk);   // [SESSION-CLOSE-BBO]
                ManagedExitOrderFilled(pos.Owner, closeOrder, closePx, pos.Quantity);
+               ManagedLegsCancelled(pos);
+               var later = managedClosed.GetRange(i + 1, managedClosed.Count - i - 1);
+               bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM, later)
+                                 | _syncNetChanged;
+               if (sessionTrades != null && sessionTrades.TryGetValue(pos, out var sessionTrade))
+                  AppendStrategyTrade(sessionTrade, "EmergencyClose");
                if (ExecutionsFromLedger)
                   RaiseLedgerFill(pos.Owner, isEntry: false, signal: null, fromSignal: pos.SignalName,
                                   exitSignal: "EmergencyClose", isLong: pos.IsLong, qty: pos.Quantity,
                                   price: closePx, tsUtc: emergencyTs, order: closeOrder);
-               ManagedLegsCancelled(pos);
+               if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
             }
-            if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
          }
          if (closedPositions != null && !nt8Close)
             foreach (var pos in closedPositions)
@@ -1594,7 +1688,8 @@ namespace QuantroLean.NinjaShim
             // SetTrailStop: the stop follows every new extreme of the trade price at its distance
             if (!double.IsNaN(pos.TrailDistance) && t.IsLast && t.Price > 0)
             {
-               var trail = pos.IsLong ? t.Price - pos.TrailDistance : t.Price + pos.TrailDistance;
+               // [ORDER-PRICE-TICK-GRID] the trail stop's level goes on the grid as well (measured for a percent trail)
+               var trail = OnTickGrid(pos.IsLong ? t.Price - pos.TrailDistance : t.Price + pos.TrailDistance);
                if (pos.IsLong ? trail > pos.StopLossPx : trail < pos.StopLossPx) pos.StopLossPx = trail;
             }
             // the exit orders at a price of the managed approach (ExitAtPrice) work beside the stop / target
@@ -1641,7 +1736,9 @@ namespace QuantroLean.NinjaShim
             ExitBarIdx  = _bars?.Count ?? 0,
             ExitReason = reason,
          });
-         AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], reason);
+         // [MANAGED-EXIT-ORDER] a managed exit's trade goes into SystemPerformance at its execution (FinishExits)
+         if (!(ManagedOrderEvents && !pos.RaiseOrderEvents))
+            AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], reason);
          (closed ??= new List<string>()).Add(label);
          if (pos.IsLong)  OrderRouter?.ExitLong(pos.Quantity, reason, pos.SignalName);
          else             OrderRouter?.ExitShort(pos.Quantity, reason, pos.SignalName);
@@ -1657,7 +1754,8 @@ namespace QuantroLean.NinjaShim
          {
             // [MANAGED-ORDER-EVENTS] the events fire in FinishExits, after the position is removed - not inside the
             // caller's loop over the open positions (the strategy may submit or exit there)
-            _managedExits.Add((pos, reason, exitPx, exitTs, _limitOrigin.Remove(pos.SignalName)));
+            _managedExits.Add((pos, reason, exitPx, exitTs, _limitOrigin.Remove(pos.SignalName),
+                               TradeLedger[TradeLedger.Count - 1]));
             return;
          }
          if (_limitOrigin.Remove(pos.SignalName))
@@ -1674,7 +1772,7 @@ namespace QuantroLean.NinjaShim
       }
 
       // [MANAGED-ORDER-EVENTS] exits BookExit booked for managed positions, raised in FinishExits
-      private readonly List<(ShimPosition pos, string reason, double exitPx, DateTime exitTs, bool fromLimit)> _managedExits = new();
+      private readonly List<(ShimPosition pos, string reason, double exitPx, DateTime exitTs, bool fromLimit, ShimTrade trade)> _managedExits = new();
 
       /// <summary>Remove the positions BookExit closed and raise the position/execution events
       /// (nothing when `closed` is null).</summary>
@@ -1684,24 +1782,31 @@ namespace QuantroLean.NinjaShim
          foreach (var l in closed) _openPositions.Remove(l);
          if (_managedExits.Count > 0)
          {
-            // [MANAGED-ORDER-EVENTS] per closed position: the stop / target order fills, the execution on it, the
-            // other one is cancelled; then the position event
+            // [MANAGED-EXIT-ORDER] as measured: each fill runs through before the next one - the stop / target
+            // order fills and the other one is cancelled while the strategy's Position still shows the position
+            // before this fill, then the position fields, the trade in SystemPerformance, the execution, the position
+            // event (the positions are out of the open list already, so a handler that exits finds none of them)
             var exits = _managedExits.ToArray();
             _managedExits.Clear();
-            bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM);
-            foreach (var (pos, reason, exitPx, exitTs, fromLimit) in exits)
+            for (int i = 0; i < exits.Length; i++)
             {
+               var (pos, reason, exitPx, exitTs, fromLimit, trade) = exits[i];
                var leg = reason == "SL" ? pos.MStopLeg : reason == "TP" ? pos.MTargetLeg : null;
                ManagedLegFilled(pos, reason, exitPx);
+               ManagedLegsCancelled(pos);
+               var later = new List<ShimPosition>();
+               for (int k = i + 1; k < exits.Length; k++) later.Add(exits[k].pos);
+               bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM, later)
+                                 | _syncNetChanged;
+               AppendStrategyTrade(trade, reason);
                if (fromLimit)
                   FireLimitExit(pos, reason, leg);
                else if (ExecutionsFromLedger)
                   RaiseLedgerFill(pos.Owner, isEntry: false, signal: null, fromSignal: pos.SignalName,
                                   exitSignal: reason, isLong: pos.IsLong, qty: pos.Quantity,
                                   price: exitPx, tsUtc: exitTs, order: leg);
-               ManagedLegsCancelled(pos);
+               if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
             }
-            if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
             if (nt8Exits == null) return;
          }
          if (nt8Exits == null) { SyncHostedPositions(); return; }
@@ -1785,6 +1890,15 @@ namespace QuantroLean.NinjaShim
       public void AddDataSeries(string instrument, BarsPeriodType type, int value, MarketDataType mdt)
       {
          if (value <= 0) return;
+         if (InstrumentStandIn != null && !string.IsNullOrWhiteSpace(instrument) && !ServesInstrument(instrument))
+         {
+            var served = _bars?.Instrument ?? DefaultInstrument;
+            string msg = $"[SHIM] AddDataSeries: instrument '{instrument}' is not served - this run serves one instrument, "
+             + $"'{served?.FullName}'" + (InstrumentStandIn.Count > 0 ? " (standing in for " + string.Join(", ", InstrumentStandIn) + ")" : "")
+             + ". A series of another instrument needs that instrument's data; no stand-in [OTHER-INSTRUMENT-SERIES].";
+            UnservedInstrument ??= msg;
+            throw new NotSupportedException(msg);
+         }
 
          TimeSpan period = TimeSpan.Zero;
          NinjaTrader.NinjaScript.BarsType hosted = null;
@@ -1845,12 +1959,15 @@ namespace QuantroLean.NinjaShim
             }
          }
 
-         if (_bars?.BarsPeriod != null &&
-             _bars.BarsPeriod.BarsPeriodType == type && _bars.BarsPeriod.Value == value)
-            return;
-         foreach (var sec in _secondaries)
-            if (sec.bars.BarsPeriod.BarsPeriodType == type && sec.bars.BarsPeriod.Value == value)
+         if (!DuplicateSeries)   // [DUPLICATE-SERIES]
+         {
+            if (_bars?.BarsPeriod != null &&
+                _bars.BarsPeriod.BarsPeriodType == type && _bars.BarsPeriod.Value == value)
                return;
+            foreach (var sec in _secondaries)
+               if (sec.bars.BarsPeriod.BarsPeriodType == type && sec.bars.BarsPeriod.Value == value)
+                  return;
+         }
 
          var secBars = new NinjaTrader.Data.Bars
          {
@@ -2216,6 +2333,7 @@ namespace QuantroLean.NinjaShim
       public Order ExitAtPrice(NinjaScriptBase from, bool exitsLong, bool isStop, double price, string signalName,
                                string fromEntrySignal, bool liveUntilCancelled)
       {
+         price = OnTickGrid(price);   // [ORDER-PRICE-TICK-GRID]
          foreach (var p in _openPositions.Values)
          {
             if (p.IsLong != exitsLong) continue;
@@ -2278,6 +2396,7 @@ namespace QuantroLean.NinjaShim
       public Order EnterLong(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterLongCallCount++;
+         qty = EntryQuantity(qty);   // [ZERO-QTY-ENTRY]
          if (EntryBlocked(from, isLong: true, sig)) return null;   // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: true);
          LogPositionsSnapshot(from, $"EnterLong sig='{sig}'");
@@ -2289,19 +2408,21 @@ namespace QuantroLean.NinjaShim
             OrderType = OrderType.Market,
             Quantity = qty,
             SignalName = label,
-            Name = label,
+            Name = string.IsNullOrEmpty(sig) ? DefaultOrderName(true, true, sig) : label,   // [DEFAULT-ORDER-NAMES]
             Instrument = DefaultInstrument,
             OrderState = OrderState.Working,
          };
          _lastEnqueuedEntry.NtOrder = ntOrder;   // the fill updates the strategy's own order object
          ManagedEntrySubmitted(from, ntOrder);   // [MANAGED-ORDER-EVENTS]
          OrderRouter?.MarketLong(qty, label);
+         FillEntryInCall(from);   // [FILL-IN-CALL]
          return ntOrder;
       }
 
       public Order EnterShort(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterShortCallCount++;
+         qty = EntryQuantity(qty);   // [ZERO-QTY-ENTRY]
          if (EntryBlocked(from, isLong: false, sig)) return null;  // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: false);
          LogPositionsSnapshot(from, $"EnterShort sig='{sig}'");
@@ -2313,7 +2434,7 @@ namespace QuantroLean.NinjaShim
             OrderType = OrderType.Market,
             Quantity = qty,
             SignalName = label,
-            Name = label,
+            Name = string.IsNullOrEmpty(sig) ? DefaultOrderName(false, true, sig) : label,   // [DEFAULT-ORDER-NAMES]
             Instrument = DefaultInstrument,
             OrderState = OrderState.Working,
          };
@@ -2322,13 +2443,39 @@ namespace QuantroLean.NinjaShim
          // Entry MarketOrder only. SL/TP via CheckOpenPositionsExit
          // tick-check — see EnterLong comment.
          OrderRouter?.MarketShort(qty, label);
+         FillEntryInCall(from);   // [FILL-IN-CALL]
          return ntOrder;
+      }
+
+      /// <summary>[ZERO-QTY-ENTRY] The quantity of a managed entry: one of quantity 0 is submitted with quantity 1, as
+      /// measured on a market replay of the platform (EnterLong(0), EnterShort(0) and EnterLongLimit(0, ...) each
+      /// submitted and filled 1, with DefaultQuantity 3 and SetOrderQuantity.Strategy; ZeroQty2Probe). Before, the
+      /// host stopped the run at an order of quantity 0. An exit of quantity 0 closes the whole entry
+      /// ([PARTIAL-EXIT] ExitQuantity), as measured as well.
+      /// [NEGATIVE-QTY] A negative quantity throws: what the platform does with it is not measured, and passed on it
+      /// reached the engine as the opposite order (EnterLong(-1) sold 1 while the strategy's position showed long).
+      /// The strategy's handler logs the error and the run goes on without that entry.</summary>
+      private static int EntryQuantity(int qty)
+      {
+         if (qty < 0)
+            throw new NotSupportedException($"[SHIM] entry with quantity {qty}: what the platform does with a negative "
+             + "quantity is not measured; no order is submitted [NEGATIVE-QTY].");
+         return qty == 0 ? 1 : qty;
       }
 
       /// <summary>[UNNAMED-ENTRY-LABELS] The internal label of an entry without a signal name: prefix + (closed
       /// trades + 1), with a suffix when an open or pending entry holds that label already - two unnamed entries
       /// before a trade closes (EntriesPerDirection 2) are two positions, as on the platform; with one label the
       /// second overwrote the first while the broker held both.</summary>
+      /// <summary>[DEFAULT-ORDER-NAMES] The name the platform gives a market order without a signal name, measured on
+      /// a market replay (OrderNameProbe, SyncFillProbe): EnterLong 'Buy', EnterShort 'Sell short', ExitLong 'Sell',
+      /// ExitShort 'Buy to cover' - the name of the order and of its execution. An unnamed entry keeps its own
+      /// internal label as SignalName (the positions are told apart by it).</summary>
+      internal static string DefaultOrderName(bool isLong, bool isEntry, string sig)
+         => !string.IsNullOrEmpty(sig) ? sig
+          : isEntry ? (isLong ? "Buy" : "Sell short")
+          : (isLong ? "Sell" : "Buy to cover");
+
       private string UnnamedEntryLabel(string prefix)
       {
          string baseLabel = prefix + (TradeLedger.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -2468,16 +2615,18 @@ namespace QuantroLean.NinjaShim
             }
             if (ManagedOrderEvents && !p.RaiseOrderEvents)
             {
-               // [MANAGED-ORDER-EVENTS] the entry's events, its execution, its stop / target orders, then the
-               // position event
-               bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM);
+               // [MANAGED-ORDER-EVENTS] as measured: the entry's events (the strategy's Position still shows the state
+               // before the fill), then the position fields, its stop / target orders, its execution, the position
+               // event
                ManagedEntryFilled(p.Owner, p.NtOrder, fillPrice, p.Quantity);
+               bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM)
+                                 | _syncNetChanged;   // [MANAGED-EXIT-ORDER] a quantity change raises it too
+               if (_openPositions.TryGetValue(p.SignalName, out var opened) && ReferenceEquals(opened, pos))
+                  ManagedLegsSubmit(pos);
                if (ExecutionsFromLedger)
                   RaiseLedgerFill(p.Owner, isEntry: true, signal: p.SignalName, fromSignal: null,
                                   exitSignal: null, isLong: p.IsLong, qty: p.Quantity,
                                   price: fillPrice, tsUtc: fillTs, order: p.NtOrder);
-               if (_openPositions.TryGetValue(p.SignalName, out var opened) && ReferenceEquals(opened, pos))
-                  ManagedLegsSubmit(pos);
                if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
                continue;
             }
@@ -2569,6 +2718,8 @@ namespace QuantroLean.NinjaShim
                                    string oco = null, bool raiseOrderEvents = false, bool isStop = false,
                                    bool liveUntilCancelled = true, int bip = 0, bool isMit = false)
       {
+         limitPrice = OnTickGrid(limitPrice);   // [ORDER-PRICE-TICK-GRID]
+         if (!raiseOrderEvents) qty = EntryQuantity(qty);   // [ZERO-QTY-ENTRY] managed entries
          if (!raiseOrderEvents && !liveUntilCancelled)
          {
             // NT8's managed approach: submitting an entry of the same direction, type and signal name again changes
@@ -2787,13 +2938,14 @@ namespace QuantroLean.NinjaShim
          }
          if (ManagedOrderEvents && !pl.RaiseOrderEvents)
          {
-            // [MANAGED-ORDER-EVENTS] as for a market entry (FinalisePendingEntries): Filled, the execution, the
-            // stop / target orders, then the position event
-            bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM);
+            // [MANAGED-ORDER-EVENTS] as for a market entry (FinalisePendingEntries): Filled (Position before the
+            // fill), the position fields, the stop / target orders, the execution, then the position event
             ManagedEntryFilled(pl.Owner, pl.NtOrder, fillPx, pl.Quantity);
-            FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, pl.Quantity, pl.IsLong);
+            bool mpChangedM = SyncHostedPositionFields(out int netM, out double lastEntryM, out var newMpM)
+                              | _syncNetChanged;   // [MANAGED-EXIT-ORDER]
             if (_openPositions.TryGetValue(pl.SignalName, out var opened) && ReferenceEquals(opened, pos))
                ManagedLegsSubmit(pos);
+            FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, pl.Quantity, pl.IsLong);
             if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
             return;
          }
@@ -2955,13 +3107,14 @@ namespace QuantroLean.NinjaShim
             var labels = new List<string>();
             foreach (var p in _openPositions.Values) if (p.IsLong) labels.Add(p.SignalName);
             foreach (var l in labels)
-               last = ExitLong(from, bip, _openPositions[l].Quantity, string.IsNullOrEmpty(sig) ? "Exit" : sig, l, price);
+               last = ExitLong(from, bip, _openPositions[l].Quantity, DefaultOrderName(true, false, sig), l, price);
             return last;
          }
          bool had = _openPositions.TryGetValue(fes ?? "", out var pos);
          double px = 0;
          int closeQty = 0;
          bool closedAll = false, managed = false;
+         ShimTrade exitTrade = null;
          if (had)
          {
             px = double.IsNaN(price) ? FillPx(isBuy: false) : price;
@@ -2975,10 +3128,12 @@ namespace QuantroLean.NinjaShim
                IsLong = true, ExitReason = "ExitLong", EntryBip = pos.EntryBip, ExitBip = bip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
                EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
             });
-            AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], sig ?? "ExitLong");
+            exitTrade = TradeLedger[TradeLedger.Count - 1];
+            managed = ManagedOrderEvents && !pos.RaiseOrderEvents;
+            // [MANAGED-EXIT-ORDER] a managed exit's trade goes into SystemPerformance at its execution
+            if (!managed) AppendStrategyTrade(exitTrade, DefaultOrderName(true, false, sig));
             if (closeQty < pos.Quantity) pos.Quantity -= closeQty;   // [PARTIAL-EXIT] the rest stays open
             else _openPositions.Remove(fes);
-            managed = ManagedOrderEvents && !pos.RaiseOrderEvents;
             if (!managed) SyncHostedPositions();   // [MANAGED-ORDER-EVENTS] managed: fields and events below
          }
          // [NO-EXIT-WITHOUT-POSITION] the platform ignores an exit that has no matching position ("This was an exit
@@ -2988,12 +3143,13 @@ namespace QuantroLean.NinjaShim
          if (had)
             OrderRouter?.ExitLong(closeQty, sig ?? "exit", fes ?? "");
          if (had && managed)   // [MANAGED-ORDER-EVENTS]
-            return ManagedMarketExit(from, pos, exitsLong: true, sig, fes, closeQty, px, closedAll);
+            return ManagedMarketExit(from, pos, exitsLong: true, sig, fes, closeQty, px, closedAll, exitTrade,
+                                     DefaultOrderName(true, false, sig));
          // [EXECUTIONS-FROM-LEDGER] the mirror raised this exit only when it
          // found an engine position to close; the ledger's equivalent is "had".
          if (had && ExecutionsFromLedger)
             RaiseLedgerFill(from, isEntry: false, signal: null, fromSignal: fes ?? "",
-                            exitSignal: sig ?? "exit", isLong: true, qty: closeQty, price: px, tsUtc: Now);
+                            exitSignal: DefaultOrderName(true, false, sig), isLong: true, qty: closeQty, price: px, tsUtc: Now);
          return new Order { OrderAction = OrderAction.Sell, Quantity = qty, SignalName = sig, FromEntrySignal = fes };
       }
 
@@ -3011,13 +3167,14 @@ namespace QuantroLean.NinjaShim
             var labels = new List<string>();
             foreach (var p in _openPositions.Values) if (!p.IsLong) labels.Add(p.SignalName);
             foreach (var l in labels)
-               last = ExitShort(from, bip, _openPositions[l].Quantity, string.IsNullOrEmpty(sig) ? "Exit" : sig, l, price);
+               last = ExitShort(from, bip, _openPositions[l].Quantity, DefaultOrderName(false, false, sig), l, price);
             return last;
          }
          bool had = _openPositions.TryGetValue(fes ?? "", out var pos);
          double px = 0;
          int closeQty = 0;
          bool closedAll = false, managed = false;
+         ShimTrade exitTrade = null;
          if (had)
          {
             px = double.IsNaN(price) ? FillPx(isBuy: true) : price;
@@ -3031,21 +3188,23 @@ namespace QuantroLean.NinjaShim
                IsLong = false, ExitReason = "ExitShort", EntryBip = pos.EntryBip, ExitBip = bip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
                EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
             });
-            AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], sig ?? "ExitShort");
+            exitTrade = TradeLedger[TradeLedger.Count - 1];
+            managed = ManagedOrderEvents && !pos.RaiseOrderEvents;
+            if (!managed) AppendStrategyTrade(exitTrade, DefaultOrderName(false, false, sig));   // [MANAGED-EXIT-ORDER] see ExitLong
             if (closeQty < pos.Quantity) pos.Quantity -= closeQty;   // [PARTIAL-EXIT] see ExitLong
             else _openPositions.Remove(fes);
-            managed = ManagedOrderEvents && !pos.RaiseOrderEvents;
             if (!managed) SyncHostedPositions();   // [MANAGED-ORDER-EVENTS] see ExitLong
          }
          // [NO-EXIT-WITHOUT-POSITION] see ExitLong.
          if (had)
             OrderRouter?.ExitShort(closeQty, sig ?? "exit", fes ?? "");
          if (had && managed)   // [MANAGED-ORDER-EVENTS]
-            return ManagedMarketExit(from, pos, exitsLong: false, sig, fes, closeQty, px, closedAll);
+            return ManagedMarketExit(from, pos, exitsLong: false, sig, fes, closeQty, px, closedAll, exitTrade,
+                                     DefaultOrderName(false, false, sig));
          // [EXECUTIONS-FROM-LEDGER] see ExitLong.
          if (had && ExecutionsFromLedger)
             RaiseLedgerFill(from, isEntry: false, signal: null, fromSignal: fes ?? "",
-                            exitSignal: sig ?? "exit", isLong: false, qty: closeQty, price: px, tsUtc: Now);
+                            exitSignal: DefaultOrderName(false, false, sig), isLong: false, qty: closeQty, price: px, tsUtc: Now);
          return new Order { OrderAction = OrderAction.BuyToCover, Quantity = qty, SignalName = sig, FromEntrySignal = fes };
       }
 
@@ -3107,7 +3266,7 @@ namespace QuantroLean.NinjaShim
             var level = ResolveStopPrice(open, mode, value, isLossSide: true);
             var distance = Math.Abs(open.EntryPrice - level);
             open.TrailDistance = distance;
-            var fromLast = open.IsLong ? LastPrice - distance : LastPrice + distance;
+            var fromLast = OnTickGrid(open.IsLong ? LastPrice - distance : LastPrice + distance);   // [ORDER-PRICE-TICK-GRID]
             if (LastPrice > 0 && (open.IsLong ? fromLast > open.StopLossPx : fromLast < open.StopLossPx))
                open.StopLossPx = fromLast;
          }
@@ -3146,21 +3305,21 @@ namespace QuantroLean.NinjaShim
          switch (mode)
          {
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Price:
-               return value;
+               return OnTickGrid(value);   // [ORDER-PRICE-TICK-GRID]
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Ticks:
-               return pos.EntryPrice + sign * value * tickSize;
+               return OnTickGrid(pos.EntryPrice + sign * value * tickSize);
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Currency:
             {
                // value is the profit / loss of the position in the account currency: price distance =
                // value / (quantity * point value)
                double pointValue = DefaultInstrument.MasterInstrument.PointValue;
                double units = Math.Max(1, pos.Quantity) * (pointValue > 0 ? pointValue : 1.0);
-               return pos.EntryPrice + sign * value / units;
+               return OnTickGrid(pos.EntryPrice + sign * value / units);   // [ORDER-PRICE-TICK-GRID]
             }
             case NinjaTrader.NinjaScript.Strategies.CalculationMode.Percent:
                // a fraction of the entry price: 0.01 = 1 % (NT8's own Strategy Generator steps its percent stops by
                // 0.0025 = 0.25 %, Optimizers/@StrategyGenerator.cs)
-               return pos.EntryPrice * (1.0 + sign * value);
+               return OnTickGrid(pos.EntryPrice * (1.0 + sign * value));   // [ORDER-PRICE-TICK-GRID]
             default:
                return pos.EntryPrice + sign * value * tickSize;
          }
@@ -3277,6 +3436,12 @@ namespace QuantroLean.NinjaShim
       public void ChangeOrder(NinjaScriptBase from, Order order, int qty, double limit, double stop)
       {
          if (order == null) return;
+         // [ORDER-PRICE-TICK-GRID] measured for ChangeOrder of a managed order (3 of 3); an unmanaged one is not measured
+         if (from is NinjaTrader.NinjaScript.Strategies.Strategy cs && !cs.IsUnmanaged)
+         {
+            limit = OnTickGrid(limit);
+            stop = OnTickGrid(stop);
+         }
          double prevStop = order.StopPrice;
          order.Quantity = qty; order.LimitPrice = limit; order.StopPrice = stop;
          bool matched = false;
@@ -3387,6 +3552,8 @@ namespace QuantroLean.NinjaShim
       public Order SubmitOrderUnmanaged(NinjaScriptBase from, int bip, OrderAction action, OrderType type,
                                         int qty, double limit, double stop, string oco, string sig)
       {
+         limit = OnTickGrid(limit);   // [ORDER-PRICE-TICK-GRID] measured: 16 of 16 unmanaged prices on the nearest tick
+         stop = OnTickGrid(stop);
          var order = new Order { OrderAction = action, OrderType = type, Quantity = qty,
                                  LimitPrice = limit, StopPrice = stop, Oco = oco, SignalName = sig,
                                  Name = sig, OrderState = OrderState.Working };

@@ -69,6 +69,10 @@ REPO = HERE.parent.parent
 DEFAULT_TOOL = REPO / "tools" / "NinjaCorpus" / "bin" / "Debug" / "NinjaCorpus.exe"
 IDLE = run_lean.IDLE
 NASDAQ = re.compile(r"\b(nq|mnq|nasdaq\w*|ndx|qqq)\b", re.IGNORECASE)
+# The instruments each run's data stands for (the corpus bars of SPY and QQQ are the S&P 500 and Nasdaq 100 CFD bars
+# scaled): a strategy's AddDataSeries of one of these names gets the run's series, any other instrument stops the run
+# with a named error instead of running on a copy of its own series [OTHER-INSTRUMENT-SERIES].
+STAND_IN = {"SPY": "ES,MES,SPX,US500", "QQQ": "NQ,MNQ,NDX,NAS100"}
 SHIM_EXCEPTION = re.compile(r"\[SHIM\]\[[^\]]+\]\[([^\]]+)\] (\w+): (.*)")
 END_LINE = re.compile(r"\[NINJAHOST\]\[END\].*?strategy trades (\d+)")
 MISSING_IDS = {"CS0246", "CS0234", "CS0103", "CS0117", "CS1061", "CS0012"}
@@ -140,12 +144,14 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # with IsExitOnSessionCloseStrategy closes before the session end, and no order is refused
                        # for lack of money (a replay run has no buying-power check)
                        "book-managed-trades": "true", "exit-on-session-close": "true",
-                       "no-buying-power-check": "true"},
+                       "no-buying-power-check": "true", "instrument-stand-in": STAND_IN[symbol],
+                       "round-order-prices": "true", "duplicate-series": "true"},
     }
     if args.market_replay:
         # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real
         # time (State != State.Realtime -> return) trades
         corpus["parameters"]["market-replay"] = "true"
+        corpus["parameters"]["fill-entries-in-call"] = "true"   # [FILL-IN-CALL] as the platform does in real time
         if args.replay_history_days > 0:
             # the history the platform processes before it plays back: the first days of the period run as
             # State.Historical, the replay (State.Realtime) starts after them; 0 = Realtime from the first tick

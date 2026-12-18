@@ -117,6 +117,10 @@ namespace NinjaTrader.NinjaScript
       protected virtual void OnAccountItemUpdate(
          NinjaTrader.Cbi.Account account, NinjaTrader.Cbi.AccountItem accountItem, double value) { }
 
+      /// <summary>The platform's StrategyBase.Template (reflection: a string, read through an ATM strategy's
+      /// template name). Nothing sets it here.</summary>
+      public string Template { get; set; }
+
       public void RaiseExecutionUpdate(
          NinjaTrader.Cbi.Execution execution, string executionId, double price,
          int quantity, NinjaTrader.Cbi.MarketPosition marketPosition,
@@ -156,6 +160,10 @@ namespace NinjaTrader.NinjaScript
          QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();
       }
    }
+
+   /// <summary>The platform's ATM strategy type (reflection: NinjaTrader.NinjaScript.AtmStrategy : StrategyBase), as
+   /// scripts name it (ChartTrader.AtmStrategy, a template combo box). No ATM strategy runs here ([NO-ATM]).</summary>
+   public class AtmStrategy : StrategyBase { }
 
    public abstract class MarketAnalyzerColumnBase : NinjaScriptBase { }
    public abstract class SuperDomColumnBase       : NinjaScriptBase { }

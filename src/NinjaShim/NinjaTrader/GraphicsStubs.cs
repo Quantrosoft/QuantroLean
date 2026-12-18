@@ -32,16 +32,24 @@ namespace NinjaTrader.Gui
       public DashStyleHelper DashStyle { get; set; }
       /// <summary>The platform's name of the dash style property.</summary>
       public DashStyleHelper DashStyleHelper { get => DashStyle; set => DashStyle = value; }
-      public double Width { get; set; } = 1;
-      public float Opacity { get; set; } = 100;
+      // Width float and Opacity int, the constructors' width float and opacity int: the platform's types
+      // (reflection on Stroke); render code passes Width where a float is expected (DrawLine's stroke width).
+      public float Width { get; set; } = 1;
+      public int Opacity { get; set; } = 100;
       public bool IsColorDisabled { get; set; }
       /// <summary>The platform's property (Boolean, declared on Stroke); nothing is drawn here.</summary>
       public bool IsOpacityVisible { get; set; }
       public Stroke() { }
       public Stroke(System.Windows.Media.Brush brush) { Brush = brush; }
-      public Stroke(System.Windows.Media.Brush brush, double width) { Brush = brush; Width = width; }
-      public Stroke(System.Windows.Media.Brush brush, DashStyleHelper dashStyle, double width) { Brush = brush; DashStyle = dashStyle; Width = width; }
-      public Stroke(System.Windows.Media.Brush brush, DashStyleHelper dashStyle, double width, float opacity) { Brush = brush; DashStyle = dashStyle; Width = width; Opacity = opacity; }
+      public Stroke(System.Windows.Media.Brush brush, float width) { Brush = brush; Width = width; }
+      public Stroke(System.Windows.Media.Brush brush, DashStyleHelper dashStyle, float width) { Brush = brush; DashStyle = dashStyle; Width = width; }
+      public Stroke(System.Windows.Media.Brush brush, DashStyleHelper dashStyle, float width, int opacity) { Brush = brush; DashStyle = dashStyle; Width = width; Opacity = opacity; }
+      public Stroke(Stroke stroke)
+      {
+         if (stroke == null) return;
+         Brush = stroke.Brush; DashStyle = stroke.DashStyle; Width = stroke.Width; Opacity = stroke.Opacity;
+         IsColorDisabled = stroke.IsColorDisabled; IsOpacityVisible = stroke.IsOpacityVisible;
+      }
       public SharpDX.Direct2D1.Brush BrushDX { get; set; }
       public SharpDX.Direct2D1.StrokeStyle StrokeStyle { get; set; }
       public void RenderTarget(SharpDX.Direct2D1.RenderTarget rt) { }

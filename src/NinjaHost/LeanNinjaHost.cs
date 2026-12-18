@@ -130,7 +130,9 @@ namespace QuantroLean.NinjaHost
                            bool marketReplay = false, bool formingBar = false, bool nt8SecondGrid = false,
                            bool gridEntryAtGridBook = false, bool gridStopFillWorst = false, bool exitOnSessionClose = false,
                            bool gridStrategyBookAtBatchEnd = true, bool quotesUpdateBookOnly = false,
-                           bool bookManagedTrades = false, DateTime? marketReplayStart = null)
+                           bool bookManagedTrades = false, DateTime? marketReplayStart = null,
+                           IEnumerable<string> instrumentStandIn = null, bool roundOrderPrices = false,
+                           bool fillEntriesInCall = false, bool duplicateSeries = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -190,6 +192,12 @@ namespace QuantroLean.NinjaHost
          _runtime.Nt8SecondGridStopFillWorst = gridStopFillWorst;
          _runtime.Nt8SecondGridStrategyBookAtBatchEnd = gridStrategyBookAtBatchEnd;
          _runtime.BookManagedTrades = bookManagedTrades;
+         // [OTHER-INSTRUMENT-SERIES] null keeps every instrument name on the hosted data
+         _runtime.InstrumentStandIn = instrumentStandIn == null
+            ? null : new HashSet<string>(instrumentStandIn, StringComparer.OrdinalIgnoreCase);
+         _runtime.RoundOrderPrices = roundOrderPrices;   // [ORDER-PRICE-TICK-GRID]
+         _runtime.FillEntriesInCall = fillEntriesInCall;   // [FILL-IN-CALL]
+         _runtime.DuplicateSeries = duplicateSeries;       // [DUPLICATE-SERIES]
          if (marketReplay)
          {
             // NinjaTrader's Market Replay: the strategy is no Strategy Analyzer run, the playback connection is
@@ -241,6 +249,10 @@ namespace QuantroLean.NinjaHost
          _router = new LeanShimOrderRouter(algorithm, security.Symbol);
          _runtime.OrderRouter = _router;
          _runtime.DriveLifecycle(_strategy, State.Configure);
+         // [OTHER-INSTRUMENT-SERIES] a strategy whose Configure asked for an instrument this run does not serve stops
+         // here: the rest of its Configure did not run, its trades would come from a half-configured strategy
+         if (_runtime.UnservedInstrument != null)
+            throw new NotSupportedException(_runtime.UnservedInstrument);
 
          if (_verifyBars)
          {
@@ -255,12 +267,16 @@ namespace QuantroLean.NinjaHost
             + "{9} order handling, fill at next tick {10}, local bar times {11}, verify bars {12}, reset on new day {13}, "
             + "market replay {14}, forming bar {15}, second grid {16} (entry at grid book {17}, stop fill worst {18}, "
             + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}, "
-            + "book managed trades {22}",
+            + "book managed trades {22}, other instrument series {23}, order prices on the tick grid {24}, "
+            + "market entries fill in the call in real time {25}, series with a period added before {26}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
             resetOnNewTradingDay, marketReplay, formingBar, nt8SecondGrid, gridEntryAtGridBook, gridStopFillWorst,
-            exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades));
+            exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades,
+            instrumentStandIn == null ? "on the hosted data"
+               : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
+            roundOrderPrices, fillEntriesInCall, duplicateSeries));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>

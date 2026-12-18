@@ -19,11 +19,23 @@
 //     Cancelled, target CancelSubmitted, target Cancelled.
 //   - A limit entry raises Submitted, Accepted, Working when submitted; one the strategy does not submit again is
 //     cancelled on the next bar: CancelPending, CancelSubmitted, Cancelled.
-// Not measured yet (OrderNameProbe, sent 18.12.2026): where OnExecutionUpdate falls between the entry's Filled and its
-// stop/target orders, the names of entries and exits submitted without a signal name, of a reversal and of the exit on
-// session close. Until then: OnOrderUpdate(Filled), the execution, the stop/target orders, OnPositionUpdate; unnamed
-// orders keep the shim's internal signal names. Not measured either: the events of a profit target that fills (no
-// probe trade reached its target; here it raises Filled).
+//   - An entry that fills (TickRoundProbe, SyncFillProbe 18.12.2026): OnOrderUpdate(Filled) while the strategy's
+//     Position still shows the state before the fill, then its stop loss / profit target Submitted, Accepted (target
+//     Working) with Position already updated, then OnExecutionUpdate, then OnPositionUpdate.
+//   - Two stops of one direction that fill on one tick (TickRoundProbe): each fill runs through completely before the
+//     next - OnOrderUpdate(Filled) with the position before it, OnExecutionUpdate (AllTrades one more), OnPositionUpdate.
+//     [MANAGED-EXIT-ORDER] A market exit and the exit on session close likewise: the exit order's Submitted to Filled
+//     and the cancelled stop / target (OrdersProbe: Filled, then the cancels) before the execution. OnPositionUpdate
+//     comes also when only the quantity changes (Long 1 -> Long 2 at a second entry, Long 2 -> Long 1 at a stop).
+//   - A profit target that fills (SyncFillProbe): Filled with the position before it, the stop CancelPending,
+//     CancelSubmitted, Cancelled, then the execution (Flat, AllTrades one more).
+//   - [DEFAULT-ORDER-NAMES] Market orders without a signal name (OrderNameProbe, SyncFillProbe): EnterLong 'Buy',
+//     EnterShort 'Sell short', ExitLong 'Sell', ExitShort 'Buy to cover', FromEntrySignal ''; a reversal is
+//     'Close position' and then the entry. An unnamed entry keeps the shim's internal label as SignalName.
+// Not measured yet: the name of the exit on session close (no session-close exit in the replay). Not built: order
+// events of managed exit stop / limit orders (ExitLongStopMarket, ExitShortLimit, ...) - the platform raises
+// Submitted .. Filled under the order's name, the shim only the execution; an exit order the platform ignores while a
+// stop of the position works (Internal Order Handling Rules, OrderNameProbe) still fills in the shim.
 using System;
 using System.Collections.Generic;
 using NinjaTrader.Cbi;
@@ -210,18 +222,16 @@ namespace QuantroLean.NinjaShim
       /// booked: the exit order's events, the execution on it, the position's stop / target orders cancelled when it
       /// closed completely, then the position event. Returns the strategy's exit order.</summary>
       private Order ManagedMarketExit(NinjaScriptBase from, ShimPosition pos, bool exitsLong, string sig, string fes,
-                                      int closeQty, double px, bool closedAll)
+                                      int closeQty, double px, bool closedAll, ShimTrade trade, string tradeExitName)
       {
          var exitOrder = new Order
          {
             OrderAction = exitsLong ? OrderAction.Sell : OrderAction.BuyToCover,
-            Quantity = closeQty, SignalName = sig, Name = sig ?? "exit", FromEntrySignal = fes ?? "",
+            Quantity = closeQty, SignalName = sig, Name = tradeExitName, FromEntrySignal = fes ?? "",   // [DEFAULT-ORDER-NAMES]
          };
-         bool mpChanged = SyncHostedPositionFields(out int net, out double lastEntry, out var newMp);
+         // [MANAGED-EXIT-ORDER] the exit order's events and the cancelled stop / target with the position before the
+         // exit, then the position fields, the trade in SystemPerformance, the execution, the position event
          ManagedExitOrderFilled(from, exitOrder, px, closeQty);
-         if (ExecutionsFromLedger)
-            RaiseLedgerFill(from, isEntry: false, signal: null, fromSignal: fes ?? "", exitSignal: sig ?? "exit",
-                            isLong: exitsLong, qty: closeQty, price: px, tsUtc: Now, order: exitOrder);
          if (closedAll) ManagedLegsCancelled(pos);
          else
          {
@@ -229,6 +239,11 @@ namespace QuantroLean.NinjaShim
             if (pos.MStopLeg != null) pos.MStopLeg.Quantity = pos.Quantity;
             if (pos.MTargetLeg != null) pos.MTargetLeg.Quantity = pos.Quantity;
          }
+         bool mpChanged = SyncHostedPositionFields(out int net, out double lastEntry, out var newMp) | _syncNetChanged;
+         if (trade != null) AppendStrategyTrade(trade, tradeExitName);
+         if (ExecutionsFromLedger)
+            RaiseLedgerFill(from, isEntry: false, signal: null, fromSignal: fes ?? "", exitSignal: tradeExitName,
+                            isLong: exitsLong, qty: closeQty, price: px, tsUtc: Now, order: exitOrder);
          if (mpChanged) RaiseHostedPositionUpdates(net, lastEntry, newMp);
          return exitOrder;
       }
