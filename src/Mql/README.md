@@ -206,7 +206,8 @@ Under construction (started 2026-12-16).
   or generic) or an MT5 deals ledger (IN/OUT rows paired into round trips). `tools/BarDump.mq5` is a probe EA that dumps
   the MT5 tester symbol's exact bars in the layout `--bars` reads, so both sides compare on identical bars; `--bars` also
   reads an optional `tickutc` column (MT5's exact open-tick time per bar) that the host uses for `TimeCurrent` and
-  `POSITION_TIME` — `BarDump` is being extended to emit it (owned by "MT4/MT5 (Server2)").
+  `POSITION_TIME`. `BarDump` (1.10) writes it as its last column: the time of each bar's first tick in the pass, in the
+  clock and format of `endUtc` (the broker's server time), empty for the warm-up bars before the tester range.
 - **Next:** wire `iMFI` (against an MT5 reference) to cover the 7 remaining MFI Free Robots, then widen the corpus to
   further collected EAs; a tick-replay
   fidelity model to match MT5 "every tick based on real ticks" (Model 4) on imported ticks; finally the in-Lean host
