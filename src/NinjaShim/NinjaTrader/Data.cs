@@ -285,6 +285,12 @@ namespace NinjaTrader.Data
       public ConnectionStatus PriceStatus { get; set; } = ConnectionStatus.Disconnected;
       /// <summary>The connection's options [CONNECT-OPTIONS] (ConnectOptions).</summary>
       public ConnectOptions Options { get; set; } = new ConnectOptions();
+      /// <summary>The connection's time (the platform's Connection.Now, reflection). For the market replay's
+      /// connection the host gives the time of the event being processed, as the strategy reads its bar times.
+      /// Not measured on the platform.</summary>
+      public DateTime Now => NowSource?.Invoke() ?? DateTime.MinValue;
+      /// <summary>Set by the host for the replay connection.</summary>
+      public Func<DateTime> NowSource { get; set; }
 
       /// <summary>A market replay's connection: connected, with the playback options.</summary>
       public static PlaybackConnectionInfo Replay() => new PlaybackConnectionInfo

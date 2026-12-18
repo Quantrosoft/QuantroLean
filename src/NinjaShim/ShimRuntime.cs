@@ -497,7 +497,7 @@ namespace QuantroLean.NinjaShim
             if (ns is not NinjaTrader.NinjaScript.Strategies.Strategy st) continue;
             var trades = st.SystemPerformance?.AllTrades;
             if (trades == null) continue;
-            var trade = new NinjaTrader.NinjaScript.Trade
+            var trade = new NinjaTrader.Cbi.Trade
             {
                EntryTime  = ScriptTime(t.EntryTs),   // [SCRIPT-TIME-ZONE]
                ExitTime   = ScriptTime(t.ExitTs),
@@ -555,8 +555,8 @@ namespace QuantroLean.NinjaShim
          }
       }
 
-      private static void AddToPerformance(NinjaTrader.NinjaScript.TradePerformance perf,
-                                           NinjaTrader.NinjaScript.Trade trade)
+      private static void AddToPerformance(NinjaTrader.Cbi.TradesPerformance perf,
+                                           NinjaTrader.Cbi.Trade trade)
       {
          if (perf == null) return;
          perf.Currency.CumProfit += trade.ProfitCurrency;
@@ -827,6 +827,9 @@ namespace QuantroLean.NinjaShim
       /// 08:30:00, the order submitted on that close and its execution both at 08:30:03). The shim's own bookkeeping
       /// stays in UTC.</summary>
       internal DateTime ScriptTime(DateTime utc) => Nt8LocalBarTimes ? LocalWallTimeSeries.ToLocalWall(utc) : utc;
+
+      /// <summary>The time of the event being processed, in the zone the strategy reads its bar times in.</summary>
+      public DateTime ScriptNow => ScriptTime(Now);
 
       /// <summary>Fill price of a market order. `isBuy` = buy (long entry
       /// or short exit). Falls back to LastPrice when the BBO is missing
@@ -2143,7 +2146,7 @@ namespace QuantroLean.NinjaShim
       {
          if (SeriesWarmup) { WarmupEntriesRefused++; return true; }
          int perDirection = 1;
-         var handling = NinjaTrader.Cbi.EntryHandling.AllEntries;
+         var handling = NinjaTrader.NinjaScript.EntryHandling.AllEntries;
          if (from is NinjaTrader.NinjaScript.Strategies.Strategy st)
          {
             perDirection = Math.Max(1, st.EntriesPerDirection);
@@ -2158,7 +2161,7 @@ namespace QuantroLean.NinjaShim
          foreach (var pl in _pendingLimits)
             if (pl.IsLong == isLong) { inDirection++; if (named && pl.SignalName == sig) withName++; }
          if (withName > 0) return true;                       // label collision (see above)
-         return handling == NinjaTrader.Cbi.EntryHandling.UniqueEntries
+         return handling == NinjaTrader.NinjaScript.EntryHandling.UniqueEntries
             ? withName >= perDirection
             : inDirection >= perDirection;
       }
@@ -2581,6 +2584,7 @@ namespace QuantroLean.NinjaShim
                   w.Quantity = qty;
                   w.SubmitBar = ClosedBarIndex;
                   w.LiveUntilCancelled = liveUntilCancelled;
+                  w.NtOrder.IsLiveUntilCancelled = liveUntilCancelled;
                   if (isStop || isMit) w.NtOrder.StopPrice = limitPrice; else w.NtOrder.LimitPrice = limitPrice;
                   return w.NtOrder;
                }
@@ -2606,6 +2610,7 @@ namespace QuantroLean.NinjaShim
             Instrument  = DefaultInstrument,
             OrderState  = OrderState.Working,
             Time        = ScriptTime(Now),
+            IsLiveUntilCancelled = raiseOrderEvents || liveUntilCancelled,
          };
          var pl = new PendingLimit
          {

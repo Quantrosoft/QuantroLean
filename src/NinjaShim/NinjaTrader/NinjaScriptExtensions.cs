@@ -77,6 +77,9 @@ namespace NinjaTrader.NinjaScript
       public void RemoveDrawObject(object drawingTool) { /* no-op */ }
 
       public void VendorLicense(int vendorId) { /* no-op */ }
+      /// <summary>The platform's vendor license check by name (reflection: vendor, product, url, email, Func&lt;bool&gt;).
+      /// No license server here: a no-op, as the vendor id form.</summary>
+      public void VendorLicense(string vendorName, string productName, string url, string email, Func<bool> callback) { }
 
       // ---- Connection (NT8 broker-connectivity helper, no-op in Lean) ----
       // NT8 source uses `Connection.PlaybackConnection.Status == ConnectionStatus.Connected`
@@ -91,7 +94,16 @@ namespace NinjaTrader.NinjaScript
       public NinjaTrader.Gui.Chart.ScaleJustification ScaleJustification { get; set; } = NinjaTrader.Gui.Chart.ScaleJustification.Right;
       public MaximumBarsLookBack MaximumBarsLookBack { get; set; } = MaximumBarsLookBack.TwoHundredFiftySix;
 
-      public BarsPeriod BarsPeriod => Bars?.BarsPeriod ?? new BarsPeriod();
+      /// <summary>The primary series' period. The platform's property has a public setter (reflection): a script
+      /// may set it (in State.SetDefaults, for example); the value is kept and read back while the script has no bars.
+      /// Not measured: whether the platform then runs the strategy on that period - the run's primary series is the
+      /// one the host gives.</summary>
+      public BarsPeriod BarsPeriod
+      {
+         get => Bars?.BarsPeriod ?? _barsPeriodSet ?? new BarsPeriod();
+         set => _barsPeriodSet = value;
+      }
+      private BarsPeriod _barsPeriodSet;
 
       // ---- Alerts (no-op stubs) ----
       public void Alert(string id, Priority priority, string text, string wav,
@@ -233,8 +245,8 @@ namespace NinjaTrader.NinjaScript.Strategies
       // .StringToBrush, etc.). Defined in NinjaScriptExtensions.cs as a static class.
 
       // ---- Performance metrics container (NT8 strategy backtest stats) ----
-      public NinjaTrader.NinjaScript.SystemPerformance SystemPerformance { get; }
-         = new NinjaTrader.NinjaScript.SystemPerformance();
+      public NinjaTrader.Cbi.SystemPerformance SystemPerformance { get; }
+         = new NinjaTrader.Cbi.SystemPerformance();
    }
 }
 
@@ -253,7 +265,9 @@ namespace NinjaTrader.NinjaScript
    }
 }
 
-namespace NinjaTrader.NinjaScript
+// The platform keeps its performance types in NinjaTrader.Cbi (reflection: Cbi.SystemPerformance, TradeCollection,
+// Trade, TradesPerformance, TradesPerformanceValues); scripts name them so (Cbi.Trade lastTrade = ...).
+namespace NinjaTrader.Cbi
 {
    public class SystemPerformance
    {
@@ -273,7 +287,7 @@ namespace NinjaTrader.NinjaScript
 
    public class TradeCollection : List<Trade>
    {
-      public TradePerformance TradesPerformance { get; set; } = new TradePerformance();
+      public TradesPerformance TradesPerformance { get; set; } = new TradesPerformance();
 
       public int TradesCount { get; set; }
 
@@ -313,13 +327,13 @@ namespace NinjaTrader.NinjaScript
       public double MfeCurrency { get; set; }
    }
 
-   public class TradePerformance
+   public class TradesPerformance
    {
-      public TradePerformanceValues Currency { get; set; } = new TradePerformanceValues();
-      public TradePerformanceValues Points   { get; set; } = new TradePerformanceValues();
-      public TradePerformanceValues Ticks    { get; set; } = new TradePerformanceValues();
-      public TradePerformanceValues Percent  { get; set; } = new TradePerformanceValues();
-      public TradePerformanceValues Pips     { get; set; } = new TradePerformanceValues();
+      public TradesPerformanceValues Currency { get; set; } = new TradesPerformanceValues();
+      public TradesPerformanceValues Points   { get; set; } = new TradesPerformanceValues();
+      public TradesPerformanceValues Ticks    { get; set; } = new TradesPerformanceValues();
+      public TradesPerformanceValues Percent  { get; set; } = new TradesPerformanceValues();
+      public TradesPerformanceValues Pips     { get; set; } = new TradesPerformanceValues();
 
       public double GrossProfit { get; set; }
       public double GrossLoss   { get; set; }
@@ -334,7 +348,7 @@ namespace NinjaTrader.NinjaScript
          => GrossLoss == 0 ? (GrossProfit > 0 ? 99 : 1) : GrossProfit / Math.Abs(GrossLoss);
    }
 
-   public class TradePerformanceValues
+   public class TradesPerformanceValues
    {
       public double CumProfit    { get; set; }
       public double Profit       { get; set; }

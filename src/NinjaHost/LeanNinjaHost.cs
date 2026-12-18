@@ -197,6 +197,7 @@ namespace QuantroLean.NinjaHost
             // account sits on that connection.
             _runtime.PlaybackMode = true;
             var playback = NinjaTrader.Data.PlaybackConnectionInfo.Replay();   // [CONNECT-OPTIONS]
+            playback.NowSource = () => _runtime.ScriptNow;
             _strategy.Connection.PlaybackConnection = playback;
             _strategy.Account.Connection = playback;
          }

@@ -68,8 +68,10 @@ namespace NinjaTrader.Data
          => _endUtc == default || FromScriptTime(time) >= _endUtc;
 
       /// <summary>Sets the window to the session that contains <paramref name="time"/>:
-      /// [last boundary <= time, next boundary > time).</summary>
-      public void GetNextSession(DateTime time, bool includesEndTime)
+      /// [last boundary <= time, next boundary > time). Returns bool as the platform's method does (its signature,
+      /// read by reflection): true when a session was set, false for DateTime.MinValue (no session before the first
+      /// data point). Not measured: when the platform answers false.</summary>
+      public bool GetNextSession(DateTime time, bool includesEndTime)
       {
          if (time == DateTime.MinValue)
          {
@@ -77,12 +79,13 @@ namespace NinjaTrader.Data
             // then triggers exactly one change via IsNewSession(ActualSessionEnd
             // == default), as with NT8's first bar of a run.
             _beginUtc = _endUtc = default;
-            return;
+            return false;
          }
          var utc = FromScriptTime(time);
          _endUtc   = NextBoundaryUtc(utc);
          _beginUtc = PrevBoundaryUtc(utc);
          ActualTradingDayExchange = _endUtc.Date;
+         return true;
       }
 
       public void CalculateTradingDay(DateTime time, bool includesEndTime)

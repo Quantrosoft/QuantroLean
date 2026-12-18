@@ -50,6 +50,10 @@ namespace NinjaTrader.NinjaScript
       // inheritance chain (Strategy → StrategyRenderBase → StrategyBase).
       public NinjaTrader.Cbi.Account Account { get; protected set; } = new NinjaTrader.Cbi.Account();
 
+      /// <summary>The platform's StrategyBase.Category (reflection: get and set). A corpus run is one backtest:
+      /// Backtest. Not measured: the value the platform reports on a market replay.</summary>
+      public Category Category { get; set; } = Category.Backtest;
+
       /// <summary>[CHART-INDICATORS] The indicators the strategy added with AddChartIndicator, in order (the
       /// platform's StrategyBase.ChartIndicators, IndicatorBase[]). Nothing is drawn in a backtest.</summary>
       public IndicatorBase[] ChartIndicators => _chartIndicators.ToArray();
@@ -107,6 +111,11 @@ namespace NinjaTrader.NinjaScript
       protected virtual void OnPositionUpdate(
          NinjaTrader.Cbi.Position position, double averagePrice, int quantity,
          NinjaTrader.Cbi.MarketPosition marketPosition) { }
+
+      /// <summary>The platform's signature (reflection on StrategyBase). Not raised here: when the platform raises it
+      /// during a backtest or a market replay, and with which values, is not measured.</summary>
+      protected virtual void OnAccountItemUpdate(
+         NinjaTrader.Cbi.Account account, NinjaTrader.Cbi.AccountItem accountItem, double value) { }
 
       public void RaiseExecutionUpdate(
          NinjaTrader.Cbi.Execution execution, string executionId, double price,

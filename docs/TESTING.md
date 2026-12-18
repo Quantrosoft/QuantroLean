@@ -744,6 +744,27 @@ own assembly, `ToDxBrush` (the colour of a solid brush; nothing renders), `Simpl
 `OutlineStroke` with `TextFixed : TextFixedBase : Text`, `Order.Id` / `Execution.Id` unique in a run,
 `Execution.OrderId` and `Fee` (0, the backtest charges none). `DefaultQuantity` is an `int`, as on the platform;
 `ISeries<T>.IsValidDataPointAt` (absolute bar index) is a member of every series, as on the platform.
+Types sit in the platform's namespaces (`[PLATFORM-NAMESPACES]`, by reflection on its metadata): `EntryHandling` in
+`NinjaTrader.NinjaScript`, `SystemPerformance`, `TradeCollection`, `Trade`, `TradesPerformance` and
+`TradesPerformanceValues` in `NinjaTrader.Cbi` (before in `NinjaTrader.NinjaScript`, the last two named
+`TradePerformance(Values)`); corpus files name `Cbi.Trade` and `Cbi.SystemPerformance`, and a file without the
+platform's using lines sets `EntryHandling = EntryHandling.UniqueEntries`. The namespace of one of the platform's feed
+adapters, `NinjaTrader.CQG.ProtoBuf`, exists with its `Trade`, so that its using line (left by the editor) compiles and
+an unqualified `Trade` is ambiguous there as on the platform, and with empty `MarketDataSubscription.Types` and
+`Quote.Types` for the editor's `using static` lines (their nested enums are not modelled). `StrategyBase.Category` is
+the platform's enum (`Atm` 0 ... `MultiObjective` 6, values by reflection) and reads `Backtest`, the kind of a corpus
+run (the value on a market replay is not measured). Further members with the platform's signatures
+(`[PLATFORM-MEMBERS]`): `SessionIterator.GetNextSession` returns `bool` (true when a session was set; when the
+platform answers false is not measured); `MasterInstrument.Currency` is the `Currency` enum, `Description` an empty
+string (the corpus data has none), `RolloverCollection` empty (no futures); `Account.GetAccountItem` gives the value
+of `Get` in an `AccountItemEventArgs`, `Account.FlattenEverything` is an account order and throws
+`[NO-ACCOUNT-ORDERS]`; `SendMail` sends nothing; `BarsPeriod` can be set (read back while the script has no bars;
+whether the platform then runs the strategy on that period is not measured, the run keeps the host's series);
+`Connection.PlaybackConnection.Now` is the replay's time of the event being processed (not measured); `Panel`;
+`Order.IsLiveUntilCancelled` (from the order method's argument; an unmanaged order carries true, the platform's value
+is not measured); the overridable `OnAccountItemUpdate(Account, AccountItem, double)`, which the shim never raises
+(when the platform raises it in a backtest or a replay is not measured); `VendorLicense` by vendor and product name
+(no license check, as the vendor id form).
 An indicator follows the state of the strategy hosting it (`[INDICATOR-STATES]`): one created in `State.Configure`
 (154 corpus files do) reached only Configure, never ran its `DataLoaded` branch where the stock indicators create
 their working series, and RSI and ADX threw a null reference on every bar and stayed at 0; one created before an

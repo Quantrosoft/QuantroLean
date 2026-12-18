@@ -48,8 +48,6 @@ namespace NinjaTrader.Cbi
       Unknown,
    }
 
-   public enum EntryHandling { AllEntries, UniqueEntries }
-
    public enum LogLevel { Information, Warning, Error, Alert }
 
    /// <summary>The platform's log categories (reflection on its metadata).</summary>
@@ -98,6 +96,10 @@ namespace NinjaTrader.Cbi
       public TimeInForce TimeInForce { get; set; } = TimeInForce.Gtc;
       public string FromEntrySignal { get; set; }
       public string SignalName { get; set; }
+      /// <summary>The platform's Order.IsLiveUntilCancelled (reflection): set from the order method's
+      /// isLiveUntilCancelled argument; an unmanaged order carries true, as the shim keeps it until cancelled (the
+      /// platform's value for unmanaged orders is not measured).</summary>
+      public bool IsLiveUntilCancelled { get; set; }
 
       public static bool IsTerminalState(OrderState state)
          => state == OrderState.Cancelled || state == OrderState.Filled
@@ -201,6 +203,13 @@ namespace NinjaTrader.Cbi
       // the platform's signature (reflection); like Orders and Positions empty until their backtest values are measured
       public System.Collections.ObjectModel.Collection<Execution> Executions { get; } = new System.Collections.ObjectModel.Collection<Execution>();
       public void Flatten(System.Collections.Generic.ICollection<Instrument> instruments) { }
+      /// <summary>The platform's signature (reflection). Closing every position of the account is an order of the
+      /// account itself: not routed in a backtest, as Submit [NO-ACCOUNT-ORDERS].</summary>
+      public void FlattenEverything() => throw NotRouted("FlattenEverything");
+      /// <summary>The platform's signature (reflection): the account value of <paramref name="item"/> in an
+      /// AccountItemEventArgs, the same value as Get [ACCOUNT-VALUES].</summary>
+      public AccountItemEventArgs GetAccountItem(AccountItem item, Currency currency)
+         => new AccountItemEventArgs { AccountItem = item, Currency = currency, Value = Get(item, currency) };
 
       // ---- [NO-ACCOUNT-ORDERS] the account's own order API (the platform's signatures, read by reflection) ------
       // A script can build orders on an account and submit them itself, outside the strategy's order methods (trade
@@ -385,7 +394,14 @@ namespace NinjaTrader.Cbi
       public InstrumentType InstrumentType { get; set; }
       public double TickSize { get; set; } = 0.01;
       public double PointValue { get; set; } = 1;
-      public int Currency { get; set; }
+      /// <summary>The platform's type (reflection): the Currency enum, not an int. The corpus instruments are USD.</summary>
+      public Currency Currency { get; set; } = Currency.UsDollar;
+      /// <summary>The platform's instrument description (reflection: string). The corpus data carries none: empty,
+      /// so a script that prints it does not fail on null.</summary>
+      public string Description { get; set; } = "";
+      /// <summary>The platform's rollover list (reflection: RolloverCollection of Rollover). The corpus instruments
+      /// are not futures: empty.</summary>
+      public RolloverCollection RolloverCollection { get; } = new RolloverCollection();
 
       public double RoundToTickSize(double price)
          => TickSize > 0
@@ -404,6 +420,17 @@ namespace NinjaTrader.Cbi
          => price1 > price2 ? 1 : price1 < price2 ? -1 : 0;
    }
 
+   /// <summary>The platform's rollover entry of a futures instrument (reflection: ContractMonth, Date, Offset).</summary>
+   public class Rollover
+   {
+      public DateTime ContractMonth { get; set; }
+      public DateTime Date { get; set; }
+      public double Offset { get; set; }
+   }
+
+   /// <summary>The platform's list of rollovers (reflection: a Collection of Rollover).</summary>
+   public class RolloverCollection : System.Collections.ObjectModel.Collection<Rollover> { }
+
    public enum InstrumentType { Stock, Future, Option, Forex, Cfd, Cash, Crypto, CryptoCurrency, Index, Unknown, ETF, Index_, Equity }
 
    public enum Exchange { Default, Globex, Nyse, Nasdaq, Eurex, Liffe, Other }
@@ -418,4 +445,18 @@ namespace NinjaTrader.Cbi
       public ConnectionStatus PriceStatus { get; set; }
       public ConnectionStatus OrderStatus { get; set; }
    }
+}
+
+// The platform's namespace of one of its data feed adapters (reflection: NinjaTrader.CQG.ProtoBuf, with a Trade type).
+// Scripts carry its using line from the editor's suggestions and then name NinjaTrader.Cbi.Trade in full; the shim
+// has the namespace so that the using line compiles, and its Trade so that an unqualified Trade is ambiguous there as
+// on the platform. The editor also leaves `using static` lines of two of its message types' nested `Types` classes
+// (9 corpus files); those classes exist here empty, so the using lines compile; their nested enums (e.g.
+// MarketDataSubscription.Types.Level) are not modelled and a script naming one does not compile. No feed types beyond
+// that.
+namespace NinjaTrader.CQG.ProtoBuf
+{
+   public class Trade { }
+   public class MarketDataSubscription { public static class Types { } }
+   public class Quote { public static class Types { } }
 }

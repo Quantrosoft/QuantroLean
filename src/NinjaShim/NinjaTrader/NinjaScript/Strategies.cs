@@ -79,7 +79,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       // direction), not bool. MaximumBarsLookBack is on the partial above
       // (an enum type, not int).
       public int EntriesPerDirection { get; set; } = 1;
-      public NinjaTrader.Cbi.EntryHandling EntryHandling { get; set; } = NinjaTrader.Cbi.EntryHandling.AllEntries;
+      public NinjaTrader.NinjaScript.EntryHandling EntryHandling { get; set; } = NinjaTrader.NinjaScript.EntryHandling.AllEntries;
       public StopTargetHandling StopTargetHandling { get; set; } = StopTargetHandling.PerEntryExecution;
       public bool IncludeCommission { get; set; }
       public bool IsExitOnSessionCloseStrategy { get; set; }

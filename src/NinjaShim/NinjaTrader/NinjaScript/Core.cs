@@ -40,6 +40,15 @@ namespace NinjaTrader.NinjaScript
       Finalized,
    }
 
+   /// <summary>The platform's entry handling (reflection: in NinjaTrader.NinjaScript, as Calculate).</summary>
+   public enum EntryHandling { AllEntries, UniqueEntries }
+
+   /// <summary>The platform's kind of strategy run (reflection: names and values).</summary>
+   public enum Category
+   {
+      Atm = 0, Backtest = 1, NinjaScript = 2, Optimize = 3, WalkForward = 4, WalkForwardAnchored = 5, MultiObjective = 6,
+   }
+
    public enum Calculate
    {
       OnEachTick,
@@ -79,6 +88,8 @@ namespace NinjaTrader.NinjaScript
 
       public TimeZoneInfo PlatformTimeZoneInfo { get; set; } = TimeZoneInfo.Utc;
       public bool IsOverlay { get; set; }
+      /// <summary>The chart panel of the script (the platform's NinjaScriptBase.Panel, reflection). No chart here.</summary>
+      public int Panel { get; set; }
       public bool IsChartOnly { get; set; }
       public bool IsAutoScale { get; set; } = true;
       // chart price-marker text; nothing is drawn in a backtest
@@ -180,6 +191,8 @@ namespace NinjaTrader.NinjaScript
       public void Log(string msg, NinjaTrader.Cbi.LogLevel level = NinjaTrader.Cbi.LogLevel.Information) =>
          _runtime?.Log(this, msg, level);
       public void ClearOutputWindow() { /* no-op */ }
+      /// <summary>The platform's signature (reflection: to, subject, text). A backtest here sends no mail.</summary>
+      public void SendMail(string to, string subject, string text) { }
       public PrintTo PrintTo { get; set; } = PrintTo.OutputTab1;
       /// <summary>NT8: has the chart call OnRender again; nothing is drawn in a backtest.</summary>
       public void ForceRefresh() { }
