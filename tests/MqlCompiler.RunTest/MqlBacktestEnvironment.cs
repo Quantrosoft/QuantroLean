@@ -362,6 +362,7 @@ namespace QuantroLean.Mql.RunTest
         private sealed class BandsSpec { public int Period, AppliedPrice; public double Dev; public double[] Base, Upper, Lower; }
         private sealed class CciSpec { public int Period, AppliedPrice; public double[] Cci, Sp; }
         private sealed class AtrSpec { public int Period; public double[] Atr, Tr; }
+        private sealed class MfiSpec { public int Period, VolumeType; public double[] Mfi; }
         private readonly Dictionary<int, MaSpec> _maHandles = new();
         private readonly Dictionary<int, RsiSpec> _rsiHandles = new();
         private readonly Dictionary<int, MacdSpec> _macdHandles = new();
@@ -369,6 +370,7 @@ namespace QuantroLean.Mql.RunTest
         private readonly Dictionary<int, BandsSpec> _bandsHandles = new();
         private readonly Dictionary<int, CciSpec> _cciHandles = new();
         private readonly Dictionary<int, AtrSpec> _atrHandles = new();
+        private readonly Dictionary<int, MfiSpec> _mfiHandles = new();
         private readonly Dictionary<int, double[]> _appliedCache = new();
         private int _nextHandle = 1;
 
@@ -402,7 +404,12 @@ namespace QuantroLean.Mql.RunTest
             _atrHandles[h] = new AtrSpec { Period = Math.Max(1, mp) };
             return h;
         }
-        public int MfiHandle(string s, int p, int mp, int vt) => _nextHandle++;
+        public int MfiHandle(string s, int p, int mp, int vt)
+        {
+            int h = _nextHandle++;
+            _mfiHandles[h] = new MfiSpec { Period = Math.Max(1, mp), VolumeType = vt };
+            return h;
+        }
         public int StochasticHandle(string s, int p, int k, int d, int sw, int m, int pf)
         {
             int h = _nextHandle++;
@@ -441,6 +448,7 @@ namespace QuantroLean.Mql.RunTest
             if (_bandsHandles.TryGetValue(handle, out var bd)) return BandsAt(bd, bufferNum, shift);
             if (_cciHandles.TryGetValue(handle, out var cci2)) return CciAt(cci2, shift);
             if (_atrHandles.TryGetValue(handle, out var atr)) return AtrAt(atr, shift);
+            if (_mfiHandles.TryGetValue(handle, out var mfi)) return MfiAt(mfi, shift);
             return SeriesDouble(_symbol, _period, 3, Math.Max(0, shift)); // unknown handle: current close (flat)
         }
 
@@ -806,6 +814,56 @@ namespace QuantroLean.Mql.RunTest
                 return a.Atr[b - 1] + (trF - a.Tr[b - pern]) / pern;
             }
             return b >= 0 && b < a.Atr.Length ? a.Atr[b] : 0.0;
+        }
+
+        // MFI (MetaTrader iMFI), the built-in indicator (NOT Indicators\Examples\MFI.mq5, which sums the flows newest
+        // first with multiply+add). tp[k] = (high[k]+low[k]+close[k])/3; for each bar i >= period a FRESH sum over
+        // k = i-period+1 .. i, OLDEST first: if tp[k] > tp[k-1] pos = fma(volume[k], tp[k], pos); if tp[k] < tp[k-1]
+        // neg = fma(volume[k], tp[k], neg) (equal: no flow) - a fused multiply-add, as the std of iBands; then
+        // mfi = neg != 0 ? 100 - 100/(1 + pos/neg) : 100. First value at index `period` (the flow needs tp[k-1]).
+        // Volume is the bar tick volume (VOLUME_TICK). Bit-equal to MT5 on 402998/402998 (MFI 14) and 402975/402975
+        // (MFI 37), measured by "MT4/MT5 (Server2)". The forming bar (shift 0) has tp = open (H=L=C=open) and tick
+        // volume 1.
+        private double MfiAt(MfiSpec m, int shift)
+        {
+            int per = m.Period;
+            double Tp(int k) => (_bars[k].high + _bars[k].low + _bars[k].close) / 3.0;
+            if (m.Mfi == null)
+            {
+                int n = _bars.Length;
+                var mfi = new double[n];
+                if (n > per && per > 0)
+                {
+                    for (int i = per; i < n; i++)
+                    {
+                        double pos = 0, neg = 0;
+                        for (int k = i - per + 1; k <= i; k++)
+                        {
+                            double tpk = Tp(k), tpp = Tp(k - 1);
+                            if (tpk > tpp) pos = Math.FusedMultiplyAdd(_bars[k].tick_volume, tpk, pos);
+                            else if (tpk < tpp) neg = Math.FusedMultiplyAdd(_bars[k].tick_volume, tpk, neg);
+                        }
+                        mfi[i] = neg != 0.0 ? 100.0 - 100.0 / (1.0 + pos / neg) : 100.0;
+                    }
+                }
+                m.Mfi = mfi;
+            }
+            int b = _i - shift;
+            if (b == _i && b >= per)   // forming bar: tp = open, tick volume 1
+            {
+                double oTp = _bars[_i].open;
+                double pos = 0, neg = 0;
+                for (int k = b - per + 1; k <= b; k++)
+                {
+                    double tpk = k == b ? oTp : Tp(k);
+                    double tpp = Tp(k - 1);                 // k-1 < b always (k <= b), so the previous tp is final
+                    double vol = k == b ? 1.0 : (double)_bars[k].tick_volume;
+                    if (tpk > tpp) pos = Math.FusedMultiplyAdd(vol, tpk, pos);
+                    else if (tpk < tpp) neg = Math.FusedMultiplyAdd(vol, tpk, neg);
+                }
+                return neg != 0.0 ? 100.0 - 100.0 / (1.0 + pos / neg) : 100.0;
+            }
+            return b >= 0 && b < m.Mfi.Length ? m.Mfi[b] : 0.0;
         }
 
         // ---- account / terminal --------------------------------------------------------------------------------------
