@@ -35,6 +35,8 @@ namespace NinjaTrader.Gui
       public double Width { get; set; } = 1;
       public float Opacity { get; set; } = 100;
       public bool IsColorDisabled { get; set; }
+      /// <summary>The platform's property (Boolean, declared on Stroke); nothing is drawn here.</summary>
+      public bool IsOpacityVisible { get; set; }
       public Stroke() { }
       public Stroke(System.Windows.Media.Brush brush) { Brush = brush; }
       public Stroke(System.Windows.Media.Brush brush, double width) { Brush = brush; Width = width; }
@@ -132,6 +134,8 @@ namespace NinjaTrader.Gui.Chart
       public double Height { get; set; }
       public double MinValue { get; set; }
       public double MaxValue { get; set; }
+      /// <summary>The platform's panel index of the scale (Int32); no chart exists here.</summary>
+      public int PanelIndex { get; set; }
       public double GetValueAt(double y) => 0;
 
       // GetYByValue already in Gui.cs; don't redeclare here.
@@ -143,6 +147,8 @@ namespace NinjaTrader.Gui.Chart
       public int FromIndex { get; set; }
       public int ToIndex   { get; set; }
       public int Count { get; set; }
+      /// <summary>The platform's index of the panel the bars are drawn in (Int32); no chart exists here.</summary>
+      public int Panel { get; set; }
       public DateTime GetTimeByBarIdx(int idx) => DateTime.MinValue;
       /// <summary>The platform's signature (chart control, bar index); no chart exists here.</summary>
       public DateTime GetTimeByBarIdx(ChartControl chartControl, int barIndex) => DateTime.MinValue;
@@ -171,6 +177,8 @@ namespace NinjaTrader.Gui.Chart
       public System.Windows.Media.Brush ChartText { get; set; }
       public NinjaTrader.Gui.Stroke AxisPen { get; set; } = new NinjaTrader.Gui.Stroke();
       public Tools.SimpleFont LabelFont { get; set; } = new Tools.SimpleFont("Arial", 12);
+      /// <summary>The platform's bar distance in pixels (Single); no chart exists here.</summary>
+      public float BarDistance { get; set; }
    }
 }
 

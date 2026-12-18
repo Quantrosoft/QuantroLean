@@ -267,6 +267,13 @@ namespace NinjaTrader.NinjaScript.Indicators
       public int Width { get; set; } = 1;
       public SharpDX.Direct2D1.Brush BrushDX { get; set; }
       public SharpDX.Direct2D1.StrokeStyle StrokeStyle { get; set; }
+      /// <summary>The platform's plot value range (Double); nothing is drawn here. The platform's defaults were not
+      /// measured, so none is claimed here.</summary>
+      public double Min { get; set; }
+      public double Max { get; set; }
+      /// <summary>On the platform Plot derives from Stroke, which declares these two; nothing is drawn here.</summary>
+      public NinjaTrader.Gui.DashStyleHelper DashStyleHelper { get; set; }
+      public bool IsOpacityVisible { get; set; }
    }
 
    /// <summary>The lines AddLine added, in order; an index past them gives an empty line (value 0) instead of

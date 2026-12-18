@@ -179,6 +179,10 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order ExitShort(int barsInProgress, int quantity, string signalName, string fromEntrySignal) =>
          _runtime?.ExitShort(this, barsInProgress, quantity, signalName, fromEntrySignal);
 
+      /// <summary>[MANAGED-ORDER-EVENTS] every order the strategy submitted, in submission order (none is removed;
+      /// filled and cancelled orders keep their final state) - filled by ShimRuntime (ShimManagedOrders.cs).</summary>
+      public System.Collections.ObjectModel.Collection<Order> Orders { get; set; } = new System.Collections.ObjectModel.Collection<Order>();
+
       // Stop-/profit-target attachments
       public void SetStopLoss(double currency) =>
          _runtime?.SetStopLoss(this, "", CalculationMode.Currency, currency, false);
@@ -212,6 +216,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
       public void SetTrailStop(string fromEntrySignal, CalculationMode mode, double value, bool isSimulatedStop) =>
          _runtime?.SetTrailStop(this, fromEntrySignal, mode, value, isSimulatedStop);
+
+      // [PARABOLIC-STOP] the platform's two overloads (reflection on its metadata: no optional parameters); the short
+      // one uses acceleration 0.02, maximum 0.2, step 0.02 (measured, see ShimParabolicStop.cs)
+      public void SetParabolicStop(CalculationMode mode, double value) =>
+         _runtime?.SetParabolicStop(this, "", mode, value, false, 0.02, 0.2, 0.02);
+
+      public void SetParabolicStop(string fromEntrySignal, CalculationMode mode, double value, bool isSimulatedStop,
+                                   double acceleration, double accelerationMax, double accelerationStep) =>
+         _runtime?.SetParabolicStop(this, fromEntrySignal, mode, value, isSimulatedStop, acceleration,
+                                    accelerationMax, accelerationStep);
 
       // ---- Order management ------------------------------------------------
       public void CancelOrder(Order order) => _runtime?.CancelOrder(this, order);

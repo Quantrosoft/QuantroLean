@@ -223,6 +223,8 @@ namespace QuantroLean.NinjaHost
          // NinjaTrader's order semantics follow the strategy's own declaration
          _runtime.UnmanagedNt8Events = _strategy.IsUnmanaged;
          _runtime.ExecutionsFromLedger = !_strategy.IsUnmanaged;
+         // [MANAGED-ORDER-EVENTS] a managed strategy gets its Orders collection and OnOrderUpdate / OnPositionUpdate
+         _runtime.ManagedOrderEvents = !_strategy.IsUnmanaged;
 
          _bars = new NinjaTrader.Data.Bars
          {

@@ -325,6 +325,13 @@ namespace NinjaTrader.NinjaScript
       public double GrossLoss   { get; set; }
       public double NetProfit   { get; set; }
       public int    TradesCount { get; set; }
+
+      /// <summary>Gross profit over gross loss. Measured on the platform (PerfWinProbe, Market Replay NQ 08.-11.12.2026):
+      /// 1 before the first trade, 99 while no trade lost (GrossLoss 0, never NaN or infinity). With losses the ratio
+      /// GrossProfit / |GrossLoss| (OrdersProbe on the same replay: one winner of 315, losers of 125, 525 and 355, profit
+      /// factor 0.3134 = 315 / 1005; the property itself was not printed with losses).</summary>
+      public double ProfitFactor
+         => GrossLoss == 0 ? (GrossProfit > 0 ? 99 : 1) : GrossProfit / Math.Abs(GrossLoss);
    }
 
    public class TradePerformanceValues
@@ -351,6 +358,17 @@ namespace NinjaTrader.Cbi
       public bool IsMarket => OrderType   == OrderType.Market;
       public bool IsLimit  => OrderType   == OrderType.Limit;
       public bool IsStop   => OrderType   == OrderType.Stop;
+      // the platform's members (signatures by reflection on its metadata)
+      public bool IsStopMarket => OrderType == OrderType.StopMarket;
+      public bool IsStopLimit => OrderType == OrderType.StopLimit;
+      public bool IsMarketIfTouched => OrderType == OrderType.MIT;
+      /// <summary>An order filled beyond its quantity; the backtest never overfills.</summary>
+      public bool HasOverfill { get; set; }
+      /// <summary>The values a script sets before it asks the account to change the order (Account.Change, not
+      /// routed in the backtest - [NO-ACCOUNT-ORDERS]).</summary>
+      public int QuantityChanged { get; set; }
+      public double LimitPriceChanged { get; set; }
+      public double StopPriceChanged { get; set; }
    }
 
    public partial class Execution

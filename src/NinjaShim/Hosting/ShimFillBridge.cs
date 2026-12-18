@@ -29,7 +29,8 @@ namespace QuantroLean.NinjaShim.Hosting
    {
       public static void RaiseFill(StrategyBase s, bool isEntry, string signal,
          string fromSignal, string exitSignal, bool isLong, int qty, double price,
-         DateTime time, string orderId, NinjaTrader.Cbi.Instrument instrument)
+         DateTime time, string orderId, NinjaTrader.Cbi.Instrument instrument,
+         NinjaTrader.Cbi.Order order = null)
       {
          if (s == null)
             throw new ArgumentNullException(nameof(s),
@@ -56,7 +57,9 @@ namespace QuantroLean.NinjaShim.Hosting
             ? NinjaTrader.Cbi.OrderAction.Buy
             : NinjaTrader.Cbi.OrderAction.Sell;
 
-         var nt8Order = new NinjaTrader.Cbi.Order
+         // [MANAGED-ORDER-EVENTS] the strategy's own order when the caller has it (the object the strategy got from
+         // its entry call / OnOrderUpdate - scripts compare execution.Order with it), else a stand-in
+         var nt8Order = order ?? new NinjaTrader.Cbi.Order
          {
             OrderState  = NinjaTrader.Cbi.OrderState.Filled,
             OrderAction = nt8Side,
@@ -67,6 +70,7 @@ namespace QuantroLean.NinjaShim.Hosting
             FromEntrySignal = ntFrom,
             Instrument  = instrument,
          };
+         if (order != null && !string.IsNullOrEmpty(order.Name)) execName = order.Name;
          var nt8Exec = new NinjaTrader.Cbi.Execution
          {
             ExecutionId = orderId ?? "",

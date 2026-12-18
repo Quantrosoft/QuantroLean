@@ -802,6 +802,33 @@ first 95 bars), now 97463 of 97463; and EMA(EMA(Close, 5), 5) created in DataLoa
 Check with a strategy that writes a series every second bar and prints
 `Count`, `[2]` and `IsValidDataPoint(1)` against `High[2] - Low[2]`, and counts the bars where
 `BarsSinceNewTradingDay == 0`, `Bars.IsFirstBarOfSession` and `IsFirstBarOfSessionByIndex(CurrentBar)` disagree (0).
+A managed strategy gets the order life cycle of the platform (`[MANAGED-ORDER-EVENTS]`, `ShimManagedOrders.cs`): the
+strategy's `Orders` collection holds every order it submitted, and `OnOrderUpdate` / `OnPositionUpdate` fire for its
+managed entries, exits and their "Stop loss", "Profit target", "Trail stop" and "Parabolic stop" orders (one Oco id per
+pair, `FromEntrySignal` the entry). Before, they fired only for unmanaged orders, so 39 corpus files that read `Orders`
+did not compile and the managed files that keep their order objects from `OnOrderUpdate` never saw them. Check with a
+strategy that enters long at the market with a stop loss and a profit target, exits at the market ten bars later,
+then places and cancels a limit entry, and prints every order event with name, type, state and `Orders.Count`: on a
+market replay of the platform (NQ, 4 sessions) and in the shim the 25 events of each session are the same (247 of the
+shim's 251 sessions have this shape; the other 4 end at the stop or the target, a path the 4 replay sessions do not
+contain). A filled stop or limit entry reaches the engine before the strategy hears of the fill
+(`[ROUTE-ENTRY-FIRST]`): a strategy that exits at the market from `OnExecutionUpdate` reached the engine first and
+showed there as a short trade. `SetParabolicStop` (`[PARABOLIC-STOP]`, `ShimParabolicStop.cs`) follows the rule measured
+on a market replay with 1-minute bars and `Calculate.OnBarClose` (19 trades, 203 stop changes; the rule gives 200
+exactly, the other 3 are the stop placed at the last price when it lay beyond the market): the start is the
+`SetStopLoss` level, the first step uses the last price when the entry was submitted, and after each bar closes the
+bar before it moves the stop; the short overload uses 0.02 / 0.2 / 0.02. With `Calculate.OnEachTick` the same rule is
+used and does not fit the platform (5 trades, 55 of 61 changes differ). 26 corpus files call it and did not compile;
+6 now trade, the others need the order flow types (`VolumetricBarsType`, `OrderFlowCumulativeDelta`) or a vendor
+indicator the corpus does not contain.
+Check with two strategies that trail a long entry with `SetParabolicStop("PL", CalculationMode.Ticks, 200, false,
+0.02, 0.2, 0.02)` and with `SetParabolicStop(CalculationMode.Ticks, 200)`: the same 251 trades in the shim, and the
+event chain Submitted, Accepted at the start, then ChangePending, ChangeSubmitted, Accepted per move, Working and
+Filled at the fill, as on the platform. `TradesPerformance.ProfitFactor` is 1 before the first trade and 99 while no
+trade lost, as measured on the platform, else gross profit over gross loss. `ChartBars.Panel`,
+`ChartScale.PanelIndex`, `ChartControl.Properties.BarDistance`, `Plot.Min` / `Max` / `DashStyleHelper` /
+`IsOpacityVisible` and `Stroke.IsOpacityVisible` exist with the platform's types (an indicator that compares its panel
+with the price panel dropped out of 13 corpus files' dependencies).
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown, the strategy's own
 trade count, the exceptions its event handlers raised) or an error with its stage (compile, refused, initialize,
