@@ -180,9 +180,11 @@ namespace NinjaTrader.Gui.Chart
 
    public partial class ChartControl
    {
-      public double CanvasLeft { get; set; }
-      public double CanvasRight { get; set; }
-      public double CanvasWidth => CanvasRight - CanvasLeft;
+      /// <summary>The platform's ChartControl.CanvasLeft / CanvasRight (reflection: int, get only; before double,
+      /// so `float x = cond ? chartControl.CanvasRight : intValue` did not compile in 3 corpus files). No chart
+      /// here: 0.</summary>
+      public int CanvasLeft { get; }
+      public int CanvasRight { get; }
    }
 
    public partial class ChartScale

@@ -329,6 +329,7 @@ namespace NinjaTrader.NinjaScript
 
       internal void DispatchBarUpdate()
       {
+         if (State == State.Terminated) return;   // [CLOSE-STRATEGY] a strategy that closed itself gets no more bars
          _runtime?.NotifyBarUpdateCalled(this);
          if (this is StrategyBase strategy && strategy.Account != null)   // [ACCOUNT-VALUES]
             QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(strategy.Account).BarUpdate();
@@ -339,6 +340,7 @@ namespace NinjaTrader.NinjaScript
 
       internal void DispatchMarketData(MarketDataEventArgs ev)
       {
+         if (State == State.Terminated) return;   // [CLOSE-STRATEGY]
          try { OnMarketData(ev); }
          catch (Exception ex) { _runtime?.LogShimError(this, "OnMarketData", ex); }
          QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();

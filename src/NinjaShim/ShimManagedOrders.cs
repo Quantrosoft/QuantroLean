@@ -9,8 +9,10 @@
 //     orders stay with their final state.
 //   - A market entry raises Submitted, Accepted, Working and Filled when it fills (all four at the fill).
 //   - Its stop loss ("Stop loss", StopMarket) raises Submitted, Accepted and stays Accepted; its profit target
-//     ("Profit target", Limit) raises Submitted, Accepted, Working. Both carry FromEntrySignal = the entry's signal name
-//     and one Oco id (32 hex digits) shared by both; the entry order has FromEntrySignal "" and Oco "".
+//     ("Profit target", Limit) raises Submitted, Accepted, Working. Both carry FromEntrySignal = the fromEntrySignal of
+//     the SetStopLoss / SetProfitTarget call ("L1" for SetStopLoss("L1", ...); "" for the form without a signal name,
+//     CloseStrategyProbe2 [BRACKET-FROM-ENTRY]) and one Oco id (32 hex digits) shared by both; the entry order has
+//     FromEntrySignal "" and Oco "".
 //   - A stop order that moves (parabolic stop) raises ChangePending (old stop price), ChangeSubmitted and Accepted (new
 //     stop price).
 //   - A stop that fills raises Working, then Filled.
@@ -137,7 +139,7 @@ namespace QuantroLean.NinjaShim
             {
                Name = ManagedStopName(pos), SignalName = ManagedStopName(pos), OrderType = OrderType.StopMarket,
                OrderAction = exitAction, Quantity = pos.Quantity, StopPrice = OrderPx(pos.StopLossPx),
-               FromEntrySignal = pos.SignalName, Oco = oco,
+               FromEntrySignal = pos.StopFromSignal ?? "", Oco = oco,   // [BRACKET-FROM-ENTRY]
             };
             TrackOrder(pos.Owner, pos.MStopLeg);
             FireStates(pos.Owner, pos.MStopLeg, SubmitToAccepted);
@@ -148,7 +150,7 @@ namespace QuantroLean.NinjaShim
             {
                Name = "Profit target", SignalName = "Profit target", OrderType = OrderType.Limit,
                OrderAction = exitAction, Quantity = pos.Quantity, LimitPrice = OrderPx(pos.TakeProfitPx),
-               FromEntrySignal = pos.SignalName, Oco = oco,
+               FromEntrySignal = pos.TargetFromSignal ?? "", Oco = oco,   // [BRACKET-FROM-ENTRY]
             };
             TrackOrder(pos.Owner, pos.MTargetLeg);
             FireStates(pos.Owner, pos.MTargetLeg, SubmitToWorking);
@@ -278,6 +280,25 @@ namespace QuantroLean.NinjaShim
          {
             FireOrderUpdate(pos.Owner, target, OrderState.CancelSubmitted, 0, 0);
             FireOrderUpdate(pos.Owner, target, OrderState.Cancelled, 0, 0);
+         }
+      }
+
+      /// <summary>[CLOSE-STRATEGY] CloseStrategy cancels a position's stop loss / profit target orders in another
+      /// order than a closing position (measured, CloseStrategyProbe2, per position in entry order): stop
+      /// CancelPending, target CancelPending, target CancelSubmitted, target Cancelled, stop CancelSubmitted, stop
+      /// Cancelled.</summary>
+      private void ManagedLegsCancelledByClose(ShimPosition pos)
+      {
+         if (!ManagedOrderEvents || pos.RaiseOrderEvents) { pos.MStopLeg = null; pos.MTargetLeg = null; return; }
+         var stop = pos.MStopLeg != null && !Order.IsTerminalState(pos.MStopLeg.OrderState) ? pos.MStopLeg : null;
+         var target = pos.MTargetLeg != null && !Order.IsTerminalState(pos.MTargetLeg.OrderState) ? pos.MTargetLeg : null;
+         pos.MStopLeg = null; pos.MTargetLeg = null;
+         if (stop != null) FireOrderUpdate(pos.Owner, stop, OrderState.CancelPending, 0, 0);
+         if (target != null) FireStates(pos.Owner, target, CancelSequence);
+         if (stop != null)
+         {
+            FireOrderUpdate(pos.Owner, stop, OrderState.CancelSubmitted, 0, 0);
+            FireOrderUpdate(pos.Owner, stop, OrderState.Cancelled, 0, 0);
          }
       }
 

@@ -663,7 +663,8 @@ then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on
 file speaks of the Nasdaq).
 
 A strategy's own `Series<T>` (`new Series<double>(this)`) grows with the strategy's primary bars, one slot per bar,
-invalid until written [STRATEGY-SERIES-SYNC]; `AddPlot` on a strategy adds a `Values` series of the same kind
+invalid until written [STRATEGY-SERIES-SYNC]; a series of bars (`new Series<double>(BarsArray[1])`, the platform's
+`Series(Bars, MaximumBarsLookBack = Infinite)`) grows with those bars [SERIES-OF-BARS]; `AddPlot` on a strategy adds a `Values` series of the same kind
 [STRATEGY-PLOTS]. `Series<T>` lies in `NinjaTrader.NinjaScript` as in NinjaTrader 8. `Bars.IsLastBarOfSession` flags a
 bar whose close stamp reaches its session end (a shortened trading day has none); `Bars.BarsSinceNewTradingDay` and
 `Bars.IsFirstBarOfSessionByIndex` follow the same session of a bar. `Account.CreateOrder` builds an order object;
@@ -801,6 +802,7 @@ platform's `Chart` has no `FindFirst` of its own, and the shim's went); `ChartTr
 `BackBrushes`, `BackBrushesAll`, `BackBrushAll` (nothing is drawn); `Instruments` (one per entry of `BarsArray`);
 the `MarketDataType` names `LastClose`, `Opening`, `OpenInterest`, `Settlement` (added after the shim's own names,
 so their numbers differ from the platform's 0..10; `Last` stays the first and default);
+`IsInHitTest` (false: no chart asks) and `ChartControl.CanvasLeft` / `CanvasRight` as `int`;
 `AreaBrush`, `AreaOpacity` and `OutlineStroke` of a rectangle (the platform's `ShapeBase`); the edges of SharpDX's
 `RectangleF`. Each of these was checked against the platform assemblies' metadata. A `BarsPeriod` a strategy sets
 itself is kept, but the run's primary series is the one the host gives - as measured on a market replay, where a period
@@ -873,7 +875,8 @@ Check with a strategy that writes a series every second bar and prints
 A managed strategy gets the order life cycle of the platform (`[MANAGED-ORDER-EVENTS]`, `ShimManagedOrders.cs`): the
 strategy's `Orders` collection holds every order it submitted, and `OnOrderUpdate` / `OnPositionUpdate` fire for its
 managed entries, exits and their "Stop loss", "Profit target", "Trail stop" and "Parabolic stop" orders (one Oco id per
-pair, `FromEntrySignal` the entry). Before, they fired only for unmanaged orders, so 39 corpus files that read `Orders`
+pair, `FromEntrySignal` the signal name the `Set...` call named, empty for the form without one: measured both ways,
+`[BRACKET-FROM-ENTRY]`). Before, they fired only for unmanaged orders, so 39 corpus files that read `Orders`
 did not compile and the managed files that keep their order objects from `OnOrderUpdate` never saw them. Check with a
 strategy that enters long at the market with a stop loss and a profit target, exits at the market ten bars later,
 then places and cancels a limit entry, and prints every order event with name, type, state and `Orders.Count`: on a
@@ -903,7 +906,15 @@ no message, the entry stayed open; `ExitShort` is built the same way, not measur
 `BarsRequiredToPlot` is 20 unless the script assigns it (`[BARS-REQUIRED-TO-PLOT]`, measured on a market replay: the
 stock SMA and EMA, which do not assign it, read 20 in every state, made by a strategy or added with
 `AddChartIndicator`); before it was 0, and an indicator guarded with `CurrentBar < BarsRequiredToPlot` read two bars
-back on its second bar and threw. A filled stop or limit entry reaches the engine before the strategy hears of the fill
+back on its second bar and threw. `CloseStrategy(signalName)` (`[CLOSE-STRATEGY]`) ends the strategy as measured on
+market replays: inside the call its working orders are cancelled (it sees each cancellation; per position stop
+CancelPending, target CancelPending, CancelSubmitted, Cancelled, then stop CancelSubmitted, Cancelled), State becomes Terminated
+and the call returns with the position unchanged; no bar or other event reaches it again. Flat, nothing more happens;
+with a position the platform then submits ONE market order named after the signal name for the whole position (long 3,
+two entries with their stop and target: one `CS` Sell 3), which the strategy does not hear of; here it fills at the next
+tick. The platform called `OnStateChange` with Terminated once more (CurrentBar -1) when the host application exited after
+the replay; the shim does not. `IsEnabled` read False in every state on the market replays and changes nothing here.
+A filled stop or limit entry reaches the engine before the strategy hears of the fill
 (`[ROUTE-ENTRY-FIRST]`): a strategy that exits at the market from `OnExecutionUpdate` reached the engine first and
 showed there as a short trade. `SetParabolicStop` (`[PARABOLIC-STOP]`, `ShimParabolicStop.cs`) follows the rule measured
 on a market replay with 1-minute bars and `Calculate.OnBarClose` (19 trades, 203 stop changes; the rule gives 200

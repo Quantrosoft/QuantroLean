@@ -67,6 +67,11 @@ namespace QuantroLean.NinjaShim
       /// <summary>[MANAGED-ORDER-EVENTS] the stop loss / trailing / parabolic stop and the profit target order of a
       /// managed position (ShimManagedOrders.cs); null when it has none or managed order events are off.</summary>
       public NinjaTrader.Cbi.Order MStopLeg, MTargetLeg;
+      /// <summary>[BRACKET-FROM-ENTRY] the fromEntrySignal of the SetStopLoss / SetTrailStop / SetParabolicStop and
+      /// of the SetProfitTarget call that gave this position its stop and target: "" for the form without a signal
+      /// name. The platform puts it into the orders' FromEntrySignal (measured: "L1" for SetStopLoss("L1", ...) in
+      /// OrdersProbe, "" for SetStopLoss(CalculationMode.Ticks, 400) in CloseStrategyProbe2).</summary>
+      public string StopFromSignal = "", TargetFromSignal = "";
       /// <summary>[PARABOLIC-STOP] the stop follows a parabolic SAR (SetParabolicStop): its unrounded value, the
       /// extreme price, the acceleration with its maximum and step, and whether the step at the fill is still due
       /// (ShimParabolicStop.cs).</summary>
@@ -964,6 +969,8 @@ namespace QuantroLean.NinjaShim
       }
       public void DriveLifecycle(NinjaScriptBase ns, State target)
       {
+         // [CLOSE-STRATEGY] a strategy that closed itself is Terminated already; the host's end does not repeat it
+         if (target == State.Terminated && ns.State == State.Terminated) return;
          AdvanceHostedIndicators(target);   // [INDICATOR-STATES]
          ns.DispatchStateChange(target);
       }
@@ -1117,6 +1124,7 @@ namespace QuantroLean.NinjaShim
          if (DiscardNonTradeTicks && !t.IsLast) return;
 
          FinalisePendingEntries(t);
+         if (_closedStrategies.Count > 0 && _openPositions.Count > 0) CloseClosedStrategyPositions(t);   // [CLOSE-STRATEGY]
 
          // [TRADE-MAE-MFE] the trade prices an open position goes through (the platform's MAE/MFE of a trade is the
          // distance from the entry price to the high/low of the bars the position was open, measured on a replay).
@@ -1632,6 +1640,68 @@ namespace QuantroLean.NinjaShim
       // Check open positions against latest tick — exit on SL/TP hit OR
       // by the emergency close at the daily session end (the latter only for a
       // strategy with IsExitOnSessionCloseStrategy — [SESSION-CLOSE-GATE]).
+      /// <summary>[CLOSE-STRATEGY] The strategies that called CloseStrategy, with the signal name the platform names
+      /// its closing order after (see StrategyBase.CloseStrategy).</summary>
+      private readonly Dictionary<NinjaScriptBase, string> _closedStrategies = new();
+
+      public void CloseStrategy(NinjaScriptBase ns, string signalName)
+      {
+         if (ns == null || ns.State == State.Terminated) return;
+         // the strategy's working orders: limits and stops, then the stop and target orders of its positions
+         foreach (var pl in _pendingLimits.ToArray())
+            if (pl.Owner == null || ReferenceEquals(pl.Owner, ns)) CancelOrder(ns, pl.NtOrder);
+         foreach (var pos in new List<ShimPosition>(_openPositions.Values))
+         {
+            if (pos.Owner != null && !ReferenceEquals(pos.Owner, ns)) continue;
+            ManagedLegsCancelledByClose(pos);
+            if (pos.StopOrder != null)  CancelOrder(ns, pos.StopOrder);
+            if (pos.TargetOrder != null) CancelOrder(ns, pos.TargetOrder);
+            pos.StopLossPx = pos.IsLong ? -FAR_PRICE : FAR_PRICE;
+            pos.TakeProfitPx = pos.IsLong ? FAR_PRICE : -FAR_PRICE;
+            pos.TrailDistance = double.NaN;
+            pos.ParabolicActive = false;
+         }
+         _closedStrategies[ns] = signalName ?? "";
+         WriteLine?.Invoke($"[SHIM][CLOSE-STRATEGY] {ns.Name}: CloseStrategy(\"{signalName}\") at {Now:yyyy-MM-dd HH:mm:ss}Z, "
+                           + $"{_openPositions.Count} position(s) close at the next tick");
+         DriveLifecycle(ns, State.Terminated);
+      }
+
+      /// <summary>[CLOSE-STRATEGY] The platform's market order over the whole position of a strategy that closed
+      /// itself, at this tick; the strategy hears nothing of it.</summary>
+      private void CloseClosedStrategyPositions(ShimTick t)
+      {
+         List<string> toClose = null;
+         foreach (var (label, pos) in _openPositions)
+         {
+            var owner = pos.Owner ?? (_hosted.Count == 1 ? _hosted[0] : null);
+            if (owner == null || !_closedStrategies.TryGetValue(owner, out var signal)) continue;
+            TradeLedger.Add(new ShimTrade
+            {
+               Idx = TradeLedger.Count + 1,
+               SignalName = pos.SignalName, EntryBip = pos.EntryBip, ExitBip = pos.EntryBip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
+               EntryTs    = pos.EntryTs,
+               EntryPrice = pos.EntryPrice,
+               ExitTs     = t.Ts,
+               ExitPrice  = SessionClosePx(pos, t.Price, t.Bid, t.Ask),   // a market order: the side of the book
+               Quantity   = pos.Quantity,
+               IsLong     = pos.IsLong,
+               Commission = CommissionFor(pos.Quantity),
+               EntryBarIdx = pos.EntryBarIdx,
+               ExitBarIdx  = _bars?.Count ?? 0,
+               ExitReason = signal,
+            });
+            AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], signal);
+            if (pos.IsLong) OrderRouter?.ExitLong(pos.Quantity, signal, pos.SignalName);
+            else            OrderRouter?.ExitShort(pos.Quantity, signal, pos.SignalName);
+            _limitOrigin.Remove(pos.SignalName);
+            (toClose ??= new List<string>()).Add(label);
+         }
+         if (toClose == null) return;
+         foreach (var l in toClose) _openPositions.Remove(l);
+         SyncHostedPositions();
+      }
+
       private void CheckOpenPositionsExit(ShimTick t)
       {
          var localT  = ToSessionLocal(t.Ts);
@@ -2344,6 +2414,10 @@ namespace QuantroLean.NinjaShim
                pp.ParaA0 = own.ParaA0; pp.ParaAMax = own.ParaAMax; pp.ParaAStep = own.ParaAStep;
             }
          }
+         // [BRACKET-FROM-ENTRY] the stop and target come from the call for this signal name when it set them
+         bool stopOwn = pp.SlSet ? has && own.SlSet : pp.ParaSet ? has && own.ParaSet : has && own.TrailSet;
+         pos.StopFromSignal = stopOwn ? pos.SignalName : "";
+         pos.TargetFromSignal = has && own.TpSet ? pos.SignalName : "";
          if (pp.SlSet)
             pos.StopLossPx = ResolveStopPrice(pos, pp.SlMode, pp.SlValue, isLossSide: true);
          else if (pp.ParaSet)   // a parabolic stop before a trailing stop of the same entry: not measured
@@ -3256,6 +3330,7 @@ namespace QuantroLean.NinjaShim
             {
                open.StopLossPx = ResolveStopPrice(open, mode, value, isLossSide: true);
                open.TrailDistance = double.NaN; open.ParabolicActive = false;   // a stop loss takes precedence
+               if (open.MStopLeg == null) open.StopFromSignal = "";   // [BRACKET-FROM-ENTRY] a working order keeps its own
             }
             return;
          }
@@ -3266,6 +3341,7 @@ namespace QuantroLean.NinjaShim
          {
             pos.StopLossPx = ResolveStopPrice(pos, mode, value, isLossSide: true);
             pos.TrailDistance = double.NaN; pos.ParabolicActive = false;
+            if (pos.MStopLeg == null) pos.StopFromSignal = fromSig;   // [BRACKET-FROM-ENTRY]
          }
       }
 
@@ -3276,14 +3352,20 @@ namespace QuantroLean.NinjaShim
          {
             _allProtection.TpValue = value; _allProtection.TpMode = mode; _allProtection.TpSet = true;
             foreach (var open in _openPositions.Values)
+            {
                open.TakeProfitPx = ResolveStopPrice(open, mode, value, isLossSide: false);
+               if (open.MTargetLeg == null) open.TargetFromSignal = "";   // [BRACKET-FROM-ENTRY]
+            }
             return;
          }
          _pendingProtection.TryGetValue(fromSig, out var p);
          p.TpValue = value; p.TpMode = mode; p.TpSet = true;
          _pendingProtection[fromSig] = p;
          if (_openPositions.TryGetValue(fromSig, out var pos))
+         {
             pos.TakeProfitPx = ResolveStopPrice(pos, mode, value, isLossSide: false);
+            if (pos.MTargetLeg == null) pos.TargetFromSignal = fromSig;   // [BRACKET-FROM-ENTRY]
+         }
       }
 
       /// <summary>NT8's trailing stop: starts at the stop SetStopLoss would place and follows every new extreme of the

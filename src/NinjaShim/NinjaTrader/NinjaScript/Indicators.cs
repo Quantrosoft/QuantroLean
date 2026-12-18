@@ -530,13 +530,32 @@ namespace NinjaTrader.NinjaScript
 
       private void Sync()
       {
-         if (_syncOwner == null || _anchor >= 0) return;
-         var bars = _syncOwner.CurrentBars;
-         int target = (bars != null && bars.Length > 0 ? bars[0] : _syncOwner.CurrentBar) + 1;
+         if (_anchor >= 0) return;
+         int target;
+         if (_syncBars != null) target = _syncBars.Count;   // [SERIES-OF-BARS]
+         else if (_syncOwner != null)
+         {
+            var bars = _syncOwner.CurrentBars;
+            target = (bars != null && bars.Length > 0 ? bars[0] : _syncOwner.CurrentBar) + 1;
+         }
+         else return;
          while (_buf.Count < target) { _buf.Add(default); _valid.Add(false); }
       }
 
       public Series(NinjaScriptBase owner, MaximumBarsLookBack maxBarsLookBack) : this(owner) { }
+
+      /// <summary>[SERIES-OF-BARS] The platform's Series`1(Bars bars, MaximumBarsLookBack maximumBarsLookBack = 1)
+      /// (metadata: the second parameter optional, default 1 = Infinite in the order of the enum's fields), so
+      /// `new Series&lt;double&gt;(BarsArray[1])` compiles: a series kept in step with that bar series, one slot per
+      /// bar of it, invalid until written (3 corpus files). How the platform keeps it in step is not measured.</summary>
+      public Series(NinjaTrader.Data.Bars bars, MaximumBarsLookBack maximumBarsLookBack = MaximumBarsLookBack.Infinite)
+         : this()
+      {
+         _syncBars = bars ?? throw new System.ArgumentNullException(nameof(bars),
+            "[SERIES-OF-BARS] a series of bars needs the bars (BarsArray[i] is null before State.DataLoaded).");
+      }
+
+      private readonly NinjaTrader.Data.Bars _syncBars;
 
       public T GetValueAt(int barIndex)
       {

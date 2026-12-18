@@ -121,11 +121,21 @@ namespace NinjaTrader.NinjaScript
       /// template name). Nothing sets it here.</summary>
       public string Template { get; set; }
 
+      /// <summary>[CLOSE-STRATEGY] The platform's StrategyBase.CloseStrategy(string), measured on market replays
+      /// (CloseStrategyProbe): inside the call the strategy's working orders are cancelled (the strategy sees each
+      /// cancellation), then State becomes Terminated and the call returns with the position unchanged; OnBarUpdate
+      /// and the other events never run again. A strategy that is flat gets no order; with a position the platform
+      /// then submits ONE market order named after the signal name for the whole position (Long 3 -> 'CS' Sell 3),
+      /// which the strategy does not hear of. Here that order fills at the next tick. Not measured: unmanaged orders,
+      /// and a market entry submitted before the call (it fills and is closed with the position).</summary>
+      public void CloseStrategy(string signalName) => _runtime?.CloseStrategy(this, signalName);
+
       public void RaiseExecutionUpdate(
          NinjaTrader.Cbi.Execution execution, string executionId, double price,
          int quantity, NinjaTrader.Cbi.MarketPosition marketPosition,
          string orderId, System.DateTime time)
       {
+         if (State == State.Terminated) return;   // [CLOSE-STRATEGY] no events after the strategy ended
          // [ACCOUNT-VALUES] the account holds the execution already; its position follows after the event
          var book = Account != null ? QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(Account) : null;
          if (book != null)
@@ -145,6 +155,7 @@ namespace NinjaTrader.NinjaScript
          NinjaTrader.Cbi.OrderState orderState, System.DateTime time,
          NinjaTrader.Cbi.ErrorCode error, string nativeError)
       {
+         if (State == State.Terminated) return;   // [CLOSE-STRATEGY]
          if (Account != null)   // [ACCOUNT-VALUES] the account keeps every order of the strategy
             QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(Account).OrderSeen(Account, order);
          OnOrderUpdate(order, limitPrice, stopPrice, quantity, filled, averageFillPrice, orderState, time, error,
@@ -156,6 +167,7 @@ namespace NinjaTrader.NinjaScript
          NinjaTrader.Cbi.Position position, double averagePrice, int quantity,
          NinjaTrader.Cbi.MarketPosition marketPosition)
       {
+         if (State == State.Terminated) return;   // [CLOSE-STRATEGY]
          OnPositionUpdate(position, averagePrice, quantity, marketPosition);
          QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();
       }
@@ -202,6 +214,9 @@ namespace NinjaTrader.Gui.NinjaScript
 
    public abstract class IndicatorRenderBase : NinjaTrader.NinjaScript.IndicatorBase
    {
+      /// <summary>The platform's IsInHitTest (reflection: a bool, get and set, on StrategyRenderBase and
+      /// IndicatorRenderBase): true while the chart asks the script where the mouse is. No chart here: false.</summary>
+      public bool IsInHitTest { get; set; }
       /// <summary>[NO-DRAW-OBJECTS] empty.</summary>
       public IDrawObjects DrawObjects => NoDrawObjects.Instance;
       public virtual void OnRenderTargetChanged() { }
@@ -224,6 +239,13 @@ namespace NinjaTrader.Gui.NinjaScript
 
    public abstract class StrategyRenderBase : NinjaTrader.NinjaScript.StrategyBase
    {
+      /// <summary>The platform's StrategyRenderBase.IsEnabled (reflection: an auto property, get and set). Measured
+      /// on market replays: False in every state, before and after CloseStrategy. What setting it does on
+      /// the platform is not measured; here it changes nothing.</summary>
+      public bool IsEnabled { get; set; }
+      /// <summary>The platform's IsInHitTest (reflection: a bool, get and set, on StrategyRenderBase and
+      /// IndicatorRenderBase): true while the chart asks the script where the mouse is. No chart here: false.</summary>
+      public bool IsInHitTest { get; set; }
       /// <summary>[NO-DRAW-OBJECTS] empty.</summary>
       public IDrawObjects DrawObjects => NoDrawObjects.Instance;
       public virtual void OnRenderTargetChanged() { }
