@@ -42,7 +42,11 @@ namespace NinjaTrader.Data
       PriceOnVolume, Volumetric,
    }
 
-   public enum MarketDataType { Last, Bid, Ask, DailyHigh, DailyLow, DailyVolume, Unknown }
+   // The platform has the names Ask, Bid, Last, DailyHigh, DailyLow, DailyVolume, LastClose, Opening, OpenInterest,
+   // Settlement, Unknown (reflection, values 0..10). The shim keeps Last first (the default of every series it builds)
+   // and adds the four it lacked at the end, so their numbers are not the platform's.
+   public enum MarketDataType { Last, Bid, Ask, DailyHigh, DailyLow, DailyVolume, Unknown, LastClose, Opening, OpenInterest,
+                                Settlement }
 
    public partial class BarsPeriod
    {

@@ -34,6 +34,14 @@ namespace NinjaTrader.NinjaScript
    {
       public NinjaTrader.Gui.Chart.ChartControl ChartControl => null;
 
+      // the platform's background colouring (reflection: BackBrushes and BackBrushesAll are BrushSeries, BackBrushAll a
+      // Brush, on NinjaScriptBase); a backtest draws nothing
+      private BrushSeries _backBrushes;
+      public BrushSeries BackBrushes => _backBrushes ?? (_backBrushes = new BrushSeries());
+      private BrushSeries _backBrushesAll;
+      public BrushSeries BackBrushesAll => _backBrushesAll ?? (_backBrushesAll = new BrushSeries());
+      public System.Windows.Media.Brush BackBrushAll { get; set; }
+
       private BrushSeries[] _plotBrushes;
       public BrushSeries[] PlotBrushes
       {

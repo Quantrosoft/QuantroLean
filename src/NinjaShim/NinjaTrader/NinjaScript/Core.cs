@@ -179,6 +179,18 @@ namespace NinjaTrader.NinjaScript
       public ISeries<double>   Volume => BarsArray.Length > 0 ? BarsArray[Bip].Volume : null;
       public ISeries<DateTime> Time  => BarsArray.Length > 0 ? StrategyTimes(BarsArray[Bip]) : null;
 
+      /// <summary>The platform's instruments of the script's series (reflection: Instrument[] on NinjaScriptBase), one per
+      /// entry of BarsArray.</summary>
+      public NinjaTrader.Cbi.Instrument[] Instruments
+      {
+         get
+         {
+            var a = new NinjaTrader.Cbi.Instrument[BarsArray.Length];
+            for (int i = 0; i < a.Length; i++) a[i] = BarsArray[i]?.Instrument;
+            return a;
+         }
+      }
+
       public NinjaTrader.Cbi.Instrument Instrument =>
          BarsArray.Length > 0
             ? BarsArray[0].Instrument
