@@ -375,6 +375,15 @@ namespace NinjaTrader.NinjaScript
       public int Length => _bars.Length;
    }
 
+   /// <summary>The platform's window helper (reflection: a static FindFirst(DependencyObject parent, string
+   /// automationId) in NinjaTrader.NinjaScript.Extensions, called as an extension of a window). A backtest here has no
+   /// window, so nothing is found.</summary>
+   public static class Extensions
+   {
+      public static System.Windows.DependencyObject FindFirst(this System.Windows.DependencyObject parent,
+                                                              string automationId) => null;
+   }
+
    public sealed class LocalWallTimeSeries : ISeries<DateTime>
    {
       private readonly ISeries<DateTime> _utc;

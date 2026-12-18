@@ -790,7 +790,9 @@ width of `DrawLine`, which takes a float; `ChartTrader.AtmStrategy`, `Account`, 
 in a backtest, nothing sets them) and the type `AtmStrategy : StrategyBase` with `StrategyBase.Template` (no ATM
 strategy runs, `[NO-ATM]`); `Closes`, `Opens`, ... have `Length` (the platform's are arrays, `PriceSeries[]`);
 `AddDataSeries(string, BarsPeriod)` (the overloads with a trading hours template are not built: a series on another
-template has other session bounds); `SubmitOrderUnmanaged` with 5, 6 and 7 parameters; `Share` (posts nothing);
+template has other session bounds); `SubmitOrderUnmanaged` with 5, 6 and 7 parameters; `Share` (posts nothing); `FindFirst` of the platform's
+`NinjaTrader.NinjaScript.Extensions`, an extension of a window (finds nothing: a backtest has no window; the
+platform's `Chart` has no `FindFirst` of its own, and the shim's went);
 `AreaBrush`, `AreaOpacity` and `OutlineStroke` of a rectangle (the platform's `ShapeBase`); the edges of SharpDX's
 `RectangleF`. Each of these was checked against the platform assemblies' metadata. A `BarsPeriod` a strategy sets
 itself is kept, but the run's primary series is the one the host gives - as measured on a market replay, where a period

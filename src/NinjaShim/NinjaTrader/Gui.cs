@@ -158,7 +158,6 @@ namespace NinjaTrader.Gui.Chart
 {
    public class Chart : System.Windows.Window
    {
-      public object FindFirst(string name) => null;
       public System.Windows.Controls.TabControl MainTabControl => null;
       public ChartTrader ChartTrader => null;
    }
@@ -168,9 +167,9 @@ namespace NinjaTrader.Gui.Chart
       public ChartControl ChartControl => null;
    }
 
-   public class ChartTrader
+   // the platform's ChartTrader is a UserControl (reflection on its metadata), so a window helper's result casts to it
+   public class ChartTrader : System.Windows.Controls.UserControl
    {
-      public object Content => null;
       /// <summary>The platform's members (reflection: AtmStrategy, Account, Quantity, Instrument). The chart trader
       /// is a chart control; a backtest has no chart, so nothing sets them here.</summary>
       public NinjaTrader.NinjaScript.AtmStrategy AtmStrategy { get; set; }
