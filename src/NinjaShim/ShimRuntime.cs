@@ -974,6 +974,7 @@ namespace QuantroLean.NinjaShim
       {
          // [CLOSE-STRATEGY] a strategy that closed itself is Terminated already; the host's end does not repeat it
          if (target == State.Terminated && ns.State == State.Terminated) return;
+         if (ns.State == State.Terminated) return;   // [ERROR-TERMINATES] a disabled strategy does not come back
          AdvanceHostedIndicators(target);   // [INDICATOR-STATES]
          ns.DispatchStateChange(target);
       }
@@ -1961,7 +1962,54 @@ namespace QuantroLean.NinjaShim
                WriteLine?.Invoke("    " + line.TrimEnd());
             }
          }
+         // [ERROR-TERMINATES] an unhandled exception in one of the strategy's own handlers disables it
+         if (TerminateOnError && hook != "Dispatcher action" && _hosted.Contains(from) && from.State != State.Terminated)
+         {
+            // [READ-BEFORE-FIRST-BAR] In a historical run the platform has loaded the bars before DataLoaded: there
+            // Time[0] and Close[0] read bar 0 and nothing throws (measured: CurrentBar -1, Time[0] the time of bar 0,
+            // Close[0] its close). The shim streams its data and has no bar yet, so such a read throws here only: it
+            // does not disable the strategy (the rest of that OnStateChange still did not run). Not exempt, as
+            // measured: an indicator read there (SMA(14)[0], ParabolicSAR[0] threw), any read in the Historical
+            // OnStateChange (all four threw), and playback and live runs (all four threw in DataLoaded too).
+            if (hook == "OnStateChange" && from.State == State.DataLoaded && !PlaybackMode && !LiveMode
+                && ex is ArgumentOutOfRangeException aex && aex.ParamName == "barsAgo" && aex.ActualValue is int ago && ago == 0
+                && IsEmptyBarSeriesOf(from.BarsArray, ex.Data["LookbackSeries"]))
+            {
+               WriteLine?.Invoke($"[SHIM][READ-BEFORE-FIRST-BAR] {from.GetType().Name}: not disabled - its {from.State} read a bar "
+                                 + "before the first one, which a historical run of the platform serves with bar 0");
+               return;
+            }
+            WriteLine?.Invoke($"[SHIM][ERROR-TERMINATES] {from.Name}: error in {hook}, "
+                              + "the strategy is disabled; its working orders stay and it hears nothing more");
+            DriveLifecycle(from, State.Terminated);
+         }
       }
+
+      /// <summary>[READ-BEFORE-FIRST-BAR] True when the series is one of the bar series of the script's bars (open, high,
+      /// low, close, volume, time) and holds no bar yet.</summary>
+      private static bool IsEmptyBarSeriesOf(Bars[] barsArray, object series)
+      {
+         if (series == null || barsArray == null) return false;
+         foreach (var b in barsArray)
+         {
+            if (b == null || b.Time.Count != 0) continue;
+            if (ReferenceEquals(series, b.Open) || ReferenceEquals(series, b.High) || ReferenceEquals(series, b.Low)
+                || ReferenceEquals(series, b.Close) || ReferenceEquals(series, b.Volume) || ReferenceEquals(series, b.Time))
+               return true;
+         }
+         return false;
+      }
+
+      /// <summary>[ERROR-TERMINATES] As measured on a market replay (Realtime): an unhandled exception in the strategy's
+      /// OnBarUpdate ("Error on calling 'OnBarUpdate' method on bar 30") moves it to Terminated and disables it; no
+      /// OnBarUpdate, OnOrderUpdate, OnExecutionUpdate or OnPositionUpdate runs again, no order is cancelled and none
+      /// closes the position (RealtimeErrorHandling StopCancelClose did nothing): its stop loss and profit target kept
+      /// working and filled, a working entry limit filled afterwards and left a position. An exception in OnStateChange
+      /// (DataLoaded) disabled the strategy before its first bar. Here such an exception does the same: the strategy's
+      /// working orders stay in the market and fill, and the strategy hears of none of it. The same switch stops an
+      /// indicator whose OnBarUpdate throws ([INDICATOR-ERROR-TERMINATES], Indicators.cs): it computes no more and reads
+      /// of it throw from the next bar, while the strategy goes on.</summary>
+      public bool TerminateOnError { get; set; } = true;
 
       /// <summary>If true, LogShimError prints the full stack trace.</summary>
       public bool VerboseErrors { get; set; }

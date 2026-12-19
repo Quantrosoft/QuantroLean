@@ -36,7 +36,37 @@ namespace NinjaTrader.NinjaScript.Indicators
       // indicator instance was created with the same input series.
       public bool EqualsInput(ISeries<double> input) => object.ReferenceEquals(Input, input);
 
-      public double this[int barsAgo] { get { EnsureUpdated(); return Value != null ? Value[barsAgo] : 0; } }
+      public double this[int barsAgo] { get { EnsureUpdated(); ThrowIfErrorTerminated(barsAgo); return Value != null ? Value[barsAgo] : 0; } }
+
+      /// <summary>[INDICATOR-ERROR-TERMINATES] the bar whose OnBarUpdate threw, -1 while none did. Measured on a market
+      /// replay (real time): an indicator a strategy made in DataLoaded threw on its bar 30; the platform logged "Error on
+      /// calling 'OnBarUpdate' method on bar 30", the indicator never computed again (CurrentBar -1, State Finalized), the
+      /// strategy was not disabled and ran to the last bar; its read of the indicator on that bar 30 gave 0, every read
+      /// from bar 31 on threw ArgumentOutOfRangeException "'barsAgo' needed to be between 0 and -1 but was 0". Before, the
+      /// shim logged the error and computed the indicator on the next bar again.</summary>
+      internal int _errorBar = -1;
+
+      /// <summary>[INDICATOR-ERROR-TERMINATES] a read of an indicator stopped by an error: allowed on the bar of the
+      /// error (the slot that bar left), throws from the next bar of its host series on.</summary>
+      internal void ThrowIfErrorTerminated(int barsAgo)
+      {
+         if (_errorBar < 0) return;
+         int now = (CurrentBars != null && _hostIdx >= 0 && _hostIdx < CurrentBars.Length) ? CurrentBars[_hostIdx] : _errorBar;
+         if (now > _errorBar)
+            throw new System.ArgumentOutOfRangeException(nameof(barsAgo), barsAgo,
+               $"[SHIM][INDICATOR-ERROR-TERMINATES] '{Name}' stopped after an error on its bar {_errorBar}: " +
+               $"'barsAgo' needed to be between 0 and -1 but was {barsAgo}");
+      }
+
+      private void StopOnError(string hook)
+      {
+         if (_runtime == null || !_runtime.TerminateOnError || _errorBar >= 0) return;
+         _errorBar = _lastDrivenBar;
+         _runtime.WriteLine?.Invoke($"[SHIM][INDICATOR-ERROR-TERMINATES] {Name}: error in {hook} on its bar {_errorBar}, "
+                                    + "the indicator computes no more; reading it from the next bar throws");
+         CurrentBar = -1;
+         State = State.Finalized;
+      }
 
       // NT8 indicators do `Update()` to force a recomputation on the current bar.
       public void Update() => EnsureUpdated();
@@ -155,7 +185,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 
       private void EnsureUpdatedCore()
       {
-         if (_runtime == null || _driving || _anchoredAt >= 0) return;
+         if (_runtime == null || _driving || _anchoredAt >= 0 || _errorBar >= 0) return;   // [INDICATOR-ERROR-TERMINATES]
          int target = (CurrentBars != null && _hostIdx >= 0 && _hostIdx < CurrentBars.Length)
                         ? CurrentBars[_hostIdx] : CurrentBar;
          if (_runtime.DriveIndicatorInputFirst && Input is Indicator inputIndicator)
@@ -217,7 +247,11 @@ namespace NinjaTrader.NinjaScript.Indicators
                   anchorableRedrive?.SetAnchor(_lastDrivenBar);
                   IsFirstTickOfBar = false;   // [HOSTED-CALCULATE-VISIBLE] a later tick of the same bar
                   try { OnBarUpdate(); }
-                  catch (System.Exception ex) { _runtime?.LogShimError(this, "Indicator.OnBarUpdate(forming re-drive)", ex); }
+                  catch (System.Exception ex)
+                  {
+                     _runtime?.LogShimError(this, "Indicator.OnBarUpdate(forming re-drive)", ex);
+                     StopOnError("OnBarUpdate");   // [INDICATOR-ERROR-TERMINATES]
+                  }
                }
                finally
                {
@@ -250,7 +284,12 @@ namespace NinjaTrader.NinjaScript.Indicators
                   hostBars?.SetSeriesAnchors(_lastDrivenBar);   // [FORMING-BLIND], [CATCHUP-HOST-ANCHOR]
                   IsFirstTickOfBar = true;    // [HOSTED-CALCULATE-VISIBLE] first drive of this bar
                   try { OnBarUpdate(); }
-                  catch (System.Exception ex) { _runtime?.LogShimError(this, "Indicator.OnBarUpdate", ex); }
+                  catch (System.Exception ex)
+                  {
+                     _runtime?.LogShimError(this, "Indicator.OnBarUpdate", ex);
+                     StopOnError("OnBarUpdate");   // [INDICATOR-ERROR-TERMINATES]
+                     if (_errorBar >= 0) break;
+                  }
                   TraceBar();
                }
             }
@@ -609,13 +648,18 @@ namespace NinjaTrader.NinjaScript
          get
          {
             Sync();
+            _plotOwner?.ThrowIfErrorTerminated(barsAgo);   // [INDICATOR-ERROR-TERMINATES]
             // [CATCHUP-ANCHOR] read head = anchor (catch-up phase) or end of series; [COUNT-IF] read shift.
             barsAgo += SeriesReadShift.Current;
             int idx = Head - barsAgo;
             if (idx < 0 || idx >= _buf.Count)
-               throw new System.ArgumentOutOfRangeException(nameof(barsAgo), barsAgo,
+            {
+               var outside = new System.ArgumentOutOfRangeException(nameof(barsAgo), barsAgo,
                   $"Lookback outside the series: [{barsAgo}] with {_buf.Count} " +
                   $"values present (read head {Head}).");
+               outside.Data["LookbackSeries"] = this;   // [READ-BEFORE-FIRST-BAR] which series it was (ShimRuntime.LogShimError)
+               throw outside;
+            }
             return _buf[idx];
          }
          set
