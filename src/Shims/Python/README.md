@@ -180,9 +180,11 @@ same frame - gets that one's symbol and names it in its result's `same_source_as
 that only defines functions which build portfolios has them called with corpus data; the `yfinance` / `ccxt`
 stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). `--trades` adds the trade
 list to each result (one row per trade with its direction and size: backtrader open, close, data, average entry
-price, net pnl, bars, direction, largest size, average exit price, commission, units in - size, prices and units from the trade's
+price, net pnl, bars, direction, largest size, average exit price, commission, units in, number of adding fills, the
+first 50 adding fills as [time, units, price] - size, prices and units from the trade's
 fills, which come with the orders, because backtrader reports a trade only when it opens and when it closes, never
-when a fill adds to it or reduces it [TRADE-FILLS]; a trade that backtrader reopens (it takes the last, closed trade
+when a fill adds to it or reduces it [TRADE-FILLS]; the adding fills show a position that grows against the price,
+which its largest size alone does not [ADD-FILLS]; a trade that backtrader reopens (it takes the last, closed trade
 of a data for the next fill) is one row per closed pass, with that pass's own net pnl and commission
 [REOPENED-TRADE], and a result whose trades went through 0 in one update - strategies sharing one data's position -
 counts them in `crossed_zero` [CROSSED-ZERO]; freqtrade open, close, direction,

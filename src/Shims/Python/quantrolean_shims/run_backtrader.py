@@ -125,6 +125,7 @@ from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfina
 
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims", "yfinance", "ccxt")
+ADD_FILLS_LISTED = 50   # adding fills listed per trade row [ADD-FILLS], as run_freqtrade's entry fills
 
 
 class _Captured(BaseException):
@@ -153,9 +154,14 @@ class _Stats(bt.Analyzer):
         # trade with its ref, and Trade.update goes on adding to its pnl and commission. Its next close reports
         # the pnl of every pass. Each closed pass is therefore kept with its own net pnl and commission: the
         # trade's totals less those it had at its previous close (self.closed_info, one entry per self.closed).
-        self.open_fills = {}     # (data id, tradeid) -> [size, largest size, units in, value in, units out, value out]
-        self.closed_fills = {}   # (data id, tradeid) -> [(largest size, entry, exit, units in)], closing order
-        self.closed_info = []    # per closed pass: (net pnl, commission, largest size, entry, exit, units in)
+        # [ADD-FILLS] with the adding fills themselves (time, units, price; the first ADD_FILLS_LISTED) and their
+        # count, so a reader sees a position that grows against the price - one row per trade with its largest size
+        # does not show whether it was opened at once or added to bar after bar
+        self.open_fills = {}     # (data id, tradeid) -> [size, largest size, units in, value in, units out, value out,
+        #                          adding fills, number of adding fills]
+        self.closed_fills = {}   # (data id, tradeid) -> [(largest size, entry, exit, units in, adding fills, n)]
+        self.closed_info = []    # per closed pass: (net pnl, commission, largest size, entry, exit, units in,
+        #                          adding fills, number of adding fills)
         self.reported = {}       # trade ref -> (pnlcomm, commission) at its last close
         self.crossed_zero = 0    # updates that took a trade through 0 without closing it [CROSSED-ZERO]
         self.orders = Counter()
@@ -165,13 +171,13 @@ class _Stats(bt.Analyzer):
         self.values.append(float(self.strategy.broker.getvalue()))
         self.stamps.append(float(self.strategy.datetime[0]))
 
-    def _fill(self, key, size, price):
-        """one fill of the trade on key, as Trade.update counts it: a larger absolute size adds, any other change
-        reduces at this price; back to 0 closes the trade.
+    def _fill(self, key, size, price, dt):
+        """one fill of the trade on key at data time dt, as Trade.update counts it: a larger absolute size adds, any
+        other change reduces at this price; back to 0 closes the trade.
         [EXACT-SIZES] Sizes are added in their own type, as Trade.update adds them: an int stake stays an int. As
         floats, sizes past 2**53 lose their last digits and the sum misses the 0 at which backtrader's trade
         closes (7a22e8fef553: a stake that grows with the account value reaches -4.0e16 units by order 118)."""
-        st = self.open_fills.setdefault(key, [0, 0, 0, 0.0, 0, 0.0])
+        st = self.open_fills.setdefault(key, [0, 0, 0, 0.0, 0, 0.0, [], 0])
         old = st[0]
         st[0] = old + size
         if old and st[0] and (old > 0) != (st[0] > 0):
@@ -183,12 +189,15 @@ class _Stats(bt.Analyzer):
             st[1] = max(st[1], abs(st[0]))
             st[2] += abs(size)
             st[3] += abs(size) * price
+            st[7] += 1
+            if len(st[6]) < ADD_FILLS_LISTED:   # [ADD-FILLS]
+                st[6].append([str(bt.num2date(dt)), round(float(abs(size)), 8), round(price, 8)])
         else:
             st[4] += abs(size)
             st[5] += abs(size) * price
         if old and not st[0]:
             self.closed_fills.setdefault(key, []).append((float(st[1]), st[3] / st[2], st[5] / st[4],
-                                                          float(st[2])))
+                                                          float(st[2]), st[6], st[7]))
             del self.open_fills[key]
 
     def _first_time(self, note) -> bool:
@@ -215,9 +224,9 @@ class _Stats(bt.Analyzer):
             if bit is None:
                 break
             if bit.closed:
-                self._fill(key, bit.closed, float(bit.price))
+                self._fill(key, bit.closed, float(bit.price), bit.dt)
             if bit.opened:
-                self._fill(key, bit.opened, float(bit.price))
+                self._fill(key, bit.opened, float(bit.price), bit.dt)
 
     def notify_trade(self, trade):  # a copy of the trade, when it opens and when it closes
         if self._first_time(trade) and trade.isclosed:
@@ -447,16 +456,17 @@ def strategy_result(s, want_trades: bool) -> dict:
 
 def trade_row(t, info) -> list:
     """one closed trade (one closed pass of it [REOPENED-TRADE]): open, close, data name, average entry price, net
-    pnl, bars, then direction, largest size, average exit price, commission and units in. Net pnl and commission are
-    the pass's own; size, prices and units come from its fills [TRADE-FILLS]: entry and exit are the average prices
-    of its adding and of its reducing fills, weighted by their units, and units in is the sum of its adding fills
-    (= the sum of its reducing fills, the pass is closed). Backtrader's trade.price is the same entry for a trade that
-    does not add after a partial exit; one that does has more units in and out than its largest size."""
-    pnl, comm, size, entry_px, exit_px, units = info
+    pnl, bars, then direction, largest size, average exit price, commission and units in, then the number of its
+    adding fills and the first ADD_FILLS_LISTED of them as [time, units, price] [ADD-FILLS]. Net pnl and commission
+    are the pass's own; size, prices and units come from its fills [TRADE-FILLS]: entry and exit are the average
+    prices of its adding and of its reducing fills, weighted by their units, and units in is the sum of its adding
+    fills (= the sum of its reducing fills, the pass is closed). Backtrader's trade.price is the same entry for a
+    trade that does not add after a partial exit; one that does has more units in and out than its largest size."""
+    pnl, comm, size, entry_px, exit_px, units, adds, n_adds = info
     long = bool(t.long) if t.long is not None else True
     return [str(bt.num2date(t.dtopen)), str(bt.num2date(t.dtclose)), getattr(t.data, "_name", ""),
             round(entry_px, 8), round(pnl, 4), t.barlen, "long" if long else "short", round(size, 8),
-            round(exit_px, 8), round(comm, 6), round(units, 8)]
+            round(exit_px, 8), round(comm, 6), round(units, 8), n_adds, adds]
 
 
 def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trades: bool) -> list:
