@@ -36,7 +36,7 @@ unit) stay, its data is replaced by corpus bars (columns the file added to its f
 once - an optimisation with the first value of each parameter. A file that never gets there (a download or data file
 it cannot have, a run inside a function nobody calls) runs each leaf Strategy subclass it defines in a Backtest of
 its own (cash 10000, no commission). Each run calls the Backtest's own run() (a FractionalBacktest scales its prices
-there) after seeding random and numpy.random with 0, so a strategy that draws random numbers draws the same ones on
+there) after seeding random, numpy.random and optuna's samplers with 0 ([SEEDED-DRAWS]), so a strategy that draws random numbers draws the same ones on
 every engine and in every run.
 
 Corpus bars (the bars folder, quantrolean_shims/bars.py): the symbol comes from the words of the file (crypto, forex,
@@ -58,7 +58,6 @@ import importlib.util
 import io
 import json
 import os
-import random
 import re
 import sys
 import time
@@ -85,7 +84,7 @@ import backtesting.test  # noqa: E402,F401
 from backtesting import Backtest, Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
+from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, preload, repo_modules, repo_sources,
                                              source_spec, symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, yfinance_module  # noqa: E402
@@ -202,8 +201,7 @@ def run_backtest(make, label: str, kwargs: dict, cash: float, want_trades: bool,
     try:
         bt = make()
         stage = "run"
-        random.seed(0)  # strategies that draw random numbers run the same draws on every engine and every run
-        np.random.seed(0)
+        seed_draws()  # strategies that draw random numbers run the same draws on every engine and every run [SEEDED-DRAWS]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             stats = bt.run(**kwargs)  # the class's own run (FractionalBacktest scales there)

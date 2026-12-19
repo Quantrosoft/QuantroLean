@@ -37,7 +37,7 @@ kept, fromdate / todate dropped - and it runs once. An optimisation (optstrategy
 combinations in backtrader's order (every argument at its first value, the last keyword argument at its first
 --max-opt values), in this process (maxcpus=1) and with full strategies (optreturn=False), whatever the file asked
 for - the same on the shim and on the original; a captured Cerebro without any data (the script globbed a folder that
-is not here) gets one. random and numpy.random are seeded with 0 before the file runs and before every run, so a
+is not here) gets one. random, numpy.random and optuna's samplers are seeded with 0 ([SEEDED-DRAWS]) before the file runs and before every run, so a
 strategy that draws random numbers draws the same ones on both engines and in every run. A file
 that never gets there (a data file or download it cannot have, arguments it demands, a run inside a function nobody
 calls) runs each leaf Strategy subclass it defines in a Cerebro of its own ("own") on one data, and again on three
@@ -76,7 +76,6 @@ import io
 import itertools
 import json
 import os
-import random
 import sys
 import time
 import traceback
@@ -119,7 +118,7 @@ _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume",
 _EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes in own_runs (_empty_csv), in the run folder
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
+from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, preload, repo_modules, repo_sources,
                                              source_spec, symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
@@ -143,21 +142,75 @@ class _Stats(bt.Analyzer):
     def start(self):
         self.start_value = float(self.strategy.broker.getvalue())
         self.values, self.stamps, self.closed = [], [], []
-        self.peak = {}  # trade ref -> largest absolute size the trade had (a closed trade's own size is 0)
+        # [TRADE-FILLS] A trade is reported only when it opens and when it closes (backtrader's strategy, and the
+        # shim's strategy.py _ql_addfills), so a fill that adds to it or reduces it never reaches notify_trade, and
+        # its opening size is not its largest. The fills come with the orders: per data and tradeid the open trade's
+        # signed size, its largest absolute size and the units and value of its adding and of its reducing fills,
+        # updated by the same bits in the same order as the strategy's trade book (closed part first, then opened).
+        # [REOPENED-TRADE] backtrader takes the LAST trade of a data and tradeid for the next fills even when it is
+        # closed (strategy.py _addnotification: datatrades[-1]; a new Trade only for an opening part), so a fill
+        # that closes part of the broker's position - two strategies on one data share it - reopens the closed
+        # trade with its ref, and Trade.update goes on adding to its pnl and commission. Its next close reports
+        # the pnl of every pass. Each closed pass is therefore kept with its own net pnl and commission: the
+        # trade's totals less those it had at its previous close (self.closed_info, one entry per self.closed).
+        self.open_fills = {}     # (data id, tradeid) -> [size, largest size, units in, value in, units out, value out]
+        self.closed_fills = {}   # (data id, tradeid) -> [(largest size, entry, exit, units in)], closing order
+        self.closed_info = []    # per closed pass: (net pnl, commission, largest size, entry, exit, units in)
+        self.reported = {}       # trade ref -> (pnlcomm, commission) at its last close
+        self.crossed_zero = 0    # updates that took a trade through 0 without closing it [CROSSED-ZERO]
         self.orders = Counter()
 
     def next(self):
         self.values.append(float(self.strategy.broker.getvalue()))
         self.stamps.append(float(self.strategy.datetime[0]))
 
-    def notify_trade(self, trade):  # every update of a trade arrives here as a copy of it
-        self.peak[trade.ref] = max(self.peak.get(trade.ref, 0.0), abs(float(trade.size or 0.0)))
-        if trade.isclosed:
-            self.closed.append(trade)
+    def _fill(self, key, size, price):
+        """one fill of the trade on key, as Trade.update counts it: a larger absolute size adds, any other change
+        reduces at this price; back to 0 closes the trade"""
+        st = self.open_fills.setdefault(key, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        old = st[0]
+        st[0] = old + size
+        if old and st[0] and (old > 0) != (st[0] > 0):
+            # [CROSSED-ZERO] the broker splits a fill into closed / opened by ITS position, which two strategies on
+            # one data share: the trade then goes from long to short (or back) in one update, which Trade.update
+            # books as an addition at a blended price with pnl 0 - the trade's pnl no longer follows its prices
+            self.crossed_zero += 1
+        if abs(st[0]) > abs(old):
+            st[1] = max(st[1], abs(st[0]))
+            st[2] += abs(size)
+            st[3] += abs(size) * price
+        else:
+            st[4] += abs(size)
+            st[5] += abs(size) * price
+        if old and not st[0]:
+            self.closed_fills.setdefault(key, []).append((st[1], st[3] / st[2], st[5] / st[4], st[2]))
+            del self.open_fills[key]
 
     def notify_order(self, order):
         if order.status not in (order.Submitted, order.Accepted):
             self.orders[order.getstatusname()] += 1
+        if not order.executed.size:
+            return
+        tdata = order.data._compensate if order.data._compensate is not None else order.data
+        key = (id(tdata), order.tradeid)
+        for bit in order.executed.iterpending():
+            if bit is None:
+                break
+            if bit.closed:
+                self._fill(key, float(bit.closed), float(bit.price))
+            if bit.opened:
+                self._fill(key, float(bit.opened), float(bit.price))
+
+    def notify_trade(self, trade):  # a copy of the trade, when it opens and when it closes
+        if trade.isclosed:
+            queue = self.closed_fills.get((id(trade.data), trade.tradeid))
+            if not queue:
+                raise RuntimeError(f"[TRADE-FILLS] trade {trade.ref} closed without the fills that closed it")
+            pnl0, comm0 = self.reported.get(trade.ref, (0.0, 0.0))
+            pnlcomm, comm = float(trade.pnlcomm), float(trade.commission)
+            self.reported[trade.ref] = (pnlcomm, comm)
+            self.closed_info.append((pnlcomm - pnl0, comm - comm0, *queue.pop(0)))
+            self.closed.append(trade)
 
     def get_analysis(self):
         return {}
@@ -356,7 +409,7 @@ def strategy_result(s, want_trades: bool) -> dict:
     peak = np.maximum.accumulate(vals) if len(vals) else vals
     dd = peak - vals
     i = int(np.argmax(dd)) if len(dd) else 0
-    pnl = [t.pnlcomm for t in st.closed]
+    pnl = [info[0] for info in st.closed_info]   # each closed pass on its own [REOPENED-TRADE]
     span = (st.stamps[-1] - st.stamps[0]) if len(st.stamps) > 1 else 0.0
     res.update({"trades": len(pnl), "wins": sum(1 for p in pnl if p > 0), "net": round(end - st.start_value, 2),
                 "closed_pnl": round(float(sum(pnl)), 2), "start_value": round(st.start_value, 2),
@@ -365,29 +418,27 @@ def strategy_result(s, want_trades: bool) -> dict:
                 else 0.0,
                 "dd_at": str(bt.num2date(st.stamps[i])) if len(dd) else "", "steps": len(vals),
                 "days": round(span, 1), "orders": dict(st.orders)})
+    if st.crossed_zero:
+        res["crossed_zero"] = st.crossed_zero   # [CROSSED-ZERO]: its trade pnl does not follow the trades' prices
     if ARGS.equity:
         res["_equity"] = ([bt.num2date(x) for x in st.stamps], list(st.values))
     if want_trades:
-        res["trade_list"] = [trade_row(st, t) for t in st.closed]
+        res["trade_list"] = [trade_row(t, info) for t, info in zip(st.closed, st.closed_info)]
     return res
 
 
-def trade_row(st, t) -> list:
-    """one closed trade: open, close, data name, entry price, net pnl, bars, then direction, largest size, average
-    exit price (from the gross pnl: entry +- pnl / (size x multiplier)) and commission"""
-    size = st.peak.get(t.ref, 0.0)
+def trade_row(t, info) -> list:
+    """one closed trade (one closed pass of it [REOPENED-TRADE]): open, close, data name, average entry price, net
+    pnl, bars, then direction, largest size, average exit price, commission and units in. Net pnl and commission are
+    the pass's own; size, prices and units come from its fills [TRADE-FILLS]: entry and exit are the average prices
+    of its adding and of its reducing fills, weighted by their units, and units in is the sum of its adding fills
+    (= the sum of its reducing fills, the pass is closed). Backtrader's trade.price is the same entry for a trade that
+    does not add after a partial exit; one that does has more units in and out than its largest size."""
+    pnl, comm, size, entry_px, exit_px, units = info
     long = bool(t.long) if t.long is not None else True
-    try:
-        mult = float(st.strategy.broker.getcommissioninfo(t.data).p.mult or 1.0)
-    except Exception:  # noqa: BLE001 - a data without commission info counts as multiplier 1
-        mult = 1.0
-    exit_px = None
-    if size and mult:
-        move = t.pnl / (size * mult)
-        exit_px = round(t.price + move if long else t.price - move, 8)
     return [str(bt.num2date(t.dtopen)), str(bt.num2date(t.dtclose)), getattr(t.data, "_name", ""),
-            round(t.price, 8), round(t.pnlcomm, 4), t.barlen, "long" if long else "short", round(size, 8), exit_px,
-            round(float(t.commission), 6)]
+            round(entry_px, 8), round(pnl, 4), t.barlen, "long" if long else "short", round(size, 8),
+            round(exit_px, 8), round(comm, 6), round(units, 8)]
 
 
 def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trades: bool) -> list:
@@ -400,8 +451,7 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         feeder.apply()
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
         stage = "run"
-        random.seed(0)  # strategies that draw random numbers run the same draws on every engine and in every run
-        np.random.seed(0)
+        seed_draws()  # strategies that draw random numbers run the same draws on every engine and in every run [SEEDED-DRAWS]
         out = cerebro.run(**dict(run_kwargs, maxcpus=1, optreturn=False))
         strats = [x for r in (out or []) for x in (r if isinstance(r, (list, tuple)) else [r])]
         results = [strategy_result(s, want_trades) for s in strats if isinstance(s, bt.Strategy)]
@@ -573,8 +623,7 @@ def main():
     sys.argv = [ARGS.file]
     sys.modules["__main__"] = mod  # pickle, dataclasses and `import __main__` see the file, not the worker
     try:
-        random.seed(0)
-        np.random.seed(0)
+        seed_draws()  # [SEEDED-DRAWS]
         spec.loader.exec_module(mod)
     except _Captured:
         pass

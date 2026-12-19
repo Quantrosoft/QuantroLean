@@ -61,7 +61,6 @@ import inspect
 import io
 import json
 import os
-import random
 import shutil
 import sys
 import time
@@ -103,7 +102,7 @@ import pandas as pd  # noqa: E402
 import vectorbt as vbt  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
+from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, preload, repo_modules, repo_sources,
                                              source_spec, symbols_for, utf8_output)
 
@@ -478,8 +477,7 @@ def main():
     real_stdout = sys.stdout
     sys.stdout = _Capped(Path(RUN_DIR) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
-    random.seed(0)  # scripts that draw random numbers draw the same ones on every engine and in every run
-    np.random.seed(0)
+    seed_draws()  # scripts that draw random numbers draw the same ones on every engine and in every run [SEEDED-DRAWS]
     t0 = time.time()
     spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)

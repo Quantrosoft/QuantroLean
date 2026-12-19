@@ -236,6 +236,26 @@ def preload(text: str, own_packages) -> None:
             pass
 
 
+def seed_draws() -> None:
+    """[SEEDED-DRAWS] every random draw a file makes is the same on every engine and in every run: random and
+    numpy.random start at 0, and so does every optuna sampler made without a seed - optuna draws from its own
+    numpy RandomState (optuna/samplers/_lazy_random_state.py LazyRandomState._set_rng: RandomState() without a
+    seed, from the system's entropy), so an optimisation in a file picked other parameters in every run. A sampler
+    made with a seed keeps it (LazyRandomState seeds the state it gets here)."""
+    import random
+
+    import numpy as np   # the numpy the runner imported (a reference run may put another site first)
+    random.seed(0)
+    np.random.seed(0)
+    lazy = sys.modules.get("optuna.samplers._lazy_random_state")
+    if lazy is not None and not getattr(lazy.LazyRandomState, "_ql_seeded", False):
+        def _set_rng(self):
+            self._rng = np.random.RandomState(0)
+
+        lazy.LazyRandomState._set_rng = _set_rng
+        lazy.LazyRandomState._ql_seeded = True
+
+
 def utf8_output() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:

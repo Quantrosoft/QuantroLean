@@ -156,7 +156,9 @@ an operation made inside `next()` is computed over the whole series at once and 
 (`line(-1)`) is the value that many bars back, where backtrader starts such an object empty (reading `[0]` is an
 IndexError, numpy gets an empty array, `if` on a comparison with it is a TypeError) and fills it, in next mode
 only, from the following bar on (the corpus files that do this fail in both, with different errors). The corpus runner
-seeds `random` and `numpy.random` with 0 before a file runs and before every run, on both engines.
+seeds `random` and `numpy.random` with 0 before a file runs and before every run, on both engines, and so every optuna
+sampler made without a seed (`runner_common.seed_draws`, [SEEDED-DRAWS]): optuna draws from a numpy RandomState of its
+own, seeded from the system's entropy, so a file that optimises with it picked other parameters in every run.
 
 ## Running a strategy and a corpus
 
@@ -170,8 +172,13 @@ same frame - gets that one's symbol and names it in its result's `same_source_as
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; a script
 that only defines functions which build portfolios has them called with corpus data; the `yfinance` / `ccxt`
 stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). `--trades` adds the trade
-list to each result (one row per trade with its direction and size: backtrader open, close, data, entry
-price, net pnl, bars, direction, largest size, average exit price, commission; freqtrade open, close, direction,
+list to each result (one row per trade with its direction and size: backtrader open, close, data, average entry
+price, net pnl, bars, direction, largest size, average exit price, commission, units in - size, prices and units from the trade's
+fills, which come with the orders, because backtrader reports a trade only when it opens and when it closes, never
+when a fill adds to it or reduces it [TRADE-FILLS]; a trade that backtrader reopens (it takes the last, closed trade
+of a data for the next fill) is one row per closed pass, with that pass's own net pnl and commission
+[REOPENED-TRADE], and a result whose trades went through 0 in one update - strategies sharing one data's position -
+counts them in `crossed_zero` [CROSSED-ZERO]; freqtrade open, close, direction,
 open and close rate, net profit, exit reason, pair, amount entered, filled entries and exits, the entry fills;
 backtesting.py and vectorbt their own trade tables), `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
 the equity at the last step of each UTC day).

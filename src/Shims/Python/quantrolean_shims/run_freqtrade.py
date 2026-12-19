@@ -27,8 +27,8 @@
 
 --lookahead N: every class that traded is analyzed again on N cut-off data sets, each ending on a candle with a signal
 of the full run ([SIGNAL-CUTS]), and its signals compared with the full run's (lookahead_check, [LOOKAHEAD]); the
-result names the cuts and candles whose signals differ. random and
-numpy.random are seeded with 0 before every analysis, with or without the option.
+result names the cuts and candles whose signals differ. random,
+numpy.random and optuna's samplers are seeded with 0 ([SEEDED-DRAWS]) before every analysis, with or without the option.
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
@@ -47,7 +47,6 @@ import functools
 import importlib.util
 import json
 import os
-import random
 import sys
 import time
 import traceback
@@ -71,7 +70,7 @@ from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
+from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, preload, repo_modules, repo_sources,
                                              source_spec, user_data, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
@@ -197,8 +196,7 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         stage = "data"
         df = bars.frame(pair, tf)
         stage = "analyze"
-        random.seed(0)   # [LOOKAHEAD] the same draws as each cut's analysis
-        np.random.seed(0)
+        seed_draws()   # [LOOKAHEAD] the same draws as each cut's analysis [SEEDED-DRAWS]
         adf = analyze(strategy, df, pair)
         state = _state(strategy)   # [STATE-LOOKAHEAD] before the backtest's callbacks touch it
         dp._set_cached_df(pair, tf, adf)
@@ -334,8 +332,7 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
             _h._loader = loader
             s.dp = dp
             s.ft_bot_start()
-            random.seed(0)
-            np.random.seed(0)
+            seed_draws()  # [SEEDED-DRAWS]
             cut = analyze(s, df.iloc[:k].reset_index(drop=True), pair)
             state_cut = _state(s)
         except BaseException as e:  # noqa: BLE001 - a strategy that cannot be analyzed on fewer candles
