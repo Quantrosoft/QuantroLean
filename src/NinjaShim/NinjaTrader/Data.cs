@@ -103,7 +103,17 @@ namespace NinjaTrader.Data
       public double GetLow(int barIndex)    => Low.GetValueAt(barIndex);
       public double GetClose(int barIndex)  => Close.GetValueAt(barIndex);
       public long   GetVolume(int barIndex) => (long)Volume.GetValueAt(barIndex);
-      public DateTime GetTime(int barIndex) => Time.GetValueAt(barIndex);
+      /// <summary>[BARS-GETTIME-SCRIPT-TIME] The bar time as the strategy reads it in Time (PC wall time, Kind
+      /// Unspecified, when the series has local bar times), the zone GetBar takes. Measured on a market replay
+      /// (GetTimeProbe): GetTime(CurrentBar) equals Time[0], GetTime(CurrentBar - 1) Time[1], GetTime(0) Time[CurrentBar],
+      /// all Kind Unspecified, and GetBar(Time[0]) is CurrentBar, on bars 0-3, 100 and three session starts. Before,
+      /// the shim gave the stored UTC time with Kind Utc, and a strategy converting it from the general options' zone
+      /// threw (1 corpus file, `TimeZoneInfo.ConvertTime(Bars.GetTime(i), GeneralOptions.TimeZoneInfo, zone)`).</summary>
+      public DateTime GetTime(int barIndex)
+      {
+         var utc = Time.GetValueAt(barIndex);
+         return LocalWallTimes && !UtcFeed ? LocalWallTimeSeries.ToLocalWall(utc) : utc;
+      }
 
       /// <summary>[BAR-OPEN-QUOTE] The ask / bid of the bar's opening tick (absolute bar index). Measured on a replay
       /// of the platform (644 one-minute bars): in every bar one of the two equals the bar's open and the other lies

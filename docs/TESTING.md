@@ -854,7 +854,11 @@ subtract their exit seconds from the session end threw on every bar until they h
 without them 49988 instead of 49994 trades), a third logged that exception 97459 times. `Instrument.ToString()` is
 the full name and the exchange (`[INSTRUMENT-TOSTRING]`, measured for NQ: 'NQ ##-## Globex'; the corpus SPY gives
 'SPY Default'); before, it gave the type name, and a strategy that cuts it at its first space threw on each
-entry fill (190). `ActualSessionBegin` is the previous session end: the shim has no session begin. Check
+entry fill (190). `Bars.GetTime(index)` gives the bar time as `Time` does (`[BARS-GETTIME-SCRIPT-TIME]`, measured on
+a market replay: equal to `Time[0]`, `Time[1]` and `Time[CurrentBar]` for the same bar, Kind Unspecified, and
+`GetBar(Time[0])` is `CurrentBar`); before, it gave the stored UTC time with Kind Utc, and a strategy that converts it
+from the general options' zone threw on 97460 bars (now none).
+`ActualSessionBegin` is the previous session end: the shim has no session begin. Check
 with a strategy that prints, at the first bar of each session, the bar time, `ActualSessionBegin`/`End` with their
 Kind, `GetTradingDay` and the session end converted to the exchange zone the way Pivots does (SPY on a PC in Central European Time:
 bar 15:31, end 22:00, 15:59:59 exchange time on the bar's day). Scripts that test the time left in the session
