@@ -69,10 +69,12 @@ columns, default and short periods. The comparison checks result type, names, in
 group), raw 1-D signal arrays beside 2-D prices (numpy's rule: a row, which widens a one-column result) and
 `wrapper.shape` of a one-column result: trades, value, total profit, benchmark, shapes, warnings and errors
 equal. Random signals (`from_random_signals` with one or several `n` or probabilities, `vbt.RAND` / `RANDX` / `RANDNX` / `RPROB` / `RPROBX` / `RPROBNX` with their parameter columns, the accessor's `generate_random`, `generate_random_both` and `generate_random_exits` with waits, `until_next` and `skip_until_exit`, seeds given or from `set_seed`): the same signals as vectorbt draws them (its generator is numba's, seeded and drawn like numpy's legacy `RandomState`; `vectorbt/signals.py`). Indexing of indicator results (`[]` with full and partial column keys, `loc`, `iloc`, `xs`) and `merge_dicts`: the same results, and the same errors where the original refuses a selection (a scalar, one row of a 2-D result).
-- `nautilus_trader` against nautilus_trader 1.231.0 with the 29 probes in `quantrolean_shims/probes/nautilus`
-  (`compare.py` runs each on both and diffs the output): 13 print the same as the original line for line, among
+- `nautilus_trader` against nautilus_trader 1.231.0 with the 33 probes in `quantrolean_shims/probes/nautilus`
+  (`compare.py` runs each on both and diffs the output): 21 print the same as the original line for line, among
   them every indicator (spec29), TestClock timers and alerts (spec15), config classes (spec13), a strategy before
-  and after registration (spec27) and the end of a run (spec28); the differences of the other 16 are open.
+  and after registration (spec27), the strategy id and order id tag rules (spec30, spec31), the core callbacks of a
+  run (spec02), the volume of internal bars (spec32, spec33) and the end of a run (spec28); the differences of the
+  other 12 are open.
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in

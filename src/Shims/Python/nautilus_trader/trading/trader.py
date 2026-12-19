@@ -20,12 +20,16 @@
 # SOFTWARE.
 """nautilus_trader.trading.trader: the strategies and actors of one node.
 
-[TRADER] Measured on nautilus_trader 1.231.0 (spec27): a strategy without its own order id tag gets the next of
-000, 001, ... (the count of strategies added before it); a second strategy with an id already registered raises
-RuntimeError "Already registered a strategy with ID <id>, try specifying a different strategy ID."; actors start
-before strategies; strategy_ids() / actor_ids() are sorted; strategies() keeps the order they were added in."""
+[TRADER] Measured on nautilus_trader 1.231.0 (spec02, spec27, spec30, spec31): a strategy without its own order id tag
+gets the next of 000, 001, ... (the count of strategies added before it) and the id <part of its id before the first
+hyphen>-<tag> (a config strategy_id "Probe-001" becomes Probe-000, "A-B-C" A-000, "Mine" Mine-<tag>); a strategy with an
+id already registered raises RuntimeError "Already registered a strategy with ID <id>, try specifying a different
+strategy ID.", then one with an order id tag already in use "strategy `order_id_tag` conflict for '<tag>', explicitly
+define all `order_id_tag` values in your strategy configs"; actors start before strategies; strategy_ids() / actor_ids()
+are sorted; strategies() keeps the order they were added in."""
 from nautilus_trader.common.component import Component
 from nautilus_trader.common.enums import ComponentState
+from nautilus_trader.model.identifiers import StrategyId
 
 
 class Trader(Component):
@@ -80,11 +84,16 @@ class Trader(Component):
         return self._clock_factory() if self._clock_factory is not None else self._clock
 
     def add_strategy(self, strategy) -> None:
-        if strategy.order_id_tag == "None" and strategy.config.strategy_id is None:
-            strategy.change_order_id_tag(f"{len(self._strategies):03d}")
+        if strategy.order_id_tag == "None":
+            tag = f"{len(self._strategies):03d}"
+            strategy.change_order_id_tag(tag)
+            strategy.change_id(StrategyId(f"{strategy.id.value.partition('-')[0]}-{tag}"))
         if any(s.id == strategy.id for s in self._strategies):
             raise RuntimeError(f"Already registered a strategy with ID {strategy.id}, try specifying a different "
                                f"strategy ID.")
+        if any(s.order_id_tag == strategy.order_id_tag for s in self._strategies):
+            raise RuntimeError(f"strategy `order_id_tag` conflict for '{strategy.order_id_tag}', explicitly define "
+                               f"all `order_id_tag` values in your strategy configs")
         strategy.register(self._trader_id, self._portfolio, self._msgbus, self._cache, self._new_clock())
         self._strategies.append(strategy)
 

@@ -18,8 +18,9 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""black-box probe, part 23 (part 20 with the full, untruncated event texts): which price the maintenance margin uses, when it is recomputed, oversize orders vs free
-balance, fills when the book has a trade tick only (argv[1] = site)"""
+"""black-box probe, part 23 (part 20 with the full, untruncated event texts): which price the maintenance
+margin uses, when it is recomputed, oversize orders vs free balance, fills when the book has a trade tick only
+(argv[1] = site)"""
 import re
 import sys
 import warnings

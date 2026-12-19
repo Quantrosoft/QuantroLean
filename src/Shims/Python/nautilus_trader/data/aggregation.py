@@ -20,15 +20,16 @@
 # SOFTWARE.
 """nautilus_trader.data.aggregation: bars built inside the engine from quote or trade ticks.
 
-[AGGREGATION] Measured on nautilus_trader 1.231.0 (spec16, spec26, spec28): a time bar closes by a timer at its
-boundary (aligned to the epoch, days to midnight UTC); data at the boundary itself belongs to the bar that closes
-there; the first bar closes at the first boundary at or after the first update; an interval without updates gives a
-flat bar at the last close with volume 0; BID / ASK bars take the bid / ask price and size of the quotes, MID the mean
-price (one more decimal) and mean size, LAST the trade ticks; the volume is the sum of the sizes. Tick bars close at
-every step-th update, volume bars when the step's volume is full (a tick's size is split across bars)."""
+[AGGREGATION] Measured on nautilus_trader 1.231.0 (spec16, spec26, spec28, spec32, spec33): a time bar closes by a timer
+at its boundary (aligned to the epoch, days to midnight UTC); data at the boundary itself belongs to the bar that closes
+there; the first bar closes at the first boundary at or after the first update; an interval without updates gives a flat
+bar at the last close with volume 0; BID / ASK bars take the bid / ask price and size of the quotes, MID the mean price
+(one more decimal) and mean size, LAST the trade ticks; the volume is the exact sum of the sizes, rounded half away from
+zero to the instrument's size precision when the bar is built (MID too: 1.5 + 1.5 give 3). Tick bars close at every
+step-th update, volume bars when the step's volume is full (a tick's size is split across bars)."""
 from nautilus_trader.model.data import Bar
 from nautilus_trader.model.enums import BarAggregation, PriceType
-from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.model.objects import FIXED_SCALAR, Price, Quantity, _round_raw
 
 _UNIT_NS = {BarAggregation.MILLISECOND: 1_000_000, BarAggregation.SECOND: 1_000_000_000,
             BarAggregation.MINUTE: 60_000_000_000, BarAggregation.HOUR: 3_600_000_000_000,
@@ -39,13 +40,19 @@ class BarBuilder:
     def __init__(self, instrument, bar_type):
         self._bar_type = bar_type
         self.price_precision = instrument.price_precision + (1 if bar_type.spec.price_type == PriceType.MID else 0)
-        self.size_precision = instrument.size_precision + (1 if bar_type.spec.price_type == PriceType.MID else 0)
+        self.size_precision = instrument.size_precision   # [MID-VOLUME] a MID bar's volume too (spec32)
         self.initialized = False
         self.ts_last = 0
         self.count = 0
         self._last_close = None
         self._open = self._high = self._low = self._close = None
-        self.volume = Quantity.zero(self.size_precision)
+        self._volume_raw = 0   # exact sum of the sizes in fixed-point raw units, rounded only when read
+
+    @property
+    def volume(self) -> Quantity:
+        """[MID-VOLUME] the exact sum rounded half away from zero to the size precision (spec32: MID sizes 1.5 + 1.5
+        give 3, 0.5 + 0.5 give 1, 1 + 3.5 give 5)"""
+        return Quantity.from_raw(_round_raw(self._volume_raw, self.size_precision), self.size_precision)
 
     def set_partial(self, partial_bar) -> None:
         pass
@@ -61,15 +68,13 @@ class BarBuilder:
         elif price < self._low:
             self._low = price
         self._close = price
-        self.volume = Quantity.from_raw(self.volume.raw + size.raw, self.size_precision) \
-            if size.precision == self.size_precision else Quantity(self.volume.as_double() + size.as_double(),
-                                                                   self.size_precision)
+        self._volume_raw += size.raw
         self.count += 1
         self.ts_last = ts_event
 
     def reset(self) -> None:
         self._open = self._high = self._low = None
-        self.volume = Quantity.zero(self.size_precision)
+        self._volume_raw = 0
         self.count = 0
 
     def build_now(self) -> Bar:
@@ -132,15 +137,13 @@ class TickBarAggregator(BarAggregator):
 
 class VolumeBarAggregator(BarAggregator):
     def _apply(self, price, size, ts: int) -> None:
-        step = float(self.bar_type.spec.step)
-        left = size.as_double()
-        prec = self._builder.size_precision
+        step_raw = int(self.bar_type.spec.step) * FIXED_SCALAR   # in raw units, exact
+        left = size.raw
         while left > 0:
-            room = step - self._builder.volume.as_double()
-            part = min(left, room)
-            self._builder.update(price, Quantity(part, prec), ts)
-            left = round(left - part, prec)
-            if self._builder.volume.as_double() >= step:
+            part = min(left, step_raw - self._builder._volume_raw)
+            self._builder.update(price, Quantity.from_raw(part, size.precision), ts)
+            left -= part
+            if self._builder._volume_raw >= step_raw:
                 self._handler(self._builder.build_now())
 
 

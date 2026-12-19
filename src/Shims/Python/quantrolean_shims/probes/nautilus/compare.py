@@ -25,7 +25,9 @@
                       [--out <folder for the .out and .diff files>] [spec numbers ...]
 
 Each probe gets the folder as argv[1] and puts it first on sys.path. Masked before the diff: UUIDs, trade-id hex,
-wall-clock order-id stamps, object addresses and pandas warnings. Exit code 0 when every probe is SAME."""
+wall-clock order-id stamps, object addresses, pandas deprecation warnings with their source line (the original's
+own pandas calls raise some), and "cyfunction" (how a compiled function prints). Exit code 0 when every probe is
+SAME."""
 import argparse
 import difflib
 import glob
@@ -44,11 +46,18 @@ MASKS = [(re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 def clean(text: str) -> list:
     out = []
+    skip_source = False
     for line in text.replace("\r\n", "\n").split("\n"):
         if "Warning" in line and ("Pandas" in line or "Deprecat" in line or "FutureWarning" in line):
+            skip_source = True   # the warning's source line follows, indented
             continue
+        if skip_source and line.startswith("  "):
+            skip_source = False
+            continue
+        skip_source = False
         if line.strip() in ("engine.run()",) or line.startswith("  engine.run"):
             continue
+        line = line.replace("<cyfunction ", "<function ")   # a compiled function prints as cyfunction
         for rx, rep in MASKS:
             line = rx.sub(rep, line)
         out.append(line)

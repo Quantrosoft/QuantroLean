@@ -170,7 +170,7 @@ class SimulatedExchange:
         self._total = {}
         for m in self.starting_balances:
             self._total[m.currency] = m.as_decimal()
-        state = self._state(0)
+        state = self._state(self._clock.timestamp_ns())   # measured (spec20): the first event carries the run start
         account = AccountFactory.create(state)
         if self.account_type == AccountType.MARGIN:
             account.set_default_leverage(self.default_leverage)

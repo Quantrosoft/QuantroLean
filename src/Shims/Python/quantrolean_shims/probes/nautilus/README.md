@@ -31,6 +31,8 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec27 | a strategy / actor before and after registration |
 | spec28 | clock in on_start, orders from on_stop, cancel_all_orders / close_all_positions, end of run |
 | spec29 | every indicator: 45 bars, 12 quotes, 12 trades, every public attribute after each step |
+| spec30, spec31 | strategy_id and order id tag before and after add_strategy, duplicates, change_order_id_tag |
+| spec32, spec33 | volume and close of internal MID / BID / ASK bars, rounding of half sizes |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.

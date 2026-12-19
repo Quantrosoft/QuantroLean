@@ -165,8 +165,8 @@ class Strategy(_Commands, Actor):
         super().__init__()
         self.config = config
         self.order_id_tag = str(config.order_id_tag)
-        sid = config.strategy_id
-        self._component_id = StrategyId(str(sid)) if sid is not None else \
+        sid = config.strategy_id   # [STRATEGY-ID] a given strategy_id gets "-<order id tag>" appended
+        self._component_id = StrategyId(f"{sid}-{self.order_id_tag}") if sid is not None else \
             StrategyId(f"{type(self).__name__}-{self.order_id_tag}")
         self.oms_type = _oms(config.oms_type)
         self.external_order_claims = list(config.external_order_claims or [])
@@ -182,8 +182,7 @@ class Strategy(_Commands, Actor):
         self._component_id = strategy_id
 
     def change_order_id_tag(self, order_id_tag: str) -> None:
-        self.order_id_tag = str(order_id_tag)
-        self._component_id = StrategyId(f"{type(self).__name__}-{self.order_id_tag}")
+        self.order_id_tag = str(order_id_tag)   # measured: the id stays as it is
 
     @property
     def is_exiting(self) -> bool:
