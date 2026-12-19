@@ -166,7 +166,7 @@ namespace QuantroLean.NinjaShim
                if (firstOfSession && ++_sessionFlags <= 6)
                   SessionTrace?.Invoke(
                      $"[BARSTYPE][SESSION] first bar of session #{_sessionFlags}: "
-                     + $"{_bars.GetTime(_mirrored - 1):u}  O={_bars.GetOpen(_mirrored - 1)} "
+                     + $"{_bars.Time.GetValueAt(_mirrored - 1):u}  O={_bars.GetOpen(_mirrored - 1)} "
                      + $"(boundary {_lastSessionEnd:u})");
                _bars.IsFirstBarOfSession = firstOfSession;
                onBarClosed();
@@ -327,7 +327,7 @@ namespace QuantroLean.NinjaShim
       {
          AppendBar(SnapToTickGrid(_shadow.GetOpen(idx)),  SnapToTickGrid(_shadow.GetHigh(idx)),
                    SnapToTickGrid(_shadow.GetLow(idx)),   SnapToTickGrid(_shadow.GetClose(idx)),
-                   _shadow.GetVolume(idx), _shadow.GetTime(idx),
+                   _shadow.GetVolume(idx), _shadow.Time.GetValueAt(idx),
                    SnapToTickGrid(_shadow.GetOpen(idx)), SnapToTickGrid(_shadow.GetOpen(idx)));   // no quote: its open
       }
 

@@ -42,8 +42,23 @@ namespace NinjaTrader.Data
       private DateTime ToScriptTime(DateTime utc)
          => ScriptTimes ? NinjaTrader.NinjaScript.LocalWallTimeSeries.ToLocalWall(utc) : utc;
 
-      public DateTime ActualSessionBegin { get => ToScriptTime(_beginUtc); set => _beginUtc = FromScriptTime(value); }
-      public DateTime ActualSessionEnd   { get => ToScriptTime(_endUtc); set => _endUtc = FromScriptTime(value); }
+      /// <summary>[SESSION-ITERATOR-FRESH] What a new iterator holds before its first GetNextSession, as measured on a
+      /// market replay (SessionInstrumentProbe: `new SessionIterator(Bars)` in DataLoaded and on bar 0): begin and end
+      /// both 1800-01-01 00:00:00, Kind Unspecified; `end.AddSeconds(-30)` is 1799-12-31 23:59:30 and throws nothing.
+      /// Before, the shim held DateTime.MinValue, and a strategy that subtracts its exit seconds from the session end
+      /// threw (2 corpus files).</summary>
+      internal static readonly DateTime NoSession = new DateTime(1800, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+
+      public DateTime ActualSessionBegin
+      {
+         get => _endUtc == default ? NoSession : ToScriptTime(_beginUtc);
+         set => _beginUtc = value == NoSession ? default : FromScriptTime(value);
+      }
+      public DateTime ActualSessionEnd
+      {
+         get => _endUtc == default ? NoSession : ToScriptTime(_endUtc);
+         set => _endUtc = value == NoSession ? default : FromScriptTime(value);
+      }
       public DateTime ActualTradingDayExchange { get; set; }
 
       public SessionIterator() { }

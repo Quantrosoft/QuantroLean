@@ -454,16 +454,19 @@ namespace QuantroLean.NinjaShim
          FinalisePendingEntries(_curTick);
       }
 
-      /// <summary>[ORDER-PRICE-TICK-GRID] The nearest tick as the double a price of the data has: computed in decimal,
-      /// because round(price / tick) * tick in double is one unit off for many prices of a tick size that is not a binary
-      /// fraction (696.68 at 0.01 gave 696.6800000000001; for SPY 1800 of the 15000 prices 600.00-749.99), and a sell
-      /// limit there did not fill on a trade at 696.68 - on the platform a limit filled at its tick (20 of 20).</summary>
+      /// <summary>[ORDER-PRICE-TICK-GRID] The nearest tick as the double a price of the data has (696.68 at 0.01, not
+      /// 696.6800000000001 as round(price / tick) * tick in double gives for many prices of a tick size that is not a
+      /// binary fraction; a sell limit there did not fill on a trade at 696.68 - on the platform a limit filled at its
+      /// tick, 20 of 20). Which tick: the rule of MasterInstrument.RoundToTickSize ([ROUND-TO-TICK]: price / tick
+      /// rounded in double, midpoints away from zero). Measured on a market replay (OrderMidpointProbe, NQ): six buy
+      /// limits at a half tick plus -3e-11 .. +1e-9 went to the price RoundToTickSize gave in 6 of 6 cases, two of them
+      /// down although their price read in 15 digits was the midpoint (26674.124999999989 -> 26674). Before, the shim
+      /// rounded in decimal of the price's 15 digits and put those two one tick up.</summary>
       private double OnTickGrid(double price)
       {
          double tick = DefaultInstrument?.MasterInstrument?.TickSize ?? 0;
          if (!RoundOrderPrices || tick <= 0 || double.IsNaN(price) || Math.Abs(price) >= FAR_PRICE) return price;
-         decimal t = (decimal)tick;
-         return (double)(Math.Round((decimal)price / t, MidpointRounding.AwayFromZero) * t);
+         return MasterInstrument.RoundToTick(price, tick);
       }
 
       /// <summary>[OTHER-INSTRUMENT-SERIES] The message of the first AddDataSeries this run refused (null: none); a host
@@ -1156,11 +1159,7 @@ namespace QuantroLean.NinjaShim
             // [QUOTE-DRIVEN] a quote-only stream has no Last to count - every
             // tick counts there (see QuoteDrivenExecution).
             if ((t.IsLast || QuoteDrivenExecution) && ++_warmupLastTicks >= 20)
-            {
-               _warmupGateOpen = true;
-               foreach (var s in _hosted)
-                  s.BarsRequiredToTrade = 1;
-            }
+               _warmupGateOpen = true;   // [BARS-REQUIRED-TO-TRADE] BarsRequiredToTrade is no longer set to 1 here
          }
          if (!SeriesWarmup && UnmanagedNt8Events && (PlaybackMode || LiveMode) && _warmupGateOpen)
          {
@@ -1280,7 +1279,7 @@ namespace QuantroLean.NinjaShim
             if (StopTraceEnabled && si == 0)
                DispatchTrace.Add(new DispatchRow {
                   TickUtc = t.Ts, BarIdx = closedCount,
-                  BarUtc  = closedCount >= 0 ? sek.bars.GetTime(closedCount) : default,
+                  BarUtc  = closedCount >= 0 ? sek.bars.Time.GetValueAt(closedCount) : default,
                   TickPx  = t.Price });
             foreach (var ns in _hosted)
             {
@@ -2364,6 +2363,30 @@ namespace QuantroLean.NinjaShim
          }
       }
 
+      /// <summary>[BARS-REQUIRED-TO-TRADE] As measured on a market replay (BarsRequiredProbe, real time): with
+      /// BarsRequiredToTrade 20 the value stayed 20 in every state and on every bar, OnBarUpdate ran from bar 0, and the
+      /// market entries of bars 5 and 10, their exits and a limit entry of bar 12 made no order and no order event; the
+      /// platform logged one line, at the first of them ("An order placed at ... has been ignored since the order was
+      /// submitted before the strategy property BarsRequiredToTrade had been met"); the entry of bar 22 filled. Here every
+      /// order method of a strategy (entries, exits, exits at a price, unmanaged orders) is ignored while its primary
+      /// series has fewer bars than BarsRequiredToTrade, with one line per strategy. Before, the shim set
+      /// BarsRequiredToTrade to 1 after the first 20 trade ticks (about bar 5 of 1-minute bars), so a strategy's own
+      /// `CurrentBar &lt; BarsRequiredToTrade` guard let it work from there, and it ignored no order. Which series counts
+      /// for a strategy with several series is not measured.</summary>
+      private bool BeforeBarsRequired(NinjaScriptBase from)
+      {
+         if (from == null) return false;   // the order methods' caller, a strategy
+         int bar = from.CurrentBars != null && from.CurrentBars.Length > 0 ? from.CurrentBars[0] : from.CurrentBar;
+         if (bar >= from.BarsRequiredToTrade) return false;
+         BarsRequiredOrdersIgnored++;
+         if (_barsRequiredLogged.Add(from))
+            WriteLine?.Invoke($"[SHIM][BARS-REQUIRED-TO-TRADE] {from.Name}: an order placed at {Now:yyyy-MM-dd HH:mm:ss} "
+                              + $"(bar {bar}) is ignored, BarsRequiredToTrade is {from.BarsRequiredToTrade}; later ones are not logged");
+         return true;
+      }
+      private readonly HashSet<object> _barsRequiredLogged = new();
+      public int BarsRequiredOrdersIgnored { get; private set; }
+
       private bool EntryBlocked(NinjaScriptBase from, bool isLong, string sig)
       {
          if (SeriesWarmup) { WarmupEntriesRefused++; return true; }
@@ -2442,6 +2465,7 @@ namespace QuantroLean.NinjaShim
       public Order ExitAtPrice(NinjaScriptBase from, bool exitsLong, bool isStop, double price, string signalName,
                                string fromEntrySignal, bool liveUntilCancelled)
       {
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          price = OnTickGrid(price);   // [ORDER-PRICE-TICK-GRID]
          foreach (var p in _openPositions.Values)
          {
@@ -2505,6 +2529,7 @@ namespace QuantroLean.NinjaShim
       public Order EnterLong(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterLongCallCount++;
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (EntryBlocked(from, isLong: true, sig)) return null;   // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: true);
@@ -2531,6 +2556,7 @@ namespace QuantroLean.NinjaShim
       public Order EnterShort(NinjaScriptBase from, int bip, int qty, string sig)
       {
          EnterShortCallCount++;
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (EntryBlocked(from, isLong: false, sig)) return null;  // NT8 EntriesPerDirection / EntryHandling of the strategy
          CloseOpposite(from, bip, enteringLong: false);
@@ -2825,6 +2851,7 @@ namespace QuantroLean.NinjaShim
                                    string oco = null, bool raiseOrderEvents = false, bool isStop = false,
                                    bool liveUntilCancelled = true, int bip = 0, bool isMit = false)
       {
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          limitPrice = OnTickGrid(limitPrice);   // [ORDER-PRICE-TICK-GRID]
          qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (!raiseOrderEvents && !liveUntilCancelled)
@@ -3207,6 +3234,7 @@ namespace QuantroLean.NinjaShim
 
       public Order ExitLong(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          if (string.IsNullOrEmpty(fes) && FindOpenSignal(isLong: true).Length > 0)
          {
             // NT8: an exit without fromEntrySignal closes the whole long position, every entry of it
@@ -3267,6 +3295,7 @@ namespace QuantroLean.NinjaShim
 
       public Order ExitShort(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          if (string.IsNullOrEmpty(fes) && FindOpenSignal(isLong: false).Length > 0)
          {
             // NT8: an exit without fromEntrySignal closes the whole short position, every entry of it
@@ -3667,6 +3696,7 @@ namespace QuantroLean.NinjaShim
       public Order SubmitOrderUnmanaged(NinjaScriptBase from, int bip, OrderAction action, OrderType type,
                                         int qty, double limit, double stop, string oco, string sig)
       {
+         if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          limit = OnTickGrid(limit);   // [ORDER-PRICE-TICK-GRID] measured: 16 of 16 unmanaged prices on the nearest tick
          stop = OnTickGrid(stop);
          var order = new Order { OrderAction = action, OrderType = type, Quantity = qty,

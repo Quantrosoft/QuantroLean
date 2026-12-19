@@ -481,10 +481,10 @@ namespace QuantroLean.NinjaHost
             if (_leanBarQueue.Count == 0)
                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
                   "[NINJAHOST][VERIFY-BARS] the shim closed bar {0} (end {1:yyyy-MM-dd HH:mm:ss}Z), Lean's consolidator "
-                  + "has no bar for it. No fallback.", i, _bars.GetTime(i)));
+                  + "has no bar for it. No fallback.", i, _bars.Time.GetValueAt(i)));
             var lean = _leanBarQueue.Dequeue();
             var leanEndUtc = lean.EndTime.ConvertToUtc(_security.Exchange.TimeZone);
-            var shimEnd = _bars.GetTime(i);
+            var shimEnd = _bars.Time.GetValueAt(i);
             bool timeSame = _barsSpec.Type == NinjaTrader.Data.BarsPeriodType.Tick || shimEnd == leanEndUtc;
             if (!timeSame
                 || _bars.GetOpen(i) != (double)lean.Open || _bars.GetHigh(i) != (double)lean.High

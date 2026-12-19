@@ -180,6 +180,16 @@ namespace NinjaTrader.NinjaScript.Indicators
                              && !followStrategy;
          if (formingBlind && target > hostBars.Count - 2)
             target = hostBars.Count - 2;
+         // [CATCHUP-HOST-ANCHOR] the host bars' Open/High/Low/Close/Volume/Time are held at the bar being computed
+         // during every drive, not only the input: a catch-up over past bars read High[0] / Low[0] (and Typical /
+         // Median / Weighted, which are made of them) of the last bar. Check (LateHostCheck: one indicator made in
+         // DataLoaded, the same one first on bar 300): High - Low equal on 15 of 301 bars, SMA(Typical, 14) on 0 of
+         // 301 and then on 0 of 97163 later bars (its running sum kept the wrong values), CCI(14) on 1 of 301 and 0
+         // later, ATR(5) on 0 of 301. An outer catch-up holding the host bars at a past bar limits the target to that
+         // bar, as for the input above; after the drive the host bars get their anchor back.
+         int hostAnchor = hostBars != null ? ((IAnchorableSeries)hostBars.Close).AnchorIndex : -1;
+         if (hostAnchor >= 0 && hostAnchor < target)
+            target = hostAnchor;
          bool needDrive = _lastDrivenBar < target;
          if (_formingSlot && (needDrive || !formingBlind))
          {
@@ -237,7 +247,7 @@ namespace NinjaTrader.NinjaScript.Indicators
                   BarsInProgress = 0;
                   CurrentBar     = _lastDrivenBar;
                   anchorable?.SetAnchor(_lastDrivenBar);
-                  if (formingBlind) hostBars.SetSeriesAnchors(_lastDrivenBar);   // [FORMING-BLIND]
+                  hostBars?.SetSeriesAnchors(_lastDrivenBar);   // [FORMING-BLIND], [CATCHUP-HOST-ANCHOR]
                   IsFirstTickOfBar = true;    // [HOSTED-CALCULATE-VISIBLE] first drive of this bar
                   try { OnBarUpdate(); }
                   catch (System.Exception ex) { _runtime?.LogShimError(this, "Indicator.OnBarUpdate", ex); }
@@ -248,7 +258,8 @@ namespace NinjaTrader.NinjaScript.Indicators
             {
                if (inputAnchor >= 0) anchorable?.SetAnchor(inputAnchor);   // [NESTED-CATCHUP]
                else anchorable?.ClearAnchor();
-               if (formingBlind) hostBars.ClearSeriesAnchors();   // [FORMING-BLIND]
+               if (hostAnchor >= 0) hostBars.SetSeriesAnchors(hostAnchor);   // [CATCHUP-HOST-ANCHOR]
+               else hostBars?.ClearSeriesAnchors();                         // [FORMING-BLIND]
             }
             // [INDICATOR-FORMING-SLOT] current up to the last finished bar and
             // a forming bar is mirrored: give it its slot (see above).

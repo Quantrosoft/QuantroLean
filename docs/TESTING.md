@@ -644,9 +644,9 @@ tick in 20 of 20 cases and a limit filled at that tick; stops and targets in tic
 replay measured the same for stops and targets in percent and currency mode, a percent trail stop, `ChangeOrder` of a
 managed order and the prices of `SubmitOrderUnmanaged`; these go on the grid as well, `ChangeOrder` of an unmanaged
 order (not measured) does not. Before, the shim kept the strategy's price, so an off-grid limit filled between two
-ticks. The tick is computed in decimal, so it is the double a price of the data has: `round(price / tick) * tick` in
-double put 696.68 at 696.6800000000001 (1800 of the 15000 SPY prices 600.00-749.99 one unit off), and a target
-there did not fill on a trade at 696.68) and `duplicate-series`
+ticks. The price is the double a price of the data has, by the rule of `RoundToTickSize` (`[ROUND-TO-TICK]` below):
+`round(price / tick) * tick` in double put 696.68 at 696.6800000000001 (1800 of the 15000 SPY prices 600.00-749.99 one
+unit off), and a target there did not fill on a trade at 696.68) and `duplicate-series`
 (`[DUPLICATE-SERIES]`: `AddDataSeries` with the primary's period, or a period added before, is a series of its own;
 measured on a replay of the platform with a 1-minute chart and `AddDataSeries(Minute, 1)`,
 `AddDataSeries(Instrument.FullName, Minute, 1)` and `AddDataSeries(Minute, 5)`, `BarsArray.Length` was 4 and every
@@ -847,7 +847,14 @@ on them are no longer left without them. A script's own `SessionIterator` takes 
 the script reads its bar times (`[SESSION-SCRIPT-TIMES]`: PC wall time, Kind Unspecified, when the series has local
 bar times; it took them as UTC and gave the session end in UTC, so Pivots, which converts the session end from the
 general options' zone to the exchange zone, threw on every new session); the shadow series of a hosted bars type is
-fed in UTC and stays in UTC. `ActualSessionBegin` is the previous session end: the shim has no session begin. Check
+fed in UTC and stays in UTC. A new `SessionIterator(Bars)` holds 1800-01-01 00:00:00 (Kind Unspecified) as begin and
+end until its first `GetNextSession` (`[SESSION-ITERATOR-FRESH]`, measured on a market replay in DataLoaded and on bar
+0; `end.AddSeconds(-30)` gives 1799-12-31 23:59:30); before, it held `DateTime.MinValue`, and two corpus files that
+subtract their exit seconds from the session end threw on every bar until they had a session (389 exceptions;
+without them 49988 instead of 49994 trades), a third logged that exception 97459 times. `Instrument.ToString()` is
+the full name and the exchange (`[INSTRUMENT-TOSTRING]`, measured for NQ: 'NQ ##-## Globex'; the corpus SPY gives
+'SPY Default'); before, it gave the type name, and a strategy that cuts it at its first space threw on each
+entry fill (190). `ActualSessionBegin` is the previous session end: the shim has no session begin. Check
 with a strategy that prints, at the first bar of each session, the bar time, `ActualSessionBegin`/`End` with their
 Kind, `GetTradingDay` and the session end converted to the exchange zone the way Pivots does (SPY on a PC in Central European Time:
 bar 15:31, end 22:00, 15:59:59 exchange time on the bar's day). Scripts that test the time left in the session
@@ -906,7 +913,15 @@ no message, the entry stayed open; `ExitShort` is built the same way, not measur
 `BarsRequiredToPlot` is 20 unless the script assigns it (`[BARS-REQUIRED-TO-PLOT]`, measured on a market replay: the
 stock SMA and EMA, which do not assign it, read 20 in every state, made by a strategy or added with
 `AddChartIndicator`); before it was 0, and an indicator guarded with `CurrentBar < BarsRequiredToPlot` read two bars
-back on its second bar and threw. `CloseStrategy(signalName)` (`[CLOSE-STRATEGY]`) ends the strategy as measured on
+back on its second bar and threw. `BarsRequiredToTrade` keeps the value the strategy sets, and every order the
+strategy places while its primary series has fewer bars is ignored (`[BARS-REQUIRED-TO-TRADE]`, measured on a market
+replay: with 20, OnBarUpdate ran from bar 0, market entries and exits of bars 5 and 10 and a limit entry of bar 12 made
+no order and no order event, the platform logged one line at the first of them, the entry of bar 22 filled); before,
+the shim set it to 1 after the first 20 trade ticks. Check with 30 corpus files that read it: 23 unchanged; 5 lose
+exactly the trades entered before it (11, 5, 3, 2 and 1; MomentumScalper sets 50), one of them also has a profit
+target on a half tick one tick further (the order price rule above); in one the first entry, a limit of bar 9, is gone
+and a later limit fills instead; one changes by `[CATCHUP-HOST-ANCHOR]`.
+`CloseStrategy(signalName)` (`[CLOSE-STRATEGY]`) ends the strategy as measured on
 market replays: inside the call its working orders are cancelled (it sees each cancellation; per position stop
 CancelPending, target CancelPending, CancelSubmitted, Cancelled, then stop CancelSubmitted, Cancelled), State becomes Terminated
 and the call returns with the position unchanged; no bar or other event reaches it again. Flat, nothing more happens;
@@ -920,8 +935,10 @@ the quotient price / tick in double is rounded half away from zero, and the resu
 price (696.68 for 696.68 and 696.683). A midpoint goes by that double quotient: 696.685 goes up to 696.69,
 690.56499999999994 (the double of 690.565) down to 690.56. The shim gives the platform's double in 110 of 110 cases; its
 old rule (`round(price / tick) * tick` in double) differed in 85, the order price rule (in decimal of the price's
-15 digits) in 14, all of them prices just below a midpoint. Order prices keep the decimal rule: the replays put them
-on the nearest tick 0.52 ticks off the grid, where both rules agree; a price on a midpoint is not measured for orders.
+15 digits) in 14, all of them prices just below a midpoint. Order prices go by the same rule: on a replay six buy
+limits at a half tick plus -3e-11 .. +1e-9 (NQ) were submitted at the price `RoundToTickSize` gave in 6 of 6 cases,
+two of them down although their 15 digits read as the midpoint (26674.124999999989 to 26674); all six filled at those
+limits. Before, the order rule (decimal of the 15 digits) put those two one tick up.
 The platform's `RoundDownToTickSize` drops a price on the
 grid one tick for tick sizes 0.01, 0.1 and 0.00005 (696.68 to 696.67); no corpus file calls it, the shim does not have
 it. A strategy that hosts an indicator which adds a series the strategy already has gets no third series: both see 2
@@ -944,6 +961,17 @@ first bar), now 97443 of 97443. Check with the corpus, 107 files that read plots
 10 of them keep their trades, the 2 using amaDHMA trade more (23237 to 25508, 25798 to 28855); 95 are unchanged; one
 still throws later in its bar (it reads `EMA(Close, 20)[5]` on bar 4). Non-plot series of an indicator are not hooked
 (not measured).
+`[CATCHUP-HOST-ANCHOR]`: while an indicator computes a bar, the Open, High, Low, Close, Volume and Time series of its
+bars are held at that bar, not only its input; an outer catch-up that holds them at a past bar limits an inner
+indicator to that bar. Check with a strategy that makes the same indicator in DataLoaded and first on bar 300, with
+the plots High - Low, CCI(14), SMA(Typical, 14) and ATR(5): before, 15, 1, 0 and 0 of the 301 values of bars 0-300
+were equal, and CCI and SMA(Typical) stayed off on all 97163 later bars (the SMA's running sum kept the wrong values,
+an SMA over Typical inside a CCI threw "Lookback outside the series" in 2 corpus files); now 301 of 301 and 97163 of
+97163 in every plot. An indicator on another bar series (`SMA(BarsArray[3], 10)`) read that series' last close on
+every bar it caught up. Check with the corpus, 107 files against the check before this change: 97 unchanged, 2
+changed by `[UNREALIZED-UNITS]`, 7 create ADX, DM or ATR after the first bar and trade a little differently (e.g. 258 to
+259 trades, 150 to 148), one uses `SMA(BarsArray[3], ...)` (67 to 69); of 4 more files the one whose CCI threw trades
+42 times instead of 23.
 `[UNREALIZED-UNITS]`: `Position.GetUnrealizedProfitLoss(unit, price)` in every unit, as measured on a market replay
 (NQ, tick 0.25, point value 20): Points is the profit of one contract in price units, Ticks those points in ticks with
 an exact half going down (5 of 5 halves: 0.5 to 0, -34.5 to -35, -57.5 to -58, -88.5 to -89, -90.5 to -91), Currency

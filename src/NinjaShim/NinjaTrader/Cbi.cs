@@ -406,6 +406,12 @@ namespace NinjaTrader.Cbi
       public string MasterInstrument_Name { get; set; }
       public MasterInstrument MasterInstrument { get; set; }
       public Exchange Exchange { get; set; }
+
+      /// <summary>[INSTRUMENT-TOSTRING] The full name and the exchange, as measured on a market replay
+      /// (SessionInstrumentProbe, NQ: 'NQ ##-## Globex' for FullName 'NQ ##-##' and Exchange Globex). Before, the
+      /// shim gave the type name, and a strategy that cuts the name at its first space threw (1 corpus file). Not
+      /// measured: an instrument that is not a future.</summary>
+      public override string ToString() => FullName + " " + Exchange;
    }
 
    public class MasterInstrument
