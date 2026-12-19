@@ -159,6 +159,7 @@ class _Stats(bt.Analyzer):
         self.reported = {}       # trade ref -> (pnlcomm, commission) at its last close
         self.crossed_zero = 0    # updates that took a trade through 0 without closing it [CROSSED-ZERO]
         self.orders = Counter()
+        self.seen = {}           # id -> order / trade notification already counted [NOTIFIED-ONCE]
 
     def next(self):
         self.values.append(float(self.strategy.broker.getvalue()))
@@ -166,8 +167,11 @@ class _Stats(bt.Analyzer):
 
     def _fill(self, key, size, price):
         """one fill of the trade on key, as Trade.update counts it: a larger absolute size adds, any other change
-        reduces at this price; back to 0 closes the trade"""
-        st = self.open_fills.setdefault(key, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        reduces at this price; back to 0 closes the trade.
+        [EXACT-SIZES] Sizes are added in their own type, as Trade.update adds them: an int stake stays an int. As
+        floats, sizes past 2**53 lose their last digits and the sum misses the 0 at which backtrader's trade
+        closes (7a22e8fef553: a stake that grows with the account value reaches -4.0e16 units by order 118)."""
+        st = self.open_fills.setdefault(key, [0, 0, 0, 0.0, 0, 0.0])
         old = st[0]
         st[0] = old + size
         if old and st[0] and (old > 0) != (st[0] > 0):
@@ -183,10 +187,24 @@ class _Stats(bt.Analyzer):
             st[4] += abs(size)
             st[5] += abs(size) * price
         if old and not st[0]:
-            self.closed_fills.setdefault(key, []).append((st[1], st[3] / st[2], st[5] / st[4], st[2]))
+            self.closed_fills.setdefault(key, []).append((float(st[1]), st[3] / st[2], st[5] / st[4],
+                                                          float(st[2])))
             del self.open_fills[key]
 
+    def _first_time(self, note) -> bool:
+        """[NOTIFIED-ONCE] True the first time this notification object arrives. A strategy that defines its own
+        clear() replaces Strategy.clear, which empties the notification queues after each step (strategy.py _next),
+        so every later step hands the same order and trade notifications out again - measured on the original
+        backtrader 1.9.78.123 (93d89cb8ae1e: order 1 Submitted / Accepted / Completed again on the next bar, the
+        trade's open notice again before its close). The queue keeps them alive, so their ids stay unique."""
+        if id(note) in self.seen:
+            return False
+        self.seen[id(note)] = note
+        return True
+
     def notify_order(self, order):
+        if not self._first_time(order):
+            return
         if order.status not in (order.Submitted, order.Accepted):
             self.orders[order.getstatusname()] += 1
         if not order.executed.size:
@@ -197,12 +215,12 @@ class _Stats(bt.Analyzer):
             if bit is None:
                 break
             if bit.closed:
-                self._fill(key, float(bit.closed), float(bit.price))
+                self._fill(key, bit.closed, float(bit.price))
             if bit.opened:
-                self._fill(key, float(bit.opened), float(bit.price))
+                self._fill(key, bit.opened, float(bit.price))
 
     def notify_trade(self, trade):  # a copy of the trade, when it opens and when it closes
-        if trade.isclosed:
+        if self._first_time(trade) and trade.isclosed:
             queue = self.closed_fills.get((id(trade.data), trade.tradeid))
             if not queue:
                 raise RuntimeError(f"[TRADE-FILLS] trade {trade.ref} closed without the fills that closed it")

@@ -411,17 +411,21 @@ def call_literals(tree, name: str, env: dict) -> tuple:
     return pos, kw
 
 
+REQUIRED = object()   # a config field without a default (struct_fields), its own marker
+
+
 def struct_fields(cfg_cls):
-    """(name, annotation text, default or NODEFAULT) of a config's fields, without resolving the annotations (a file
+    """(name, annotation text, default or REQUIRED) of a config's fields, without resolving the annotations (a file
     may annotate with names it never imports)"""
-    import msgspec
     names, defaults = cfg_cls.__struct_fields__, cfg_cls.__struct_defaults__
     ann = {}
     for k in reversed(cfg_cls.__mro__):
         ann.update(vars(k).get("__annotations__", {}))
     first_default = len(names) - len(defaults)
     for i, name in enumerate(names):
-        d = defaults[i - first_default] if i >= first_default else msgspec.NODEFAULT
+        d = defaults[i - first_default] if i >= first_default else REQUIRED
+        if type(d).__name__ == "NoDefaultType":   # a required field of a kw_only config, between fields with defaults
+            d = REQUIRED
         if type(d).__name__ == "Factory":
             d = d.factory()
         a = ann.get(name, "")
@@ -510,12 +514,11 @@ def bar_type_value(default, has_default: bool, ftype_low: str, many: bool, uni: 
 
 def make_config(cfg_cls, uni: Universe, text: str, tree, env: dict):
     """(config, missing required fields, fields taken from the file)"""
-    import msgspec
     kwargs, missing, taken = {}, [], []
     _, from_file = call_literals(tree, cfg_cls.__name__, env)
     for name, ftype, d in struct_fields(cfg_cls):
         low, ftype_low = name.lower(), ftype.lower()
-        has_default = d is not msgspec.NODEFAULT
+        has_default = d is not REQUIRED
         default = d if has_default else None
         many = isinstance(default, (list, tuple)) or "list" in ftype_low or "sequence" in ftype_low or \
             low in ("instruments", "instrument_ids")
