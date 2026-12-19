@@ -173,6 +173,11 @@ price, net pnl, bars, direction, largest size, average exit price, commission; f
 open and close rate, net profit, exit reason, pair, amount entered, filled entries and exits, the entry fills;
 backtesting.py and vectorbt their own trade tables), `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
 the equity at the last step of each UTC day).
+`run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
+cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
+column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
+that differ (a signal the backtest had and a live bot would not have - `scipy.signal.argrelextrema`, `shift(-n)`, a
+value of the whole frame such as `iloc[-1]`).
 With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original
 package, the backtrader / backtesting.py / vectorbt worker runs the file on the original instead, the same way
 on the same bars, for a differential test (the original vectorbt compiles with numba: the sandbox lets numba and

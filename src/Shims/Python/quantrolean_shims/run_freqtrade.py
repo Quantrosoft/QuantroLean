@@ -23,7 +23,11 @@
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
                                 [--trades] [--equity] [--max-bars 5000]
-                                [--modules <folder>]
+                                [--modules <folder>] [--lookahead N]
+
+--lookahead N: every class that traded is analyzed again on N cut-off data sets and its signals compared with the full
+run's (lookahead_check, [LOOKAHEAD]); the result names the cuts and candles whose signals differ. random and
+numpy.random are seeded with 0 before every analysis, with or without the option.
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
@@ -42,6 +46,7 @@ import functools
 import importlib.util
 import json
 import os
+import random
 import sys
 import time
 import traceback
@@ -64,7 +69,7 @@ from freqtrade.persistence import LocalTrade, PairLocks  # noqa: E402
 from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.freqtrade_engine import Engine, analyze  # noqa: E402
+from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, preload, repo_modules, repo_sources,
                                              source_spec, user_data, utf8_output)
@@ -191,6 +196,8 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         stage = "data"
         df = bars.frame(pair, tf)
         stage = "analyze"
+        random.seed(0)   # [LOOKAHEAD] the same draws as each cut's analysis
+        np.random.seed(0)
         adf = analyze(strategy, df, pair)
         dp._set_cached_df(pair, tf, adf)
         stage = "backtest"
@@ -198,6 +205,9 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         equity = eng.run(adf)
         res.update(stats(eng, equity, adf))
         res["status"] = "ok"
+        if ARGS.lookahead and res["trades"]:
+            stage = "lookahead"
+            res["lookahead"] = lookahead_check(cls, bars, pair, tf, run_dir, df, adf, ARGS.lookahead)
         if ARGS.equity:
             res["_equity"] = (adf["date"].values, equity)
         if want_trades:
@@ -209,6 +219,89 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         res["error"] = describe_exc(e)
     res["seconds"] = round(time.time() - t0, 2)
     return res
+
+
+SIGNAL_COLUMNS = ("enter_long", "exit_long", "enter_short", "exit_short", "enter_tag", "exit_tag")
+
+
+def _signals(frame: pd.DataFrame, cols: list) -> pd.DataFrame:
+    """the signal columns as the engine reads them: flags as numbers (NaN = 0), tags as text (NaN = "")"""
+    out = {}
+    for c in cols:
+        s = frame[c] if c in frame else pd.Series([np.nan] * len(frame), index=frame.index)
+        out[c] = s.fillna("").astype(str) if c.endswith("_tag") else pd.to_numeric(s, errors="coerce").fillna(0.0)
+    return pd.DataFrame(out).reset_index(drop=True)
+
+
+def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: pd.DataFrame, adf: pd.DataFrame,
+                    cuts: int) -> dict:
+    """[LOOKAHEAD] Does a signal of candle i depend on candles after i? The strategy is analyzed again, a fresh
+    instance with a fresh DataProvider each time, on the data as it stood at `cuts` moments spread over the run (the
+    candles up to the cut; every other timeframe and pair only with the candles closed by then, the cut candle's close)
+    - what a live bot would have had. Every signal column (enter / exit, long / short, tags) of every candle up to the
+    cut must equal the full run's: candle i's indicators may use candles 0..i only, so cutting the END changes no
+    earlier value. A difference is a signal the backtest had and the live bot would not have (shift(-n), a centred
+    window, a whole-frame max / mean / iloc[-1], an informative frame merged without its shift). random and
+    numpy.random are seeded with 0 before each analysis; a strategy that draws random numbers still differs.
+    freqtrade's own `lookahead-analysis` does the same with whole backtests over shortened time ranges."""
+    t0 = time.time()
+    cols = [c for c in SIGNAL_COLUMNS if c in adf]
+    full = _signals(adf, cols)
+    import freqtrade.data.history as _h
+    base = pd.Timedelta(minutes=_tf_minutes(tf))
+    start = int(class_value(cls, "startup_candle_count", 0) or 0) + 50
+    n = len(adf)
+    out = {"cuts": 0, "rows": 0, "cuts_differ": 0, "rows_differ": 0, "last_row_differ": 0, "errors": 0,
+           "first": None, "columns": cols}
+    if n - start < cuts * 2 or not cols:
+        out["skipped"] = f"{n} candles, startup {start - 50}, columns {cols}"
+        return out
+    for j in range(cuts):
+        k = start + (j + 1) * (n - start) // (cuts + 1)
+        close = adf["date"].iloc[k - 1] + base
+
+        def loader(p, t, _close=close):
+            f = bars.frame(p, t)
+            return f[f["date"] + pd.Timedelta(minutes=_tf_minutes(t)) <= _close].reset_index(drop=True)
+
+        try:
+            LocalTrade.reset_trades()
+            PairLocks.reset_locks()
+            cfg = config_for(cls, pair, tf, run_dir)
+            s = cls(cfg)
+            dp = DataProvider(cfg)
+            dp._set_loader(loader)
+            _h._loader = loader
+            s.dp = dp
+            s.ft_bot_start()
+            random.seed(0)
+            np.random.seed(0)
+            cut = analyze(s, df.iloc[:k].reset_index(drop=True), pair)
+        except BaseException as e:  # noqa: BLE001 - a strategy that cannot be analyzed on fewer candles
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            out["errors"] += 1
+            out.setdefault("error", f"{type(e).__name__}: {e}"[:300])
+            continue
+        a, b = full.iloc[:k], _signals(cut, cols)
+        diff = np.zeros(k, bool)
+        for c in cols:
+            diff |= (a[c].values != b[c].values)
+        out["cuts"] += 1
+        out["rows"] += k
+        if diff.any():
+            out["cuts_differ"] += 1
+            out["rows_differ"] += int(diff.sum())
+            out["last_row_differ"] += int(diff[-1])
+            if out["first"] is None:
+                i = int(np.argmax(diff))
+                c = next(c for c in cols if a[c].values[i] != b[c].values[i])
+                out["first"] = {"cut_candle": str(adf["date"].iloc[k - 1]), "candle": str(adf["date"].iloc[i]),
+                                "candles_before_cut": k - 1 - i, "column": c, "full": str(a[c].values[i]),
+                                "cut": str(b[c].values[i])}
+    _h._loader = bars.frame
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
 
 
 def leaf_classes(mod) -> list:
@@ -288,5 +381,6 @@ if __name__ == "__main__":
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
     ap.add_argument("--max-bars", type=int, default=5000)
+    ap.add_argument("--lookahead", type=int, default=0)  # [LOOKAHEAD] cuts per traded class, 0 = no check
     ARGS = ap.parse_args()
     main()
