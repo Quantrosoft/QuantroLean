@@ -25,8 +25,9 @@
                                 [--trades] [--equity] [--max-bars 5000]
                                 [--modules <folder>] [--lookahead N]
 
---lookahead N: every class that traded is analyzed again on N cut-off data sets and its signals compared with the full
-run's (lookahead_check, [LOOKAHEAD]); the result names the cuts and candles whose signals differ. random and
+--lookahead N: every class that traded is analyzed again on N cut-off data sets, each ending on a candle with a signal
+of the full run ([SIGNAL-CUTS]), and its signals compared with the full run's (lookahead_check, [LOOKAHEAD]); the
+result names the cuts and candles whose signals differ. random and
 numpy.random are seeded with 0 before every analysis, with or without the option.
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
@@ -199,6 +200,7 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         random.seed(0)   # [LOOKAHEAD] the same draws as each cut's analysis
         np.random.seed(0)
         adf = analyze(strategy, df, pair)
+        state = _state(strategy)   # [STATE-LOOKAHEAD] before the backtest's callbacks touch it
         dp._set_cached_df(pair, tf, adf)
         stage = "backtest"
         eng = Engine(strategy, pair, dp, tf)
@@ -207,7 +209,7 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         res["status"] = "ok"
         if ARGS.lookahead and res["trades"]:
             stage = "lookahead"
-            res["lookahead"] = lookahead_check(cls, bars, pair, tf, run_dir, df, adf, ARGS.lookahead)
+            res["lookahead"] = lookahead_check(cls, bars, pair, tf, run_dir, df, adf, ARGS.lookahead, state)
         if ARGS.equity:
             res["_equity"] = (adf["date"].values, equity)
         if want_trades:
@@ -233,8 +235,36 @@ def _signals(frame: pd.DataFrame, cols: list) -> pd.DataFrame:
     return pd.DataFrame(out).reset_index(drop=True)
 
 
+def _plain(v, depth: int = 0):
+    """a value as plain JSON data (flag, number, text, dicts and lists of them, two levels), else None"""
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, float, np.integer, np.floating)):
+        return float(v)
+    if isinstance(v, str):
+        return v
+    if depth < 2 and isinstance(v, dict):
+        out = {str(k): _plain(x, depth + 1) for k, x in v.items()}
+        return {k: x for k, x in out.items() if x is not None}
+    if depth < 2 and isinstance(v, (list, tuple)) and len(v) <= 1000:
+        return [_plain(x, depth + 1) for x in v]
+    return None
+
+
+def _state(strategy) -> dict:
+    """[STATE-LOOKAHEAD] the plain values the strategy keeps on itself (vars(), _plain), each as sorted JSON text -
+    what populate_* left there is what every callback of the backtest reads (leverage, custom_stake_amount,
+    custom_exit, adjust_trade_position ...)"""
+    out = {}
+    for k, v in vars(strategy).items():
+        p = _plain(v)
+        if p is not None:
+            out[k] = json.dumps(p, sort_keys=True, default=str)
+    return out
+
+
 def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: pd.DataFrame, adf: pd.DataFrame,
-                    cuts: int) -> dict:
+                    cuts: int, state_full: dict) -> dict:
     """[LOOKAHEAD] Does a signal of candle i depend on candles after i? The strategy is analyzed again, a fresh
     instance with a fresh DataProvider each time, on the data as it stood at `cuts` moments spread over the run (the
     candles up to the cut; every other timeframe and pair only with the candles closed by then, the cut candle's close)
@@ -243,7 +273,20 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
     earlier value. A difference is a signal the backtest had and the live bot would not have (shift(-n), a centred
     window, a whole-frame max / mean / iloc[-1], an informative frame merged without its shift). random and
     numpy.random are seeded with 0 before each analysis; a strategy that draws random numbers still differs.
-    freqtrade's own `lookahead-analysis` does the same with whole backtests over shortened time ranges."""
+    freqtrade's own `lookahead-analysis` does the same with whole backtests over shortened time ranges.
+    [SIGNAL-CUTS] The cuts are shared out evenly over the groups "candles with a signal in column c" (one group per
+    signal column with a signal: enter / exit, long / short) and "candles without any signal"; inside a group they
+    spread evenly, and each cut ends ON its candle. A look-ahead of one candle (shift(-1)) changes nothing but the
+    signal of the cut's LAST candle: a future condition that MAKES a signal shows on the signal candles of its column,
+    one that SUPPRESSES a signal on the candles without one. A cut at an arbitrary candle sees neither unless the full
+    run happens to signal there: a strategy that enters when the NEXT close is 0.2 % higher passed 8 cuts spread
+    evenly over 834,908 candles with 0 differences (92247c7); with these cuts 3 of 8 differ, and one that enters
+    unless the next close is higher differs in 1 of 8.
+    [STATE-LOOKAHEAD] The backtest analyzes the whole run ONCE, so a value populate_* keeps on the strategy (the ATR %
+    of the frame's last candle for leverage(), the last support level for adjust_trade_position()) is the run END's
+    value at every trade. Each cut's state (_state) is compared with the full run's: `state_differs` names the
+    attributes that differ in any cut. That is no proof by itself - whether a callback reads them is in the code - so
+    it is reported, not judged here."""
     t0 = time.time()
     cols = [c for c in SIGNAL_COLUMNS if c in adf]
     full = _signals(adf, cols)
@@ -252,12 +295,29 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
     start = int(class_value(cls, "startup_candle_count", 0) or 0) + 50
     n = len(adf)
     out = {"cuts": 0, "rows": 0, "cuts_differ": 0, "rows_differ": 0, "last_row_differ": 0, "errors": 0,
-           "first": None, "columns": cols}
+           "first": None, "columns": cols, "state_differs": [], "state_cuts_differ": 0}
+    state_keys = set()
     if n - start < cuts * 2 or not cols:
         out["skipped"] = f"{n} candles, startup {start - 50}, columns {cols}"
         return out
-    for j in range(cuts):
-        k = start + (j + 1) * (n - start) // (cuts + 1)
+    flags = [c for c in cols if not c.endswith("_tag")]
+    on = (full[flags].values[start:] != 0) if flags else np.zeros((n - start, 0), bool)
+    groups = [np.flatnonzero(on[:, i]) + start for i in range(len(flags))]
+    groups = [g for g in groups if len(g)]
+    n_signal_groups = len(groups)
+    quiet = np.flatnonzero(~on.any(axis=1)) + start
+    if len(quiet):
+        groups.append(quiet)
+    ends, signal_ends = set(), set()
+    for gi, g in enumerate(groups):
+        m = min(cuts // len(groups) + (1 if gi < cuts % len(groups) else 0), len(g))
+        picked = {int(g[(2 * j + 1) * len(g) // (2 * m)]) + 1 for j in range(m)}
+        ends |= picked
+        if gi < n_signal_groups:
+            signal_ends |= picked
+    ends = sorted(ends)
+    out["signal_cuts"] = len(signal_ends)
+    for k in ends:
         close = adf["date"].iloc[k - 1] + base
 
         def loader(p, t, _close=close):
@@ -277,6 +337,7 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
             random.seed(0)
             np.random.seed(0)
             cut = analyze(s, df.iloc[:k].reset_index(drop=True), pair)
+            state_cut = _state(s)
         except BaseException as e:  # noqa: BLE001 - a strategy that cannot be analyzed on fewer candles
             if isinstance(e, KeyboardInterrupt):
                 raise
@@ -289,6 +350,10 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
             diff |= (a[c].values != b[c].values)
         out["cuts"] += 1
         out["rows"] += k
+        differs = [name for name in set(state_full) | set(state_cut) if state_full.get(name) != state_cut.get(name)]
+        if differs:
+            out["state_cuts_differ"] += 1
+            state_keys.update(differs)
         if diff.any():
             out["cuts_differ"] += 1
             out["rows_differ"] += int(diff.sum())
@@ -300,6 +365,7 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
                                 "candles_before_cut": k - 1 - i, "column": c, "full": str(a[c].values[i]),
                                 "cut": str(b[c].values[i])}
     _h._loader = bars.frame
+    out["state_differs"] = sorted(state_keys)[:20]
     out["seconds"] = round(time.time() - t0, 2)
     return out
 

@@ -178,8 +178,12 @@ the equity at the last step of each UTC day).
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
-that differ (a signal the backtest had and a live bot would not have - `scipy.signal.argrelextrema`, `shift(-n)`, a
-value of the whole frame such as `iloc[-1]`).
+that differ (a signal the backtest had and a live bot would not have - `scipy.signal.argrelextrema`, `shift(-n)`,
+`np.gradient`, a value of the whole frame such as `iloc[-1]`). The cuts end on candles of the full run, shared out
+evenly over each signal column's candles and the candles without a signal ([SIGNAL-CUTS]): a one-candle look-ahead
+changes only the cut's last candle, so a cut elsewhere would not see it. `state_differs` names the plain values the
+strategy keeps on itself after populate_* that differ between a cut and the full run ([STATE-LOOKAHEAD]: the
+backtest analyzes once, so a callback that reads such a value reads the run end's value at every trade).
 With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original
 package, the backtrader / backtesting.py / vectorbt worker runs the file on the original instead, the same way
 on the same bars, for a differential test (the original vectorbt compiles with numba: the sandbox lets numba and
