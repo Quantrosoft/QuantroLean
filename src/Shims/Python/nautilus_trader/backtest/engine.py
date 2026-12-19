@@ -46,7 +46,7 @@ from nautilus_trader.backtest.config import BacktestEngineConfig  # noqa: F401  
 from nautilus_trader.backtest.exchange import SimulatedExchange
 from nautilus_trader.backtest.results import BacktestResult
 from nautilus_trader.cache.cache import Cache
-from nautilus_trader.common.component import LogGuard, Logger, MessageBus, TestClock
+from nautilus_trader.common.component import LogGuard, Logger, MessageBus, TestClock, _IdleTimeEventHandler
 from nautilus_trader.common.config import InvalidConfiguration
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.core.uuid import UUID4
@@ -351,10 +351,23 @@ class BacktestEngine:
         while queue and queue[0].event.ts_event <= limit:
             h = _heapq.heappop(queue)
             ts = h.event.ts_event
+            if type(h) is _IdleTimeEventHandler:
+                # [IDLE-TIMER] while its event would do nothing and no venue holds a command, the event and the
+                # timer's further events before the next other queued event (or the window's end) are skipped
+                t = h.timer
+                t.queued = False
+                if t.idle() and self._venues_idle():
+                    h.clock._skip_idle(t, min(queue[0].event.ts_event, limit + 1) if queue else limit + 1)
+                    self._make_timer_events(until_ns)
+                    continue
             self._set_time(ts)
             h.handle()
             self._process_venues(ts)
             self._make_timer_events(until_ns)
+
+    def _venues_idle(self) -> bool:
+        """no venue holds a command: processing the venues would do nothing ([IDLE-TIMER])"""
+        return all(not ex._queue for ex in self._venues.values())
 
     def _make_timer_events(self, until_ns: int) -> None:
         queue = self._timer_queue
@@ -488,6 +501,9 @@ class BacktestEngine:
         for ex in self._venues.values():
             ex.reset()
         self._accounts_ready = False
+        for h in self._timer_queue:
+            if type(h) is _IdleTimeEventHandler:
+                h.timer.queued = False
         self._timer_queue.clear()
         self._iteration = 0
         self._run_id = None

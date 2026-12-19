@@ -43,7 +43,8 @@ defines runs in a BacktestEngine of its own ("own" mode):
   SIM), BTCUSD / ETHUSD -> btcusdt_binance / ethusdt_binance, US500 / NAS100 -> equity(<symbol>, "SIM"). Each venue:
   NETTING, MARGIN account, 10000 of USDT when all its instruments are quoted in a stablecoin, else of USD (the
   account's base currency), no bar execution (the ticks below drive the matching).
-- Config: the class the strategy's __init__ annotates, else <Strategy>Config, else the file's StrategyConfig subclass
+- Config: the class the strategy's __init__ annotates (an __init__ inherited from the platform's Strategy takes an
+  unannotated config on either engine [INHERITED-INIT]), else <Strategy>Config, else the file's StrategyConfig subclass
   whose fields cover most of the config.<name> reads of the strategy, else StrategyConfig [CONFIG-BY-USE]. Every
   field keeps its default, except: a field named *instrument_id* keeps a default that is one of the run's
   instruments, else gets the main instrument (a list field a one-item list); a field named *bar_type* keeps a default
@@ -101,6 +102,7 @@ SHIM_ROOT = Path(__file__).resolve().parent.parent
 sys.path = [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent]  # no worker modules
 sys.path.insert(0, str(SHIM_ROOT))
 REFERENCE = os.environ.get("QL_NAUT_REFERENCE") or ""
+REAL_NAMES = str(Path(__file__).resolve().parent / "real_names" / "nautilus_trader.json")   # [REAL-NAMES]
 if REFERENCE:
     sys.path.insert(0, REFERENCE)
 sys.dont_write_bytecode = True
@@ -124,8 +126,8 @@ from nautilus_trader.trading.strategy import Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (seed_draws, add_libs, add_repo_modules, flush_equity,  # noqa: E402
-                                             install_missing_finder, preload, repo_modules, repo_sources,
-                                             source_spec, symbols_for, utf8_output)
+                                             install_missing_finder, load_real_names, preload, repo_modules,
+                                             repo_sources, source_spec, symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("nautilus_trader", "quantrolean_shims", "yfinance", "ccxt")
@@ -453,11 +455,20 @@ def config_reads(tree, cls) -> set:
     return out
 
 
+def init_params(cls) -> list:
+    """the parameters of a strategy class's __init__ after self (no *args, **kwargs). [INHERITED-INIT] the platform's
+    own Strategy.__init__, inherited unchanged, is (config=None) on either engine: the original's compiled one shows
+    only (self, /, *args, **kwargs) to inspect.signature, yet takes the config like the shim's"""
+    if cls.__init__ is Strategy.__init__:
+        return [inspect.Parameter("config", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=None)]
+    return [p for p in inspect.signature(cls.__init__).parameters.values()
+            if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+
+
 def config_class(cls, mod, tree):
     """[CONFIG-BY-USE] the config class of a strategy class (see the module docstring), or None for a strategy whose
     __init__ has no parameter that takes a config"""
-    params = [p for p in inspect.signature(cls.__init__).parameters.values()
-              if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+    params = init_params(cls)
     if not params:
         return None
     ann = params[0].annotation
@@ -540,8 +551,7 @@ def make_config(cfg_cls, uni: Universe, text: str, tree, env: dict):
 
 def new_strategy(cls, mod, uni: Universe, text: str, tree):
     """(strategy, missing, filled from the file)"""
-    params = [p for p in inspect.signature(cls.__init__).parameters.values()
-              if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+    params = init_params(cls)
     cfg_cls = config_class(cls, mod, tree)
     env = vars(mod)
     pos, kw = call_literals(tree, cls.__name__, env)
@@ -953,7 +963,8 @@ def main():
     sys.modules["yfinance"] = yfinance_module(prices)
     sys.modules["ccxt"] = ccxt_module(prices)
     sandbox.install(run_dir)
-    finder = install_missing_finder(ARGS.file)
+    # [REAL-NAMES] a shim run answers missing nautilus_trader modules as the original's run does
+    finder = install_missing_finder(ARGS.file, None if REFERENCE else load_real_names(REAL_NAMES))
     out["repo_modules"] = add_repo_modules(modules, finder)
     real_stdout = sys.stdout
     sys.stdout = _Capped(Path(run_dir) / "stdout.txt", 2_000_000)

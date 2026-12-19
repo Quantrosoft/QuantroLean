@@ -29,6 +29,9 @@ of the subscribed type into the cache at once (the first subscription's type); d
 snapshots are subscribed, depth when depth is subscribed, before the handlers run; each OrderBookDelta reaches
 on_order_book_deltas as OrderBookDeltas of one delta; a snapshot subscription sends the cache's book every interval
 from the subscription time on, skipped while the book has had no update (quotes and trades never update it).
+[IDLE-TIMER] that skipped stretch costs no time: the backtest loop jumps the snapshot timer over it while no venue
+holds a command (a 1-s snapshot timer over two years of quotes without a book: 63 million events, more than 600 s in
+a corpus run; nautilus_trader itself 118 s).
 [COMPOSITE-BARS] measured (spec35): one aggregator per STANDARD bar type - the first subscription decides what feeds
 it; a composite type A@B builds A from the bars of type B only (no ticks; a later plain subscription to A gets those
 bars and starts no tick aggregator); its bars carry A and go out on A's topic, which a subscription to A@B hears."""
@@ -126,6 +129,12 @@ class DataEngine(Component):
                     self._msgbus.publish(topic, book)
 
             self._clock.set_timer_ns(name, interval_ms * 1_000_000, 0, 0, snapshot, True, False)
+
+            def idle(iid=iid):
+                book = self._cache.order_book(iid)
+                return book is None or book.update_count == 0
+
+            self._clock._mark_idle(name, idle)   # [IDLE-TIMER] a book without an update sends nothing
 
     def request(self, request) -> None:
         self.request_count += 1

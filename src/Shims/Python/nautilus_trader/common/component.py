@@ -200,6 +200,17 @@ class TimeEventHandler:
         return f"TimeEventHandler(event={self.event!r})"
 
 
+class _IdleTimeEventHandler(TimeEventHandler):
+    """[IDLE-TIMER] the one queued event of a timer with an idle test; carries its clock and timer so the backtest
+    loop can skip the timer's events while they would do nothing"""
+    __slots__ = ("clock", "timer")
+
+    def __init__(self, event, handler, clock, timer):
+        super().__init__(event, handler)
+        self.clock = clock
+        self.timer = timer
+
+
 def _to_ns(value) -> int:
     if value is None:
         return 0
@@ -224,7 +235,7 @@ def _interval_ns(value) -> int:
 
 
 class _Timer:
-    __slots__ = ("name", "interval", "next_ns", "stop_ns", "callback", "alert")
+    __slots__ = ("name", "interval", "next_ns", "stop_ns", "callback", "alert", "idle", "queued")
 
     def __init__(self, name, interval, next_ns, stop_ns, callback, alert):
         self.name = name
@@ -233,6 +244,8 @@ class _Timer:
         self.stop_ns = stop_ns
         self.callback = callback
         self.alert = alert
+        self.idle = None      # [IDLE-TIMER] a test: True while an event of this timer would do nothing
+        self.queued = False   # [IDLE-TIMER] its one event is in the engine's queue
 
 
 class Clock:
@@ -333,10 +346,21 @@ class Clock:
     def cancel_timers(self) -> None:
         self._timers.clear()
 
-    def _due(self, to_time_ns: int) -> list:
-        """[TIMERS] the handlers of every event at or before to_time_ns, in (time, name) order; timers advance"""
+    def _due(self, to_time_ns: int, idle_one: bool = True) -> list:
+        """[TIMERS] the handlers of every event at or before to_time_ns, in (time, name) order; timers advance.
+        [IDLE-TIMER] with idle_one (the backtest loop) a timer with an idle test gives one event at a time - the next
+        one when none of it is queued - so the loop can skip its events while they would do nothing"""
         out = []
         for t in list(self._timers.values()):
+            if idle_one and t.idle is not None:
+                if t.queued or t.next_ns > to_time_ns:
+                    continue
+                out.append(_IdleTimeEventHandler(TimeEvent(t.name, UUID4(), t.next_ns, t.next_ns), t.callback, self, t))
+                t.queued = True
+                t.next_ns += t.interval
+                if t.stop_ns and t.next_ns > t.stop_ns:
+                    self._timers.pop(t.name, None)
+                continue
             while t.next_ns <= to_time_ns:
                 out.append(TimeEventHandler(TimeEvent(t.name, UUID4(), t.next_ns, t.next_ns), t.callback))
                 if t.alert:
@@ -353,6 +377,19 @@ class Clock:
         """the time of the earliest pending event, or None"""
         return min((t.next_ns for t in self._timers.values()), default=None)
 
+    def _mark_idle(self, name: str, idle) -> None:
+        """[IDLE-TIMER] give an internal timer (never a user's) the test idle(): True while its event does nothing"""
+        self._timers[name].idle = idle
+
+    def _skip_idle(self, t: _Timer, bound_ns: int) -> None:
+        """[IDLE-TIMER] move the idle timer t to its first event at or after bound_ns (its events before bound_ns
+        would do nothing); a timer whose stop time lies before that event ends"""
+        if self._timers.get(t.name) is not t or t.next_ns >= bound_ns:
+            return
+        t.next_ns += -(-(bound_ns - t.next_ns) // t.interval) * t.interval
+        if t.stop_ns and t.next_ns > t.stop_ns:
+            self._timers.pop(t.name, None)
+
 
 class TestClock(Clock):
     """a clock the engine moves"""
@@ -364,7 +401,7 @@ class TestClock(Clock):
     def advance_time(self, to_time_ns: int, set_time: bool = True) -> list:
         if to_time_ns < self._time_ns:
             raise ValueError("to_time_ns was < time_ns (not monotonic)")
-        handlers = self._due(to_time_ns)
+        handlers = self._due(to_time_ns, idle_one=False)
         if set_time:
             self._time_ns = int(to_time_ns)
         return handlers

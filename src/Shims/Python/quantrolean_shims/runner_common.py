@@ -25,6 +25,10 @@
   defined. Every name taken from it is a class that can be imported, subclassed and passed around; calling it,
   iterating it or indexing it raises MissingModuleError, which the runners report with the place "missing-module".
   Imports made by libraries are left alone, so their optional-dependency checks still see ImportError.
+- [REAL-NAMES] a package a shim stands in for (install_missing_finder(file, real) with the table load_real_names reads,
+  written by probes/<platform>/real_names.py from the original): a module of it the shim lacks is answered as the
+  corpus run of the original answers it - the original's import error where its import fails, else a placeholder
+  that gives only the original module's names (any other name raises ImportError as the original does).
 - live trading clients (LIVE_CLIENTS: MetaTrader5, ib_insync, alpaca ...): never the installed package, so no corpus
   file reaches a real terminal or account; the strategy gets a placeholder, a library sees ImportError.
 - repository modules (--modules <root> of the workers): <root>/<stem of the corpus file> holds the modules the file
@@ -39,9 +43,11 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -76,16 +82,21 @@ class _PlaceholderModule(types.ModuleType):
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
+        allowed = self.__dict__.get("_ql_names")
+        if allowed is not None and name not in allowed:   # [REAL-NAMES] only the original module's names
+            raise AttributeError(f"module '{self.__name__}' has no attribute '{name}'")
         return placeholder(f"{self.__name__}.{name}")
 
 
 class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     """last on sys.meta_path: answers imports of the strategy file nobody else can find (listed in `used`)"""
 
-    def __init__(self, file: str):
+    def __init__(self, file: str, real: dict | None = None):
         self.file = os.path.abspath(file)
         self.roots = []    # folders of the strategy's own repository modules (add_repo_modules)
         self.used = []
+        self.real = real or {}   # [REAL-NAMES] module -> {"package", "names"} or {"error", "msg"} of an original
+        self.real_tops = {m.split(".")[0] for m in self.real}
 
     def _from_strategy(self) -> bool:
         f = sys._getframe(2)
@@ -102,11 +113,43 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def find_spec(self, fullname, path=None, target=None):
         if not self._from_strategy():
             return None
+        if fullname.split(".")[0] in self.real_tops:
+            return self._real_spec(fullname)
+        return importlib.util.spec_from_loader(fullname, self, is_package=True)
+
+    def _real_spec(self, fullname):
+        """[REAL-NAMES] a module of a package whose original's table we hold, missing here: answered as the corpus
+        run of the original answers it under this same finder - a module that fails to import there (itself or an
+        ancestor) raises its error; a module of the original becomes a placeholder with only its names, a package
+        only where the original's is one; a module the original lacks the usual placeholder (the original's run
+        gets one too), except below a module that is no package there"""
+        parts = fullname.split(".")
+        for i in range(1, len(parts) + 1):
+            entry = self.real.get(".".join(parts[:i]))
+            if entry is not None and "error" in entry:
+                kind = getattr(builtins, entry["error"], None)
+                if not (isinstance(kind, type) and issubclass(kind, ImportError)):
+                    kind = ImportError
+                raise kind(entry["msg"])
+        entry = self.real.get(fullname)
+        if entry is not None:
+            return importlib.util.spec_from_loader(fullname, self, is_package=entry["package"])
+        parent = fullname.rpartition(".")[0]
+        up = self.real.get(parent)
+        if up is not None and not up.get("package"):
+            raise ModuleNotFoundError(f"No module named '{fullname}'; '{parent}' is not a package", name=fullname)
         return importlib.util.spec_from_loader(fullname, self, is_package=True)
 
     def create_module(self, spec):
         m = _PlaceholderModule(spec.name)
-        m.__path__, m.__all__ = [], []
+        entry = self.real.get(spec.name)
+        if entry is not None:   # [REAL-NAMES] the original module's names, a package only where it is one
+            m._ql_names = frozenset(entry["names"])
+            m.__all__ = list(entry["names"])
+            if entry["package"]:
+                m.__path__ = []
+        else:
+            m.__path__, m.__all__ = [], []
         self.used.append(spec.name)
         return m
 
@@ -143,8 +186,19 @@ class LiveClientFinder(importlib.abc.MetaPathFinder):
                                   name=fullname)
 
 
-def install_missing_finder(file: str) -> MissingFinder:
-    finder = MissingFinder(file)
+def load_real_names(path: str) -> dict:
+    """[REAL-NAMES] the table probes/nautilus/real_names.py writes: module -> {"package", "names"} or {"error", "msg"}"""
+    table = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            row = json.loads(line)
+            if "version" not in row:
+                table.update(row)
+    return table
+
+
+def install_missing_finder(file: str, real: dict | None = None) -> MissingFinder:
+    finder = MissingFinder(file, real)
     sys.meta_path.append(finder)
     for name in [m for m in sys.modules if is_live_client(m)]:  # imported before: the next import goes through us
         del sys.modules[name]
