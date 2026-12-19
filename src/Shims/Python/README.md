@@ -19,7 +19,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -182,6 +182,14 @@ counts them in `crossed_zero` [CROSSED-ZERO]; freqtrade open, close, direction,
 open and close rate, net profit, exit reason, pair, amount entered, filled entries and exits, the entry fills;
 backtesting.py and vectorbt their own trade tables), `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
 the equity at the last step of each UTC day).
+`quantrolean_shims/run_nautilus.py` (same arguments) runs each nautilus_trader Strategy subclass of a file in a
+BacktestEngine of its own: the instruments are those the file writes out as ids (else one from its words), the config
+keeps its defaults and takes the constant values of the file's own calls of the config and strategy classes, the
+data are four quote ticks per corpus bar at the smallest bar step the strategy subscribes to, plus trade ticks and the
+external bars it subscribes to, and trades and equity come from the order fills; details in its docstring
+([FILE-INSTRUMENTS], [CONFIG-BY-USE], [FILE-CONFIG], [TEXT-BAR-TYPE], [NAUT-DATA], [NAUT-FILLS],
+[RELATIVE-IMPORTS]). QuantroLean's own `nautilus_trader` package is not written yet: until it is, the worker runs
+only with `QL_NAUT_REFERENCE` set to the site folder of an original nautilus_trader install.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
