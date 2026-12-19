@@ -1,0 +1,197 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""nautilus_trader.execution.engine: order commands to the venues, venue events to the orders, positions and
+strategies.
+
+[EXEC] Measured on nautilus_trader 1.231.0 (spec11, spec18, spec26, spec28): OrderSubmitted, OrderPendingUpdate and
+OrderPendingCancel are made at once, inside the strategy's call, the venue's answer comes when the venue processes
+its queue; cancel_all_orders marks each open order PENDING_CANCEL without passing that event to the strategy; an order
+event reaches the strategy before the position event it causes; a fill that crosses a NETTING position closes it
+(PositionClosed) and opens the rest as a new position with the same id (PositionOpened), the commission split in
+proportion to the quantities and rounded per part; a fill on a closed position opens a new one with the same id."""
+from nautilus_trader.common.component import Component
+from nautilus_trader.common.enums import ComponentState
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.model.enums import OmsType, OrderSide, OrderStatus
+from nautilus_trader.model.events.order import (OrderFilled, OrderPendingCancel, OrderPendingUpdate,
+                                                 OrderSubmitted)
+from nautilus_trader.model.events.position import PositionChanged, PositionClosed, PositionOpened
+from nautilus_trader.model.objects import Money, Quantity
+from nautilus_trader.model.position import Position
+
+
+def _split(fill, qty, commission) -> OrderFilled:
+    return OrderFilled(fill.trader_id, fill.strategy_id, fill.instrument_id, fill.client_order_id,
+                       fill.venue_order_id, fill.account_id, fill.trade_id, fill.position_id, fill.order_side,
+                       fill.order_type, qty, fill.last_px, fill.currency, commission, fill.liquidity_side,
+                       UUID4(), fill.ts_event, fill.ts_init)
+
+
+class ExecutionEngine(Component):
+    def __init__(self, msgbus, cache, clock, config=None):
+        super().__init__(clock=clock, component_id="ExecEngine", msgbus=msgbus, config=config)
+        self._cache = cache
+        self._exchanges = {}
+        self.command_count = 0
+        self.event_count = 0
+        self.report_count = 0
+        self._state = ComponentState.READY
+        msgbus.register("ExecEngine.execute", self.execute)
+        msgbus.register("ExecEngine.process", self.process)
+
+    def register_venue(self, exchange) -> None:
+        self._exchanges[exchange.id] = exchange
+
+    def registered_clients(self) -> list:
+        return list(self._exchanges)
+
+    def _exchange(self, instrument_id):
+        return self._exchanges.get(instrument_id.venue)
+
+    def _now(self) -> int:
+        return self._clock.timestamp_ns()
+
+    # -- commands (from the risk engine)
+    def execute(self, command) -> None:
+        self.command_count += 1
+        kind = command[0]
+        if kind == "submit":
+            _, strategy, order, position_id, params = command
+            ex = self._exchange(order.instrument_id)
+            if ex is None:
+                return
+            self._submitted(order, ex)
+            ex.send(("submit", order))
+        elif kind == "submit_list":
+            _, strategy, order_list, position_id, params = command
+            ex = self._exchange(order_list.orders[0].instrument_id)
+            if ex is None:
+                return
+            for o in order_list.orders:
+                self._submitted(o, ex)
+            ex.send(("submit_list", order_list))
+        elif kind == "modify":
+            _, strategy, order, quantity, price, trigger_price, params = command
+            ex = self._exchange(order.instrument_id)
+            if ex is None or order.is_closed:
+                return
+            ts = self._now()
+            self.process(OrderPendingUpdate(order.trader_id, order.strategy_id, order.instrument_id,
+                                            order.client_order_id, order.venue_order_id, order.account_id,
+                                            UUID4(), ts, ts))
+            ex.send(("modify", order, quantity, price, trigger_price))
+        elif kind == "cancel":
+            _, strategy, order, params = command
+            ex = self._exchange(order.instrument_id)
+            if ex is None or order.is_closed or order.is_pending_cancel:
+                return
+            ts = self._now()
+            self.process(OrderPendingCancel(order.trader_id, order.strategy_id, order.instrument_id,
+                                            order.client_order_id, order.venue_order_id, order.account_id,
+                                            UUID4(), ts, ts))
+            ex.send(("cancel", order))
+        elif kind == "cancel_all":
+            _, strategy, instrument_id, order_side, params = command
+            ex = self._exchange(instrument_id)
+            if ex is None:
+                return
+            ts = self._now()
+            for o in self._cache.orders_open(instrument_id=instrument_id, strategy_id=strategy.id):
+                if o.is_closed or o.is_pending_cancel:
+                    continue
+                if order_side not in (None, OrderSide.NO_ORDER_SIDE) and o.side != order_side:
+                    continue
+                ev = OrderPendingCancel(o.trader_id, o.strategy_id, o.instrument_id, o.client_order_id,
+                                        o.venue_order_id, o.account_id, UUID4(), ts, ts)
+                o.apply(ev)
+                self._cache.update_order(o)
+            ex.send(("cancel_all", strategy.id, instrument_id, order_side))
+
+    def _submitted(self, order, ex) -> None:
+        ts = self._now()
+        self.process(OrderSubmitted(order.trader_id, order.strategy_id, order.instrument_id, order.client_order_id,
+                                    ex.account_id, UUID4(), ts, ts))
+
+    # -- events (from the venues)
+    def process(self, event) -> None:
+        self.event_count += 1
+        order = self._cache.order(event.client_order_id)
+        if order is None:
+            return
+        if type(event) is OrderFilled and event.trade_id in order.trade_ids:
+            return
+        order.apply(event)
+        self._cache.update_order(order)
+        self._msgbus.publish(f"events.order.{event.strategy_id}", event)
+        if type(event) is OrderFilled:
+            self._position_fill(order, event)
+
+    def _publish_position(self, event) -> None:
+        self._msgbus.publish(f"events.position.{event.strategy_id}", event)
+
+    def _oms(self, fill):
+        ex = self._exchange(fill.instrument_id)
+        return ex.oms_type if ex is not None else OmsType.NETTING
+
+    def _position_fill(self, order, fill) -> None:
+        inst = self._cache.instrument(fill.instrument_id)
+        if inst is None:
+            return
+        pid = fill.position_id
+        position = self._cache.position(pid) if pid is not None else None
+        ts = fill.ts_event
+        if position is None or position.is_closed:
+            if position is not None:
+                self._cache.snapshot_position(position)
+            position = Position(inst, fill)
+            self._cache.add_position(position, self._oms(fill))
+            self._publish_position(PositionOpened.create(position, fill, UUID4(), ts))
+            return
+        closing = (position.is_long and fill.order_side == OrderSide.SELL) or \
+                  (position.is_short and fill.order_side == OrderSide.BUY)
+        if closing and fill.last_qty > position.quantity and self._oms(fill) == OmsType.NETTING:
+            total = fill.last_qty.as_decimal()
+            closed = position.quantity
+            opened = Quantity.from_raw(fill.last_qty.raw - closed.raw, fill.last_qty.precision)
+            c = fill.commission
+            c1 = Money(c.as_decimal() * closed.as_decimal() / total, c.currency) if c is not None else None
+            c2 = Money(c.as_decimal() * opened.as_decimal() / total, c.currency) if c is not None else None
+            f1, f2 = _split(fill, closed, c1), _split(fill, opened, c2)
+            position.apply(f1)
+            self._cache.update_position(position)
+            self._publish_position(PositionClosed.create(position, f1, UUID4(), ts))
+            self._cache.snapshot_position(position)
+            new = Position(inst, f2)
+            self._cache.add_position(new, self._oms(fill))
+            self._publish_position(PositionOpened.create(new, f2, UUID4(), ts))
+            return
+        position.apply(fill)
+        self._cache.update_position(position)
+        if position.is_closed:
+            self._publish_position(PositionClosed.create(position, fill, UUID4(), ts))
+        else:
+            self._publish_position(PositionChanged.create(position, fill, UUID4(), ts))
+
+    def _reset(self):
+        self.command_count = self.event_count = 0
+
+
+_ = OrderStatus

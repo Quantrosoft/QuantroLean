@@ -1,0 +1,478 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""nautilus_trader.backtest.engine: the backtest loop - venues, data, engines, trader and clocks in one process.
+
+[BACKTEST-LOOP] Measured on nautilus_trader 1.231.0 (spec26, spec27, spec28):
+- every clock is set to the first data point's time before the actors and strategies start (0 without data);
+  actors start before strategies;
+- per data point: timers due BEFORE its time fire first (each callback sees its own time, the venues process what it
+  submitted right after it); the venue updates its book and matches the resting orders; the data reaches the cache
+  and the subscribers; the venue processes the commands queued since (an order submitted in on_start fills at the
+  first quote, after the handlers saw that quote); then the timers due AT the data point's time fire (a time bar
+  closing at the boundary holds the data at the boundary);
+- after the last data point the remaining timers up to the end time fire; then the strategies stop (on_stop at the
+  last time), and the venues process once more, so the orders of on_stop (cancel_all_orders, close_all_positions)
+  are executed; nothing reaches a stopped strategy;
+- the engine closes no position at the end; an exception in a handler leaves run()."""
+import datetime as _dt
+import uuid as _uuid
+
+import pandas as pd
+
+from nautilus_trader.backtest.exchange import SimulatedExchange
+from nautilus_trader.backtest.results import BacktestResult
+from nautilus_trader.cache.cache import Cache
+from nautilus_trader.common.component import LogGuard, Logger, MessageBus, TestClock
+from nautilus_trader.common.enums import ComponentState
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.data.engine import DataEngine
+from nautilus_trader.execution.engine import ExecutionEngine
+from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
+from nautilus_trader.model.identifiers import InstrumentId, TraderId, Venue
+from nautilus_trader.portfolio.portfolio import Portfolio
+from nautilus_trader.risk.engine import RiskEngine
+from nautilus_trader.trading.trader import Trader
+
+
+def _ns(value) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    ts = pd.Timestamp(value)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    return int(ts.value)
+
+
+def _instrument_id_of(data):
+    iid = getattr(data, "instrument_id", None)
+    if iid is None:
+        bt = getattr(data, "bar_type", None)
+        iid = bt.instrument_id if bt is not None else None
+    return iid
+
+
+class BacktestEngine:
+    def __init__(self, config=None):
+        from nautilus_trader.backtest.config import BacktestEngineConfig
+        if config is None:
+            config = BacktestEngineConfig()
+        if not isinstance(config, BacktestEngineConfig):
+            raise TypeError(f"The 'config' argument was not of type 'BacktestEngineConfig', was "
+                            f"{type(config).__name__}")
+        self._config = config
+        self._trader_id = TraderId(str(config.trader_id))
+        self._instance_id = UUID4()
+        self._machine_id = "backtest"
+        self._log = Logger("BacktestEngine")
+        self._log_guard = LogGuard()
+        self._clock = TestClock()
+        self._clocks = [self._clock]
+        self._msgbus = MessageBus(trader_id=self._trader_id, clock=self._clock)
+        self._cache = Cache(config=getattr(config, "cache", None))
+        self._portfolio = Portfolio(msgbus=self._msgbus, cache=self._cache, clock=self._clock)
+        self._data_engine = DataEngine(self._msgbus, self._cache, self._clock, getattr(config, "data_engine", None))
+        self._risk_engine = RiskEngine(self._portfolio, self._msgbus, self._cache, self._clock,
+                                       getattr(config, "risk_engine", None))
+        self._exec_engine = ExecutionEngine(self._msgbus, self._cache, self._clock,
+                                            getattr(config, "exec_engine", None))
+        self._trader = Trader(self._trader_id, self._instance_id, self._msgbus, self._cache, self._portfolio,
+                              self._data_engine, self._risk_engine, self._exec_engine, self._clock)
+        self._trader._clock_factory = self._new_clock
+        self._venues = {}
+        self._data = []
+        self._iteration = 0
+        self._run_config_id = None
+        self._run_id = None
+        self._run_started = None
+        self._run_finished = None
+        self._backtest_start = None
+        self._backtest_end = None
+        self._end_ns = 0
+        self._started = False
+        self._accounts_ready = False
+        self._disposed = False
+
+    def _new_clock(self) -> TestClock:
+        c = TestClock()
+        c.set_time(self._clock.timestamp_ns())
+        self._clocks.append(c)
+        return c
+
+    # -- properties
+    @property
+    def trader_id(self) -> TraderId:
+        return self._trader_id
+
+    @property
+    def machine_id(self) -> str:
+        return self._machine_id
+
+    @property
+    def instance_id(self) -> UUID4:
+        return self._instance_id
+
+    @property
+    def kernel(self):
+        return self
+
+    @property
+    def logger(self):
+        return self._log
+
+    @property
+    def clock(self):
+        return self._clock
+
+    @property
+    def msgbus(self):
+        return self._msgbus
+
+    @property
+    def run_config_id(self):
+        return self._run_config_id
+
+    @property
+    def run_id(self):
+        return self._run_id
+
+    @property
+    def iteration(self) -> int:
+        return self._iteration
+
+    @property
+    def run_started(self):
+        return self._run_started
+
+    @property
+    def run_finished(self):
+        return self._run_finished
+
+    @property
+    def backtest_start(self):
+        return self._backtest_start
+
+    @property
+    def backtest_end(self):
+        return self._backtest_end
+
+    @property
+    def trader(self) -> Trader:
+        return self._trader
+
+    @property
+    def cache(self) -> Cache:
+        return self._cache
+
+    @property
+    def data(self) -> list:
+        return list(self._data)
+
+    @property
+    def portfolio(self) -> Portfolio:
+        return self._portfolio
+
+    @property
+    def data_engine(self):
+        return self._data_engine
+
+    @property
+    def risk_engine(self):
+        return self._risk_engine
+
+    @property
+    def exec_engine(self):
+        return self._exec_engine
+
+    def get_log_guard(self):
+        return self._log_guard
+
+    def list_venues(self) -> list:
+        return list(self._venues)
+
+    # -- set up
+    def add_venue(self, venue, oms_type, account_type, starting_balances, base_currency=None, default_leverage=None,
+                  leverages=None, margin_model=None, modules=None, fill_model=None, fee_model=None,
+                  latency_model=None, book_type=None, routing=False, reject_stop_orders=True,
+                  support_gtd_orders=True, support_contingent_orders=True, oto_trigger_mode=None,
+                  use_position_ids=True, use_random_ids=False, use_reduce_only=True, use_market_order_acks=False,
+                  bar_execution=True, bar_adaptive_high_low_ordering=False, trade_execution=True,
+                  liquidity_consumption=False, queue_position=False, allow_cash_borrowing=False,
+                  frozen_account=False, price_protection_points=0, settlement_prices=None, **kwargs) -> None:
+        if not isinstance(venue, Venue):
+            venue = Venue(str(venue))
+        if venue in self._venues:
+            raise KeyError(f"Venue {venue} already added")
+        if not starting_balances:
+            raise ValueError("The 'starting_balances' list was empty")
+        from nautilus_trader.model.enums import BookType
+        ex = SimulatedExchange(venue, oms_type, account_type, starting_balances, base_currency=base_currency,
+                               default_leverage=default_leverage, leverages=leverages, margin_model=margin_model,
+                               modules=modules, fill_model=fill_model, fee_model=fee_model,
+                               latency_model=latency_model,
+                               book_type=book_type if book_type is not None else BookType.L1_MBP, routing=routing,
+                               reject_stop_orders=reject_stop_orders, support_gtd_orders=support_gtd_orders,
+                               support_contingent_orders=support_contingent_orders,
+                               use_position_ids=use_position_ids, use_random_ids=use_random_ids,
+                               use_reduce_only=use_reduce_only, use_market_order_acks=use_market_order_acks,
+                               bar_execution=bar_execution,
+                               bar_adaptive_high_low_ordering=bar_adaptive_high_low_ordering,
+                               trade_execution=trade_execution, frozen_account=frozen_account)
+        ex.register(self._cache, self._clock, self._exec_engine, self._msgbus, self._trader_id)
+        self._exec_engine.register_venue(ex)
+        self._venues[venue] = ex
+
+    def change_fill_model(self, venue, model) -> None:
+        self._venues[venue].fill_model = model
+
+    def add_instrument(self, instrument) -> None:
+        venue = instrument.id.venue
+        ex = self._venues.get(venue)
+        if ex is None:
+            raise ValueError(f"Cannot add an `Instrument` object without first adding its associated venue. "
+                             f"Add the {venue} venue using the `add_venue` method.")
+        self._cache.add_instrument(instrument)
+        ex.add_instrument(instrument)
+
+    def add_data(self, data, client_id=None, validate=True, sort=True) -> None:
+        data = list(data)
+        if not data:
+            raise ValueError("data was empty")
+        if validate:
+            seen = set()
+            for d in data:
+                iid = _instrument_id_of(d)
+                if iid is None or iid in seen:
+                    continue
+                if self._cache.instrument(iid) is None:
+                    raise ValueError(f"`Instrument` {iid} for the given data not found in the cache. Add the "
+                                     f"instrument through `add_instrument()` prior to adding related data.")
+                seen.add(iid)
+        self._data.extend(data)
+        if sort:
+            self._data.sort(key=lambda x: x.ts_init)
+
+    def sort_data(self) -> None:
+        self._data.sort(key=lambda x: x.ts_init)
+
+    def clear_data(self) -> None:
+        self._data = []
+
+    def add_actor(self, actor) -> None:
+        self._trader.add_actor(actor)
+
+    def add_actors(self, actors) -> None:
+        for a in actors:
+            self.add_actor(a)
+
+    def add_strategy(self, strategy) -> None:
+        self._trader.add_strategy(strategy)
+
+    def add_strategies(self, strategies) -> None:
+        for s in strategies:
+            self.add_strategy(s)
+
+    def add_exec_algorithm(self, exec_algorithm) -> None:
+        self._trader.add_exec_algorithm(exec_algorithm)
+
+    def clear_actors(self) -> None:
+        self._trader.clear_actors()
+
+    def clear_strategies(self) -> None:
+        self._trader.clear_strategies()
+
+    def clear_exec_algorithms(self) -> None:
+        self._trader.clear_exec_algorithms()
+
+    # -- the loop
+    def _set_time(self, ts: int) -> None:
+        for c in self._clocks:
+            c.set_time(ts)
+
+    def _process_venues(self, ts: int) -> None:
+        for ex in self._venues.values():
+            ex.process(ts)
+
+    def _fire_timers(self, until_ns: int, inclusive: bool) -> None:
+        """[TIMERS] every timer event before (inclusive: at or before) until_ns, in (time, name) order, each followed
+        by the venues; a callback that sets a timer due in the window gets it in the same call"""
+        limit = until_ns if inclusive else until_ns - 1
+        while True:
+            nxt = None
+            for c in self._clocks:
+                t = c._next_event_ns()
+                if t is not None and (nxt is None or t < nxt):
+                    nxt = t
+            if nxt is None or nxt > limit:
+                return
+            handlers = []
+            for c in self._clocks:
+                handlers.extend(c._due(nxt))
+            handlers.sort()
+            for h in handlers:
+                ts = h.event.ts_event
+                self._set_time(ts)
+                h.handle()
+                self._process_venues(ts)
+
+    def _initialize_venues(self) -> None:
+        if self._accounts_ready:
+            return
+        for ex in self._venues.values():
+            ex.initialize_account()
+        self._portfolio.initialized = True
+        self._accounts_ready = True
+
+    def run(self, start=None, end=None, run_config_id=None, streaming=False) -> None:
+        self._run(start, end, run_config_id, streaming)
+        if not streaming:
+            self.end()
+
+    def _run(self, start=None, end=None, run_config_id=None, streaming=False) -> None:
+        if self._disposed:
+            raise RuntimeError("the engine was disposed")
+        data = self._data
+        start_ns = _ns(start)
+        end_ns = _ns(end)
+        if start_ns is None:
+            start_ns = data[0].ts_init if data else 0
+        if end_ns is None:
+            end_ns = data[-1].ts_init if data else start_ns
+        if end_ns < start_ns:
+            raise ValueError(f"end {end_ns} was < start {start_ns}")
+        self._run_config_id = run_config_id
+        if self._run_id is None or not streaming:
+            self._run_id = UUID4()
+        self._run_started = pd.Timestamp(_dt.datetime.now(_dt.timezone.utc))
+        if self._backtest_start is None:
+            self._backtest_start = pd.Timestamp(start_ns, unit="ns", tz="UTC")
+        if not self._started:
+            self._set_time(start_ns)
+            self._initialize_venues()
+            self._data_engine.start()
+            self._risk_engine.start()
+            self._exec_engine.start()
+            self._trader.start()
+            self._started = True
+        venues = self._venues
+        de_process = self._data_engine.process
+        for d in data:
+            ts = d.ts_init
+            if ts < start_ns:
+                continue
+            if ts > end_ns:
+                break
+            self._fire_timers(ts, inclusive=False)
+            self._set_time(ts)
+            t = type(d)
+            iid = _instrument_id_of(d)
+            ex = venues.get(iid.venue) if iid is not None else None
+            if ex is not None:
+                if t is QuoteTick:
+                    ex.process_quote_tick(d)
+                elif t is TradeTick:
+                    ex.process_trade_tick(d)
+                elif t is Bar:
+                    ex.process_bar(d)
+            de_process(d)
+            self._process_venues(ts)
+            self._fire_timers(ts, inclusive=True)
+            self._iteration += 1
+        self._fire_timers(end_ns, inclusive=True)
+        self._set_time(end_ns)
+        self._end_ns = end_ns
+        self._backtest_end = pd.Timestamp(end_ns, unit="ns", tz="UTC")
+
+    def end(self) -> None:
+        if not self._started:
+            return
+        ts = self._end_ns
+        self._set_time(ts)
+        self._trader.stop()
+        self._process_venues(ts)
+        for e in (self._exec_engine, self._risk_engine, self._data_engine):
+            if e.state == ComponentState.RUNNING:
+                e.stop()
+        self._started = False
+        self._run_finished = pd.Timestamp(_dt.datetime.now(_dt.timezone.utc))
+
+    def get_result(self) -> BacktestResult:
+        positions = self._cache.positions() + self._cache.position_snapshots()
+        stats_pnls = {}
+        stats_returns = {}
+        for ex in self._venues.values():
+            account = self._cache.account(ex.account_id)
+            if account is None:
+                continue
+            self._portfolio.analyzer.calculate_statistics(account, positions)
+            for cur in account.currencies():
+                stats_pnls[cur.code] = self._portfolio.analyzer.get_performance_stats_pnls(cur)
+            stats_returns = self._portfolio.analyzer.get_performance_stats_returns()
+        elapsed = 0.0
+        if self._run_started is not None and self._run_finished is not None:
+            elapsed = (self._run_finished - self._run_started).total_seconds()
+        return BacktestResult(
+            trader_id=str(self._trader_id), machine_id=self._machine_id, run_config_id=self._run_config_id,
+            instance_id=str(self._instance_id), run_id=str(self._run_id) if self._run_id else None,
+            run_started=self._run_started.value if self._run_started is not None else None,
+            run_finished=self._run_finished.value if self._run_finished is not None else None,
+            backtest_start=self._backtest_start.value if self._backtest_start is not None else None,
+            backtest_end=self._backtest_end.value if self._backtest_end is not None else None,
+            elapsed_time=elapsed, iterations=self._iteration, total_events=self._exec_engine.event_count,
+            total_orders=self._cache.orders_total_count(), total_positions=len(positions),
+            stats_pnls=stats_pnls, stats_returns=stats_returns, summary={})
+
+    def reset(self) -> None:
+        if self._started:
+            self.end()
+        self._trader.reset() if self._trader.state == ComponentState.STOPPED else None
+        for e in (self._exec_engine, self._risk_engine, self._data_engine):
+            if e.state == ComponentState.STOPPED:
+                e.reset()
+        instruments = self._cache.instruments()
+        self._cache.reset()
+        for inst in instruments:
+            self._cache.add_instrument(inst)
+        for ex in self._venues.values():
+            ex.reset()
+        self._accounts_ready = False
+        self._iteration = 0
+        self._run_id = None
+        self._run_started = self._run_finished = None
+        self._backtest_start = self._backtest_end = None
+        self._set_time(0)
+
+    def dispose(self) -> None:
+        if self._disposed:
+            return
+        if self._started:
+            self.end()
+        if self._trader.state in (ComponentState.READY, ComponentState.STOPPED):
+            self._trader.dispose()
+        for e in (self._exec_engine, self._risk_engine, self._data_engine):
+            if e.state in (ComponentState.READY, ComponentState.STOPPED):
+                e.dispose()
+        self._msgbus.dispose()
+        self._disposed = True
+
+
+_ = (_uuid, InstrumentId)

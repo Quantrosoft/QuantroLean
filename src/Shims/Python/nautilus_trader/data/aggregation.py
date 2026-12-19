@@ -1,0 +1,204 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""nautilus_trader.data.aggregation: bars built inside the engine from quote or trade ticks.
+
+[AGGREGATION] Measured on nautilus_trader 1.231.0 (spec16, spec26, spec28): a time bar closes by a timer at its
+boundary (aligned to the epoch, days to midnight UTC); data at the boundary itself belongs to the bar that closes
+there; the first bar closes at the first boundary at or after the first update; an interval without updates gives a
+flat bar at the last close with volume 0; BID / ASK bars take the bid / ask price and size of the quotes, MID the mean
+price (one more decimal) and mean size, LAST the trade ticks; the volume is the sum of the sizes. Tick bars close at
+every step-th update, volume bars when the step's volume is full (a tick's size is split across bars)."""
+from nautilus_trader.model.data import Bar
+from nautilus_trader.model.enums import BarAggregation, PriceType
+from nautilus_trader.model.objects import Price, Quantity
+
+_UNIT_NS = {BarAggregation.MILLISECOND: 1_000_000, BarAggregation.SECOND: 1_000_000_000,
+            BarAggregation.MINUTE: 60_000_000_000, BarAggregation.HOUR: 3_600_000_000_000,
+            BarAggregation.DAY: 86_400_000_000_000, BarAggregation.WEEK: 7 * 86_400_000_000_000}
+
+
+class BarBuilder:
+    def __init__(self, instrument, bar_type):
+        self._bar_type = bar_type
+        self.price_precision = instrument.price_precision + (1 if bar_type.spec.price_type == PriceType.MID else 0)
+        self.size_precision = instrument.size_precision + (1 if bar_type.spec.price_type == PriceType.MID else 0)
+        self.initialized = False
+        self.ts_last = 0
+        self.count = 0
+        self._last_close = None
+        self._open = self._high = self._low = self._close = None
+        self.volume = Quantity.zero(self.size_precision)
+
+    def set_partial(self, partial_bar) -> None:
+        pass
+
+    def update(self, price, size, ts_event: int) -> None:
+        if ts_event < self.ts_last:
+            return
+        if self._open is None:
+            self._open = self._high = self._low = price
+            self.initialized = True
+        elif price > self._high:
+            self._high = price
+        elif price < self._low:
+            self._low = price
+        self._close = price
+        self.volume = Quantity.from_raw(self.volume.raw + size.raw, self.size_precision) \
+            if size.precision == self.size_precision else Quantity(self.volume.as_double() + size.as_double(),
+                                                                   self.size_precision)
+        self.count += 1
+        self.ts_last = ts_event
+
+    def reset(self) -> None:
+        self._open = self._high = self._low = None
+        self.volume = Quantity.zero(self.size_precision)
+        self.count = 0
+
+    def build_now(self) -> Bar:
+        return self.build(self.ts_last, self.ts_last)
+
+    def build(self, ts_event: int, ts_init: int) -> Bar:
+        if self._open is None:
+            o = h = lo = c = self._last_close
+        else:
+            o, h, lo, c = self._open, self._high, self._low, self._close
+        bar = Bar(self._bar_type, o, h, lo, c, self.volume, ts_event, ts_init)
+        self._last_close = c
+        self.reset()
+        return bar
+
+    @property
+    def has_close(self) -> bool:
+        return self._last_close is not None or self._open is not None
+
+
+class BarAggregator:
+    def __init__(self, instrument, bar_type, handler):
+        self.bar_type = bar_type
+        self._instrument = instrument
+        self._handler = handler
+        self._builder = BarBuilder(instrument, bar_type)
+        self.is_running = True
+        pt = bar_type.spec.price_type
+        self._price_type = pt
+
+    def handle_quote_tick(self, tick) -> None:
+        if self._price_type == PriceType.LAST:
+            return
+        self._apply(tick.extract_price(self._price_type), tick.extract_size(self._price_type), tick.ts_init)
+
+    def handle_trade_tick(self, tick) -> None:
+        if self._price_type != PriceType.LAST:
+            return
+        self._apply(tick.price, tick.size, tick.ts_init)
+
+    def handle_bar(self, bar) -> None:
+        pass
+
+    def _apply(self, price, size, ts: int) -> None:
+        self._builder.update(price, size, ts)
+
+    def set_await_partial(self, value: bool) -> None:
+        pass
+
+    def stop(self) -> None:
+        self.is_running = False
+
+
+class TickBarAggregator(BarAggregator):
+    def _apply(self, price, size, ts: int) -> None:
+        self._builder.update(price, size, ts)
+        if self._builder.count >= self.bar_type.spec.step:
+            self._handler(self._builder.build_now())
+
+
+class VolumeBarAggregator(BarAggregator):
+    def _apply(self, price, size, ts: int) -> None:
+        step = float(self.bar_type.spec.step)
+        left = size.as_double()
+        prec = self._builder.size_precision
+        while left > 0:
+            room = step - self._builder.volume.as_double()
+            part = min(left, room)
+            self._builder.update(price, Quantity(part, prec), ts)
+            left = round(left - part, prec)
+            if self._builder.volume.as_double() >= step:
+                self._handler(self._builder.build_now())
+
+
+class ValueBarAggregator(BarAggregator):
+    def __init__(self, instrument, bar_type, handler):
+        super().__init__(instrument, bar_type, handler)
+        self._value = 0.0
+
+    def _apply(self, price, size, ts: int) -> None:
+        self._builder.update(price, size, ts)
+        self._value += price.as_double() * size.as_double()
+        if self._value >= float(self.bar_type.spec.step):
+            self._value = 0.0
+            self._handler(self._builder.build_now())
+
+
+class TimeBarAggregator(BarAggregator):
+    def __init__(self, instrument, bar_type, handler, clock, **kwargs):
+        super().__init__(instrument, bar_type, handler)
+        self._clock = clock
+        spec = bar_type.spec
+        self.interval_ns = int(spec.step) * _UNIT_NS[spec.aggregation]
+        self._timer_name = str(bar_type)
+        self.next_close_ns = 0
+        self._started = False
+
+    def _apply(self, price, size, ts: int) -> None:
+        if not self._started:
+            step = self.interval_ns
+            first = -(-ts // step) * step
+            self.next_close_ns = first
+            self._clock.set_timer_ns(self._timer_name, step, first - step, 0, self._on_timer, True, False)
+            self._started = True
+        self._builder.update(price, size, ts)
+
+    def _on_timer(self, event) -> None:
+        self.next_close_ns = event.ts_event + self.interval_ns
+        if not self._builder.has_close:
+            return
+        self._handler(self._builder.build(event.ts_event, event.ts_event))
+
+    def stop(self) -> None:
+        super().stop()
+        if self._timer_name in self._clock.timer_names:
+            self._clock.cancel_timer(self._timer_name)
+
+
+def make_aggregator(instrument, bar_type, handler, clock):
+    agg = bar_type.spec.aggregation
+    if agg == BarAggregation.TICK:
+        return TickBarAggregator(instrument, bar_type, handler)
+    if agg == BarAggregation.VOLUME:
+        return VolumeBarAggregator(instrument, bar_type, handler)
+    if agg == BarAggregation.VALUE:
+        return ValueBarAggregator(instrument, bar_type, handler)
+    if agg in _UNIT_NS:
+        return TimeBarAggregator(instrument, bar_type, handler, clock)
+    return None
+
+
+_ = Price

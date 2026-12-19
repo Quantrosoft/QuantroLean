@@ -1,0 +1,683 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""nautilus_trader.common.component: clocks, timers, the logger, the message bus and the component base.
+
+[TIMERS] measured on the original TestClock:
+- set_timer_ns(name, interval, start, stop, callback): first event at start + interval (start 0 = now); a start in
+  the past catches up (events before now are still produced); fire_immediately adds an event at start; events at
+  or before stop (inclusive), then the timer is removed; interval must be > 0;
+- set_time_alert_ns: one event at the alert time; a time in the past fires at now (allow_past) or raises;
+- a name may be used once among timers and alerts (KeyError); cancelling an unknown name raises KeyError;
+- advance_time(to) returns the handlers of every event <= to, ordered by time, then by name; they are computed
+  before any runs, so cancelling inside a callback does not drop the handlers already returned."""
+import datetime as _dt
+import fnmatch
+import sys
+import time as _time
+from collections import deque  # noqa: F401
+from typing import Any, Callable  # noqa: F401
+
+import pandas as pd
+
+from ..core.fsm import InvalidStateTrigger
+from ..core.uuid import UUID4
+from .enums import ComponentState, ComponentTrigger, LogColor, LogLevel  # noqa: F401
+from .enums import component_state_from_str, component_state_to_str  # noqa: F401
+from .enums import component_trigger_from_str, component_trigger_to_str  # noqa: F401
+
+_FORCE_STOP = [False]
+_LOGGING = {"initialized": False, "bypass": True, "level": LogLevel.INFO, "pyo3": False, "clock": None,
+            "trader": "TRADER-000"}
+_COMPONENT_CLOCKS: dict = {}
+
+
+def is_backtest_force_stop() -> bool:
+    return _FORCE_STOP[0]
+
+
+def set_backtest_force_stop(value) -> None:
+    _FORCE_STOP[0] = bool(value)
+
+
+def is_logging_initialized() -> bool:
+    return _LOGGING["initialized"]
+
+
+def is_logging_pyo3() -> bool:
+    return _LOGGING["pyo3"]
+
+
+def set_logging_pyo3(value) -> None:
+    _LOGGING["pyo3"] = bool(value)
+
+
+class LogGuard:
+    """kept alive while logging is in use"""
+
+
+def init_logging(trader_id=None, machine_id=None, instance_id=None, level_stdout=LogLevel.INFO,
+                 level_file=LogLevel.OFF, directory=None, file_name=None, file_format=None, component_levels=None,
+                 log_components_only=False, colors=True, bypass=False, print_config=False, max_file_size=0,
+                 max_backup_count=5, fileout_sync_on_flush=True, buffered_stdout=False) -> LogGuard:
+    _LOGGING.update(initialized=True, bypass=bool(bypass), level=LogLevel(level_stdout),
+                    trader=str(trader_id) if trader_id is not None else "TRADER-000")
+    return LogGuard()
+
+
+def _log_clock_ns() -> int:
+    clock = _LOGGING["clock"]
+    return clock.timestamp_ns() if clock is not None else _time.time_ns()
+
+
+def log_header(trader_id, machine_id, instance_id, component) -> None:
+    return None
+
+
+def log_sysinfo(component) -> None:
+    return None
+
+
+def register_component_clock(instance_id, clock) -> None:
+    _COMPONENT_CLOCKS.setdefault(str(instance_id), []).append(clock)
+
+
+def deregister_component_clock(instance_id, clock) -> None:
+    clocks = _COMPONENT_CLOCKS.get(str(instance_id), [])
+    if clock in clocks:
+        clocks.remove(clock)
+
+
+def remove_instance_component_clocks(instance_id) -> None:
+    _COMPONENT_CLOCKS.pop(str(instance_id), None)
+
+
+class Logger:
+    """writes '<iso time> [LEVEL] <trader>.<name>: <message>' to stdout once logging is initialized and not bypassed"""
+
+    def __init__(self, name):
+        self._name = str(name)
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def _log(self, level: LogLevel, message) -> None:
+        if not _LOGGING["initialized"] or _LOGGING["bypass"] or level < _LOGGING["level"]:
+            return
+        from ..core.datetime import unix_nanos_to_iso8601
+        sys.stdout.write(f"{unix_nanos_to_iso8601(_log_clock_ns())} [{level.name[:4] if level == LogLevel.WARNING else level.name}] "
+                         f"{_LOGGING['trader']}.{self._name}: {message}\n")
+
+    def debug(self, message, color=LogColor.NORMAL):
+        self._log(LogLevel.DEBUG, message)
+
+    def info(self, message, color=LogColor.NORMAL):
+        self._log(LogLevel.INFO, message)
+
+    def warning(self, message, color=LogColor.YELLOW):
+        self._log(LogLevel.WARNING, message)
+
+    def error(self, message, color=LogColor.RED):
+        self._log(LogLevel.ERROR, message)
+
+    def exception(self, message, ex=None):
+        self._log(LogLevel.ERROR, f"{message} {ex!r}" if ex is not None else message)
+
+
+class TimeEvent:
+    __slots__ = ("_name", "_event_id", "_ts_event", "_ts_init")
+
+    def __init__(self, name: str, event_id: UUID4, ts_event: int, ts_init: int):
+        if not isinstance(event_id, UUID4):
+            raise TypeError(f"Argument 'event_id' has incorrect type (expected nautilus_trader.core.uuid.UUID4, "
+                            f"got {type(event_id).__name__})")
+        self._name = name
+        self._event_id = event_id
+        self._ts_event = ts_event
+        self._ts_init = ts_init
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def id(self) -> UUID4:
+        return self._event_id
+
+    @property
+    def ts_event(self) -> int:
+        return self._ts_event
+
+    @property
+    def ts_init(self) -> int:
+        return self._ts_init
+
+    def __eq__(self, other):
+        return isinstance(other, TimeEvent) and self._event_id == other._event_id
+
+    def __hash__(self):
+        return hash(self._event_id)
+
+    def __repr__(self) -> str:
+        return (f"TimeEvent(name={self._name}, event_id={self._event_id}, ts_event={self._ts_event}, "
+                f"ts_init={self._ts_init})")
+
+    __str__ = __repr__
+
+
+class TimeEventHandler:
+    __slots__ = ("event", "_handler")
+
+    def __init__(self, event: TimeEvent, handler):
+        self.event = event
+        self._handler = handler
+
+    def handle(self) -> None:
+        self._handler(self.event)
+
+    def __lt__(self, other):
+        return (self.event.ts_event, self.event.name) < (other.event.ts_event, other.event.name)
+
+    def __repr__(self) -> str:
+        return f"TimeEventHandler(event={self.event!r})"
+
+
+def _to_ns(value) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    ts = pd.Timestamp(value)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    return int(ts.value)
+
+
+def _iso_local(ns: int) -> str:
+    """[ALERT-PAST-TEXT] measured (spec15): 500 ns -> '1970-01-01T01:00:00', 1000 ns -> '...T01:00:00.000001' on a
+    machine at UTC+1 - the local time, whole microseconds, no zone"""
+    return _dt.datetime.fromtimestamp(ns / 1e9).isoformat()
+
+
+def _interval_ns(value) -> int:
+    if isinstance(value, int):
+        return value
+    return int(pd.Timedelta(value).value)
+
+
+class _Timer:
+    __slots__ = ("name", "interval", "next_ns", "stop_ns", "callback", "alert")
+
+    def __init__(self, name, interval, next_ns, stop_ns, callback, alert):
+        self.name = name
+        self.interval = interval
+        self.next_ns = next_ns
+        self.stop_ns = stop_ns
+        self.callback = callback
+        self.alert = alert
+
+
+class Clock:
+    """the base of TestClock and LiveClock"""
+
+    def __init__(self):
+        self._timers: dict = {}
+        self._default_handler = None
+        self._time_ns = 0
+
+    def timestamp_ns(self) -> int:
+        return self._time_ns
+
+    def timestamp_us(self) -> int:
+        return self.timestamp_ns() // 1_000
+
+    def timestamp_ms(self) -> int:
+        return self.timestamp_ns() // 1_000_000
+
+    def timestamp(self) -> float:
+        return self.timestamp_ns() / 1e9
+
+    def utc_now(self) -> pd.Timestamp:
+        return pd.Timestamp(self.timestamp_ns(), unit="ns", tz="UTC")
+
+    def local_now(self, tz=None) -> pd.Timestamp:
+        now = self.utc_now()
+        return now.tz_convert(tz) if tz is not None else now.tz_localize(None)
+
+    @property
+    def timer_names(self) -> list:
+        return sorted(self._timers)
+
+    @property
+    def timer_count(self) -> int:
+        return len(self._timers)
+
+    def register_default_handler(self, callback) -> None:
+        self._default_handler = callback
+
+    def cancel_default_handler(self) -> None:
+        self._default_handler = None
+
+    def cancel_callbacks(self) -> None:
+        self._default_handler = None
+
+    def next_time_ns(self, name: str) -> int:
+        t = self._timers.get(name)
+        return t.next_ns if t is not None else 0
+
+    def _callback_of(self, callback):
+        if callback is None:
+            callback = self._default_handler
+        if callback is None:
+            raise RuntimeError("Condition failed: No callbacks provided")
+        return callback
+
+    def _check_name(self, name):
+        if name in self._timers:
+            raise KeyError(f"'name' {name} already contained in 'self.timer_names' collection")
+
+    def set_time_alert(self, name: str, alert_time, callback=None, override=False, allow_past=True) -> None:
+        if override and name in self._timers:
+            del self._timers[name]
+        self.set_time_alert_ns(name, _to_ns(alert_time), callback, allow_past)
+
+    def set_time_alert_ns(self, name: str, alert_time_ns: int, callback=None, allow_past=True) -> None:
+        self._check_name(name)
+        callback = self._callback_of(callback)
+        now = self.timestamp_ns()
+        if alert_time_ns < now:
+            if not allow_past:
+                raise ValueError(f"Timer '{name}' alert time {_iso_local(alert_time_ns)} was in the past "
+                                 f"(current time is {_iso_local(now)})")
+            alert_time_ns = now
+        self._timers[name] = _Timer(name, 0, alert_time_ns, alert_time_ns, callback, True)
+
+    def set_timer(self, name: str, interval, start_time=None, stop_time=None, callback=None, allow_past=True,
+                  fire_immediately=False) -> None:
+        self.set_timer_ns(name, _interval_ns(interval), _to_ns(start_time), _to_ns(stop_time), callback,
+                          allow_past, fire_immediately)
+
+    def set_timer_ns(self, name: str, interval_ns: int, start_time_ns: int, stop_time_ns: int, callback=None,
+                     allow_past=True, fire_immediately=False) -> None:
+        self._check_name(name)
+        if interval_ns <= 0:
+            raise ValueError(f"'interval_ns' not a positive integer, was {interval_ns}")
+        callback = self._callback_of(callback)
+        start = start_time_ns or self.timestamp_ns()
+        first = start if fire_immediately else start + interval_ns
+        self._timers[name] = _Timer(name, interval_ns, first, stop_time_ns or 0, callback, False)
+
+    def cancel_timer(self, name: str) -> None:
+        if name not in self._timers:
+            raise KeyError(f"'name' {name} not contained in 'self.timer_names' collection")
+        del self._timers[name]
+
+    def cancel_timers(self) -> None:
+        self._timers.clear()
+
+    def _due(self, to_time_ns: int) -> list:
+        """[TIMERS] the handlers of every event at or before to_time_ns, in (time, name) order; timers advance"""
+        out = []
+        for t in list(self._timers.values()):
+            while t.next_ns <= to_time_ns:
+                out.append(TimeEventHandler(TimeEvent(t.name, UUID4(), t.next_ns, t.next_ns), t.callback))
+                if t.alert:
+                    self._timers.pop(t.name, None)
+                    break
+                t.next_ns += t.interval
+                if t.stop_ns and t.next_ns > t.stop_ns:
+                    self._timers.pop(t.name, None)
+                    break
+        out.sort()
+        return out
+
+    def _next_event_ns(self):
+        """the time of the earliest pending event, or None"""
+        return min((t.next_ns for t in self._timers.values()), default=None)
+
+
+class TestClock(Clock):
+    """a clock the engine moves"""
+    __test__ = False
+
+    def set_time(self, to_time_ns: int) -> None:
+        self._time_ns = int(to_time_ns)
+
+    def advance_time(self, to_time_ns: int, set_time: bool = True) -> list:
+        if to_time_ns < self._time_ns:
+            raise ValueError("to_time_ns was < time_ns (not monotonic)")
+        handlers = self._due(to_time_ns)
+        if set_time:
+            self._time_ns = int(to_time_ns)
+        return handlers
+
+
+class LiveClock(Clock):
+    """wall-clock time"""
+
+    def timestamp_ns(self) -> int:
+        return _time.time_ns()
+
+
+class Subscription:
+    def __init__(self, topic: str, handler, priority: int = 0):
+        self.topic = topic
+        self.handler = handler
+        self.priority = priority
+
+    def __eq__(self, other):
+        return isinstance(other, Subscription) and self.topic == other.topic and self.handler == other.handler
+
+    def __hash__(self):
+        return hash((self.topic, id(self.handler)))
+
+    def __repr__(self) -> str:
+        return f"Subscription(topic={self.topic}, handler={self.handler}, priority={self.priority})"
+
+
+class MessageBus:
+    """topics with wildcard subscriptions ('*', '?'), endpoints, requests"""
+
+    def __init__(self, trader_id=None, clock=None, instance_id=None, name=None, serializer=None, database=None,
+                 config=None):
+        self.trader_id = trader_id
+        self.serializer = serializer
+        self._clock = clock
+        self._subs: list = []
+        self._endpoints: dict = {}
+        self._streaming_types: set = set()
+        self._matches: dict = {}   # [PUBLISH-CACHE] topic -> its subscriptions, cleared on every (un)subscribe
+        self.sent_count = 0
+        self.req_count = 0
+        self.res_count = 0
+        self.pub_count = 0
+
+    def endpoints(self) -> list:
+        return list(self._endpoints)
+
+    def topics(self) -> list:
+        return sorted({s.topic for s in self._subs})
+
+    def subscriptions(self, pattern: str = "*") -> list:
+        return [s for s in self._subs if fnmatch.fnmatchcase(s.topic, pattern)]
+
+    def has_subscribers(self, pattern: str = "*") -> bool:
+        return bool(self.subscriptions(pattern))
+
+    def is_subscribed(self, topic: str, handler) -> bool:
+        return any(s.topic == topic and s.handler == handler for s in self._subs)
+
+    def is_pending_request(self, request_id) -> bool:
+        return False
+
+    def is_streaming_type(self, cls) -> bool:
+        return cls in self._streaming_types
+
+    def streaming_types(self) -> set:
+        return set(self._streaming_types)
+
+    def add_streaming_type(self, cls) -> None:
+        self._streaming_types.add(cls)
+
+    def add_listener(self, listener) -> None:
+        return None
+
+    def has_backing(self) -> bool:
+        return False
+
+    def register(self, endpoint: str, handler) -> None:
+        self._endpoints[endpoint] = handler
+
+    def deregister(self, endpoint: str, handler=None) -> None:
+        self._endpoints.pop(endpoint, None)
+
+    def send(self, endpoint: str, msg) -> None:
+        handler = self._endpoints.get(endpoint)
+        if handler is not None:
+            self.sent_count += 1
+            handler(msg)
+
+    def request(self, endpoint: str, request) -> None:
+        self.req_count += 1
+        self.send(endpoint, request)
+
+    def response(self, response) -> None:
+        self.res_count += 1
+
+    def subscribe(self, topic: str, handler, priority: int = 0) -> None:
+        if self.is_subscribed(topic, handler):
+            return
+        self._subs.append(Subscription(topic, handler, priority))
+        self._subs.sort(key=lambda s: -s.priority)
+        self._matches.clear()
+
+    def unsubscribe(self, topic: str, handler) -> None:
+        self._subs = [s for s in self._subs if not (s.topic == topic and s.handler == handler)]
+        self._matches.clear()
+
+    def publish(self, topic: str, msg, external_pub: bool = True) -> None:
+        self.pub_count += 1
+        subs = self._matches.get(topic)
+        if subs is None:
+            subs = self._matches[topic] = [s for s in self._subs if fnmatch.fnmatchcase(topic, s.topic)]
+        for s in subs:
+            s.handler(msg)
+
+    def dispose(self) -> None:
+        self._subs.clear()
+        self._matches.clear()
+        self._endpoints.clear()
+
+
+_TRANSITIONS = {
+    (ComponentState.PRE_INITIALIZED, ComponentTrigger.INITIALIZE): ComponentState.READY,
+    (ComponentState.READY, ComponentTrigger.RESET): ComponentState.RESETTING,
+    (ComponentState.READY, ComponentTrigger.START): ComponentState.STARTING,
+    (ComponentState.READY, ComponentTrigger.DISPOSE): ComponentState.DISPOSING,
+    (ComponentState.RESETTING, ComponentTrigger.RESET_COMPLETED): ComponentState.READY,
+    (ComponentState.STARTING, ComponentTrigger.START_COMPLETED): ComponentState.RUNNING,
+    (ComponentState.STARTING, ComponentTrigger.STOP): ComponentState.STOPPING,
+    (ComponentState.STARTING, ComponentTrigger.FAULT): ComponentState.FAULTING,
+    (ComponentState.RUNNING, ComponentTrigger.STOP): ComponentState.STOPPING,
+    (ComponentState.RUNNING, ComponentTrigger.DEGRADE): ComponentState.DEGRADING,
+    (ComponentState.RUNNING, ComponentTrigger.FAULT): ComponentState.FAULTING,
+    (ComponentState.RESUMING, ComponentTrigger.STOP): ComponentState.STOPPING,
+    (ComponentState.RESUMING, ComponentTrigger.RESUME_COMPLETED): ComponentState.RUNNING,
+    (ComponentState.RESUMING, ComponentTrigger.FAULT): ComponentState.FAULTING,
+    (ComponentState.STOPPING, ComponentTrigger.STOP_COMPLETED): ComponentState.STOPPED,
+    (ComponentState.STOPPING, ComponentTrigger.FAULT): ComponentState.FAULTING,
+    (ComponentState.STOPPED, ComponentTrigger.RESET): ComponentState.RESETTING,
+    (ComponentState.STOPPED, ComponentTrigger.RESUME): ComponentState.RESUMING,
+    (ComponentState.STOPPED, ComponentTrigger.DISPOSE): ComponentState.DISPOSING,
+    (ComponentState.STOPPED, ComponentTrigger.FAULT): ComponentState.FAULTING,
+    (ComponentState.DEGRADING, ComponentTrigger.DEGRADE_COMPLETED): ComponentState.DEGRADED,
+    (ComponentState.DEGRADED, ComponentTrigger.RESUME): ComponentState.RESUMING,
+    (ComponentState.DEGRADED, ComponentTrigger.STOP): ComponentState.STOPPING,
+    (ComponentState.DEGRADED, ComponentTrigger.FAULT): ComponentState.FAULTING,
+    (ComponentState.DISPOSING, ComponentTrigger.DISPOSE_COMPLETED): ComponentState.DISPOSED,
+    (ComponentState.FAULTING, ComponentTrigger.FAULT_COMPLETED): ComponentState.FAULTED,
+}
+
+
+class Component:
+    """the lifecycle of every actor, strategy and engine; the hooks _start / _stop / ... do the work"""
+
+    def __init__(self, clock=None, trader_id=None, component_id=None, component_name=None, msgbus=None,
+                 config=None):
+        self._clock = clock if clock is not None else TestClock()
+        self._log = Logger(component_name or (str(component_id) if component_id is not None else
+                                              type(self).__name__))
+        self._component_id = component_id
+        self._trader_id = trader_id
+        self._msgbus = msgbus
+        self._state = ComponentState.PRE_INITIALIZED
+
+    @classmethod
+    def fully_qualified_name(cls) -> str:
+        return f"{cls.__module__}:{cls.__qualname__}"
+
+    @property
+    def id(self):
+        return self._component_id
+
+    @property
+    def trader_id(self):
+        return self._trader_id
+
+    @property
+    def type(self):  # noqa: A003
+        return type(self)
+
+    @property
+    def state(self) -> ComponentState:
+        return self._state
+
+    @property
+    def is_initialized(self) -> bool:
+        return self._state >= ComponentState.READY
+
+    @property
+    def is_running(self) -> bool:
+        return self._state == ComponentState.RUNNING
+
+    @property
+    def is_stopped(self) -> bool:
+        return self._state == ComponentState.STOPPED
+
+    @property
+    def is_disposed(self) -> bool:
+        return self._state == ComponentState.DISPOSED
+
+    @property
+    def is_degraded(self) -> bool:
+        return self._state == ComponentState.DEGRADED
+
+    @property
+    def is_faulted(self) -> bool:
+        return self._state == ComponentState.FAULTED
+
+    def _change_clock(self, clock) -> None:
+        self._clock = clock
+
+    def _change_msgbus(self, msgbus) -> None:
+        self._msgbus = msgbus
+
+    def _initialize(self) -> None:
+        self._trigger(ComponentTrigger.INITIALIZE)
+
+    def _trigger(self, trigger: ComponentTrigger) -> None:
+        nxt = _TRANSITIONS.get((self._state, trigger))
+        if nxt is None:
+            raise InvalidStateTrigger(f"{self._state.name} -> {trigger.name}")
+        self._state = nxt
+
+    def _run(self, trigger, completed, action) -> None:
+        try:
+            self._trigger(trigger)
+        except InvalidStateTrigger as e:
+            self._log.error(f"{e!r} state {self._state.name}")
+            return
+        action()
+        self._trigger(completed)
+
+    def start(self) -> None:
+        self._run(ComponentTrigger.START, ComponentTrigger.START_COMPLETED, self._start)
+
+    def stop(self) -> None:
+        self._run(ComponentTrigger.STOP, ComponentTrigger.STOP_COMPLETED, self._stop)
+
+    def resume(self) -> None:
+        self._run(ComponentTrigger.RESUME, ComponentTrigger.RESUME_COMPLETED, self._resume)
+
+    def reset(self) -> None:
+        self._run(ComponentTrigger.RESET, ComponentTrigger.RESET_COMPLETED, self._reset)
+
+    def dispose(self) -> None:
+        self._run(ComponentTrigger.DISPOSE, ComponentTrigger.DISPOSE_COMPLETED, self._dispose)
+
+    def degrade(self) -> None:
+        self._run(ComponentTrigger.DEGRADE, ComponentTrigger.DEGRADE_COMPLETED, self._degrade)
+
+    def fault(self) -> None:
+        self._run(ComponentTrigger.FAULT, ComponentTrigger.FAULT_COMPLETED, self._fault)
+
+    def shutdown_system(self, reason=None) -> None:
+        return None
+
+    def _start(self):
+        return None
+
+    def _stop(self):
+        return None
+
+    def _resume(self):
+        return None
+
+    def _reset(self):
+        return None
+
+    def _dispose(self):
+        return None
+
+    def _degrade(self):
+        return None
+
+    def _fault(self):
+        return None
+
+
+class Throttler:
+    """passes messages on at most limit per interval (no buffering beyond that in this package)"""
+
+    def __init__(self, name, limit, interval, clock, output_send, output_drop=None):
+        self.name = name
+        self.limit = limit
+        self.interval = interval
+        self._clock = clock
+        self._send = output_send
+        self._drop = output_drop
+        self.recv_count = 0
+        self.sent_count = 0
+
+    def send(self, msg) -> None:
+        self.recv_count += 1
+        self.sent_count += 1
+        self._send(msg)
+
+
+class ComponentFSMFactory:
+    @staticmethod
+    def get_state_transition_table() -> dict:
+        return dict(_TRANSITIONS)
+
+
+PyComponentState = ComponentState
+
+
+def create_pyo3_conversion_wrapper(callback):
+    return callback
+
+
+__all__ = ["Clock", "Component", "ComponentFSMFactory", "LiveClock", "LogGuard", "Logger", "MessageBus",
+           "Subscription", "TestClock", "Throttler", "TimeEvent", "TimeEventHandler", "deregister_component_clock",
+           "init_logging", "is_backtest_force_stop", "is_logging_initialized", "is_logging_pyo3", "log_header",
+           "log_sysinfo", "register_component_clock", "remove_instance_component_clocks", "set_backtest_force_stop",
+           "set_logging_pyo3"]

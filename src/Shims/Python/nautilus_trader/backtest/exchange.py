@@ -1,0 +1,725 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""nautilus_trader.backtest.exchange: a simulated venue - one top-of-book per instrument, its resting orders, the
+account.
+
+[MATCHING] Measured on nautilus_trader 1.231.0 (L1_MBP books, spec11 / spec18 / spec26):
+- a quote tick sets bid / ask and their sizes; a trade tick sets bid = ask = its price, both sizes = its size;
+- commands queue up and run after the handler that sent them, in the order they were sent; a new data point first
+  updates the book and matches the resting orders, then reaches the strategies;
+- a market order (no Accepted event) takes the top size at the top price, the rest in ONE fill one tick worse;
+- a marketable limit is Accepted, then fills like a market order (TAKER); a resting limit fills when the ask (BUY) /
+  bid (SELL) reaches its price, at the limit price, MAKER, top size first then the rest at the same price;
+- a stop market triggers at ask >= trigger (BUY) / bid <= trigger (SELL) and fills like a market order, without an
+  OrderTriggered event; one already in the market on submit is Rejected "STOP_MARKET BUY order stop px of X was in
+  the market: bid=B, ask=A"; stop limit and limit-if-touched emit OrderTriggered and go on as a limit; market-if-touched
+  (BUY ask <= trigger, SELL bid >= trigger) fills as a taker;
+- a trailing stop takes its trigger from the bid (SELL) / ask (BUY) at acceptance and on each better price, each with
+  an OrderUpdated; with an activation price it waits until the market reaches it;
+- post-only limits that would take, and reduce-only orders that would open or grow a position, are Rejected; a
+  reduce-only order bigger than the position is cut down to it (OrderUpdated) before it fills;
+- GTD orders expire at the first data point at or after their expire time;
+- bracket children wait for the entry fill (then Accepted, after the fill and position events); OUO / OCO: a fill or
+  cancel of one cancels the others; a canceled parent cancels its waiting children, whose events carry new venue order
+  ids while the order objects keep none;
+- the L1 size is not consumed by own fills; venue order ids <venue>-<n>-<nnn> count per instrument (rejections take
+  none), trade ids T-<16 hex>-<nnn>.
+
+[ACCOUNT] MARGIN: balance = start - commissions + realized pnl of each closing fill; margin init = the sum over the
+open orders of quantity x price (else trigger) x margin_init / leverage, maintenance = the sum over the open positions
+of quantity x avg open (rounded to the price precision) x margin_maint / leverage, both rounded once; locked =
+min(total, init + maintenance), never a denial for missing margin. Default leverage 10 when none is given. Every
+accept, cancel, expiry, update and fill sends an AccountState. CASH: buys spend the quote currency and add the base,
+sells the reverse, commissions in the quote currency."""
+import hashlib
+from decimal import Decimal
+
+from nautilus_trader.accounting.factory import AccountFactory
+from nautilus_trader.backtest.models import FillModel, MakerTakerFeeModel
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.model.enums import (AccountType, BookType, ContingencyType, LiquiditySide, OmsType, OrderSide,
+                                         OrderStatus, OrderType, PriceType, TimeInForce, TrailingOffsetType,
+                                         TriggerType)
+from nautilus_trader.model.events.account import AccountState
+from nautilus_trader.model.events.order import (OrderAccepted, OrderCanceled, OrderCancelRejected, OrderExpired,
+                                                 OrderFilled, OrderModifyRejected, OrderRejected, OrderTriggered,
+                                                 OrderUpdated)
+from nautilus_trader.model.identifiers import AccountId, PositionId, TradeId, VenueOrderId
+from nautilus_trader.model.objects import AccountBalance, MarginBalance, Money, Price, Quantity
+
+S = OrderStatus
+_RESTING = {S.ACCEPTED, S.TRIGGERED, S.PENDING_UPDATE, S.PENDING_CANCEL, S.PARTIALLY_FILLED}
+_LIMIT_LIKE = {OrderType.LIMIT, OrderType.MARKET_TO_LIMIT}
+_TRIGGERED_LIMIT = {OrderType.STOP_LIMIT, OrderType.LIMIT_IF_TOUCHED, OrderType.TRAILING_STOP_LIMIT}
+_TRAILING = {OrderType.TRAILING_STOP_MARKET, OrderType.TRAILING_STOP_LIMIT}
+
+
+def _enum(cls, value):
+    if value is None or isinstance(value, cls):
+        return value
+    if isinstance(value, str):
+        return cls[value.upper()]
+    return cls(int(value))
+
+
+class _Book:
+    """the top of book of one instrument, its resting and waiting orders and its id counters"""
+    __slots__ = ("inst", "raw_id", "bid", "ask", "bid_size", "ask_size", "last", "orders", "held", "n_orders",
+                 "n_trades", "tick", "inc")
+
+    def __init__(self, inst, raw_id: int):
+        self.inst = inst
+        self.raw_id = raw_id
+        self.bid = self.ask = self.bid_size = self.ask_size = self.last = None
+        self.orders = []     # resting orders in acceptance order
+        self.held = {}       # parent client order id -> children waiting for the parent's fill
+        self.n_orders = 0
+        self.n_trades = 0
+        self.inc = inst.price_increment
+        self.tick = float(inst.price_increment)
+
+    def price(self, value: float) -> Price:
+        return Price(value, self.inst.price_precision)
+
+
+class SimulatedExchange:
+    def __init__(self, venue, oms_type, account_type, starting_balances, base_currency=None, default_leverage=None,
+                 leverages=None, margin_model=None, modules=None, fill_model=None, fee_model=None, latency_model=None,
+                 book_type=BookType.L1_MBP, routing=False, reject_stop_orders=True, support_gtd_orders=True,
+                 support_contingent_orders=True, use_position_ids=True, use_random_ids=False, use_reduce_only=True,
+                 use_market_order_acks=False, bar_execution=True, bar_adaptive_high_low_ordering=False,
+                 trade_execution=True, frozen_account=False, **_ignored):
+        self.id = venue
+        self.oms_type = _enum(OmsType, oms_type)
+        self.account_type = _enum(AccountType, account_type)
+        self.base_currency = base_currency
+        self.starting_balances = list(starting_balances)
+        self.default_leverage = Decimal(str(default_leverage)) if default_leverage is not None else Decimal(10)
+        self.leverages = dict(leverages or {})
+        self.margin_model = margin_model
+        self.modules = list(modules or [])
+        self.fill_model = fill_model if fill_model is not None else FillModel()
+        self.fee_model = fee_model if fee_model is not None else MakerTakerFeeModel()
+        self.latency_model = latency_model
+        self.book_type = _enum(BookType, book_type)
+        self.reject_stop_orders = bool(reject_stop_orders)
+        self.support_gtd_orders = bool(support_gtd_orders)
+        self.support_contingent_orders = bool(support_contingent_orders)
+        self.use_reduce_only = bool(use_reduce_only)
+        self.use_market_order_acks = bool(use_market_order_acks)
+        self.bar_execution = bool(bar_execution)
+        self.trade_execution = bool(trade_execution)
+        self.frozen_account = bool(frozen_account)
+        self.account_id = AccountId(f"{venue}-001")
+        self.instruments = {}
+        self._books = {}
+        self._queue = []
+        self._cache = self._clock = self._exec = self._msgbus = None
+        self._trader_id = None
+        self._total = {}
+        self._hedge_count = 0
+
+    def __repr__(self) -> str:
+        return f"SimulatedExchange(id={self.id}, oms_type={self.oms_type.name}, account_type={self.account_type.name})"
+
+    # -- wiring
+    def register(self, cache, clock, exec_engine, msgbus, trader_id) -> None:
+        self._cache, self._clock, self._exec, self._msgbus = cache, clock, exec_engine, msgbus
+        self._trader_id = trader_id
+
+    def add_instrument(self, instrument) -> None:
+        if instrument.id.venue != self.id:
+            raise ValueError(f"Venue of instrument id {instrument.id} not equal to venue {self.id}")
+        self.instruments[instrument.id] = instrument
+        self._books[instrument.id] = _Book(instrument, len(self._books) + 1)
+
+    def get_account(self):
+        return self._cache.account(self.account_id) if self._cache is not None else None
+
+    def get_book(self, instrument_id):
+        return self._books.get(instrument_id)
+
+    def best_bid_price(self, instrument_id):
+        b = self._books.get(instrument_id)
+        return b.bid if b is not None else None
+
+    def best_ask_price(self, instrument_id):
+        b = self._books.get(instrument_id)
+        return b.ask if b is not None else None
+
+    # -- account
+    def initialize_account(self) -> None:
+        self._total = {}
+        for m in self.starting_balances:
+            self._total[m.currency] = m.as_decimal()
+        state = self._state(0)
+        account = AccountFactory.create(state)
+        if self.account_type == AccountType.MARGIN:
+            account.set_default_leverage(self.default_leverage)
+            for iid in self.instruments:
+                account.set_leverage(iid, self._leverage(iid))
+            for iid, lev in self.leverages.items():
+                account.set_leverage(iid, Decimal(str(lev)))
+        self._cache.add_account(account)
+
+    def _leverage(self, iid) -> Decimal:
+        lev = self.leverages.get(iid)
+        return Decimal(str(lev)) if lev is not None else self.default_leverage
+
+    def _margins(self) -> dict:
+        """instrument id -> (currency, init Decimal, maintenance Decimal)"""
+        out = {}
+        if self.account_type != AccountType.MARGIN:
+            return out
+        for iid, book in self._books.items():
+            inst = book.inst
+            lev = self._leverage(iid)
+            mult = Decimal(str(inst.multiplier))
+            init = Decimal(0)
+            for o in book.orders:
+                px = getattr(o, "price", None)
+                if px is None:
+                    px = getattr(o, "trigger_price", None)
+                if px is None:
+                    continue
+                init += o.leaves_qty.as_decimal() * px.as_decimal() * mult
+            init = init * Decimal(str(inst.margin_init)) / lev
+            maint = Decimal(0)
+            for p in self._cache.positions_open(instrument_id=iid):
+                avg = Decimal(str(round(p.avg_px_open, inst.price_precision)))
+                maint += p.quantity.as_decimal() * avg * mult
+            maint = maint * Decimal(str(inst.margin_maint)) / lev
+            if init or maint:
+                out[iid] = (inst.get_settlement_currency(), init, maint)
+        return out
+
+    def _state(self, ts: int) -> AccountState:
+        margins = self._margins()
+        used = {}
+        for cur, init, maint in margins.values():
+            used[cur] = used.get(cur, Decimal(0)) + init + maint
+        balances = []
+        for cur, total in self._total.items():
+            t = Money(total, cur)
+            locked = Money(min(total, used.get(cur, Decimal(0))), cur) if total > 0 else Money(0, cur)
+            balances.append(AccountBalance(t, locked, Money.from_raw(t.raw - locked.raw, cur)))
+        mbs = [MarginBalance(Money(i, c), Money(m, c), iid) for iid, (c, i, m) in margins.items()]
+        return AccountState(self.account_id, self.account_type, self.base_currency, False, balances, mbs, {},
+                            UUID4(), ts, ts)
+
+    def _account_event(self, ts: int) -> None:
+        account = self._cache.account(self.account_id)
+        if account is None:
+            return
+        state = self._state(ts)
+        account.apply(state)
+        self._msgbus.publish(f"events.account.{self.account_id}", state)
+
+    def _refresh_margins(self) -> None:
+        """the margins and locked balances after a position changed, without an event"""
+        account = self._cache.account(self.account_id)
+        if account is None:
+            return
+        state = self._state(self._clock.timestamp_ns())
+        account.update_balances(state.balances)
+        if hasattr(account, "update_margin"):
+            for mb in state.margins:
+                account.update_margin(mb)
+            for iid in list(getattr(account, "margins", lambda: {})()):
+                if iid not in {mb.instrument_id for mb in state.margins}:
+                    account.clear_margin(iid)
+
+    def _book_fill_balance(self, book, order, qty, px, commission) -> None:
+        inst = book.inst
+        if self.frozen_account:
+            return
+        if self.account_type == AccountType.CASH and getattr(inst, "base_currency", None) is not None:
+            base, quote = inst.base_currency, inst.quote_currency
+            notional = qty.as_decimal() * px.as_decimal() * Decimal(str(inst.multiplier))
+            sign = 1 if order.side == OrderSide.BUY else -1
+            self._total[base] = self._total.get(base, Decimal(0)) + sign * qty.as_decimal()
+            self._total[quote] = self._total.get(quote, Decimal(0)) - sign * notional
+        else:
+            account = self._cache.account(self.account_id)
+            position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
+                else (self._cache.position(order.position_id) if order.position_id is not None else None)
+            if position is not None and not position.is_closed and account is not None:
+                fill = _FillView(order.side, qty, px)
+                for pnl in account.calculate_pnls(inst, fill, position):
+                    self._total[pnl.currency] = self._total.get(pnl.currency, Decimal(0)) + pnl.as_decimal()
+        if commission is not None:
+            c = commission.currency
+            self._total[c] = self._total.get(c, Decimal(0)) - commission.as_decimal()
+
+    # -- ids
+    def _venue_order_id(self, book) -> VenueOrderId:
+        book.n_orders += 1
+        return VenueOrderId(f"{self.id}-{book.raw_id}-{book.n_orders:03d}")
+
+    def _trade_id(self, book, ts: int) -> TradeId:
+        book.n_trades += 1
+        h = hashlib.blake2b(f"{self.id}|{book.inst.id}|{ts}|{book.n_trades}".encode(), digest_size=8).hexdigest()
+        return TradeId(f"T-{h}-{book.n_trades:03d}")
+
+    def _position_id(self, book, order):
+        if self.oms_type == OmsType.NETTING:
+            return PositionId(f"{order.instrument_id}-{order.strategy_id}")
+        if order.position_id is not None:
+            return order.position_id
+        self._hedge_count += 1
+        return PositionId(f"{order.instrument_id}-{order.strategy_id}-{self._hedge_count:03d}")
+
+    # -- events
+    def _ids(self, order) -> tuple:
+        return self._trader_id, order.strategy_id, order.instrument_id, order.client_order_id
+
+    def _emit(self, event) -> None:
+        self._exec.process(event)
+
+    def _accept(self, book, order, ts: int) -> None:
+        vid = self._venue_order_id(book)
+        self._emit(OrderAccepted(*self._ids(order), vid, self.account_id, UUID4(), ts, ts))
+        book.orders.append(order)
+        self._account_event(ts)
+
+    def _reject(self, order, reason: str, ts: int, due_post_only: bool = False) -> None:
+        self._emit(OrderRejected(*self._ids(order), self.account_id, reason, UUID4(), ts, ts,
+                                 due_post_only=due_post_only))
+
+    def _drop(self, book, order) -> None:
+        if order in book.orders:
+            book.orders.remove(order)
+
+    def _cancel(self, book, order, ts: int, cascade: bool = True) -> None:
+        vid = order.venue_order_id if order.venue_order_id is not None else self._venue_order_id(book)
+        self._drop(book, order)
+        self._emit(OrderCanceled(*self._ids(order), vid, self.account_id, UUID4(), ts, ts))
+        self._account_event(ts)
+        if cascade:
+            self._cancel_children(book, order, ts)
+            self._cancel_linked(book, order, ts)
+
+    def _cancel_children(self, book, order, ts: int) -> None:
+        for child in book.held.pop(order.client_order_id, []):
+            if not child.is_closed:
+                self._cancel(book, child, ts, cascade=False)
+
+    def _cancel_linked(self, book, order, ts: int) -> None:
+        if order.contingency_type not in (ContingencyType.OCO, ContingencyType.OUO):
+            return
+        for cid in order.linked_order_ids or []:
+            other = self._cache.order(cid)
+            if other is not None and not other.is_closed and other.status != S.SUBMITTED:
+                ob = self._books.get(other.instrument_id, book)
+                self._cancel(ob, other, ts, cascade=False)
+
+    def _expire(self, book, order, ts: int) -> None:
+        self._drop(book, order)
+        self._emit(OrderExpired(*self._ids(order), order.venue_order_id, self.account_id, UUID4(), ts, ts))
+        self._account_event(ts)
+        self._cancel_children(book, order, ts)
+        self._cancel_linked(book, order, ts)
+
+    def _update(self, order, ts: int, quantity=None, price=None, trigger_price=None, venue_order_id="keep"):
+        vid = order.venue_order_id if venue_order_id == "keep" else venue_order_id
+        self._emit(OrderUpdated(*self._ids(order), vid, self.account_id,
+                                quantity if quantity is not None else order.quantity,
+                                price if price is not None else getattr(order, "price", None),
+                                trigger_price if trigger_price is not None else getattr(order, "trigger_price", None),
+                                UUID4(), ts, ts))
+
+    # -- commands
+    def send(self, command) -> None:
+        self._queue.append(command)
+
+    def process(self, ts: int) -> None:
+        q = self._queue
+        while q:
+            command = q.pop(0)
+            kind = command[0]
+            if kind == "submit":
+                self._submit(command[1], ts)
+            elif kind == "submit_list":
+                self._submit_list(command[1], ts)
+            elif kind == "modify":
+                self._modify(command[1], command[2], command[3], command[4], ts)
+            elif kind == "cancel":
+                self._cancel_command(command[1], ts)
+            elif kind == "cancel_all":
+                self._cancel_all(command[1], command[2], command[3], ts)
+
+    def _submit_list(self, order_list, ts: int) -> None:
+        orders = list(order_list.orders)
+        ids = {o.client_order_id for o in orders}
+        for o in orders:
+            if o.parent_order_id is not None and o.parent_order_id in ids:
+                parent = self._cache.order(o.parent_order_id)
+                if parent is not None and parent.contingency_type == ContingencyType.OTO and \
+                        parent.status != S.FILLED:
+                    book = self._books.get(o.instrument_id)
+                    if book is not None:
+                        book.held.setdefault(o.parent_order_id, []).append(o)
+                        continue
+            self._submit(o, ts)
+
+    def _submit(self, order, ts: int) -> None:
+        if order.is_closed:
+            return
+        book = self._books.get(order.instrument_id)
+        if book is None:
+            self._reject(order, f"Instrument {order.instrument_id} not found", ts)
+            return
+        if order.time_in_force == TimeInForce.GTD and not self.support_gtd_orders:
+            self._reject(order, "GTD orders not supported", ts)
+            return
+        t = order.order_type
+        side = order.side
+        if self.use_reduce_only and order.is_reduce_only and self._would_increase(book, order):
+            self._reject(order, f"REDUCE_ONLY {t.name} {side.name} order would have increased position", ts)
+            return
+        if t == OrderType.MARKET:
+            if book.bid is None or book.ask is None:
+                self._reject(order, f"no market for {order.instrument_id}", ts)
+                return
+            self._fill_taker(book, order, ts)
+            return
+        if t == OrderType.MARKET_TO_LIMIT:
+            if book.bid is None or book.ask is None:
+                self._reject(order, f"no market for {order.instrument_id}", ts)
+                return
+            self._accept(book, order, ts)
+            self._fill_taker(book, order, ts, market_to_limit=True)
+            return
+        if t in _LIMIT_LIKE:
+            if order.is_post_only and self._limit_marketable(book, order, order.price):
+                bid, ask = book.bid, book.ask
+                self._reject(order, f"POST_ONLY {t.name} {side.name} order limit px of {order.price} would have "
+                                    f"been a TAKER: bid={bid}, ask={ask}", ts, due_post_only=True)
+                return
+            self._accept(book, order, ts)
+            if self._limit_marketable(book, order, order.price):
+                self._fill_taker(book, order, ts, limit=order.price)
+            return
+        if t in (OrderType.STOP_MARKET, OrderType.STOP_LIMIT):
+            if self._stop_hit(book, side, order.trigger_price, order):
+                if self.reject_stop_orders:
+                    what = "stop px" if t == OrderType.STOP_MARKET else "trigger px"
+                    self._reject(order, f"{t.name} {side.name} order {what} of {order.trigger_price} was in the "
+                                        f"market: bid={book.bid}, ask={book.ask}", ts)
+                    return
+            self._accept(book, order, ts)
+            self._match_one(book, order, ts)
+            return
+        if t in _TRAILING:
+            self._accept(book, order, ts)
+            self._trail(book, order, ts, accepting=True)
+            self._match_one(book, order, ts)
+            return
+        self._accept(book, order, ts)
+        self._match_one(book, order, ts)
+
+    def _would_increase(self, book, order) -> bool:
+        position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
+            else (self._cache.position(order.position_id) if order.position_id is not None else None)
+        if position is None or position.is_closed or position.quantity.as_double() == 0:
+            return True
+        return (position.is_long and order.side == OrderSide.BUY) or \
+               (position.is_short and order.side == OrderSide.SELL)
+
+    def _modify(self, order, quantity, price, trigger_price, ts: int) -> None:
+        if order.is_closed:
+            self._emit(OrderModifyRejected(*self._ids(order), order.venue_order_id, self.account_id,
+                                           f"{order.client_order_id} already closed", UUID4(), ts, ts))
+            return
+        book = self._books.get(order.instrument_id)
+        self._update(order, ts, quantity, price, trigger_price)
+        self._account_event(ts)
+        if book is not None and order in book.orders:
+            self._match_one(book, order, ts)
+
+    def _cancel_command(self, order, ts: int) -> None:
+        book = self._books.get(order.instrument_id)
+        if order.is_closed or book is None:
+            self._emit(OrderCancelRejected(*self._ids(order), order.venue_order_id, self.account_id,
+                                           f"{order.client_order_id} already closed", UUID4(), ts, ts))
+            return
+        for parent, children in list(book.held.items()):
+            if order in children:
+                children.remove(order)
+        self._cancel(book, order, ts)
+
+    def _cancel_all(self, strategy_id, instrument_id, order_side, ts: int) -> None:
+        book = self._books.get(instrument_id)
+        if book is None:
+            return
+        for o in list(book.orders):
+            if o.strategy_id == strategy_id and not o.is_closed and \
+                    (order_side in (None, OrderSide.NO_ORDER_SIDE) or o.side == order_side):
+                self._cancel(book, o, ts)
+
+    # -- market data
+    def process_quote_tick(self, tick) -> None:
+        book = self._books.get(tick.instrument_id)
+        if book is None:
+            return
+        book.bid, book.ask = tick.bid_price, tick.ask_price
+        book.bid_size, book.ask_size = tick.bid_size, tick.ask_size
+        if book.orders:
+            self._iterate(book, tick.ts_init)
+
+    def process_trade_tick(self, tick) -> None:
+        book = self._books.get(tick.instrument_id)
+        if book is None:
+            return
+        book.last = tick.price
+        if not self.trade_execution:
+            return
+        book.bid = book.ask = tick.price
+        book.bid_size = book.ask_size = tick.size
+        if book.orders:
+            self._iterate(book, tick.ts_init)
+
+    def process_bar(self, bar) -> None:
+        book = self._books.get(bar.bar_type.instrument_id)
+        if book is None or not self.bar_execution:
+            return
+        pt = bar.bar_type.spec.price_type
+        size = Quantity(max(float(bar.volume) / 4.0, 10 ** -book.inst.size_precision), book.inst.size_precision)
+        prices = [bar.open, bar.high, bar.low, bar.close]
+        for px in prices:
+            if pt in (PriceType.BID, PriceType.MID, PriceType.LAST):
+                book.bid, book.bid_size = px, size
+            if pt in (PriceType.ASK, PriceType.MID, PriceType.LAST):
+                book.ask, book.ask_size = px, size
+            if book.ask is None:
+                book.ask, book.ask_size = px, size
+            if book.bid is None:
+                book.bid, book.bid_size = px, size
+            if book.orders:
+                self._iterate(book, bar.ts_init)
+
+    # -- matching
+    def _iterate(self, book, ts: int) -> None:
+        for order in list(book.orders):
+            if order.is_closed or order not in book.orders:
+                continue
+            exp = getattr(order, "expire_time_ns", 0)
+            if exp and ts >= exp:
+                self._expire(book, order, ts)
+                continue
+            if order.order_type in _TRAILING:
+                self._trail(book, order, ts)
+            self._match_one(book, order, ts)
+
+    def _limit_marketable(self, book, order, price) -> bool:
+        if order.side == OrderSide.BUY:
+            return book.ask is not None and book.ask <= price
+        return book.bid is not None and book.bid >= price
+
+    def _stop_hit(self, book, side, trigger, order=None) -> bool:
+        if trigger is None:
+            return False
+        if order is not None and getattr(order, "trigger_type", None) == TriggerType.LAST_PRICE and \
+                book.last is not None:
+            return book.last >= trigger if side == OrderSide.BUY else book.last <= trigger
+        if side == OrderSide.BUY:
+            return book.ask is not None and book.ask >= trigger
+        return book.bid is not None and book.bid <= trigger
+
+    def _touched(self, book, side, trigger) -> bool:
+        if side == OrderSide.BUY:
+            return book.ask is not None and book.ask <= trigger
+        return book.bid is not None and book.bid >= trigger
+
+    def _triggered(self, book, order, ts: int) -> None:
+        self._emit(OrderTriggered(*self._ids(order), order.venue_order_id, self.account_id, UUID4(), ts, ts))
+
+    def _match_one(self, book, order, ts: int) -> None:
+        if order.is_closed or order not in book.orders:
+            return
+        t = order.order_type
+        if t in _LIMIT_LIKE:
+            if self._limit_marketable(book, order, order.price) and self.fill_model.is_limit_filled():
+                self._fill_maker(book, order, ts)
+        elif t in (OrderType.STOP_MARKET, OrderType.TRAILING_STOP_MARKET):
+            if getattr(order, "is_activated", True) is False:
+                return
+            if self._stop_hit(book, order.side, order.trigger_price, order):
+                self._fill_taker(book, order, ts)
+        elif t == OrderType.MARKET_IF_TOUCHED:
+            if self._touched(book, order.side, order.trigger_price):
+                self._fill_taker(book, order, ts)
+        elif t in _TRIGGERED_LIMIT:
+            if not getattr(order, "is_triggered", False):
+                if getattr(order, "is_activated", True) is False:
+                    return
+                hit = self._touched(book, order.side, order.trigger_price) if t == OrderType.LIMIT_IF_TOUCHED \
+                    else self._stop_hit(book, order.side, order.trigger_price, order)
+                if not hit:
+                    return
+                self._triggered(book, order, ts)
+                if self._limit_marketable(book, order, order.price):
+                    self._fill_taker(book, order, ts, limit=order.price)
+                return
+            if self._limit_marketable(book, order, order.price) and self.fill_model.is_limit_filled():
+                self._fill_maker(book, order, ts)
+
+    def _trail(self, book, order, ts: int, accepting: bool = False) -> None:
+        sell = order.side == OrderSide.SELL
+        ref = book.bid if sell else book.ask
+        if order.trigger_type == TriggerType.LAST_PRICE and book.last is not None:
+            ref = book.last
+        if ref is None:
+            return
+        act = getattr(order, "activation_price", None)
+        if not order.is_activated:
+            if act is None:
+                order.activation_price = ref
+            elif (sell and ref < act) or (not sell and ref > act):
+                return
+            order.is_activated = True
+        r = ref.as_double()
+        off = float(order.trailing_offset)
+        kind = order.trailing_offset_type
+        if kind == TrailingOffsetType.BASIS_POINTS:
+            off = r * off / 10000.0
+        elif kind == TrailingOffsetType.TICKS:
+            off = off * book.tick
+        new_trigger = book.price(r - off if sell else r + off)
+        cur = order.trigger_price
+        if cur is not None and ((sell and new_trigger <= cur) or (not sell and new_trigger >= cur)):
+            return
+        new_price = None
+        if order.order_type == OrderType.TRAILING_STOP_LIMIT:
+            lo = float(order.limit_offset)
+            if kind == TrailingOffsetType.BASIS_POINTS:
+                lo = r * lo / 10000.0
+            elif kind == TrailingOffsetType.TICKS:
+                lo = lo * book.tick
+            new_price = book.price(r - lo if sell else r + lo)
+        self._update(order, ts, None, new_price, new_trigger)
+
+    # -- fills
+    def _taker_chunks(self, book, order, limit=None) -> list:
+        buy = order.side == OrderSide.BUY
+        px, size = (book.ask, book.ask_size) if buy else (book.bid, book.bid_size)
+        step = book.tick if buy else -book.tick
+        if self.fill_model.is_slipped():
+            px = book.price(px.as_double() + step)
+        leaves = order.leaves_qty
+        if size is None or leaves <= size:
+            return [(px, leaves)]
+        second = book.price(px.as_double() + step)
+        if limit is not None and ((buy and second > limit) or (not buy and second < limit)):
+            return [(px, size)]
+        return [(px, size), (second, Quantity.from_raw(leaves.raw - size.raw, leaves.precision))]
+
+    def _fill_taker(self, book, order, ts: int, limit=None, market_to_limit: bool = False) -> None:
+        if book.bid is None or book.ask is None:
+            return
+        self._reduce_only_cap(book, order, ts)
+        if order.is_closed:
+            return
+        chunks = self._taker_chunks(book, order, limit)
+        if market_to_limit:
+            chunks = chunks[:1]
+        for px, qty in chunks:
+            if order.is_closed or qty.raw <= 0:
+                break
+            self._fill(book, order, px, qty, LiquiditySide.TAKER, ts)
+        if market_to_limit and not order.is_closed:
+            self._update(order, ts, None, chunks[0][0], None)
+
+    def _fill_maker(self, book, order, ts: int) -> None:
+        self._reduce_only_cap(book, order, ts)
+        if order.is_closed:
+            return
+        size = book.ask_size if order.side == OrderSide.BUY else book.bid_size
+        leaves = order.leaves_qty
+        chunks = [leaves] if size is None or leaves <= size else \
+            [size, Quantity.from_raw(leaves.raw - size.raw, leaves.precision)]
+        for qty in chunks:
+            if order.is_closed or qty.raw <= 0:
+                break
+            self._fill(book, order, order.price, qty, LiquiditySide.MAKER, ts)
+
+    def _reduce_only_cap(self, book, order, ts: int) -> None:
+        if not (self.use_reduce_only and order.is_reduce_only):
+            return
+        position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
+            else (self._cache.position(order.position_id) if order.position_id is not None else None)
+        if position is None or position.is_closed:
+            self._cancel(book, order, ts) if order in book.orders else None
+            return
+        if order.leaves_qty > position.quantity:
+            new_qty = Quantity.from_raw(order.filled_qty.raw + position.quantity.raw, order.quantity.precision)
+            self._update(order, ts, new_qty, None, None)
+
+    def _fill(self, book, order, px, qty, liquidity, ts: int) -> None:
+        inst = book.inst
+        if order.venue_order_id is None:
+            vid = self._venue_order_id(book)
+        else:
+            vid = order.venue_order_id
+        prev_side = order.liquidity_side
+        order.liquidity_side = liquidity
+        commission = self.fee_model.get_commission(order, qty, px, inst)
+        order.liquidity_side = prev_side
+        pid = self._position_id(book, order)
+        self._book_fill_balance(book, order, qty, px, commission)
+        fill = OrderFilled(*self._ids(order), vid, self.account_id, self._trade_id(book, ts), pid, order.side,
+                           order.order_type, qty, px, inst.quote_currency, commission, liquidity, UUID4(), ts, ts)
+        self._account_event(ts)
+        self._emit(fill)
+        if order.order_type != OrderType.MARKET and order.status == S.FILLED:
+            self._drop(book, order)
+        self._refresh_margins()
+        if order.status == S.FILLED:
+            self._after_fill(book, order, ts)
+
+    def _after_fill(self, book, order, ts: int) -> None:
+        children = book.held.pop(order.client_order_id, [])
+        for child in children:
+            if not child.is_closed:
+                self._submit(child, ts)
+        if order.contingency_type in (ContingencyType.OCO, ContingencyType.OUO):
+            for cid in order.linked_order_ids or []:
+                other = self._cache.order(cid)
+                if other is not None and not other.is_closed and other.status != S.SUBMITTED:
+                    ob = self._books.get(other.instrument_id, book)
+                    self._cancel(ob, other, ts, cascade=False)
+
+    def reset(self) -> None:
+        self._queue.clear()
+        for iid, book in list(self._books.items()):
+            self._books[iid] = _Book(book.inst, book.raw_id)
+        self._total = {}
+        self._hedge_count = 0
+
+
+class _FillView:
+    """what Account.calculate_pnls reads of a fill, before the OrderFilled exists"""
+    __slots__ = ("order_side", "last_qty", "last_px")
+
+    def __init__(self, order_side, last_qty, last_px):
+        self.order_side = order_side
+        self.last_qty = last_qty
+        self.last_px = last_px
