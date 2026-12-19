@@ -116,6 +116,7 @@ else:
 # come from the Feeder
 _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume", "openinterest")},
                       index=pd.DatetimeIndex([], name="datetime"))
+_EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes in own_runs (_empty_csv), in the run folder
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
@@ -208,14 +209,35 @@ def bars_tf(timeframe, compression) -> tuple:
     return f"{c}d", TF.Days, c
 
 
+def source_key(src):
+    """[SAME-SOURCE] what a data source was built from, as a key: datas of one key are one market. A path or ticker
+    (normalised), a frame or another object by identity; None for nothing and for the runner's own placeholders
+    (_EMPTY, the empty CSV of _empty_csv), which every feed of own_runs shares"""
+    if src is None or src is _EMPTY:
+        return None
+    if isinstance(src, (str, os.PathLike)):
+        s = os.fspath(src)
+        if os.path.abspath(s) == os.path.abspath(_EMPTY_CSV):
+            return None
+        return ("name", os.path.normcase(os.path.normpath(s)))
+    return ("object", id(src))
+
+
 class Feeder:
-    """puts corpus bars into the data sources of a Cerebro"""
+    """puts corpus bars into the data sources of a Cerebro. Each data gets the next corpus symbol, except [SAME-SOURCE]:
+    a data built from the same source as an earlier one (source_key) gets that one's symbol and names it in
+    "same_source_as" - a file that loads one file twice (a second time frame, a filtered copy) means one market, and
+    giving the copy another symbol mixed two markets (19.12.2026: a plotting sample buys data0 and sells data1 with
+    data1.compensate(data0), both read from the same file; data0 US500, data1 NAS100 sold every US500 position at the
+    NAS100 price, 51 of 51 trades won, Calmar 501.95)"""
 
     def __init__(self, bars: _Bars, symbols: list, max_bars: int):
         self.bars, self.symbols, self.max_bars = bars, symbols, max_bars
         self.used = []
         self._done = set()
         self._pending = []
+        self._fresh = 0          # datas that got a symbol of their own
+        self._by_source = {}     # source_key -> (symbol, name of the first data built from it)
 
     def _arrays(self, sym: str, tf: str) -> tuple:
         """the bars and the factor their prices were divided by: a power of ten that brings a first close above
@@ -241,7 +263,13 @@ class Feeder:
             if isinstance(getattr(d, "data", None), AbstractDataBase):
                 self.fill(d.data)
             return
-        sym = self.symbols[len(self.used) % len(self.symbols)]
+        key = source_key(getattr(d.p, "dataname", None))
+        sym, first = self._by_source.get(key, (None, None)) if key is not None else (None, None)
+        if sym is None:
+            sym = self.symbols[self._fresh % len(self.symbols)]
+            self._fresh += 1
+            if key is not None:
+                self._by_source[key] = (sym, d._name)
         # the original resamples / replays inside the data itself: its filter has already set the data's time frame
         # to the target; the bars are those of the data's own time frame (its parameters), as the shim's source gets
         own = REFERENCE and (getattr(d, "resampling", 0) or getattr(d, "replaying", 0))
@@ -258,6 +286,8 @@ class Feeder:
         extra = [n for n in names if n not in FIELDS and n not in ("datetime", "openinterest")]
         entry = {"name": d._name, "feed": type(d).__name__, "symbol": sym, "tf": tf,
                  "bars": int(len(arrays["datetime"])), "price_scale": scale, "nan_lines": extra}
+        if first is not None:
+            entry["same_source_as"] = first
         self.used.append(entry)
         self._pending.append((d, arrays, entry))
 
@@ -420,7 +450,7 @@ def feed_class(mod):
 def _empty_csv() -> str:
     """an empty CSV file in the run folder: the dataname of a CSV feed class of the file (the original's CSV feeds
     take a path when built, not a frame); the bars come from the Feeder"""
-    path = os.path.abspath("_feed_empty.csv")
+    path = os.path.abspath(_EMPTY_CSV)
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("datetime,open,high,low,close,volume,openinterest\n")

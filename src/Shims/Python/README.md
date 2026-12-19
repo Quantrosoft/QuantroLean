@@ -163,7 +163,9 @@ seeds `random` and `numpy.random` with 0 before a file runs and before every run
 `quantrolean_shims/run_freqtrade.py --file <strategy.py> --run-dir <empty folder>` runs every strategy class of one
 file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs the file as `__main__` and takes over
 the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
-(details in its docstring; `yfinance` and `ccxt` are answered with corpus bars, the same on both engines);
+(details in its docstring; `yfinance` and `ccxt` are answered with corpus bars, the same on both engines; each data
+gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
+same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]);
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; a script
 that only defines functions which build portfolios has them called with corpus data; the `yfinance` / `ccxt`
