@@ -110,6 +110,7 @@ if REFERENCE:
 
 else:
     from backtrader.feed import _ResampledData, dates_to_num  # noqa: E402
+    from backtrader import _core as bt_core  # noqa: E402 - the shim's read count [FUTURE-READ]
 
 # the frame every feed the runner adds is built on, on both engines (a strategy may read data.p.dataname); its bars
 # come from the Feeder
@@ -480,9 +481,15 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
         stage = "run"
         seed_draws()  # strategies that draw random numbers run the same draws on every engine and in every run [SEEDED-DRAWS]
+        if not REFERENCE:
+            bt_core.future_reads_reset()
         out = cerebro.run(**dict(run_kwargs, maxcpus=1, optreturn=False))
         strats = [x for r in (out or []) for x in (r if isinstance(r, (list, tuple)) else [r])]
         results = [strategy_result(s, want_trades) for s in strats if isinstance(s, bt.Strategy)]
+        future = {} if REFERENCE else bt_core.future_reads()
+        for r in results:
+            if future:   # reads of bars behind the one read at (the run's, every strategy of it) [FUTURE-READ]
+                r["future_reads"] = future
         if not results:
             results = [{"class": label, "status": "error", "stage": "run",
                         "error": {"type": "NoStrategy", "msg": "the run returned no strategy", "where": "?"}}]

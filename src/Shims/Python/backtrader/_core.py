@@ -67,6 +67,39 @@ def _reset_ctx():
     _Ctx.registry = []
 
 
+class _FutureReads:
+    """[FUTURE-READ] the reads of a run that landed behind the bar they were made at: backtrader reads array[idx + ago],
+    so on a line that holds every bar a positive ago reads ahead, and a position before the first bar counts from the
+    end of the series (see LineBuffer._i) - a value the strategy could not know live (19.12.2026: a fixed grid built on its
+    60th bar from high[-1] .. high[-60] took its top from the last bar of the test window, 115 of 115 trades depend
+    on it). The engine reads the same; the runner reports the count so a result built on future bars is known as
+    such. Kept for the whole Cerebro.run (every combination of it), reset by the runner before each run."""
+    reads = 0
+    positions: set = set()
+    first = ""
+
+
+def future_reads_reset():
+    _FutureReads.reads = 0
+    _FutureReads.positions = set()
+    _FutureReads.first = ""
+
+
+def future_reads() -> dict:
+    """the future reads since the last reset: count, the number of distinct bars they were made at (-1 = while the
+    strategies were built) and the first of them; an empty dict when there was none"""
+    if not _FutureReads.reads:
+        return {}
+    return {"reads": _FutureReads.reads, "bars": len(_FutureReads.positions), "first": _FutureReads.first}
+
+
+def _note_future_read(line, at: int, landed: int, how: str):
+    _FutureReads.reads += 1
+    _FutureReads.positions.add(at)
+    if not _FutureReads.first:
+        _FutureReads.first = f"{line._name or type(line).__name__} {how} at bar {at} read bar {landed}"
+
+
 def _owner():
     return _Ctx.owners[-1] if _Ctx.owners else None
 
@@ -631,7 +664,11 @@ class LineBuffer(LineRoot):
     def __getitem__(self, ago):
         if isinstance(ago, slice):     # backtrader adds ago to its index: a slice is a TypeError there (use get())
             raise TypeError("unsupported operand type(s) for +: 'int' and 'slice'")
-        return float(self.arr[self._i(ago)])
+        i = self._i(ago)
+        at = self._pos()
+        if i > at:   # behind the bar read at: ago > 0, or a position before the first bar [FUTURE-READ]
+            _note_future_read(self, at, i, f"[{int(ago)}]")
+        return float(self.arr[i])
 
     def __setitem__(self, ago, value):
         try:
@@ -675,7 +712,10 @@ class LineBuffer(LineRoot):
         with Python's rules (a start before the first bar counts from the buffer's end; see _i for the buffer)"""
         i = self._pos() + int(ago)
         n = self.arr.shape[0] if self._ql_whole() else max(self._pos() + 1, 0)
-        return _pyarray.array("d", self.arr[:n][i - int(size) + 1:i + 1].tolist())
+        out = self.arr[:n][i - int(size) + 1:i + 1]
+        if i + 1 < 0 and len(out) and n + i > self._pos():   # a slice counted from the end [FUTURE-READ]
+            _note_future_read(self, self._pos(), n + i, f".get({int(ago)}, {int(size)})")
+        return _pyarray.array("d", out.tolist())
 
     def getzero(self, idx=0, size=1):
         return self.arr[idx:idx + size].tolist()

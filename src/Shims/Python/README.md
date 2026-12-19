@@ -190,7 +190,10 @@ of a data for the next fill) is one row per closed pass, with that pass's own ne
 counts them in `crossed_zero` [CROSSED-ZERO]; freqtrade open, close, direction,
 open and close rate, net profit, exit reason, pair, amount entered, filled entries and exits, the entry fills;
 backtesting.py and vectorbt their own trade tables), `--equity` writes the daily equity of each result beside it (`equity_<n>.csv`, date_utc,equity:
-the equity at the last step of each UTC day).
+the equity at the last step of each UTC day). A backtrader result whose run read a bar behind the one it read at
+carries `future_reads` (count, distinct bars, the first read) [FUTURE-READ]: backtrader reads array[idx + ago], so a
+position before the first bar counts from the end of a preloaded series - `high[-60]` on the 60th bar is the LAST bar
+of the test window. The engine reads the same; the count marks a result built on bars the strategy could not know live.
 `quantrolean_shims/run_nautilus.py` (same arguments) runs each nautilus_trader Strategy subclass of a file in a
 BacktestEngine of its own: the instruments are those the file writes out as ids (else one from its words), the config
 keeps its defaults and takes the constant values of the file's own calls of the config and strategy classes, the
