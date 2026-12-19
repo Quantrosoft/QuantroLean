@@ -37,6 +37,7 @@ import uuid as _uuid
 
 import pandas as pd
 
+from nautilus_trader.backtest.config import BacktestEngineConfig  # noqa: F401  [ENGINE-CONFIG] the original exports it here
 from nautilus_trader.backtest.exchange import SimulatedExchange
 from nautilus_trader.backtest.results import BacktestResult
 from nautilus_trader.cache.cache import Cache

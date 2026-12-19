@@ -232,3 +232,21 @@ class TradeId(Identifier):
 
 
 EXTERNAL_STRATEGY_ID = "EXTERNAL"
+
+
+def new_generic_spread_id(instrument_ratios) -> InstrumentId:
+    """[SPREAD-ID] measured on the original (19.12.2026): the legs sorted by symbol, each "(ratio)symbol", a negative
+    ratio "((n))symbol", joined by "___", at the legs' venue; fewer than 2 legs, a zero ratio or a leg at another venue
+    than the first raise ValueError"""
+    legs = list(instrument_ratios)
+    if len(legs) < 2:
+        raise ValueError("instrument_ratios list needs to have at least 2 legs")
+    venue = legs[0][0].venue
+    for iid, ratio in legs:
+        if ratio == 0:
+            raise ValueError("ratio cannot be zero")
+        if iid.venue != venue:
+            raise ValueError(f"All venues must match. Expected {venue}, was {iid.venue}")
+    parts = sorted(legs, key=lambda leg: leg[0].symbol.value)
+    text = "___".join((f"({r})" if r > 0 else f"(({-r}))") + iid.symbol.value for iid, r in parts)
+    return InstrumentId(Symbol(text), venue)

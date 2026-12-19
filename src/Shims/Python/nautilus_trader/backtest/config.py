@@ -53,6 +53,23 @@ class ImportableFeeModelConfig(ImportableConfig, frozen=True):
     config: dict
 
 
+class FeeModelConfig(NautilusConfig, frozen=True):
+    """[FEE-MODEL-CONFIGS] the base of the fee model configs, no fields (measured on the original 19.12.2026)"""
+
+
+class FixedFeeModelConfig(FeeModelConfig, frozen=True):
+    commission: str
+    charge_commission_once: bool = True
+
+
+class MakerTakerFeeModelConfig(FeeModelConfig, frozen=True):
+    pass
+
+
+class PerContractFeeModelConfig(FeeModelConfig, frozen=True):
+    commission: str
+
+
 class ImportableLatencyModelConfig(ImportableConfig, frozen=True):
     latency_model_path: str
     config_path: str

@@ -350,11 +350,12 @@ class Actor(Component):
         self.msgbus.unsubscribe(f"data.funding_rates.{_venue_symbol(instrument_id)}", self.handle_funding_rate)
 
     def subscribe_bars(self, bar_type, client_id=None, update_catalog=False, params=None):
-        self.msgbus.subscribe(f"data.bars.{bar_type}", self.handle_bar)
+        # [COMPOSITE-BARS] a composite type (A@B) is heard on its standard type's topic (spec35)
+        self.msgbus.subscribe(f"data.bars.{bar_type.standard()}", self.handle_bar)
         self._data_command("subscribe", "bars", bar_type)
 
     def unsubscribe_bars(self, bar_type, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.bars.{bar_type}", self.handle_bar)
+        self.msgbus.unsubscribe(f"data.bars.{bar_type.standard()}", self.handle_bar)
         self._data_command("unsubscribe", "bars", bar_type)
 
     def subscribe_instrument_status(self, instrument_id, client_id=None, params=None):

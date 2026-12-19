@@ -596,7 +596,12 @@ class Component:
             self._log.error(f"{e!r} state {self._state.name}")
             return
         action()
-        self._trigger(completed)
+        try:
+            self._trigger(completed)
+        except InvalidStateTrigger as e:
+            # [ACTION-LEFT-STATE] the action moved the component on (stop() inside on_start: STOPPING -> STOPPED
+            # before START_COMPLETED): the completion is logged and dropped, the state stays, the run goes on (spec34)
+            self._log.error(f"{e!r} state {self._state.name}")
 
     def start(self) -> None:
         self._run(ComponentTrigger.START, ComponentTrigger.START_COMPLETED, self._start)

@@ -33,6 +33,9 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec29 | every indicator: 45 bars, 12 quotes, 12 trades, every public attribute after each step |
 | spec30, spec31 | strategy_id and order id tag before and after add_strategy, duplicates, change_order_id_tag |
 | spec32, spec33 | volume and close of internal MID / BID / ASK bars, rounding of half sizes |
+| spec34 | stop() inside on_start: state, on_stop, data and order events after the stop, a second strategy, an actor |
+| spec35 | composite bar types (A@B): bars built from bars, the type they carry, topics, ticks beside them |
+| spec36 | customdataclass, serialization registries, spread ids, fee model configs, TestDataGenerator, is_exiting, re-exports |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.

@@ -23,7 +23,10 @@
 [DATA-ENGINE] Each data point goes into the cache, then to the aggregators of its instrument, then to the subscribers of its topic
 (data.quotes.<venue>.<symbol>, data.trades..., data.bars.<bar type>, data.<class name>) - [BAR-BEFORE-TICK] measured
 on nautilus_trader 1.231.0 (spec8): a tick bar the tick completes reaches on_bar before the tick reaches its handler. A subscription to
-an INTERNAL bar type starts one aggregator per bar type (data.aggregation); its bars travel the same way."""
+an INTERNAL bar type starts one aggregator per bar type (data.aggregation); its bars travel the same way.
+[COMPOSITE-BARS] measured (spec35): one aggregator per STANDARD bar type - the first subscription decides what feeds
+it; a composite type A@B builds A from the bars of type B only (no ticks; a later plain subscription to A gets those
+bars and starts no tick aggregator); its bars carry A and go out on A's topic, which a subscription to A@B hears."""
 from nautilus_trader.common.actor import _venue_symbol
 from nautilus_trader.common.component import Component
 from nautilus_trader.common.enums import ComponentState
@@ -39,6 +42,7 @@ class DataEngine(Component):
         self._aggregators = {}
         self._quote_aggs = {}
         self._trade_aggs = {}
+        self._bar_aggs = {}   # [COMPOSITE-BARS] source bar type text -> aggregators fed by its bars
         self.command_count = 0
         self.data_count = 0
         self.request_count = 0
@@ -66,17 +70,21 @@ class DataEngine(Component):
         if kind != "bars":
             return
         bar_type = key
-        name = str(bar_type)
+        standard = bar_type.standard()
+        name = str(standard)
         if action == "subscribe":
             if not bar_type.is_internally_aggregated() or name in self._aggregators:
                 return
             inst = self._cache.instrument(bar_type.instrument_id)
             if inst is None:
                 return
-            agg = make_aggregator(inst, bar_type, self._handle_bar, self._clock)
+            agg = make_aggregator(inst, standard, self._handle_bar, self._clock)
             if agg is None:
                 return
             self._aggregators[name] = agg
+            if bar_type.is_composite():
+                self._bar_aggs.setdefault(str(bar_type.composite()), []).append(agg)
+                return
             iid = bar_type.instrument_id
             self._quote_aggs.setdefault(iid, []).append(agg)
             self._trade_aggs.setdefault(iid, []).append(agg)
@@ -104,6 +112,8 @@ class DataEngine(Component):
                 agg.handle_trade_tick(data)
             self._msgbus.publish(f"data.trades.{_venue_symbol(iid)}", data)
         elif t is Bar:
+            for agg in self._bar_aggs.get(str(data.bar_type), ()):
+                agg.handle_bar(data)
             self._handle_bar(data)
         elif isinstance(data, Instrument):
             self._cache.add_instrument(data)
@@ -123,3 +133,4 @@ class DataEngine(Component):
         self._aggregators.clear()
         self._quote_aggs.clear()
         self._trade_aggs.clear()
+        self._bar_aggs.clear()

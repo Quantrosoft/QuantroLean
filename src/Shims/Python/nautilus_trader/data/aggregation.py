@@ -26,7 +26,9 @@ there; the first bar closes at the first boundary at or after the first update; 
 bar at the last close with volume 0; BID / ASK bars take the bid / ask price and size of the quotes, MID the mean price
 (one more decimal) and mean size, LAST the trade ticks; the volume is the exact sum of the sizes, rounded half away from
 zero to the instrument's size precision when the bar is built (MID too: 1.5 + 1.5 give 3). Tick bars close at every
-step-th update, volume bars when the step's volume is full (a tick's size is split across bars)."""
+step-th update, volume bars when the step's volume is full (a tick's size is split across bars).
+[COMPOSITE-BARS] a time bar built from bars (A@B, spec35): open of the first, highest high, lowest low, close of the
+last, volume the sum; tick / volume / value aggregation from bars is not measured and refused."""
 from nautilus_trader.model.data import Bar
 from nautilus_trader.model.enums import BarAggregation, PriceType
 from nautilus_trader.model.objects import FIXED_SCALAR, Price, Quantity, _round_raw
@@ -69,6 +71,23 @@ class BarBuilder:
             self._low = price
         self._close = price
         self._volume_raw += size.raw
+        self.count += 1
+        self.ts_last = ts_event
+
+    def update_bar(self, bar, ts_event: int) -> None:
+        """[COMPOSITE-BARS] a source bar into the bar being built (spec35)"""
+        if ts_event < self.ts_last:
+            return
+        if self._open is None:
+            self._open, self._high, self._low = bar.open, bar.high, bar.low
+            self.initialized = True
+        else:
+            if bar.high > self._high:
+                self._high = bar.high
+            if bar.low < self._low:
+                self._low = bar.low
+        self._close = bar.close
+        self._volume_raw += bar.volume.raw
         self.count += 1
         self.ts_last = ts_event
 
@@ -116,7 +135,7 @@ class BarAggregator:
         self._apply(tick.price, tick.size, tick.ts_init)
 
     def handle_bar(self, bar) -> None:
-        pass
+        raise NotImplementedError(f"{self.bar_type} from bars: only time bars are measured (spec35) [COMPOSITE-BARS]")
 
     def _apply(self, price, size, ts: int) -> None:
         self._builder.update(price, size, ts)
@@ -170,14 +189,21 @@ class TimeBarAggregator(BarAggregator):
         self.next_close_ns = 0
         self._started = False
 
-    def _apply(self, price, size, ts: int) -> None:
+    def _start(self, ts: int) -> None:
         if not self._started:
             step = self.interval_ns
             first = -(-ts // step) * step
             self.next_close_ns = first
             self._clock.set_timer_ns(self._timer_name, step, first - step, 0, self._on_timer, True, False)
             self._started = True
+
+    def _apply(self, price, size, ts: int) -> None:
+        self._start(ts)
         self._builder.update(price, size, ts)
+
+    def handle_bar(self, bar) -> None:
+        self._start(bar.ts_init)
+        self._builder.update_bar(bar, bar.ts_init)
 
     def _on_timer(self, event) -> None:
         self.next_close_ns = event.ts_event + self.interval_ns

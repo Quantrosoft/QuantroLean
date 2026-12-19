@@ -18,4 +18,16 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""nautilus_trader.model: identifiers, value types, data and the enums, also importable from here"""
+"""nautilus_trader.model: identifiers, value types, data and the enums, also importable from here [MODEL-EXPORTS]
+(the names the original package exports and this one has: `from nautilus_trader.model import Venue, Price ...`;
+until 19.12.2026 the package exported none, so corpus files the original runs called a placeholder module)"""
+from nautilus_trader.model.data import (Bar, BarSpecification, BarType, BookLevel, BookOrder, CustomData,  # noqa: F401
+                                        DataType, FundingRateUpdate, InstrumentClose, InstrumentStatus,
+                                        MarkPriceUpdate, OrderBookDelta, OrderBookDeltas, OrderBookDepth10, QuoteTick,
+                                        TradeTick)
+from nautilus_trader.model.identifiers import (AccountId, ClientId, ClientOrderId, ComponentId,  # noqa: F401
+                                               ExecAlgorithmId, InstrumentId, OrderListId, PositionId, StrategyId,
+                                               Symbol, TradeId, TraderId, Venue, VenueOrderId)
+from nautilus_trader.model.objects import (FIXED_PRECISION, AccountBalance, Currency, MarginBalance,  # noqa: F401
+                                           Money, Price, Quantity)
+from nautilus_trader.model.position import Position  # noqa: F401

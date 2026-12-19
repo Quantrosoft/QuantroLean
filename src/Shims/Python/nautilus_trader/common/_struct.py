@@ -35,7 +35,9 @@ import typing
 __all__ = ["NODEFAULT", "Factory", "StructMeta", "Struct", "field", "replace", "asdict", "astuple", "fields"]
 
 
-class _NoDefault:
+class NoDefaultType:
+    """[NODEFAULT-TYPE] named as msgspec names it (msgspec._core.NoDefaultType): code that tells a required field
+    from a default by the type name (the corpus runner, struct_fields) sees the same in both"""
     __slots__ = ()
 
     def __repr__(self) -> str:
@@ -45,7 +47,7 @@ class _NoDefault:
         return "NODEFAULT"
 
 
-NODEFAULT = _NoDefault()
+NODEFAULT = NoDefaultType()
 
 
 class Factory:

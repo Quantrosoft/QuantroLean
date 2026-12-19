@@ -229,3 +229,23 @@ class TestDataProvider:
 
     def __init__(self, *args, **kwargs):
         raise FileNotFoundError("QuantroLean's nautilus_trader carries no bundled test data")
+
+
+class TestDataGenerator:
+    """[DATA-GENERATOR] measured on the original (19.12.2026): generate_monotonic_bars returns first_bar itself and
+    bar_count - 1 bars after it, each one time_change_nanos later (ts_event and ts_init) with all four prices
+    price_change_ticks price increments above (below with increasing_series=False) the bar before, the same volume"""
+
+    @staticmethod
+    def generate_monotonic_bars(instrument, first_bar, bar_count: int = 20, time_change_nanos: int = 60_000_000_000,
+                                price_change_ticks: int = 10, increasing_series: bool = True) -> list:
+        from ..model.data import Bar
+        step = (1 if increasing_series else -1) * int(price_change_ticks) * instrument.price_increment.raw
+        bars = [first_bar]
+        prev = first_bar
+        for _ in range(int(bar_count) - 1):
+            moved = [Price.from_raw(p.raw + step, p.precision) for p in (prev.open, prev.high, prev.low, prev.close)]
+            prev = Bar(prev.bar_type, *moved, prev.volume, prev.ts_event + int(time_change_nanos),
+                       prev.ts_init + int(time_change_nanos))
+            bars.append(prev)
+        return bars

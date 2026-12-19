@@ -184,8 +184,9 @@ class Strategy(_Commands, Actor):
     def change_order_id_tag(self, order_id_tag: str) -> None:
         self.order_id_tag = str(order_id_tag)   # measured: the id stays as it is
 
-    @property
-    def is_exiting(self) -> bool:
+    def is_exiting(self):
+        """[IS-EXITING-METHOD] a method as in the original (`strategy.is_exiting()`), so a subclass may set an
+        attribute of that name (`self.is_exiting = False`), which a property would refuse"""
         return self._is_exiting
 
     def to_importable_config(self):
