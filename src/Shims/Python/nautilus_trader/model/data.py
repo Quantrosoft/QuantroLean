@@ -34,7 +34,7 @@ import builtins
 import pandas as pd
 
 from ..core.data import Data
-from .enums import AggregationSource, AggressorSide, BarAggregation, BookAction, PriceType
+from .enums import AggregationSource, AggressorSide, BarAggregation, BookAction, OrderSide, PriceType
 from .identifiers import InstrumentId, TradeId
 from .objects import Price, Quantity
 
@@ -569,12 +569,15 @@ class DataType:
     __slots__ = ("type", "metadata", "topic", "identifier", "_key")
 
     def __init__(self, type, metadata: dict | None = None, identifier: str | None = None):  # noqa: A002
-        if not isinstance(type, builtins.type):
-            raise _type_error("type", "type", type)
+        if builtins.type(type) is not builtins.type:   # [DATATYPE-CHECKS] measured (spec41): a class with its
+            raise _type_error("type", "type", type)       # own metaclass is refused like a non-type
+        if not issubclass(type, Data):
+            raise TypeError("`type` was not a subclass of `Data`")
         self.type = type
         self.metadata = dict(metadata or {})
         self.identifier = identifier
-        self.topic = type.__name__ + "".join(f".{k}={v}" for k, v in self.metadata.items())
+        self.topic = (type.__name__ + "".join(f".{k}={v}" for k, v in self.metadata.items())) if self.metadata \
+            else type.__name__ + "*"   # measured: no metadata -> "<name>*"
         self._key = (type, frozenset((k, str(v)) for k, v in self.metadata.items()))
 
     def __eq__(self, other) -> bool:
@@ -584,7 +587,7 @@ class DataType:
         return hash(self._key)
 
     def __str__(self) -> str:
-        return f"{self.type.__name__}{self.metadata}"
+        return f"{self.type.__name__}{self.metadata}" if self.metadata else self.type.__name__
 
     def __repr__(self) -> str:
         return f"DataType(type={self.type.__name__}, metadata={self.metadata!r})"
@@ -628,31 +631,254 @@ class _Stamped(Data):
         return self._ts_init
 
 
+_F_LAST = 128   # RecordFlag.F_LAST: the last delta of an event
+_NOARG = object()
+
+
+def _exactly(n: int, args) -> None:
+    """the original's message for missing positional arguments (spec38)"""
+    given = sum(a is not _NOARG for a in args)
+    if given < n:
+        raise TypeError(f"__init__() takes exactly {n} positional arguments ({given} given)")
+
+
 class BookOrder:
-    def __init__(self, side, price: Price, size: Quantity, order_id: int = 0):
-        self.side = side
+    """[BOOK-DATA] an order in a book (spec37): repr / to_dict with the side's name, == gives 1 / 0, exposure() =
+    price x size, signed_size() + for BUY and - for SELL"""
+
+    __slots__ = ("side", "price", "size", "order_id")
+
+    def __init__(self, side=_NOARG, price: Price = _NOARG, size: Quantity = _NOARG, order_id: int = _NOARG):
+        _exactly(4, (side, price, size, order_id))
+        self.side = OrderSide(side)
         self.price = price
         self.size = size
-        self.order_id = order_id
+        self.order_id = int(order_id)
+
+    def exposure(self) -> float:
+        return self.price.as_double() * self.size.as_double()
+
+    def signed_size(self) -> float:
+        if self.side == OrderSide.BUY:
+            return self.size.as_double()
+        if self.side == OrderSide.SELL:
+            return -self.size.as_double()
+        return 0.0
+
+    def __eq__(self, other):
+        if not isinstance(other, BookOrder):
+            return NotImplemented
+        return int(self.side == other.side and self.price == other.price and self.size == other.size
+                   and self.order_id == other.order_id)
+
+    def __hash__(self) -> int:
+        return hash((int(self.side), self.price.raw, self.size.raw, self.order_id))
+
+    def __repr__(self) -> str:
+        return f"BookOrder(side={self.side.name}, price={self.price}, size={self.size}, order_id={self.order_id})"
+
+    __str__ = __repr__
+
+    @staticmethod
+    def to_dict(obj) -> dict:
+        return {"type": "BookOrder", "side": obj.side.name, "price": str(obj.price), "size": str(obj.size),
+                "order_id": obj.order_id}
+
+    @staticmethod
+    def from_dict(values: dict):
+        return BookOrder(OrderSide[values["side"]], Price.from_str(str(values["price"])),
+                         Quantity.from_str(str(values["size"])), values["order_id"])
+
+    @staticmethod
+    def from_raw(side, price_raw: int, price_prec: int, size_raw: int, size_prec: int, order_id: int):
+        return BookOrder(side, Price.from_raw(price_raw, price_prec), Quantity.from_raw(size_raw, size_prec), order_id)
 
 
-class OrderBookDelta(_Stamped):
-    def __init__(self, instrument_id, action=BookAction.ADD, order=None, flags=0, sequence=0, ts_event=0, ts_init=0):
-        super().__init__(ts_event=ts_event, ts_init=ts_init)
-        self.instrument_id, self.action, self.order, self.flags, self.sequence = (instrument_id, action, order, flags,
-                                                                                  sequence)
+def _null_order() -> BookOrder:
+    return BookOrder(OrderSide.NO_ORDER_SIDE, Price(0, 0), Quantity(0, 0), 0)
 
 
-class OrderBookDeltas(_Stamped):
-    def __init__(self, instrument_id, deltas):
-        last = deltas[-1] if deltas else None
-        super().__init__(ts_event=last.ts_event if last else 0, ts_init=last.ts_init if last else 0)
+class OrderBookDelta(Data):
+    """[BOOK-DATA] one change of a book (spec37): all seven arguments are required; an ADD / UPDATE needs an order
+    with a positive size ("'size' not a positive integer, was 0"), a DELETE / CLEAR without an order carries the null
+    order (NO_ORDER_SIDE, price 0, size 0, id 0)"""
+
+    def __init__(self, instrument_id: InstrumentId = _NOARG, action=_NOARG, order=_NOARG, flags: int = _NOARG,
+                 sequence: int = _NOARG, ts_event: int = _NOARG, ts_init: int = _NOARG):
+        _exactly(7, (instrument_id, action, order, flags, sequence, ts_event, ts_init))
+        action = BookAction(action)
+        if order is None:
+            order = _null_order()
+        if action in (BookAction.ADD, BookAction.UPDATE) and order.size.raw <= 0:
+            raise ValueError(f"'size' not a positive integer, was {order.size.raw}")
+        self.instrument_id = instrument_id
+        self.action = action
+        self.order = order
+        self.flags = int(flags)
+        self.sequence = int(sequence)
+        self._ts_event = int(ts_event)
+        self._ts_init = int(ts_init)
+
+    @property
+    def ts_event(self) -> int:
+        return self._ts_event
+
+    @property
+    def ts_init(self) -> int:
+        return self._ts_init
+
+    def __eq__(self, other):
+        if not isinstance(other, OrderBookDelta):
+            return NotImplemented
+        return int(self.instrument_id == other.instrument_id and self.action == other.action
+                   and bool(self.order == other.order) and self.flags == other.flags
+                   and self.sequence == other.sequence and self._ts_event == other._ts_event
+                   and self._ts_init == other._ts_init)
+
+    def __hash__(self) -> int:
+        return hash((self.instrument_id, int(self.action), hash(self.order), self.flags, self.sequence,
+                     self._ts_event, self._ts_init))
+
+    def __repr__(self) -> str:
+        return (f"OrderBookDelta(instrument_id={self.instrument_id}, action={self.action.name}, order={self.order!r}, "
+                f"flags={self.flags}, sequence={self.sequence}, ts_event={self._ts_event}, ts_init={self._ts_init})")
+
+    @staticmethod
+    def clear(instrument_id: InstrumentId, sequence: int, ts_event: int, ts_init: int):
+        return OrderBookDelta(instrument_id, BookAction.CLEAR, None, 0, sequence, ts_event, ts_init)
+
+    @staticmethod
+    def to_dict(obj) -> dict:
+        order = BookOrder.to_dict(obj.order)
+        del order["type"]
+        return {"type": "OrderBookDelta", "instrument_id": str(obj.instrument_id), "action": obj.action.name,
+                "order": order, "flags": obj.flags, "sequence": obj.sequence, "ts_event": obj.ts_event,
+                "ts_init": obj.ts_init}
+
+    @staticmethod
+    def from_dict(values: dict):
+        order = values.get("order")
+        return OrderBookDelta(InstrumentId.from_str(values["instrument_id"]), BookAction[values["action"]],
+                              BookOrder.from_dict(order) if order else None, values["flags"], values["sequence"],
+                              values["ts_event"], values["ts_init"])
+
+
+class OrderBookDeltas(Data):
+    """[BOOK-DATA] a batch of deltas (spec37): never empty; is_snapshot when it starts with a CLEAR; flags,
+    sequence and the timestamps are the last delta's. batch() cuts a list after each delta flagged F_LAST (128)"""
+
+    def __init__(self, instrument_id: InstrumentId, deltas: list):
+        if not deltas:
+            raise ValueError("'deltas' collection was empty")
         self.instrument_id = instrument_id
         self.deltas = list(deltas)
+        last = self.deltas[-1]
+        self.is_snapshot = self.deltas[0].action == BookAction.CLEAR
+        self.flags = last.flags
+        self.sequence = last.sequence
+        self._ts_event = last.ts_event
+        self._ts_init = last.ts_init
+
+    @property
+    def ts_event(self) -> int:
+        return self._ts_event
+
+    @property
+    def ts_init(self) -> int:
+        return self._ts_init
+
+    def __repr__(self) -> str:
+        inner = ", ".join(repr(d) for d in self.deltas)
+        return (f"OrderBookDeltas(instrument_id={self.instrument_id}, [{inner}], is_snapshot={self.is_snapshot}, "
+                f"sequence={self.sequence}, ts_event={self._ts_event}, ts_init={self._ts_init})")
+
+    @staticmethod
+    def batch(data: list) -> list:
+        if not data:
+            raise ValueError("'data' collection was empty")
+        out, run = [], []
+        for d in data:
+            run.append(d)
+            if d.flags & _F_LAST:
+                out.append(OrderBookDeltas(d.instrument_id, run))
+                run = []
+        if run:
+            out.append(OrderBookDeltas(run[-1].instrument_id, run))
+        return out
+
+    @staticmethod
+    def to_dict(obj) -> dict:
+        return {"type": "OrderBookDeltas", "instrument_id": str(obj.instrument_id),
+                "deltas": [OrderBookDelta.to_dict(d) for d in obj.deltas]}
+
+    @staticmethod
+    def from_dict(values: dict):
+        return OrderBookDeltas(InstrumentId.from_str(values["instrument_id"]),
+                               [OrderBookDelta.from_dict(d) for d in values["deltas"]])
 
 
-class OrderBookDepth10(_Stamped):
-    pass
+class OrderBookDepth10(Data):
+    """[BOOK-DATA] the top ten levels of both sides (spec37): shorter lists are filled with null orders and zero
+    counts, longer ones raise ValueError; to_quote_tick() is the first level of both sides"""
+
+    def __init__(self, instrument_id: InstrumentId, bids: list, asks: list, bid_counts: list, ask_counts: list,
+                 flags: int, sequence: int, ts_event: int, ts_init: int):
+        for name, xs in (("bids", bids), ("asks", asks), ("bid_counts", bid_counts), ("ask_counts", ask_counts)):
+            if len(xs) > 10:
+                raise ValueError(f"{name} length greater than maximum 10, was {len(xs)}")
+        self.instrument_id = instrument_id
+        self.bids = list(bids) + [_null_order() for _ in range(10 - len(bids))]
+        self.asks = list(asks) + [_null_order() for _ in range(10 - len(asks))]
+        self.bid_counts = [int(x) for x in bid_counts] + [0] * (10 - len(bid_counts))
+        self.ask_counts = [int(x) for x in ask_counts] + [0] * (10 - len(ask_counts))
+        self.flags = int(flags)
+        self.sequence = int(sequence)
+        self._ts_event = int(ts_event)
+        self._ts_init = int(ts_init)
+
+    @property
+    def ts_event(self) -> int:
+        return self._ts_event
+
+    @property
+    def ts_init(self) -> int:
+        return self._ts_init
+
+    def __eq__(self, other):
+        if not isinstance(other, OrderBookDepth10):
+            return NotImplemented
+        return int(self.instrument_id == other.instrument_id and self.bids == other.bids
+                   and self.asks == other.asks and self.bid_counts == other.bid_counts
+                   and self.ask_counts == other.ask_counts and self.flags == other.flags
+                   and self.sequence == other.sequence and self._ts_event == other._ts_event
+                   and self._ts_init == other._ts_init)
+
+    def __hash__(self) -> int:
+        return hash((self.instrument_id, self.sequence, self._ts_event, self._ts_init))
+
+    def __repr__(self) -> str:
+        return (f"OrderBookDepth10(instrument_id={self.instrument_id}, bids={self.bids!r}, asks={self.asks!r}, "
+                f"bid_counts={self.bid_counts!r}, ask_counts={self.ask_counts!r}, flags={self.flags}, "
+                f"sequence={self.sequence}, ts_event={self._ts_event}, ts_init={self._ts_init})")
+
+    def to_quote_tick(self):
+        return QuoteTick(self.instrument_id, self.bids[0].price, self.asks[0].price, self.bids[0].size,
+                         self.asks[0].size, self._ts_event, self._ts_init)
+
+    @staticmethod
+    def to_dict(obj) -> dict:
+        return {"type": "OrderBookDepth10", "instrument_id": str(obj.instrument_id),
+                "bids": [BookOrder.to_dict(o) for o in obj.bids], "asks": [BookOrder.to_dict(o) for o in obj.asks],
+                "bid_counts": list(obj.bid_counts), "ask_counts": list(obj.ask_counts), "flags": obj.flags,
+                "sequence": obj.sequence, "ts_event": obj.ts_event, "ts_init": obj.ts_init}
+
+    @staticmethod
+    def from_dict(values: dict):
+        return OrderBookDepth10(InstrumentId.from_str(values["instrument_id"]),
+                                [BookOrder.from_dict(o) for o in values["bids"]],
+                                [BookOrder.from_dict(o) for o in values["asks"]], values["bid_counts"],
+                                values["ask_counts"], values["flags"], values["sequence"], values["ts_event"],
+                                values["ts_init"])
 
 
 class InstrumentStatus(_Stamped):
@@ -675,14 +901,10 @@ class FundingRateUpdate(_Stamped):
     pass
 
 
-class BookLevel:
-    pass
-
-
 def capsule_to_list(capsule):
     return list(capsule)
 
 
 __all__ = ["BarSpecification", "BarType", "Bar", "QuoteTick", "TradeTick", "DataType", "CustomData", "BookOrder",
            "OrderBookDelta", "OrderBookDeltas", "OrderBookDepth10", "InstrumentStatus", "InstrumentClose",
-           "MarkPriceUpdate", "IndexPriceUpdate", "FundingRateUpdate", "BookLevel", "Data"]
+           "MarkPriceUpdate", "IndexPriceUpdate", "FundingRateUpdate", "Data"]

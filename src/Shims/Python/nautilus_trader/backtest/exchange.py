@@ -33,13 +33,23 @@ account.
   the market: bid=B, ask=A"; stop limit and limit-if-touched emit OrderTriggered and go on as a limit; market-if-touched
   (BUY ask <= trigger, SELL bid >= trigger) fills as a taker;
 - a trailing stop takes its trigger from the bid (SELL) / ask (BUY) at acceptance and on each better price, each with
-  an OrderUpdated; with an activation price it waits until the market reaches it;
+  an OrderUpdated; with an activation price it waits until the market reaches it; [TRAIL-NO-LAST] (spec41) one on
+  LAST_PRICE without a last price (only quotes fed, only BID / ASK bars) stops the run before it is Accepted;
+- [BAR-SIDES] measured (spec41, bars into the venue as open, high, low, close): a BID bar sets only the bid, an ASK bar
+  only the ask, a MID or LAST bar the bid, the ask and the last price; until both bid and ask are known a market order
+  is Rejected "no market for <id>" and nothing is matched, so BID bars alone never fill anything; an order that was
+  accepted before the market was two-sided fills later at its limit price (MAKER);
+- [SIZE-PRECISION] (spec41) an order whose quantity precision differs from the instrument's stops the run when it
+  would fill;
 - post-only limits that would take, and reduce-only orders that would open or grow a position, are Rejected; a
   reduce-only order bigger than the position is cut down to it (OrderUpdated) before it fills;
 - GTD orders expire at the first data point at or after their expire time;
 - bracket children wait for the entry fill (then Accepted, after the fill and position events); OUO / OCO: a fill or
   cancel of one cancels the others; a canceled parent cancels its waiting children, whose events carry new venue order
   ids while the order objects keep none;
+- [L2-VENUE] measured (spec39): an L2_MBP / L3_MBO venue keeps a book from the deltas / depth it is fed; a market
+  order takes each level of the other side at the level's price and size until it is filled; what the book cannot
+  fill stays open (PARTIALLY_FILLED) and is not matched again;
 - the L1 size is not consumed by own fills; venue order ids <venue>-<n>-<nnn> count per instrument (rejections take
   none), trade ids T-<16 hex>-<nnn>.
 
@@ -55,6 +65,7 @@ from decimal import Decimal
 from nautilus_trader.accounting.factory import AccountFactory
 from nautilus_trader.backtest.models import FillModel, MakerTakerFeeModel
 from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.enums import (AccountType, BookType, ContingencyType, LiquiditySide, OmsType, OrderSide,
                                          OrderStatus, OrderType, PriceType, TimeInForce, TrailingOffsetType,
                                          TriggerType)
@@ -83,10 +94,11 @@ def _enum(cls, value):
 class _Book:
     """the top of book of one instrument, its resting and waiting orders and its id counters"""
     __slots__ = ("inst", "raw_id", "bid", "ask", "bid_size", "ask_size", "last", "orders", "held", "n_orders",
-                 "n_trades", "tick", "inc")
+                 "n_trades", "tick", "inc", "depth")
 
-    def __init__(self, inst, raw_id: int):
+    def __init__(self, inst, raw_id: int, book_type=BookType.L1_MBP):
         self.inst = inst
+        self.depth = None if book_type == BookType.L1_MBP else OrderBook(inst.id, book_type)   # [L2-VENUE]
         self.raw_id = raw_id
         self.bid = self.ask = self.bid_size = self.ask_size = self.last = None
         self.orders = []     # resting orders in acceptance order
@@ -149,7 +161,7 @@ class SimulatedExchange:
         if instrument.id.venue != self.id:
             raise ValueError(f"Venue of instrument id {instrument.id} not equal to venue {self.id}")
         self.instruments[instrument.id] = instrument
-        self._books[instrument.id] = _Book(instrument, len(self._books) + 1)
+        self._books[instrument.id] = _Book(instrument, len(self._books) + 1, self.book_type)
 
     def get_account(self):
         return self._cache.account(self.account_id) if self._cache is not None else None
@@ -409,13 +421,14 @@ class SimulatedExchange:
             self._fill_taker(book, order, ts, market_to_limit=True)
             return
         if t in _LIMIT_LIKE:
-            if order.is_post_only and self._limit_marketable(book, order, order.price):
+            if order.is_post_only and book.bid is not None and book.ask is not None and \
+                    self._limit_marketable(book, order, order.price):
                 bid, ask = book.bid, book.ask
                 self._reject(order, f"POST_ONLY {t.name} {side.name} order limit px of {order.price} would have "
                                     f"been a TAKER: bid={bid}, ask={ask}", ts, due_post_only=True)
                 return
             self._accept(book, order, ts)
-            if self._limit_marketable(book, order, order.price):
+            if book.bid is not None and book.ask is not None and self._limit_marketable(book, order, order.price):
                 self._fill_taker(book, order, ts, limit=order.price)
             return
         if t in (OrderType.STOP_MARKET, OrderType.STOP_LIMIT):
@@ -429,6 +442,8 @@ class SimulatedExchange:
             self._match_one(book, order, ts)
             return
         if t in _TRAILING:
+            if order.trigger_type == TriggerType.LAST_PRICE and book.last is None:
+                self._trail(book, order, ts, accepting=True)   # [TRAIL-NO-LAST] raises before the acceptance
             self._accept(book, order, ts)
             self._trail(book, order, ts, accepting=True)
             self._match_one(book, order, ts)
@@ -485,6 +500,18 @@ class SimulatedExchange:
         if book.orders:
             self._iterate(book, tick.ts_init)
 
+    def process_order_book(self, data) -> None:
+        """[L2-VENUE] deltas / depth into the venue's book, its top into bid / ask, then the resting orders"""
+        book = self._books.get(data.instrument_id)
+        if book is None or book.depth is None:
+            return
+        book.depth.apply(data)
+        top = book.depth
+        book.bid, book.bid_size = top.best_bid_price(), top.best_bid_size()
+        book.ask, book.ask_size = top.best_ask_price(), top.best_ask_size()
+        if book.orders and book.bid is not None and book.ask is not None:
+            self._iterate(book, data.ts_init)
+
     def process_trade_tick(self, tick) -> None:
         book = self._books.get(tick.instrument_id)
         if book is None:
@@ -504,15 +531,13 @@ class SimulatedExchange:
         pt = bar.bar_type.spec.price_type
         size = Quantity(max(float(bar.volume) / 4.0, 10 ** -book.inst.size_precision), book.inst.size_precision)
         prices = [bar.open, bar.high, bar.low, bar.close]
-        for px in prices:
+        for px in prices:   # [BAR-SIDES]
             if pt in (PriceType.BID, PriceType.MID, PriceType.LAST):
                 book.bid, book.bid_size = px, size
             if pt in (PriceType.ASK, PriceType.MID, PriceType.LAST):
                 book.ask, book.ask_size = px, size
-            if book.ask is None:
-                book.ask, book.ask_size = px, size
-            if book.bid is None:
-                book.bid, book.bid_size = px, size
+            if pt in (PriceType.MID, PriceType.LAST):
+                book.last = px
             if book.orders:
                 self._iterate(book, bar.ts_init)
 
@@ -555,6 +580,8 @@ class SimulatedExchange:
     def _match_one(self, book, order, ts: int) -> None:
         if order.is_closed or order not in book.orders:
             return
+        if book.bid is None or book.ask is None:   # [BAR-SIDES] no two-sided market, no matching
+            return
         t = order.order_type
         if t in _LIMIT_LIKE:
             if self._limit_marketable(book, order, order.price) and self.fill_model.is_limit_filled():
@@ -585,7 +612,10 @@ class SimulatedExchange:
     def _trail(self, book, order, ts: int, accepting: bool = False) -> None:
         sell = order.side == OrderSide.SELL
         ref = book.bid if sell else book.ask
-        if order.trigger_type == TriggerType.LAST_PRICE and book.last is not None:
+        if order.trigger_type == TriggerType.LAST_PRICE:
+            if book.last is None:   # [TRAIL-NO-LAST] measured (spec41): only quotes fed -> the run stops
+                raise RuntimeError(f"cannot process trailing stop, no market price for {order.instrument_id} "
+                                   f"(add quotes, trades, or bars)")
             ref = book.last
         if ref is None:
             return
@@ -619,6 +649,8 @@ class SimulatedExchange:
 
     # -- fills
     def _taker_chunks(self, book, order, limit=None) -> list:
+        if book.depth is not None:
+            return self._depth_chunks(book, order, limit)
         buy = order.side == OrderSide.BUY
         px, size = (book.ask, book.ask_size) if buy else (book.bid, book.bid_size)
         step = book.tick if buy else -book.tick
@@ -632,9 +664,34 @@ class SimulatedExchange:
             return [(px, size)]
         return [(px, size), (second, Quantity.from_raw(leaves.raw - size.raw, leaves.precision))]
 
+    def _depth_chunks(self, book, order, limit=None) -> list:
+        """[L2-VENUE] the levels of the other side, best first, at their price and size, up to the leaves"""
+        buy = order.side == OrderSide.BUY
+        levels = book.depth.asks() if buy else book.depth.bids()
+        left = order.leaves_qty.raw
+        prec = order.leaves_qty.precision
+        out = []
+        for level in levels:
+            if left <= 0:
+                break
+            if limit is not None and ((buy and level.price > limit) or (not buy and level.price < limit)):
+                break
+            size = Quantity(level.size(), prec).raw
+            take = min(size, left)
+            if take <= 0:
+                continue
+            out.append((level.price, Quantity.from_raw(take, prec)))
+            left -= take
+        return out
+
     def _fill_taker(self, book, order, ts: int, limit=None, market_to_limit: bool = False) -> None:
         if book.bid is None or book.ask is None:
             return
+        prec = book.inst.size_precision
+        if order.leaves_qty.precision != prec:   # [SIZE-PRECISION] measured (spec41): the run stops
+            raise RuntimeError(f"Invalid size precision for order leaves quantity {order.leaves_qty.precision} when "
+                               f"instrument size precision is {prec}. Check order quantity precision matches the "
+                               f"{order.instrument_id} instrument")
         self._reduce_only_cap(book, order, ts)
         if order.is_closed:
             return

@@ -24,6 +24,11 @@
 (data.quotes.<venue>.<symbol>, data.trades..., data.bars.<bar type>, data.<class name>) - [BAR-BEFORE-TICK] measured
 on nautilus_trader 1.231.0 (spec8): a tick bar the tick completes reaches on_bar before the tick reaches its handler. A subscription to
 an INTERNAL bar type starts one aggregator per bar type (data.aggregation); its bars travel the same way.
+[BOOK-SUBSCRIPTIONS] measured (spec39): a subscription to book deltas, book snapshots or book depth puts an empty book
+of the subscribed type into the cache at once (the first subscription's type); deltas update it when deltas or
+snapshots are subscribed, depth when depth is subscribed, before the handlers run; each OrderBookDelta reaches
+on_order_book_deltas as OrderBookDeltas of one delta; a snapshot subscription sends the cache's book every interval
+from the subscription time on, skipped while the book has had no update (quotes and trades never update it).
 [COMPOSITE-BARS] measured (spec35): one aggregator per STANDARD bar type - the first subscription decides what feeds
 it; a composite type A@B builds A from the bars of type B only (no ticks; a later plain subscription to A gets those
 bars and starts no tick aggregator); its bars carry A and go out on A's topic, which a subscription to A@B hears."""
@@ -31,7 +36,10 @@ from nautilus_trader.common.actor import _venue_symbol
 from nautilus_trader.common.component import Component
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.data.aggregation import make_aggregator
-from nautilus_trader.model.data import Bar, CustomData, QuoteTick, TradeTick
+from nautilus_trader.model.book import OrderBook
+from nautilus_trader.model.data import (Bar, CustomData, OrderBookDelta, OrderBookDeltas, OrderBookDepth10, QuoteTick,
+                                        TradeTick)
+from nautilus_trader.model.enums import BookType
 from nautilus_trader.model.instruments import Instrument
 
 
@@ -43,6 +51,9 @@ class DataEngine(Component):
         self._quote_aggs = {}
         self._trade_aggs = {}
         self._bar_aggs = {}   # [COMPOSITE-BARS] source bar type text -> aggregators fed by its bars
+        self._book_by_deltas = set()   # [BOOK-SUBSCRIPTIONS] instruments whose cache book follows the deltas
+        self._book_by_depth = set()    # ... follows the depth snapshots
+        self._book_timers = set()
         self.command_count = 0
         self.data_count = 0
         self.request_count = 0
@@ -67,6 +78,9 @@ class DataEngine(Component):
     def execute(self, command) -> None:
         self.command_count += 1
         action, kind, key, params = command
+        if kind in ("book", "book_depth", "book_snapshots"):
+            self._book_command(action, kind, key, params)
+            return
         if kind != "bars":
             return
         bar_type = key
@@ -88,6 +102,30 @@ class DataEngine(Component):
             iid = bar_type.instrument_id
             self._quote_aggs.setdefault(iid, []).append(agg)
             self._trade_aggs.setdefault(iid, []).append(agg)
+
+    def _book_command(self, action, kind, iid, params) -> None:
+        if action != "subscribe":
+            return
+        if not self._cache.has_order_book(iid):
+            self._cache.add_order_book(OrderBook(iid, BookType(params.get("book_type", BookType.L2_MBP))))
+        if kind == "book_depth":
+            self._book_by_depth.add(iid)
+            return
+        self._book_by_deltas.add(iid)
+        if kind == "book_snapshots":
+            interval_ms = int(params.get("interval_ms", 1000))
+            name = f"OrderBook|{iid}|{interval_ms}"
+            if name in self._book_timers:
+                return
+            self._book_timers.add(name)
+            topic = f"data.book.snapshots.{_venue_symbol(iid)}.{interval_ms}"
+
+            def snapshot(event, iid=iid, topic=topic):
+                book = self._cache.order_book(iid)
+                if book is not None and book.update_count > 0:
+                    self._msgbus.publish(topic, book)
+
+            self._clock.set_timer_ns(name, interval_ms * 1_000_000, 0, 0, snapshot, True, False)
 
     def request(self, request) -> None:
         self.request_count += 1
@@ -115,6 +153,22 @@ class DataEngine(Component):
             for agg in self._bar_aggs.get(str(data.bar_type), ()):
                 agg.handle_bar(data)
             self._handle_bar(data)
+        elif t is OrderBookDelta or t is OrderBookDeltas:
+            iid = data.instrument_id
+            if iid in self._book_by_deltas:
+                book = self._cache.order_book(iid)
+                if book is not None:
+                    book.apply(data)
+            if t is OrderBookDelta:
+                data = OrderBookDeltas(iid, [data])
+            self._msgbus.publish(f"data.book.deltas.{_venue_symbol(iid)}", data)
+        elif t is OrderBookDepth10:
+            iid = data.instrument_id
+            if iid in self._book_by_depth:
+                book = self._cache.order_book(iid)
+                if book is not None:
+                    book.apply_depth(data)
+            self._msgbus.publish(f"data.book.depth.{_venue_symbol(iid)}", data)
         elif isinstance(data, Instrument):
             self._cache.add_instrument(data)
             self._msgbus.publish(f"data.instrument.{_venue_symbol(data.id)}", data)
@@ -134,3 +188,9 @@ class DataEngine(Component):
         self._quote_aggs.clear()
         self._trade_aggs.clear()
         self._bar_aggs.clear()
+        self._book_by_deltas.clear()
+        self._book_by_depth.clear()
+        for name in self._book_timers:
+            if name in self._clock.timer_names:
+                self._clock.cancel_timer(name)
+        self._book_timers.clear()

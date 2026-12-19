@@ -164,7 +164,7 @@ class Strategy(_Commands, Actor):
                             f"{type(config).__name__})")
         super().__init__()
         self.config = config
-        self.order_id_tag = str(config.order_id_tag)
+        self._order_id_tag = str(config.order_id_tag)
         sid = config.strategy_id   # [STRATEGY-ID] a given strategy_id gets "-<order id tag>" appended
         self._component_id = StrategyId(f"{sid}-{self.order_id_tag}") if sid is not None else \
             StrategyId(f"{type(self).__name__}-{self.order_id_tag}")
@@ -182,7 +182,17 @@ class Strategy(_Commands, Actor):
         self._component_id = strategy_id
 
     def change_order_id_tag(self, order_id_tag: str) -> None:
-        self.order_id_tag = str(order_id_tag)   # measured: the id stays as it is
+        self._order_id_tag = str(order_id_tag)   # measured: the id stays as it is
+
+    @property
+    def order_id_tag(self) -> str:
+        """[ORDER-ID-TAG-READONLY] measured (spec41): readable, not writable (change_order_id_tag changes it)"""
+        return self._order_id_tag
+
+    @order_id_tag.setter
+    def order_id_tag(self, value) -> None:
+        raise AttributeError("attribute 'order_id_tag' of 'nautilus_trader.trading.strategy.Strategy' objects is not "
+                             "writable")
 
     def is_exiting(self):
         """[IS-EXITING-METHOD] a method as in the original (`strategy.is_exiting()`), so a subclass may set an

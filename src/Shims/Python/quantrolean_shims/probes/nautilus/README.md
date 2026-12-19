@@ -36,6 +36,12 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec34 | stop() inside on_start: state, on_stop, data and order events after the stop, a second strategy, an actor |
 | spec35 | composite bar types (A@B): bars built from bars, the type they carry, topics, ticks beside them |
 | spec36 | customdataclass, serialization registries, spread ids, fee model configs, TestDataGenerator, is_exiting, re-exports |
+| spec37, spec38 | the order book: BookOrder, OrderBookDelta(s), OrderBookDepth10, OrderBook L1 / L2 / L3, levels, prices for a size, pprint |
+| spec39 | book subscriptions (deltas, depth, snapshots at an interval) and an L2 venue that fills from the book |
+| spec40 | the enum modules of the Rust core (core.rust.model / .common, core.nautilus_pyo3) |
+| spec41 | what the original refuses: request_* without start, order_id_tag writes, DataType checks, size precision, trailing stop without a last price |
+| spec42 | timer events over a data gap: made at once up to the next data time, timers and alerts set in a callback, ties |
+| spec43 | bars into the venue: which price types make a market, market and limit orders, trailing stops on bars |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.

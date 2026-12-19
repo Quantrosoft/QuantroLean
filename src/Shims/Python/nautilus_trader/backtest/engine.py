@@ -24,15 +24,20 @@
 - every clock is set to the first data point's time before the actors and strategies start (0 without data);
   actors start before strategies;
 - per data point: timers due BEFORE its time fire first (each callback sees its own time, the venues process what it
-  submitted right after it); the venue updates its book and matches the resting orders; the data reaches the cache
+  submitted right after it); [TIMER-WINDOW] (spec41) the events of every timer up to and including that time are made
+  at once, so a timer canceled in a callback still fires the events already made in the gap (cancel_timer then raises
+  KeyError), and a timer or alert set in a callback gets its events up to that time right after the callback, all in
+  (time, name) order; the venue updates its book and matches the resting orders; the data reaches the cache
   and the subscribers; the venue processes the commands queued since (an order submitted in on_start fills at the
-  first quote, after the handlers saw that quote); then the timers due AT the data point's time fire (a time bar
-  closing at the boundary holds the data at the boundary);
+  first quote, after the handlers saw that quote); then, after the LAST data point of that time, the timers due AT
+  that time fire (a time bar closing at the boundary holds the data at the boundary; a book snapshot at a time sees
+  every delta of that time - spec39);
 - after the last data point the remaining timers up to the end time fire; then the strategies stop (on_stop at the
   last time), and the venues process once more, so the orders of on_stop (cancel_all_orders, close_all_positions)
   are executed; nothing reaches a stopped strategy;
 - the engine closes no position at the end; an exception in a handler leaves run()."""
 import datetime as _dt
+import heapq as _heapq
 import uuid as _uuid
 
 import pandas as pd
@@ -42,11 +47,13 @@ from nautilus_trader.backtest.exchange import SimulatedExchange
 from nautilus_trader.backtest.results import BacktestResult
 from nautilus_trader.cache.cache import Cache
 from nautilus_trader.common.component import LogGuard, Logger, MessageBus, TestClock
+from nautilus_trader.common.config import InvalidConfiguration
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.data.engine import DataEngine
 from nautilus_trader.execution.engine import ExecutionEngine
-from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
+from nautilus_trader.model.data import Bar, OrderBookDelta, OrderBookDeltas, OrderBookDepth10, QuoteTick, TradeTick
+from nautilus_trader.model.enums import BookType
 from nautilus_trader.model.identifiers import InstrumentId, TraderId, Venue
 from nautilus_trader.portfolio.portfolio import Portfolio
 from nautilus_trader.risk.engine import RiskEngine
@@ -62,6 +69,9 @@ def _ns(value) -> int | None:
     if ts.tzinfo is None:
         ts = ts.tz_localize("UTC")
     return int(ts.value)
+
+
+_BOOK_DATA = (OrderBookDelta, OrderBookDeltas, OrderBookDepth10)
 
 
 def _instrument_id_of(data):
@@ -88,6 +98,7 @@ class BacktestEngine:
         self._log_guard = LogGuard()
         self._clock = TestClock()
         self._clocks = [self._clock]
+        self._timer_queue = []   # [TIMER-WINDOW] events made but not yet run
         self._msgbus = MessageBus(trader_id=self._trader_id, clock=self._clock)
         self._cache = Cache(config=getattr(config, "cache", None))
         self._portfolio = Portfolio(msgbus=self._msgbus, cache=self._cache, clock=self._clock)
@@ -101,6 +112,7 @@ class BacktestEngine:
         self._trader._clock_factory = self._new_clock
         self._venues = {}
         self._data = []
+        self._book_data_iids = set()   # [L2-NEEDS-BOOK-DATA]
         self._iteration = 0
         self._run_config_id = None
         self._run_id = None
@@ -258,6 +270,8 @@ class BacktestEngine:
         data = list(data)
         if not data:
             raise ValueError("data was empty")
+        if isinstance(data[0], _BOOK_DATA):   # [L2-NEEDS-BOOK-DATA] the first element as given decides
+            self._book_data_iids.add(data[0].instrument_id)
         if validate:
             seen = set()
             for d in data:
@@ -271,6 +285,20 @@ class BacktestEngine:
         self._data.extend(data)
         if sort:
             self._data.sort(key=lambda x: x.ts_init)
+
+    def _check_book_data(self) -> None:
+        """[L2-NEEDS-BOOK-DATA] measured (spec39): an L2_MBP / L3_MBO venue needs, for each of its instruments, one
+        add_data call whose FIRST element (as given, before sorting) is book data (OrderBookDelta, OrderBookDeltas,
+        OrderBookDepth10); otherwise run() stops before anything starts"""
+        for ex in self._venues.values():
+            if ex.book_type == BookType.L1_MBP:
+                continue
+            for iid in ex.instruments:
+                if iid not in self._book_data_iids:
+                    raise InvalidConfiguration(
+                        f"No order book data found for instrument '{iid}' when `book_type` is '{ex.book_type.name}'. "
+                        "Set the venue `book_type` to 'L1_MBP' (for top-of-book data like quotes, trades, and bars) "
+                        "or provide order book data for this instrument.")
 
     def sort_data(self) -> None:
         self._data.sort(key=lambda x: x.ts_init)
@@ -314,26 +342,25 @@ class BacktestEngine:
             ex.process(ts)
 
     def _fire_timers(self, until_ns: int, inclusive: bool) -> None:
-        """[TIMERS] every timer event before (inclusive: at or before) until_ns, in (time, name) order, each followed
-        by the venues; a callback that sets a timer due in the window gets it in the same call"""
+        """[TIMER-WINDOW] make every timer event up to and including until_ns, then run those before (inclusive: at
+        or before) it in (time, name) order, each followed by the venues and by making the events of the timers its
+        callback set"""
+        queue = self._timer_queue
+        self._make_timer_events(until_ns)
         limit = until_ns if inclusive else until_ns - 1
-        while True:
-            nxt = None
-            for c in self._clocks:
-                t = c._next_event_ns()
-                if t is not None and (nxt is None or t < nxt):
-                    nxt = t
-            if nxt is None or nxt > limit:
-                return
-            handlers = []
-            for c in self._clocks:
-                handlers.extend(c._due(nxt))
-            handlers.sort()
-            for h in handlers:
-                ts = h.event.ts_event
-                self._set_time(ts)
-                h.handle()
-                self._process_venues(ts)
+        while queue and queue[0].event.ts_event <= limit:
+            h = _heapq.heappop(queue)
+            ts = h.event.ts_event
+            self._set_time(ts)
+            h.handle()
+            self._process_venues(ts)
+            self._make_timer_events(until_ns)
+
+    def _make_timer_events(self, until_ns: int) -> None:
+        queue = self._timer_queue
+        for c in self._clocks:
+            for h in c._due(until_ns):
+                _heapq.heappush(queue, h)
 
     def _initialize_venues(self) -> None:
         if self._accounts_ready:
@@ -367,6 +394,7 @@ class BacktestEngine:
         if self._backtest_start is None:
             self._backtest_start = pd.Timestamp(start_ns, unit="ns", tz="UTC")
         if not self._started:
+            self._check_book_data()
             self._set_time(start_ns)
             self._initialize_venues()
             self._data_engine.start()
@@ -376,7 +404,8 @@ class BacktestEngine:
             self._started = True
         venues = self._venues
         de_process = self._data_engine.process
-        for d in data:
+        n = len(data)
+        for i, d in enumerate(data):
             ts = d.ts_init
             if ts < start_ns:
                 continue
@@ -394,9 +423,12 @@ class BacktestEngine:
                     ex.process_trade_tick(d)
                 elif t is Bar:
                     ex.process_bar(d)
+                elif t in _BOOK_DATA:
+                    ex.process_order_book(d)
             de_process(d)
             self._process_venues(ts)
-            self._fire_timers(ts, inclusive=True)
+            if i + 1 >= n or data[i + 1].ts_init != ts:
+                self._fire_timers(ts, inclusive=True)
             self._iteration += 1
         self._fire_timers(end_ns, inclusive=True)
         self._set_time(end_ns)
@@ -456,6 +488,7 @@ class BacktestEngine:
         for ex in self._venues.values():
             ex.reset()
         self._accounts_ready = False
+        self._timer_queue.clear()
         self._iteration = 0
         self._run_id = None
         self._run_started = self._run_finished = None

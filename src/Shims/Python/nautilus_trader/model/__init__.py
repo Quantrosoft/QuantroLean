@@ -21,7 +21,8 @@
 """nautilus_trader.model: identifiers, value types, data and the enums, also importable from here [MODEL-EXPORTS]
 (the names the original package exports and this one has: `from nautilus_trader.model import Venue, Price ...`;
 until 19.12.2026 the package exported none, so corpus files the original runs called a placeholder module)"""
-from nautilus_trader.model.data import (Bar, BarSpecification, BarType, BookLevel, BookOrder, CustomData,  # noqa: F401
+from nautilus_trader.model.book import BookLevel, OrderBook  # noqa: F401
+from nautilus_trader.model.data import (Bar, BarSpecification, BarType, BookOrder, CustomData,  # noqa: F401
                                         DataType, FundingRateUpdate, InstrumentClose, InstrumentStatus,
                                         MarkPriceUpdate, OrderBookDelta, OrderBookDeltas, OrderBookDepth10, QuoteTick,
                                         TradeTick)

@@ -34,6 +34,16 @@ from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.enums import BookType
 from nautilus_trader.model.identifiers import ComponentId
 
+_REQUIRED = object()   # [REQUEST-ARGS] an argument the caller did not give
+
+
+def _ts_ns(value) -> int:
+    import pandas as _pd
+    ts = _pd.Timestamp(value)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")
+    return int(ts.value)
+
 
 def _bar_key(bar_type):
     spec = bar_type.spec
@@ -304,6 +314,7 @@ class Actor(Component):
     def subscribe_order_book_depth(self, instrument_id, book_type=BookType.L2_MBP, depth=0, client_id=None,
                                    managed=True, pyo3_conversion=False, update_catalog=False, params=None):
         self.msgbus.subscribe(f"data.book.depth.{_venue_symbol(instrument_id)}", self.handle_order_book_depth)
+        self._data_command("subscribe", "book_depth", instrument_id, book_type=book_type)
 
     def unsubscribe_order_book_depth(self, instrument_id, client_id=None, params=None):
         self.msgbus.unsubscribe(f"data.book.depth.{_venue_symbol(instrument_id)}", self.handle_order_book_depth)
@@ -312,7 +323,8 @@ class Actor(Component):
                                          client_id=None, params=None):
         topic = f"data.book.snapshots.{_venue_symbol(instrument_id)}.{int(interval_ms)}"
         self.msgbus.subscribe(topic, self.handle_order_book)
-        self._data_command("subscribe", "book_snapshots", instrument_id, interval_ms=int(interval_ms))
+        self._data_command("subscribe", "book_snapshots", instrument_id, book_type=book_type,
+                           interval_ms=int(interval_ms))
 
     def unsubscribe_order_book_at_interval(self, instrument_id, interval_ms=1000, client_id=None, params=None):
         topic = f"data.book.snapshots.{_venue_symbol(instrument_id)}.{int(interval_ms)}"
@@ -397,14 +409,25 @@ class Actor(Component):
         self.msgbus.publish(f"data.Signal{name.capitalize()}", signal)
 
     # -- requests: nothing is delivered in a backtest [ACTOR]
+    @staticmethod
+    def _required(method: str, name: str, value) -> None:
+        """[REQUEST-ARGS] measured (spec41): request_bars / _quote_ticks / _trade_ticks / _aggregated_bars need a start,
+        request_data a client_id: missing -> "<method>() takes at least 2 positional arguments (1 given)", None ->
+        "'start' argument was `None`\""""
+        if value is _REQUIRED:
+            raise TypeError(f"{method}() takes at least 2 positional arguments (1 given)")
+        if value is None:
+            raise TypeError(f"'{name}' argument was `None`")
+
     def _request(self, callback=None, request_id=None):
         rid = request_id if request_id is not None else UUID4()
         if callback is not None:
             callback(rid)
         return rid
 
-    def request_data(self, data_type, client_id, instrument_id=None, start=None, end=None, limit=0, callback=None,
-                     update_catalog=False, join_request=False, request_id=None, params=None):
+    def request_data(self, data_type, client_id=_REQUIRED, instrument_id=None, start=None, end=None, limit=0,
+                     callback=None, update_catalog=False, join_request=False, request_id=None, params=None):
+        self._required("request_data", "client_id", client_id)
         return self._request(callback, request_id)
 
     def request_instrument(self, instrument_id, start=None, end=None, client_id=None, callback=None,
@@ -425,25 +448,31 @@ class Actor(Component):
     def request_order_book_depth(self, *args, callback=None, request_id=None, **kwargs):
         return self._request(callback, request_id)
 
-    def request_quote_ticks(self, instrument_id, start=None, end=None, limit=0, client_id=None, callback=None,
+    def request_quote_ticks(self, instrument_id, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                             update_catalog=False, aggregate_spread_quotes=False, join_request=False, request_id=None,
                             params=None):
+        self._required("request_quote_ticks", "start", start)
         return self._request(callback, request_id)
 
-    def request_trade_ticks(self, instrument_id, start=None, end=None, limit=0, client_id=None, callback=None,
+    def request_trade_ticks(self, instrument_id, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                             update_catalog=False, join_request=False, request_id=None, params=None):
+        self._required("request_trade_ticks", "start", start)
         return self._request(callback, request_id)
 
     def request_funding_rates(self, *args, callback=None, request_id=None, **kwargs):
         return self._request(callback, request_id)
 
-    def request_bars(self, bar_type, start=None, end=None, limit=0, client_id=None, callback=None,
+    def request_bars(self, bar_type, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                      update_catalog=False, join_request=False, request_id=None, params=None):
+        self._required("request_bars", "start", start)
+        if end is not None and _ts_ns(start) > _ts_ns(end):
+            raise ValueError("start was > end")
         return self._request(callback, request_id)
 
-    def request_aggregated_bars(self, bar_types, start=None, end=None, limit=0, client_id=None, callback=None,
+    def request_aggregated_bars(self, bar_types, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                                 include_external_data=False, update_subscriptions=False, update_catalog=False,
                                 join_request=False, request_id=None, params=None):
+        self._required("request_aggregated_bars", "start", start)
         return self._request(callback, request_id)
 
     def request_join(self, request_ids, start=None, end=None, client_id=None, callback=None, request_id=None,
