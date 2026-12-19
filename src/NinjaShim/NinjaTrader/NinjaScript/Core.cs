@@ -106,7 +106,9 @@ namespace NinjaTrader.NinjaScript
       public Bars Bars { get; internal set; }
       public Bars[] BarsArray { get; internal set; } = Array.Empty<Bars>();
       public int BarsInProgress { get; internal set; }
-      public int CurrentBar { get; internal set; }
+      /// <summary>[CURRENT-BAR-BEFORE-FIRST] -1 until the first bar: measured on market replays, historical and
+      /// real-time, CurrentBar read -1 in DataLoaded and in OnStateChange with Historical.</summary>
+      public int CurrentBar { get; internal set; } = -1;
 
       /// <summary>[COUNT-IF] How many of the last <paramref name="period"/> bars (this one included) meet the
       /// condition: it is evaluated once per bar with every series read shifted back to that bar (SeriesReadShift).

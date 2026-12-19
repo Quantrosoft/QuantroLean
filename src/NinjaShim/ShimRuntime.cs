@@ -688,7 +688,7 @@ namespace QuantroLean.NinjaShim
          {
             ns.Bars = bars;
             ns.BarsArray = new[] { bars };
-            ns.CurrentBars = new[] { 0 };
+            ns.CurrentBars = new[] { -1 };   // [CURRENT-BAR-BEFORE-FIRST] no bar yet
          }
       }
 
@@ -701,7 +701,7 @@ namespace QuantroLean.NinjaShim
          {
             ns.Bars = bars;
             ns.BarsArray = new[] { bars };
-            ns.CurrentBars = new[] { 0 };
+            ns.CurrentBars = new[] { -1 };   // [CURRENT-BAR-BEFORE-FIRST] no bar yet
          }
       }
 
@@ -784,7 +784,7 @@ namespace QuantroLean.NinjaShim
          {
             ns.Bars = bars;
             ns.BarsArray = new[] { bars };
-            ns.CurrentBars = new[] { 0 };
+            ns.CurrentBars = new[] { -1 };   // [CURRENT-BAR-BEFORE-FIRST] no bar yet
          }
       }
 

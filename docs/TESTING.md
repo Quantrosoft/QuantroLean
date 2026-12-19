@@ -934,11 +934,12 @@ two entries with their stop and target: one `CS` Sell 3), which the strategy doe
 tick. The platform called `OnStateChange` with Terminated once more (CurrentBar -1) when the host application exited after
 the replay; the shim does not. `IsEnabled` read False in every state on the market replays and changes nothing here.
 An unhandled exception in one of the strategy's own handlers disables it (`[ERROR-TERMINATES]`, measured on market
-replays, historical and real-time: an exception in OnBarUpdate - also an uncaught `Close[1]` on bar 0 - moved it to
-Terminated, no bar and no order, execution or position event reached it again, and no order was cancelled or closed
-the position: its stop loss and profit target kept working and filled, a working entry limit filled afterwards and left
-a position; on the real-time route an exception in OnStateChange in DataLoaded disabled it before its first bar). Here the strategy is ended
-the same way; its working orders stay and fill. An indicator whose OnBarUpdate throws stops alone
+replays: an exception in OnBarUpdate - also an uncaught `Close[1]` on bar 0 - moved it to Terminated in historical and
+real-time runs; on the real-time route no bar and no order, execution or position event reached it again, no order was
+cancelled and none closed the position (its stop loss and profit target kept working and filled, a working entry limit
+filled afterwards and left a position), and an exception in OnStateChange in DataLoaded disabled it before its first
+bar; in a historical run the platform ended the whole run there, so what its orders do afterwards is not observable).
+Here the strategy is ended as on the real-time route; its working orders stay and fill. An indicator whose OnBarUpdate throws stops alone
 (`[INDICATOR-ERROR-TERMINATES]`, measured: it computes no more, the strategy goes on, and reading the indicator throws
 from the next bar). One case is left out (`[READ-BEFORE-FIRST-BAR]`): in a historical run the platform has loaded the
 bars before DataLoaded, and there `Time[0]` and `Close[0]` read bar 0 (measured: CurrentBar -1, the time and close of
@@ -952,6 +953,10 @@ ParabolicSAR in DataLoaded and ends before its first bar (no trades; its one ent
 gone); 2 throw in OnStateChange (MNQ only; a Bid series, which is not served) and stop there instead of throwing on
 every bar (no trades either way). The probes do what the platform did (the profit target and the entry limit filled
 after the exception). The runtime's `TerminateOnError = false` keeps the old behaviour: log the exception and go on.
+`CurrentBar` and `CurrentBars[0]` are -1 until the first bar (`[CURRENT-BAR-BEFORE-FIRST]`, measured on market
+replays, historical and real-time: -1 in DataLoaded and in OnStateChange with Historical); before they were 0. Check with
+the 13 corpus files that read them in OnStateChange, 120 other files that trade and the two probes: all 133 files
+unchanged, the probes read -1 where the platform did.
 `MasterInstrument.RoundToTickSize` (`[ROUND-TO-TICK]`) follows the platform's rule, measured on a market replay for
 6 instruments with tick sizes 0.25, 0.01, 0.00005 and 0.1 (110 prices: on the grid, 0.3 and 0.5 tick either side):
 the quotient price / tick in double is rounded half away from zero, and the result is exactly the double of that grid
