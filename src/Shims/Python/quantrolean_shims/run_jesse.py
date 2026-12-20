@@ -105,9 +105,12 @@ TF_NAME_RE = re.compile(r"timeframes\.([A-Z_0-9]+)")
 
 
 def where(path: str) -> str:
+    """[JESSE-WHERE] "reference" is jesse's own code only: the reference site also holds the libraries jesse needs
+    (pandas, requests ...), and an error raised inside one of those is "library" on both engines"""
     p = os.path.abspath(path)
     if REFERENCE and p.startswith(os.path.abspath(REFERENCE)):
-        return "reference"
+        top = Path(os.path.relpath(p, os.path.abspath(REFERENCE))).parts[0]
+        return "reference" if top in ("jesse", "jesse_rust") else "library"
     if p.startswith(str(SHIM_ROOT)):
         return "shim"
     if p == os.path.abspath(ARGS.file):
