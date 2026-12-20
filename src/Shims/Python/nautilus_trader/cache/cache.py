@@ -655,10 +655,11 @@ class Cache:
             self.add_position_id(position.id, position.instrument_id.venue, cid, position.strategy_id)
 
     def update_position(self, position) -> None:
+        """[OPENING-ORDERS-ONLY] an order that adds to, reduces or closes a position is not indexed to it: measured
+        (spec82), the original gives position_id / position_for_order None for such an order of a netting position -
+        in on_order_filled and still at the run's end - and orders_for_position lists only the orders that opened it
+        (add_position) or were submitted with its id (add_order)."""
         self._positions[position.id] = position
-        for cid in position.client_order_ids:
-            self._order_position[cid] = position.id
-            self._position_orders.setdefault(position.id, set()).add(cid)
 
     def snapshot_position(self, position) -> None:
         self._position_snapshots.setdefault(position.id, []).append(position.to_dict())

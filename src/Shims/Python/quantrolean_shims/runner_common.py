@@ -295,12 +295,20 @@ def seed_draws() -> None:
     numpy.random start at 0, and so does every optuna sampler made without a seed - optuna draws from its own
     numpy RandomState (optuna/samplers/_lazy_random_state.py LazyRandomState._set_rng: RandomState() without a
     seed, from the system's entropy), so an optimisation in a file picked other parameters in every run. A sampler
-    made with a seed keeps it (LazyRandomState seeds the state it gets here)."""
+    made with a seed keeps it (LazyRandomState seeds the state it gets here).
+    torch, when the file has loaded it, starts at 0 too: its default generator takes a new seed in every process
+    (torch.initial_seed() 528783939299100 / 528793358539300 / 528800982486300 in three fresh processes, 20.12.2026),
+    so a strategy whose network starts from torch's draws decided differently from run to run (backtrader
+    80fff060c0db, eight runs: no order twice, one order left open at net -5.31 three times and at +5.31 three
+    times; seeded: no order in 3 of 3)."""
     import random
 
     import numpy as np   # the numpy the runner imported (a reference run may put another site first)
     random.seed(0)
     np.random.seed(0)
+    torch = sys.modules.get("torch")
+    if torch is not None and hasattr(torch, "manual_seed"):
+        torch.manual_seed(0)
     lazy = sys.modules.get("optuna.samplers._lazy_random_state")
     if lazy is not None and not getattr(lazy.LazyRandomState, "_ql_seeded", False):
         def _set_rng(self):

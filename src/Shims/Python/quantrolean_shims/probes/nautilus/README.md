@@ -79,6 +79,7 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec79 | margin balances of options, binary options and futures; the position seen in on_order_filled |
 | spec80 | option expiration: exercise and expiry out of the money, calls and puts, long and short, cash and hedging |
 | spec81 | hedging position ids, a close by position id, the account states of netting flips |
+| spec82 | which orders the cache maps to a position: netting open / close / reopen, add / reduce / flip, hedging |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.
