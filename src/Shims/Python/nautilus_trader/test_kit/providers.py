@@ -175,8 +175,14 @@ class TestInstrumentProvider:
 
     @staticmethod
     def binary_option() -> BinaryOption:
-        return BinaryOption(InstrumentId(Symbol("BINARY"), Venue("POLYMARKET")), currency="USDC",
-                            price_precision=3, size_precision=2)
+        # [BINARY-OPTION] measured: the original's test instrument, a POLYMARKET market token
+        sym = ("0x12a0cb60174abc437bf1178367c72d11f069e1a3add20b148fb0ab4279b772b2-"
+               "92544998123698303655208967887569360731013655782348975589292031774495159624905")
+        return BinaryOption(InstrumentId(Symbol(sym), Venue("POLYMARKET")), Symbol(sym), AssetClass.ALTERNATIVE,
+                            Currency.from_str("USDC"), 3, 2, Price.from_str("0.001"), Quantity.from_str("0.01"), 0,
+                            1704067200000000000, 0, 0, min_quantity=Quantity.from_int(5), maker_fee=Decimal(0),
+                            taker_fee=Decimal(0), outcome="Yes",
+                            description="Will the outcome of this market be 'Yes'?")
 
     @staticmethod
     def betting_instrument(venue: str | None = None) -> BettingInstrument:

@@ -161,7 +161,7 @@ class OrderFactory:
         head = self._head(client_order_id, instrument_id, order_side, quantity)
         return MarketToLimitOrder(*head, UUID4(), self._clock.timestamp_ns(), time_in_force=time_in_force,
                                   expire_time_ns=_ns(expire_time), reduce_only=reduce_only,
-                                  quote_quantity=quote_quantity, display_qty=display_qty,
+                                  quote_quantity=False, display_qty=display_qty,   # [QUOTE-QTY] measured (spec47)
                                   exec_algorithm_id=exec_algorithm_id, exec_algorithm_params=exec_algorithm_params,
                                   exec_spawn_id=head[3] if exec_algorithm_id is not None else None, tags=tags)
 

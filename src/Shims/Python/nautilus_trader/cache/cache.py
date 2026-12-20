@@ -59,6 +59,7 @@ class Cache:
         self._quotes = {}
         self._trades = {}
         self._bars = {}
+        self._bar_close = {}           # (instrument id, price type) -> close of the latest bar of that price type
         self._books = {}
         self._own_books = {}
         self._mark_prices = {}
@@ -165,6 +166,7 @@ class Cache:
         if q is None:
             q = self._bars[bar.bar_type] = deque(maxlen=self.bar_capacity)
         q.appendleft(bar)
+        self._bar_close[(bar.bar_type.instrument_id, bar.bar_type.spec.price_type)] = bar.close
 
     def add_bars(self, bars) -> None:
         for b in bars:
@@ -317,16 +319,18 @@ class Cache:
 
     def price(self, instrument_id, price_type):
         """the latest price of the instrument: BID / ASK / MID from its last quote, LAST from its last trade
-        (MID = (bid + ask) / 2 at one more decimal); None when there is none [CACHE]"""
+        (MID = (bid + ask) / 2 at one more decimal); None when there is none [CACHE].
+        [PRICE-FROM-BARS] measured (spec46): with no quote (BID / ASK / MID) or no trade (LAST) cached, the close of
+        the latest bar of that price type"""
         if price_type == PriceType.LAST:
             t = self.trade_tick(instrument_id)
-            return t.price if t is not None else None
+            return t.price if t is not None else self._bar_close.get((instrument_id, price_type))
         if price_type == PriceType.MARK:
             m = self.mark_price(instrument_id)
             return getattr(m, "value", None) if m is not None else None
         q = self.quote_tick(instrument_id)
         if q is None:
-            return None
+            return self._bar_close.get((instrument_id, price_type))
         if price_type == PriceType.BID:
             return q.bid_price
         if price_type == PriceType.ASK:
@@ -335,7 +339,7 @@ class Cache:
 
     def prices(self, price_type) -> dict:
         out = {}
-        for iid in set(self._quotes) | set(self._trades):
+        for iid in set(self._quotes) | set(self._trades) | {k[0] for k in self._bar_close}:   # [PRICE-FROM-BARS]
             p = self.price(iid, price_type)
             if p is not None:
                 out[iid] = p

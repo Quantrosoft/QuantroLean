@@ -29,6 +29,7 @@ event reaches the strategy before the position event it causes; a fill that cros
 proportion to the quantities and rounded per part; a fill on a closed position opens a new one with the same id."""
 from nautilus_trader.common.component import Component
 from nautilus_trader.common.enums import ComponentState
+from nautilus_trader.core.fsm import InvalidStateTrigger
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.enums import OmsType, OrderSide, OrderStatus
 from nautilus_trader.model.events.order import (OrderFilled, OrderPendingCancel, OrderPendingUpdate,
@@ -138,8 +139,11 @@ class ExecutionEngine(Component):
             return
         if type(event) is OrderFilled and event.trade_id in order.trade_ids:
             return
-        order.apply(event)
-        self._cache.update_order(order)
+        try:
+            order.apply(event)
+            self._cache.update_order(order)
+        except InvalidStateTrigger:
+            pass   # [INVALID-TRIGGER] measured (spec44): the order stays as it is, the strategy still gets the event
         self._msgbus.publish(f"events.order.{event.strategy_id}", event)
         if type(event) is OrderFilled:
             self._position_fill(order, event)

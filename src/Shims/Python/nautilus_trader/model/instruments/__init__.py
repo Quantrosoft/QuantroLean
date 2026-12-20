@@ -484,8 +484,44 @@ class CryptoOptionSpread(_Generic):
     _CLASS = InstrumentClass.OPTION_SPREAD
 
 
-class BinaryOption(_Generic):
-    _CLASS = InstrumentClass.BINARY_OPTION
+class BinaryOption(Instrument):
+    """[BINARY-OPTION] a binary option: the original's constructor order, fields and dict as measured (its class doc,
+    to_dict and repr): no multiplier / margin / notional arguments, lot size 1, an outcome and a description"""
+
+    def __init__(self, instrument_id, raw_symbol, asset_class, currency, price_precision: int, size_precision: int,
+                 price_increment, size_increment, activation_ns: int, expiration_ns: int, ts_event: int,
+                 ts_init: int, max_quantity=None, min_quantity=None, maker_fee=None, taker_fee=None, outcome=None,
+                 description=None, tick_scheme_name=None, info=None):
+        super().__init__(instrument_id, raw_symbol, asset_class, InstrumentClass.BINARY_OPTION, currency, False,
+                         price_precision, size_precision, size_increment, Quantity.from_int(1), 0, 0, maker_fee,
+                         taker_fee, ts_event, ts_init, price_increment, Quantity.from_int(1), max_quantity,
+                         min_quantity, None, None, None, None, tick_scheme_name, info)
+        self.activation_ns = int(activation_ns)
+        self.expiration_ns = int(expiration_ns)
+        self.outcome = outcome
+        self.description = description
+
+    @staticmethod
+    def to_dict(obj) -> dict:
+        return {"type": "BinaryOption", "id": str(obj.id), "raw_symbol": str(obj.raw_symbol),
+                "asset_class": obj.asset_class.name, "currency": obj.quote_currency.code,
+                "price_precision": obj.price_precision, "price_increment": str(obj.price_increment),
+                "size_precision": obj.size_precision, "size_increment": str(obj.size_increment),
+                "activation_ns": obj.activation_ns, "expiration_ns": obj.expiration_ns,
+                "max_quantity": _s(obj.max_quantity), "min_quantity": _s(obj.min_quantity),
+                "margin_init": str(obj.margin_init), "margin_maint": str(obj.margin_maint),
+                "maker_fee": str(obj.maker_fee), "taker_fee": str(obj.taker_fee), "outcome": obj.outcome,
+                "description": obj.description, "tick_scheme_name": obj.tick_scheme_name, "info": obj.info,
+                "ts_event": obj.ts_event, "ts_init": obj.ts_init}
+
+    @staticmethod
+    def from_dict(values: dict):
+        v = dict(values)
+        return BinaryOption(v["id"], v["raw_symbol"], v["asset_class"], v["currency"], v["price_precision"],
+                            v["size_precision"], v["price_increment"], v["size_increment"], v["activation_ns"],
+                            v["expiration_ns"], v["ts_event"], v["ts_init"], v.get("max_quantity"),
+                            v.get("min_quantity"), v.get("maker_fee"), v.get("taker_fee"), v.get("outcome"),
+                            v.get("description"), v.get("tick_scheme_name"), v.get("info"))
 
 
 class BettingInstrument(_Generic):

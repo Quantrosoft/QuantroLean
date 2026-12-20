@@ -36,14 +36,19 @@ from decimal import Decimal
 from .enums import CurrencyType
 
 FIXED_PRECISION = 9
-FIXED_SCALAR = 10 ** FIXED_PRECISION
+_RAW_SCALAR = 10 ** FIXED_PRECISION   # the exact int of the raw arithmetic here
+# measured (1.231.0): the public constants are the float 1000000000.0, Decimal('1000000000'), 8 and False
+FIXED_SCALAR = float(_RAW_SCALAR)
+FIXED_DECIMAL_SCALE = Decimal(_RAW_SCALAR)
+FIXED_PRECISION_BYTES = 8
+HIGH_PRECISION = False
 PRICE_MAX = 9_223_372_036.0
 PRICE_MIN = -9_223_372_036.0
 QUANTITY_MAX = 18_446_744_073.0
 QUANTITY_MIN = 0.0
 MONEY_MAX = 9_223_372_036.0
 MONEY_MIN = -9_223_372_036.0
-_DEC_SCALAR = Decimal(FIXED_SCALAR)
+_DEC_SCALAR = Decimal(_RAW_SCALAR)
 
 
 def _fmt_num(x: float) -> str:
@@ -86,7 +91,7 @@ def _raw_from_value(value, precision: int, lo: float, hi: float, lo_name: str, h
         raise ValueError(f"invalid `value` greater than `{hi_name}` {_fmt_num(hi)}, was {v!r}")
     if v < lo:
         raise ValueError(f"invalid `value` less than `{lo_name}` {_fmt_num(lo)}, was {v!r}")
-    return _round_raw(_half_away(v * FIXED_SCALAR), precision)
+    return _round_raw(_half_away(v * _RAW_SCALAR), precision)
 
 
 def _parse_str(value: str):
@@ -124,7 +129,7 @@ class _Fixed:
 
     def _text(self) -> str:
         if self._precision == 0:
-            q = _round_raw(self._raw, 0) // FIXED_SCALAR
+            q = _round_raw(self._raw, 0) // _RAW_SCALAR
             return str(q)
         unit = 10 ** (FIXED_PRECISION - self._precision)
         scaled = self._raw // unit if self._raw >= 0 else -((-self._raw) // unit)
@@ -144,7 +149,7 @@ class _Fixed:
         return _to_decimal(self._raw)
 
     def as_double(self) -> float:
-        return self._raw / FIXED_SCALAR
+        return self._raw / _RAW_SCALAR
 
     def __float__(self) -> float:
         return self.as_double()
@@ -265,7 +270,7 @@ class Price(_Fixed):
 
     @classmethod
     def from_int(cls, value: int):
-        return cls.from_raw(int(value) * FIXED_SCALAR, 0)
+        return cls.from_raw(int(value) * _RAW_SCALAR, 0)
 
     @classmethod
     def from_decimal(cls, value: Decimal):
@@ -334,7 +339,7 @@ class Quantity(_Fixed):
     def from_int(cls, value: int):
         if value < 0:
             raise ValueError(f"invalid `value` less than `QUANTITY_MIN` 0.0, was {value}")
-        return cls.from_raw(int(value) * FIXED_SCALAR, 0)
+        return cls.from_raw(int(value) * _RAW_SCALAR, 0)
 
     @classmethod
     def from_decimal(cls, value: Decimal):

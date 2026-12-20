@@ -98,7 +98,7 @@ class Account:
             self._balances[b.currency] = b
 
     def update_commissions(self, commission: Money) -> None:
-        if commission is None:
+        if commission is None or commission.raw == 0:   # measured: a zero commission makes no entry
             return
         cur = commission.currency
         old = self._commissions.get(cur)

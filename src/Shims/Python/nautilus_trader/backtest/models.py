@@ -132,10 +132,21 @@ class MakerTakerFeeModel(FeeModel):
         pass
 
     def get_commission(self, order, fill_qty, fill_px, instrument) -> Money:
-        notional = instrument.notional_value(fill_qty, fill_px).as_decimal()
-        fee = instrument.maker_fee if order.liquidity_side == LiquiditySide.MAKER else instrument.taker_fee
-        cur = instrument.base_currency if getattr(instrument, "is_inverse", False) else instrument.quote_currency
-        return Money(notional * Decimal(fee), cur)
+        """[FEE-FLOAT] measured (12000 FX taker fills, BTCUSDT fills): quantity x price x fee multiplied in doubles
+        and rounded once to the currency's precision - 100000 x 1.0975 x 0.00002 is 2.19, not the exact 2.195 -> 2.20"""
+        side = order.liquidity_side
+        if side == LiquiditySide.MAKER:
+            fee = instrument.maker_fee
+        elif side == LiquiditySide.TAKER:
+            fee = instrument.taker_fee
+        else:
+            raise ValueError(f"invalid `LiquiditySide`, was {side.name}")
+        inverse = getattr(instrument, "is_inverse", False)
+        cur = instrument.base_currency if inverse else instrument.quote_currency
+        mult = float(instrument.multiplier.as_decimal())
+        notional = fill_qty.as_double() * mult / fill_px.as_double() if inverse else \
+            fill_qty.as_double() * mult * fill_px.as_double()
+        return Money(round(notional * float(fee), cur.precision), cur)
 
 
 class FixedFeeModel(FeeModel):

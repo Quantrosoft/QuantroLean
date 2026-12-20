@@ -31,7 +31,7 @@ step-th update, volume bars when the step's volume is full (a tick's size is spl
 last, volume the sum; tick / volume / value aggregation from bars is not measured and refused."""
 from nautilus_trader.model.data import Bar
 from nautilus_trader.model.enums import BarAggregation, PriceType
-from nautilus_trader.model.objects import FIXED_SCALAR, Price, Quantity, _round_raw
+from nautilus_trader.model.objects import _RAW_SCALAR, Price, Quantity, _round_raw
 
 _UNIT_NS = {BarAggregation.MILLISECOND: 1_000_000, BarAggregation.SECOND: 1_000_000_000,
             BarAggregation.MINUTE: 60_000_000_000, BarAggregation.HOUR: 3_600_000_000_000,
@@ -156,7 +156,7 @@ class TickBarAggregator(BarAggregator):
 
 class VolumeBarAggregator(BarAggregator):
     def _apply(self, price, size, ts: int) -> None:
-        step_raw = int(self.bar_type.spec.step) * FIXED_SCALAR   # in raw units, exact
+        step_raw = int(self.bar_type.spec.step) * _RAW_SCALAR   # in raw units, exact
         left = size.raw
         while left > 0:
             part = min(left, step_raw - self._builder._volume_raw)

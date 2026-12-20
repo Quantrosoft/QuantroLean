@@ -448,6 +448,7 @@ class Order:
             self.ts_closed = fill.ts_event
 
     def _update(self, event):
+        self.is_quote_quantity = False   # [QUOTE-QTY] measured (spec47): every applied update, whatever it carries
         if event.quantity is not None:
             self.quantity = event.quantity
             self.leaves_qty = event.quantity - self.filled_qty

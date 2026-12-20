@@ -226,8 +226,9 @@ class SimulatedExchange:
     def _state(self, ts: int) -> AccountState:
         margins = self._margins()
         used = {}
-        for cur, init, maint in margins.values():
-            used[cur] = used.get(cur, Decimal(0)) + init + maint
+        for cur, init, maint in margins.values():   # [LOCKED-ROUNDED] measured (spec19, spec26): locked is the sum
+            used[cur] = used.get(cur, Decimal(0)) + Money(init, cur).as_decimal() + Money(maint, cur).as_decimal()
+            # of the margins as rounded Money (33.17 + 33.02 = 66.19, not the rounded raw sum 66.18)
         balances = []
         for cur, total in self._total.items():
             t = Money(total, cur)
@@ -239,7 +240,7 @@ class SimulatedExchange:
 
     def _account_event(self, ts: int) -> None:
         account = self._cache.account(self.account_id)
-        if account is None:
+        if account is None or self.frozen_account:   # measured: a frozen account keeps its one starting state
             return
         state = self._state(ts)
         account.apply(state)
@@ -306,8 +307,8 @@ class SimulatedExchange:
     def _emit(self, event) -> None:
         self._exec.process(event)
 
-    def _accept(self, book, order, ts: int) -> None:
-        vid = self._venue_order_id(book)
+    def _accept(self, book, order, ts: int, vid=None) -> None:
+        vid = vid if vid is not None else self._venue_order_id(book)
         self._emit(OrderAccepted(*self._ids(order), vid, self.account_id, UUID4(), ts, ts))
         book.orders.append(order)
         self._account_event(ts)
@@ -358,6 +359,23 @@ class SimulatedExchange:
                                 trigger_price if trigger_price is not None else getattr(order, "trigger_price", None),
                                 UUID4(), ts, ts))
 
+    def _quote_to_base(self, book, order, px, ts: int) -> None:
+        """[QUOTE-QTY] measured (spec47, spec48): a quote-quantity order gets its base quantity (quote amount / price,
+        rounded to the size increment) in an OrderUpdated without price and trigger: an order with a limit price on
+        arrival at that price, before its acceptance; a market-type order (market, stop-market, market-if-touched,
+        trailing stop) right before its first fill, at the fill price"""
+        base = book.inst.make_qty(order.quantity.as_decimal() / px.as_decimal())
+        self._emit(OrderUpdated(*self._ids(order), order.venue_order_id, self.account_id, base, None, None,
+                                UUID4(), ts, ts))
+
+    def _top_px(self, book, order):
+        """the best price on the other side: the first level a taker fill of the order would take"""
+        buy = order.side == OrderSide.BUY
+        if book.depth is not None:
+            levels = book.depth.asks() if buy else book.depth.bids()
+            return levels[0].price if levels else None
+        return book.ask if buy else book.bid
+
     # -- commands
     def send(self, command) -> None:
         self._queue.append(command)
@@ -407,6 +425,8 @@ class SimulatedExchange:
         if self.use_reduce_only and order.is_reduce_only and self._would_increase(book, order):
             self._reject(order, f"REDUCE_ONLY {t.name} {side.name} order would have increased position", ts)
             return
+        if order.is_quote_quantity and getattr(order, "price", None) is not None:
+            self._quote_to_base(book, order, order.price, ts)   # [QUOTE-QTY] on arrival, at the limit price
         if t == OrderType.MARKET:
             if book.bid is None or book.ask is None:
                 self._reject(order, f"no market for {order.instrument_id}", ts)
@@ -417,8 +437,12 @@ class SimulatedExchange:
             if book.bid is None or book.ask is None:
                 self._reject(order, f"no market for {order.instrument_id}", ts)
                 return
-            self._accept(book, order, ts)
+            # [MTL-ARRIVAL] measured (spec19, spec44): the price is set first (OrderUpdated without a venue order id),
+            # then the taker fill; only a rest that stays open is accepted after it, under the fill's venue order id
+            self._update(order, ts, None, self._taker_chunks(book, order, None)[0][0], None, venue_order_id=None)
             self._fill_taker(book, order, ts, market_to_limit=True)
+            if not order.is_closed:
+                self._accept(book, order, ts, order.venue_order_id)
             return
         if t in _LIMIT_LIKE:
             if order.is_post_only and book.bid is not None and book.ask is not None and \
@@ -645,7 +669,9 @@ class SimulatedExchange:
             elif kind == TrailingOffsetType.TICKS:
                 lo = lo * book.tick
             new_price = book.price(r - lo if sell else r + lo)
+        quote = order.is_quote_quantity
         self._update(order, ts, None, new_price, new_trigger)
+        order.is_quote_quantity = quote   # [QUOTE-QTY] measured (spec47, spec48): the venue's trail moves keep the flag
 
     # -- fills
     def _taker_chunks(self, book, order, limit=None) -> list:
@@ -687,6 +713,11 @@ class SimulatedExchange:
     def _fill_taker(self, book, order, ts: int, limit=None, market_to_limit: bool = False) -> None:
         if book.bid is None or book.ask is None:
             return
+        if order.is_quote_quantity:   # [QUOTE-QTY] a market-type order: before its first fill, at the fill price
+            px = self._top_px(book, order)
+            if px is None:
+                return
+            self._quote_to_base(book, order, px, ts)
         prec = book.inst.size_precision
         if order.leaves_qty.precision != prec:   # [SIZE-PRECISION] measured (spec41): the run stops
             raise RuntimeError(f"Invalid size precision for order leaves quantity {order.leaves_qty.precision} when "
@@ -702,8 +733,6 @@ class SimulatedExchange:
             if order.is_closed or qty.raw <= 0:
                 break
             self._fill(book, order, px, qty, LiquiditySide.TAKER, ts)
-        if market_to_limit and not order.is_closed:
-            self._update(order, ts, None, chunks[0][0], None)
 
     def _fill_maker(self, book, order, ts: int) -> None:
         self._reduce_only_cap(book, order, ts)
@@ -742,6 +771,9 @@ class SimulatedExchange:
         order.liquidity_side = prev_side
         pid = self._position_id(book, order)
         self._book_fill_balance(book, order, qty, px, commission)
+        account = self._cache.account(self.account_id)
+        if account is not None and not self.frozen_account:   # [ACCOUNT-COMMISSIONS] measured: the account sums
+            account.update_commissions(commission)              # the fills' commissions, a frozen one none
         fill = OrderFilled(*self._ids(order), vid, self.account_id, self._trade_id(book, ts), pid, order.side,
                            order.order_type, qty, px, inst.quote_currency, commission, liquidity, UUID4(), ts, ts)
         self._account_event(ts)
