@@ -258,6 +258,8 @@ namespace QuantroLean.NinjaShim
          public string RequestedSignal;
          public int    SubmitBar;
          public bool   LiveUntilCancelled = true;
+         // [LIMIT-FILL-TRADED] the price of the last event this limit was checked against (NaN before the first)
+         public double LastEventPx = double.NaN;
       }
       private readonly List<PendingLimit> _pendingLimits = new();
       private readonly HashSet<string> _limitOrigin = new();
@@ -1130,6 +1132,13 @@ namespace QuantroLean.NinjaShim
          if (hasPrice) LastPrice = t.Price;
          LastVol  = t.Volume;
          Now      = t.Ts;
+         {
+            // [SESSION-OPEN-FILL] does this event open a new trading day? (_curSessionTradeDate rolls further down, at
+            // the bar consolidation, with the same 18:00 rule)
+            var etl = ToSessionLocal(t.Ts);
+            var td  = etl.TimeOfDay.TotalMinutes >= 18 * 60 ? etl.Date.AddDays(1) : etl.Date;
+            _eventOpensSession = _curSessionTradeDate != DateTime.MinValue && td != _curSessionTradeDate;
+         }
          FlushDeferredOrderEvents();
 
          // [EXIT-CANCELS-ORDERS] no trade of the exit window cancelled the ended session's working orders: the first
@@ -1466,6 +1475,14 @@ namespace QuantroLean.NinjaShim
       private DateTime _curSessionTradeDate = DateTime.MinValue;
       private bool     _formingBarIsFirst;      // forming bar = session's first bar
       private bool     _tickOpensNewSession;    // THIS tick rolled the trading day
+      /// <summary>[SESSION-OPEN-FILL] the event being processed is the first of a new trading day. A resting order
+      /// the session's opening price jumped across fills at that price: no event of the series traded at its level,
+      /// the session was closed in between (the host subscribes an equity with extended-market-hours off by default:
+      /// nothing from 16:00 to 09:30 ET). Found on the corpus files trendlinesLive (2d6220e16e27) and PsarStratLive
+      /// (c8df5926111d): 31 / 32 long limit entries at 09:30:00 ET filled at a limit up to 12.96
+      /// above the opening minute's high (25.11.2026: a limit at 717.75 from the day before, the session opened at
+      /// 704.32 in the minute 703.33 - 704.79), each stopped out at once 8 ticks below it.</summary>
+      private bool     _eventOpensSession;
       private int      _closesThisTick;         // DispatchBarClose counter per tick
 
       public DateTime ToSessionLocal(DateTime utcTs)
@@ -1869,7 +1886,8 @@ namespace QuantroLean.NinjaShim
                // exits outside their minute bar, all of them better than the market (trade 1009: a short's stop
                // filled at 281.36 in the bar 284.015 - 284.641), and showed Calmar 39.55 / Sharpe 13.00 / Sortino
                // 77.51 for the year.
-               bool crossedHere = pos.IsLong ? prevTrigPx > slPx : prevTrigPx < slPx;
+               // [SESSION-OPEN-FILL] across the closed market nothing traded at the level: the opening price fills
+               bool crossedHere = !_eventOpensSession && (pos.IsLong ? prevTrigPx > slPx : prevTrigPx < slPx);
                reason = slReason; exitPx = crossedHere ? slPx : trigPx;
             }
             else if (pos.IsLong ? (tpLive && trigPx >= tpPx) : (tpLive && trigPx <= tpPx))
@@ -1878,7 +1896,7 @@ namespace QuantroLean.NinjaShim
                // marketable limit: it fills at this event's price, not at its worse limit (UnmanagedOCOBracketExample
                // with [UNMANAGED-STOP-ENTRY]: 26 of 109 targets booked outside their minute bar, a long's target
                // at 666.48 in the bar 678.08 - 679.13).
-               bool crossedHere = pos.IsLong ? prevTrigPx < tpPx : prevTrigPx > tpPx;
+               bool crossedHere = !_eventOpensSession && (pos.IsLong ? prevTrigPx < tpPx : prevTrigPx > tpPx);
                reason = tpReason; exitPx = crossedHere ? tpPx : trigPx;
             }
             if (reason != null)
@@ -3100,18 +3118,22 @@ namespace QuantroLean.NinjaShim
                FillPendingLimit(pl, t, fillPx);
                continue;
             }
+            double eventPx = 0;   // [LIMIT-FILL-TRADED] the price the rule below tests the limit against
             if (QuoteDrivenExecution)
             {
                hit = pl.IsLong ? (t.Ask > 0 && t.Ask <= pl.LimitPrice)
                                : (t.Bid > 0 && t.Bid >= pl.LimitPrice);
+               eventPx = pl.IsLong ? t.Ask : t.Bid;
             }
             else
             {
                hit = t.IsLast
                      && (pl.IsLong ? (t.Price > 0 && t.Price <= pl.LimitPrice)
                                    : (t.Price > 0 && t.Price >= pl.LimitPrice));
+               if (t.IsLast && t.Price > 0) eventPx = t.Price;
                if (!hit && (Nt8SecondGrid || LimitBookTouch))   // [LIMIT-BOOK-TOUCH] also without the grid
                {
+                  eventPx = pl.IsLong ? t.Ask : t.Bid;
                   if (Nt8SecondGridTouchThrough)
                      hit = pl.IsLong ? (t.Ask > 0 && t.Ask < pl.LimitPrice - TickSizeEpsilon)
                                      : (t.Bid > 0 && t.Bid > pl.LimitPrice + TickSizeEpsilon);
@@ -3123,7 +3145,20 @@ namespace QuantroLean.NinjaShim
                }
                else if (hit) LimitJournal("fill", t.Ts, pl.IsLong, pl.LimitPrice, pl.SignalName, $"px={fillPx:F2} rule=print last={t.Price}");
             }
+            // [LIMIT-FILL-TRADED] a limit already through the market at the first event it is checked against was
+            // marketable: it fills at that event's price, which is better than the limit, not at the limit outside
+            // the market. Only a limit the market reaches after it rested fills at the limit. Off the second grid
+            // only: there [NEXT-EVENT-FILL] (CheckMarketableLimits) decides a marketable limit, as measured. Found on
+            // the corpus file CloseEMACrossStrat (9a1452dcbcf5: EnterShortLimit at Low[0] + 2 ticks, i.e. below the
+            // market): 3480 of 12922 entries outside their minute bar, e.g. a short filled at 731.71 at 09:30:20 ET
+            // while the bar traded 739.03-740.43. A jump from one bar's close to the next bar's open across a
+            // resting limit still fills at the limit (the tick carries no bar-open mark), as [STOP-FILL-TRADED];
+            // a jump across a closed session fills at the opening price ([SESSION-OPEN-FILL]).
+            bool firstCheck = double.IsNaN(pl.LastEventPx) || _eventOpensSession;   // [SESSION-OPEN-FILL]
+            if (eventPx > 0) pl.LastEventPx = eventPx;
             if (!hit) continue;
+            if (!Nt8SecondGrid && firstCheck && eventPx > 0)
+               fillPx = pl.IsLong ? Math.Min(eventPx, pl.LimitPrice) : Math.Max(eventPx, pl.LimitPrice);
             _pendingLimits.RemoveAt(i);
             FillPendingLimit(pl, t, fillPx);
          }
