@@ -85,13 +85,25 @@ equal. Random signals (`from_random_signals` with one or several `n` or probabil
   exit code; spec02 differs in four calendars the shim lacks (XLON, XTKS, XFRA, XETR).
 - `jesse` against jesse 3.7.7 (with jesse-rust 1.3.1) with the probes in `quantrolean_shims/probes/jesse`:
   `kernels_vs_reference.py` compares every indicator recurrence of `jesse/indicators/_kernels.py` with jesse's
-  compiled kernels bit for bit on random walks of 1 to 3000 candles and periods 2 to 60 - 32 of 33 equal; the
-  rolling standard deviation (used only by Bollinger bands on another moving average than the SMA) differs in the
-  last bit from a period of about 14. `engine_vs_reference.py` runs three strategies (market, limit and stop
-  entries, stop-loss / take-profit in several parts, `update_position`, `liquidate()`, `@cached`) through
+  compiled kernels bit for bit on random walks of 1 to 3000 candles and periods 2 to 60 - 43 of 45 equal; the
+  rolling standard deviation, with and without NaN values (used only by Bollinger bands on another moving average
+  than the SMA), differs in the last bit from a period of about 14. `engine_vs_reference.py` runs three strategies
+  (market, limit and stop entries, stop-loss / take-profit in several parts, `update_position`, `liquidate()`, `@cached`) through
   `research.backtest` on 5m, 15m, 1h and 4h with and without gaps in the 1-minute candles: every trade, order and
   metric of the 12 runs equal. `trading_hours_vs_reference.py`: 12 of 12 schedules equal (moments, candles,
-  ValueError texts).
+  ValueError texts). Edge cases of the kernels, each measured on jesse-rust 1.3.1 (`_kernels.py`): an Ichimoku
+  midpoint whose window does not fit is NaN, its displaced values are NaN when their end is not before the last
+  candle, a negative argument is refused ([ICHIMOKU-WINDOWS]); the SMA leaves NaN values out of its window and
+  divides by the count of the others ([SMA-NAN]); a NaN move stays in RSI's averages from there on ([RSI-NAN]); a
+  CMO window without an up or a down move is 0 ([CMO-FLAT]). The corpus run (every jesse
+  file of the collected bots, one route per Strategy class, 4h, the corpus 1-minute bars as candles, through
+  `run_jesse.py` on both): 310 of 312 files equal in status, trades, orders, net, fees, equity drawdown, trade list
+  and error type, message and place ([JESSE-WHERE]: an error inside a library jesse uses counts as "library" on both
+  engines). The other 2: one of jesse's own test files (the original stops importing `jesse.mcp` in the sandbox, the
+  shim finds no strategy) and a ConnectionError whose message prints the library's connection object differently
+  (the sandbox blocks the socket on both). The reference install was jesse 3.7.7 with jesse-rust 1.3.1 on the
+  system's numpy 2.2.6 (jesse asks for numpy >= 2.2.6, < 2.6; with numpy 2.5 next to it numba refuses to load,
+  "Numba needs NumPy 2.3 or less").
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
