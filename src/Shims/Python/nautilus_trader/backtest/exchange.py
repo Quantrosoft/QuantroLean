@@ -22,9 +22,14 @@
 account.
 
 [MATCHING] Measured on nautilus_trader 1.231.0 (L1_MBP books, spec11 / spec18 / spec26):
-- a quote tick sets bid / ask and their sizes; a trade tick sets bid = ask = its price, both sizes = its size;
+- a quote tick sets bid / ask and their sizes; a trade tick sets bid = ask = its price, both sizes = its size, for
+  the fills; [TRADE-CORE] (spec84) the prices a trade matches the resting orders with and later orders are checked
+  against move with its aggressor side only (BUYER: ask = max(ask, p), bid = max(bid, p) for the pass, then the bid
+  goes back to the last quote's; SELLER the mirror; no aggressor: both p);
 - commands queue up and run after the handler that sent them, in the order they were sent; a new data point first
-  updates the book and matches the resting orders, then reaches the strategies;
+  updates the book and matches the resting orders, then reaches the strategies; [COMMAND-REMATCH] (spec84) once the
+  commands of a time are done, the checked prices are set to the book's bid / ask and the resting orders are matched
+  again (after a trade: at its price on both sides);
 - a market order (no Accepted event) takes the top size at the top price, the rest in ONE fill one tick worse;
 - a marketable limit is Accepted, then fills like a market order (TAKER); a resting limit fills when the ask (BUY) /
   bid (SELL) reaches its price, at the limit price, MAKER, top size first then the rest at the same price;
@@ -33,12 +38,17 @@ account.
   the market: bid=B, ask=A"; stop limit and limit-if-touched emit OrderTriggered and go on as a limit; market-if-touched
   (BUY ask <= trigger, SELL bid >= trigger) fills as a taker;
 - a trailing stop takes its trigger from the bid (SELL) / ask (BUY) at acceptance and on each better price, each with
-  an OrderUpdated; with an activation price it waits until the market reaches it; [TRAIL-NO-LAST] (spec41) one on
-  LAST_PRICE without a last price (only quotes fed, only BID / ASK bars) stops the run before it is Accepted;
-- [BAR-SIDES] measured (spec41, bars into the venue as open, high, low, close): a BID bar sets only the bid, an ASK bar
-  only the ask, a MID or LAST bar the bid, the ask and the last price; until both bid and ask are known a market order
-  is Rejected "no market for <id>" and nothing is matched, so BID bars alone never fill anything; an order that was
-  accepted before the market was two-sided fills later at its limit price (MAKER);
+  an OrderUpdated; with an activation price it waits until the market reaches it; [TRAIL-AFTER] (spec84) in a
+  matching pass the trails move after every order was matched; [TRAIL-NO-LAST] (spec41) one on LAST_PRICE without a
+  last price (only quotes fed, only BID / ASK bars) stops the run before it is Accepted;
+- bars into the venue as open, high, low, close points (spec41, spec84): a MID or LAST bar sets the bid, the ask and
+  the last price; [BAR-PAIRS] a BID and an ASK bar with the same ts_init are applied together, point by point, when
+  the second of them arrives; a BID or ASK bar without its partner is never applied, so until a pair came a market
+  order is Rejected "no market for <id>" and nothing is matched; an order that was accepted before the market was
+  two-sided fills later at its limit price (MAKER); [BAR-ORDER] bar_adaptive_high_low_ordering: open, low, high,
+  close unless the high is nearer the open than the low (the BID bar of a pair decides); [BAR-TRIGGER-PX] a stop
+  market, trailing stop market or market-if-touched order triggered by the high, low or close fills at its trigger
+  price (the top size there, the rest one tick worse); triggered by the open, at the market;
 - [SIZE-PRECISION] (spec41) an order whose quantity precision differs from the instrument's stops the run when it
   would fill;
 - post-only limits that would take, and reduce-only orders that would open or grow a position, are Rejected; a
@@ -49,7 +59,9 @@ account.
   with a reduce-only MARKET order that only reaches the cache (the fill reaches the position and the strategy);
 - bracket children wait for the entry fill (then Accepted, after the fill and position events); OUO / OCO: a fill or
   cancel of one cancels the others; a canceled parent cancels its waiting children, whose events carry new venue order
-  ids while the order objects keep none;
+  ids while the order objects keep none; [REJECTED-PARENT] (spec84) the children of a rejected entry go on like new
+  orders (a reduce-only stop loss is Rejected for growing the position); [CONTINGENT-CLOSED] an OCO / OUO order whose
+  partner is already closed is Rejected "Contingent order <id> already closed";
 - [L2-VENUE] measured (spec39): an L2_MBP / L3_MBO venue keeps a book from the deltas / depth it is fed; a market
   order takes each level of the other side at the level's price and size until it is filled; what the book cannot
   fill stays open (PARTIALLY_FILLED) and is not matched again;
@@ -74,8 +86,8 @@ from nautilus_trader.common.component import Logger
 from nautilus_trader.core.datetime import unix_nanos_to_dt, unix_nanos_to_iso8601
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.book import OrderBook
-from nautilus_trader.model.enums import (AccountType, BookType, ContingencyType, LiquiditySide, OmsType, OptionKind,
-                                         OrderSide, OrderStatus, OrderType, PriceType, TimeInForce,
+from nautilus_trader.model.enums import (AccountType, AggressorSide, BookType, ContingencyType, LiquiditySide, OmsType,
+                                         OptionKind, OrderSide, OrderStatus, OrderType, PriceType, TimeInForce,
                                          TrailingOffsetType, TriggerType)
 from nautilus_trader.model.events.account import AccountState
 from nautilus_trader.model.events.order import (OrderAccepted, OrderCanceled, OrderCancelRejected, OrderExpired,
@@ -106,7 +118,8 @@ def _enum(cls, value):
 class _Book:
     """the top of book of one instrument, its resting and waiting orders and its id counters"""
     __slots__ = ("inst", "raw_id", "bid", "ask", "bid_size", "ask_size", "last", "orders", "held", "n_orders",
-                 "n_trades", "n_positions", "tick", "inc", "depth", "core_bid", "core_ask", "in_pass")
+                 "n_trades", "n_positions", "tick", "inc", "depth", "core_bid", "core_ask", "in_pass", "q_bid", "q_ask",
+                 "pend", "bar_pt")
 
     def __init__(self, inst, raw_id: int, book_type=BookType.L1_MBP):
         self.inst = inst
@@ -121,6 +134,9 @@ class _Book:
         # it, and taker fills keep taking bid / ask
         self.core_bid = self.core_ask = None
         self.in_pass = False
+        self.q_bid = self.q_ask = None   # [TRADE-CORE] the bid / ask of the last quote (L2: book top)
+        self.pend = {}       # [BAR-PAIRS] price type -> the BID / ASK bar waiting for its partner
+        self.bar_pt = False  # [BAR-TRIGGER-PX] matching a bar point after the open
         self.orders = []     # resting orders in acceptance order
         self.held = {}       # parent client order id -> children waiting for the parent's fill
         self.n_orders = 0
@@ -159,6 +175,7 @@ class SimulatedExchange:
         self.use_reduce_only = bool(use_reduce_only)
         self.use_market_order_acks = bool(use_market_order_acks)
         self.bar_execution = bool(bar_execution)
+        self.bar_adaptive_high_low_ordering = bool(bar_adaptive_high_low_ordering)
         self.trade_execution = bool(trade_execution)
         self.frozen_account = bool(frozen_account)
         self.allow_cash_borrowing = bool(allow_cash_borrowing)
@@ -518,6 +535,20 @@ class SimulatedExchange:
 
     def process(self, ts: int) -> None:
         q = self._queue
+        if not q:
+            return
+        self._drain(ts)
+        # [COMMAND-REMATCH] measured (spec84): once the commands of a time are done, the checked prices are set to the
+        # book's bid / ask (after a trade tick: its price, both sides; the next trade moves from there) and every
+        # resting order is matched again
+        for book in self._books.values():
+            if book.bid is not None and book.ask is not None:
+                book.core_bid, book.core_ask = book.bid, book.ask
+                if book.orders:
+                    self._iterate(book, ts)
+
+    def _drain(self, ts: int) -> None:
+        q = self._queue
         while q:
             command = q.pop(0)
             kind = command[0]
@@ -538,8 +569,9 @@ class SimulatedExchange:
         for o in orders:
             if o.parent_order_id is not None and o.parent_order_id in ids:
                 parent = self._cache.order(o.parent_order_id)
+                # [REJECTED-PARENT] measured (spec84): the children of a rejected entry go on like new orders
                 if parent is not None and parent.contingency_type == ContingencyType.OTO and \
-                        parent.status != S.FILLED:
+                        parent.status not in (S.FILLED, S.REJECTED):
                     book = self._books.get(o.instrument_id)
                     if book is not None:
                         book.held.setdefault(o.parent_order_id, []).append(o)
@@ -555,6 +587,13 @@ class SimulatedExchange:
             return
         if not self._contract_live(book, order, ts):
             return
+        if order.contingency_type in (ContingencyType.OCO, ContingencyType.OUO):
+            # [CONTINGENT-CLOSED] measured (spec84): an order whose OCO / OUO partner is already closed is Rejected
+            for cid in order.linked_order_ids or []:
+                other = self._cache.order(cid)
+                if other is not None and other.is_closed:
+                    self._reject(order, f"Contingent order {cid} already closed", ts)
+                    return
         if order.time_in_force == TimeInForce.GTD and not self.support_gtd_orders:
             self._reject(order, "GTD orders not supported", ts)
             return
@@ -804,6 +843,7 @@ class SimulatedExchange:
         book.bid, book.ask = tick.bid_price, tick.ask_price
         book.bid_size, book.ask_size = tick.bid_size, tick.ask_size
         book.core_bid, book.core_ask = book.bid, book.ask
+        book.q_bid, book.q_ask = book.bid, book.ask
         if book.orders:
             self._iterate(book, tick.ts_init)
 
@@ -817,6 +857,7 @@ class SimulatedExchange:
         book.bid, book.bid_size = top.best_bid_price(), top.best_bid_size()
         book.ask, book.ask_size = top.best_ask_price(), top.best_ask_size()
         book.core_bid, book.core_ask = book.bid, book.ask
+        book.q_bid, book.q_ask = book.bid, book.ask
         if book.orders and book.bid is not None and book.ask is not None:
             self._iterate(book, data.ts_init)
 
@@ -827,29 +868,73 @@ class SimulatedExchange:
         book.last = tick.price
         if not self.trade_execution:
             return
-        book.bid = book.ask = tick.price
+        p = tick.price
+        book.bid = book.ask = p   # the fills take the trade price, both sides
         book.bid_size = book.ask_size = tick.size
-        book.core_bid = book.core_ask = tick.price
+        # [TRADE-CORE] measured (spec84, a quote and trades of each aggressor side, then orders checked on arrival):
+        # the checked prices move with the aggressor only. A BUYER trade at p matches the resting orders with
+        # ask = max(ask, p) and bid = max(bid, p), then keeps that ask and sets the bid back to the last quote's; a
+        # SELLER trade matches with bid = min(bid, p) and ask = min(ask, p), then keeps that bid and sets the ask
+        # back to the last quote's; without a quote so far the other side takes the kept side's price; a trade
+        # without aggressor sets both to p. So a BUYER trade fills resting sell limits up to p (at their price),
+        # triggers buy stops and sell if-touched orders and moves sell trails, never sell stops or buy limits.
+        side = tick.aggressor_side
+        cb, ca = book.core_bid, book.core_ask
+        if side == AggressorSide.BUYER:
+            ask = p if ca is None or p > ca else ca
+            bid = p if cb is None or p > cb else cb
+            after = (book.q_bid if book.q_bid is not None else ask), ask
+        elif side == AggressorSide.SELLER:
+            bid = p if cb is None or p < cb else cb
+            ask = p if ca is None or p < ca else ca
+            after = bid, (book.q_ask if book.q_ask is not None else bid)
+        else:
+            bid = ask = p
+            after = p, p
+        book.core_bid, book.core_ask = bid, ask
         if book.orders:
             self._iterate(book, tick.ts_init)
+        book.core_bid, book.core_ask = after
 
     def process_bar(self, bar) -> None:
         book = self._books.get(bar.bar_type.instrument_id)
         if book is None or not self.bar_execution:
             return
         pt = bar.bar_type.spec.price_type
-        size = Quantity(max(float(bar.volume) / 4.0, 10 ** -book.inst.size_precision), book.inst.size_precision)
-        prices = [bar.open, bar.high, bar.low, bar.close]
-        for px in prices:   # [BAR-SIDES]
-            if pt in (PriceType.BID, PriceType.MID, PriceType.LAST):
-                book.bid, book.bid_size = px, size
-            if pt in (PriceType.ASK, PriceType.MID, PriceType.LAST):
-                book.ask, book.ask_size = px, size
+        if pt in (PriceType.BID, PriceType.ASK):
+            # [BAR-PAIRS] measured (spec84): a BID or ASK bar waits for the other side's bar with the same ts_init
+            # (either may come first; a later one of the same side replaces the waiting one); the pair is applied
+            # point by point as (bid, ask); a bar without its partner is never applied
+            other = PriceType.ASK if pt == PriceType.BID else PriceType.BID
+            mate = book.pend.get(other)
+            if mate is None or mate.ts_init != bar.ts_init:
+                book.pend[pt] = bar
+                return
+            book.pend.clear()
+            bid_bar, ask_bar = (bar, mate) if pt == PriceType.BID else (mate, bar)
+        else:
+            bid_bar = ask_bar = bar
+        prec = book.inst.size_precision
+        bid_size = Quantity(max(float(bid_bar.volume) / 4.0, 10 ** -prec), prec)
+        ask_size = Quantity(max(float(ask_bar.volume) / 4.0, 10 ** -prec), prec)
+        # [BAR-ORDER] open, high, low, close; with bar_adaptive_high_low_ordering open, low, high, close unless the
+        # high is nearer the open than the low (a tie goes low first); the BID bar of a pair decides (spec84)
+        o, h, lo = bid_bar.open.as_double(), bid_bar.high.as_double(), bid_bar.low.as_double()
+        order = (0, 1, 2, 3) if not self.bar_adaptive_high_low_ordering or (h - o) < (o - lo) else (0, 2, 1, 3)
+        bids = (bid_bar.open, bid_bar.high, bid_bar.low, bid_bar.close)
+        asks = (ask_bar.open, ask_bar.high, ask_bar.low, ask_bar.close)
+        for n, i in enumerate(order):
+            book.bid, book.bid_size = bids[i], bid_size
+            book.ask, book.ask_size = asks[i], ask_size
             if pt in (PriceType.MID, PriceType.LAST):
-                book.last = px
+                book.last = bids[i]
             book.core_bid, book.core_ask = book.bid, book.ask
             if book.orders:
-                self._iterate(book, bar.ts_init)
+                book.bar_pt = n > 0   # [BAR-TRIGGER-PX]
+                try:
+                    self._iterate(book, bar.ts_init)
+                finally:
+                    book.bar_pt = False
 
     # -- matching
     @staticmethod
@@ -879,9 +964,11 @@ class SimulatedExchange:
                 if exp and ts >= exp:
                     self._expire(book, order, ts)
                     continue
-                if order.order_type in _TRAILING:
-                    self._trail(book, order, ts)
                 self._match_one(book, order, ts)
+            # [TRAIL-AFTER] measured (spec84): the trailing stops move after the pass has matched every order
+            for order in sorted(book.orders, key=self._match_key):
+                if order.order_type in _TRAILING and not order.is_closed and order in book.orders:
+                    self._trail(book, order, ts)
         finally:
             book.in_pass = False
         if any(not o.is_closed for o in book.orders):   # [MATCH-CORE] measured (spec52)
@@ -926,7 +1013,7 @@ class SimulatedExchange:
     def _match_one(self, book, order, ts: int) -> None:
         if order.is_closed or order not in book.orders:
             return
-        if book.bid is None or book.ask is None:   # [BAR-SIDES] no two-sided market, no matching
+        if book.bid is None or book.ask is None:   # [BAR-PAIRS] no two-sided market, no matching
             return
         t = order.order_type
         if t in _LIMIT_LIKE:
@@ -936,10 +1023,10 @@ class SimulatedExchange:
             if getattr(order, "is_activated", True) is False:
                 return
             if self._stop_hit(book, order.side, order.trigger_price, order):
-                self._fill_taker(book, order, ts)
+                self._fill_taker(book, order, ts, top=self._bar_top(book, order))
         elif t == OrderType.MARKET_IF_TOUCHED:
             if self._touched(book, order.side, order.trigger_price):
-                self._fill_taker(book, order, ts)
+                self._fill_taker(book, order, ts, top=self._bar_top(book, order))
         elif t in _TRIGGERED_LIMIT:
             if not getattr(order, "is_triggered", False):
                 if getattr(order, "is_activated", True) is False:
@@ -962,9 +1049,16 @@ class SimulatedExchange:
                 else:
                     self._fill_maker(book, order, ts)
 
+    @staticmethod
+    def _bar_top(book, order):
+        """[BAR-TRIGGER-PX] measured (spec84): a stop market, trailing stop market or market-if-touched order that a
+        bar's high, low or close triggers fills at its trigger price, as the top of book (the top size there, the rest
+        one tick worse); triggered by the bar's open it fills at the market like on a quote"""
+        return order.trigger_price if book.bar_pt else None
+
     def _trail(self, book, order, ts: int, accepting: bool = False) -> None:
         sell = order.side == OrderSide.SELL
-        ref = book.bid if sell else book.ask
+        ref = book.core_bid if sell else book.core_ask   # [TRADE-CORE] (spec84): trades move the trail one-sided
         if order.trigger_type == TriggerType.LAST_PRICE:
             if book.last is None:   # [TRAIL-NO-LAST] measured (spec41): only quotes fed -> the run stops
                 raise RuntimeError(f"cannot process trailing stop, no market price for {order.instrument_id} "
@@ -1003,11 +1097,13 @@ class SimulatedExchange:
         order.is_quote_quantity = quote   # [QUOTE-QTY] measured (spec47, spec48): the venue's trail moves keep the flag
 
     # -- fills
-    def _taker_chunks(self, book, order, limit=None) -> list:
+    def _taker_chunks(self, book, order, limit=None, top=None) -> list:
         if book.depth is not None:
             return self._depth_chunks(book, order, limit)
         buy = order.side == OrderSide.BUY
         px, size = (book.ask, book.ask_size) if buy else (book.bid, book.bid_size)
+        if top is not None:   # [BAR-TRIGGER-PX]
+            px = top
         step = book.tick if buy else -book.tick
         if self.fill_model.is_slipped():
             px = book.price(px.as_double() + step)
@@ -1039,7 +1135,7 @@ class SimulatedExchange:
             left -= take
         return out
 
-    def _fill_taker(self, book, order, ts: int, limit=None, market_to_limit: bool = False) -> None:
+    def _fill_taker(self, book, order, ts: int, limit=None, market_to_limit: bool = False, top=None) -> None:
         if book.bid is None or book.ask is None:
             return
         if order.is_quote_quantity:   # [QUOTE-QTY] a market-type order: before its first fill, at the fill price
@@ -1055,7 +1151,7 @@ class SimulatedExchange:
         self._reduce_only_cap(book, order, ts)
         if order.is_closed:
             return
-        chunks = self._taker_chunks(book, order, limit)
+        chunks = self._taker_chunks(book, order, limit, top)
         if market_to_limit:
             chunks = chunks[:1]
         for px, qty in chunks:

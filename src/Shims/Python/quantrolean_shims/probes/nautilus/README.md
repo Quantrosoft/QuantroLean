@@ -81,6 +81,7 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec81 | hedging position ids, a close by position id, the account states of netting flips |
 | spec82 | which orders the cache maps to a position: netting open / close / reopen, add / reduce / flip, hedging |
 | spec83 | a strategy's own attributes and methods named like the base's private fields; which fields a strategy may assign, the refusal texts |
+| spec84 | at which price an order fills when a bar moves through it (open, high, low, close), BID / ASK bar pairs, adaptive high / low order, quote and trade ticks of each aggressor side, the prices orders are checked against after trades, the re-match after commands, the trail update order, brackets whose entry is rejected |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.
