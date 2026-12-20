@@ -588,7 +588,7 @@ class BacktestEngine:
             if e.state in (ComponentState.READY, ComponentState.STOPPED):
                 e.dispose()
             elif e.state == ComponentState.RUNNING:
-                e._state = ComponentState.DISPOSED
+                e._ql_state = ComponentState.DISPOSED
         self._msgbus.dispose()
         self._disposed = True
 

@@ -54,7 +54,7 @@ class ExecutionEngine(Component):
         self.command_count = 0
         self.event_count = 0
         self.report_count = 0
-        self._state = ComponentState.READY
+        self._ql_state = ComponentState.READY
         msgbus.register("ExecEngine.execute", self.execute)
         msgbus.register("ExecEngine.process", self.process)
 
@@ -68,7 +68,7 @@ class ExecutionEngine(Component):
         return self._exchanges.get(instrument_id.venue)
 
     def _now(self) -> int:
-        return self._clock.timestamp_ns()
+        return self._ql_clock.timestamp_ns()
 
     # -- commands (from the risk engine)
     def execute(self, command) -> None:
@@ -154,7 +154,7 @@ class ExecutionEngine(Component):
         # measured (optacct probe, spec79): the position is up to date when the strategy gets the fill; its event
         # comes after the fill's
         positions = self._position_fill(order, event) if type(event) is OrderFilled else ()
-        self._msgbus.publish(f"events.order.{event.strategy_id}", event)
+        self._ql_msgbus.publish(f"events.order.{event.strategy_id}", event)
         for position_event in positions:
             self._publish_position(position_event)
 
@@ -169,7 +169,7 @@ class ExecutionEngine(Component):
         self._cache.update_order(order)
 
     def _publish_position(self, event) -> None:
-        self._msgbus.publish(f"events.position.{event.strategy_id}", event)
+        self._ql_msgbus.publish(f"events.position.{event.strategy_id}", event)
 
     def _oms(self, fill):
         ex = self._exchange(fill.instrument_id)

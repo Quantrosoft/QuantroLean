@@ -41,16 +41,16 @@ class OrderEmulator(Component):
         self.debug = bool(getattr(config, "debug", False)) if config is not None else False
         self.command_count = 0
         self.event_count = 0
-        self._state = ComponentState.READY
+        self._ql_state = ComponentState.READY
 
     @property
     def clock(self):
-        return self._clock
+        return self._ql_clock
 
     @property
     def msgbus(self):
-        return self._msgbus
+        return self._ql_msgbus
 
     @property
     def log(self):
-        return self._log
+        return self._ql_log

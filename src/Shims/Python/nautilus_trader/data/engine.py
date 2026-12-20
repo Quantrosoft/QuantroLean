@@ -61,7 +61,7 @@ class DataEngine(Component):
         self.data_count = 0
         self.request_count = 0
         self.response_count = 0
-        self._state = ComponentState.READY
+        self._ql_state = ComponentState.READY
         msgbus.register("DataEngine.execute", self.execute)
         msgbus.register("DataEngine.process", self.process)
         msgbus.register("DataEngine.request", self.request)
@@ -69,7 +69,7 @@ class DataEngine(Component):
 
     @property
     def clock(self):
-        return self._clock
+        return self._ql_clock
 
     def registered_clients(self) -> list:
         return []
@@ -95,7 +95,7 @@ class DataEngine(Component):
             inst = self._cache.instrument(bar_type.instrument_id)
             if inst is None:
                 return
-            agg = make_aggregator(inst, standard, self._handle_bar, self._clock)
+            agg = make_aggregator(inst, standard, self._handle_bar, self._ql_clock)
             if agg is None:
                 return
             self._aggregators[name] = agg
@@ -126,15 +126,15 @@ class DataEngine(Component):
             def snapshot(event, iid=iid, topic=topic):
                 book = self._cache.order_book(iid)
                 if book is not None and book.update_count > 0:
-                    self._msgbus.publish(topic, book)
+                    self._ql_msgbus.publish(topic, book)
 
-            self._clock.set_timer_ns(name, interval_ms * 1_000_000, 0, 0, snapshot, True, False)
+            self._ql_clock.set_timer_ns(name, interval_ms * 1_000_000, 0, 0, snapshot, True, False)
 
             def idle(iid=iid):
                 book = self._cache.order_book(iid)
                 return book is None or book.update_count == 0
 
-            self._clock._mark_idle(name, idle)   # [IDLE-TIMER] a book without an update sends nothing
+            self._ql_clock._mark_idle(name, idle)   # [IDLE-TIMER] a book without an update sends nothing
 
     def request(self, request) -> None:
         self.request_count += 1
@@ -151,13 +151,13 @@ class DataEngine(Component):
             iid = data.instrument_id
             for agg in self._quote_aggs.get(iid, ()):
                 agg.handle_quote_tick(data)
-            self._msgbus.publish(f"data.quotes.{_venue_symbol(iid)}", data)
+            self._ql_msgbus.publish(f"data.quotes.{_venue_symbol(iid)}", data)
         elif t is TradeTick:
             self._cache.add_trade_tick(data)
             iid = data.instrument_id
             for agg in self._trade_aggs.get(iid, ()):
                 agg.handle_trade_tick(data)
-            self._msgbus.publish(f"data.trades.{_venue_symbol(iid)}", data)
+            self._ql_msgbus.publish(f"data.trades.{_venue_symbol(iid)}", data)
         elif t is Bar:
             for agg in self._bar_aggs.get(str(data.bar_type), ()):
                 agg.handle_bar(data)
@@ -170,25 +170,25 @@ class DataEngine(Component):
                     book.apply(data)
             if t is OrderBookDelta:
                 data = OrderBookDeltas(iid, [data])
-            self._msgbus.publish(f"data.book.deltas.{_venue_symbol(iid)}", data)
+            self._ql_msgbus.publish(f"data.book.deltas.{_venue_symbol(iid)}", data)
         elif t is OrderBookDepth10:
             iid = data.instrument_id
             if iid in self._book_by_depth:
                 book = self._cache.order_book(iid)
                 if book is not None:
                     book.apply_depth(data)
-            self._msgbus.publish(f"data.book.depth.{_venue_symbol(iid)}", data)
+            self._ql_msgbus.publish(f"data.book.depth.{_venue_symbol(iid)}", data)
         elif isinstance(data, Instrument):
             self._cache.add_instrument(data)
-            self._msgbus.publish(f"data.instrument.{_venue_symbol(data.id)}", data)
+            self._ql_msgbus.publish(f"data.instrument.{_venue_symbol(data.id)}", data)
         elif isinstance(data, CustomData):
-            self._msgbus.publish(f"data.{data.data_type.topic}", data)
+            self._ql_msgbus.publish(f"data.{data.data_type.topic}", data)
         else:
-            self._msgbus.publish(f"data.{t.__name__}", data)
+            self._ql_msgbus.publish(f"data.{t.__name__}", data)
 
     def _handle_bar(self, bar) -> None:
         self._cache.add_bar(bar)
-        self._msgbus.publish(f"data.bars.{bar.bar_type}", bar)
+        self._ql_msgbus.publish(f"data.bars.{bar.bar_type}", bar)
 
     def _reset(self):
         for agg in self._aggregators.values():
@@ -200,6 +200,6 @@ class DataEngine(Component):
         self._book_by_deltas.clear()
         self._book_by_depth.clear()
         for name in self._book_timers:
-            if name in self._clock.timer_names:
-                self._clock.cancel_timer(name)
+            if name in self._ql_clock.timer_names:
+                self._ql_clock.cancel_timer(name)
         self._book_timers.clear()

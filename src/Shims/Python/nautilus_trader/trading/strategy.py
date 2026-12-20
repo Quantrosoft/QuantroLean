@@ -27,6 +27,7 @@ order events go to the specific handler (on_order_filled ...), then on_order_eve
 to on_position_opened / _changed / _closed, then on_position_event, then on_event; close_position of a closed
 position does nothing."""
 from nautilus_trader.common.actor import Actor
+from nautilus_trader.common.component import read_only
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.common.factories import OrderFactory
 from nautilus_trader.model.enums import OmsType, OrderSide, PositionSide, TimeInForce
@@ -62,12 +63,12 @@ def _oms(value):
 class _Commands:
     """the order commands of a Strategy; they go to the risk engine of the node the strategy is registered with"""
 
-    def _execute(self, command: tuple) -> None:
-        if self.msgbus is None:
+    def _ql_execute(self, command: tuple) -> None:
+        if self._ql_msgbus is None:
             raise RuntimeError("The strategy has not been registered")
-        self.msgbus.send("RiskEngine.execute", command)
+        self._ql_msgbus.send("RiskEngine.execute", command)
 
-    def _publish_init(self, order) -> None:
+    def _ql_publish_init(self, order) -> None:
         self.handle_event(order.init_event)
 
     def submit_order(self, order, position_id=None, client_id=None, params=None) -> None:
@@ -76,23 +77,23 @@ class _Commands:
             name = "nautilus_trader.model.orders.list.OrderList" if kind.__name__ == "OrderList" else kind.__name__
             raise TypeError(f"Argument 'order' has incorrect type (expected nautilus_trader.model.orders.base.Order, "
                             f"got {name})")
-        self.cache.add_order(order, position_id, client_id)
-        self._publish_init(order)
-        self._execute(("submit", self, order, position_id, params))
+        self._ql_cache.add_order(order, position_id, client_id)
+        self._ql_publish_init(order)
+        self._ql_execute(("submit", self, order, position_id, params))
 
     def submit_order_list(self, order_list, position_id=None, client_id=None, params=None) -> None:
         for order in order_list.orders:
-            self.cache.add_order(order, position_id, client_id)
-        self.cache.add_order_list(order_list)
+            self._ql_cache.add_order(order, position_id, client_id)
+        self._ql_cache.add_order_list(order_list)
         for order in order_list.orders:
-            self._publish_init(order)
-        self._execute(("submit_list", self, order_list, position_id, params))
+            self._ql_publish_init(order)
+        self._ql_execute(("submit_list", self, order_list, position_id, params))
 
     def modify_order(self, order, quantity=None, price=None, trigger_price=None, client_id=None, params=None):
-        self._execute(("modify", self, order, quantity, price, trigger_price, params))
+        self._ql_execute(("modify", self, order, quantity, price, trigger_price, params))
 
     def cancel_order(self, order, client_id=None, params=None) -> None:
-        self._execute(("cancel", self, order, params))
+        self._ql_execute(("cancel", self, order, params))
 
     def cancel_orders(self, orders, client_id=None, params=None) -> None:
         for order in list(orders):
@@ -100,7 +101,7 @@ class _Commands:
 
     def cancel_all_orders(self, instrument_id, order_side=OrderSide.NO_ORDER_SIDE, client_id=None,
                           params=None) -> None:
-        self._execute(("cancel_all", self, instrument_id, order_side, params))
+        self._ql_execute(("cancel_all", self, instrument_id, order_side, params))
 
     def cancel_gtd_expiry(self, order) -> None:
         pass
@@ -114,9 +115,9 @@ class _Commands:
     def close_position(self, position, client_id=None, tags=None, time_in_force=TimeInForce.GTC, reduce_only=True,
                        quote_quantity=False, params=None) -> None:
         if position.is_closed:
-            self.log.warning(f"Cannot close position (the position is already closed), {position!r}")
+            self._ql_log.warning(f"Cannot close position (the position is already closed), {position!r}")
             return
-        order = self.order_factory.market(position.instrument_id, position.closing_order_side(), position.quantity,
+        order = self._ql_order_factory.market(position.instrument_id, position.closing_order_side(), position.quantity,
                                           time_in_force=time_in_force, reduce_only=reduce_only,
                                           quote_quantity=quote_quantity, tags=tags)
         self.submit_order(order, position_id=position.id, client_id=client_id, params=params)
@@ -124,24 +125,24 @@ class _Commands:
     def close_all_positions(self, instrument_id, position_side=PositionSide.NO_POSITION_SIDE, client_id=None,
                             tags=None, time_in_force=TimeInForce.GTC, reduce_only=True, quote_quantity=False,
                             params=None) -> None:
-        for position in self.cache.positions_open(instrument_id=instrument_id, strategy_id=self.id,
+        for position in self._ql_cache.positions_open(instrument_id=instrument_id, strategy_id=self._ql_component_id,
                                                   side=position_side):
             self.close_position(position, client_id, tags, time_in_force, reduce_only, quote_quantity, params)
 
     def market_exit(self) -> None:
-        self._is_exiting = True
+        self._ql_is_exiting = True
         self.on_market_exit()
-        for iid in {o.instrument_id for o in self.cache.orders_open(strategy_id=self.id)}:
+        for iid in {o.instrument_id for o in self._ql_cache.orders_open(strategy_id=self._ql_component_id)}:
             self.cancel_all_orders(iid)
-        for p in self.cache.positions_open(strategy_id=self.id):
+        for p in self._ql_cache.positions_open(strategy_id=self._ql_component_id):
             self.close_position(p)
-        self._is_exiting = False
+        self._ql_is_exiting = False
         self.post_market_exit()
 
     # -- events [STRATEGY]
     def handle_event(self, event) -> None:
         if isinstance(event, OrderEvent):
-            if self._state != ComponentState.RUNNING:
+            if self._ql_state != ComponentState.RUNNING:
                 return
             name = _ORDER_HANDLERS.get(type(event))
             if name is not None:
@@ -149,20 +150,20 @@ class _Commands:
             self.on_order_event(event)
             self.on_event(event)
         elif isinstance(event, PositionEvent):
-            if self._state != ComponentState.RUNNING:
+            if self._ql_state != ComponentState.RUNNING:
                 return
             name = _POSITION_HANDLERS.get(type(event))
             if name is not None:
                 getattr(self, name)(event)
             self.on_position_event(event)
             self.on_event(event)
-        elif self._state == ComponentState.RUNNING:
+        elif self._ql_state == ComponentState.RUNNING:
             self.on_event(event)
 
 
 
 class Strategy(_Commands, Actor):
-    _KIND = "strategy"   # [DEFAULT-HANDLER-WARN]
+    _ql_KIND = "strategy"   # [DEFAULT-HANDLER-WARN]
 
     def __init__(self, config=None):
         if config is None:
@@ -171,57 +172,81 @@ class Strategy(_Commands, Actor):
             raise TypeError(f"Argument 'config' has incorrect type (expected StrategyConfig, got "
                             f"{type(config).__name__})")
         super().__init__()
-        self.config = config
-        self._order_id_tag = str(config.order_id_tag)
+        self._ql_config = config
+        self._ql_order_id_tag = str(config.order_id_tag)
         sid = config.strategy_id   # [STRATEGY-ID] a given strategy_id gets "-<order id tag>" appended
-        self._component_id = StrategyId(f"{sid}-{self.order_id_tag}") if sid is not None else \
-            StrategyId(f"{type(self).__name__}-{self.order_id_tag}")
-        self.oms_type = _oms(config.oms_type)
-        self.external_order_claims = list(config.external_order_claims or [])
-        self.manage_contingent_orders = bool(config.manage_contingent_orders)
-        self.manage_gtd_expiry = bool(config.manage_gtd_expiry)
-        self.use_uuid_client_order_ids = bool(config.use_uuid_client_order_ids)
-        self.use_hyphens_in_client_order_ids = bool(config.use_hyphens_in_client_order_ids)
-        self.order_factory = None
-        self._is_exiting = False
+        self._ql_component_id = StrategyId(f"{sid}-{self._ql_order_id_tag}") if sid is not None else \
+            StrategyId(f"{type(self).__name__}-{self._ql_order_id_tag}")
+        self._ql_oms_type = _oms(config.oms_type)
+        self._ql_external_order_claims = list(config.external_order_claims or [])
+        self._ql_manage_contingent_orders = bool(config.manage_contingent_orders)
+        self._ql_manage_gtd_expiry = bool(config.manage_gtd_expiry)
+        self._ql_use_uuid_client_order_ids = bool(config.use_uuid_client_order_ids)
+        self._ql_use_hyphens_in_client_order_ids = bool(config.use_hyphens_in_client_order_ids)
+        self._ql_order_factory = None
+        self._ql_is_exiting = False
 
     # -- identity
     def change_id(self, strategy_id) -> None:
-        self._component_id = strategy_id
+        self._ql_component_id = strategy_id
 
     def change_order_id_tag(self, order_id_tag: str) -> None:
-        self._order_id_tag = str(order_id_tag)   # measured: the id stays as it is
+        self._ql_order_id_tag = str(order_id_tag)   # measured: the id stays as it is
 
-    @property
+    @read_only
     def order_id_tag(self) -> str:
         """[ORDER-ID-TAG-READONLY] measured (spec41): readable, not writable (change_order_id_tag changes it)"""
-        return self._order_id_tag
+        return self._ql_order_id_tag
 
-    @order_id_tag.setter
-    def order_id_tag(self, value) -> None:
-        raise AttributeError("attribute 'order_id_tag' of 'nautilus_trader.trading.strategy.Strategy' objects is not "
-                             "writable")
+    # [READ-ONLY-ATTRS] measured (spec83): readable, not writable from a strategy
+    @read_only
+    def order_factory(self):
+        return self._ql_order_factory
+
+    @read_only
+    def oms_type(self):
+        return self._ql_oms_type
+
+    @read_only
+    def external_order_claims(self):
+        return self._ql_external_order_claims
+
+    @read_only
+    def manage_contingent_orders(self):
+        return self._ql_manage_contingent_orders
+
+    @read_only
+    def manage_gtd_expiry(self):
+        return self._ql_manage_gtd_expiry
+
+    @read_only
+    def use_uuid_client_order_ids(self):
+        return self._ql_use_uuid_client_order_ids
+
+    @read_only
+    def use_hyphens_in_client_order_ids(self):
+        return self._ql_use_hyphens_in_client_order_ids
 
     def is_exiting(self):
         """[IS-EXITING-METHOD] a method as in the original (`strategy.is_exiting()`), so a subclass may set an
         attribute of that name (`self.is_exiting = False`), which a property would refuse"""
-        return self._is_exiting
+        return self._ql_is_exiting
 
     def to_importable_config(self):
+        cfg = type(self._ql_config)
         return ImportableStrategyConfig(strategy_path=self.fully_qualified_name(),
-                                        config_path=type(self.config).__module__ + ":" + type(self.config).__name__,
-                                        config={})
+                                        config_path=cfg.__module__ + ":" + cfg.__name__, config={})
 
     # -- registration
     def register(self, trader_id, portfolio, msgbus, cache, clock) -> None:
         self.register_base(portfolio, msgbus, cache, clock)
-        self.trader_id = trader_id
-        self._trader_id = trader_id
-        self.order_factory = OrderFactory(trader_id, self.id, clock, cache,
-                                          use_uuid_client_order_ids=self.use_uuid_client_order_ids,
-                                          use_hyphens_in_client_order_ids=self.use_hyphens_in_client_order_ids)
-        msgbus.subscribe(f"events.order.{self.id}", self.handle_event)
-        msgbus.subscribe(f"events.position.{self.id}", self.handle_event)
+        self._ql_trader_id = trader_id
+        self._ql_order_factory = OrderFactory(
+            trader_id, self._ql_component_id, clock, cache,
+            use_uuid_client_order_ids=self._ql_use_uuid_client_order_ids,
+            use_hyphens_in_client_order_ids=self._ql_use_hyphens_in_client_order_ids)
+        msgbus.subscribe(f"events.order.{self._ql_component_id}", self.handle_event)
+        msgbus.subscribe(f"events.position.{self._ql_component_id}", self.handle_event)
 
     # -- hooks
     def on_order_event(self, event) -> None:
@@ -237,9 +262,9 @@ class Strategy(_Commands, Actor):
         pass
 
     def _reset(self):
-        if self.order_factory is not None:
-            self.order_factory.reset()
-        self._is_exiting = False
+        if self._ql_order_factory is not None:
+            self._ql_order_factory.reset()
+        self._ql_is_exiting = False
         super()._reset()
 
 

@@ -26,7 +26,7 @@ bar of the same instrument, step, aggregation and price type, internal or extern
 builds a class "Signal" + name.capitalize() with value / ts_event / ts_init; request_* in a backtest returns a UUID4 and
 delivers nothing; an exception in a handler propagates out of the run. Before registration the actor has a plain Clock,
 no cache / portfolio / msgbus; an actor's id is its config's component_id or its class name."""
-from nautilus_trader.common.component import Clock, Component, Logger
+from nautilus_trader.common.component import Clock, Component, Logger, read_only
 from nautilus_trader.common.config import ActorConfig, ImportableActorConfig
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.core.data import Data
@@ -90,56 +90,71 @@ class Actor(Component):
         component_id = ComponentId(cid if cid is not None else type(self).__name__)
         super().__init__(clock=Clock(), component_id=component_id, component_name=type(self).__name__,
                          config=config)
-        self.config = config
-        self.trader_id = None
-        self.msgbus = None
-        self.cache = None
-        self.portfolio = None
-        self.clock = self._clock
-        self.log = self._log
-        self._indicators = []
-        self._indicators_for_bars = {}
-        self._indicators_for_quotes = {}
-        self._indicators_for_trades = {}
-        self._warning_events = set()
-        self._pending_requests = {}
-        self._signal_classes = {}
+        self._ql_config = config
+        self._ql_cache = None
+        self._ql_portfolio = None
+        self._ql_indicators = []
+        self._ql_indicators_for_bars = {}
+        self._ql_indicators_for_quotes = {}
+        self._ql_indicators_for_trades = {}
+        self._ql_warning_events = set()
+        self._ql_pending_requests = {}
+        self._ql_signal_classes = {}
         # [READY-ON-REGISTER] measured (spec50): a constructed actor / strategy stays PRE_INITIALIZED until register_base
 
-    # Component exposes trader_id as a read-only property; an actor keeps it as a plain attribute
-    trader_id = None
+    # [READ-ONLY-ATTRS] measured (spec83): readable, not writable from a strategy
+    @read_only
+    def config(self):
+        return self._ql_config
+
+    @read_only
+    def msgbus(self):
+        return self._ql_msgbus
+
+    @read_only
+    def cache(self):
+        return self._ql_cache
+
+    @read_only
+    def portfolio(self):
+        return self._ql_portfolio
+
+    @read_only
+    def clock(self):
+        return self._ql_clock
+
+    @read_only
+    def log(self):
+        return self._ql_log
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self.id})"
+        return f"{type(self).__name__}({self._ql_component_id})"
 
     def __str__(self) -> str:
-        return str(self.id)
+        return str(self._ql_component_id)
 
     # -- registration
     def register_base(self, portfolio, msgbus, cache, clock) -> None:
-        self.portfolio = portfolio
-        self.msgbus = msgbus
-        self._msgbus = msgbus
-        self.cache = cache
-        self.clock = clock
-        self._clock = clock
-        self.log = Logger(type(self).__name__)
-        self._log = self.log
-        if self._state == ComponentState.PRE_INITIALIZED:
-            self._initialize()   # [READY-ON-REGISTER] measured: register_base (direct, add_actor, add_strategy) -> READY
+        self._ql_portfolio = portfolio
+        self._ql_msgbus = msgbus
+        self._ql_cache = cache
+        self._ql_clock = clock
+        self._ql_log = Logger(type(self).__name__)
+        if self._ql_state == ComponentState.PRE_INITIALIZED:
+            self._ql_initialize()   # [READY-ON-REGISTER] measured: register_base (direct, add_actor, add_strategy) -> READY
 
     def register_executor(self, loop, executor) -> None:
         pass
 
     def register_warning_event(self, event) -> None:
-        self._warning_events.add(event)
+        self._ql_warning_events.add(event)
 
     def deregister_warning_event(self, event) -> None:
-        self._warning_events.discard(event)
+        self._ql_warning_events.discard(event)
 
     def to_importable_config(self):
         return ImportableActorConfig(actor_path=self.fully_qualified_name(),
-                                     config_path=type(self.config).__module__ + ":" + type(self.config).__name__,
+                                     config_path=type(self._ql_config).__module__ + ":" + type(self._ql_config).__name__,
                                      config={})
 
     # -- user hooks
@@ -151,24 +166,24 @@ class Actor(Component):
 
     # [DEFAULT-HANDLER-WARN] measured (spec53): a start, stop, resume or reset handler that a subclass does not
     # override logs a warning (the actor's stop text ends with a period, the strategy's does not)
-    _KIND = "actor"
+    _ql_KIND = "actor"
 
-    def _not_overridden(self, handler: str, what: str) -> None:
-        self.log.warning(f"The `{'Strategy' if self._KIND == 'strategy' else 'Actor'}.{handler}` handler was "
+    def _ql_not_overridden(self, handler: str, what: str) -> None:
+        self._ql_log.warning(f"The `{'Strategy' if self._ql_KIND == 'strategy' else 'Actor'}.{handler}` handler was "
                          f"called when not overridden. It's expected that any actions required when {what}")
 
     def on_start(self) -> None:
-        self._not_overridden("on_start", f"starting the {self._KIND} occur here, such as subscribing/requesting data")
+        self._ql_not_overridden("on_start", f"starting the {self._ql_KIND} occur here, such as subscribing/requesting data")
 
     def on_stop(self) -> None:
-        self._not_overridden("on_stop", f"stopping the {self._KIND} occur here, such as unsubscribing from data"
-                                        + ("" if self._KIND == "strategy" else "."))
+        self._ql_not_overridden("on_stop", f"stopping the {self._ql_KIND} occur here, such as unsubscribing from data"
+                                        + ("" if self._ql_KIND == "strategy" else "."))
 
     def on_resume(self) -> None:
-        self._not_overridden("on_resume", f"resuming the {self._KIND} following a stop occur here")
+        self._ql_not_overridden("on_resume", f"resuming the {self._ql_KIND} following a stop occur here")
 
     def on_reset(self) -> None:
-        self._not_overridden("on_reset", f"resetting the {self._KIND} occur here, such as resetting indicators and "
+        self._ql_not_overridden("on_reset", f"resetting the {self._ql_KIND} occur here, such as resetting indicators and "
                                          f"other state")
 
     def on_dispose(self) -> None:
@@ -240,14 +255,14 @@ class Actor(Component):
 
     def _stop(self):
         self.on_stop()
-        self.clock.cancel_timers()
+        self._ql_clock.cancel_timers()
 
     def _resume(self):
         self.on_resume()
 
     def _reset(self):
         self.on_reset()
-        for ind in self._indicators:
+        for ind in self._ql_indicators:
             ind.reset()
 
     def _dispose(self):
@@ -266,133 +281,133 @@ class Actor(Component):
         self.on_load(state)
 
     # -- indicators
-    @property
+    @read_only
     def registered_indicators(self) -> list:
-        return list(self._indicators)
+        return list(self._ql_indicators)
 
     def indicators_initialized(self) -> bool:
-        return bool(self._indicators) and all(i.initialized for i in self._indicators)
+        return bool(self._ql_indicators) and all(i.initialized for i in self._ql_indicators)
 
-    def _add_indicator(self, store, key, indicator) -> None:
-        if indicator not in self._indicators:
-            self._indicators.append(indicator)
+    def _ql_add_indicator(self, store, key, indicator) -> None:
+        if indicator not in self._ql_indicators:
+            self._ql_indicators.append(indicator)
         lst = store.setdefault(key, [])
         if indicator in lst:
-            self.log.error(f"Indicator {indicator} already registered for {key}")
+            self._ql_log.error(f"Indicator {indicator} already registered for {key}")
             return
         lst.append(indicator)
 
     def register_indicator_for_bars(self, bar_type, indicator) -> None:
-        self._add_indicator(self._indicators_for_bars, _bar_key(bar_type), indicator)
+        self._ql_add_indicator(self._ql_indicators_for_bars, _bar_key(bar_type), indicator)
 
     def register_indicator_for_quote_ticks(self, instrument_id, indicator) -> None:
-        self._add_indicator(self._indicators_for_quotes, instrument_id, indicator)
+        self._ql_add_indicator(self._ql_indicators_for_quotes, instrument_id, indicator)
 
     def register_indicator_for_trade_ticks(self, instrument_id, indicator) -> None:
-        self._add_indicator(self._indicators_for_trades, instrument_id, indicator)
+        self._ql_add_indicator(self._ql_indicators_for_trades, instrument_id, indicator)
 
     # -- subscriptions
-    def _data_command(self, action: str, kind: str, key, **params) -> None:
-        if self.msgbus is None:
+    def _ql_data_command(self, action: str, kind: str, key, **params) -> None:
+        if self._ql_msgbus is None:
             raise RuntimeError("The actor has not been registered")
-        self.msgbus.send("DataEngine.execute", (action, kind, key, params))
+        self._ql_msgbus.send("DataEngine.execute", (action, kind, key, params))
 
     def subscribe_data(self, data_type, client_id=None, instrument_id=None, update_catalog=False, params=None):
-        self.msgbus.subscribe(f"data.{data_type.topic}", self.handle_data)
+        self._ql_msgbus.subscribe(f"data.{data_type.topic}", self.handle_data)
 
     def unsubscribe_data(self, data_type, client_id=None, instrument_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.{data_type.topic}", self.handle_data)
+        self._ql_msgbus.unsubscribe(f"data.{data_type.topic}", self.handle_data)
 
     def subscribe_instruments(self, venue, client_id=None, update_catalog=False, params=None):
-        self.msgbus.subscribe(f"data.instrument.{venue}.*", self.handle_instrument)
+        self._ql_msgbus.subscribe(f"data.instrument.{venue}.*", self.handle_instrument)
 
     def unsubscribe_instruments(self, venue, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.instrument.{venue}.*", self.handle_instrument)
+        self._ql_msgbus.unsubscribe(f"data.instrument.{venue}.*", self.handle_instrument)
 
     def subscribe_instrument(self, instrument_id, client_id=None, update_catalog=False, params=None):
-        self.msgbus.subscribe(f"data.instrument.{_venue_symbol(instrument_id)}", self.handle_instrument)
+        self._ql_msgbus.subscribe(f"data.instrument.{_venue_symbol(instrument_id)}", self.handle_instrument)
 
     def unsubscribe_instrument(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.instrument.{_venue_symbol(instrument_id)}", self.handle_instrument)
+        self._ql_msgbus.unsubscribe(f"data.instrument.{_venue_symbol(instrument_id)}", self.handle_instrument)
 
     def subscribe_order_book_deltas(self, instrument_id, book_type=BookType.L2_MBP, depth=0, client_id=None,
                                     managed=True, pyo3_conversion=False, params=None):
-        self.msgbus.subscribe(f"data.book.deltas.{_venue_symbol(instrument_id)}", self.handle_order_book_deltas)
-        self._data_command("subscribe", "book", instrument_id, book_type=book_type)
+        self._ql_msgbus.subscribe(f"data.book.deltas.{_venue_symbol(instrument_id)}", self.handle_order_book_deltas)
+        self._ql_data_command("subscribe", "book", instrument_id, book_type=book_type)
 
     def unsubscribe_order_book_deltas(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.book.deltas.{_venue_symbol(instrument_id)}", self.handle_order_book_deltas)
+        self._ql_msgbus.unsubscribe(f"data.book.deltas.{_venue_symbol(instrument_id)}", self.handle_order_book_deltas)
 
     def subscribe_order_book_depth(self, instrument_id, book_type=BookType.L2_MBP, depth=0, client_id=None,
                                    managed=True, pyo3_conversion=False, update_catalog=False, params=None):
-        self.msgbus.subscribe(f"data.book.depth.{_venue_symbol(instrument_id)}", self.handle_order_book_depth)
-        self._data_command("subscribe", "book_depth", instrument_id, book_type=book_type)
+        self._ql_msgbus.subscribe(f"data.book.depth.{_venue_symbol(instrument_id)}", self.handle_order_book_depth)
+        self._ql_data_command("subscribe", "book_depth", instrument_id, book_type=book_type)
 
     def unsubscribe_order_book_depth(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.book.depth.{_venue_symbol(instrument_id)}", self.handle_order_book_depth)
+        self._ql_msgbus.unsubscribe(f"data.book.depth.{_venue_symbol(instrument_id)}", self.handle_order_book_depth)
 
     def subscribe_order_book_at_interval(self, instrument_id, book_type=BookType.L2_MBP, depth=0, interval_ms=1000,
                                          client_id=None, params=None):
         topic = f"data.book.snapshots.{_venue_symbol(instrument_id)}.{int(interval_ms)}"
-        self.msgbus.subscribe(topic, self.handle_order_book)
-        self._data_command("subscribe", "book_snapshots", instrument_id, book_type=book_type,
+        self._ql_msgbus.subscribe(topic, self.handle_order_book)
+        self._ql_data_command("subscribe", "book_snapshots", instrument_id, book_type=book_type,
                            interval_ms=int(interval_ms))
 
     def unsubscribe_order_book_at_interval(self, instrument_id, interval_ms=1000, client_id=None, params=None):
         topic = f"data.book.snapshots.{_venue_symbol(instrument_id)}.{int(interval_ms)}"
-        self.msgbus.unsubscribe(topic, self.handle_order_book)
+        self._ql_msgbus.unsubscribe(topic, self.handle_order_book)
 
     def subscribe_quote_ticks(self, instrument_id, client_id=None, update_catalog=False,
                               aggregate_spread_quotes=False, params=None):
-        self.msgbus.subscribe(f"data.quotes.{_venue_symbol(instrument_id)}", self.handle_quote_tick)
+        self._ql_msgbus.subscribe(f"data.quotes.{_venue_symbol(instrument_id)}", self.handle_quote_tick)
 
     def unsubscribe_quote_ticks(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.quotes.{_venue_symbol(instrument_id)}", self.handle_quote_tick)
+        self._ql_msgbus.unsubscribe(f"data.quotes.{_venue_symbol(instrument_id)}", self.handle_quote_tick)
 
     def subscribe_trade_ticks(self, instrument_id, client_id=None, update_catalog=False, params=None):
-        self.msgbus.subscribe(f"data.trades.{_venue_symbol(instrument_id)}", self.handle_trade_tick)
+        self._ql_msgbus.subscribe(f"data.trades.{_venue_symbol(instrument_id)}", self.handle_trade_tick)
 
     def unsubscribe_trade_ticks(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.trades.{_venue_symbol(instrument_id)}", self.handle_trade_tick)
+        self._ql_msgbus.unsubscribe(f"data.trades.{_venue_symbol(instrument_id)}", self.handle_trade_tick)
 
     def subscribe_mark_prices(self, instrument_id, client_id=None, params=None):
-        self.msgbus.subscribe(f"data.mark_prices.{_venue_symbol(instrument_id)}", self.handle_mark_price)
+        self._ql_msgbus.subscribe(f"data.mark_prices.{_venue_symbol(instrument_id)}", self.handle_mark_price)
 
     def unsubscribe_mark_prices(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.mark_prices.{_venue_symbol(instrument_id)}", self.handle_mark_price)
+        self._ql_msgbus.unsubscribe(f"data.mark_prices.{_venue_symbol(instrument_id)}", self.handle_mark_price)
 
     def subscribe_index_prices(self, instrument_id, client_id=None, params=None):
-        self.msgbus.subscribe(f"data.index_prices.{_venue_symbol(instrument_id)}", self.handle_index_price)
+        self._ql_msgbus.subscribe(f"data.index_prices.{_venue_symbol(instrument_id)}", self.handle_index_price)
 
     def unsubscribe_index_prices(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.index_prices.{_venue_symbol(instrument_id)}", self.handle_index_price)
+        self._ql_msgbus.unsubscribe(f"data.index_prices.{_venue_symbol(instrument_id)}", self.handle_index_price)
 
     def subscribe_funding_rates(self, instrument_id, client_id=None, params=None):
-        self.msgbus.subscribe(f"data.funding_rates.{_venue_symbol(instrument_id)}", self.handle_funding_rate)
+        self._ql_msgbus.subscribe(f"data.funding_rates.{_venue_symbol(instrument_id)}", self.handle_funding_rate)
 
     def unsubscribe_funding_rates(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.funding_rates.{_venue_symbol(instrument_id)}", self.handle_funding_rate)
+        self._ql_msgbus.unsubscribe(f"data.funding_rates.{_venue_symbol(instrument_id)}", self.handle_funding_rate)
 
     def subscribe_bars(self, bar_type, client_id=None, update_catalog=False, params=None):
         # [COMPOSITE-BARS] a composite type (A@B) is heard on its standard type's topic (spec35)
-        self.msgbus.subscribe(f"data.bars.{bar_type.standard()}", self.handle_bar)
-        self._data_command("subscribe", "bars", bar_type)
+        self._ql_msgbus.subscribe(f"data.bars.{bar_type.standard()}", self.handle_bar)
+        self._ql_data_command("subscribe", "bars", bar_type)
 
     def unsubscribe_bars(self, bar_type, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.bars.{bar_type.standard()}", self.handle_bar)
-        self._data_command("unsubscribe", "bars", bar_type)
+        self._ql_msgbus.unsubscribe(f"data.bars.{bar_type.standard()}", self.handle_bar)
+        self._ql_data_command("unsubscribe", "bars", bar_type)
 
     def subscribe_instrument_status(self, instrument_id, client_id=None, params=None):
-        self.msgbus.subscribe(f"data.status.{_venue_symbol(instrument_id)}", self.handle_instrument_status)
+        self._ql_msgbus.subscribe(f"data.status.{_venue_symbol(instrument_id)}", self.handle_instrument_status)
 
     def unsubscribe_instrument_status(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.status.{_venue_symbol(instrument_id)}", self.handle_instrument_status)
+        self._ql_msgbus.unsubscribe(f"data.status.{_venue_symbol(instrument_id)}", self.handle_instrument_status)
 
     def subscribe_instrument_close(self, instrument_id, client_id=None, params=None):
-        self.msgbus.subscribe(f"data.close.{_venue_symbol(instrument_id)}", self.handle_instrument_close)
+        self._ql_msgbus.subscribe(f"data.close.{_venue_symbol(instrument_id)}", self.handle_instrument_close)
 
     def unsubscribe_instrument_close(self, instrument_id, client_id=None, params=None):
-        self.msgbus.unsubscribe(f"data.close.{_venue_symbol(instrument_id)}", self.handle_instrument_close)
+        self._ql_msgbus.unsubscribe(f"data.close.{_venue_symbol(instrument_id)}", self.handle_instrument_close)
 
     def subscribe_option_greeks(self, instrument_id, client_id=None, params=None):
         pass
@@ -408,21 +423,21 @@ class Actor(Component):
 
     def subscribe_signal(self, name: str = "") -> None:
         topic = f"data.Signal{name.capitalize()}" if name else "data.Signal*"
-        self.msgbus.subscribe(topic, self.handle_signal)
+        self._ql_msgbus.subscribe(topic, self.handle_signal)
 
     # -- publishing
     def publish_data(self, data_type, data) -> None:
-        self.msgbus.publish(f"data.{data_type.topic}", data)
+        self._ql_msgbus.publish(f"data.{data_type.topic}", data)
 
     def publish_signal(self, name: str, value, ts_event: int = 0) -> None:
         cls = generate_signal_class(name, type(value))
-        now = self.clock.timestamp_ns()
+        now = self._ql_clock.timestamp_ns()
         signal = cls(value, ts_event or now, now)
-        self.msgbus.publish(f"data.Signal{name.capitalize()}", signal)
+        self._ql_msgbus.publish(f"data.Signal{name.capitalize()}", signal)
 
     # -- requests: nothing is delivered in a backtest [ACTOR]
     @staticmethod
-    def _required(method: str, name: str, value) -> None:
+    def _ql_required(method: str, name: str, value) -> None:
         """[REQUEST-ARGS] measured (spec41): request_bars / _quote_ticks / _trade_ticks / _aggregated_bars need a start,
         request_data a client_id: missing -> "<method>() takes at least 2 positional arguments (1 given)", None ->
         "'start' argument was `None`\""""
@@ -431,7 +446,7 @@ class Actor(Component):
         if value is None:
             raise TypeError(f"'{name}' argument was `None`")
 
-    def _request(self, callback=None, request_id=None):
+    def _ql_request(self, callback=None, request_id=None):
         rid = request_id if request_id is not None else UUID4()
         if callback is not None:
             callback(rid)
@@ -439,57 +454,57 @@ class Actor(Component):
 
     def request_data(self, data_type, client_id=_REQUIRED, instrument_id=None, start=None, end=None, limit=0,
                      callback=None, update_catalog=False, join_request=False, request_id=None, params=None):
-        self._required("request_data", "client_id", client_id)
-        return self._request(callback, request_id)
+        self._ql_required("request_data", "client_id", client_id)
+        return self._ql_request(callback, request_id)
 
     def request_instrument(self, instrument_id, start=None, end=None, client_id=None, callback=None,
                            update_catalog=False, join_request=False, request_id=None, params=None):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_instruments(self, venue, start=None, end=None, client_id=None, callback=None, update_catalog=False,
                             join_request=False, request_id=None, params=None):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_order_book_snapshot(self, instrument_id, limit=0, client_id=None, callback=None, request_id=None,
                                     params=None):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_order_book_deltas(self, *args, callback=None, request_id=None, **kwargs):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_order_book_depth(self, *args, callback=None, request_id=None, **kwargs):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_quote_ticks(self, instrument_id, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                             update_catalog=False, aggregate_spread_quotes=False, join_request=False, request_id=None,
                             params=None):
-        self._required("request_quote_ticks", "start", start)
-        return self._request(callback, request_id)
+        self._ql_required("request_quote_ticks", "start", start)
+        return self._ql_request(callback, request_id)
 
     def request_trade_ticks(self, instrument_id, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                             update_catalog=False, join_request=False, request_id=None, params=None):
-        self._required("request_trade_ticks", "start", start)
-        return self._request(callback, request_id)
+        self._ql_required("request_trade_ticks", "start", start)
+        return self._ql_request(callback, request_id)
 
     def request_funding_rates(self, *args, callback=None, request_id=None, **kwargs):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_bars(self, bar_type, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                      update_catalog=False, join_request=False, request_id=None, params=None):
-        self._required("request_bars", "start", start)
+        self._ql_required("request_bars", "start", start)
         if end is not None and _ts_ns(start) > _ts_ns(end):
             raise ValueError("start was > end")
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def request_aggregated_bars(self, bar_types, start=_REQUIRED, end=None, limit=0, client_id=None, callback=None,
                                 include_external_data=False, update_subscriptions=False, update_catalog=False,
                                 join_request=False, request_id=None, params=None):
-        self._required("request_aggregated_bars", "start", start)
-        return self._request(callback, request_id)
+        self._ql_required("request_aggregated_bars", "start", start)
+        return self._ql_request(callback, request_id)
 
     def request_join(self, request_ids, start=None, end=None, client_id=None, callback=None, request_id=None,
                      params=None):
-        return self._request(callback, request_id)
+        return self._ql_request(callback, request_id)
 
     def is_pending_request(self, request_id) -> bool:
         return False
@@ -532,104 +547,104 @@ class Actor(Component):
 
     # -- synthetic instruments and greeks
     def add_synthetic(self, synthetic) -> None:
-        self.cache.add_synthetic(synthetic)
+        self._ql_cache.add_synthetic(synthetic)
 
     def update_synthetic(self, synthetic) -> None:
-        self.cache.add_synthetic(synthetic)
+        self._ql_cache.add_synthetic(synthetic)
 
-    @property
+    @read_only
     def greeks(self):
         return None
 
     # -- handlers (called by the engine; on_* only while RUNNING) [ACTOR]
-    def _live(self) -> bool:
-        return self._state == ComponentState.RUNNING
+    def _ql_live(self) -> bool:
+        return self._ql_state == ComponentState.RUNNING
 
     def handle_instrument(self, instrument) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_instrument(instrument)
 
-    def handle_instruments(self, instruments) -> None:
+    def _ql_handle_instruments(self, instruments) -> None:
         for i in instruments:
             self.handle_instrument(i)
 
     def handle_order_book_deltas(self, deltas) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_order_book_deltas(deltas)
 
     def handle_order_book_depth(self, depth) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_order_book_depth(depth)
 
     def handle_order_book(self, order_book) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_order_book(order_book)
 
-    def _guarded(self, handler, data) -> None:
+    def _ql_guarded(self, handler, data) -> None:
         """[HANDLER-ERROR] measured (spec53): an exception in a data handler logs 'Error on handling <data>' with
         the exception and its traceback, then goes on up"""
         try:
             handler(data)
         except Exception as e:
-            self.log.exception(f"Error on handling {data!r}", e)
+            self._ql_log.exception(f"Error on handling {data!r}", e)
             raise
 
     def handle_quote_tick(self, tick) -> None:
-        for ind in self._indicators_for_quotes.get(tick.instrument_id, ()):
+        for ind in self._ql_indicators_for_quotes.get(tick.instrument_id, ()):
             ind.handle_quote_tick(tick)
-        if self._live():
-            self._guarded(self.on_quote_tick, tick)
+        if self._ql_live():
+            self._ql_guarded(self.on_quote_tick, tick)
 
-    def handle_quote_ticks(self, ticks) -> None:
+    def _ql_handle_quote_ticks(self, ticks) -> None:
         for t in ticks:
-            for ind in self._indicators_for_quotes.get(t.instrument_id, ()):
+            for ind in self._ql_indicators_for_quotes.get(t.instrument_id, ()):
                 ind.handle_quote_tick(t)
 
     def handle_historical_quote_tick(self, tick) -> None:
-        for ind in self._indicators_for_quotes.get(tick.instrument_id, ()):
+        for ind in self._ql_indicators_for_quotes.get(tick.instrument_id, ()):
             ind.handle_quote_tick(tick)
 
     def handle_trade_tick(self, tick) -> None:
-        for ind in self._indicators_for_trades.get(tick.instrument_id, ()):
+        for ind in self._ql_indicators_for_trades.get(tick.instrument_id, ()):
             ind.handle_trade_tick(tick)
-        if self._live():
-            self._guarded(self.on_trade_tick, tick)
+        if self._ql_live():
+            self._ql_guarded(self.on_trade_tick, tick)
 
-    def handle_trade_ticks(self, ticks) -> None:
+    def _ql_handle_trade_ticks(self, ticks) -> None:
         for t in ticks:
-            for ind in self._indicators_for_trades.get(t.instrument_id, ()):
+            for ind in self._ql_indicators_for_trades.get(t.instrument_id, ()):
                 ind.handle_trade_tick(t)
 
     def handle_historical_trade_tick(self, tick) -> None:
-        for ind in self._indicators_for_trades.get(tick.instrument_id, ()):
+        for ind in self._ql_indicators_for_trades.get(tick.instrument_id, ()):
             ind.handle_trade_tick(tick)
 
     def handle_mark_price(self, mark_price) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_mark_price(mark_price)
 
     def handle_index_price(self, index_price) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_index_price(index_price)
 
     def handle_funding_rate(self, funding_rate) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_funding_rate(funding_rate)
 
     def handle_historical_funding_rate(self, funding_rate) -> None:
         pass
 
     def handle_bar(self, bar, historical=False) -> None:
-        for ind in self._indicators_for_bars.get(_bar_key(bar.bar_type), ()):
+        for ind in self._ql_indicators_for_bars.get(_bar_key(bar.bar_type), ()):
             ind.handle_bar(bar)
         if historical:
             self.on_historical_data(bar)
-        elif self._live():
-            self._guarded(self.on_bar, bar)
+        elif self._ql_live():
+            self._ql_guarded(self.on_bar, bar)
 
-    def handle_bars(self, bars) -> None:
+    def _ql_handle_bars(self, bars) -> None:
         for b in bars:
-            for ind in self._indicators_for_bars.get(_bar_key(b.bar_type), ()):
+            for ind in self._ql_indicators_for_bars.get(_bar_key(b.bar_type), ()):
                 ind.handle_bar(b)
 
     def handle_historical_bar(self, bar) -> None:
@@ -642,34 +657,34 @@ class Actor(Component):
         pass
 
     def handle_instrument_status(self, data) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_instrument_status(data)
 
     def handle_instrument_close(self, update) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_instrument_close(update)
 
     def handle_option_greeks(self, greeks) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_option_greeks(greeks)
 
     def handle_option_chain(self, chain) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_option_chain(chain)
 
     def handle_data(self, data) -> None:
-        if self._live():
-            self._guarded(self.on_data, data)
+        if self._ql_live():
+            self._ql_guarded(self.on_data, data)
 
     def handle_historical_data(self, data) -> None:
         self.on_historical_data(data)
 
     def handle_signal(self, signal) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_signal(signal)
 
     def handle_event(self, event) -> None:
-        if self._live():
+        if self._ql_live():
             self.on_event(event)
 
 

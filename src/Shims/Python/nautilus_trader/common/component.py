@@ -601,115 +601,148 @@ _TRANSITIONS = {
 }
 
 
+class read_only(property):  # noqa: N801
+    """[READ-ONLY-ATTRS] measured (spec83): the original refuses assigning a component's public fields and
+    properties with "attribute '<name>' of '<module>.<class>' objects is not writable", naming the class that
+    defines it (Component, Actor or Strategy); a property that says the same"""
+
+    def __set_name__(self, owner, name):
+        self._ql_msg = f"attribute '{name}' of '{owner.__module__}.{owner.__qualname__}' objects is not writable"
+
+    def __set__(self, obj, value):
+        raise AttributeError(self._ql_msg)
+
+
 class Component:
-    """the lifecycle of every actor, strategy and engine; the hooks _start / _stop / ... do the work"""
+    """the lifecycle of every actor, strategy and engine; the hooks _start / _stop / ... do the work
+
+    [OWN-ATTRS] the original keeps a component's own fields (state, ids, order id tag, indicators, request and
+    command helpers, ...) in C fields a Python subclass does not see: a strategy that sets self._state or defines
+    def _run has its own attribute beside them (measured, probe spec83: 27 such names land in the subclass's
+    __dict__ and the run goes on). The shim keeps every such field and helper under _ql_<name>, so a strategy's own
+    names never overwrite them. The public fields (config, cache, clock, log, msgbus, portfolio, trader_id, id,
+    order_factory, ...) and _log / _clock / _msgbus the original shows read-only: [READ-ONLY-ATTRS] properties over
+    the _ql_ fields, and the shim's own code reads the _ql_ fields, so a method of such a name in a strategy (def
+    log, def _clock) serves only the strategy's own calls, as in the original."""
 
     def __init__(self, clock=None, trader_id=None, component_id=None, component_name=None, msgbus=None,
                  config=None):
-        self._clock = clock if clock is not None else TestClock()
-        self._log = Logger(component_name or (str(component_id) if component_id is not None else
-                                              type(self).__name__))
-        self._component_id = component_id
-        self._trader_id = trader_id
-        self._msgbus = msgbus
-        self._state = ComponentState.PRE_INITIALIZED
+        self._ql_clock = clock if clock is not None else TestClock()
+        self._ql_log = Logger(component_name or (str(component_id) if component_id is not None else
+                                                 type(self).__name__))
+        self._ql_component_id = component_id
+        self._ql_trader_id = trader_id
+        self._ql_msgbus = msgbus
+        self._ql_state = ComponentState.PRE_INITIALIZED
+
+    @read_only
+    def _log(self):
+        return self._ql_log
+
+    @read_only
+    def _clock(self):
+        return self._ql_clock
+
+    @read_only
+    def _msgbus(self):
+        return self._ql_msgbus
 
     @classmethod
     def fully_qualified_name(cls) -> str:
         return f"{cls.__module__}:{cls.__qualname__}"
 
-    @property
+    @read_only
     def id(self):
-        return self._component_id
+        return self._ql_component_id
 
-    @property
+    @read_only
     def trader_id(self):
-        return self._trader_id
+        return self._ql_trader_id
 
-    @property
+    @read_only
     def type(self):  # noqa: A003
         return type(self)
 
-    @property
+    @read_only
     def state(self) -> ComponentState:
-        return self._state
+        return self._ql_state
 
-    @property
+    @read_only
     def is_initialized(self) -> bool:
-        return self._state >= ComponentState.READY
+        return self._ql_state >= ComponentState.READY
 
-    @property
+    @read_only
     def is_running(self) -> bool:
-        return self._state == ComponentState.RUNNING
+        return self._ql_state == ComponentState.RUNNING
 
-    @property
+    @read_only
     def is_stopped(self) -> bool:
-        return self._state == ComponentState.STOPPED
+        return self._ql_state == ComponentState.STOPPED
 
-    @property
+    @read_only
     def is_disposed(self) -> bool:
-        return self._state == ComponentState.DISPOSED
+        return self._ql_state == ComponentState.DISPOSED
 
-    @property
+    @read_only
     def is_degraded(self) -> bool:
-        return self._state == ComponentState.DEGRADED
+        return self._ql_state == ComponentState.DEGRADED
 
-    @property
+    @read_only
     def is_faulted(self) -> bool:
-        return self._state == ComponentState.FAULTED
+        return self._ql_state == ComponentState.FAULTED
 
-    def _change_clock(self, clock) -> None:
-        self._clock = clock
+    def _ql_change_clock(self, clock) -> None:
+        self._ql_clock = clock
 
-    def _change_msgbus(self, msgbus) -> None:
-        self._msgbus = msgbus
+    def _ql_change_msgbus(self, msgbus) -> None:
+        self._ql_msgbus = msgbus
 
-    def _initialize(self) -> None:
-        self._trigger(ComponentTrigger.INITIALIZE)
+    def _ql_initialize(self) -> None:
+        self._ql_trigger(ComponentTrigger.INITIALIZE)
 
-    def _trigger(self, trigger: ComponentTrigger) -> None:
-        nxt = _TRANSITIONS.get((self._state, trigger))
+    def _ql_trigger(self, trigger: ComponentTrigger) -> None:
+        nxt = _TRANSITIONS.get((self._ql_state, trigger))
         if nxt is None:
-            raise InvalidStateTrigger(f"{self._state.name} -> {trigger.name}")
-        self._state = nxt
+            raise InvalidStateTrigger(f"{self._ql_state.name} -> {trigger.name}")
+        self._ql_state = nxt
 
-    def _run(self, trigger, completed, action) -> None:
+    def _ql_run(self, trigger, completed, action) -> None:
         try:
-            self._trigger(trigger)
+            self._ql_trigger(trigger)
         except InvalidStateTrigger as e:
             # [INVALID-FIRST-TRIGGER] measured (spec50): no action, and the completion is tried and logged as well
-            self._log.error(f"{e!r} state {self._state.name}")
-            self._log.error(f"{InvalidStateTrigger(f'{self._state.name} -> {completed.name}')!r} "
-                            f"state {self._state.name}")
+            self._ql_log.error(f"{e!r} state {self._ql_state.name}")
+            self._ql_log.error(f"{InvalidStateTrigger(f'{self._ql_state.name} -> {completed.name}')!r} "
+                            f"state {self._ql_state.name}")
             return
         action()
         try:
-            self._trigger(completed)
+            self._ql_trigger(completed)
         except InvalidStateTrigger as e:
             # [ACTION-LEFT-STATE] the action moved the component on (stop() inside on_start: STOPPING -> STOPPED
             # before START_COMPLETED): the completion is logged and dropped, the state stays, the run goes on (spec34)
-            self._log.error(f"{e!r} state {self._state.name}")
+            self._ql_log.error(f"{e!r} state {self._ql_state.name}")
 
     def start(self) -> None:
-        self._run(ComponentTrigger.START, ComponentTrigger.START_COMPLETED, self._start)
+        self._ql_run(ComponentTrigger.START, ComponentTrigger.START_COMPLETED, self._start)
 
     def stop(self) -> None:
-        self._run(ComponentTrigger.STOP, ComponentTrigger.STOP_COMPLETED, self._stop)
+        self._ql_run(ComponentTrigger.STOP, ComponentTrigger.STOP_COMPLETED, self._stop)
 
     def resume(self) -> None:
-        self._run(ComponentTrigger.RESUME, ComponentTrigger.RESUME_COMPLETED, self._resume)
+        self._ql_run(ComponentTrigger.RESUME, ComponentTrigger.RESUME_COMPLETED, self._resume)
 
     def reset(self) -> None:
-        self._run(ComponentTrigger.RESET, ComponentTrigger.RESET_COMPLETED, self._reset)
+        self._ql_run(ComponentTrigger.RESET, ComponentTrigger.RESET_COMPLETED, self._reset)
 
     def dispose(self) -> None:
-        self._run(ComponentTrigger.DISPOSE, ComponentTrigger.DISPOSE_COMPLETED, self._dispose)
+        self._ql_run(ComponentTrigger.DISPOSE, ComponentTrigger.DISPOSE_COMPLETED, self._dispose)
 
     def degrade(self) -> None:
-        self._run(ComponentTrigger.DEGRADE, ComponentTrigger.DEGRADE_COMPLETED, self._degrade)
+        self._ql_run(ComponentTrigger.DEGRADE, ComponentTrigger.DEGRADE_COMPLETED, self._degrade)
 
     def fault(self) -> None:
-        self._run(ComponentTrigger.FAULT, ComponentTrigger.FAULT_COMPLETED, self._fault)
+        self._ql_run(ComponentTrigger.FAULT, ComponentTrigger.FAULT_COMPLETED, self._fault)
 
     def shutdown_system(self, reason=None) -> None:
         return None

@@ -46,7 +46,7 @@ class RiskEngine(Component):
         self.command_count = 0
         self.event_count = 0
         self._max_notional = {}
-        self._state = ComponentState.READY
+        self._ql_state = ComponentState.READY
         msgbus.register("RiskEngine.execute", self.execute)
         msgbus.register("RiskEngine.process", self.process)
 
@@ -171,8 +171,8 @@ class RiskEngine(Component):
         return None
 
     def _deny(self, order, reason: str) -> None:
-        ts = self._clock.timestamp_ns()
-        self._msgbus.send("ExecEngine.process", OrderDenied(order.trader_id, order.strategy_id,
+        ts = self._ql_clock.timestamp_ns()
+        self._ql_msgbus.send("ExecEngine.process", OrderDenied(order.trader_id, order.strategy_id,
                                                             order.instrument_id, order.client_order_id, reason,
                                                             UUID4(), ts))
 
@@ -207,4 +207,4 @@ class RiskEngine(Component):
                     if not o.is_closed:
                         self._deny(o, f"OrderList {order_list.id} DENIED")
                 return
-        self._msgbus.send("ExecEngine.execute", command)
+        self._ql_msgbus.send("ExecEngine.execute", command)

@@ -43,14 +43,14 @@ class Trader(Component):
         self._actors = []
         self._exec_algorithms = []
         self._clock_factory = None
-        self._state = ComponentState.READY
+        self._ql_state = ComponentState.READY
 
     def __repr__(self) -> str:
-        return f"Trader({self._trader_id})"
+        return f"Trader({self._ql_trader_id})"
 
     @property
     def id(self):
-        return self._trader_id
+        return self._ql_trader_id
 
     # -- members
     def strategies(self) -> list:
@@ -81,7 +81,7 @@ class Trader(Component):
         return {}
 
     def _new_clock(self):
-        return self._clock_factory() if self._clock_factory is not None else self._clock
+        return self._clock_factory() if self._clock_factory is not None else self._ql_clock
 
     def add_strategy(self, strategy) -> None:
         if strategy.order_id_tag == "None":
@@ -94,7 +94,7 @@ class Trader(Component):
         if any(s.order_id_tag == strategy.order_id_tag for s in self._strategies):
             raise RuntimeError(f"strategy `order_id_tag` conflict for '{strategy.order_id_tag}', explicitly define "
                                f"all `order_id_tag` values in your strategy configs")
-        strategy.register(self._trader_id, self._portfolio, self._msgbus, self._cache, self._new_clock())
+        strategy.register(self._ql_trader_id, self._portfolio, self._ql_msgbus, self._cache, self._new_clock())
         self._strategies.append(strategy)
 
     def add_strategies(self, strategies) -> None:
@@ -105,8 +105,8 @@ class Trader(Component):
         if any(a.id == actor.id for a in self._actors):
             raise RuntimeError(f"Already registered an actor with ID {actor.id}, try specifying a different "
                                f"actor ID.")
-        actor.register_base(self._portfolio, self._msgbus, self._cache, self._new_clock())
-        actor.trader_id = self._trader_id
+        actor.register_base(self._portfolio, self._ql_msgbus, self._cache, self._new_clock())
+        actor._ql_trader_id = self._ql_trader_id   # [READ-ONLY-ATTRS] the public trader_id is read-only
         self._actors.append(actor)
 
     def add_actors(self, actors) -> None:
