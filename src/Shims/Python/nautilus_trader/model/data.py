@@ -897,6 +897,76 @@ class IndexPriceUpdate(_Stamped):
     pass
 
 
+def _greek(v) -> float:
+    """a double argument: int, float or anything with __float__; else the original's TypeError (spec86)"""
+    if isinstance(v, (int, float)) or hasattr(type(v), "__float__"):
+        return float(v)
+    raise TypeError(f"must be real number, not {type(v).__name__}")
+
+
+def _ns(v) -> int:
+    from operator import index
+    v = index(v)
+    if v < 0:
+        raise OverflowError("can't convert negative value to uint64_t")
+    return v
+
+
+_GREEKS_FIELDS = ("instrument_id", "delta", "gamma", "vega", "theta", "rho", "mark_iv", "bid_iv", "ask_iv",
+                  "underlying_price", "open_interest", "ts_event", "ts_init", "convention")
+
+
+class OptionGreeks(Data):
+    """[OPTION-GREEKS] measured (spec86): venue Greeks of one instrument. delta .. rho are doubles (TypeError "must be
+    real number" otherwise); mark_iv, bid_iv, ask_iv, underlying_price and open_interest are kept as given (None, int,
+    even str); ts_event / ts_init are unsigned; convention None is GreeksConvention.BLACK_SCHOLES, anything else is
+    kept. All 13 arguments before convention are required; the fields are read-only; == and hash are those of the
+    object (two equal readings are not equal). The shim has no Rust bindings: from_pyo3 / to_pyo3 raise."""
+    __slots__ = tuple(f"_g_{n}" for n in _GREEKS_FIELDS)
+
+    def __init__(self, instrument_id=_NOARG, delta=_NOARG, gamma=_NOARG, vega=_NOARG, theta=_NOARG, rho=_NOARG,
+                 mark_iv=_NOARG, bid_iv=_NOARG, ask_iv=_NOARG, underlying_price=_NOARG, open_interest=_NOARG,
+                 ts_event=_NOARG, ts_init=_NOARG, convention=None):
+        args = (instrument_id, delta, gamma, vega, theta, rho, mark_iv, bid_iv, ask_iv, underlying_price,
+                open_interest, ts_event, ts_init)
+        if any(a is _NOARG for a in args):
+            given = sum(a is not _NOARG for a in args)
+            raise TypeError(f"__init__() takes at least 13 positional arguments ({given} given)")
+        if not isinstance(instrument_id, InstrumentId):
+            raise _type_error("instrument_id", "nautilus_trader.model.identifiers.InstrumentId", instrument_id)
+        if convention is None:
+            from ..core.nautilus_pyo3 import GreeksConvention
+            convention = GreeksConvention.BLACK_SCHOLES
+        values = (instrument_id, _greek(delta), _greek(gamma), _greek(vega), _greek(theta), _greek(rho), mark_iv,
+                  bid_iv, ask_iv, underlying_price, open_interest, _ns(ts_event), _ns(ts_init), convention)
+        for n, v in zip(_GREEKS_FIELDS, values):
+            object.__setattr__(self, f"_g_{n}", v)
+
+    def __setattr__(self, name, value):
+        if name in _GREEKS_FIELDS:
+            raise AttributeError(f"attribute '{name}' of 'nautilus_trader.model.data.OptionGreeks' objects is not "
+                                 "writable")
+        object.__setattr__(self, name, value)
+
+    def __repr__(self) -> str:
+        return (f"OptionGreeks(instrument_id={self.instrument_id}, delta={self.delta:.4f}, gamma={self.gamma:.4f}, "
+                f"vega={self.vega:.4f}, theta={self.theta:.4f}, mark_iv={self.mark_iv})")
+
+    __str__ = __repr__
+
+    @staticmethod
+    def from_pyo3(pyo3_greeks):
+        raise NotImplementedError("[OPTION-GREEKS] the shim has no Rust bindings (OptionGreeks.from_pyo3)")
+
+    def to_pyo3(self):
+        raise NotImplementedError("[OPTION-GREEKS] the shim has no Rust bindings (OptionGreeks.to_pyo3)")
+
+
+for _n in _GREEKS_FIELDS:
+    setattr(OptionGreeks, _n, property(lambda self, _k=f"_g_{_n}": object.__getattribute__(self, _k)))
+del _n
+
+
 class FundingRateUpdate(_Stamped):
     pass
 
@@ -907,4 +977,4 @@ def capsule_to_list(capsule):
 
 __all__ = ["BarSpecification", "BarType", "Bar", "QuoteTick", "TradeTick", "DataType", "CustomData", "BookOrder",
            "OrderBookDelta", "OrderBookDeltas", "OrderBookDepth10", "InstrumentStatus", "InstrumentClose",
-           "MarkPriceUpdate", "IndexPriceUpdate", "FundingRateUpdate", "Data"]
+           "MarkPriceUpdate", "IndexPriceUpdate", "FundingRateUpdate", "OptionGreeks", "Data"]

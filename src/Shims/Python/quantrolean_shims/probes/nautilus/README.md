@@ -82,6 +82,9 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec82 | which orders the cache maps to a position: netting open / close / reopen, add / reduce / flip, hedging |
 | spec83 | a strategy's own attributes and methods named like the base's private fields; which fields a strategy may assign, the refusal texts |
 | spec84 | at which price an order fills when a bar moves through it (open, high, low, close), BID / ASK bar pairs, adaptive high / low order, quote and trade ticks of each aggressor side, the prices orders are checked against after trades, the re-match after commands, the trail update order, brackets whose entry is rejected |
+| spec85 | test_kit.stubs.identifiers.TestIdStubs: every member with no argument, a counter, a wrong argument; types, repr and str of the ids |
+| spec86 | model.data.OptionGreeks: construction, the type of each field, repr, equality and hash, read-only fields, the argument errors; GreeksConvention; the option greeks subscription of actors and strategies (topic, handler, unsubscribe) |
+| spec87 | persistence.catalog.ParquetDataCatalog: folders and file names of write_data, the refusals (unsorted, overlapping, touching intervals, an existing file), the reads with instrument / bar type / start / end filters, the order of equal timestamps across instruments, get_intervals, list_data_types, a second catalog on the same folder |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.

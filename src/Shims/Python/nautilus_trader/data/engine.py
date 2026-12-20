@@ -44,6 +44,11 @@ from nautilus_trader.model.data import (Bar, CustomData, OrderBookDelta, OrderBo
                                         TradeTick)
 from nautilus_trader.model.enums import BookType
 from nautilus_trader.model.instruments import Instrument
+from typing import Any, Callable, Generator
+
+# [TIME-RANGE-GENERATOR] in the original a typing alias, not a class (measured: its repr); a corpus stub file
+# annotates with it
+TimeRangeGenerator = Callable[[int, dict[str, Any]], Generator[int, bool, None]]
 
 
 class DataEngine(Component):

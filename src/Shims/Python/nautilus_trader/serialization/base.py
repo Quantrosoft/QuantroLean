@@ -20,9 +20,21 @@
 # SOFTWARE.
 """nautilus_trader.serialization.base: register_serializable_type [SERIALIZABLE-TYPES] - measured on the original
 (19.12.2026): returns None; a class registered twice raises KeyError, a cls that is no type raises TypeError. A
-backtest never serializes, so the registry only answers what it holds."""
+backtest never serializes, so the registry only answers what it holds.
+[SERIALIZER] Serializer, measured on the original (20.12.2026): the base class of the serializers, constructible;
+serialize / deserialize raise NotImplementedError "method `<name>` must be implemented in the subclass"."""
 
 _OBJECT_TO_DICT_MAP = {}
+
+
+class Serializer:
+    """The base class for all serializers."""
+
+    def serialize(self, obj) -> bytes:
+        raise NotImplementedError("method `serialize` must be implemented in the subclass")
+
+    def deserialize(self, obj_bytes):
+        raise NotImplementedError("method `deserialize` must be implemented in the subclass")
 _OBJECT_FROM_DICT_MAP = {}
 
 

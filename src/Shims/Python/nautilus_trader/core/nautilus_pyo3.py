@@ -111,6 +111,18 @@ for _name in _COMMON:
     globals()[_name] = _make(_name, getattr(_common_enums, _name))
 
 
+class _Variant:
+    __slots__ = ("name", "value")
+
+    def __init__(self, name: str, value: int):
+        self.name, self.value = name, value
+
+
+# [GREEKS-CONVENTION] an enum only the Rust bindings have (no model enum to mirror), measured (spec86): the
+# convention of OptionGreeks, BLACK_SCHOLES = 1 (its default), PRICE_ADJUSTED = 2
+GreeksConvention = _make("GreeksConvention", (_Variant("BLACK_SCHOLES", 1), _Variant("PRICE_ADJUSTED", 2)))
+
+
 def __getattr__(name: str):
     """[PYO3-PARTIAL] a name of the original module this one does not have: the corpus runner's placeholder while it
     runs, else AttributeError"""

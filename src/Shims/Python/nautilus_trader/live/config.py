@@ -18,9 +18,11 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""nautilus_trader.live.config: the live configs (data, risk, execution, clients, trading node)"""
+"""nautilus_trader.live.config: the live configs (data, risk, execution, clients, controller, trading node)
+[CONTROLLER-CONFIG] measured on the original (20.12.2026): ControllerConfig is an ActorConfig without fields of its
+own (component_id, log_events, log_commands; keyword-only); corpus libraries subclass it (frozen=True)."""
 from ..common import Environment
-from ..common.config import InstrumentProviderConfig, NautilusConfig, resolve_path
+from ..common.config import ActorConfig, InstrumentProviderConfig, NautilusConfig, resolve_path
 from ..data.config import DataEngineConfig
 from ..execution.config import ExecEngineConfig
 from ..risk.config import RiskEngineConfig
@@ -79,6 +81,10 @@ class LiveDataClientConfig(NautilusConfig, frozen=True):
 class LiveExecClientConfig(NautilusConfig, frozen=True):
     instrument_provider: InstrumentProviderConfig = InstrumentProviderConfig()
     routing: RoutingConfig = RoutingConfig()
+
+
+class ControllerConfig(ActorConfig, kw_only=True, frozen=True):
+    pass
 
 
 class ControllerFactory:

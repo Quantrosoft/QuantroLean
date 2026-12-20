@@ -30,7 +30,8 @@ from ..common.config import PositiveInt, resolve_config_path, resolve_path
 from ..data.config import DataEngineConfig
 from ..execution.config import ExecAlgorithmConfig, ExecAlgorithmFactory, ExecEngineConfig
 from ..execution.config import ImportableExecAlgorithmConfig
-from ..live.config import ControllerFactory, LiveDataClientConfig, LiveDataEngineConfig, LiveExecClientConfig
+from ..live.config import ControllerConfig, ControllerFactory, LiveDataClientConfig, LiveDataEngineConfig
+from ..live.config import LiveExecClientConfig
 from ..live.config import LiveExecEngineConfig, LiveRiskEngineConfig, RoutingConfig, TradingNodeConfig
 from ..persistence.config import DataCatalogConfig, RotationMode, StreamingConfig
 from ..portfolio.config import PortfolioConfig

@@ -228,6 +228,9 @@ class Actor(Component):
     def on_funding_rate(self, funding_rate) -> None:
         pass
 
+    def on_option_greeks(self, option_greeks):
+        pass
+
     def on_bar(self, bar) -> None:
         pass
 
@@ -241,9 +244,6 @@ class Actor(Component):
         pass
 
     def on_event(self, event) -> None:
-        pass
-
-    def on_option_greeks(self, greeks) -> None:
         pass
 
     def on_option_chain(self, chain) -> None:
@@ -376,6 +376,13 @@ class Actor(Component):
     def unsubscribe_mark_prices(self, instrument_id, client_id=None, params=None):
         self._ql_msgbus.unsubscribe(f"data.mark_prices.{_venue_symbol(instrument_id)}", self.handle_mark_price)
 
+    def subscribe_option_greeks(self, instrument_id, client_id=None, params=None):
+        # [OPTION-GREEKS] the topic measured (spec86): data.option_greeks.<venue>.<symbol>
+        self._ql_msgbus.subscribe(f"data.option_greeks.{_venue_symbol(instrument_id)}", self.handle_option_greeks)
+
+    def unsubscribe_option_greeks(self, instrument_id, client_id=None, params=None):
+        self._ql_msgbus.unsubscribe(f"data.option_greeks.{_venue_symbol(instrument_id)}", self.handle_option_greeks)
+
     def subscribe_index_prices(self, instrument_id, client_id=None, params=None):
         self._ql_msgbus.subscribe(f"data.index_prices.{_venue_symbol(instrument_id)}", self.handle_index_price)
 
@@ -408,12 +415,6 @@ class Actor(Component):
 
     def unsubscribe_instrument_close(self, instrument_id, client_id=None, params=None):
         self._ql_msgbus.unsubscribe(f"data.close.{_venue_symbol(instrument_id)}", self.handle_instrument_close)
-
-    def subscribe_option_greeks(self, instrument_id, client_id=None, params=None):
-        pass
-
-    def unsubscribe_option_greeks(self, instrument_id, client_id=None, params=None):
-        pass
 
     def subscribe_option_chain(self, *args, **kwargs):
         pass
@@ -631,6 +632,10 @@ class Actor(Component):
         if self._ql_live():
             self.on_funding_rate(funding_rate)
 
+    def handle_option_greeks(self, option_greeks):
+        if self._ql_live():
+            self.on_option_greeks(option_greeks)
+
     def handle_historical_funding_rate(self, funding_rate) -> None:
         pass
 
@@ -663,10 +668,6 @@ class Actor(Component):
     def handle_instrument_close(self, update) -> None:
         if self._ql_live():
             self.on_instrument_close(update)
-
-    def handle_option_greeks(self, greeks) -> None:
-        if self._ql_live():
-            self.on_option_greeks(greeks)
 
     def handle_option_chain(self, chain) -> None:
         if self._ql_live():
