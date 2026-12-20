@@ -343,12 +343,14 @@ namespace QuantroLean.NinjaHost
             _leanFills++;
       }
 
-      /// <summary>exit-on-session-close: NinjaTrader's rule - a strategy with IsExitOnSessionCloseStrategy closes its open
-      /// positions at the first trade from ExitOnSessionCloseSeconds before the session end on (session end =
-      /// SessionEndMinuteOfDay in the session zone), at that trade. Checked before the trade is pumped.</summary>
+      /// <summary>exit-on-session-close: NinjaTrader's rule - a strategy with IsExitOnSessionCloseStrategy cancels its
+      /// working orders and closes its open positions at the first trade from ExitOnSessionCloseSeconds before the
+      /// session end on (session end = SessionEndMinuteOfDay in the session zone), at that trade; the orders also when
+      /// it is flat ([EXIT-CANCELS-ORDERS]). Checked before the trade is pumped.</summary>
       private void CloseBeforeSessionEnd(ShimTick t)
       {
-         if (!_exitOnSessionClose || !_strategy.IsExitOnSessionCloseStrategy || _runtime.OpenPositionCount == 0) return;
+         if (!_exitOnSessionClose || !_strategy.IsExitOnSessionCloseStrategy
+             || (_runtime.OpenPositionCount == 0 && _runtime.WorkingOrderCount == 0)) return;
          var local = _runtime.ToSessionLocal(t.Ts);
          var end = local.Date.AddMinutes(_runtime.SessionEndMinuteOfDay);
          if (local >= end) return;   // at or after the end: the shim's own tick-driven close

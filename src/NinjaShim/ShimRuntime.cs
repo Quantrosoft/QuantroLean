@@ -187,6 +187,7 @@ namespace QuantroLean.NinjaShim
 
       /// <summary>Number of currently open shim positions.</summary>
       public int OpenPositionCount => _openPositions.Count;
+      public int WorkingOrderCount => _pendingLimits.Count;   // [EXIT-CANCELS-ORDERS] entry limits / stops / MITs
 
       private sealed class PendingEntry
       {
@@ -1113,6 +1114,13 @@ namespace QuantroLean.NinjaShim
          Now      = t.Ts;
          FlushDeferredOrderEvents();
 
+         // [EXIT-CANCELS-ORDERS] no trade of the exit window cancelled the ended session's working orders: the first
+         // tick after its end does, before it can fill one of them
+         if (_pendingLimits.Count > 0 && _anchorSessionDate != DateTime.MinValue
+             && _anchorSessionDate > _lastSessionOrderCancelDate
+             && ToSessionLocal(t.Ts) >= _anchorSessionDate.AddMinutes(SessionEndMinuteOfDay))
+            CancelOrdersAtSessionExit(_anchorSessionDate);
+
          if (Nt8SecondGrid)
          {
             if (_openPositions.Count > 0) FillTriggeredStops(t);
@@ -1454,13 +1462,15 @@ namespace QuantroLean.NinjaShim
 
       public int CloseSessionPositionsBeforeClose(ShimTick t)
       {
-         if (_openPositions.Count == 0) return 0;
+         if (_openPositions.Count == 0 && _pendingLimits.Count == 0) return 0;
          var localT = ToSessionLocal(t.Ts);
          var boundaryLocal = localT.Date.AddMinutes(SessionEndMinuteOfDay);
          if (localT >= boundaryLocal)
             throw new InvalidOperationException(
                $"[EXEC-SESSION-CLOSE] tick {t.Ts:yyyy-MM-dd HH:mm:ss.fff}Z lies at/after the session end "
                + $"{boundaryLocal:yyyy-MM-dd HH:mm} (session zone) - the close before the end needs a tick before it.");
+         CancelOrdersAtSessionExit(localT.Date);   // [EXIT-CANCELS-ORDERS] first the orders, then the positions
+         if (_openPositions.Count == 0) return 0;
          // [SESSION-CLOSE-ONCE] the platform closes the session's positions once: a position the strategy opens after
          // its exit on session close (inside the ExitOnSessionCloseSeconds window) is neither closed again in that
          // window nor at that session's end; it is carried into the next session and closed by that session's exit on
@@ -1473,6 +1483,27 @@ namespace QuantroLean.NinjaShim
          if (closed > 0) _lastSessionEndCloseDate = localT.Date;   // also keeps the tick-driven close at the end out
          return closed;
       }
+
+      /// <summary>[EXIT-CANCELS-ORDERS] the exit on session close cancels every working order of a strategy with
+      /// IsExitOnSessionCloseStrategy before it closes the positions - entry limits and stops that live until
+      /// cancelled, the stop and target orders, also when the strategy is flat. Measured with a position (probe
+      /// sp28/sp28b, market replay realtime, NQ 1-minute bars, 08.-14.12.2026, platform 8.1.9.3: at end - 30 s every
+      /// working order Cancelled, then one market "Exit on session close"); the flat case is the platform's own
+      /// documentation of the switch ("cancel all strategy generated orders and close all open strategy positions").
+      /// Once per session: orders the strategy submits after the exit live on - in realtime the session's last bar
+      /// closes with the next session's first tick, and the orders it submits work in that session (sp28b; Historical
+      /// would cancel them too, sp28h). Runs at the first trade of the exit window (CloseSessionPositionsBeforeClose)
+      /// or, without one, at the first tick after the session end, before that tick can fill anything
+      /// (PumpTickCore).</summary>
+      private void CancelOrdersAtSessionExit(DateTime sessionDateLocal)
+      {
+         if (_lastSessionOrderCancelDate >= sessionDateLocal) return;
+         _lastSessionOrderCancelDate = sessionDateLocal;
+         foreach (var pl in _pendingLimits.ToArray())
+            if (ExitsOnSessionClose(pl.Owner, $"working order '{pl.SignalName}'", "[EXIT-CANCELS-ORDERS]"))
+               CancelOrder(pl.Owner ?? _hosted[0], pl.NtOrder, "exit on session close");
+      }
+      private DateTime _lastSessionOrderCancelDate = DateTime.MinValue;
 
       private double SessionClosePx(ShimPosition pos, double px, double bid, double ask)
       {
@@ -1488,19 +1519,24 @@ namespace QuantroLean.NinjaShim
       /// strategy (the managed path leaves ShimPosition.Owner null; a host runs exactly one strategy). No owner to
       /// ask is an error, never a silent default.</summary>
       private bool ClosesAtSessionEnd(ShimPosition pos)
+         => ExitsOnSessionClose(pos.Owner, $"position '{pos.SignalName}'", "[SESSION-CLOSE-GATE]");
+
+      /// <summary>IsExitOnSessionCloseStrategy of the strategy that owns a position or a working order: its own
+      /// owner, or else the single hosted strategy. No owner to ask, or an owner that is no strategy, is an error,
+      /// never a silent default.</summary>
+      private bool ExitsOnSessionClose(object owner, string what, string tag)
       {
-         var owner = pos.Owner;
          if (owner == null)
          {
             if (_hosted.Count != 1)
                throw new InvalidOperationException(
-                  $"[SESSION-CLOSE-GATE] position '{pos.SignalName}' has no owning strategy and the runtime hosts "
+                  $"{tag} {what} has no owning strategy and the runtime hosts "
                   + $"{_hosted.Count} - no strategy to ask for IsExitOnSessionCloseStrategy.");
             owner = _hosted[0];
          }
          if (owner is not NinjaTrader.NinjaScript.Strategies.Strategy strat)
             throw new InvalidOperationException(
-               $"[SESSION-CLOSE-GATE] the owner of position '{pos.SignalName}' is a {owner.GetType().Name}, "
+               $"{tag} the owner of {what} is a {owner.GetType().Name}, "
                + "not a strategy - no IsExitOnSessionCloseStrategy to ask.");
          return strat.IsExitOnSessionCloseStrategy;
       }
@@ -1723,13 +1759,22 @@ namespace QuantroLean.NinjaShim
              && AnyPositionClosesAtSessionEnd())
          {
             _lastSessionEndCloseDate = closeOnSessionRollover ? _anchorSessionDate : localT.Date;
-            TickDrivenSessionCloses += CloseSessionPositions(_lastTickTsBeforeSessionEnd, _lastTickPxBeforeSessionEnd,
-               _lastTickBidBeforeSessionEnd, _lastTickAskBeforeSessionEnd,
-               localT.Date.AddMinutes(SessionEndMinuteOfDay));
+            // [ROLLOVER-OWN-SESSION] on the rollover the session that ended is the anchor's: only positions entered
+            // before ITS end are closed (at its last price). A position the new session opened belongs to it and is
+            // held to that session's own exit (probe sp28b: an order from the last bar, filled in the first second of
+            // the new session, held to 22:59:30) - before, the new session's end was the boundary, and such a
+            // position was closed at once at the previous session's last price, its exit before its entry (corpus
+            // bot 3e7e3a7ff0b7: 10 of 212 trades, none since).
+            var boundary = closeOnSessionRollover ? _anchorSessionDate.AddMinutes(SessionEndMinuteOfDay)
+                                                  : localT.Date.AddMinutes(SessionEndMinuteOfDay);
+            int closed = CloseSessionPositions(_lastTickTsBeforeSessionEnd, _lastTickPxBeforeSessionEnd,
+               _lastTickBidBeforeSessionEnd, _lastTickAskBeforeSessionEnd, boundary);
+            TickDrivenSessionCloses += closed;
             // Reset the tracker so a stale value can't bleed across days.
             _lastTickTsBeforeSessionEnd = DateTime.MinValue;
             _anchorSessionDate = DateTime.MinValue;   // [STALE-ANCHOR-FIX]
-            return;
+            if (closed > 0) return;
+            // nothing of the ended session was open: this tick goes on like any other (tracking, stops, targets)
          }
 
          if (!isAtOrPastSessionEnd)
@@ -3517,7 +3562,7 @@ namespace QuantroLean.NinjaShim
          }
       }
 
-      public void CancelOrder(NinjaScriptBase from, Order order)
+      public void CancelOrder(NinjaScriptBase from, Order order, string why = "by the strategy")
       {
          if (order == null) return;
          for (int i = _pendingLimits.Count - 1; i >= 0; i--)
@@ -3525,7 +3570,7 @@ namespace QuantroLean.NinjaShim
             {
                var owner = _pendingLimits[i].Owner;
                bool raises = _pendingLimits[i].RaiseOrderEvents;
-               LimitJournal("cancel", Now, _pendingLimits[i].IsLong, _pendingLimits[i].LimitPrice, _pendingLimits[i].SignalName, "by the strategy", from);
+               LimitJournal("cancel", Now, _pendingLimits[i].IsLong, _pendingLimits[i].LimitPrice, _pendingLimits[i].SignalName, why, from);
                _pendingLimits.RemoveAt(i);
                order.OrderState = OrderState.Cancelled;
                CancelPriceOrder(owner, order, raises);   // [MANAGED-ORDER-EVENTS] the cancel sequence
