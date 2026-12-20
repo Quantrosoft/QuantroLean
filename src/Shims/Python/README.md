@@ -21,7 +21,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -215,6 +215,13 @@ that a file's own call runs on that bundle, and takes trades and equity from the
 `QL_ZIP_REFERENCE` set to the site folder of an original zipline-reloaded install it runs the original instead, and
 with `QL_ZIP_SITE` the shim runs on that site's other packages, so the two runs differ in zipline only (details in
 its docstring: [ZIP-ASSETS], [ZIP-BARS], [ZIP-RUNS], [ZIP-FILLS]).
+`quantrolean_shims/run_jesse.py` (same arguments, plus `--timeframe`, default 4h, and `--days`) runs each jesse
+Strategy subclass of a file through `jesse.research.backtest` on one route (Binance Perpetual Futures, the file's
+crypto symbol as `<BASE>-USDT`, starting balance 10000, leverage 1) with the corpus 1-minute bars as candles and data
+routes for the other timeframes the file asks `get_candles` for; the equity drawdown is measured by replaying the
+trades' executed orders on the 1-minute bars (details in its docstring: [JESSE-ROUTE], [JESSE-DATA-ROUTES],
+[JESSE-CANDLES], [JESSE-EQUITY-DD]). QuantroLean's own `jesse` package is not written yet: until it is, the worker
+runs only with `QL_JESSE_REFERENCE` set to the site folder of an original jesse install.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
