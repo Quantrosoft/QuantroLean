@@ -44,6 +44,9 @@ account.
 - post-only limits that would take, and reduce-only orders that would open or grow a position, are Rejected; a
   reduce-only order bigger than the position is cut down to it (OrderUpdated) before it fills;
 - GTD orders expire at the first data point at or after their expire time;
+- [CONTRACT-DATES] an order on an expiring instrument before its activation or after its expiration is Rejected;
+  [CONTRACT-EXPIRY] at the expiration the venue cancels the instrument's open orders and closes its open positions
+  with a reduce-only MARKET order that only reaches the cache (the fill reaches the position and the strategy);
 - bracket children wait for the entry fill (then Accepted, after the fill and position events); OUO / OCO: a fill or
   cancel of one cancels the others; a canceled parent cancels its waiting children, whose events carry new venue order
   ids while the order objects keep none;
@@ -68,18 +71,21 @@ from nautilus_trader.accounting.error import AccountBalanceNegative
 from nautilus_trader.accounting.factory import AccountFactory
 from nautilus_trader.backtest.models import FillModel, MakerTakerFeeModel
 from nautilus_trader.common.component import Logger
+from nautilus_trader.core.datetime import unix_nanos_to_dt, unix_nanos_to_iso8601
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.book import OrderBook
-from nautilus_trader.model.enums import (AccountType, BookType, ContingencyType, LiquiditySide, OmsType, OrderSide,
-                                         OrderStatus, OrderType, PriceType, TimeInForce, TrailingOffsetType,
-                                         TriggerType)
+from nautilus_trader.model.enums import (AccountType, BookType, ContingencyType, LiquiditySide, OmsType, OptionKind,
+                                         OrderSide, OrderStatus, OrderType, PriceType, TimeInForce,
+                                         TrailingOffsetType, TriggerType)
 from nautilus_trader.model.events.account import AccountState
 from nautilus_trader.model.events.order import (OrderAccepted, OrderCanceled, OrderCancelRejected, OrderExpired,
                                                  OrderFilled, OrderModifyRejected, OrderRejected, OrderTriggered,
                                                  OrderUpdated)
-from nautilus_trader.model.identifiers import AccountId, PositionId, TradeId, VenueOrderId
-from nautilus_trader.model.instruments import Equity
+from nautilus_trader.model.identifiers import (AccountId, ClientOrderId, InstrumentId, PositionId, Symbol, TradeId,
+                                                VenueOrderId)
+from nautilus_trader.model.instruments import BinaryOption, Equity, OptionContract
 from nautilus_trader.model.objects import AccountBalance, MarginBalance, Money, Price, Quantity
+from nautilus_trader.model.orders.base import MarketOrder
 
 S = OrderStatus
 _RESTING = {S.ACCEPTED, S.TRIGGERED, S.PENDING_UPDATE, S.PENDING_CANCEL, S.PARTIALLY_FILLED}
@@ -100,7 +106,7 @@ def _enum(cls, value):
 class _Book:
     """the top of book of one instrument, its resting and waiting orders and its id counters"""
     __slots__ = ("inst", "raw_id", "bid", "ask", "bid_size", "ask_size", "last", "orders", "held", "n_orders",
-                 "n_trades", "tick", "inc", "depth", "core_bid", "core_ask", "in_pass")
+                 "n_trades", "n_positions", "tick", "inc", "depth", "core_bid", "core_ask", "in_pass")
 
     def __init__(self, inst, raw_id: int, book_type=BookType.L1_MBP):
         self.inst = inst
@@ -119,6 +125,7 @@ class _Book:
         self.held = {}       # parent client order id -> children waiting for the parent's fill
         self.n_orders = 0
         self.n_trades = 0
+        self.n_positions = 0   # [HEDGE-IDS] hedging position ids made so far
         self.inc = inst.price_increment
         self.tick = float(inst.price_increment)
 
@@ -164,7 +171,7 @@ class SimulatedExchange:
         self._trader_id = None
         self._total = {}
         self._locks = {}   # instrument id -> {currency: raw locked} ([CASH-LOCK])
-        self._hedge_count = 0
+        self._generated_positions = {}   # strategy id -> generated hedging position ids so far (spec80)
 
     def __repr__(self) -> str:
         return f"SimulatedExchange(id={self.id}, oms_type={self.oms_type.name}, account_type={self.account_type.name})"
@@ -378,10 +385,18 @@ class SimulatedExchange:
             for cur, d in deltas.items():
                 self._total[cur] = self._total.get(cur, Decimal(0)) + d
             return None
+        elif isinstance(inst, (OptionContract, BinaryOption)):
+            # [OPTION-PREMIUM] measured (optacct probe, spec79): on a margin account an option or a binary option
+            # pays its premium like a cash fill - a buy takes quantity x price x multiplier, a sell adds it; no
+            # realized pnl reaches the balance
+            notional = qty.as_decimal() * px.as_decimal() * Decimal(str(inst.multiplier))
+            cur = inst.quote_currency
+            self._total[cur] = self._total.get(cur, Decimal(0)) + (-notional if order.side == OrderSide.BUY
+                                                                   else notional)
         else:
             account = self._cache.account(self.account_id)
             position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
-                else (self._cache.position(order.position_id) if order.position_id is not None else None)
+                else self._hedge_position(order)
             if position is not None and not position.is_closed and account is not None:
                 fill = _FillView(order.side, qty, px)
                 for pnl in account.calculate_pnls(inst, fill, position):
@@ -400,13 +415,27 @@ class SimulatedExchange:
         h = hashlib.blake2b(f"{self.id}|{book.inst.id}|{ts}|{book.n_trades}".encode(), digest_size=8).hexdigest()
         return TradeId(f"T-{h}-{book.n_trades:03d}")
 
-    def _position_id(self, book, order):
-        if self.oms_type == OmsType.NETTING:
-            return PositionId(f"{order.instrument_id}-{order.strategy_id}")
+    def _hedge_order_position_id(self, order):
+        """the position a hedging order works on: its own, else the one given to submit_order"""
         if order.position_id is not None:
             return order.position_id
-        self._hedge_count += 1
-        return PositionId(f"{order.instrument_id}-{order.strategy_id}-{self._hedge_count:03d}")
+        return self._cache.position_id(order.client_order_id)
+
+    def _hedge_position(self, order):
+        pid = self._hedge_order_position_id(order)
+        return self._cache.position(pid) if pid is not None else None
+
+    def _position_id(self, book, order):
+        """[HEDGE-IDS] measured (hedgeid probe, spec81): netting '<instrument>-<strategy>'; hedging the order's
+        position (or the one given to submit_order), else a new '<venue>-<instrument raw id>-<nnn>' counted per
+        instrument"""
+        if self.oms_type == OmsType.NETTING:
+            return PositionId(f"{order.instrument_id}-{order.strategy_id}")
+        pid = self._hedge_order_position_id(order)
+        if pid is not None:
+            return pid
+        book.n_positions += 1
+        return PositionId(f"{self.id}-{book.raw_id}-{book.n_positions:03d}")
 
     # -- events
     def _ids(self, order) -> tuple:
@@ -524,6 +553,8 @@ class SimulatedExchange:
         if book is None:
             self._reject(order, f"Instrument {order.instrument_id} not found", ts)
             return
+        if not self._contract_live(book, order, ts):
+            return
         if order.time_in_force == TimeInForce.GTD and not self.support_gtd_orders:
             self._reject(order, "GTD orders not supported", ts)
             return
@@ -535,7 +566,7 @@ class SimulatedExchange:
             if self.oms_type == OmsType.NETTING:
                 position = self._cache.position(PositionId(f"{order.instrument_id}-{order.strategy_id}"))
             else:
-                position = self._cache.position(order.position_id) if order.position_id is not None else None
+                position = self._hedge_position(order)
             if position is None or not position.is_long or position.quantity < order.quantity:
                 self._reject(order, f"SHORT SELLING not permitted on a CASH account with position {position!r} "
                                     f"and order {order!r}", ts)
@@ -595,9 +626,141 @@ class SimulatedExchange:
         self._accept(book, order, ts)
         self._match_one(book, order, ts)
 
+    @staticmethod
+    def _contract_dates(inst) -> tuple:
+        """(activation_ns, expiration_ns) of an expiring instrument (futures, options), else (None, None); a binary
+        option has neither check nor expiration (measured, expkinds / expclose probes, spec79)"""
+        if isinstance(inst, BinaryOption):
+            return None, None
+        act = getattr(inst, "activation_ns", None)
+        exp = getattr(inst, "expiration_ns", None)
+        if not isinstance(exp, int) or exp <= 0:
+            return None, None
+        return (act if isinstance(act, int) else None), exp
+
+    def _contract_live(self, book, order, ts: int) -> bool:
+        """[CONTRACT-DATES] measured (spec77): an order before the activation or after the expiration is Rejected
+        (at either time itself it is taken)"""
+        act, exp = self._contract_dates(book.inst)
+        if exp is None:
+            return True
+        iid = book.inst.id
+        if act is not None and ts < act:
+            self._reject(order, f"Contract {iid} not yet active, activation {unix_nanos_to_iso8601(act)}", ts)
+            return False
+        if ts > exp:
+            self._reject(order, f"Contract {iid} has expired, expiration {unix_nanos_to_iso8601(exp)}", ts)
+            return False
+        return True
+
+    def expirations(self) -> list:
+        """(expiration_ns, instrument id) of the expiring instruments of this venue"""
+        out = []
+        for iid, book in self._books.items():
+            exp = self._contract_dates(book.inst)[1]
+            if exp is not None:
+                out.append((exp, iid))
+        return out
+
+    def expire_instrument(self, instrument_id, ts: int) -> None:
+        """[CONTRACT-EXPIRY] measured (spec77): at the expiration time (once the data or the run end reach it) the
+        venue cancels the instrument's open orders in the order they rest, then closes each open position with a
+        reduce-only GTC MARKET order 'EXPIRATION-LEG-<uuid>' tagged EXPIRATION_<venue>_CLOSE that only enters the
+        cache (it stays INITIALIZED): a TAKER fill at the bid (long) or the ask (short) under a new venue order id
+        reaches the strategy and closes the position; nothing happens without orders or positions"""
+        book = self._books.get(instrument_id)
+        if book is None:
+            return
+        for order in list(book.orders):
+            if not order.is_closed:
+                self._cancel(book, order, ts)
+        if isinstance(book.inst, OptionContract):
+            for position in list(self._cache.positions_open(instrument_id=instrument_id)):
+                self._expire_option(book, position, ts)
+            return
+        for position in list(self._cache.positions_open(instrument_id=instrument_id)):
+            long = position.is_long
+            px = book.bid if long else book.ask
+            if px is None:
+                continue
+            order = MarketOrder(self._trader_id, position.strategy_id, instrument_id,
+                                ClientOrderId(f"EXPIRATION-LEG-{UUID4()}"), OrderSide.SELL if long else OrderSide.BUY,
+                                position.quantity, UUID4(), ts, time_in_force=TimeInForce.GTC, reduce_only=True,
+                                tags=[f"EXPIRATION_{self.id}_CLOSE"])
+            self._cache.add_order(order, position.id)
+            order.position_id = position.id   # the fill closes this position (hedging included)
+            self._fill(book, order, px, position.quantity, LiquiditySide.TAKER, ts)
+
+    def _expire_option(self, book, position, ts: int) -> None:
+        """[OPTION-EXPIRY] measured (optex probe, spec80): an open option position at its expiration needs the
+        underlying '<underlying>.<this venue>' (else the error 'No underlying instrument') and its last price from
+        trade ticks or bars (else 'No underlying price'; both keep the position open). In the money (a call above,
+        a put below the strike) a MARKET '<venue>-LEG-EX-<8 hex>-CLOSE' (reduce-only, tag
+        EXPIRATION_<venue>_PHYSICAL_CLOSE) closes the option at 0 and '...-OPEN' (tag EXPIRATION_<venue>_PHYSICAL_OPEN)
+        takes quantity x multiplier of the underlying at the strike: a long call and a short put buy, a short call
+        and a long put sell. Otherwise (at the strike too) '<venue>-LEG-OTM-<8 hex>' (tag EXPIRATION_<venue>_OTM)
+        closes it at 0. Each order is accepted (all accepts first) and then filled as a TAKER; its venue order id
+        and trade id are its client order id; the strategy is the position's; a hedging underlying position gets a
+        generated id P-<yyyymmdd>-<hhmmss>-<trader tag>-<strategy tag>-<n>"""
+        inst = book.inst
+        under_id = InstrumentId(Symbol(str(inst.underlying)), self.id)
+        under = self._cache.instrument(under_id)
+        log = Logger(f"OrderMatchingEngine({self.id})")
+        if under is None:
+            log.error(f"No underlying instrument for option {inst.id}")
+            return
+        ub = self._books.get(under_id)
+        last = ub.last if ub is not None else None
+        if last is None:
+            log.error(f"No underlying price for option {inst.id}")
+            return
+        long = position.is_long
+        strike = inst.strike_price.as_double()
+        itm = last.as_double() > strike if inst.option_kind == OptionKind.CALL else last.as_double() < strike
+        tag = str(UUID4())[:8]
+        close_side = OrderSide.SELL if long else OrderSide.BUY
+
+        def market(iid, cid, side, qty, reduce_only, label):
+            o = MarketOrder(self._trader_id, position.strategy_id, iid, ClientOrderId(cid), side, qty, UUID4(), ts,
+                            time_in_force=TimeInForce.GTC, reduce_only=reduce_only,
+                            tags=[f"EXPIRATION_{self.id}_{label}"])
+            return o
+
+        legs = []
+        if itm:
+            close = market(inst.id, f"{self.id}-LEG-EX-{tag}-CLOSE", close_side, position.quantity, True,
+                           "PHYSICAL_CLOSE")
+            buy = long == (inst.option_kind == OptionKind.CALL)
+            qty = Quantity.from_str(str(float(position.quantity) * float(inst.multiplier)))
+            open_ = market(under_id, f"{self.id}-LEG-EX-{tag}-OPEN", OrderSide.BUY if buy else OrderSide.SELL, qty,
+                           False, "PHYSICAL_OPEN")
+            legs = [(book, close, Price(0, inst.price_precision), position.id),
+                    (ub, open_, inst.strike_price, None)]
+        else:
+            close = market(inst.id, f"{self.id}-LEG-OTM-{tag}", close_side, position.quantity, True, "OTM")
+            legs = [(book, close, Price(0, inst.price_precision), position.id)]
+        for leg_book, order, _px, pid in legs:
+            if pid is None and self.oms_type == OmsType.HEDGING:
+                pid = self._generated_position_id(position.strategy_id, ts)
+            self._cache.add_order(order, pid)
+            order.position_id = pid
+        for leg_book, order, _px, _pid in legs:
+            self._emit(OrderAccepted(*self._ids(order), VenueOrderId(order.client_order_id.value), self.account_id,
+                                     UUID4(), ts, ts), ts)
+        for leg_book, order, px, _pid in legs:
+            self._fill(leg_book, order, px, order.quantity, LiquiditySide.TAKER, ts,
+                       trade_id=TradeId(order.client_order_id.value))
+
+    def _generated_position_id(self, strategy_id, ts: int) -> PositionId:
+        """the position id the original generates for a fill without one on a hedging venue (spec80)"""
+        n = self._generated_positions.get(strategy_id, 0) + 1
+        self._generated_positions[strategy_id] = n
+        stamp = unix_nanos_to_dt(ts).strftime("%Y%m%d-%H%M%S")
+        return PositionId(f"P-{stamp}-{self._trader_id.get_tag()}-{strategy_id.get_tag()}-{n}")
+
     def _would_increase(self, book, order) -> bool:
         position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
-            else (self._cache.position(order.position_id) if order.position_id is not None else None)
+            else self._hedge_position(order)
         if position is None or position.is_closed or position.quantity.as_double() == 0:
             return True
         return (position.is_long and order.side == OrderSide.BUY) or \
@@ -924,7 +1087,7 @@ class SimulatedExchange:
         if not (self.use_reduce_only and order.is_reduce_only):
             return
         position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
-            else (self._cache.position(order.position_id) if order.position_id is not None else None)
+            else self._hedge_position(order)
         if position is None or position.is_closed:
             self._cancel(book, order, ts) if order in book.orders else None
             return
@@ -932,7 +1095,7 @@ class SimulatedExchange:
             new_qty = Quantity.from_raw(order.filled_qty.raw + position.quantity.raw, order.quantity.precision)
             self._update(order, ts, new_qty, None, None)
 
-    def _fill(self, book, order, px, qty, liquidity, ts: int) -> None:
+    def _fill(self, book, order, px, qty, liquidity, ts: int, trade_id=None) -> None:
         inst = book.inst
         if order.venue_order_id is None:
             vid = self._venue_order_id(book)
@@ -947,7 +1110,8 @@ class SimulatedExchange:
         account = self._cache.account(self.account_id)
         if account is not None and not self.frozen_account:   # [ACCOUNT-COMMISSIONS] measured: the account sums
             account.update_commissions(commission)              # the fills' commissions, a frozen one none
-        fill = OrderFilled(*self._ids(order), vid, self.account_id, self._trade_id(book, ts), pid, order.side,
+        tid = trade_id if trade_id is not None else self._trade_id(book, ts)
+        fill = OrderFilled(*self._ids(order), vid, self.account_id, tid, pid, order.side,
                            order.order_type, qty, px, inst.quote_currency, commission, liquidity, UUID4(), ts, ts)
         if book.in_pass:   # [MATCH-CORE] measured (spec49, spec52): a fill in the pass moves that side's price
             if order.side == OrderSide.BUY:
@@ -959,7 +1123,15 @@ class SimulatedExchange:
         if self.account_type == AccountType.CASH:
             self._emit(fill, ts)   # [STATE-BEFORE-EVENT] the state sees the order filled (its lock gone)
         else:
+            flip = False
+            if self.oms_type == OmsType.NETTING:
+                position = self._cache.position(pid)
+                flip = position is not None and position.is_open and qty > position.quantity and \
+                    ((position.is_long and order.side == OrderSide.SELL) or
+                     (position.is_short and order.side == OrderSide.BUY))
             self._account_event(ts)
+            if flip:   # [FLIP-STATE] measured (hedgeid / flipfx probes, spec81): a netting flip makes a second state
+                self._account_event(ts)
             self._emit(fill)
         if order.order_type != OrderType.MARKET and order.status == S.FILLED:
             self._drop(book, order)
@@ -985,7 +1157,7 @@ class SimulatedExchange:
             self._books[iid] = _Book(book.inst, book.raw_id)
         self._total = {}
         self._locks = {}   # instrument id -> {currency: raw locked} ([CASH-LOCK])
-        self._hedge_count = 0
+        self._generated_positions = {}   # strategy id -> generated hedging position ids so far (spec80)
 
 
 class _FillView:

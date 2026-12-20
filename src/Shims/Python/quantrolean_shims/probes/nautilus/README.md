@@ -74,6 +74,11 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec73 | balance-below-zero stops with resting orders, a bypassed risk engine, a timer |
 | spec74 | risk engine on cash accounts against the free balance; submit_order with an order list |
 | spec76 | a second run() without reset after a normal run, after an account-error stop, streaming |
+| spec77 | a futures contract before its activation and across its expiration: rejections, cancels, the close order |
+| spec78 | Order.apply of each event kind to an INITIALIZED order; OrderTriggered per order type and status |
+| spec79 | margin balances of options, binary options and futures; the position seen in on_order_filled |
+| spec80 | option expiration: exercise and expiry out of the money, calls and puts, long and short, cash and hedging |
+| spec81 | hedging position ids, a close by position id, the account states of netting flips |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.

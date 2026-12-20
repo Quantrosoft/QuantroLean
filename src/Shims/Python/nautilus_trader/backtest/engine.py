@@ -137,6 +137,7 @@ class BacktestEngine:
         self._end_ns = 0
         self._started = False
         self._accounts_ready = False
+        self._expired = set()   # [CONTRACT-EXPIRY] instruments whose expiration was made
         self._disposed = False
 
     def _new_clock(self) -> TestClock:
@@ -449,6 +450,7 @@ class BacktestEngine:
         self._started = True
         venues = self._venues
         de_process = self._data_engine.process
+        expiries = self._pending_expiries()
         n = len(data)
         for i, d in enumerate(data):
             ts = d.ts_init
@@ -456,6 +458,8 @@ class BacktestEngine:
                 continue
             if ts > end_ns:
                 break
+            if expiries and expiries[0][0] <= ts:
+                self._run_expiries(expiries, ts)
             self._fire_timers(ts, inclusive=False)
             self._set_time(ts)
             t = type(d)
@@ -475,9 +479,33 @@ class BacktestEngine:
             if i + 1 >= n or data[i + 1].ts_init != ts:
                 self._fire_timers(ts, inclusive=True)
             self._iteration += 1
+        if expiries and expiries[0][0] <= end_ns:
+            self._run_expiries(expiries, end_ns)
         self._fire_timers(end_ns, inclusive=True)
         self._set_time(end_ns)
         self._end_ns = end_ns
+
+    def _pending_expiries(self) -> list:
+        """(expiration_ns, venue id, instrument id) of the venues' expiring instruments not yet expired and not
+        before the clock, in time order"""
+        now = self._clock.timestamp_ns()
+        out = [(exp, str(vid), iid) for vid, ex in self._venues.items() for exp, iid in ex.expirations()
+               if exp >= now and iid not in self._expired]
+        out.sort(key=lambda x: (x[0], x[1], str(x[2])))
+        return out
+
+    def _run_expiries(self, expiries: list, ts: int) -> None:
+        """[CONTRACT-EXPIRY] measured (spec77): an expiration at or before the next data point (or the run end) is
+        made at its own time, before that data point: the timers before it fire first"""
+        while expiries and expiries[0][0] <= ts:
+            exp, vid, iid = expiries.pop(0)
+            self._fire_timers(exp, inclusive=False)
+            self._set_time(exp)
+            self._expired.add(iid)
+            ex = self._venues.get(iid.venue)
+            if ex is not None:
+                ex.expire_instrument(iid, exp)
+                self._process_venues(exp)
 
     def end(self) -> None:
         if not self._started:
@@ -537,6 +565,7 @@ class BacktestEngine:
         for ex in self._venues.values():
             ex.reset()
         self._accounts_ready = False
+        self._expired = set()   # [CONTRACT-EXPIRY] instruments whose expiration was made
         for h in self._timer_queue:
             if type(h) is _IdleTimeEventHandler:
                 h.timer.queued = False

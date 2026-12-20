@@ -49,11 +49,12 @@ _LOCAL = {S.INITIALIZED, S.EMULATED, S.RELEASED}
 _LIVE = [S.SUBMITTED, S.ACCEPTED, S.TRIGGERED, S.PENDING_UPDATE, S.PENDING_CANCEL, S.PARTIALLY_FILLED]
 # [ORDER-STATES] status -> statuses an event may move it to
 _NEXT = {
+    # measured (spec78): a fill of an INITIALIZED order and a trigger of a SUBMITTED one are invalid
     S.INITIALIZED: {S.DENIED, S.EMULATED, S.RELEASED, S.SUBMITTED, S.REJECTED, S.ACCEPTED, S.CANCELED, S.EXPIRED,
-                    S.TRIGGERED, S.PARTIALLY_FILLED, S.FILLED},
+                    S.TRIGGERED},
     S.EMULATED: {S.CANCELED, S.EXPIRED, S.RELEASED, S.PENDING_UPDATE},
     S.RELEASED: {S.DENIED, S.SUBMITTED, S.CANCELED},
-    S.SUBMITTED: {S.PENDING_UPDATE, S.PENDING_CANCEL, S.REJECTED, S.CANCELED, S.ACCEPTED, S.TRIGGERED, S.EXPIRED,
+    S.SUBMITTED: {S.PENDING_UPDATE, S.PENDING_CANCEL, S.REJECTED, S.CANCELED, S.ACCEPTED, S.EXPIRED,
                   S.PARTIALLY_FILLED, S.FILLED},
     S.ACCEPTED: {S.REJECTED, S.PENDING_UPDATE, S.PENDING_CANCEL, S.CANCELED, S.TRIGGERED, S.EXPIRED,
                  S.PARTIALLY_FILLED, S.FILLED, S.ACCEPTED},
@@ -410,6 +411,10 @@ class Order:
             new = _EVENT_STATUS.get(kind)
             if new is None:
                 raise ValueError(f"invalid `OrderEvent`, was {kind.__name__}")
+            if kind is OrderTriggered and self.order_type not in (OrderType.STOP_LIMIT, OrderType.TRAILING_STOP_LIMIT,
+                                                                  OrderType.LIMIT_IF_TOUCHED):
+                # measured (spec78): checked before the status, in every status
+                raise ValueError("can only trigger STOP_LIMIT, TRAILING_STOP_LIMIT, and LIMIT_IF_TOUCHED orders")
             self._move(new)
             if kind is OrderSubmitted:
                 self.account_id = event.account_id

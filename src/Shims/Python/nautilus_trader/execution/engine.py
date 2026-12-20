@@ -151,9 +151,12 @@ class ExecutionEngine(Component):
             account_hook = None
         if account_hook is not None:
             account_hook()
+        # measured (optacct probe, spec79): the position is up to date when the strategy gets the fill; its event
+        # comes after the fill's
+        positions = self._position_fill(order, event) if type(event) is OrderFilled else ()
         self._msgbus.publish(f"events.order.{event.strategy_id}", event)
-        if type(event) is OrderFilled:
-            self._position_fill(order, event)
+        for position_event in positions:
+            self._publish_position(position_event)
 
     def apply_fill(self, fill) -> None:
         """[BALANCE-NEGATIVE] measured (spec53): a fill that drives a cash balance below zero reaches the order and
@@ -172,10 +175,12 @@ class ExecutionEngine(Component):
         ex = self._exchange(fill.instrument_id)
         return ex.oms_type if ex is not None else OmsType.NETTING
 
-    def _position_fill(self, order, fill) -> None:
+    def _position_fill(self, order, fill) -> list:
+        """the fill into its position (cache first); returns the position events to send after the fill's"""
         inst = self._cache.instrument(fill.instrument_id)
         if inst is None:
-            return
+            return []
+        events = []
         pid = fill.position_id
         position = self._cache.position(pid) if pid is not None else None
         ts = fill.ts_event
@@ -184,8 +189,8 @@ class ExecutionEngine(Component):
                 self._cache.snapshot_position(position)
             position = Position(inst, fill)
             self._cache.add_position(position, self._oms(fill))
-            self._publish_position(PositionOpened.create(position, fill, UUID4(), ts))
-            return
+            events.append(PositionOpened.create(position, fill, UUID4(), ts))
+            return events
         closing = (position.is_long and fill.order_side == OrderSide.SELL) or \
                   (position.is_short and fill.order_side == OrderSide.BUY)
         if closing and fill.last_qty > position.quantity and self._oms(fill) == OmsType.NETTING:
@@ -198,18 +203,19 @@ class ExecutionEngine(Component):
             f1, f2 = _split(fill, closed, c1), _split(fill, opened, c2)
             position.apply(f1)
             self._cache.update_position(position)
-            self._publish_position(PositionClosed.create(position, f1, UUID4(), ts))
+            events.append(PositionClosed.create(position, f1, UUID4(), ts))
             self._cache.snapshot_position(position)
             new = Position(inst, f2)
             self._cache.add_position(new, self._oms(fill))
-            self._publish_position(PositionOpened.create(new, f2, UUID4(), ts))
-            return
+            events.append(PositionOpened.create(new, f2, UUID4(), ts))
+            return events
         position.apply(fill)
         self._cache.update_position(position)
         if position.is_closed:
-            self._publish_position(PositionClosed.create(position, fill, UUID4(), ts))
+            events.append(PositionClosed.create(position, fill, UUID4(), ts))
         else:
-            self._publish_position(PositionChanged.create(position, fill, UUID4(), ts))
+            events.append(PositionChanged.create(position, fill, UUID4(), ts))
+        return events
 
     def _reset(self):
         self.command_count = self.event_count = 0
