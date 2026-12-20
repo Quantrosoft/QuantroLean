@@ -908,6 +908,14 @@ namespace QuantroLean.NinjaShim
 
       public bool ExitTriggerAtBbo { get; internal set; } = false;
 
+      /// <summary>[BAR-OPEN-FILL] the ticks are the paths of 1-minute bars (tools/BotCorpus/lean_ticks.py: open at the
+      /// minute's first millisecond, then low/high, high/low, close at its last millisecond). Inside a bar the path
+      /// stands for the prices the minute traded, so a level it crosses fills at the level; from one bar's close to the
+      /// next bar's open nothing traded in between, so an order the open jumps across fills at the open - as the
+      /// platform's backtest on bars fills a gap, and as consecutive real ticks do. Default false: every crossing
+      /// fills at the level (real tick data are not marked this way).</summary>
+      public bool BarPathTicks { get; internal set; } = false;
+
       public bool EmulateFormingBar { get; internal set; } = false;
 
       public bool HostedIndicatorsFollowStrategyCalculate { get; internal set; } = false;
@@ -1138,6 +1146,8 @@ namespace QuantroLean.NinjaShim
             var etl = ToSessionLocal(t.Ts);
             var td  = etl.TimeOfDay.TotalMinutes >= 18 * 60 ? etl.Date.AddDays(1) : etl.Date;
             _eventOpensSession = _curSessionTradeDate != DateTime.MinValue && td != _curSessionTradeDate;
+            // [BAR-OPEN-FILL] the open of a bar path is a jump from the previous bar's close as well
+            _eventJumps = _eventOpensSession || (BarPathTicks && t.Ts.Ticks % TimeSpan.TicksPerMinute == 0);
          }
          FlushDeferredOrderEvents();
 
@@ -1483,6 +1493,9 @@ namespace QuantroLean.NinjaShim
       /// above the opening minute's high (25.11.2026: a limit at 717.75 from the day before, the session opened at
       /// 704.32 in the minute 703.33 - 704.79), each stopped out at once 8 ticks below it.</summary>
       private bool     _eventOpensSession;
+      /// <summary>[SESSION-OPEN-FILL] / [BAR-OPEN-FILL] no trade happened between the previous event's price and this
+      /// event's: a resting order this event jumps across fills at this event's price, not at its level.</summary>
+      private bool     _eventJumps;
       private int      _closesThisTick;         // DispatchBarClose counter per tick
 
       public DateTime ToSessionLocal(DateTime utcTs)
@@ -1886,8 +1899,8 @@ namespace QuantroLean.NinjaShim
                // exits outside their minute bar, all of them better than the market (trade 1009: a short's stop
                // filled at 281.36 in the bar 284.015 - 284.641), and showed Calmar 39.55 / Sharpe 13.00 / Sortino
                // 77.51 for the year.
-               // [SESSION-OPEN-FILL] across the closed market nothing traded at the level: the opening price fills
-               bool crossedHere = !_eventOpensSession && (pos.IsLong ? prevTrigPx > slPx : prevTrigPx < slPx);
+               // [SESSION-OPEN-FILL] [BAR-OPEN-FILL] nothing traded between the previous price and this one: this price fills
+               bool crossedHere = !_eventJumps && (pos.IsLong ? prevTrigPx > slPx : prevTrigPx < slPx);
                reason = slReason; exitPx = crossedHere ? slPx : trigPx;
             }
             else if (pos.IsLong ? (tpLive && trigPx >= tpPx) : (tpLive && trigPx <= tpPx))
@@ -1896,7 +1909,7 @@ namespace QuantroLean.NinjaShim
                // marketable limit: it fills at this event's price, not at its worse limit (UnmanagedOCOBracketExample
                // with [UNMANAGED-STOP-ENTRY]: 26 of 109 targets booked outside their minute bar, a long's target
                // at 666.48 in the bar 678.08 - 679.13).
-               bool crossedHere = !_eventOpensSession && (pos.IsLong ? prevTrigPx < tpPx : prevTrigPx > tpPx);
+               bool crossedHere = !_eventJumps && (pos.IsLong ? prevTrigPx < tpPx : prevTrigPx > tpPx);
                reason = tpReason; exitPx = crossedHere ? tpPx : trigPx;
             }
             if (reason != null)
@@ -3030,6 +3043,11 @@ namespace QuantroLean.NinjaShim
                    && w.IsMit == isMit
                    && w.RequestedSignal == reqSig)
                {
+                  // [CHANGE-PENDING-ENTRY] a new price is checked like a new order ([LIMIT-FILL-TRADED]): moved
+                  // through the market it fills at the market. Measured 20.12.2026: SampleRoundToTickSize submits
+                  // EnterShortLimit(SMA) on every bar; with the SMA below the market its short filled at the limit
+                  // 683.65 in the minute 683.88-684.61 (14 entries off their bar, EMAPullback 4)
+                  if (Math.Abs(w.LimitPrice - limitPrice) > TickSizeEpsilon) w.LastEventPx = double.NaN;
                   w.LimitPrice = limitPrice;
                   w.Quantity = qty;
                   w.SubmitBar = ClosedBarIndex;
@@ -3151,10 +3169,9 @@ namespace QuantroLean.NinjaShim
             // only: there [NEXT-EVENT-FILL] (CheckMarketableLimits) decides a marketable limit, as measured. Found on
             // the corpus file CloseEMACrossStrat (9a1452dcbcf5: EnterShortLimit at Low[0] + 2 ticks, i.e. below the
             // market): 3480 of 12922 entries outside their minute bar, e.g. a short filled at 731.71 at 09:30:20 ET
-            // while the bar traded 739.03-740.43. A jump from one bar's close to the next bar's open across a
-            // resting limit still fills at the limit (the tick carries no bar-open mark), as [STOP-FILL-TRADED];
-            // a jump across a closed session fills at the opening price ([SESSION-OPEN-FILL]).
-            bool firstCheck = double.IsNaN(pl.LastEventPx) || _eventOpensSession;   // [SESSION-OPEN-FILL]
+            // while the bar traded 739.03-740.43. A jump across a resting limit fills at the price after the jump: at
+            // a session's open ([SESSION-OPEN-FILL]) and, with BarPathTicks, at a bar's open ([BAR-OPEN-FILL]).
+            bool firstCheck = double.IsNaN(pl.LastEventPx) || _eventJumps;   // [SESSION-OPEN-FILL] [BAR-OPEN-FILL]
             if (eventPx > 0) pl.LastEventPx = eventPx;
             if (!hit) continue;
             if (!Nt8SecondGrid && firstCheck && eventPx > 0)
@@ -3781,6 +3798,20 @@ namespace QuantroLean.NinjaShim
          double prevStop = order.StopPrice;
          order.Quantity = qty; order.LimitPrice = limit; order.StopPrice = stop;
          bool matched = false;
+         // [CHANGE-PENDING-ENTRY] a working entry order (limit, stop or MIT entry waiting in _pendingLimits) takes the
+         // new price and quantity: its stop price for a stop / MIT entry, its limit price otherwise, as the order was
+         // submitted. Until 20.12.2026 only position stops and targets followed ChangeOrder; an entry kept working at
+         // its old price while the strategy's order object showed the new one. A new price is checked like a new
+         // order ([LIMIT-FILL-TRADED]): moved through the market it fills at the market.
+         foreach (var pl in _pendingLimits)
+         {
+            if (!ReferenceEquals(pl.NtOrder, order)) continue;
+            double px = pl.IsStop || pl.IsMit ? stop : limit;
+            if (px > 0 && Math.Abs(pl.LimitPrice - px) > TickSizeEpsilon) { pl.LimitPrice = px; pl.LastEventPx = double.NaN; }
+            if (qty > 0) pl.Quantity = qty;
+            matched = pl.RaiseOrderEvents;
+            break;
+         }
          foreach (var pos in _openPositions.Values)
          {
             // 🔴 Record BEFORE overwriting — afterwards `pos.StopLossPx` is

@@ -148,7 +148,10 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        "round-order-prices": "true", "duplicate-series": "true",
                        # [MIRROR-FILLS] Lean books every order at the strategy's fill price (the platform's rules: a
                        # limit at its limit, a stop at its stop); Lean's own fill took the tick after it
-                       "mirror-strategy-fills": "true"},
+                       "mirror-strategy-fills": "true",
+                       # [BAR-OPEN-FILL] the ticks are lean_ticks.py's paths of the corpus minute bars: an order a
+                       # bar's open jumps across fills at the open, not at its level
+                       "bar-path-ticks": "true"},
     }
     if args.market_replay:
         # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real
