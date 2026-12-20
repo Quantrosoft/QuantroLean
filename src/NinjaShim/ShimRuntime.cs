@@ -88,6 +88,9 @@ namespace QuantroLean.NinjaShim
       public double   PendingTargetPx = double.NaN;
       public DateTime PendingTargetActiveTs;
       public DateTime StopTriggerTs = DateTime.MinValue;
+      /// <summary>[STOP-FILL-TRADED] the trigger price of the last event this position's stop was checked on
+      /// (NaN before the first: the entry price stands in).</summary>
+      public double   LastTrigPx = double.NaN;
       public NinjaTrader.Cbi.Order PendingExitOrder;
 
       /// <summary>SetTrailStop: the stop follows the price at this distance (NaN = no trailing stop).</summary>
@@ -1847,17 +1850,36 @@ namespace QuantroLean.NinjaShim
             if (!double.IsNaN(pos.OrderLimitPx) && (pos.IsLong ? pos.OrderLimitPx < tpPx : pos.OrderLimitPx > tpPx))
             { tpPx = pos.OrderLimitPx; tpReason = "Limit"; }
             bool stopHit = pos.IsLong ? (slLive && trigPx <= slPx) : (slLive && trigPx >= slPx);
+            // [STOP-FILL-TRADED] the price before this event, for this position: the stop level is a price that
+            // traded only when the market crossed it between that price and this event's
+            double prevTrigPx = double.IsNaN(pos.LastTrigPx) ? pos.EntryPrice : pos.LastTrigPx;
+            if (trigPx > 0) pos.LastTrigPx = trigPx;
             if (stopHit)
             {
                // [NEXT-EVENT-FILL] on the grid the stop is only TRIGGERED here; its market order fills on
                // the next market data event at that event's price (FillTriggeredStops). Off the grid the
                // level is booked at once, as before.
                if (Nt8SecondGrid) { pos.StopTriggerTs = t.Ts; continue; }
-               reason = slReason; exitPx = slPx;
+               // [STOP-FILL-TRADED] Off the grid the level is booked only when the market came from the safe side
+               // of it (it crossed the level between the price before and this event). A stop that was already
+               // beyond the market when this event came - placed or moved there by the strategy (SetStopLoss at a
+               // price through the market, a breakeven stop above a falling price) - is a market order: it fills
+               // at this event's price. Until 20.12.2026 the level was booked in that case too, a price outside the
+               // traded range: corpus bot MNQ_MES_FlagStrategy (6a0d99a674aa, run nt8_r) had 652 of its 769 stop
+               // exits outside their minute bar, all of them better than the market (trade 1009: a short's stop
+               // filled at 281.36 in the bar 284.015 - 284.641), and showed Calmar 39.55 / Sharpe 13.00 / Sortino
+               // 77.51 for the year.
+               bool crossedHere = pos.IsLong ? prevTrigPx > slPx : prevTrigPx < slPx;
+               reason = slReason; exitPx = crossedHere ? slPx : trigPx;
             }
             else if (pos.IsLong ? (tpLive && trigPx >= tpPx) : (tpLive && trigPx <= tpPx))
             {
-               reason = tpReason; exitPx = tpPx;
+               // [STOP-FILL-TRADED] likewise a target already through the market when this event came is a
+               // marketable limit: it fills at this event's price, not at its worse limit (UnmanagedOCOBracketExample
+               // with [UNMANAGED-STOP-ENTRY]: 26 of 109 targets booked outside their minute bar, a long's target
+               // at 666.48 in the bar 678.08 - 679.13).
+               bool crossedHere = pos.IsLong ? prevTrigPx < tpPx : prevTrigPx > tpPx;
+               reason = tpReason; exitPx = crossedHere ? tpPx : trigPx;
             }
             if (reason != null)
                BookExit(label, pos, reason, exitPx, t.Ts, ref slTpClose, ref nt8Exits);
@@ -3022,6 +3044,7 @@ namespace QuantroLean.NinjaShim
             Time        = ScriptTime(Now),
             IsLiveUntilCancelled = raiseOrderEvents || liveUntilCancelled,
          };
+         if (isStop && RejectStopEntryIfThroughMarket(from, ntOrder, isLong, limitPrice)) return ntOrder;
          var pl = new PendingLimit
          {
             SignalName = label, Bip = bip, IsLong = isLong, Quantity = qty,
@@ -3194,6 +3217,7 @@ namespace QuantroLean.NinjaShim
             FireOrderUpdate(pl.Owner, pl.NtOrder, OrderState.Filled, fillPx, pl.Quantity);
             FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, pl.Quantity, pl.IsLong);
             if (mpChanged) RaiseHostedPositionUpdates(net, lastEntry, newMp);
+            CancelOcoSiblings(pl.NtOrder, "oco: " + pl.SignalName + " filled");   // [OCO-ENTRIES]
             return;
          }
          if (ManagedOrderEvents && !pl.RaiseOrderEvents)
@@ -3779,6 +3803,64 @@ namespace QuantroLean.NinjaShim
       /// <summary>[STOP-CHANGE-REJECT] counter for the host's end line.</summary>
       public int StopChangesRejected { get; private set; }
 
+      /// <summary>[STOP-ENTRY-REJECT] In real time (market replay, live) the platform rejects a stop entry whose stop
+      /// price lies on the wrong side of the market, and a strategy with RealtimeErrorHandling StopCancelClose (the
+      /// default) then cancels its working orders, closes its position and ends. Measured on the platform (probe sp28,
+      /// Market Replay Playback101, NQ ##-## 1 min, platform 8.1.9.3, 10.12.2026 00:00:00 local): C_LongStop, stop
+      /// 26928.25 after the open gapped to 27038.5, state Rejected, native error "Buy stop or buy stop limit orders
+      /// can't be placed below the market.", then "Strategy has sent cancel requests, attempted to close the position
+      /// and terminated itself." and B_LongLimit Cancelled (the platform's log of the probe). The side test is
+      /// the one of [STOP-CHANGE-REJECT] (a buy stop at or below the ask, a sell stop at or above the bid); the sell
+      /// side's text is the buy side's mirrored, not measured. The closing order carries the name the platform gave its
+      /// own closing order in sp28 (side finding 4, "Close position"); its name after a rejection is not measured, the
+      /// position in sp28 was flat. Historical runs (the Strategy Analyzer) are left as they were: such a stop fills
+      /// at the first trade at or through it.</summary>
+      private bool RejectStopEntryIfThroughMarket(NinjaScriptBase from, Order order, bool isLong, double stop)
+      {
+         if (!PlaybackMode && !LiveMode) return false;
+         double bid = Nt8SecondGrid ? GridBid : LastBid, ask = Nt8SecondGrid ? GridAsk : LastAsk;
+         if (bid <= 0 || ask <= 0) return false;
+         bool through = isLong ? stop <= ask + TickSizeEpsilon : stop >= bid - TickSizeEpsilon;
+         if (!through) return false;
+         string native = isLong ? "Buy stop or buy stop limit orders can't be placed below the market."
+                                : "Sell stop or sell stop limit orders can't be placed above the market.";
+         StopEntriesRejected++;
+         WriteLine?.Invoke($"[STOP-ENTRY-REJECT] {(isLong ? "L" : "S")} sig='{order.Name}' {Now:yyyy-MM-dd HH:mm:ss.ffffff} "
+                         + $"stop={stop:F2} book={bid}/{ask}: {native}");
+         FireOrderUpdate(from, order, OrderState.Rejected, 0, 0, ErrorCode.OrderRejected, native);
+         if (from is NinjaTrader.NinjaScript.Strategies.Strategy strat
+             && strat.RealtimeErrorHandling == NinjaTrader.NinjaScript.Strategies.RealtimeErrorHandling.StopCancelClose)
+         {
+            WriteLine?.Invoke($"[STOP-ENTRY-REJECT] {from.Name}: StopCancelClose - working orders cancelled, the position "
+                            + "closed, the strategy ends");
+            CloseStrategy(from, "Close position");
+         }
+         return true;
+      }
+
+      /// <summary>[STOP-ENTRY-REJECT] counter for the host's end line.</summary>
+      public int StopEntriesRejected { get; private set; }
+
+      /// <summary>[OCO-ENTRIES] An order of an OCO group (the strategy's own non-empty oco id) that fills ends the other
+      /// working entry orders of that group: each is cancelled, with the platform's cancel sequence, after the fill's
+      /// own events. The exit orders of an unmanaged position (stop and target with one oco id) already end together
+      /// with their position.</summary>
+      private void CancelOcoSiblings(Order done, string why)
+      {
+         string oco = done?.Oco;
+         if (string.IsNullOrEmpty(oco)) return;
+         foreach (var w in _pendingLimits.ToArray())
+         {
+            if (ReferenceEquals(w.NtOrder, done) || w.NtOrder == null || w.NtOrder.Oco != oco) continue;
+            if (!_pendingLimits.Contains(w)) continue;   // gone in an event raised by an earlier sibling's cancel
+            OcoCancels++;
+            CancelOrder(w.Owner, w.NtOrder, why);
+         }
+      }
+
+      /// <summary>[OCO-ENTRIES] counter for the host's end line.</summary>
+      public int OcoCancels { get; private set; }
+
       // [NT8-SECOND-GRID] a changed stop/target is effective from its next whole second; until then
       // the OLD level is what the market can hit (NT8 processes the change with the next data second).
       // The stop trace records the change at once, as before - it documents the strategy's decision.
@@ -3846,6 +3928,15 @@ namespace QuantroLean.NinjaShim
             if (UnmanagedNt8Events && type == OrderType.MIT)   // [MIT-ORDERS] the trigger is the stop price
                return SubmitMit(from, bip, qty, stop, action == OrderAction.Buy, sig, liveUntilCancelled: true,
                                 oco: oco, raiseOrderEvents: true);
+            // [UNMANAGED-STOP-ENTRY] a stop market entry works until a trade reaches its stop price, as the managed
+            // EnterLongStopMarket / EnterShortStopMarket do. Until 20.12.2026 it fell through to the market entry
+            // below and filled at once, its stop price and OCO id ignored: UnmanagedOCOBracketExample (corpus
+            // 5346a951e72b) places a buy stop above and a sell stop below the market with one OCO id; on 02.12.2025
+            // both filled at 14:31:00Z at the market (683.24, stops 681.50 / 680.96 - sic, as the strategy logged
+            // them) and the year on SPY 1 min netted 123403.15 on 100000 with 500 trades (corpus run nt8_r).
+            if (UnmanagedNt8Events && (type == OrderType.StopMarket || type == OrderType.Stop))
+               return EnterLimitImpl(from, qty, stop, action == OrderAction.Buy, sig,
+                                     oco: oco, raiseOrderEvents: true, isStop: true, bip: bip);
             var entryOrder = action == OrderAction.Buy
                ? EnterLong(from, bip, qty, sig)
                : EnterShort(from, bip, qty, sig);
