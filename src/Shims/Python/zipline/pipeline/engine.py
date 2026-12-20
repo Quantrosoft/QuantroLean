@@ -123,12 +123,69 @@ class _DayEngine:
         return pd.DataFrame(data, index=index, columns=names)
 
 
-def run_pipeline_for_day(algo, pipeline, today):
+def _day_engine(algo):
     engine = getattr(algo, "_pipeline_day_engine", None)
     if engine is None or engine.portal is not algo.data_portal:
         engine = _DayEngine(algo.data_portal, algo.asset_finder)
         algo._pipeline_day_engine = engine
+    return engine
+
+
+def run_pipeline_for_day(algo, pipeline, today):
+    engine = _day_engine(algo)
     return engine.frame(pipeline, engine.day_index(today))
+
+
+_CHILD_ATTRS = ("mask", "of_mask", "factor", "term", "left", "right", "cond", "a", "b")
+
+
+def _walk(term, extra, seen, out):
+    """every (term, extra rows) of a pipeline's graph: a windowed term's inputs need window_length - 1 rows more
+    than the term, its mask and the parts of a derived term the term's own"""
+    if not isinstance(term, Term) or (id(term), extra) in seen:
+        return
+    seen.add((id(term), extra))
+    out.append((term, extra))
+    inputs = term.inputs if isinstance(term.inputs, (tuple, list)) else ()
+    wl = term.window_length if isinstance(term.window_length, int) else 0
+    for child in inputs:
+        _walk(child, extra + max(wl - 1, 0), seen, out)
+    for name in _CHILD_ATTRS:
+        child = term.__dict__.get(name)
+        if isinstance(child, Term) and not any(child is c for c in inputs):
+            _walk(child, extra, seen, out)
+
+
+def check_chunk(algo, pipeline, start_session, end_session):
+    """[ZIP-CHUNK-CHECK] the original computes a pipeline in chunks of sessions (attach_pipeline chunks: 5, then 126;
+    a chunk from session i ends at session i + size, the last session at the latest) and raises
+    NonExistentAssetInTimeFrame for a SingleAsset / SimpleBeta target that is not alive (start_date < session <=
+    end_date) on every calendar session from the chunk's start less the term's extra rows to the chunk's end
+    (probe 17: SimpleBeta(target, 30) from 2024-01-02 -> 'between 2023-11-17 00:00:00 and 2024-01-09 00:00:00')"""
+    from ..errors import NonExistentAssetInTimeFrame
+    engine = _day_engine(algo)
+    nodes = []
+    seen = set()
+    for term in list(pipeline.columns.values()) + ([pipeline.screen] if pipeline.screen is not None else []):
+        _walk(term, 0, seen, nodes)
+    cal = pd.DatetimeIndex(engine.portal._cal_sessions)
+    if cal.tz is not None:
+        cal = cal.tz_convert(None)
+    start = pd.Timestamp(start_session).normalize()
+    end = pd.Timestamp(end_session).normalize()
+    pos = int(cal.searchsorted(start))
+    for term, extra in nodes:
+        targets = getattr(term, "existence_targets", None)
+        if targets is None:
+            continue
+        for asset, more in targets():
+            first = cal[max(pos - extra - more, 0)]
+            days = cal[(cal >= first) & (cal <= end)]
+            a0 = pd.Timestamp(asset.start_date) if asset.start_date is not None else None
+            a1 = pd.Timestamp(asset.end_date) if asset.end_date is not None else None
+            alive = all((a0 is None or a0 < d) and (a1 is None or d <= a1) for d in days)
+            if not alive:
+                raise NonExistentAssetInTimeFrame(asset=asset, start_date=first, end_date=end)
 
 
 class PipelineEngine:

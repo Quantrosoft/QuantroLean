@@ -22,6 +22,14 @@
 from .term import Filter, Term
 
 
+def _validate_column(name, term):
+    """[ZIP-ONE-COLUMN] a term with one value per day (a factor's mean() ...) is no pipeline column (probe 17:
+    UnsupportedPipelineOutput from Pipeline(columns=...) and from add)"""
+    if getattr(term, "ndim", 2) == 1:
+        from ..errors import UnsupportedPipelineOutput
+        raise UnsupportedPipelineOutput(column_name=name, term=term)
+
+
 class Pipeline:
     """columns (name -> term) and a screen filter"""
 
@@ -34,6 +42,7 @@ class Pipeline:
             if not isinstance(term, Term):
                 raise TypeError("Column %r contains an invalid pipeline term (%r). Did you mean to append "
                                 "'.latest'?" % (name, term))
+            _validate_column(name, term)
         if screen is not None and not isinstance(screen, Filter):
             raise TypeError("Pipeline() expected a value of type Filter for argument 'screen', but got %s instead."
                             % type(screen).__name__)
@@ -56,6 +65,7 @@ class Pipeline:
     def add(self, term, name, overwrite=False):
         if not isinstance(term, Term):
             raise TypeError("%r is not a valid pipeline column. Did you mean to append '.latest'?" % (term,))
+        _validate_column(name, term)
         columns = self.columns
         if name in columns:
             if overwrite:

@@ -76,11 +76,12 @@ equal. Random signals (`from_random_signals` with one or several `n` or probabil
   and after registration (spec27), the strategy id and order id tag rules (spec30, spec31), the core callbacks of a
   run (spec02), the volume of internal bars (spec32, spec33) and the end of a run (spec28); the differences of the
   other 12 are open.
-- `zipline` against zipline-reloaded 3.2.1 with the 16 probes in `quantrolean_shims/probes/zipline` (`compare.py`
-  with `--same-python`, both on the original's pandas and numpy): 15 print the same as the original line for
+- `zipline` against zipline-reloaded 3.2.1 with the 17 probes in `quantrolean_shims/probes/zipline` (`compare.py`
+  with `--same-python`, both on the original's pandas and numpy): 16 print the same as the original line for
   line - calendars, the import surface, daily and minute runs with every column of the performance frame, bar
-  rounding, commission / slippage / order types, the order of events, pipelines, errors and signatures, date rules
-  and bundles; spec02 differs in four calendars the shim lacks (XLON, XTKS, XFRA, XETR).
+  rounding, commission / slippage / order types, the order of events, pipelines with their output checks
+  (summaries, 1-D terms, assets alive only part of the run), errors and signatures, date rules and bundles, and the
+  exit code; spec02 differs in four calendars the shim lacks (XLON, XTKS, XFRA, XETR).
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in

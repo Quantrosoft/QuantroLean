@@ -720,8 +720,18 @@ class TradingAlgorithm:
         return self._pipeline_output(pipe, chunks, name)
 
     def _pipeline_output(self, pipeline, chunks, name):
-        from .pipeline.engine import run_pipeline_for_day
+        from .pipeline.engine import check_chunk, run_pipeline_for_day
         today = pd.Timestamp(self.get_datetime()).tz_convert(None).normalize()
+        ends = self.__dict__.setdefault("_pipeline_chunk_end", {})
+        if ends.get(name) is None or today > ends[name]:
+            # [ZIP-CHUNK-CHECK] a new chunk of sessions starts today
+            sessions = pd.DatetimeIndex(self.sim_params.sessions)
+            if sessions.tz is not None:
+                sessions = sessions.tz_convert(None)
+            i = int(sessions.searchsorted(today))
+            end = sessions[min(i + int(next(chunks)), len(sessions) - 1)]
+            check_chunk(self, pipeline, today, end)
+            ends[name] = end
         key = (name, today)
         data = self._pipeline_cache.get(key)
         if data is None:

@@ -25,8 +25,10 @@ asset's symbol; current([assets], field) -> Series by asset named after the fiel
 DataFrame (assets x fields). history(asset, field) -> Series by time; history([assets], field) -> DataFrame (time x
 assets); history(asset or [assets], [fields]) -> DataFrame with the index (date_time, asset) and the columns named
 "fields". The object is no mapping: subscripting, len, iteration and `in` raise TypeError with the engine's type name."""
+import os
 from collections.abc import Iterable
 
+import numpy as np
 import pandas as pd
 
 from .assets._assets import Asset
@@ -36,6 +38,18 @@ _TYPE_NAME = "zipline._protocol.BarData"
 
 def _is_iterable(x):
     return isinstance(x, Iterable) and not isinstance(x, str)
+
+
+# os._exit takes a C int: 0xC0000005 as a signed 32-bit value; Windows reports it as 3221225477 (measured, probe 17)
+_ACCESS_VIOLATION = 0xC0000005 - (1 << 32)
+
+
+def _die_on_str(asset):
+    """[ZIP-STR-CRASH] probe 17: the original's process dies on can_trade("AAA") and on is_stale("AAA") - no
+    traceback, no further output, exit code 3221225477 (0xC0000005, an access violation in its compiled code). The
+    shim ends the process the same way: os._exit drops what is still buffered, as the crash does."""
+    if isinstance(asset, str):
+        os._exit(_ACCESS_VIOLATION)
 
 
 class check_parameters:
@@ -112,6 +126,11 @@ class BarData:
 
     # ------------------------------------------------------------ current
     def _spot(self, asset, field):
+        if isinstance(asset, str):
+            # [ZIP-STR-ASSET] probe 17: current("AAA", f) is nan for every field (price, close, volume, last_traded,
+            # open) and for an unknown symbol alike; current("AAA", [f, g]) ends in AttributeError "'str' object has no
+            # attribute 'symbol'" (the Series' name in current), current(["AAA", "BBB"], f) is a Series of nan
+            return np.nan
         if not isinstance(asset, Asset):
             raise TypeError("Expected an Asset, got {}".format(type(asset).__name__))
         return self.data_portal.get_spot_value(asset, field, self._spot_dt(), self.data_frequency)
@@ -151,6 +170,7 @@ class BarData:
         if _is_iterable(assets):
             assets = list(assets)
             return pd.Series(data=[self._can_trade_for_asset(a, dt) for a in assets], index=assets, dtype=bool)
+        _die_on_str(assets)
         return self._can_trade_for_asset(assets, dt)
 
     def _is_stale_for_asset(self, asset, dt):
@@ -169,6 +189,7 @@ class BarData:
         if _is_iterable(assets):
             assets = list(assets)
             return pd.Series(data=[self._is_stale_for_asset(a, dt) for a in assets], index=assets, dtype=bool)
+        _die_on_str(assets)
         return self._is_stale_for_asset(assets, dt)
 
     # ------------------------------------------------------------ history
@@ -185,7 +206,8 @@ class BarData:
                                                    pd.Timestamp(dt).normalize())
         single_asset = not _is_iterable(assets)
         single_field = not _is_iterable(fields)
-        asset_list = [assets] if single_asset else list(assets)
+        # [ZIP-STR-ASSET] probe 17: history("AAA", ...) takes the str as a sequence of assets -> int('A') fails
+        asset_list = list(assets) if isinstance(assets, str) else [assets] if single_asset else list(assets)
         df_dt = dt if not self._daily_mode else pd.Timestamp(dt).tz_localize(None).normalize() \
             if pd.Timestamp(dt).tzinfo is not None else pd.Timestamp(dt).normalize()
         if single_field:

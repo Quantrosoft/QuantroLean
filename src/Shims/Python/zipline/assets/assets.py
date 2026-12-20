@@ -206,6 +206,14 @@ class AssetFinder:
                 return a
         raise SymbolNotFound(symbol=symbol)
 
+    def create_continuous_future(self, root_symbol, offset, roll_style, adjustment):
+        """[ZIP-CONT-FUTURE] a root without future contracts is SymbolNotFound (probe 17: 'ZZ' and the equity
+        symbol 'AAA' alike); a continuous future over written contracts is not built by the shim"""
+        if not any(isinstance(a, Future) and a.root_symbol == root_symbol for a in self._assets.values()):
+            raise SymbolNotFound(symbol=root_symbol)
+        raise NotImplementedError("QuantroLean zipline shim: continuous futures over written contracts are not "
+                                  "implemented (root %r)" % (root_symbol,))
+
     def lookup_by_supplementary_field(self, field_name, value, as_of_date):
         raise ValueError("No asset found with %s=%r" % (field_name, value))
 

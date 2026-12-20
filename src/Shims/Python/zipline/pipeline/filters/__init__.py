@@ -39,6 +39,27 @@ class StaticAssets(Filter):
         return np.vstack([self.values(engine, d, assets) for d in range(day - length + 1, day + 1)])
 
 
+class SingleAsset(Filter):
+    """[ZIP-SINGLE-ASSET] true for one asset; the asset has to be alive on every session of the pipeline chunk it is
+    computed for, else NonExistentAssetInTimeFrame (engine.check_chunk, probe 17)"""
+    window_length = 0
+    window_safe = True
+
+    def __init__(self, asset):
+        self._asset = asset
+        self.params, self.inputs = {}, ()
+
+    def existence_targets(self):
+        """(asset, rows before the chunk the check covers beyond the term's own extra rows)"""
+        return [(self._asset, 0)]
+
+    def values(self, engine, day, assets):
+        return np.array([int(a) == int(self._asset) for a in assets], dtype=bool)
+
+    def window_of(self, engine, day, assets, length):
+        return np.vstack([self.values(engine, d, assets) for d in range(day - length + 1, day + 1)])
+
+
 class StaticSids(StaticAssets):
     def __init__(self, sids):
         self.sids = frozenset(sids)
@@ -71,4 +92,4 @@ class Any(CustomFilter):
         out[:] = arg.sum(axis=0) > 0
 
 
-__all__ = ["All", "Any", "AtLeastN", "CustomFilter", "Filter", "StaticAssets", "StaticSids"]
+__all__ = ["All", "Any", "AtLeastN", "CustomFilter", "Filter", "SingleAsset", "StaticAssets", "StaticSids"]

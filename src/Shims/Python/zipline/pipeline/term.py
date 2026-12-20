@@ -81,6 +81,10 @@ class Term:
         return "%s(%s)" % (type(self).__name__, ", ".join("%s=%r" % kv for kv in sorted(self.params.items()))
                                                   if isinstance(self.params, dict) else "")
 
+    def recursive_repr(self):
+        """the short name a term has inside another term's name: 'SimpleMovingAverage(...)' (probe 17)"""
+        return "%s(...)" % type(self).__name__
+
 
 class Column:
     """the declaration of a dataset column"""
@@ -115,7 +119,11 @@ class BoundColumn(Term):
 
     @property
     def latest(self):
-        return Latest(inputs=[self], window_length=1)
+        """[ZIP-LATEST] a Filter for a bool column, a Factor for a float or datetime column (probe 17: close.latest
+        is a Factor, latest > 112.0 a filter), else a Classifier"""
+        kind = np.dtype(self.dtype)
+        cls = _LatestFilter if kind == bool else (Latest if kind.kind in "fM" else _LatestClassifier)
+        return cls(inputs=[self], window_length=1)
 
     def values(self, engine, day, assets):
         return engine.raw_window(self.name, day, assets, 1)[-1]
@@ -159,11 +167,12 @@ class ComputableTerm(Term):
         raise NotImplementedError
 
 
-class Latest(ComputableTerm):
+class _LatestMixin:
+    """a column's value of the last bar; BoundColumn.latest picks the Factor / Filter / Classifier class below"""
     window_length = 1
 
     def __init__(self, inputs, window_length=1):
-        super().__init__(inputs=inputs, window_length=window_length)
+        ComputableTerm.__init__(self, inputs=inputs, window_length=window_length)
         col = self.inputs[0]
         self.dtype = col.dtype
 
@@ -246,6 +255,29 @@ class Factor(ComputableTerm):
             lo, hi = np.nanpercentile(v, [min_percentile * 100, max_percentile * 100])
             return np.clip(x, lo, hi)
         return _Unary(self, clip, np.float64)
+
+    # [ZIP-SUMMARY] one value per day over the assets alive that day (and in the mask), the same for every asset
+    # (probe 17)
+    def mean(self, mask=NotSpecified):
+        return _Summary(self, "mean", mask)
+
+    def stddev(self, mask=NotSpecified):
+        return _Summary(self, "stddev", mask)
+
+    def max(self, mask=NotSpecified):
+        return _Summary(self, "max", mask)
+
+    def min(self, mask=NotSpecified):
+        return _Summary(self, "min", mask)
+
+    def median(self, mask=NotSpecified):
+        return _Summary(self, "median", mask)
+
+    def sum(self, mask=NotSpecified):
+        return _Summary(self, "sum", mask)
+
+    def notnull_count(self, mask=NotSpecified):
+        return _Summary(self, "notnull_count", mask)
 
     def quantiles(self, bins, mask=NotSpecified):
         return _Quantiles(self, bins)
@@ -379,6 +411,25 @@ class _IfElse(_IfElseImpl, Factor):
     pass
 
 
+# the class names a term of an expression shows (probe 17: type(latest > 112.0) and type(5.0 > sma) are
+# NumExprFilter)
+for _cls, _name in ((_UnaryFactor, "NumExprFactor"), (_BinaryFactor, "NumExprFactor"),
+                    (_UnaryFilter, "NumExprFilter"), (_BinaryFilter, "NumExprFilter")):
+    _cls.__name__ = _cls.__qualname__ = _name
+
+
+class Latest(_LatestMixin, Factor):
+    pass
+
+
+class _LatestFilter(_LatestMixin, Filter):
+    pass
+
+
+class _LatestClassifier(_LatestMixin, Classifier):
+    pass
+
+
 def _Unary(term, fn, dtype):
     return (_UnaryFilter if np.dtype(dtype) == bool else _UnaryFactor)(term, fn, dtype)
 
@@ -459,6 +510,41 @@ class _Normalized(Factor):
             if self.how == "demean":
                 return v - np.nanmean(v)
             return (v - np.nanmean(v)) / np.nanstd(v)
+
+    def window_of(self, engine, day, assets, length):
+        return Term.window_of(self, engine, day, assets, length)
+
+
+class _Summary(Factor):
+    """[ZIP-SUMMARY] Factor.mean() .. notnull_count(): the summary of the factor's values of the day"""
+    window_length = 0
+    window_safe = True
+    ndim = 1
+
+    def __init__(self, factor, how, mask):
+        # the mask selects the values summarized; it is not the term's output mask (every asset gets the summary)
+        self.factor, self.how, self.of_mask = factor, how, mask
+        self.params, self.inputs = {}, (factor,) if mask is NotSpecified else (factor, mask)
+
+    def __repr__(self):
+        return "%s.%s()" % (self.factor.recursive_repr(), self.how)
+
+    def values(self, engine, day, assets):
+        v = engine.term_values(self.factor, day, assets).astype(float)
+        alive = engine.alive_mask(day, assets)
+        if self.of_mask is not NotSpecified:
+            alive = alive & engine.term_values(self.of_mask, day, assets).astype(bool)
+        v = v[alive & ~np.isnan(v)]
+        if self.how == "notnull_count":
+            out = float(len(v))
+        elif self.how == "sum":
+            out = float(v.sum())
+        elif not len(v):
+            out = np.nan
+        else:
+            out = float({"mean": np.mean, "stddev": np.std, "max": np.max, "min": np.min,
+                         "median": np.median}[self.how](v))
+        return np.full(len(assets), out)
 
     def window_of(self, engine, day, assets, length):
         return Term.window_of(self, engine, day, assets, length)

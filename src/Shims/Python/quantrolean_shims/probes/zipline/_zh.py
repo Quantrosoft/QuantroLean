@@ -82,9 +82,10 @@ def synthetic(sid: int, sessions, cal, minute_sessions: int, base: float = 100.0
 
 
 def setup(assets=None, start="2024-01-02", end="2024-03-28", minute_sessions=5, lead_days=1100, calendar="XNYS",
-          bases=None, zero_every=0, vol=(50, 4000), transform=None):
+          bases=None, zero_every=0, vol=(50, 4000), transform=None, lives=None):
     """ingest the probe bundle; assets {sid: symbol}; transform(sid, daily, minute) -> (daily, minute) edits the
-    synthetic frames; returns the list of sessions"""
+    synthetic frames; lives {sid: (first, last)} session indexes of an asset that lives shorter than the window (its
+    bars and its dates are cut to them); returns the list of sessions"""
     global CAL, SESSIONS, MINUTE_FROM
     from zipline.data import bundles
     from zipline.utils.calendar_utils import get_calendar
@@ -101,16 +102,21 @@ def setup(assets=None, start="2024-01-02", end="2024-03-28", minute_sessions=5, 
                                vol[0], vol[1], zero_every) for sid in assets}
         if transform is not None:
             data = {sid: transform(sid, *data[sid]) for sid in data}
+        life = {sid: (sessions[a], sessions[b]) for sid, (a, b) in (lives or {}).items()}
+        for sid, (a, b) in life.items():
+            d, m = data[sid]
+            data[sid] = (d.loc[a:b], m.loc[CAL.session_open(a):CAL.session_close(b) + pd.Timedelta(minutes=1)])
         sids = sorted(assets)
+        first = [life.get(s, (sessions[0], sessions[-1]))[0] for s in sids]
+        last = [life.get(s, (sessions[0], sessions[-1]))[1] for s in sids]
         eq = pd.DataFrame({"symbol": [assets[s] for s in sids], "asset_name": [assets[s] for s in sids],
-                           "start_date": [sessions[0]] * len(sids), "end_date": [sessions[-1]] * len(sids),
-                           "first_traded": [sessions[0]] * len(sids),
-                           "auto_close_date": [sessions[-1] + pd.Timedelta(days=1)] * len(sids),
+                           "start_date": first, "end_date": last, "first_traded": first,
+                           "auto_close_date": [x + pd.Timedelta(days=1) for x in last],
                            "exchange": ["NYSE"] * len(sids)}, index=sids)
         asset_db_writer.write(equities=eq, exchanges=pd.DataFrame(
             {"exchange": ["NYSE"], "canonical_name": ["NYSE"], "country_code": ["US"]}))
         daily_bar_writer.write(((s, data[s][0]) for s in sids), show_progress=False)
-        minute_bar_writer.write(((s, data[s][1]) for s in sids), show_progress=False)
+        minute_bar_writer.write(((s, data[s][1]) for s in sids if len(data[s][1])), show_progress=False)
         adjustment_writer.write()
 
     lead = CAL.sessions_in_range(sessions[0] - pd.Timedelta(days=lead_days), sessions[0])

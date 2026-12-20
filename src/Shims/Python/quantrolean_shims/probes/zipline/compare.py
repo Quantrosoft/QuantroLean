@@ -79,6 +79,8 @@ def run(python: str, probe: str, site: str, out_path: str, extra_site: str = "")
         p = subprocess.run([python, "-I", "-X", "utf8", "-u", probe, site, work], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=900, cwd=HERE, env=env)
         text = p.stdout + p.stderr
+        if p.returncode:   # a process that dies without a traceback (the original on can_trade("AAA")) shows here
+            text += "\n[exit code %d]\n" % p.returncode
     finally:
         shutil.rmtree(work, ignore_errors=True)
     with open(out_path, "w", encoding="utf-8") as f:

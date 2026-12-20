@@ -101,6 +101,10 @@ class SimpleBeta(CustomFactor):
                               allowed_missing_count=int(allowed_missing_percentage * regression_length))
         self.target = target
 
+    def existence_targets(self):
+        """[ZIP-CHUNK-CHECK] the target over the regression window: window_length - 1 rows before the chunk"""
+        return [(self.target, self.window_length - 1)]
+
     def values(self, engine, day, assets):
         dep = self.inputs[0].window_of(engine, day, assets, self.window_length)
         ind = self.inputs[0].window_of(engine, day, [self.target], self.window_length)[:, 0]

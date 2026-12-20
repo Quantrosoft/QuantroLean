@@ -28,7 +28,11 @@ interpreter too, with the original's site after the shim, so both runs share pan
 | spec11 | pipelines: latest, SimpleMovingAverage, Returns, RSI, AverageDollarVolume, CustomFactor, screens |
 | spec12 | the edges: unknown symbols, API calls in initialize, trading controls, benchmark, signatures |
 | spec15 | date rules across week / month / year ends, the bundle registry |
+| spec17 | the daily summaries of a factor (mean, stddev, max, min, median, sum, notnull_count; with a mask, with an empty mask) in expressions and as a column, a number compared with a factor, the type of a column's latest value, a continuous future of an unknown root, SingleAsset / SimpleBeta and assets alive only part of the run (NonExistentAssetInTimeFrame), `data.current` / `history` / `can_trade` / `is_stale` with a symbol string |
 
-Measured 20.12.2026: 15 of the 16 print the same as the original line for line. spec02 differs in four calendars
-the shim does not have (XLON, XTKS, XFRA, XETR): the shim raises InvalidCalendarName for them; the corpus asks
-for XTKS once.
+`compare.py` appends the process's exit code to its output when it is not 0 (the original ends with an access
+violation, 3221225477, on `can_trade` / `is_stale` with a string; the shim ends the same way, `[ZIP-STR-CRASH]`).
+
+Measured 20.12.2026: 16 of the 17 print the same as the original line for line (spec17 apart from two pandas
+warnings the original's own bundle reader prints to stderr). spec02 differs in four calendars the shim does not
+have (XLON, XTKS, XFRA, XETR): the shim raises InvalidCalendarName for them; the corpus asks for XTKS once.
