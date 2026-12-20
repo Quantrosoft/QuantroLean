@@ -29,10 +29,13 @@ interpreter too, with the original's site after the shim, so both runs share pan
 | spec12 | the edges: unknown symbols, API calls in initialize, trading controls, benchmark, signatures |
 | spec15 | date rules across week / month / year ends, the bundle registry |
 | spec17 | the daily summaries of a factor (mean, stddev, max, min, median, sum, notnull_count; with a mask, with an empty mask) in expressions and as a column, a number compared with a factor, the type of a column's latest value, a continuous future of an unknown root, SingleAsset / SimpleBeta and assets alive only part of the run (NonExistentAssetInTimeFrame), `data.current` / `history` / `can_trade` / `is_stale` with a symbol string |
+| spec18 | what `data.current` / `history` / `can_trade` / `is_stale` take as several assets or fields (list, tuple, numpy array, Index, Series, set, dict, generator, an iterable without len, a pipeline term, empty), and a single asset or field of a wrong type (int, None, bytes, a column): each case in its own child process, because the original ends some with an access violation |
+| spec19 | per pipeline term kind (columns, latest, expressions, rank, zscore, top, quantiles, isnan, built-in and custom factors, outputs, custom filters): the class name, whether it counts as Iterable, what len() and iter() raise |
 
 `compare.py` appends the process's exit code to its output when it is not 0 (the original ends with an access
 violation, 3221225477, on `can_trade` / `is_stale` with a string; the shim ends the same way, `[ZIP-STR-CRASH]`).
 
-Measured 20.12.2026: 16 of the 17 print the same as the original line for line (spec17 apart from two pandas
-warnings the original's own bundle reader prints to stderr). spec02 differs in four calendars the shim does not
+Measured 20.12.2026: 18 of the 19 print the same as the original line for line (spec17 apart from two pandas
+warnings the original's own bundle reader prints to stderr; spec18 since [ZIP-HIST-INDEX], spec19 since
+[ZIP-TERM-SLICE]). spec02 differs in four calendars the shim does not
 have (XLON, XTKS, XFRA, XETR): the shim raises InvalidCalendarName for them; the corpus asks for XTKS once.

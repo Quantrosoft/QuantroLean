@@ -23,8 +23,9 @@
 [ZIP-BARDATA-SHAPES] current(asset, field) -> scalar; current(asset, [fields]) -> Series by field named after the
 asset's symbol; current([assets], field) -> Series by asset named after the field; current([assets], [fields]) ->
 DataFrame (assets x fields). history(asset, field) -> Series by time; history([assets], field) -> DataFrame (time x
-assets); history(asset or [assets], [fields]) -> DataFrame with the index (date_time, asset) and the columns named
-"fields". The object is no mapping: subscripting, len, iteration and `in` raise TypeError with the engine's type name."""
+assets); history(asset or [assets], [fields]) -> DataFrame with the index (date for "1d" / date_time, asset) and
+the columns named "fields". The object is no mapping: subscripting, len, iteration and `in` raise TypeError with the
+engine's type name."""
 import os
 from collections.abc import Iterable
 
@@ -32,12 +33,21 @@ import numpy as np
 import pandas as pd
 
 from .assets._assets import Asset
+from .assets.continuous_futures import ContinuousFuture
 
 _TYPE_NAME = "zipline._protocol.BarData"
 
 
 def _is_iterable(x):
     return isinstance(x, Iterable) and not isinstance(x, str)
+
+
+def _many(x):
+    """[ZIP-SEQ] probe 18: an iterable argument (assets or fields) is read with len() and then x[0], x[1] ... - a
+    generator or an object with __iter__ only ends in TypeError "object of type '...' has no len()", a set in
+    "'set' object is not subscriptable", a dict in KeyError 0; a tuple, numpy array, pandas Index / Series are read
+    as a list."""
+    return [x[i] for i in range(len(x))]
 
 
 # os._exit takes a C int: 0xC0000005 as a signed 32-bit value; Windows reports it as 3221225477 (measured, probe 17)
@@ -49,6 +59,23 @@ def _die_on_str(asset):
     traceback, no further output, exit code 3221225477 (0xC0000005, an access violation in its compiled code). The
     shim ends the process the same way: os._exit drops what is still buffered, as the crash does."""
     if isinstance(asset, str):
+        os._exit(_ACCESS_VIOLATION)
+
+
+def _die_on_field(field):
+    """[ZIP-FIELD-CRASH] probe 18: a field that is no str ends the process as [ZIP-STR-CRASH] does - a number,
+    None, a bound pipeline column, an object with __len__ / __getitem__ only (not iterable), and each byte of a
+    bytes field (bytes is iterable: its items are ints), in current and in history"""
+    if not isinstance(field, str):
+        os._exit(_ACCESS_VIOLATION)
+
+
+def _die_on_asset(asset):
+    """[ZIP-ASSET-CRASH] probe 18: one asset argument that is neither an Asset nor a str ends the process as
+    [ZIP-STR-CRASH] does - a number, None, an object with __len__ / __getitem__ only - in current, history,
+    can_trade and is_stale. A str keeps its own outcome ([ZIP-STR-ASSET], [ZIP-STR-CRASH]); a ContinuousFuture is
+    not measured and keeps the shim's outcome."""
+    if not isinstance(asset, (Asset, str, ContinuousFuture)):
         os._exit(_ACCESS_VIOLATION)
 
 
@@ -140,15 +167,25 @@ class BarData:
         multiple_fields = _is_iterable(fields)
         if not multiple_assets:
             asset = assets
+            _die_on_asset(asset)
             if not multiple_fields:
+                _die_on_field(fields)
                 return self._spot(asset, fields)
-            fields = list(fields)
+            fields = _many(fields)
+            for f in fields:
+                _die_on_field(f)
             return pd.Series(data={f: self._spot(asset, f) for f in fields}, index=fields, name=asset.symbol)
-        assets = list(assets)
+        assets = _many(assets)
         if not multiple_fields:
             field = fields
+            _die_on_field(field)
             return pd.Series(data=[self._spot(a, field) for a in assets], index=assets, name=field)
-        fields = list(fields)
+        fields = _many(fields)
+        for f in fields:
+            _die_on_field(f)
+        if not fields:
+            # probe 18: current([a, b], []) is an empty frame without the assets as index
+            return pd.DataFrame()
         data = {f: [self._spot(a, f) for a in assets] for f in fields}
         return pd.DataFrame(data, index=assets, columns=fields)
 
@@ -168,9 +205,10 @@ class BarData:
     def can_trade(self, assets):
         dt = self.simulation_dt_func()
         if _is_iterable(assets):
-            assets = list(assets)
+            assets = _many(assets)
             return pd.Series(data=[self._can_trade_for_asset(a, dt) for a in assets], index=assets, dtype=bool)
         _die_on_str(assets)
+        _die_on_asset(assets)
         return self._can_trade_for_asset(assets, dt)
 
     def _is_stale_for_asset(self, asset, dt):
@@ -187,9 +225,13 @@ class BarData:
     def is_stale(self, assets):
         dt = self.simulation_dt_func()
         if _is_iterable(assets):
-            assets = list(assets)
-            return pd.Series(data=[self._is_stale_for_asset(a, dt) for a in assets], index=assets, dtype=bool)
+            assets = _many(assets)
+            # probe 18: is_stale([]) is Series([], dtype: object) (can_trade([]): dtype bool); with assets the
+            # values are bool either way
+            return pd.Series(data=[self._is_stale_for_asset(a, dt) for a in assets], index=assets,
+                             dtype=bool if assets else object)
         _die_on_str(assets)
+        _die_on_asset(assets)
         return self._is_stale_for_asset(assets, dt)
 
     # ------------------------------------------------------------ history
@@ -206,8 +248,19 @@ class BarData:
                                                    pd.Timestamp(dt).normalize())
         single_asset = not _is_iterable(assets)
         single_field = not _is_iterable(fields)
+        if single_asset:
+            _die_on_asset(assets)
         # [ZIP-STR-ASSET] probe 17: history("AAA", ...) takes the str as a sequence of assets -> int('A') fails
-        asset_list = list(assets) if isinstance(assets, str) else [assets] if single_asset else list(assets)
+        asset_list = list(assets) if isinstance(assets, str) else [assets] if single_asset else _many(assets)
+        if single_field:
+            _die_on_field(fields)
+        else:
+            fields = _many(fields)
+            for f in fields:
+                _die_on_field(f)
+            if not fields:
+                # probe 18: history(asset, [], ...) ends in pandas' "No objects to concatenate"
+                pd.concat([])
         df_dt = dt if not self._daily_mode else pd.Timestamp(dt).tz_localize(None).normalize() \
             if pd.Timestamp(dt).tzinfo is not None else pd.Timestamp(dt).normalize()
         if single_field:
@@ -221,7 +274,8 @@ class BarData:
                                                          self.data_frequency) for f in fields}
         stacked = {f: frames[f].stack(future_stack=True) for f in fields}
         out = pd.DataFrame(stacked, columns=fields)
-        out.index = out.index.set_names(["date_time", None])
+        # [ZIP-HIST-INDEX] probe 18 (daily bars, "1d"): the time level is "date"; probe 10 (minute bars): "date_time"
+        out.index = out.index.set_names(["date" if frequency == "1d" else "date_time", None])
         out.columns.name = "fields"
         return out
 

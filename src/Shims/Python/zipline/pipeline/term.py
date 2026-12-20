@@ -85,6 +85,17 @@ class Term:
         """the short name a term has inside another term's name: 'SimpleMovingAverage(...)' (probe 17)"""
         return "%s(...)" % type(self).__name__
 
+    def __getitem__(self, key):
+        """[ZIP-TERM-SLICE] probe 19: the original's terms take term[asset] (a one-asset slice), so iterating a term
+        that has no __iter__ of its own asks term[0] and ends in this TypeError, whatever the term's class. The
+        corpus never slices a term (grep of the 352 zipline files, 20.12.2026): an asset key stops the run loudly."""
+        from ..assets._assets import Asset
+        if not isinstance(key, Asset):
+            raise TypeError("Term.__getitem__() expected a value of type Asset for argument 'key', but got %s instead."
+                            % type(key).__name__)
+        raise NotImplementedError("term[asset] (a one-asset slice of %s) is not in the zipline shim"
+                                  % type(self).__name__)
+
 
 class Column:
     """the declaration of a dataset column"""
@@ -419,7 +430,10 @@ for _cls, _name in ((_UnaryFactor, "NumExprFactor"), (_BinaryFactor, "NumExprFac
 
 
 class Latest(_LatestMixin, Factor):
-    pass
+    def __iter__(self):
+        """[ZIP-TERM-ITER] probe 19: a numeric column's latest is iterable as the custom factors are, and iterating
+        it raises - so data.current(asset, column.latest) ends in "object of type 'Latest' has no len()" (probe 18)"""
+        raise ValueError("%s does not have multiple outputs." % type(self).__name__)
 
 
 class _LatestFilter(_LatestMixin, Filter):
@@ -643,6 +657,12 @@ class _Output(Factor):
 
     def window_of(self, engine, day, assets, length):
         return Term.window_of(self, engine, day, assets, length)
+
+
+# [ZIP-TERM-NAMES] probe 19: the class names the original's objects carry (type(x).__name__, and in its messages):
+# zscore / demean -> GroupedRowTransform, quantiles -> Quantiles, an output of a several-output factor -> RecarrayField
+for _cls, _name in ((_Normalized, "GroupedRowTransform"), (_Quantiles, "Quantiles"), (_Output, "RecarrayField")):
+    _cls.__name__ = _cls.__qualname__ = _name
 
 
 class CustomFilter(CustomTermMixin, Filter):
