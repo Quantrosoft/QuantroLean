@@ -250,6 +250,9 @@ namespace QuantroLean.NinjaShim
          // managed stop entries (EnterLongStopMarket, ...) wait here too: IsStop = triggered by a trade at or beyond
          // LimitPrice (the stop price) and filled at that trade's price
          public bool   IsStop;
+         // [STOP-LIMIT-ENTRY] a stop-limit entry waits as a stop (LimitPrice = its stop price) and holds its limit
+         // here; NaN for every other order
+         public double StopLimitPx = double.NaN;
          // [MIT-ORDERS] market-if-touched entries (EnterLongMIT, ...) wait here as well: a trade at or through
          // LimitPrice (the trigger; below the market for a buy) turns the order into a market order (TriggerMit)
          public bool   IsMit;
@@ -2958,8 +2961,17 @@ namespace QuantroLean.NinjaShim
       public Order EnterShortLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, string sig,
                                    bool liveUntilCancelled = true)
          => EnterLimitImpl(from, qty, limitPrice, isLong: false, sig, liveUntilCancelled: liveUntilCancelled, bip: bip);
-      /// <summary>Stop entries of the managed approach (EnterLongStopMarket, EnterShortStopMarket; a stop-limit entry
-      /// is handled as its stop).</summary>
+      /// <summary>[STOP-LIMIT-ENTRY] Stop-limit entries (EnterLongStopLimit, EnterShortStopLimit; unmanaged
+      /// OrderType.StopLimit): triggered like a stop entry, filled at the limit (CheckPendingLimits).</summary>
+      public Order EnterLongStopLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, double stopPrice,
+                                      string sig, bool liveUntilCancelled)
+         => EnterLimitImpl(from, qty, stopPrice, isLong: true, sig, isStop: true, liveUntilCancelled: liveUntilCancelled,
+                           bip: bip, stopLimitPx: limitPrice);
+      public Order EnterShortStopLimit(NinjaScriptBase from, int bip, int qty, double limitPrice, double stopPrice,
+                                       string sig, bool liveUntilCancelled)
+         => EnterLimitImpl(from, qty, stopPrice, isLong: false, sig, isStop: true, liveUntilCancelled: liveUntilCancelled,
+                           bip: bip, stopLimitPx: limitPrice);
+      /// <summary>Stop entries of the managed approach (EnterLongStopMarket, EnterShortStopMarket).</summary>
       public Order EnterLongStop(NinjaScriptBase from, int bip, int qty, double stopPrice, string sig,
                                  bool liveUntilCancelled)
          => EnterLimitImpl(from, qty, stopPrice, isLong: true, sig, isStop: true, liveUntilCancelled: liveUntilCancelled, bip: bip);
@@ -3027,10 +3039,13 @@ namespace QuantroLean.NinjaShim
 
       private Order EnterLimitImpl(NinjaScriptBase from, int qty, double limitPrice, bool isLong, string sig,
                                    string oco = null, bool raiseOrderEvents = false, bool isStop = false,
-                                   bool liveUntilCancelled = true, int bip = 0, bool isMit = false)
+                                   bool liveUntilCancelled = true, int bip = 0, bool isMit = false,
+                                   double stopLimitPx = double.NaN)
       {
          if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
          limitPrice = OnTickGrid(limitPrice);   // [ORDER-PRICE-TICK-GRID]
+         bool isStopLimit = isStop && !double.IsNaN(stopLimitPx);   // [STOP-LIMIT-ENTRY]
+         if (isStopLimit) stopLimitPx = OnTickGrid(stopLimitPx);
          qty = EntryQuantity(qty);   // [ORDER-QUANTITY-MODE]
          if (!raiseOrderEvents && !liveUntilCancelled)
          {
@@ -3054,6 +3069,12 @@ namespace QuantroLean.NinjaShim
                   w.LiveUntilCancelled = liveUntilCancelled;
                   w.NtOrder.IsLiveUntilCancelled = liveUntilCancelled;
                   if (isStop || isMit) w.NtOrder.StopPrice = limitPrice; else w.NtOrder.LimitPrice = limitPrice;
+                  if (w.IsStop)
+                  {
+                     w.StopLimitPx = isStopLimit ? stopLimitPx : double.NaN;   // [STOP-LIMIT-ENTRY]
+                     w.NtOrder.OrderType = isStopLimit ? OrderType.StopLimit : OrderType.StopMarket;
+                     w.NtOrder.LimitPrice = isStopLimit ? stopLimitPx : 0;
+                  }
                   return w.NtOrder;
                }
          }
@@ -3068,11 +3089,12 @@ namespace QuantroLean.NinjaShim
          var ntOrder = new Order
          {
             OrderAction = isLong ? OrderAction.Buy : OrderAction.SellShort,
-            OrderType   = isMit ? OrderType.MIT : isStop ? OrderType.StopMarket : OrderType.Limit,
+            OrderType   = isMit ? OrderType.MIT : isStopLimit ? OrderType.StopLimit
+                          : isStop ? OrderType.StopMarket : OrderType.Limit,
             Quantity    = qty,
             SignalName  = label,
             Name        = label,
-            LimitPrice  = isStop || isMit ? 0 : limitPrice,
+            LimitPrice  = isStopLimit ? stopLimitPx : isStop || isMit ? 0 : limitPrice,
             StopPrice   = isStop || isMit ? limitPrice : 0,
             Oco         = oco,
             Instrument  = DefaultInstrument,
@@ -3088,6 +3110,7 @@ namespace QuantroLean.NinjaShim
             RaiseOrderEvents = raiseOrderEvents,
             CheckMarketableNext = Nt8SecondGrid && !isStop && !isMit,   // [NEXT-EVENT-FILL] the next tick decides
             IsStop = isStop, IsMit = isMit, RequestedSignal = sig ?? "", SubmitBar = ClosedBarIndex,
+            StopLimitPx = isStopLimit ? stopLimitPx : double.NaN,
             LiveUntilCancelled = raiseOrderEvents || liveUntilCancelled,
          };
          if (_pendingProtection.TryGetValue(label, out var pp))
@@ -3132,6 +3155,26 @@ namespace QuantroLean.NinjaShim
                      && (pl.IsLong ? t.Price >= pl.LimitPrice - TickSizeEpsilon : t.Price <= pl.LimitPrice + TickSizeEpsilon);
                if (!hit) continue;
                fillPx = t.Price;
+               if (!double.IsNaN(pl.StopLimitPx))
+               {
+                  // [STOP-LIMIT-ENTRY] the trade at the stop turns the order into its limit. Measured on the platform's
+                  // market replay (NQ 1 min, Buy StopLimit with the limit 2 ticks above the stop, unmanaged): filled at
+                  // the limit in 2 of 2 real-time and 4 of 4 historical runs, also where the triggering trade and the
+                  // ask were below the limit. A limit already behind the triggering trade (the market ran through
+                  // stop and limit) rests as a limit order at its price.
+                  bool limitReachable = pl.IsLong ? pl.StopLimitPx >= t.Price - TickSizeEpsilon
+                                                  : pl.StopLimitPx <= t.Price + TickSizeEpsilon;
+                  if (!limitReachable)
+                  {
+                     pl.IsStop = false;
+                     pl.LimitPrice = pl.StopLimitPx;
+                     pl.StopLimitPx = double.NaN;
+                     pl.LastEventPx = t.Price;   // [LIMIT-FILL-TRADED] it rests: the market reaches it later
+                     LimitJournal("stoplimit-rests", t.Ts, pl.IsLong, pl.LimitPrice, pl.SignalName, $"trigger={t.Price:F2}");
+                     continue;
+                  }
+                  fillPx = pl.StopLimitPx;
+               }
                _pendingLimits.RemoveAt(i);
                FillPendingLimit(pl, t, fillPx);
                continue;
@@ -3689,6 +3732,11 @@ namespace QuantroLean.NinjaShim
                LimitJournal("cancel", Now, _pendingLimits[i].IsLong, _pendingLimits[i].LimitPrice, _pendingLimits[i].SignalName, why, from);
                _pendingLimits.RemoveAt(i);
                order.OrderState = OrderState.Cancelled;
+               // [OCO-CANCEL] cancelling one order of an OCO group cancels the other working orders of the group.
+               // Measured on the platform's market replay (unmanaged stop entries, one OCO id; real time 4 of 4,
+               // historical 1 of 1); in real time the platform reports the sibling's cancel before the cancelled
+               // order's own, as here
+               CancelOcoSiblings(order, "oco: " + order.Name + " cancelled");
                CancelPriceOrder(owner, order, raises);   // [MANAGED-ORDER-EVENTS] the cancel sequence
                return;
             }
@@ -3909,7 +3957,7 @@ namespace QuantroLean.NinjaShim
 
       /// <summary>[OCO-ENTRIES] An order of an OCO group (the strategy's own non-empty oco id) that fills ends the other
       /// working entry orders of that group: each is cancelled, with the platform's cancel sequence, after the fill's
-      /// own events. The exit orders of an unmanaged position (stop and target with one oco id) already end together
+      /// own events; an order of the group that is cancelled does the same ([OCO-CANCEL], CancelOrder). The exit orders of an unmanaged position (stop and target with one oco id) already end together
       /// with their position.</summary>
       private void CancelOcoSiblings(Order done, string why)
       {
@@ -4003,6 +4051,10 @@ namespace QuantroLean.NinjaShim
             if (UnmanagedNt8Events && (type == OrderType.StopMarket || type == OrderType.Stop))
                return EnterLimitImpl(from, qty, stop, action == OrderAction.Buy, sig,
                                      oco: oco, raiseOrderEvents: true, isStop: true, bip: bip);
+            // [STOP-LIMIT-ENTRY] until 20.12.2026 a stop-limit entry fell through to the market entry below
+            if (UnmanagedNt8Events && type == OrderType.StopLimit)
+               return EnterLimitImpl(from, qty, stop, action == OrderAction.Buy, sig,
+                                     oco: oco, raiseOrderEvents: true, isStop: true, bip: bip, stopLimitPx: limit);
             var entryOrder = action == OrderAction.Buy
                ? EnterLong(from, bip, qty, sig)
                : EnterShort(from, bip, qty, sig);
