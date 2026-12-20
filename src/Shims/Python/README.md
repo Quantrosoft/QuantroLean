@@ -13,6 +13,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `vectorbt` | vectorbt 1.x as scripts use it: `Portfolio.from_signals` / `from_orders` / `from_holding` / `from_random_signals` (sizes, size types, fees, fixed fees, slippage, directions, stops incl. trailing and the stop exit price (`stop_exit_price`), conflict modes, accumulation, groups with cash sharing and `call_seq` default / reversed / auto, size type and direction per element, every order executed as vectorbt's `execute_order_nb`: a buy limited by the cash, with `lock_cash` by the free cash, a short sale of a given size not limited, "everything short" by the free cash plus the long part), its records (orders, trades, positions, drawdowns with `records_readable`) and ratios (`stats`, total return, Sharpe, Sortino, Calmar, Omega, max drawdown ...), the indicators MA, MSTD, BBANDS, RSI, STOCH, MACD, ATR, OBV and `IndicatorFactory` (apply / custom functions, `from_talib`, `run_combs`, the `*_crossed_above` methods, `[]` / `loc` / `iloc` / `xs` on the results as vectorbt indexes them), the `.vbt` accessor (crossings, shifts, windows, `signals`, `returns`, the rolling / range / expanding splitters with vectorbt's range choice, sets and column levels), `vbt.settings`, `vbt.utils` (`config` with `merge_dicts` / `atomic_dict`, `params` grids, `random_.set_seed` = `vbt.set_seed`, `save_animation`, which calls the plot function per window and writes no file), the random signal generators (`vbt.RAND` ... `RPROBNX`, `generate_random*`; a `seed` given to `from_signals` / `from_orders` seeds them as in the original), the `Data` classes | plain numpy event loop, no numba; plots are not drawn; `Data.download` fetches nothing (the corpus worker answers it with local bars); `from_order_func`, the per-bar callbacks of `from_signals` (`signal_func_nb`, `adjust_*_func_nb`), `call_seq='random'` or as an array and a random `reject_prob` between 0 and 1 are not supported (they raise) |
 | `nautilus_trader` | nautilus_trader 1.231.0 as backtests use it: `BacktestEngine` with venues, test instruments, quote / trade ticks and bars, Strategy / Actor with subscriptions and timers, the order factory, cache, portfolio and accounts, `nautilus_trader.indicators` | work in progress; the probes that measured it are in `quantrolean_shims/probes/nautilus` |
 | `zipline` | zipline-reloaded 3.2.1 as scripts use it: `run_algorithm` and `TradingAlgorithm`, `zipline.api` (orders of every kind incl. target / percent / value, limit / stop styles, `schedule_function` with date and time rules, `record`, `symbol(s)` / `sid`, commission and slippage models, trading controls, `set_benchmark`), `BarData` (current, history, can_trade, is_stale), the performance frame with its ratios, data bundles (register / ingest / load, csvdir), the calendars XNYS, us_futures, CMES, 24/7 and 24/5, pipelines (`Pipeline`, `CustomFactor` / `CustomFilter`, the built-in factors and filters, `attach_pipeline` / `pipeline_output`) | own daily and minute simulation; bundles are kept in memory, not as bcolz / SQLite files; the probes that measured it are in `quantrolean_shims/probes/zipline` |
+| `jesse` | jesse 3.7.7 as research scripts and strategies use it: `jesse.research.backtest` (routes, data routes, warm-up candles, gaps in the 1-minute candles), `Strategy` with every property and hook (entries as market / limit / stop orders, stop-loss and take-profit in parts, `update_position`, `liquidate`, filters, `@cached`, `trading_hours` / `is_trading_hours`), `jesse.utils`, `jesse.helpers`, the 27 indicators the collected strategies call (`ema`, `sma`, `rsi`, `atr`, `adx`, `bollinger_bands`, `donchian`, `ichimoku_cloud`, `macd`, `kdj`, `keltner`, `supertrend`, ...), `jesse.factories`, `jesse.services.trading_hours` | own timestamp simulator for dense and gapped data alike; not offered: `fast_mode`, live / paper trading, `research.get_candles` (it raises jesse's missing-.env error, as jesse does outside a project), `ma` types other than 0, 1, 2 and 11, Bollinger `devtype` 1 and 2, the other indicators (AttributeError); the probes are in `quantrolean_shims/probes/jesse` |
 | `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`) where they give TA-Lib's bits; TA-Lib-exact own code where Lean lacks a function or differs (`_exact.py` averages, Wilder oscillators, directional movement, stochastics, regressions, window statistics, extremes, CCI / MFI / ULTOSC, BETA; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
 | `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
 | `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
@@ -82,6 +83,15 @@ equal. Random signals (`from_random_signals` with one or several `n` or probabil
   rounding, commission / slippage / order types, the order of events, pipelines with their output checks
   (summaries, 1-D terms, assets alive only part of the run), errors and signatures, date rules and bundles, and the
   exit code; spec02 differs in four calendars the shim lacks (XLON, XTKS, XFRA, XETR).
+- `jesse` against jesse 3.7.7 (with jesse-rust 1.3.1) with the probes in `quantrolean_shims/probes/jesse`:
+  `kernels_vs_reference.py` compares every indicator recurrence of `jesse/indicators/_kernels.py` with jesse's
+  compiled kernels bit for bit on random walks of 1 to 3000 candles and periods 2 to 60 - 32 of 33 equal; the
+  rolling standard deviation (used only by Bollinger bands on another moving average than the SMA) differs in the
+  last bit from a period of about 14. `engine_vs_reference.py` runs three strategies (market, limit and stop
+  entries, stop-loss / take-profit in several parts, `update_position`, `liquidate()`, `@cached`) through
+  `research.backtest` on 5m, 15m, 1h and 4h with and without gaps in the 1-minute candles: every trade, order and
+  metric of the 12 runs equal. `trading_hours_vs_reference.py`: 12 of 12 schedules equal (moments, candles,
+  ValueError texts).
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
@@ -207,8 +217,8 @@ keeps its defaults and takes the constant values of the file's own calls of the 
 data are four quote ticks per corpus bar at the smallest bar step the strategy subscribes to, plus trade ticks and the
 external bars it subscribes to, and trades and equity come from the order fills; details in its docstring
 ([FILE-INSTRUMENTS], [CONFIG-BY-USE], [FILE-CONFIG], [TEXT-BAR-TYPE], [NAUT-DATA], [NAUT-FILLS],
-[RELATIVE-IMPORTS]). QuantroLean's own `nautilus_trader` package is not written yet: until it is, the worker runs
-only with `QL_NAUT_REFERENCE` set to the site folder of an original nautilus_trader install.
+[RELATIVE-IMPORTS]); with `QL_NAUT_REFERENCE` set to the site folder of an original nautilus_trader install it runs
+the original instead.
 `quantrolean_shims/run_zipline.py` (same arguments) writes one bundle "quantrolean" from the corpus 1-minute bars
 on the XNYS sessions (daily bars of the whole window, minute bars of its end), replaces `zipline.run_algorithm` so
 that a file's own call runs on that bundle, and takes trades and equity from the performance frame; with
@@ -220,8 +230,8 @@ Strategy subclass of a file through `jesse.research.backtest` on one route (Bina
 crypto symbol as `<BASE>-USDT`, starting balance 10000, leverage 1) with the corpus 1-minute bars as candles and data
 routes for the other timeframes the file asks `get_candles` for; the equity drawdown is measured by replaying the
 trades' executed orders on the 1-minute bars (details in its docstring: [JESSE-ROUTE], [JESSE-DATA-ROUTES],
-[JESSE-CANDLES], [JESSE-EQUITY-DD]). QuantroLean's own `jesse` package is not written yet: until it is, the worker
-runs only with `QL_JESSE_REFERENCE` set to the site folder of an original jesse install.
+[JESSE-CANDLES], [JESSE-EQUITY-DD]); with `QL_JESSE_REFERENCE` set to the site folder of an original jesse install
+it runs the original instead.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
