@@ -326,7 +326,10 @@ namespace QuantroLean.Tools.NinjaCorpus
                             drawDrop.Add(e.GetString());
                     }
                 }
-                catch (Exception e) when (e is JsonException || e is KeyNotFoundException || e is InvalidOperationException)
+                // [STOCK-CACHE-RACE] parallel compiles of one corpus run share the cache: a file another process is
+                // replacing reads as no cache, the stock files are then checked here as on the first run
+                catch (Exception e) when (e is JsonException || e is KeyNotFoundException || e is InvalidOperationException
+                                          || e is IOException || e is UnauthorizedAccessException)
                 {
                     keep = null;
                     drawDrop.Clear();
@@ -391,7 +394,25 @@ namespace QuantroLean.Tools.NinjaCorpus
                 });
                 var temp = cachePath + "." + Environment.ProcessId + ".tmp";
                 File.WriteAllText(temp, json);
-                File.Move(temp, cachePath, overwrite: true);
+                // [STOCK-CACHE-RACE] another compile may hold the cache open for reading: retry, and if it stays
+                // locked leave the cache to the process that wrote it (same key, same content) and drop our copy
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        File.Move(temp, cachePath, overwrite: true);
+                        break;
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        if (attempt >= 20)
+                        {
+                            File.Delete(temp);
+                            break;
+                        }
+                        System.Threading.Thread.Sleep(50 * attempt);
+                    }
+                }
             }
             trees[drawPath] = draw;
             return trees;
