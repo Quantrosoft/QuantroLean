@@ -107,13 +107,26 @@ def checks():
                     (lambda: K.correlation_cycle(x, p, 9.0))
             yield "shift", (lambda: jr.shift(x, p)), (lambda: K.shift(x, p))
             yield "shift-", (lambda: jr.shift(x, -p)), (lambda: K.shift(x, -p))
+        # [SMA-NAN] series with NaN values (a K or D line of an indicator feeds them back into an average)
+        holes = [x.copy() for _ in range(3)]
+        holes[0][:min(n, 4)] = np.nan
+        holes[1][n // 2:n // 2 + 2] = np.nan
+        holes[2][-1:] = np.nan
+        for xn in holes:
+            for p in (2, 3, 5, 14):
+                for f in ("sma", "sma_last", "ema", "ema_last", "wma", "rma", "smma", "linearreg", "cmo", "rsi",
+                          "rsi_last", "moving_std"):
+                    yield f + " nan", (lambda: getattr(jr, f)(xn, p)), (lambda: getattr(K, f)(xn, p))
         for f, s, g in ((12, 26, 9), (5, 35, 5), (3, 10, 16)):
             yield "macd", (lambda: jr.macd(x, f, s, g)), (lambda: K.macd(x, f, s, g))
         yield "alligator", (lambda: jr.alligator(x)), (lambda: K.alligator(x))
         if n >= 80:
             w = np.ascontiguousarray(c[-80:])
-            yield "ichimoku_cloud", (lambda: jr.ichimoku_cloud(w, 9, 26, 52, 26)), \
-                (lambda: K.ichimoku_cloud(w, 9, 26, 52, 26))
+            # [ICHIMOKU-WINDOWS] windows that reach before the first candle, displacement 0/1, period 0, negative
+            for a in ((9, 26, 52, 26), (20, 30, 120, 60), (9, 26, 52, 29), (9, 26, 52, 30), (80, 26, 52, 2),
+                      (81, 26, 52, 2), (9, 90, 52, 10), (1, 1, 1, 1), (1, 1, 1, 2), (9, 26, 52, 0), (0, 26, 52, 26),
+                      (9, 0, 52, 26), (9, 26, 0, 26), (9, 26, 52, 81), (9, 26, 52, -1), (-9, 26, 52, 26)):
+                yield "ichimoku_cloud", (lambda: jr.ichimoku_cloud(w, *a)), (lambda: K.ichimoku_cloud(w, *a))
 
 
 def where_differs(want, got) -> str:

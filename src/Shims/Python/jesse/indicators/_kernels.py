@@ -85,18 +85,28 @@ def ema_last(source, period: int) -> float:
 
 
 def sma(source, period: int) -> np.ndarray:
+    """[SMA-NAN] a running sum over the window that leaves NaN values out and divides by the count of the others;
+    a window of NaN values only is NaN (measured on jesse_rust 1.3.1: [nan, nan, 1, 2] period 3 -> [nan, nan, 1, 1.5],
+    so kdj's D of a K with a NaN head is a number)"""
     x = _arr(source)
     n = len(x)
     out = [NAN] * n
     if n < period or period <= 0:
         return _out(out)
     s = 0.0
-    for i in range(period):
-        s += x[i]
-    out[period - 1] = s / period
-    for i in range(period, n):
-        s = s - x[i - period] + x[i]
-        out[i] = s / period
+    c = 0
+    for i in range(n):
+        if i >= period:   # the leaving value first, then the new one (the order of the measured recurrence)
+            w = x[i - period]
+            if w == w:
+                s -= w
+                c -= 1
+        v = x[i]
+        if v == v:
+            s += v
+            c += 1
+        if i >= period - 1:
+            out[i] = s / c if c else NAN
     return _out(out)
 
 
@@ -225,7 +235,9 @@ def rsi(source, period: int) -> np.ndarray:
     up = dn = 0.0
     for i in range(1, period + 1):
         d = x[i] - x[i - 1]
-        if d > 0:
+        if d != d:   # [RSI-NAN] a NaN move is a NaN gain and a NaN loss: it stays in the averages from there on
+            up = dn = NAN
+        elif d > 0:
             up += d
         elif d < 0:
             dn -= d
@@ -234,8 +246,8 @@ def rsi(source, period: int) -> np.ndarray:
     out[period] = 100.0 if ad == 0 else 100.0 - 100.0 / (1.0 + au / ad)
     for i in range(period + 1, n):
         d = x[i] - x[i - 1]
-        u = d if d > 0 else 0.0
-        w = -d if d < 0 else 0.0
+        u = d if d > 0 or d != d else 0.0
+        w = -d if d < 0 or d != d else 0.0
         au = (au * (period - 1) + u) / period
         ad = (ad * (period - 1) + w) / period
         out[i] = 100.0 if ad == 0 else 100.0 - 100.0 / (1.0 + au / ad)
@@ -259,7 +271,8 @@ def cmo(source, period: int) -> np.ndarray:
                 su += d
             elif d < 0:
                 sd -= d
-        out[i] = _div(100.0 * (su - sd), su + sd)
+        # [CMO-FLAT] a window without an up or a down move is 0 (NaN moves count as none); measured on jesse_rust
+        out[i] = 100.0 * (su - sd) / (su + sd) if su + sd != 0.0 else 0.0
     return _out(out)
 
 
@@ -637,15 +650,25 @@ def adx(candles, period: int) -> np.ndarray:
 
 
 def ichimoku_cloud(candles, conversion: int, base: int, lagging: int, displacement: int):
+    """[ICHIMOKU-WINDOWS] a midpoint whose window does not fit is NaN: period 0, or fewer candles before its end than
+    the period; the displaced values are NaN when their end is not before the last candle (displacement 0 or 1);
+    a negative argument is refused as an unsigned conversion (measured on jesse_rust 1.3.1, 80 candles)"""
+    if min(conversion, base, lagging, displacement) < 0:
+        raise OverflowError("can't convert negative int to unsigned")
     h, l, _ = _hlc(candles)
     e = len(h)
+    nan = float("nan")
 
     def mid(end: int, period: int) -> float:
+        if period == 0 or end < period:
+            return nan
         return (max(h[end - period:end]) + min(l[end - period:end])) / 2
 
     conv = mid(e, conversion)
     base_line = mid(e, base)
     end = e - (displacement - 1)
+    if end >= e:
+        return conv, base_line, nan, nan
     span_a = (mid(end, conversion) + mid(end, base)) / 2
     span_b = mid(end, lagging)
     return conv, base_line, span_a, span_b
