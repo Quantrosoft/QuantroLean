@@ -658,7 +658,16 @@ adds reaches its own `BarsArray` and `CurrentBars` (`[HOSTED-INDICATOR-SERIES]`;
 indicator kept its old arrays and ran on its first bar only; the platform's behaviour for it is not measured yet)).
 Check: a strategy that prints
 `SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit` shows each closed trade's profit from the exit's
-execution event on (0 without the switch). Each strategy class
+execution event on (0 without the switch). It also sets `mirror-strategy-fills` (`[MIRROR-FILLS]`: Lean books every
+order the shim routes at the price of the strategy's fill - a limit at its limit, a stop at its stop, a market order
+at the side of the book - through the router's `MirrorFills()` fill model; the fee stays Lean's; backtest only, and only with
+`fill-at-next-tick` false, as a market entry is routed when it is submitted. Before, Lean filled the routed market
+order at the tick after the shim's fill, beyond a limit's or stop's level: on 1-minute SPY bars a strategy with limit
+entries and stop / target exits had 938 of 962 trades at other prices in Lean's account, +9073.00 USD before fees where
+its own trades made -5188.00 USD; over the corpus run 349 of 388 results with trades differed, 61 of them positive in
+Lean's account and negative in the strategy's trades. With the switch, 12 of 12 checked results agree to the cent,
+apart from a position open at the end (the strategy books it as `EndOfData`, Lean keeps it) and runs Lean stops when
+the portfolio value reaches 0). Each strategy class
 then runs as a backtest of `NinjaScriptAlgorithm` with its default parameters on 1-minute bars of SPY (QQQ when the
 file speaks of the Nasdaq).
 

@@ -145,7 +145,10 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # for lack of money (a replay run has no buying-power check)
                        "book-managed-trades": "true", "exit-on-session-close": "true",
                        "no-buying-power-check": "true", "instrument-stand-in": STAND_IN[symbol],
-                       "round-order-prices": "true", "duplicate-series": "true"},
+                       "round-order-prices": "true", "duplicate-series": "true",
+                       # [MIRROR-FILLS] Lean books every order at the strategy's fill price (the platform's rules: a
+                       # limit at its limit, a stop at its stop); Lean's own fill took the tick after it
+                       "mirror-strategy-fills": "true"},
     }
     if args.market_replay:
         # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real

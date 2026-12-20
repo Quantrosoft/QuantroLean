@@ -158,7 +158,8 @@ namespace QuantroLean.NinjaHost
                ? Day("market-replay-start") : (DateTime?)null,
             parameters.TryGetValue("instrument-stand-in", out var standIn) && standIn != null
                ? standIn.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray() : null,
-            Flag("round-order-prices", false), Flag("fill-entries-in-call", false), Flag("duplicate-series", false));
+            Flag("round-order-prices", false), Flag("fill-entries-in-call", false), Flag("duplicate-series", false),
+            Flag("mirror-strategy-fills", false));   // [MIRROR-FILLS]
       }
 
       public override void OnData(Slice slice)

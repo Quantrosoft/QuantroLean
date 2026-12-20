@@ -276,6 +276,21 @@ namespace QuantroLean.NinjaShim
       /// kept either way.</summary>
       public IShimOrderRouter OrderRouter { get; set; }
 
+      /// <summary>[MIRROR-FILLS] The price of the fill the shim hands to OrderRouter in the call that follows: the
+      /// price the trade ledger booked (an exit, a limit entry), or, for a market entry (routed when it is submitted),
+      /// the price FinalisePendingEntries will book (EntryFillPrice; NaN when a later tick decides it). A host that
+      /// books its engine's fills at the strategy's prices takes it in the router call (TakeRoutedFillPrice).</summary>
+      public double RoutedFillPrice { get; private set; } = double.NaN;
+
+      /// <summary>[MIRROR-FILLS] RoutedFillPrice, reset to NaN, so a router call without a price set before it shows
+      /// as NaN instead of the price of the call before.</summary>
+      public double TakeRoutedFillPrice()
+      {
+         double price = RoutedFillPrice;
+         RoutedFillPrice = double.NaN;
+         return price;
+      }
+
       // ---- Bar consolidator ----------------------------------------------
       private BarStream _barStream;
 
@@ -1584,6 +1599,7 @@ namespace QuantroLean.NinjaShim
             (toClose ??= new List<string>()).Add(label);
             (closedPositions ??= new List<ShimPosition>()).Add(pos);
             // Flatten Lean's position to match.
+            RoutedFillPrice = TradeLedger[TradeLedger.Count - 1].ExitPrice;   // [MIRROR-FILLS]
             if (pos.IsLong)  OrderRouter?.ExitLong(pos.Quantity, "EmergencyClose", pos.SignalName);
             else             OrderRouter?.ExitShort(pos.Quantity, "EmergencyClose", pos.SignalName);
             if ((UnmanagedNt8Events && pos.RaiseOrderEvents) || (ManagedOrderEvents && !pos.RaiseOrderEvents))
@@ -1728,6 +1744,7 @@ namespace QuantroLean.NinjaShim
                ExitReason = signal,
             });
             AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], signal);
+            RoutedFillPrice = TradeLedger[TradeLedger.Count - 1].ExitPrice;   // [MIRROR-FILLS]
             if (pos.IsLong) OrderRouter?.ExitLong(pos.Quantity, signal, pos.SignalName);
             else            OrderRouter?.ExitShort(pos.Quantity, signal, pos.SignalName);
             _limitOrigin.Remove(pos.SignalName);
@@ -1870,6 +1887,7 @@ namespace QuantroLean.NinjaShim
          if (!(ManagedOrderEvents && !pos.RaiseOrderEvents))
             AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], reason);
          (closed ??= new List<string>()).Add(label);
+         RoutedFillPrice = exitPx;   // [MIRROR-FILLS]
          if (pos.IsLong)  OrderRouter?.ExitLong(pos.Quantity, reason, pos.SignalName);
          else             OrderRouter?.ExitShort(pos.Quantity, reason, pos.SignalName);
          if (UnmanagedNt8Events && pos.RaiseOrderEvents)
@@ -2641,6 +2659,7 @@ namespace QuantroLean.NinjaShim
          };
          _lastEnqueuedEntry.NtOrder = ntOrder;   // the fill updates the strategy's own order object
          ManagedEntrySubmitted(from, ntOrder);   // [MANAGED-ORDER-EVENTS]
+         RoutedFillPrice = EntryFillPrice(_lastEnqueuedEntry, null);   // [MIRROR-FILLS]
          OrderRouter?.MarketLong(qty, label);
          FillEntryInCall(from);   // [FILL-IN-CALL]
          return ntOrder;
@@ -2670,6 +2689,7 @@ namespace QuantroLean.NinjaShim
          ManagedEntrySubmitted(from, ntOrder);   // [MANAGED-ORDER-EVENTS]
          // Entry MarketOrder only. SL/TP via CheckOpenPositionsExit
          // tick-check — see EnterLong comment.
+         RoutedFillPrice = EntryFillPrice(_lastEnqueuedEntry, null);   // [MIRROR-FILLS]
          OrderRouter?.MarketShort(qty, label);
          FillEntryInCall(from);   // [FILL-IN-CALL]
          return ntOrder;
@@ -2768,6 +2788,37 @@ namespace QuantroLean.NinjaShim
          catch (Exception ex) { LogShimError((NinjaScriptBase)strat, "OnOrderUpdate", ex); }
       }
 
+      /// <summary>The price a market entry fills at: the submit tick's price, or its side of the book with
+      /// [FILL-AT-BBO]; with FillAtNextTick the price of the tick t it is finalised on, or that tick's side of the
+      /// book. t = null asks at the submit ([MIRROR-FILLS]: the router gets the entry then): NaN when the price
+      /// depends on the later tick, or when the second grid's book is missing (FinalisePendingEntries stops the run
+      /// there).</summary>
+      private double EntryFillPrice(PendingEntry p, ShimTick t)
+      {
+         // see Nt8SecondGridEntryAtGridBook: the book of the submit second, stamped at the submit tick
+         if (Nt8SecondGrid && Nt8SecondGridEntryAtGridBook)
+         {
+            double gb = p.IsLong ? p.SubmitGridAsk : p.SubmitGridBid;
+            if (gb > 0) return gb;
+            if (t == null) return double.NaN;
+            throw new InvalidOperationException("[GRID-ENTRY-BOOK] entry '" + p.SignalName + "' submitted at "
+               + p.SubmitTs.ToString("yyyy-MM-dd HH:mm:ss.fff") + " without a grid book (GridBid/GridAsk "
+               + p.SubmitGridBid + "/" + p.SubmitGridAsk + ") - no fill price. No fallback.");
+         }
+         if (FillAtNextTick && t == null) return double.NaN;
+         // [FILL-AT-BBO] Entry on the buy side for a long, on the sell side for a short. The submit tick's BBO is
+         // carried along in the pending record (SubmitBid/SubmitAsk), so no falling back to the CURRENT tick - the
+         // fill belongs to the submit moment.
+         double fillPrice = FillAtNextTick ? t.Price : p.SubmitPrice;
+         if (FillAtBbo)
+         {
+            var bbo = FillAtNextTick ? (p.IsLong ? t.Ask : t.Bid)
+                                     : (p.IsLong ? p.SubmitAsk : p.SubmitBid);
+            if (bbo > 0) fillPrice = bbo;
+         }
+         return fillPrice;
+      }
+
       private void FinalisePendingEntries(ShimTick t)
       {
          if (_pendingEntries.Count == 0) return;
@@ -2779,28 +2830,8 @@ namespace QuantroLean.NinjaShim
             // [NT8-SECOND-GRID] a market entry is working from the next whole second - not before
             if (OrderActivationInUse && t.Ts < p.ActiveTs) { _pendingEntries.Enqueue(p); continue; }
             DateTime fillTs    = FillAtNextTick ? t.Ts : p.SubmitTs;
-            // [FILL-AT-BBO] Entry on the buy side for a long, on the sell side
-            // for a short. The submit tick's BBO is carried along in the pending
-            // record (SubmitBid/SubmitAsk), so no falling back to the
-            // CURRENT tick — the fill belongs to the submit moment.
-            double fillPrice = FillAtNextTick ? t.Price : p.SubmitPrice;
-            if (FillAtBbo)
-            {
-               var bbo = FillAtNextTick ? (p.IsLong ? t.Ask : t.Bid)
-                                        : (p.IsLong ? p.SubmitAsk : p.SubmitBid);
-               if (bbo > 0) fillPrice = bbo;
-            }
-            // see Nt8SecondGridEntryAtGridBook: the book of the submit second, stamped at the submit tick
-            if (Nt8SecondGrid && Nt8SecondGridEntryAtGridBook)
-            {
-               double gb = p.IsLong ? p.SubmitGridAsk : p.SubmitGridBid;
-               if (gb <= 0)
-                  throw new InvalidOperationException("[GRID-ENTRY-BOOK] entry '" + p.SignalName + "' submitted at "
-                     + p.SubmitTs.ToString("yyyy-MM-dd HH:mm:ss.fff") + " without a grid book (GridBid/GridAsk "
-                     + p.SubmitGridBid + "/" + p.SubmitGridAsk + ") - no fill price. No fallback.");
-               fillPrice = gb;
-               fillTs = p.SubmitTs;
-            }
+            double fillPrice = EntryFillPrice(p, t);
+            if (Nt8SecondGrid && Nt8SecondGridEntryAtGridBook) fillTs = p.SubmitTs;   // see EntryFillPrice
             var pos = new ShimPosition
             {
                SignalName   = p.SignalName,
@@ -2927,6 +2958,7 @@ namespace QuantroLean.NinjaShim
          var pe = _lastEnqueuedEntry;
          pe.Protection = pl.Protection; pe.HasProtection = pl.HasProtection;
          pe.NtOrder = pl.NtOrder; pe.Owner = pl.Owner; pe.RaiseOrderEvents = pl.RaiseOrderEvents;
+         RoutedFillPrice = EntryFillPrice(pe, null);   // [MIRROR-FILLS]
          if (pl.IsLong) OrderRouter?.MarketLong(pl.Quantity, pl.SignalName);
          else           OrderRouter?.MarketShort(pl.Quantity, pl.SignalName);
       }
@@ -3151,6 +3183,7 @@ namespace QuantroLean.NinjaShim
          // otherwise reach the engine first and open the opposite position there (measured 18.12.2026: ScalpingRatio's
          // long entries showed in the engine's trade list as short trades). Market entries are routed when they are
          // submitted, so they were in order already.
+         RoutedFillPrice = fillPx;   // [MIRROR-FILLS]
          OrderRouter?.LimitEntryFilled(pl.Quantity, pl.IsLong, pl.SignalName);
          if (UnmanagedNt8Events && pl.RaiseOrderEvents)
          {
@@ -3317,6 +3350,7 @@ namespace QuantroLean.NinjaShim
          AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], exitName);
          _openPositions.Remove(label);
          _limitOrigin.Remove(label);
+         RoutedFillPrice = px;   // [MIRROR-FILLS]
          if (exitsLong) OrderRouter?.ExitLong(pos.Quantity, exitName, pos.SignalName);
          else           OrderRouter?.ExitShort(pos.Quantity, exitName, pos.SignalName);
          bool mpChanged = SyncHostedPositionFields(out int net, out double lastEntry, out var newMp);
@@ -3369,7 +3403,10 @@ namespace QuantroLean.NinjaShim
          // a strategy that calls ExitLong() on every bar while flat would otherwise open a short in the engine.
          // The engine sells exactly what the ledger closed.
          if (had)
+         {
+            RoutedFillPrice = px;   // [MIRROR-FILLS]
             OrderRouter?.ExitLong(closeQty, sig ?? "exit", fes ?? "");
+         }
          if (had && managed)   // [MANAGED-ORDER-EVENTS]
             return ManagedMarketExit(from, pos, exitsLong: true, sig, fes, closeQty, px, closedAll, exitTrade,
                                      DefaultOrderName(true, false, sig));
@@ -3426,7 +3463,10 @@ namespace QuantroLean.NinjaShim
          }
          // [NO-EXIT-WITHOUT-POSITION] see ExitLong.
          if (had)
+         {
+            RoutedFillPrice = px;   // [MIRROR-FILLS]
             OrderRouter?.ExitShort(closeQty, sig ?? "exit", fes ?? "");
+         }
          if (had && managed)   // [MANAGED-ORDER-EVENTS]
             return ManagedMarketExit(from, pos, exitsLong: false, sig, fes, closeQty, px, closedAll, exitTrade,
                                      DefaultOrderName(false, false, sig));

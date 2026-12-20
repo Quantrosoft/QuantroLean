@@ -132,7 +132,7 @@ namespace QuantroLean.NinjaHost
                            bool gridStrategyBookAtBatchEnd = true, bool quotesUpdateBookOnly = false,
                            bool bookManagedTrades = false, DateTime? marketReplayStart = null,
                            IEnumerable<string> instrumentStandIn = null, bool roundOrderPrices = false,
-                           bool fillEntriesInCall = false, bool duplicateSeries = false)
+                           bool fillEntriesInCall = false, bool duplicateSeries = false, bool mirrorStrategyFills = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -246,7 +246,14 @@ namespace QuantroLean.NinjaHost
          if (bars.IsHosted) _runtime.AttachPrimaryHostedBars(_bars, bars.Type, bars.Value, _resetOnNewTradingDay);
          else _runtime.AttachPrimaryBars(_bars, bars.Span);
 
-         _router = new LeanShimOrderRouter(algorithm, security.Symbol);
+         _router = new LeanShimOrderRouter(algorithm, security.Symbol, _runtime, mirrorStrategyFills);
+         if (mirrorStrategyFills)   // [MIRROR-FILLS]
+         {
+            if (fillAtNextTick)
+               throw new ArgumentException("[MIRROR-FILLS] needs fill-at-next-tick false: a market entry that "
+                                         + "fills at a later tick has no price when the router hands it to Lean.");
+            security.SetFillModel(_router.MirrorFills());
+         }
          _runtime.OrderRouter = _router;
          _runtime.DriveLifecycle(_strategy, State.Configure);
          // [OTHER-INSTRUMENT-SERIES] a strategy whose Configure asked for an instrument this run does not serve stops
@@ -268,7 +275,8 @@ namespace QuantroLean.NinjaHost
             + "market replay {14}, forming bar {15}, second grid {16} (entry at grid book {17}, stop fill worst {18}, "
             + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}, "
             + "book managed trades {22}, other instrument series {23}, order prices on the tick grid {24}, "
-            + "market entries fill in the call in real time {25}, series with a period added before {26}",
+            + "market entries fill in the call in real time {25}, series with a period added before {26}, "
+            + "Lean books the strategy's fill prices {27}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
@@ -276,7 +284,7 @@ namespace QuantroLean.NinjaHost
             exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades,
             instrumentStandIn == null ? "on the hosted data"
                : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
-            roundOrderPrices, fillEntriesInCall, duplicateSeries));
+            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>
