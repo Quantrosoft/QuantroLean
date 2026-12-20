@@ -12,6 +12,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `backtesting` | backtesting.py 0.6: `Backtest` (run, optimize), `Strategy` (I, buy / sell with limit, stop, sl, tp, tag), `Order`, `Trade`, `Position`, the statistics Series with `_equity_curve` / `_trades`, `backtesting.lib` (crossover, cross, barssince, quantile, resample_apply, SignalStrategy, TrailingStrategy, FractionalBacktest, MultiBacktest, compute_stats), `backtesting.test` (SMA and stand-in sample frames) | own broker and run loop; `plot` / `plot_heatmaps` draw nothing; `optimize(method="sambo")` is a randomised grid search; the original's sample data is not shipped (`backtesting.test` docstring) |
 | `vectorbt` | vectorbt 1.x as scripts use it: `Portfolio.from_signals` / `from_orders` / `from_holding` / `from_random_signals` (sizes, size types, fees, fixed fees, slippage, directions, stops incl. trailing and the stop exit price (`stop_exit_price`), conflict modes, accumulation, groups with cash sharing and `call_seq` default / reversed / auto, size type and direction per element, every order executed as vectorbt's `execute_order_nb`: a buy limited by the cash, with `lock_cash` by the free cash, a short sale of a given size not limited, "everything short" by the free cash plus the long part), its records (orders, trades, positions, drawdowns with `records_readable`) and ratios (`stats`, total return, Sharpe, Sortino, Calmar, Omega, max drawdown ...), the indicators MA, MSTD, BBANDS, RSI, STOCH, MACD, ATR, OBV and `IndicatorFactory` (apply / custom functions, `from_talib`, `run_combs`, the `*_crossed_above` methods, `[]` / `loc` / `iloc` / `xs` on the results as vectorbt indexes them), the `.vbt` accessor (crossings, shifts, windows, `signals`, `returns`, the rolling / range / expanding splitters with vectorbt's range choice, sets and column levels), `vbt.settings`, `vbt.utils` (`config` with `merge_dicts` / `atomic_dict`, `params` grids, `random_.set_seed` = `vbt.set_seed`, `save_animation`, which calls the plot function per window and writes no file), the random signal generators (`vbt.RAND` ... `RPROBNX`, `generate_random*`; a `seed` given to `from_signals` / `from_orders` seeds them as in the original), the `Data` classes | plain numpy event loop, no numba; plots are not drawn; `Data.download` fetches nothing (the corpus worker answers it with local bars); `from_order_func`, the per-bar callbacks of `from_signals` (`signal_func_nb`, `adjust_*_func_nb`), `call_seq='random'` or as an array and a random `reject_prob` between 0 and 1 are not supported (they raise) |
 | `nautilus_trader` | nautilus_trader 1.231.0 as backtests use it: `BacktestEngine` with venues, test instruments, quote / trade ticks and bars, Strategy / Actor with subscriptions and timers, the order factory, cache, portfolio and accounts, `nautilus_trader.indicators` | work in progress; the probes that measured it are in `quantrolean_shims/probes/nautilus` |
+| `zipline` | zipline-reloaded 3.2.1 as scripts use it: `run_algorithm` and `TradingAlgorithm`, `zipline.api` (orders of every kind incl. target / percent / value, limit / stop styles, `schedule_function` with date and time rules, `record`, `symbol(s)` / `sid`, commission and slippage models, trading controls, `set_benchmark`), `BarData` (current, history, can_trade, is_stale), the performance frame with its ratios, data bundles (register / ingest / load, csvdir), the calendars XNYS, us_futures, CMES, 24/7 and 24/5, pipelines (`Pipeline`, `CustomFactor` / `CustomFilter`, the built-in factors and filters, `attach_pipeline` / `pipeline_output`) | own daily and minute simulation; bundles are kept in memory, not as bcolz / SQLite files; the probes that measured it are in `quantrolean_shims/probes/zipline` |
 | `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`) where they give TA-Lib's bits; TA-Lib-exact own code where Lean lacks a function or differs (`_exact.py` averages, Wilder oscillators, directional movement, stochastics, regressions, window statistics, extremes, CCI / MFI / ULTOSC, BETA; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
 | `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
 | `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
@@ -20,7 +21,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -75,6 +76,11 @@ equal. Random signals (`from_random_signals` with one or several `n` or probabil
   and after registration (spec27), the strategy id and order id tag rules (spec30, spec31), the core callbacks of a
   run (spec02), the volume of internal bars (spec32, spec33) and the end of a run (spec28); the differences of the
   other 12 are open.
+- `zipline` against zipline-reloaded 3.2.1 with the 16 probes in `quantrolean_shims/probes/zipline` (`compare.py`
+  with `--same-python`, both on the original's pandas and numpy): 15 print the same as the original line for
+  line - calendars, the import surface, daily and minute runs with every column of the performance frame, bar
+  rounding, commission / slippage / order types, the order of events, pipelines, errors and signatures, date rules
+  and bundles; spec02 differs in four calendars the shim lacks (XLON, XTKS, XFRA, XETR).
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
@@ -202,6 +208,12 @@ external bars it subscribes to, and trades and equity come from the order fills;
 ([FILE-INSTRUMENTS], [CONFIG-BY-USE], [FILE-CONFIG], [TEXT-BAR-TYPE], [NAUT-DATA], [NAUT-FILLS],
 [RELATIVE-IMPORTS]). QuantroLean's own `nautilus_trader` package is not written yet: until it is, the worker runs
 only with `QL_NAUT_REFERENCE` set to the site folder of an original nautilus_trader install.
+`quantrolean_shims/run_zipline.py` (same arguments) writes one bundle "quantrolean" from the corpus 1-minute bars
+on the XNYS sessions (daily bars of the whole window, minute bars of its end), replaces `zipline.run_algorithm` so
+that a file's own call runs on that bundle, and takes trades and equity from the performance frame; with
+`QL_ZIP_REFERENCE` set to the site folder of an original zipline-reloaded install it runs the original instead, and
+with `QL_ZIP_SITE` the shim runs on that site's other packages, so the two runs differ in zipline only (details in
+its docstring: [ZIP-ASSETS], [ZIP-BARS], [ZIP-RUNS], [ZIP-FILLS]).
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

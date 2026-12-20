@@ -1,0 +1,219 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""zipline._protocol: BarData, the data object handle_data and scheduled functions get.
+
+[ZIP-BARDATA-SHAPES] current(asset, field) -> scalar; current(asset, [fields]) -> Series by field named after the
+asset's symbol; current([assets], field) -> Series by asset named after the field; current([assets], [fields]) ->
+DataFrame (assets x fields). history(asset, field) -> Series by time; history([assets], field) -> DataFrame (time x
+assets); history(asset or [assets], [fields]) -> DataFrame with the index (date_time, asset) and the columns named
+"fields". The object is no mapping: subscripting, len, iteration and `in` raise TypeError with the engine's type name."""
+from collections.abc import Iterable
+
+import pandas as pd
+
+from .assets._assets import Asset
+
+_TYPE_NAME = "zipline._protocol.BarData"
+
+
+def _is_iterable(x):
+    return isinstance(x, Iterable) and not isinstance(x, str)
+
+
+class check_parameters:
+    def __init__(self, keyword_names, types):
+        self.keyword_names = keyword_names
+        self.types = types
+
+    def __call__(self, func):
+        return func
+
+
+class BarData:
+    """what an algorithm reads for the current simulation time"""
+
+    def __init__(self, data_portal, simulation_dt_func, data_frequency, trading_calendar, restrictions,
+                 universe_func=None):
+        object.__setattr__(self, "data_portal", data_portal)
+        object.__setattr__(self, "simulation_dt_func", simulation_dt_func)
+        object.__setattr__(self, "data_frequency", data_frequency)
+        object.__setattr__(self, "_views", {})
+        object.__setattr__(self, "_daily_mode", data_frequency == "daily")
+        object.__setattr__(self, "_universe_func", universe_func)
+        object.__setattr__(self, "_last_calculated_universe", None)
+        object.__setattr__(self, "_universe_last_updated_at", None)
+        object.__setattr__(self, "_adjust_minutes", False)
+        object.__setattr__(self, "_trading_calendar", trading_calendar)
+        object.__setattr__(self, "_is_restricted", restrictions.is_restricted)
+
+    # ------------------------------------------------------------ not a mapping
+    def __getitem__(self, key):
+        raise TypeError(f"'{_TYPE_NAME}' object is not subscriptable")
+
+    def __len__(self):
+        raise TypeError(f"object of type '{_TYPE_NAME}' has no len()")
+
+    def __iter__(self):
+        raise TypeError(f"'{_TYPE_NAME}' object is not iterable")
+
+    def __contains__(self, key):
+        raise TypeError(f"argument of type '{_TYPE_NAME}' is not iterable")
+
+    def __getattr__(self, name):
+        raise AttributeError(f"'{_TYPE_NAME}' object has no attribute '{name}'")
+
+    def __setattr__(self, name, value):
+        if name in type(self).__dict__ or name in self.__dict__:
+            object.__setattr__(self, name, value)
+            return
+        raise AttributeError(f"'{_TYPE_NAME}' object has no attribute '{name}'")
+
+    # ------------------------------------------------------------ time
+    @property
+    def current_dt(self):
+        return self.simulation_dt_func()
+
+    @property
+    def current_session(self):
+        return self._trading_calendar.minute_to_session(self.simulation_dt_func(), direction="next")
+
+    @property
+    def current_session_minutes(self):
+        return self._trading_calendar.session_minutes(self.current_session)
+
+    @property
+    def fetcher_assets(self):
+        return []
+
+    def _spot_dt(self):
+        """the time the spot values are read for: a minute run before the open reads the minute before"""
+        dt = self.simulation_dt_func()
+        if not self._daily_mode and self._adjust_minutes:
+            return self._trading_calendar.previous_minute(dt)
+        return dt
+
+    # ------------------------------------------------------------ current
+    def _spot(self, asset, field):
+        if not isinstance(asset, Asset):
+            raise TypeError("Expected an Asset, got {}".format(type(asset).__name__))
+        return self.data_portal.get_spot_value(asset, field, self._spot_dt(), self.data_frequency)
+
+    def current(self, assets, fields):
+        multiple_assets = _is_iterable(assets)
+        multiple_fields = _is_iterable(fields)
+        if not multiple_assets:
+            asset = assets
+            if not multiple_fields:
+                return self._spot(asset, fields)
+            fields = list(fields)
+            return pd.Series(data={f: self._spot(asset, f) for f in fields}, index=fields, name=asset.symbol)
+        assets = list(assets)
+        if not multiple_fields:
+            field = fields
+            return pd.Series(data=[self._spot(a, field) for a in assets], index=assets, name=field)
+        fields = list(fields)
+        data = {f: [self._spot(a, f) for a in assets] for f in fields}
+        return pd.DataFrame(data, index=assets, columns=fields)
+
+    # ------------------------------------------------------------ can_trade / is_stale
+    def _can_trade_for_asset(self, asset, dt):
+        if self._is_restricted(asset, dt):
+            return False
+        session = self._trading_calendar.minute_to_session(dt, "next") if not self._daily_mode else \
+            pd.Timestamp(dt).tz_localize(None).normalize() if pd.Timestamp(dt).tzinfo else pd.Timestamp(dt).normalize()
+        if not asset.is_alive_for_session(session):
+            return False
+        if not self._daily_mode and not self._trading_calendar.is_open_on_minute(dt):
+            return False
+        price = self.data_portal.get_spot_value(asset, "price", self._spot_dt(), self.data_frequency)
+        return not (price != price)
+
+    def can_trade(self, assets):
+        dt = self.simulation_dt_func()
+        if _is_iterable(assets):
+            assets = list(assets)
+            return pd.Series(data=[self._can_trade_for_asset(a, dt) for a in assets], index=assets, dtype=bool)
+        return self._can_trade_for_asset(assets, dt)
+
+    def _is_stale_for_asset(self, asset, dt):
+        session = pd.Timestamp(dt).tz_localize(None).normalize() if self._daily_mode else \
+            self._trading_calendar.minute_to_session(dt, "next")
+        if not asset.is_alive_for_session(session):
+            return False
+        current_volume = self.data_portal.get_spot_value(asset, "volume", self._spot_dt(), self.data_frequency)
+        if current_volume > 0:
+            return False
+        last_traded = self.data_portal.get_spot_value(asset, "last_traded", self._spot_dt(), self.data_frequency)
+        return not pd.isnull(last_traded)
+
+    def is_stale(self, assets):
+        dt = self.simulation_dt_func()
+        if _is_iterable(assets):
+            assets = list(assets)
+            return pd.Series(data=[self._is_stale_for_asset(a, dt) for a in assets], index=assets, dtype=bool)
+        return self._is_stale_for_asset(assets, dt)
+
+    # ------------------------------------------------------------ history
+    def _history_dt(self):
+        dt = self.simulation_dt_func()
+        if not self._daily_mode and self._adjust_minutes:
+            return self._trading_calendar.previous_minute(dt)
+        return dt
+
+    def history(self, assets, fields, bar_count, frequency):
+        dt = self._history_dt()
+        if self._daily_mode and frequency == "1m":
+            self._trading_calendar._trading_minute(dt.normalize() if dt.tzinfo is None else
+                                                   pd.Timestamp(dt).normalize())
+        single_asset = not _is_iterable(assets)
+        single_field = not _is_iterable(fields)
+        asset_list = [assets] if single_asset else list(assets)
+        df_dt = dt if not self._daily_mode else pd.Timestamp(dt).tz_localize(None).normalize() \
+            if pd.Timestamp(dt).tzinfo is not None else pd.Timestamp(dt).normalize()
+        if single_field:
+            df = self.data_portal.get_history_window(asset_list, df_dt, bar_count, frequency, fields,
+                                                     self.data_frequency)
+            if single_asset:
+                return df[assets]
+            return df
+        fields = list(fields)
+        frames = {f: self.data_portal.get_history_window(asset_list, df_dt, bar_count, frequency, f,
+                                                         self.data_frequency) for f in fields}
+        stacked = {f: frames[f].stack(future_stack=True) for f in fields}
+        out = pd.DataFrame(stacked, columns=fields)
+        out.index = out.index.set_names(["date_time", None])
+        out.columns.name = "fields"
+        return out
+
+    @property
+    def _get_universe(self):
+        return self._universe_func() if self._universe_func is not None else []
+
+
+def handle_non_market_minutes(bar_data):
+    class _Ctx:
+        def __enter__(self_):
+            object.__setattr__(bar_data, "_adjust_minutes", True)
+
+        def __exit__(self_, *exc):
+            object.__setattr__(bar_data, "_adjust_minutes", False)
+    return _Ctx()
+
