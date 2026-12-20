@@ -23,7 +23,7 @@ nautilus_trader 1.231 (to_dict of each, field by field)."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from ..model.enums import AssetClass
+from ..model.enums import AssetClass, OptionKind
 from ..model.identifiers import InstrumentId, Symbol, Venue
 from ..model.instruments import (BettingInstrument, BinaryOption, Cfd, Commodity, CryptoFuture, CryptoOption,
                                  CryptoPerpetual, CurrencyPair, Equity, FuturesContract, FuturesSpread,
@@ -161,8 +161,12 @@ class TestInstrumentProvider:
 
     @staticmethod
     def aapl_option() -> OptionContract:
-        return OptionContract(InstrumentId(Symbol("AAPL211217C00150000"), Venue("OPRA")), currency="USD",
-                              price_precision=2)
+        # measured (spec54): the original's test option
+        return OptionContract(InstrumentId(Symbol("AAPL211217C00150000"), Venue("OPRA")),
+                              Symbol("AAPL211217C00150000"), AssetClass.EQUITY, Currency.from_str("USD"), 2,
+                              Price.from_str("0.01"), Quantity.from_int(100), Quantity.from_int(1), "AAPL",
+                              OptionKind.CALL, Price.from_str("149.00"), 1631836800000000000, 1639699200000000000,
+                              0, 0, exchange="GMNI")
 
     @staticmethod
     def option_spread() -> OptionSpread:

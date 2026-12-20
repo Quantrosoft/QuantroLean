@@ -104,7 +104,7 @@ class Actor(Component):
         self._warning_events = set()
         self._pending_requests = {}
         self._signal_classes = {}
-        self._state = ComponentState.READY
+        # [READY-ON-REGISTER] measured (spec50): a constructed actor / strategy stays PRE_INITIALIZED until register_base
 
     # Component exposes trader_id as a read-only property; an actor keeps it as a plain attribute
     trader_id = None
@@ -125,6 +125,8 @@ class Actor(Component):
         self._clock = clock
         self.log = Logger(type(self).__name__)
         self._log = self.log
+        if self._state == ComponentState.PRE_INITIALIZED:
+            self._initialize()   # [READY-ON-REGISTER] measured: register_base (direct, add_actor, add_strategy) -> READY
 
     def register_executor(self, loop, executor) -> None:
         pass
@@ -147,17 +149,27 @@ class Actor(Component):
     def on_load(self, state: dict) -> None:
         pass
 
+    # [DEFAULT-HANDLER-WARN] measured (spec53): a start, stop, resume or reset handler that a subclass does not
+    # override logs a warning (the actor's stop text ends with a period, the strategy's does not)
+    _KIND = "actor"
+
+    def _not_overridden(self, handler: str, what: str) -> None:
+        self.log.warning(f"The `{'Strategy' if self._KIND == 'strategy' else 'Actor'}.{handler}` handler was "
+                         f"called when not overridden. It's expected that any actions required when {what}")
+
     def on_start(self) -> None:
-        pass
+        self._not_overridden("on_start", f"starting the {self._KIND} occur here, such as subscribing/requesting data")
 
     def on_stop(self) -> None:
-        pass
+        self._not_overridden("on_stop", f"stopping the {self._KIND} occur here, such as unsubscribing from data"
+                                        + ("" if self._KIND == "strategy" else "."))
 
     def on_resume(self) -> None:
-        pass
+        self._not_overridden("on_resume", f"resuming the {self._KIND} following a stop occur here")
 
     def on_reset(self) -> None:
-        pass
+        self._not_overridden("on_reset", f"resetting the {self._KIND} occur here, such as resetting indicators and "
+                                         f"other state")
 
     def on_dispose(self) -> None:
         pass
@@ -553,11 +565,20 @@ class Actor(Component):
         if self._live():
             self.on_order_book(order_book)
 
+    def _guarded(self, handler, data) -> None:
+        """[HANDLER-ERROR] measured (spec53): an exception in a data handler logs 'Error on handling <data>' with
+        the exception and its traceback, then goes on up"""
+        try:
+            handler(data)
+        except Exception as e:
+            self.log.exception(f"Error on handling {data!r}", e)
+            raise
+
     def handle_quote_tick(self, tick) -> None:
         for ind in self._indicators_for_quotes.get(tick.instrument_id, ()):
             ind.handle_quote_tick(tick)
         if self._live():
-            self.on_quote_tick(tick)
+            self._guarded(self.on_quote_tick, tick)
 
     def handle_quote_ticks(self, ticks) -> None:
         for t in ticks:
@@ -572,7 +593,7 @@ class Actor(Component):
         for ind in self._indicators_for_trades.get(tick.instrument_id, ()):
             ind.handle_trade_tick(tick)
         if self._live():
-            self.on_trade_tick(tick)
+            self._guarded(self.on_trade_tick, tick)
 
     def handle_trade_ticks(self, ticks) -> None:
         for t in ticks:
@@ -604,7 +625,7 @@ class Actor(Component):
         if historical:
             self.on_historical_data(bar)
         elif self._live():
-            self.on_bar(bar)
+            self._guarded(self.on_bar, bar)
 
     def handle_bars(self, bars) -> None:
         for b in bars:
@@ -638,7 +659,7 @@ class Actor(Component):
 
     def handle_data(self, data) -> None:
         if self._live():
-            self.on_data(data)
+            self._guarded(self.on_data, data)
 
     def handle_historical_data(self, data) -> None:
         self.on_historical_data(data)

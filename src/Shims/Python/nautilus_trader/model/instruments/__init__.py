@@ -29,6 +29,7 @@ from ..enums import AssetClass, InstrumentClass, OptionKind
 from ..identifiers import InstrumentId, Symbol, Venue
 from ..objects import Currency, Money, Price, Quantity
 from ...core.data import Data
+from ..tick_scheme.base import _check_tick_scheme_name, get_tick_scheme
 
 
 def _dec(v) -> Decimal:
@@ -110,6 +111,7 @@ class Instrument(Data):
         self.margin_maint = _dec(margin_maint if margin_maint is not None else 0)
         self.maker_fee = _dec(maker_fee if maker_fee is not None else 0)
         self.taker_fee = _dec(taker_fee if taker_fee is not None else 0)
+        _check_tick_scheme_name(tick_scheme_name)
         self.tick_scheme_name = tick_scheme_name
         self.info = info
         self._ts_event = int(ts_event)
@@ -184,15 +186,39 @@ class Instrument(Data):
     def calculate_base_quantity(self, quantity: Quantity, last_px: Price) -> Quantity:
         return Quantity(float(quantity.as_decimal() / last_px.as_decimal()), self.size_precision)
 
-    def next_bid_price(self, value, num_ticks: int = 0) -> Price:
-        inc = self.price_increment.as_decimal()
-        d = (_dec(value) / inc).to_integral_value(rounding=ROUND_FLOOR) * inc - num_ticks * inc
-        return self.make_price(d)
+    def _tick_scheme(self):
+        """[TICK-SCHEME] measured (spec54): the price grid comes only from the instrument's tick scheme"""
+        if self.tick_scheme_name is None:
+            raise ValueError(f"No tick scheme for instrument {self.id}. You can specify a tick scheme by passing a "
+                             f"`tick_scheme_name` at initialization.")
+        return get_tick_scheme(self.tick_scheme_name)
 
-    def next_ask_price(self, value, num_ticks: int = 0) -> Price:
-        inc = self.price_increment.as_decimal()
-        d = -((-_dec(value) / inc).to_integral_value(rounding=ROUND_FLOOR)) * inc + num_ticks * inc
-        return self.make_price(d)
+    def set_tick_scheme(self, tick_scheme_name: str) -> None:
+        _check_tick_scheme_name(tick_scheme_name)
+        self.tick_scheme_name = tick_scheme_name
+
+    def next_bid_price(self, value, num_ticks: int = 0):
+        return self._tick_scheme().next_bid_price(value, num_ticks)
+
+    def next_ask_price(self, value, num_ticks: int = 0):
+        return self._tick_scheme().next_ask_price(value, num_ticks)
+
+    def next_bid_prices(self, value, num_ticks: int = 100) -> list:
+        """measured (spec54): up to num_ticks bids as Decimals of their float values, stopping at the grid's end"""
+        return self._prices(self._tick_scheme().next_bid_price, value, num_ticks)
+
+    def next_ask_prices(self, value, num_ticks: int = 100) -> list:
+        return self._prices(self._tick_scheme().next_ask_price, value, num_ticks)
+
+    @staticmethod
+    def _prices(step, value, num_ticks: int) -> list:
+        out = []
+        for n in range(int(num_ticks)):
+            p = step(value, n)
+            if p is None:
+                break
+            out.append(Decimal(repr(p.as_double())))
+        return out
 
     def __eq__(self, other) -> bool:
         return isinstance(other, Instrument) and other.id == self.id
@@ -357,6 +383,21 @@ class FuturesContract(Instrument):
         self.expiration_ns = int(expiration_ns)
         self.exchange = exchange
 
+    @property
+    def activation_utc(self):
+        import pandas as pd
+        return pd.Timestamp(self.activation_ns, unit="ns", tz="UTC")
+
+    @property
+    def expiration_utc(self):
+        import pandas as pd
+        return pd.Timestamp(self.expiration_ns, unit="ns", tz="UTC")
+
+    def __repr__(self) -> str:
+        return _dated_repr(self, f"quote_currency={self.quote_currency}, underlying={self.underlying}")
+
+    __str__ = __repr__
+
     @staticmethod
     def to_dict(obj) -> dict:
         return {"type": "FuturesContract", "id": str(obj.id), "raw_symbol": str(obj.raw_symbol),
@@ -461,9 +502,115 @@ class CryptoOption(_Generic):
     _CLASS = InstrumentClass.OPTION
 
 
-class OptionContract(_Generic):
-    _ASSET = AssetClass.EQUITY
-    _CLASS = InstrumentClass.OPTION
+def _dated_repr(obj, middle: str) -> str:
+    """[DATED-REPR] measured (spec54): the text of a dated contract, activation and expiration in milliseconds"""
+    from ...core.datetime import unix_nanos_to_iso8601
+    return (f"{type(obj).__name__}(id={obj.id}, raw_symbol={obj.raw_symbol}, asset_class={obj.asset_class.name}, "
+            f"instrument_class={obj.instrument_class.name}, exchange={obj.exchange}, {middle}, "
+            f"activation={unix_nanos_to_iso8601(obj.activation_ns, nanos_precision=False)}, "
+            f"expiration={unix_nanos_to_iso8601(obj.expiration_ns, nanos_precision=False)}, "
+            f"price_precision={obj.price_precision}, price_increment={obj.price_increment}, "
+            f"multiplier={obj.multiplier}, lot_size={obj.lot_size}, margin_init={obj.margin_init}, "
+            f"margin_maint={obj.margin_maint}, maker_fee={obj.maker_fee}, taker_fee={obj.taker_fee}, "
+            f"info={obj.info})")
+
+
+def _typed(name: str, value, kind, kind_name: str):
+    """the compiled argument check of the original (spec54)"""
+    if not isinstance(value, kind):
+        got = type(value)
+        got_name = got.__name__ if got.__module__ == "builtins" else f"{got.__module__}.{got.__qualname__}"
+        raise TypeError(f"Argument '{name}' has incorrect type (expected {kind_name}, got {got_name})")
+    return value
+
+
+def _non_negative_decimal(name: str, value) -> Decimal:
+    """measured (spec54): margins and fees must be Decimal and not negative"""
+    if not isinstance(value, Decimal):
+        raise TypeError(f"'{name}' argument not of type <class 'decimal.Decimal'>, was {type(value)}")
+    if value < 0:
+        raise ValueError(f"'{name}' not greater than or equal to zero (>= 0), was {float(value)}")
+    return value
+
+
+class OptionContract(Instrument):
+    """[OPTION-CONTRACT] measured (spec54): a dated option: 22 positional arguments at most, no size limits as
+    keywords (size precision 0, increment 1, minimum 1), the strike keeps its own precision, a string option kind
+    is refused, the multiplier must be positive and the price increment must have the price precision"""
+
+    def __init__(self, instrument_id, raw_symbol, asset_class, currency, price_precision: int, price_increment,
+                 multiplier, lot_size, underlying: str, option_kind, strike_price, activation_ns: int,
+                 expiration_ns: int, ts_event: int, ts_init: int, margin_init=None, margin_maint=None,
+                 maker_fee=None, taker_fee=None, exchange=None, tick_scheme_name=None, info=None):
+        _typed("raw_symbol", raw_symbol, Symbol, "nautilus_trader.model.identifiers.Symbol")
+        _typed("currency", currency, Currency, "nautilus_trader.model.objects.Currency")
+        _check_tick_scheme_name(tick_scheme_name)
+        if isinstance(option_kind, str) or isinstance(option_kind, float):
+            raise TypeError("an integer is required")
+        if float(multiplier.as_decimal()) <= 0:
+            raise ValueError(f"'multiplier' not a positive real, was {float(multiplier.as_decimal())}")
+        if int(price_precision) != price_increment.precision:
+            raise ValueError(f"'price_precision' <class 'int'> of {int(price_precision)} was not equal to "
+                             f"'price_increment.precision' <class 'int'> of {price_increment.precision}")
+        fees = [_non_negative_decimal(n, Decimal(0) if v is None else v)
+                for n, v in (("margin_init", margin_init), ("margin_maint", margin_maint),
+                             ("maker_fee", maker_fee), ("taker_fee", taker_fee))]
+        super().__init__(instrument_id, raw_symbol, asset_class, InstrumentClass.OPTION, currency, False,
+                         price_precision, 0, Quantity.from_int(1), multiplier, fees[0], fees[1], fees[2], fees[3],
+                         ts_event, ts_init, price_increment, lot_size, None, Quantity.from_int(1), None, None,
+                         None, None, tick_scheme_name, info)
+        self.underlying = str(underlying)
+        self.option_kind = OptionKind(int(option_kind))
+        self.strike_price = strike_price
+        self.activation_ns = int(activation_ns)
+        self.expiration_ns = int(expiration_ns)
+        self.exchange = exchange
+
+    @property
+    def activation_utc(self):
+        import pandas as pd
+        return pd.Timestamp(self.activation_ns, unit="ns", tz="UTC")
+
+    @property
+    def expiration_utc(self):
+        import pandas as pd
+        return pd.Timestamp(self.expiration_ns, unit="ns", tz="UTC")
+
+    def __repr__(self) -> str:
+        return _dated_repr(self, f"underlying={self.underlying}, option_kind={self.option_kind.name}, "
+                                 f"strike_price={self.strike_price}, quote_currency={self.quote_currency}")
+
+    __str__ = __repr__
+
+    @staticmethod
+    def to_dict(obj) -> dict:
+        return {"type": "OptionContract", "id": str(obj.id), "raw_symbol": str(obj.raw_symbol),
+                "asset_class": obj.asset_class.name, "option_kind": obj.option_kind.name,
+                "strike_price": str(obj.strike_price), "currency": obj.quote_currency.code,
+                "underlying": obj.underlying, "activation_ns": obj.activation_ns,
+                "expiration_ns": obj.expiration_ns, "price_precision": obj.price_precision,
+                "price_increment": str(obj.price_increment), "size_precision": obj.size_precision,
+                "size_increment": str(obj.size_increment), "multiplier": str(obj.multiplier),
+                "max_quantity": _s(obj.max_quantity), "min_quantity": _s(obj.min_quantity),
+                "max_price": _s(obj.max_price), "min_price": _s(obj.min_price), "lot_size": _s(obj.lot_size),
+                "margin_init": str(obj.margin_init), "margin_maint": str(obj.margin_maint),
+                "maker_fee": str(obj.maker_fee), "taker_fee": str(obj.taker_fee), "exchange": obj.exchange,
+                "ts_event": obj.ts_event, "ts_init": obj.ts_init, "tick_scheme_name": obj.tick_scheme_name,
+                "info": obj.info}
+
+    @staticmethod
+    def from_dict(values: dict):
+        v = dict(values)
+        kind = v["option_kind"]
+        return OptionContract(_iid(v["id"]), Symbol(v["raw_symbol"]), AssetClass[v["asset_class"]],
+                              Currency.from_str(v["currency"]), v["price_precision"],
+                              Price.from_str(v["price_increment"]), Quantity.from_str(v["multiplier"]),
+                              Quantity.from_str(v["lot_size"]), v["underlying"],
+                              OptionKind[kind] if isinstance(kind, str) else kind,
+                              Price.from_str(v["strike_price"]), v["activation_ns"], v["expiration_ns"],
+                              v["ts_event"], v["ts_init"], Decimal(v.get("margin_init", "0")),
+                              Decimal(v.get("margin_maint", "0")), Decimal(v.get("maker_fee", "0")),
+                              Decimal(v.get("taker_fee", "0")), v.get("exchange"), None, v.get("info"))
 
 
 class OptionSpread(_Generic):

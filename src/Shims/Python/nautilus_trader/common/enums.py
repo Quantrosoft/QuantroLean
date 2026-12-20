@@ -19,11 +19,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """nautilus_trader.common.enums: component state / trigger, log level and colour"""
-from enum import IntEnum, unique
+from enum import Enum, unique  # noqa: F401  (the original module exposes both names)
+
+from ..core._flags import NautFlag, all_members
 
 
 @unique
-class ComponentState(IntEnum):
+class ComponentState(NautFlag):
     PRE_INITIALIZED = 0
     READY = 1
     STARTING = 2
@@ -41,7 +43,7 @@ class ComponentState(IntEnum):
 
 
 @unique
-class ComponentTrigger(IntEnum):
+class ComponentTrigger(NautFlag):
     INITIALIZE = 1
     START = 2
     START_COMPLETED = 3
@@ -60,7 +62,7 @@ class ComponentTrigger(IntEnum):
 
 
 @unique
-class LogColor(IntEnum):
+class LogColor(NautFlag):
     NORMAL = 0
     GREEN = 1
     BLUE = 2
@@ -71,7 +73,7 @@ class LogColor(IntEnum):
 
 
 @unique
-class LogLevel(IntEnum):
+class LogLevel(NautFlag):
     OFF = 0
     TRACE = 1
     DEBUG = 2
@@ -105,3 +107,7 @@ def component_trigger_from_str(value: str) -> ComponentTrigger:
 
 def component_trigger_to_str(value) -> str:
     return ComponentTrigger(value).name
+
+
+all_members(globals())   # [ENUM-FLAG]
+del NautFlag, all_members   # not names of the original module

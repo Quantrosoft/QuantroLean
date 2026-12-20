@@ -42,15 +42,19 @@ import uuid as _uuid
 
 import pandas as pd
 
+from nautilus_trader.accounting.error import AccountError
 from nautilus_trader.backtest.config import BacktestEngineConfig  # noqa: F401  [ENGINE-CONFIG] the original exports it here
 from nautilus_trader.backtest.exchange import SimulatedExchange
 from nautilus_trader.backtest.results import BacktestResult
 from nautilus_trader.cache.cache import Cache
 from nautilus_trader.common.component import LogGuard, Logger, MessageBus, TestClock, _IdleTimeEventHandler
+from nautilus_trader.common.component import init_logging, is_logging_initialized, set_logging_clock
+from nautilus_trader.common.config import LoggingConfig
 from nautilus_trader.common.config import InvalidConfiguration
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.data.engine import DataEngine
+from nautilus_trader.execution.emulator import OrderEmulator
 from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.model.data import Bar, OrderBookDelta, OrderBookDeltas, OrderBookDepth10, QuoteTick, TradeTick
 from nautilus_trader.model.enums import BookType
@@ -95,8 +99,16 @@ class BacktestEngine:
         self._instance_id = UUID4()
         self._machine_id = "backtest"
         self._log = Logger("BacktestEngine")
-        self._log_guard = LogGuard()
         self._clock = TestClock()
+        # [LOG-ONCE] measured (spec53): the first engine of a process sets up logging from its LoggingConfig (none:
+        # the defaults); later engines keep it; the log time is the engine's clock while it runs, else the wall clock
+        lc = config.logging if config.logging is not None else LoggingConfig()
+        if is_logging_initialized():
+            self._log_guard = LogGuard()
+        else:
+            self._log_guard = init_logging(self._trader_id, level_stdout=lc.log_level, bypass=lc.bypass_logging,
+                                           colors=lc.log_colors, component_levels=lc.log_component_levels,
+                                           log_components_only=lc.log_components_only)
         self._clocks = [self._clock]
         self._timer_queue = []   # [TIMER-WINDOW] events made but not yet run
         self._msgbus = MessageBus(trader_id=self._trader_id, clock=self._clock)
@@ -107,6 +119,8 @@ class BacktestEngine:
                                        getattr(config, "risk_engine", None))
         self._exec_engine = ExecutionEngine(self._msgbus, self._cache, self._clock,
                                             getattr(config, "exec_engine", None))
+        self._emulator = OrderEmulator(self._portfolio, self._msgbus, self._cache, self._clock,
+                                       getattr(config, "emulator", None))   # [ORDER-EMULATOR]
         self._trader = Trader(self._trader_id, self._instance_id, self._msgbus, self._cache, self._portfolio,
                               self._data_engine, self._risk_engine, self._exec_engine, self._clock)
         self._trader._clock_factory = self._new_clock
@@ -216,6 +230,10 @@ class BacktestEngine:
     def exec_engine(self):
         return self._exec_engine
 
+    @property
+    def emulator(self):
+        return self._emulator
+
     def get_log_guard(self):
         return self._log_guard
 
@@ -249,7 +267,8 @@ class BacktestEngine:
                                use_reduce_only=use_reduce_only, use_market_order_acks=use_market_order_acks,
                                bar_execution=bar_execution,
                                bar_adaptive_high_low_ordering=bar_adaptive_high_low_ordering,
-                               trade_execution=trade_execution, frozen_account=frozen_account)
+                               trade_execution=trade_execution, frozen_account=frozen_account,
+                               allow_cash_borrowing=allow_cash_borrowing)
         ex.register(self._cache, self._clock, self._exec_engine, self._msgbus, self._trader_id)
         self._exec_engine.register_venue(ex)
         self._venues[venue] = ex
@@ -376,15 +395,21 @@ class BacktestEngine:
                 _heapq.heappush(queue, h)
 
     def _initialize_venues(self) -> None:
-        if self._accounts_ready:
-            return
+        """each venue's account from its starting balances; [RERUN-FIRST-ITERATION] a second run that starts over
+        gives an existing account a further state with the starting balances (initialize_account)"""
         for ex in self._venues.values():
             ex.initialize_account()
         self._portfolio.initialized = True
         self._accounts_ready = True
 
     def run(self, start=None, end=None, run_config_id=None, streaming=False) -> None:
-        self._run(start, end, run_config_id, streaming)
+        try:
+            self._run(start, end, run_config_id, streaming)
+        except AccountError as e:
+            # [ACCOUNT-ERROR-STOP] measured (spec53): an account error (a cash balance below zero) ends the run at
+            # the clock's time, without counting that data point, and the run ends normally
+            self._log.error(f"Stopping backtest from {e}")
+            self._end_ns = self._clock.timestamp_ns()
         if not streaming:
             self.end()
 
@@ -404,17 +429,24 @@ class BacktestEngine:
         if self._run_id is None or not streaming:
             self._run_id = UUID4()
         self._run_started = pd.Timestamp(_dt.datetime.now(_dt.timezone.utc))
+        set_logging_clock(self._clock)   # [LOG-ONCE]
         if self._backtest_start is None:
             self._backtest_start = pd.Timestamp(start_ns, unit="ns", tz="UTC")
-        if not self._started:
+        if self._iteration == 0:
+            # [RERUN-FIRST-ITERATION] measured (rerun probe, spec76): a run starts over (the time, the accounts, the
+            # components) only while the engine has no iteration yet: a second run after one that iterated goes on
+            # without starting anything (a stopped trader gets no data, no log); after a run that ended on its first
+            # data point (an account error) the accounts get their starting balances again and the stopped
+            # components log their invalid START
             self._check_book_data()
             self._set_time(start_ns)
             self._initialize_venues()
             self._data_engine.start()
             self._risk_engine.start()
             self._exec_engine.start()
+            self._emulator.start()
             self._trader.start()
-            self._started = True
+        self._started = True
         venues = self._venues
         de_process = self._data_engine.process
         n = len(data)
@@ -446,20 +478,24 @@ class BacktestEngine:
         self._fire_timers(end_ns, inclusive=True)
         self._set_time(end_ns)
         self._end_ns = end_ns
-        self._backtest_end = pd.Timestamp(end_ns, unit="ns", tz="UTC")
 
     def end(self) -> None:
         if not self._started:
             return
         ts = self._end_ns
         self._set_time(ts)
-        self._trader.stop()
+        # measured (rerun probe, spec76): the end stops only a running trader (no log for a stopped one), and only
+        # the end sets backtest_end (a streaming run has none until end())
+        if self._trader.state == ComponentState.RUNNING:
+            self._trader.stop()
         self._process_venues(ts)
-        for e in (self._exec_engine, self._risk_engine, self._data_engine):
+        for e in (self._exec_engine, self._emulator, self._risk_engine, self._data_engine):
             if e.state == ComponentState.RUNNING:
                 e.stop()
         self._started = False
+        self._backtest_end = pd.Timestamp(ts, unit="ns", tz="UTC")
         self._run_finished = pd.Timestamp(_dt.datetime.now(_dt.timezone.utc))
+        set_logging_clock(None)   # [LOG-ONCE] after the run the wall clock
 
     def get_result(self) -> BacktestResult:
         positions = self._cache.positions() + self._cache.position_snapshots()
@@ -491,7 +527,7 @@ class BacktestEngine:
         if self._started:
             self.end()
         self._trader.reset() if self._trader.state == ComponentState.STOPPED else None
-        for e in (self._exec_engine, self._risk_engine, self._data_engine):
+        for e in (self._exec_engine, self._emulator, self._risk_engine, self._data_engine):
             if e.state == ComponentState.STOPPED:
                 e.reset()
         instruments = self._cache.instruments()
@@ -514,13 +550,16 @@ class BacktestEngine:
     def dispose(self) -> None:
         if self._disposed:
             return
-        if self._started:
-            self.end()
-        if self._trader.state in (ComponentState.READY, ComponentState.STOPPED):
+        # [DISPOSE-NO-END] measured (spec53): dispose never ends a run (a streaming run or one that raised): the
+        # trader's dispose from RUNNING is an invalid trigger (two errors, the trader and its strategies keep
+        # running), the data, risk and execution engines and the emulator are disposed even while running, no log
+        if self._trader.state != ComponentState.DISPOSED:
             self._trader.dispose()
-        for e in (self._exec_engine, self._risk_engine, self._data_engine):
+        for e in (self._exec_engine, self._emulator, self._risk_engine, self._data_engine):
             if e.state in (ComponentState.READY, ComponentState.STOPPED):
                 e.dispose()
+            elif e.state == ComponentState.RUNNING:
+                e._state = ComponentState.DISPOSED
         self._msgbus.dispose()
         self._disposed = True
 

@@ -26,6 +26,17 @@ from nautilus_trader.model.enums import AccountType, OrderSide
 from nautilus_trader.model.objects import Money
 
 
+def cash_balance_locked(instrument, side, quantity, price) -> Money:
+    """[CASH-LOCK] measured (spec53): what an open order locks - a BUY its notional (quantity x price x multiplier,
+    no fee) in the quote currency, rounded once; a SELL its quantity, in the base currency or, for an instrument
+    without one (equity, future, option), as that amount of the quote currency (10 shares lock 10.00 USD)"""
+    if side == OrderSide.BUY:
+        return Money(quantity.as_decimal() * price.as_decimal() * Decimal(str(instrument.multiplier)),
+                     instrument.quote_currency)
+    base = getattr(instrument, "base_currency", None)
+    return Money(quantity.as_decimal(), base if base is not None else instrument.quote_currency)
+
+
 class CashAccount(Account):
     ACCOUNT_TYPE = AccountType.CASH
 
@@ -44,15 +55,7 @@ class CashAccount(Account):
         self._locked.pop(instrument_id, None)
 
     def calculate_balance_locked(self, instrument, side, quantity, price, use_quote_for_inverse=False) -> Money:
-        """what an open order locks: the notional for a BUY (quote currency), the quantity for a SELL (base)"""
-        if side == OrderSide.BUY:
-            notional = instrument.notional_value(quantity, price, use_quote_for_inverse).as_decimal()
-            fee = max(Decimal(instrument.maker_fee), Decimal(instrument.taker_fee), Decimal(0))
-            return Money(notional + notional * fee, instrument.quote_currency)
-        base = instrument.get_base_currency() or instrument.quote_currency
-        if base == instrument.quote_currency:
-            return Money(instrument.notional_value(quantity, price).as_decimal(), base)
-        return Money(quantity.as_decimal(), base)
+        return cash_balance_locked(instrument, side, quantity, price)
 
     @staticmethod
     def to_dict(obj) -> dict:

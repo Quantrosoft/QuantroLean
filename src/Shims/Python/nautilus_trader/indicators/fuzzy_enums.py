@@ -18,17 +18,18 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""nautilus_trader.indicators.fuzzy_enums: the classes of a fuzzy candle (names and values as in 1.231.0)."""
-import enum
+"""nautilus_trader.indicators.fuzzy_enums: the classes of a fuzzy candle (names and values as in 1.231.0; flags like
+the original's, [ENUM-FLAG] in core/_flags.py)."""
+from ..core._flags import NautFlag, all_members
 
 
-class CandleDirection(enum.IntEnum):
+class CandleDirection(NautFlag):
     DIRECTION_BEAR = -1
     DIRECTION_NONE = 0
     DIRECTION_BULL = 1
 
 
-class CandleSize(enum.IntEnum):
+class CandleSize(NautFlag):
     SIZE_NONE = 0
     SIZE_VERY_SMALL = 1
     SIZE_SMALL = 2
@@ -38,7 +39,7 @@ class CandleSize(enum.IntEnum):
     SIZE_EXTREMELY_LARGE = 6
 
 
-class CandleBodySize(enum.IntEnum):
+class CandleBodySize(NautFlag):
     BODY_NONE = 0
     BODY_SMALL = 1
     BODY_MEDIUM = 2
@@ -46,8 +47,12 @@ class CandleBodySize(enum.IntEnum):
     BODY_TREND = 4
 
 
-class CandleWickSize(enum.IntEnum):
+class CandleWickSize(NautFlag):
     WICK_NONE = 0
     WICK_SMALL = 1
     WICK_MEDIUM = 2
     WICK_LARGE = 3
+
+
+all_members(globals())   # [ENUM-FLAG]
+del NautFlag, all_members   # not names of the original module

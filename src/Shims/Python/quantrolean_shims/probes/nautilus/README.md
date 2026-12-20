@@ -42,6 +42,38 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec41 | what the original refuses: request_* without start, order_id_tag writes, DataType checks, size precision, trailing stop without a last price |
 | spec42 | timer events over a data gap: made at once up to the next data time, timers and alerts set in a callback, ties |
 | spec43 | bars into the venue: which price types make a market, market and limit orders, trailing stops on bars |
+| spec44 | market-to-limit orders on an L1 book smaller than the order: arrival, the resting rest, cancel / modify |
+| spec45 | account commissions with and without fees, frozen accounts, update_commissions, Order.apply |
+| spec46 | Cache.price per price type while the engine is fed bars of one price type, with and without ticks |
+| spec47 | quote-quantity orders on a cash account: events, quantities and balances per order type |
+| spec48 | quote-quantity orders: which price converts the quote amount into the base quantity, and when |
+| spec49 | the order in which one quote tick fills several resting orders |
+| spec50 | the component state of a strategy / actor through its life; enum classes as flags |
+| spec51 | risk engine on cash accounts: quote-quantity size limits, instrument notional limits, lists and brackets |
+| spec52 | the matching price of orders submitted on the tick that filled a resting limit inside the spread |
+| spec53 | risk engine on order lists: reused prices, free balance after a sell, reduce-only, balance_impact |
+| spec54 | risk engine on sells of instruments without a base currency balance |
+| spec55 | cash locks of open orders per order kind |
+| spec56 | cash locks on EUR/USD: rounding per order and per sum |
+| spec57 | cash locks for an equity and locks above the balance |
+| spec58 | cash locks of reduce-only and contingent orders |
+| spec59 | which order events append an account state before the strategy sees them |
+| spec60 | the account state a strategy sees inside its order callbacks, cash and margin |
+| spec61 | short selling on cash accounts per instrument kind and order kind |
+| spec62 | market-to-limit orders on cash accounts: the rest after the first fill, sells above the base balance |
+| spec63 | CashAccount.calculate_balance_locked and calculate_pnls |
+| spec64 | accounting.error classes and what update_balances raises for a negative total |
+| spec65 | the balance AccountBalanceNegative carries |
+| spec66 | OptionContract: positional arguments, repr, notional, to_dict, the test kit's aapl_option |
+| spec67 | OptionContract: optional positionals and validation |
+| spec68 | tick schemes: built-in and custom fixed / tiered grids, the registry, round_down / round_up |
+| spec69 | tiered tick lists, find_tick_index, rounding on 400 values, fixed scheme bounds |
+| spec70 | the TOPIX100 tiers, tiered checks, the trimming line, instrument tick lists |
+| spec71 | dispose after a streaming run, a run that raised and end(); the error a data handler logs |
+| spec72 | a backtest after a cash fill drove a balance below zero: on_stop commands, timers, end time, bypassed risk |
+| spec73 | balance-below-zero stops with resting orders, a bypassed risk engine, a timer |
+| spec74 | risk engine on cash accounts against the free balance; submit_order with an order list |
+| spec76 | a second run() without reset after a normal run, after an account-error stop, streaming |
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
 `.diff` files `compare.py` writes.

@@ -132,7 +132,10 @@ class ExecutionEngine(Component):
                                     ex.account_id, UUID4(), ts, ts))
 
     # -- events (from the venues)
-    def process(self, event) -> None:
+    def process(self, event, account_hook=None) -> None:
+        """account_hook: [STATE-BEFORE-EVENT] measured (spec53): the venue's account state for an accepted, updated,
+        canceled, expired or (cash) filled order is made after the order took the event and before the strategy
+        gets it"""
         self.event_count += 1
         order = self._cache.order(event.client_order_id)
         if order is None:
@@ -143,10 +146,24 @@ class ExecutionEngine(Component):
             order.apply(event)
             self._cache.update_order(order)
         except InvalidStateTrigger:
-            pass   # [INVALID-TRIGGER] measured (spec44): the order stays as it is, the strategy still gets the event
+            # [INVALID-TRIGGER] measured (spec44, spec53): the order stays as it is, the strategy still gets the
+            # event, the venue makes no account state for it
+            account_hook = None
+        if account_hook is not None:
+            account_hook()
         self._msgbus.publish(f"events.order.{event.strategy_id}", event)
         if type(event) is OrderFilled:
             self._position_fill(order, event)
+
+    def apply_fill(self, fill) -> None:
+        """[BALANCE-NEGATIVE] measured (spec53): a fill that drives a cash balance below zero reaches the order and
+        the cache only - no strategy event, no position"""
+        self.event_count += 1
+        order = self._cache.order(fill.client_order_id)
+        if order is None:
+            return
+        order.apply(fill)
+        self._cache.update_order(order)
 
     def _publish_position(self, event) -> None:
         self._msgbus.publish(f"events.position.{event.strategy_id}", event)

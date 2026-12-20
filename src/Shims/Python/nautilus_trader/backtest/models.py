@@ -25,11 +25,12 @@ taker fill slips one tick (prob_slippage), from a random generator seeded with r
 fill's commission: MakerTakerFeeModel notional x the instrument's maker or taker fee (the default), FixedFeeModel a
 fixed amount per fill (once per order when charge_commission_once), PerContractFeeModel an amount per unit. The
 latency models are kept but do not delay commands."""
+import math
 import random
 from decimal import Decimal
 
 from nautilus_trader.model.enums import LiquiditySide
-from nautilus_trader.model.objects import Money
+from nautilus_trader.model.objects import FIXED_PRECISION, Money
 
 
 class FillModel:
@@ -132,8 +133,10 @@ class MakerTakerFeeModel(FeeModel):
         pass
 
     def get_commission(self, order, fill_qty, fill_px, instrument) -> Money:
-        """[FEE-FLOAT] measured (12000 FX taker fills, BTCUSDT fills): quantity x price x fee multiplied in doubles
-        and rounded once to the currency's precision - 100000 x 1.0975 x 0.00002 is 2.19, not the exact 2.195 -> 2.20"""
+        """[FEE-FLOAT] measured (12000 FX taker fills, BTCUSDT fills, corpus MACD fills): ((quantity x multiplier) x
+        price) x fee multiplied in doubles, scaled by 10^precision of the currency and rounded half away from zero in
+        one step - 100000 x 1.0975 x 0.00002 is 2.19 (the double is just below 2.195), 1000000 x 1.04225 x 0.00002
+        is 20.85 (the scaled double is 2084.5; Python's round() gives 20.84)"""
         side = order.liquidity_side
         if side == LiquiditySide.MAKER:
             fee = instrument.maker_fee
@@ -146,7 +149,9 @@ class MakerTakerFeeModel(FeeModel):
         mult = float(instrument.multiplier.as_decimal())
         notional = fill_qty.as_double() * mult / fill_px.as_double() if inverse else \
             fill_qty.as_double() * mult * fill_px.as_double()
-        return Money(round(notional * float(fee), cur.precision), cur)
+        v = notional * float(fee) * 10 ** cur.precision
+        units = int(math.floor(v + 0.5)) if v >= 0 else -int(math.floor(-v + 0.5))
+        return Money.from_raw(units * 10 ** (FIXED_PRECISION - cur.precision), cur)
 
 
 class FixedFeeModel(FeeModel):

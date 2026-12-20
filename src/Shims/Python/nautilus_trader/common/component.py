@@ -45,7 +45,7 @@ from .enums import component_trigger_from_str, component_trigger_to_str  # noqa:
 
 _FORCE_STOP = [False]
 _LOGGING = {"initialized": False, "bypass": True, "level": LogLevel.INFO, "pyo3": False, "clock": None,
-            "trader": "TRADER-000"}
+            "trader": "TRADER-000", "colors": True, "component_levels": {}, "components_only": False}
 _COMPONENT_CLOCKS: dict = {}
 
 
@@ -77,9 +77,33 @@ def init_logging(trader_id=None, machine_id=None, instance_id=None, level_stdout
                  level_file=LogLevel.OFF, directory=None, file_name=None, file_format=None, component_levels=None,
                  log_components_only=False, colors=True, bypass=False, print_config=False, max_file_size=0,
                  max_backup_count=5, fileout_sync_on_flush=True, buffered_stdout=False) -> LogGuard:
-    _LOGGING.update(initialized=True, bypass=bool(bypass), level=LogLevel(level_stdout),
-                    trader=str(trader_id) if trader_id is not None else "TRADER-000")
+    levels = {str(k): _level(v) for k, v in (component_levels or {}).items()}
+    _LOGGING.update(initialized=True, bypass=bool(bypass), level=_level(level_stdout),
+                    trader=str(trader_id) if trader_id is not None else "TRADER-000", colors=bool(colors),
+                    component_levels=levels, components_only=bool(log_components_only))
     return LogGuard()
+
+
+def _level(value) -> LogLevel:
+    if isinstance(value, str):
+        from .enums import log_level_from_str
+        return log_level_from_str(value)
+    return LogLevel(value)
+
+
+# [LOG-FORMAT] measured (spec53): '<bold time> <color>[LEVEL] <trader>.<component>: <message><reset>'; a warning is
+# yellow and an error red unless a color is given, info and debug have no color code; without colors only
+# '<time> [LEVEL] <trader>.<component>: <message>'
+_COLOR_CODES = {LogColor.NORMAL: "", LogColor.GREEN: "\x1b[92m", LogColor.BLUE: "\x1b[94m",
+                LogColor.MAGENTA: "\x1b[35m", LogColor.CYAN: "\x1b[36m", LogColor.YELLOW: "\x1b[1;33m",
+                LogColor.RED: "\x1b[1;31m"}
+_LEVEL_TAGS = {LogLevel.TRACE: "TRACE", LogLevel.DEBUG: "DEBUG", LogLevel.INFO: "INFO", LogLevel.WARNING: "WARN",
+               LogLevel.ERROR: "ERROR"}
+
+
+def set_logging_clock(clock) -> None:
+    """the clock whose time the log lines carry (a backtest engine's)"""
+    _LOGGING["clock"] = clock
 
 
 def _log_clock_ns() -> int:
@@ -110,7 +134,8 @@ def remove_instance_component_clocks(instance_id) -> None:
 
 
 class Logger:
-    """writes '<iso time> [LEVEL] <trader>.<name>: <message>' to stdout once logging is initialized and not bypassed"""
+    """writes '<iso time> [LEVEL] <trader>.<name>: <message>' to stdout (errors to stderr) once logging is initialized
+    and not bypassed"""
 
     def __init__(self, name):
         self._name = str(name)
@@ -119,27 +144,49 @@ class Logger:
     def name(self) -> str:
         return self._name
 
-    def _log(self, level: LogLevel, message) -> None:
-        if not _LOGGING["initialized"] or _LOGGING["bypass"] or level < _LOGGING["level"]:
+    def _log(self, level: LogLevel, message, color=LogColor.NORMAL) -> None:
+        if not _LOGGING["initialized"] or _LOGGING["bypass"]:
+            return
+        levels = _LOGGING["component_levels"]
+        own = levels.get(self._name)
+        if own is None and _LOGGING["components_only"]:
+            return
+        if level < (own if own is not None else _LOGGING["level"]):
             return
         from ..core.datetime import unix_nanos_to_iso8601
-        sys.stdout.write(f"{unix_nanos_to_iso8601(_log_clock_ns())} [{level.name[:4] if level == LogLevel.WARNING else level.name}] "
-                         f"{_LOGGING['trader']}.{self._name}: {message}\n")
+        ts = unix_nanos_to_iso8601(_log_clock_ns())
+        line = f"[{_LEVEL_TAGS.get(level, level.name)}] {_LOGGING['trader']}.{self._name}: {message}"
+        out = sys.stderr if level >= LogLevel.ERROR else sys.stdout   # measured (spec51): errors go to stderr
+        if _LOGGING["colors"]:
+            out.write(f"\x1b[1m{ts}\x1b[0m {_COLOR_CODES.get(LogColor(color), '')}{line}\x1b[0m\n")
+        else:
+            out.write(f"{ts} {line}\n")
 
     def debug(self, message, color=LogColor.NORMAL):
-        self._log(LogLevel.DEBUG, message)
+        self._log(LogLevel.DEBUG, message, color)
 
     def info(self, message, color=LogColor.NORMAL):
-        self._log(LogLevel.INFO, message)
+        self._log(LogLevel.INFO, message, color)
 
     def warning(self, message, color=LogColor.YELLOW):
-        self._log(LogLevel.WARNING, message)
+        self._log(LogLevel.WARNING, message, color)
 
     def error(self, message, color=LogColor.RED):
-        self._log(LogLevel.ERROR, message)
+        self._log(LogLevel.ERROR, message, color)
 
     def exception(self, message, ex=None):
-        self._log(LogLevel.ERROR, f"{message} {ex!r}" if ex is not None else message)
+        """measured (spec53): '<message>', '<ExceptionType>(<text>)' and the traceback frames on the lines below
+        (the original's own frames are compiled code; this package's frames are left out)"""
+        if ex is None:
+            self._log(LogLevel.ERROR, message, LogColor.RED)
+            return
+        import os
+        import traceback
+        own = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        tb = [f for f in traceback.extract_tb(ex.__traceback__) if not os.path.abspath(f.filename).startswith(own)]
+        frames = "".join(traceback.format_list(tb))
+        self._log(LogLevel.ERROR, f"{message}\n{type(ex).__name__}({ex})\nTraceback (most recent call last):\n"
+                                  f"{frames}", LogColor.RED)
 
 
 class TimeEvent:
@@ -630,7 +677,10 @@ class Component:
         try:
             self._trigger(trigger)
         except InvalidStateTrigger as e:
+            # [INVALID-FIRST-TRIGGER] measured (spec50): no action, and the completion is tried and logged as well
             self._log.error(f"{e!r} state {self._state.name}")
+            self._log.error(f"{InvalidStateTrigger(f'{self._state.name} -> {completed.name}')!r} "
+                            f"state {self._state.name}")
             return
         action()
         try:

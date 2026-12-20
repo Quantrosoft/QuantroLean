@@ -28,7 +28,6 @@ for a short window; DEMA = 2 EMA - EMA(EMA) and its count stays 0; Hull = WMA(in
 with linear weights; AMA = Kaufman's average on the efficiency ratio (seeded with the first input); VIDYA starts at 0
 and moves by alpha * |CMO| / 100 once its CMO (simple averages, period inputs) is initialized, from the next input on;
 the factory returns None for ADAPTIVE."""
-import enum
 import math
 from collections import deque
 
@@ -36,10 +35,12 @@ import numpy as np
 
 from nautilus_trader.model.enums import PriceType
 
+from ..core._flags import NautFlag, all_members
 from .base import Indicator, check_positive_int, naive_sum
 
 
-class MovingAverageType(enum.IntEnum):
+class MovingAverageType(NautFlag):
+    """[ENUM-FLAG] a flag like the original's (core/_flags.py)"""
     SIMPLE = 0
     EXPONENTIAL = 1
     DOUBLE_EXPONENTIAL = 2
@@ -48,6 +49,10 @@ class MovingAverageType(enum.IntEnum):
     ADAPTIVE = 5
     WEIGHTED = 6
     VARIABLE_INDEX_DYNAMIC = 7
+
+
+all_members(globals())   # [ENUM-FLAG]
+del NautFlag, all_members   # not names of the original module
 
 
 class MovingAverage(Indicator):

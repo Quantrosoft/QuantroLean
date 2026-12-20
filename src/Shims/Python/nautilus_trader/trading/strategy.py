@@ -37,6 +37,7 @@ from nautilus_trader.model.events.order import (OrderAccepted, OrderCanceled, Or
                                                  OrderTriggered, OrderUpdated)
 from nautilus_trader.model.events.position import PositionChanged, PositionClosed, PositionEvent, PositionOpened
 from nautilus_trader.model.identifiers import StrategyId
+from nautilus_trader.model.orders.base import Order
 from nautilus_trader.trading.config import ImportableStrategyConfig, StrategyConfig
 
 _ORDER_HANDLERS = {
@@ -70,6 +71,11 @@ class _Commands:
         self.handle_event(order.init_event)
 
     def submit_order(self, order, position_id=None, client_id=None, params=None) -> None:
+        if order is not None and not isinstance(order, Order):   # measured (spec53): the compiled argument check
+            kind = type(order)   # (a compiled type is named with its module, a Python class by its name)
+            name = "nautilus_trader.model.orders.list.OrderList" if kind.__name__ == "OrderList" else kind.__name__
+            raise TypeError(f"Argument 'order' has incorrect type (expected nautilus_trader.model.orders.base.Order, "
+                            f"got {name})")
         self.cache.add_order(order, position_id, client_id)
         self._publish_init(order)
         self._execute(("submit", self, order, position_id, params))
@@ -156,6 +162,8 @@ class _Commands:
 
 
 class Strategy(_Commands, Actor):
+    _KIND = "strategy"   # [DEFAULT-HANDLER-WARN]
+
     def __init__(self, config=None):
         if config is None:
             config = StrategyConfig()

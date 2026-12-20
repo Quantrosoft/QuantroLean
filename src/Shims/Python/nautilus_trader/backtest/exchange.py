@@ -62,8 +62,12 @@ sells the reverse, commissions in the quote currency."""
 import hashlib
 from decimal import Decimal
 
+from nautilus_trader.accounting.accounts.base import _plain_decimal
+from nautilus_trader.accounting.accounts.cash import cash_balance_locked
+from nautilus_trader.accounting.error import AccountBalanceNegative
 from nautilus_trader.accounting.factory import AccountFactory
 from nautilus_trader.backtest.models import FillModel, MakerTakerFeeModel
+from nautilus_trader.common.component import Logger
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.enums import (AccountType, BookType, ContingencyType, LiquiditySide, OmsType, OrderSide,
@@ -74,6 +78,7 @@ from nautilus_trader.model.events.order import (OrderAccepted, OrderCanceled, Or
                                                  OrderFilled, OrderModifyRejected, OrderRejected, OrderTriggered,
                                                  OrderUpdated)
 from nautilus_trader.model.identifiers import AccountId, PositionId, TradeId, VenueOrderId
+from nautilus_trader.model.instruments import Equity
 from nautilus_trader.model.objects import AccountBalance, MarginBalance, Money, Price, Quantity
 
 S = OrderStatus
@@ -81,6 +86,7 @@ _RESTING = {S.ACCEPTED, S.TRIGGERED, S.PENDING_UPDATE, S.PENDING_CANCEL, S.PARTI
 _LIMIT_LIKE = {OrderType.LIMIT, OrderType.MARKET_TO_LIMIT}
 _TRIGGERED_LIMIT = {OrderType.STOP_LIMIT, OrderType.LIMIT_IF_TOUCHED, OrderType.TRAILING_STOP_LIMIT}
 _TRAILING = {OrderType.TRAILING_STOP_MARKET, OrderType.TRAILING_STOP_LIMIT}
+_TRIGGER_PX = {OrderType.STOP_LIMIT, OrderType.LIMIT_IF_TOUCHED}   # [TRIGGERED-LIMIT-PX] the measured kinds
 
 
 def _enum(cls, value):
@@ -94,13 +100,21 @@ def _enum(cls, value):
 class _Book:
     """the top of book of one instrument, its resting and waiting orders and its id counters"""
     __slots__ = ("inst", "raw_id", "bid", "ask", "bid_size", "ask_size", "last", "orders", "held", "n_orders",
-                 "n_trades", "tick", "inc", "depth")
+                 "n_trades", "tick", "inc", "depth", "core_bid", "core_ask", "in_pass")
 
     def __init__(self, inst, raw_id: int, book_type=BookType.L1_MBP):
         self.inst = inst
         self.depth = None if book_type == BookType.L1_MBP else OrderBook(inst.id, book_type)   # [L2-VENUE]
         self.raw_id = raw_id
         self.bid = self.ask = self.bid_size = self.ask_size = self.last = None
+        # [MATCH-CORE] measured (spec48, spec49, spec52): the prices triggers, marketability, post-only and quote
+        # conversion are checked against, and the bid / ask the rejections print; set from every market update; a
+        # fill of a resting order in the matching pass of an update moves it to the fill price (a buy fill the ask, a
+        # sell fill the bid) for the orders after it; when the pass leaves an order open it is set back to the
+        # update's prices, else the moved price stays until the next update; fills of orders on arrival do not move
+        # it, and taker fills keep taking bid / ask
+        self.core_bid = self.core_ask = None
+        self.in_pass = False
         self.orders = []     # resting orders in acceptance order
         self.held = {}       # parent client order id -> children waiting for the parent's fill
         self.n_orders = 0
@@ -118,7 +132,7 @@ class SimulatedExchange:
                  book_type=BookType.L1_MBP, routing=False, reject_stop_orders=True, support_gtd_orders=True,
                  support_contingent_orders=True, use_position_ids=True, use_random_ids=False, use_reduce_only=True,
                  use_market_order_acks=False, bar_execution=True, bar_adaptive_high_low_ordering=False,
-                 trade_execution=True, frozen_account=False, **_ignored):
+                 trade_execution=True, frozen_account=False, allow_cash_borrowing=False, **_ignored):
         self.id = venue
         self.oms_type = _enum(OmsType, oms_type)
         self.account_type = _enum(AccountType, account_type)
@@ -140,13 +154,16 @@ class SimulatedExchange:
         self.bar_execution = bool(bar_execution)
         self.trade_execution = bool(trade_execution)
         self.frozen_account = bool(frozen_account)
+        self.allow_cash_borrowing = bool(allow_cash_borrowing)
         self.account_id = AccountId(f"{venue}-001")
+        self._portfolio_log = Logger("Portfolio")
         self.instruments = {}
         self._books = {}
         self._queue = []
         self._cache = self._clock = self._exec = self._msgbus = None
         self._trader_id = None
         self._total = {}
+        self._locks = {}   # instrument id -> {currency: raw locked} ([CASH-LOCK])
         self._hedge_count = 0
 
     def __repr__(self) -> str:
@@ -180,10 +197,20 @@ class SimulatedExchange:
     # -- account
     def initialize_account(self) -> None:
         self._total = {}
+        self._locks = {}   # instrument id -> {currency: raw locked} ([CASH-LOCK])
         for m in self.starting_balances:
             self._total[m.currency] = m.as_decimal()
         state = self._state(self._clock.timestamp_ns())   # measured (spec20): the first event carries the run start
+        existing = self._cache.account(self.account_id)
+        if existing is not None:
+            # [RERUN-FIRST-ITERATION] measured (spec76): a run that starts over keeps the account and appends a state
+            # with the starting balances
+            existing.apply(state)
+            self._msgbus.publish(f"events.account.{self.account_id}", state)
+            return
         account = AccountFactory.create(state)
+        if self.account_type == AccountType.CASH:
+            account.allow_borrowing = self.allow_cash_borrowing
         if self.account_type == AccountType.MARGIN:
             account.set_default_leverage(self.default_leverage)
             for iid in self.instruments:
@@ -223,25 +250,68 @@ class SimulatedExchange:
                 out[iid] = (inst.get_settlement_currency(), init, maint)
         return out
 
+    def _lock_instrument(self, instrument_id) -> None:
+        """[CASH-LOCK] measured (spec53): after an order event of an instrument has reached the order, what the
+        instrument's open orders (accepted, triggered, pending, partly filled) lock is made new, each rounded once:
+        a buy its full quantity (not the rest of a partly filled order) x its limit price, or its trigger price when
+        it has none, x the multiplier in the quote currency; a sell its quantity in the base currency (an instrument
+        without one: that amount of the quote currency); a currency without a balance locks nothing and prints
+        'Cannot recalculate balance when no current balance'; a reduce-only order locks nothing (spec53)"""
+        inst = self.instruments.get(instrument_id)
+        if inst is None:
+            return
+        out = {}
+        missing = False
+        for o in self._cache.orders_open(instrument_id=instrument_id):
+            if o.is_reduce_only:
+                continue
+            px = getattr(o, "price", None)
+            if px is None:
+                px = getattr(o, "trigger_price", None)
+            if px is None and o.side == OrderSide.BUY:
+                continue
+            m = cash_balance_locked(inst, o.side, o.quantity, px)
+            if m.currency not in self._total:
+                missing = True
+                continue
+            out[m.currency] = out.get(m.currency, 0) + m.raw
+        if missing:
+            print("Cannot recalculate balance when no current balance")
+        self._locks[instrument_id] = out
+
+    def _cash_locks(self) -> dict:
+        """currency -> the raw sum of the instruments' locks ([CASH-LOCK])"""
+        out = {}
+        for per in self._locks.values():
+            for cur, raw in per.items():
+                out[cur] = out.get(cur, 0) + raw
+        return out
+
     def _state(self, ts: int) -> AccountState:
         margins = self._margins()
         used = {}
         for cur, init, maint in margins.values():   # [LOCKED-ROUNDED] measured (spec19, spec26): locked is the sum
             used[cur] = used.get(cur, Decimal(0)) + Money(init, cur).as_decimal() + Money(maint, cur).as_decimal()
             # of the margins as rounded Money (33.17 + 33.02 = 66.19, not the rounded raw sum 66.18)
+        cash = self._cash_locks() if self.account_type == AccountType.CASH else {}
         balances = []
         for cur, total in self._total.items():
             t = Money(total, cur)
-            locked = Money(min(total, used.get(cur, Decimal(0))), cur) if total > 0 else Money(0, cur)
+            if cur in cash:   # [CASH-LOCK] capped at the total (spec53)
+                locked = Money.from_raw(min(t.raw, cash[cur]), cur) if t.raw > 0 else Money(0, cur)
+            else:
+                locked = Money(min(total, used.get(cur, Decimal(0))), cur) if total > 0 else Money(0, cur)
             balances.append(AccountBalance(t, locked, Money.from_raw(t.raw - locked.raw, cur)))
         mbs = [MarginBalance(Money(i, c), Money(m, c), iid) for iid, (c, i, m) in margins.items()]
         return AccountState(self.account_id, self.account_type, self.base_currency, False, balances, mbs, {},
                             UUID4(), ts, ts)
 
-    def _account_event(self, ts: int) -> None:
+    def _account_event(self, ts: int, instrument_id=None) -> None:
         account = self._cache.account(self.account_id)
         if account is None or self.frozen_account:   # measured: a frozen account keeps its one starting state
             return
+        if instrument_id is not None and self.account_type == AccountType.CASH:
+            self._lock_instrument(instrument_id)
         state = self._state(ts)
         account.apply(state)
         self._msgbus.publish(f"events.account.{self.account_id}", state)
@@ -260,16 +330,54 @@ class SimulatedExchange:
                 if iid not in {mb.instrument_id for mb in state.margins}:
                     account.clear_margin(iid)
 
-    def _book_fill_balance(self, book, order, qty, px, commission) -> None:
+    def _fill_negative(self, account, fill, deltas) -> None:
+        """[BALANCE-NEGATIVE] measured (spec53): the fill reaches the order (FILLED, in the cache) but no strategy
+        and no position; the balances change in order (base, then quote with the commission) up to the one that
+        would go below zero, which raises AccountBalanceNegative; no account state is made"""
+        balances = []
+        for cur, d in deltas:
+            total = Money(self._total.get(cur, Decimal(0)) + d, cur)
+            old = account.balance(cur) if account is not None else None
+            locked = old.locked if old is not None else Money(0, cur)
+            balances.append(AccountBalance(total, locked, Money.from_raw(total.raw - locked.raw, cur)))
+        for cur, d in deltas[:-1]:
+            self._total[cur] = self._total.get(cur, Decimal(0)) + d
+        self._exec.apply_fill(fill)
+        account.update_balances(balances)
+        raise AccountBalanceNegative(_plain_decimal(balances[-1].total.as_decimal()), deltas[-1][0])
+
+    def _book_fill_balance(self, book, order, qty, px, commission):
+        """the fill's balance changes into the venue's totals; a cash fill that would take a balance below zero
+        changes nothing and returns the changes up to that one ([BALANCE-NEGATIVE])"""
         inst = book.inst
         if self.frozen_account:
-            return
-        if self.account_type == AccountType.CASH and getattr(inst, "base_currency", None) is not None:
-            base, quote = inst.base_currency, inst.quote_currency
+            return None
+        if self.account_type == AccountType.CASH:
+            # [CASH-FILL] measured (spec53): the base currency (if any) by the quantity, then the quote currency by
+            # quantity x price x multiplier, the commission in its currency; a change below zero in a currency
+            # without a balance logs an error and changes no balance; one above zero opens the balance
+            base, quote = getattr(inst, "base_currency", None), inst.quote_currency
             notional = qty.as_decimal() * px.as_decimal() * Decimal(str(inst.multiplier))
             sign = 1 if order.side == OrderSide.BUY else -1
-            self._total[base] = self._total.get(base, Decimal(0)) + sign * qty.as_decimal()
-            self._total[quote] = self._total.get(quote, Decimal(0)) - sign * notional
+            deltas = {}
+            if base is not None:
+                deltas[base] = sign * qty.as_decimal()
+            deltas[quote] = deltas.get(quote, Decimal(0)) - sign * notional
+            if commission is not None:
+                deltas[commission.currency] = deltas.get(commission.currency, Decimal(0)) - commission.as_decimal()
+            for cur, d in deltas.items():
+                if cur not in self._total and d < 0:
+                    self._portfolio_log.error(f"Cannot complete transaction: no {cur} to deduct a {Money(d, cur).to_formatted_str()} "
+                                              f"realized PnL from")
+                    return None
+            if not self.allow_cash_borrowing:
+                items = list(deltas.items())
+                for i, (cur, d) in enumerate(items):
+                    if self._total.get(cur, Decimal(0)) + d < 0:
+                        return items[:i + 1]
+            for cur, d in deltas.items():
+                self._total[cur] = self._total.get(cur, Decimal(0)) + d
+            return None
         else:
             account = self._cache.account(self.account_id)
             position = self._cache.position(self._position_id(book, order)) if self.oms_type == OmsType.NETTING \
@@ -304,14 +412,15 @@ class SimulatedExchange:
     def _ids(self, order) -> tuple:
         return self._trader_id, order.strategy_id, order.instrument_id, order.client_order_id
 
-    def _emit(self, event) -> None:
-        self._exec.process(event)
+    def _emit(self, event, ts=None) -> None:
+        """ts given: [STATE-BEFORE-EVENT] the account state is made once the order took the event, before the
+        strategy gets it"""
+        self._exec.process(event, None if ts is None else (lambda: self._account_event(ts, event.instrument_id)))
 
     def _accept(self, book, order, ts: int, vid=None) -> None:
         vid = vid if vid is not None else self._venue_order_id(book)
-        self._emit(OrderAccepted(*self._ids(order), vid, self.account_id, UUID4(), ts, ts))
         book.orders.append(order)
-        self._account_event(ts)
+        self._emit(OrderAccepted(*self._ids(order), vid, self.account_id, UUID4(), ts, ts), ts)
 
     def _reject(self, order, reason: str, ts: int, due_post_only: bool = False) -> None:
         self._emit(OrderRejected(*self._ids(order), self.account_id, reason, UUID4(), ts, ts,
@@ -324,8 +433,7 @@ class SimulatedExchange:
     def _cancel(self, book, order, ts: int, cascade: bool = True) -> None:
         vid = order.venue_order_id if order.venue_order_id is not None else self._venue_order_id(book)
         self._drop(book, order)
-        self._emit(OrderCanceled(*self._ids(order), vid, self.account_id, UUID4(), ts, ts))
-        self._account_event(ts)
+        self._emit(OrderCanceled(*self._ids(order), vid, self.account_id, UUID4(), ts, ts), ts)
         if cascade:
             self._cancel_children(book, order, ts)
             self._cancel_linked(book, order, ts)
@@ -346,8 +454,7 @@ class SimulatedExchange:
 
     def _expire(self, book, order, ts: int) -> None:
         self._drop(book, order)
-        self._emit(OrderExpired(*self._ids(order), order.venue_order_id, self.account_id, UUID4(), ts, ts))
-        self._account_event(ts)
+        self._emit(OrderExpired(*self._ids(order), order.venue_order_id, self.account_id, UUID4(), ts, ts), ts)
         self._cancel_children(book, order, ts)
         self._cancel_linked(book, order, ts)
 
@@ -357,7 +464,7 @@ class SimulatedExchange:
                                 quantity if quantity is not None else order.quantity,
                                 price if price is not None else getattr(order, "price", None),
                                 trigger_price if trigger_price is not None else getattr(order, "trigger_price", None),
-                                UUID4(), ts, ts))
+                                UUID4(), ts, ts), ts)   # measured (spec53): every OrderUpdated makes a state
 
     def _quote_to_base(self, book, order, px, ts: int) -> None:
         """[QUOTE-QTY] measured (spec47, spec48): a quote-quantity order gets its base quantity (quote amount / price,
@@ -366,7 +473,7 @@ class SimulatedExchange:
         trailing stop) right before its first fill, at the fill price"""
         base = book.inst.make_qty(order.quantity.as_decimal() / px.as_decimal())
         self._emit(OrderUpdated(*self._ids(order), order.venue_order_id, self.account_id, base, None, None,
-                                UUID4(), ts, ts))
+                                UUID4(), ts, ts), ts)
 
     def _top_px(self, book, order):
         """the best price on the other side: the first level a taker fill of the order would take"""
@@ -374,7 +481,7 @@ class SimulatedExchange:
         if book.depth is not None:
             levels = book.depth.asks() if buy else book.depth.bids()
             return levels[0].price if levels else None
-        return book.ask if buy else book.bid
+        return book.core_ask if buy else book.core_bid   # [MATCH-CORE] measured (spec48): converted at the core price
 
     # -- commands
     def send(self, command) -> None:
@@ -422,14 +529,26 @@ class SimulatedExchange:
             return
         t = order.order_type
         side = order.side
+        if self.account_type == AccountType.CASH and side == OrderSide.SELL and isinstance(book.inst, Equity):
+            # [CASH-NO-SHORT] measured (spec53): an equity sell on a cash account needs a long position of at least
+            # its quantity (each order on its own); FX, crypto and futures may go short
+            if self.oms_type == OmsType.NETTING:
+                position = self._cache.position(PositionId(f"{order.instrument_id}-{order.strategy_id}"))
+            else:
+                position = self._cache.position(order.position_id) if order.position_id is not None else None
+            if position is None or not position.is_long or position.quantity < order.quantity:
+                self._reject(order, f"SHORT SELLING not permitted on a CASH account with position {position!r} "
+                                    f"and order {order!r}", ts)
+                return
         if self.use_reduce_only and order.is_reduce_only and self._would_increase(book, order):
             self._reject(order, f"REDUCE_ONLY {t.name} {side.name} order would have increased position", ts)
             return
         if order.is_quote_quantity and getattr(order, "price", None) is not None:
             self._quote_to_base(book, order, order.price, ts)   # [QUOTE-QTY] on arrival, at the limit price
         if t == OrderType.MARKET:
-            if book.bid is None or book.ask is None:
-                self._reject(order, f"no market for {order.instrument_id}", ts)
+            if book.bid is None or book.ask is None:   # measured (spec51): a quote quantity says what failed
+                self._reject(order, f"no market for {order.instrument_id}" +
+                             (" to convert quote quantity to base" if order.is_quote_quantity else ""), ts)
                 return
             self._fill_taker(book, order, ts)
             return
@@ -443,11 +562,12 @@ class SimulatedExchange:
             self._fill_taker(book, order, ts, market_to_limit=True)
             if not order.is_closed:
                 self._accept(book, order, ts, order.venue_order_id)
+                self._match_one(book, order, ts)   # measured (spec53): a marketable rest fills at once as MAKER
             return
         if t in _LIMIT_LIKE:
             if order.is_post_only and book.bid is not None and book.ask is not None and \
                     self._limit_marketable(book, order, order.price):
-                bid, ask = book.bid, book.ask
+                bid, ask = book.core_bid, book.core_ask   # [MATCH-CORE] measured (spec52)
                 self._reject(order, f"POST_ONLY {t.name} {side.name} order limit px of {order.price} would have "
                                     f"been a TAKER: bid={bid}, ask={ask}", ts, due_post_only=True)
                 return
@@ -460,7 +580,7 @@ class SimulatedExchange:
                 if self.reject_stop_orders:
                     what = "stop px" if t == OrderType.STOP_MARKET else "trigger px"
                     self._reject(order, f"{t.name} {side.name} order {what} of {order.trigger_price} was in the "
-                                        f"market: bid={book.bid}, ask={book.ask}", ts)
+                                        f"market: bid={book.core_bid}, ask={book.core_ask}", ts)   # [MATCH-CORE]
                     return
             self._accept(book, order, ts)
             self._match_one(book, order, ts)
@@ -490,7 +610,6 @@ class SimulatedExchange:
             return
         book = self._books.get(order.instrument_id)
         self._update(order, ts, quantity, price, trigger_price)
-        self._account_event(ts)
         if book is not None and order in book.orders:
             self._match_one(book, order, ts)
 
@@ -521,6 +640,7 @@ class SimulatedExchange:
             return
         book.bid, book.ask = tick.bid_price, tick.ask_price
         book.bid_size, book.ask_size = tick.bid_size, tick.ask_size
+        book.core_bid, book.core_ask = book.bid, book.ask
         if book.orders:
             self._iterate(book, tick.ts_init)
 
@@ -533,6 +653,7 @@ class SimulatedExchange:
         top = book.depth
         book.bid, book.bid_size = top.best_bid_price(), top.best_bid_size()
         book.ask, book.ask_size = top.best_ask_price(), top.best_ask_size()
+        book.core_bid, book.core_ask = book.bid, book.ask
         if book.orders and book.bid is not None and book.ask is not None:
             self._iterate(book, data.ts_init)
 
@@ -545,6 +666,7 @@ class SimulatedExchange:
             return
         book.bid = book.ask = tick.price
         book.bid_size = book.ask_size = tick.size
+        book.core_bid = book.core_ask = tick.price
         if book.orders:
             self._iterate(book, tick.ts_init)
 
@@ -562,26 +684,50 @@ class SimulatedExchange:
                 book.ask, book.ask_size = px, size
             if pt in (PriceType.MID, PriceType.LAST):
                 book.last = px
+            book.core_bid, book.core_ask = book.bid, book.ask
             if book.orders:
                 self._iterate(book, bar.ts_init)
 
     # -- matching
+    @staticmethod
+    def _match_key(order) -> tuple:
+        """[MATCH-ORDER] measured (spec49): the buy side first, highest price first, then the sell side, lowest price
+        first; the price is the limit price, or the trigger price while a stop / if-touched / trailing order waits for
+        its trigger; equal prices in the order they rested (a stable sort of the resting list)"""
+        t = order.order_type
+        if t in _LIMIT_LIKE or (t in _TRIGGERED_LIMIT and getattr(order, "is_triggered", False)):
+            px = order.price
+        else:
+            px = getattr(order, "trigger_price", None)
+        buy = order.side == OrderSide.BUY
+        if px is None:
+            return (0 if buy else 1, 1, 0.0)
+        v = px.as_double()
+        return (0, 0, -v) if buy else (1, 0, v)
+
     def _iterate(self, book, ts: int) -> None:
-        for order in list(book.orders):
-            if order.is_closed or order not in book.orders:
-                continue
-            exp = getattr(order, "expire_time_ns", 0)
-            if exp and ts >= exp:
-                self._expire(book, order, ts)
-                continue
-            if order.order_type in _TRAILING:
-                self._trail(book, order, ts)
-            self._match_one(book, order, ts)
+        start = book.core_bid, book.core_ask
+        book.in_pass = True
+        try:
+            for order in sorted(book.orders, key=self._match_key):
+                if order.is_closed or order not in book.orders:
+                    continue
+                exp = getattr(order, "expire_time_ns", 0)
+                if exp and ts >= exp:
+                    self._expire(book, order, ts)
+                    continue
+                if order.order_type in _TRAILING:
+                    self._trail(book, order, ts)
+                self._match_one(book, order, ts)
+        finally:
+            book.in_pass = False
+        if any(not o.is_closed for o in book.orders):   # [MATCH-CORE] measured (spec52)
+            book.core_bid, book.core_ask = start
 
     def _limit_marketable(self, book, order, price) -> bool:
         if order.side == OrderSide.BUY:
-            return book.ask is not None and book.ask <= price
-        return book.bid is not None and book.bid >= price
+            return book.core_ask is not None and book.core_ask <= price   # [MATCH-CORE]
+        return book.core_bid is not None and book.core_bid >= price
 
     def _stop_hit(self, book, side, trigger, order=None) -> bool:
         if trigger is None:
@@ -590,13 +736,26 @@ class SimulatedExchange:
                 book.last is not None:
             return book.last >= trigger if side == OrderSide.BUY else book.last <= trigger
         if side == OrderSide.BUY:
-            return book.ask is not None and book.ask >= trigger
-        return book.bid is not None and book.bid <= trigger
+            return book.core_ask is not None and book.core_ask >= trigger   # [MATCH-CORE]
+        return book.core_bid is not None and book.core_bid <= trigger
 
     def _touched(self, book, side, trigger) -> bool:
         if side == OrderSide.BUY:
-            return book.ask is not None and book.ask <= trigger
-        return book.bid is not None and book.bid >= trigger
+            return book.core_ask is not None and book.core_ask <= trigger   # [MATCH-CORE]
+        return book.core_bid is not None and book.core_bid >= trigger
+
+    @staticmethod
+    def _triggered_fill_px(book, order, immediate: bool):
+        """[TRIGGERED-LIMIT-PX] measured (spec48, spec49): a stop-limit / limit-if-touched order that is marketable
+        the moment it triggers fills at the better of trigger and limit price (buy the lower, sell the higher); once
+        it rests triggered, a later fill takes the trigger price kept within the market and the limit (buy: no lower
+        than the ask, no higher than the limit; sell: no higher than the bid, no lower than the limit)"""
+        t, lim = order.trigger_price, order.price
+        if order.side == OrderSide.BUY:
+            px = min(t, lim)
+            return px if immediate else min(lim, max(book.core_ask, t))
+        px = max(t, lim)
+        return px if immediate else max(lim, min(book.core_bid, t))
 
     def _triggered(self, book, order, ts: int) -> None:
         self._emit(OrderTriggered(*self._ids(order), order.venue_order_id, self.account_id, UUID4(), ts, ts))
@@ -628,10 +787,17 @@ class SimulatedExchange:
                     return
                 self._triggered(book, order, ts)
                 if self._limit_marketable(book, order, order.price):
-                    self._fill_taker(book, order, ts, limit=order.price)
+                    if t in _TRIGGER_PX and book.depth is None:   # [TRIGGERED-LIMIT-PX]
+                        self._fill_at(book, order, self._triggered_fill_px(book, order, True), LiquiditySide.TAKER,
+                                      ts)
+                    else:
+                        self._fill_taker(book, order, ts, limit=order.price)
                 return
             if self._limit_marketable(book, order, order.price) and self.fill_model.is_limit_filled():
-                self._fill_maker(book, order, ts)
+                if t in _TRIGGER_PX and book.depth is None:   # [TRIGGERED-LIMIT-PX]
+                    self._fill_maker(book, order, ts, self._triggered_fill_px(book, order, False))
+                else:
+                    self._fill_maker(book, order, ts)
 
     def _trail(self, book, order, ts: int, accepting: bool = False) -> None:
         sell = order.side == OrderSide.SELL
@@ -734,7 +900,7 @@ class SimulatedExchange:
                 break
             self._fill(book, order, px, qty, LiquiditySide.TAKER, ts)
 
-    def _fill_maker(self, book, order, ts: int) -> None:
+    def _fill_maker(self, book, order, ts: int, px=None) -> None:
         self._reduce_only_cap(book, order, ts)
         if order.is_closed:
             return
@@ -745,7 +911,14 @@ class SimulatedExchange:
         for qty in chunks:
             if order.is_closed or qty.raw <= 0:
                 break
-            self._fill(book, order, order.price, qty, LiquiditySide.MAKER, ts)
+            self._fill(book, order, order.price if px is None else px, qty, LiquiditySide.MAKER, ts)
+
+    def _fill_at(self, book, order, px, liquidity, ts: int) -> None:
+        """the whole rest of the order at one price ([TRIGGERED-LIMIT-PX])"""
+        self._reduce_only_cap(book, order, ts)
+        if order.is_closed:
+            return
+        self._fill(book, order, px, order.leaves_qty, liquidity, ts)
 
     def _reduce_only_cap(self, book, order, ts: int) -> None:
         if not (self.use_reduce_only and order.is_reduce_only):
@@ -770,14 +943,24 @@ class SimulatedExchange:
         commission = self.fee_model.get_commission(order, qty, px, inst)
         order.liquidity_side = prev_side
         pid = self._position_id(book, order)
-        self._book_fill_balance(book, order, qty, px, commission)
+        negative = self._book_fill_balance(book, order, qty, px, commission)
         account = self._cache.account(self.account_id)
         if account is not None and not self.frozen_account:   # [ACCOUNT-COMMISSIONS] measured: the account sums
             account.update_commissions(commission)              # the fills' commissions, a frozen one none
         fill = OrderFilled(*self._ids(order), vid, self.account_id, self._trade_id(book, ts), pid, order.side,
                            order.order_type, qty, px, inst.quote_currency, commission, liquidity, UUID4(), ts, ts)
-        self._account_event(ts)
-        self._emit(fill)
+        if book.in_pass:   # [MATCH-CORE] measured (spec49, spec52): a fill in the pass moves that side's price
+            if order.side == OrderSide.BUY:
+                book.core_ask = px
+            else:
+                book.core_bid = px
+        if negative is not None:
+            self._fill_negative(account, fill, negative)   # raises AccountBalanceNegative
+        if self.account_type == AccountType.CASH:
+            self._emit(fill, ts)   # [STATE-BEFORE-EVENT] the state sees the order filled (its lock gone)
+        else:
+            self._account_event(ts)
+            self._emit(fill)
         if order.order_type != OrderType.MARKET and order.status == S.FILLED:
             self._drop(book, order)
         self._refresh_margins()
@@ -801,6 +984,7 @@ class SimulatedExchange:
         for iid, book in list(self._books.items()):
             self._books[iid] = _Book(book.inst, book.raw_id)
         self._total = {}
+        self._locks = {}   # instrument id -> {currency: raw locked} ([CASH-LOCK])
         self._hedge_count = 0
 
 

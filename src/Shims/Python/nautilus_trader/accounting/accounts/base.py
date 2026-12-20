@@ -26,8 +26,15 @@ AccountState event replaces the balances it reports. Measured on nautilus_trader
 event, event_count counts every AccountState applied."""
 from decimal import Decimal
 
+from nautilus_trader.accounting.error import AccountBalanceNegative
 from nautilus_trader.model.enums import LiquiditySide, OrderSide
 from nautilus_trader.model.objects import AccountBalance, Money
+
+
+def _plain_decimal(d: Decimal) -> Decimal:
+    """the value without trailing zeros and without a positive exponent (-100.00 -> -100, not -1E+2)"""
+    d = d.normalize()
+    return d.quantize(Decimal(1)) if d.as_tuple().exponent > 0 else d
 
 
 class Account:
@@ -76,9 +83,9 @@ class Account:
         if event.base_currency is not None and self.base_currency is not None \
                 and event.base_currency != self.base_currency:
             raise ValueError(f"event.base_currency {event.base_currency} != base_currency {self.base_currency}")
+        self._events.append(event)   # measured (spec53): the event is kept even when its balances then raise
         self.update_balances(event.balances)
         self._apply_margins(event)
-        self._events.append(event)
 
     def _apply_margins(self, event) -> None:
         pass
@@ -92,9 +99,12 @@ class Account:
 
     # -- balances
     def update_balances(self, balances) -> None:
+        """[BALANCE-NEGATIVE] measured (spec53): in list order; a cash account without borrowing raises
+        AccountBalanceNegative at the first total below zero (a free below zero passes), the balances before it stay
+        set; the balance it carries is the total as a Decimal without trailing zeros (-100, -5.047052, -1E-8)"""
         for b in balances:
             if b.total.as_decimal() < 0 and not getattr(self, "allow_borrowing", True) and self.is_cash_account:
-                raise ValueError(f"Cannot update balances with total less than zero, was {b.total}")
+                raise AccountBalanceNegative(_plain_decimal(b.total.as_decimal()), b.currency)
             self._balances[b.currency] = b
 
     def update_commissions(self, commission: Money) -> None:
