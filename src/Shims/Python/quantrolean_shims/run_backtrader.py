@@ -62,7 +62,9 @@ MissingModuleError, reported with where = "missing-module" - an environment gap,
 the file imports are loaded before the sandbox (some load native libraries on import, which the sandbox refuses).
 
 Result: status per run (ok / error), the exception with the innermost frame and where it lies (shim / strategy /
-library), trades, net, equity drawdown (broker value per bar), order outcomes, the datas used.
+library), trades, net, equity drawdown (broker value per bar), order outcomes, the datas used. With --trades the
+closed trades (trade_list, trade_row) and the trades still open after the last bar (open_list, open_row
+[OPEN-AT-END]): the net holds those at their data's last close, the closed trades' pnl (closed_pnl) does not.
 
 Differential test: with the environment variable QL_BT_REFERENCE set to the site folder of another backtrader
 install (the original package), that backtrader is imported instead of the shim's (the other shim packages stay) and
@@ -167,6 +169,18 @@ class _Stats(bt.Analyzer):
         self.crossed_zero = 0    # updates that took a trade through 0 without closing it [CROSSED-ZERO]
         self.orders = Counter()
         self.seen = {}           # id -> order / trade notification already counted [NOTIFIED-ONCE]
+        self.data_of = {}        # (data id, tradeid) -> the data its fills came from [OPEN-AT-END]
+        self.open_end = []       # per trade open after the last bar: (data, its open_fills entry, last close)
+
+    def stop(self):
+        """[OPEN-AT-END] the trades still open after the last bar, each with the close its data ended on: the run's
+        value - its net - holds them at that close, the trade list does not (notify_trade reports a trade when it
+        closes), so a reader that charges holding costs per listed trade missed them. Measured 20.12.2026 on
+        7a5767728853 CandlePatternStrategy (US500 1h): a long of 04.07.2025 whose state the strategy dropped at a
+        date change stayed open to the end, 1121.10 of the run's net 1506.70 and in no trade row."""
+        for key, st in self.open_fills.items():
+            d = self.data_of[key]
+            self.open_end.append((d, list(st), float(d.close[0])))
 
     def next(self):
         self.values.append(float(self.strategy.broker.getvalue()))
@@ -221,6 +235,7 @@ class _Stats(bt.Analyzer):
             return
         tdata = order.data._compensate if order.data._compensate is not None else order.data
         key = (id(tdata), order.tradeid)
+        self.data_of[key] = tdata
         for bit in order.executed.iterpending():
             if bit is None:
                 break
@@ -452,7 +467,23 @@ def strategy_result(s, want_trades: bool) -> dict:
         res["_equity"] = ([bt.num2date(x) for x in st.stamps], list(st.values))
     if want_trades:
         res["trade_list"] = [trade_row(t, info) for t, info in zip(st.closed, st.closed_info)]
+        res["open_list"] = [open_row(d, f, mark, st.stamps) for d, f, mark in st.open_end]   # [OPEN-AT-END]
     return res
+
+
+def open_row(d, f, mark, stamps) -> list:
+    """[OPEN-AT-END] one trade still open after the last bar, in trade_row's columns where they apply: its first
+    adding fill, the last step, data name, average price of its adding fills, its open pnl at the data's last close
+    (units x price change, no multiplier, no commission), bars (None), direction, largest size, the last close,
+    commission (None), units in, the number of its adding fills and the first ADD_FILLS_LISTED of them; then its
+    signed open size. f = the trade's open_fills entry: [size, largest size, units in, value in, units out, value
+    out, adding fills, number of adding fills]."""
+    size, largest, units_in, value_in, units_out, value_out, adds, n_adds = f
+    entry_px = value_in / units_in
+    pnl = float(size) * (mark - entry_px)
+    return [adds[0][0], str(bt.num2date(stamps[-1])), getattr(d, "_name", ""), round(entry_px, 8), round(pnl, 4),
+            None, "long" if size > 0 else "short", round(float(largest), 8), round(mark, 8), None,
+            round(float(units_in), 8), n_adds, adds, round(float(size), 8)]
 
 
 def trade_row(t, info) -> list:
