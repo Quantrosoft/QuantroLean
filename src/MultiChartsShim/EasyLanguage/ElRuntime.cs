@@ -171,9 +171,18 @@ namespace QuantroLean.EasyLanguage
 
       // ------------------------------------------------------------------------------------------ history
 
+      /// <summary>[DEEPEST-FIRST] a function that always reads its whole span reads the oldest value first: with
+      /// auto-detected max bars back one restart takes the whole span instead of one restart per bar (the final
+      /// maximum is the same).</summary>
+      private static void TouchDeepest(Func<int, double> price, int n)
+      {
+         if (n > 1) _ = price(n - 1);
+      }
+
       public static double Summation(Func<int, double> price, double length)
       {
          var n = I(length);
+         TouchDeepest(price, n);
          var sum = 0.0;
          for (var i = 0; i < n; i++) sum += price(i);
          return sum;
@@ -190,6 +199,7 @@ namespace QuantroLean.EasyLanguage
       {
          var n = I(length);
          if (n <= 0) throw new ElRuntimeException($"weighted average over {n} bars");
+         TouchDeepest(price, n);
          double sum = 0, weights = 0;
          for (var i = 0; i < n; i++)
          {
@@ -206,6 +216,7 @@ namespace QuantroLean.EasyLanguage
       public static double Highest(Func<int, double> price, double length)
       {
          var n = Math.Max(1, I(length));
+         TouchDeepest(price, n);
          var v = price(0);
          for (var i = 1; i < n; i++) v = Math.Max(v, price(i));
          return v;
@@ -214,6 +225,7 @@ namespace QuantroLean.EasyLanguage
       public static double Lowest(Func<int, double> price, double length)
       {
          var n = Math.Max(1, I(length));
+         TouchDeepest(price, n);
          var v = price(0);
          for (var i = 1; i < n; i++) v = Math.Min(v, price(i));
          return v;
@@ -223,6 +235,7 @@ namespace QuantroLean.EasyLanguage
       public static double HighestBar(Func<int, double> price, double length)
       {
          var n = Math.Max(1, I(length));
+         TouchDeepest(price, n);
          var best = 0;
          for (var i = 1; i < n; i++) if (price(i) > price(best)) best = i;
          return best;
@@ -231,6 +244,7 @@ namespace QuantroLean.EasyLanguage
       public static double LowestBar(Func<int, double> price, double length)
       {
          var n = Math.Max(1, I(length));
+         TouchDeepest(price, n);
          var best = 0;
          for (var i = 1; i < n; i++) if (price(i) < price(best)) best = i;
          return best;
@@ -254,12 +268,13 @@ namespace QuantroLean.EasyLanguage
 
       public static double RateOfChange(Func<int, double> price, double length) => (Div(price(0), price(I(length))) - 1) * 100;
 
-      /// <summary>The least-squares line through the last `length` values, evaluated `targetBar` bars ahead of the
-      /// current bar (negative: back).</summary>
+      /// <summary>The least-squares line through the last `length` values, evaluated `targetBar` bars back from the
+      /// current bar (negative: ahead), as the platform's TgtBar.</summary>
       public static double LinearRegValue(Func<int, double> price, double length, double targetBar)
       {
          var n = I(length);
          if (n <= 1) return price(0);
+         TouchDeepest(price, n);
          double sx = 0, sy = 0, sxy = 0, sxx = 0;
          for (var i = 0; i < n; i++)
          {
@@ -269,7 +284,7 @@ namespace QuantroLean.EasyLanguage
          var den = n * sxx - sx * sx;
          var slope = den == 0 ? 0 : (n * sxy - sx * sy) / den;
          var intercept = (sy - slope * sx) / n;
-         return intercept + slope * (n - 1 + targetBar);
+         return intercept + slope * (n - 1 - targetBar);
       }
 
       /// <summary>The bar's high and low extended to the close of the bar before.</summary>

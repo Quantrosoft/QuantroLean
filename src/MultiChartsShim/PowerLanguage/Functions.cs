@@ -59,8 +59,17 @@ namespace PowerLanguage
 
    public static class SeriesExtensions
    {
+      /// <summary>[DEEPEST-FIRST] a function that always reads its whole span reads the oldest value first: with
+      /// auto-detected max bars back one restart takes the whole span instead of one restart per bar (the final
+      /// maximum is the same).</summary>
+      internal static void TouchDeepest(this ISeries<double> s, int barsAgo)
+      {
+         if (barsAgo > 0) _ = s[barsAgo];
+      }
+
       public static double Highest(this ISeries<double> s, int length)
       {
+         s.TouchDeepest(length - 1);
          var v = s[0];
          for (var i = 1; i < length; i++) v = Math.Max(v, s[i]);
          return v;
@@ -69,6 +78,7 @@ namespace PowerLanguage
       /// <summary>The highest value over `length` bars, the newest of them `barsAgo` bars back.</summary>
       public static double Highest(this ISeries<double> s, int length, int barsAgo)
       {
+         s.TouchDeepest(barsAgo + length - 1);
          var v = s[barsAgo];
          for (var i = 1; i < length; i++) v = Math.Max(v, s[barsAgo + i]);
          return v;
@@ -76,6 +86,7 @@ namespace PowerLanguage
 
       public static double Lowest(this ISeries<double> s, int length, int barsAgo)
       {
+         s.TouchDeepest(barsAgo + length - 1);
          var v = s[barsAgo];
          for (var i = 1; i < length; i++) v = Math.Min(v, s[barsAgo + i]);
          return v;
@@ -83,6 +94,7 @@ namespace PowerLanguage
 
       public static double Lowest(this ISeries<double> s, int length)
       {
+         s.TouchDeepest(length - 1);
          var v = s[0];
          for (var i = 1; i < length; i++) v = Math.Min(v, s[i]);
          return v;
@@ -90,6 +102,7 @@ namespace PowerLanguage
 
       public static double Summation(this ISeries<double> s, int length)
       {
+         s.TouchDeepest(length - 1);
          var sum = 0.0;
          for (var i = 0; i < length; i++) sum += s[i];
          return sum;
@@ -180,6 +193,7 @@ namespace PowerLanguage
 
       public static double AverageTrueRange(this CStudyControl study, int length)
       {
+         if (length > 1) study.Bars.TrueRange(length - 1);   // [DEEPEST-FIRST]
          var sum = 0.0;
          for (var i = 0; i < length; i++) sum += study.Bars.TrueRange(i);
          return length <= 0 ? 0 : sum / length;
@@ -624,6 +638,7 @@ namespace PowerLanguage.Function
       protected override double CalcBar()
       {
          if (length <= 1) return price[0];
+         price.TouchDeepest(length - 1);
          double sx = 0, sy = 0, sxx = 0, sxy = 0;
          for (var i = 0; i < length; i++)
          {

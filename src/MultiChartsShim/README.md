@@ -25,7 +25,10 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
   are calculated once per bar as well; the worker lists them in `iog_as_bar_close`.
 - **Maximum bars back** is found automatically: a reference beyond it restarts the run from the first bar with the
   larger number, as MultiCharts does (at most 1000 restarts). Once an order has been filled the host stops with
-  `[MCHOST][MBB-RERUN] max bars back N` and the worker runs the strategy again starting with N.
+  `[MCHOST][MBB-RERUN] max bars back N` and the worker runs the strategy again starting with N. A function that
+  always reads its whole span (`Summation`, `Average`, `StandardDeviation`, `Highest`, `Lowest`, `LinearRegValue`,
+  `AverageTrueRange`) reads its oldest value first, so one restart takes the whole span; the final number is the same.
+- `LinearRegValue`'s target bar counts back from the current bar, negative is ahead (TradeStation's TgtBar).
 - **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
   limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses
   it, at the tick price when the bar opens beyond it. An order sent again in the same calculation replaces its earlier
