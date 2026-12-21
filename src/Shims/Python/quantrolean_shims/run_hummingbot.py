@@ -54,6 +54,11 @@ What a run is - the same for both engines, everything below goes through the eng
 - Time [HB-LOOP]: everything runs in one asyncio event loop whose clock is the backtest clock: after each tick the
   loop runs the tasks that are ready and the timers that are due (an asyncio.sleep of the strategy ends when that
   much backtest time has passed, never on the wall clock).
+- Data time [HB-DATA-TIME]: live, a tick comes when the wall clock reaches it, so time.time() is the tick's time;
+  many scripts time their refreshes and order ages with it. While the file runs, time.time() returns the backtest
+  clock's time (from the script's construction on: the start of the window, one tick before the first). Wall-clock
+  dates of datetime.now() and pandas' Timestamp.now() stay real (scripts use them mostly for file names and status
+  text).
 - Window: the last --days days of the bars (default 7), the candles before it fill the feeds.
 - The application object hummingbot notifies (HummingbotApplication.main_application) is a stand-in that counts
   the notifications.
@@ -64,7 +69,8 @@ one with where it lies), the fills (OrderFilled events of the exchanges), trades
 out per exchange and pair (a sell before any buy opens a short), net = their result after fees, the equity of the
 balances at every tick (quote assets at 1, base assets at the pair's price), its largest drawdown from a peak
 (equity_dd, measured at the ticks, so at the minutes' highs and lows) and the end value. --trades keeps the trade
-list, --equity writes the daily equity (at each day's last tick) beside result.json."""
+list (entry time, exit time, long / short, quantity, entry price, exit price, result after fees, fees, connector,
+pair) and the fill list, --equity writes the daily equity (at each day's last tick) beside result.json."""
 from __future__ import annotations
 
 import argparse
@@ -116,7 +122,11 @@ BARS_OF_BASE = {"BTC": "BTCUSD", "WBTC": "BTCUSD", "ETH": "ETHUSD", "WETH": "ETH
 
 
 def where(path: str) -> str:
-    """[HB-WHERE] "reference" is hummingbot's own code only; the libraries of the reference site are "library" """
+    """[HB-WHERE] "reference" is hummingbot's own code only; the libraries of the reference site are "library". A frame
+    of one of hummingbot's Cython modules names its source relative to the package root ("hummingbot/.../x.pyx"):
+    that is hummingbot's own code too."""
+    if REFERENCE and not os.path.isabs(path) and Path(path).parts[:1] == ("hummingbot",):
+        return "reference"
     p = os.path.abspath(path)
     if REFERENCE and p.startswith(os.path.abspath(REFERENCE)):
         rel = Path(os.path.relpath(p, os.path.abspath(REFERENCE))).parts
@@ -128,8 +138,16 @@ def where(path: str) -> str:
     return "library"
 
 
+# [HB-CYTHON-NAME] shim functions that stand for a lookup hummingbot's Cython classes do in C, without a Python
+# frame: an exception they raise lies where the caller made the lookup, as it does with the original
+C_LEVEL_FRAMES = {("mock_paper_exchange.py", "__getattr__")}
+
+
 def describe_exc(e: BaseException) -> dict:
     tb = traceback.extract_tb(e.__traceback__)
+    while len(tb) > 1 and (os.path.basename(tb[-1].filename), tb[-1].name) in C_LEVEL_FRAMES \
+            and where(tb[-1].filename) == "shim":
+        tb = traceback.StackSummary.from_list(list(tb)[:-1])
     inner = tb[-1] if tb else None
     strat = [f for f in tb if os.path.abspath(f.filename) == os.path.abspath(ARGS.file)]
     own_syntax = isinstance(e, SyntaxError) and e.filename and os.path.abspath(e.filename) == os.path.abspath(ARGS.file)
@@ -333,7 +351,7 @@ def pick_config_class(mod, bases):
 
 def fifo_trades(fills: list) -> list:
     """fills [ts, connector, pair, side, price, amount, fee] -> trades [entry ts, exit ts, side, qty, entry, exit,
-    pnl, fee] first in first out per connector and pair"""
+    pnl, fee, connector, pair] first in first out per connector and pair"""
     books, out = {}, []
     for ts, conn, pair, side, px, qty, fee in fills:
         lots = books.setdefault((conn, pair), deque())
@@ -344,7 +362,7 @@ def fifo_trades(fills: list) -> list:
             q = min(rest, lqty)
             fee_q = q * (lfee_rate + fee_rate)
             pnl = q * (px - lpx) * lsign - fee_q
-            out.append([lts, ts, "long" if lsign > 0 else "short", q, lpx, px, pnl, fee_q])
+            out.append([lts, ts, "long" if lsign > 0 else "short", q, lpx, px, pnl, fee_q, conn, pair])
             rest -= q
             if lqty - q > 1e-15:
                 lots[0] = (lts, lpx, lqty - q, lsign, lfee_rate)
@@ -436,12 +454,13 @@ async def run_script(env: dict, cls, cfg_cls, out: dict) -> dict:
             forwarders.append(fw)
             ex.add_listener(hb["MarketEvent"].OrderFilled, fw)
         stage = "construct"
-        connectors = dict(exchanges)
-        strategy = cls(connectors, config) if config is not None else cls(connectors)
-        stage = "run"
         lead = pairs[0][3]
         times = bars[lead]["time"]
         T0 = float(times[start_i[lead]])
+        asyncio.get_running_loop().now = T0 - TICK   # [HB-DATA-TIME] the clock's start time
+        connectors = dict(exchanges)
+        strategy = cls(connectors, config) if config is not None else cls(connectors)
+        stage = "run"
         clock = hb["Clock"](hb["ClockMode"].BACKTEST, tick_size=TICK, start_time=T0 - TICK, end_time=float(times[-1]) + 60)
         for ex in exchanges.values():
             clock.add_iterator(ex)
@@ -520,7 +539,7 @@ async def run_script(env: dict, cls, cfg_cls, out: dict) -> dict:
         if ARGS.trades:
             iso = lambda x: pd.Timestamp(x, unit="s", tz="UTC").isoformat()  # noqa: E731
             res["trade_list"] = [[iso(t[0]), iso(t[1]), t[2], round(t[3], 10), round(t[4], 8), round(t[5], 8),
-                                  round(t[6], 4), round(t[7], 4)] for t in trades]
+                                  round(t[6], 4), round(t[7], 4), t[8], t[9]] for t in trades]
             res["fill_list"] = [[iso(f[0]), f[1], f[2], f[3], round(f[4], 8), round(f[5], 10), round(f[6], 6)]
                                 for f in fills]
         del forwarders
@@ -612,7 +631,10 @@ def main():
     real_stdout = sys.stdout
     sys.stdout = _Capped(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
-    t0 = time.time()
+    wall_time = time.time
+    t0 = wall_time()
+    loop.now = float(bars["BTCUSD"]["time"][start_i["BTCUSD"]]) - TICK
+    time.time = lambda: loop.now   # [HB-DATA-TIME]
     seed_draws()   # [SEEDED-DRAWS]; the paper exchange draws its order ids from random
     spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
@@ -655,6 +677,7 @@ def main():
     out["stdout_dropped"] = getattr(sys.stdout, "dropped", 0)
     sys.stdout.flush()
     sys.stdout = real_stdout
+    time.time = wall_time
     out["seconds"] = round(time.time() - t0, 2)
     sandbox.suspend()
     flush_equity(run_dir, out.get("results"))

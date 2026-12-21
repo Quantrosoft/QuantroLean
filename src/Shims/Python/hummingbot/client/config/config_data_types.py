@@ -1,0 +1,85 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""BaseClientModel: the pydantic base of every hummingbot configuration (validated on assignment, unknown fields
+rejected); ClientFieldData: the prompt data of a field."""
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Any, Callable, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.json_schema import DEFAULT_REF_TEMPLATE, GenerateJsonSchema, JsonSchemaMode, model_json_schema
+
+from hummingbot.client.config.config_validators import validate_connector
+
+
+class ClientConfigEnum(Enum):
+    def __str__(self):
+        return self.value
+
+
+@dataclass()
+class ClientFieldData:
+    prompt: Optional[Callable[['BaseClientModel'], str]] = None
+    prompt_on_new: bool = False
+    is_secure: bool = False
+    is_connect_key: bool = False
+    is_updatable: bool = False
+
+
+class BaseClientModel(BaseModel):
+    model_config = ConfigDict(validate_assignment=True, title=None, extra="forbid", json_encoders={
+        datetime: lambda dt: dt.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+    @classmethod
+    def _clear_schema_cache(cls):
+        cls.__schema_cache__ = {}
+
+    @classmethod
+    def model_json_schema(cls, by_alias: bool = True, ref_template: str = DEFAULT_REF_TEMPLATE,
+                          schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
+                          mode: JsonSchemaMode = 'validation') -> dict[str, Any]:
+        """a prompt given as a function of the class is evaluated first, so the schema can be serialized"""
+        for key, value in cls.model_fields.items():
+            if callable(value.json_schema_extra["prompt"]):
+                value.json_schema_extra["prompt"] = value.json_schema_extra["prompt"](cls)
+        return model_json_schema(cls, by_alias=by_alias, ref_template=ref_template,
+                                 schema_generator=schema_generator, mode=mode)
+
+    def is_required(self, attr: str) -> bool:
+        field = self.__class__.model_fields[attr]
+        default = field.default
+        return bool(hasattr(field.annotation, "_name") and field.annotation._name != "Optional"
+                    and (default is None or default == Ellipsis))
+
+
+class BaseConnectorConfigMap(BaseClientModel):
+    connector: str = Field(default=..., json_schema_extra={"prompt": "What is your connector?",
+                                                           "prompt_on_new": True})
+
+    @field_validator("connector", mode="before")
+    @classmethod
+    def validate_connector(cls, v: str):
+        ret = validate_connector(v)
+        if ret is not None:
+            raise ValueError(ret)
+        return v

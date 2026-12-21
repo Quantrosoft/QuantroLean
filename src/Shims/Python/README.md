@@ -14,6 +14,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `nautilus_trader` | nautilus_trader 1.231.0 as backtests use it: `BacktestEngine` with venues, test instruments, quote / trade ticks and bars, Strategy / Actor with subscriptions and timers, the order factory, cache, portfolio and accounts, `nautilus_trader.indicators` | work in progress; the probes that measured it are in `quantrolean_shims/probes/nautilus` |
 | `zipline` | zipline-reloaded 3.2.1 as scripts use it: `run_algorithm` and `TradingAlgorithm`, `zipline.api` (orders of every kind incl. target / percent / value, limit / stop styles, `schedule_function` with date and time rules, `record`, `symbol(s)` / `sid`, commission and slippage models, trading controls, `set_benchmark`), `BarData` (current, history, can_trade, is_stale), the performance frame with its ratios, data bundles (register / ingest / load, csvdir), the calendars XNYS, us_futures, CMES, 24/7 and 24/5, pipelines (`Pipeline`, `CustomFactor` / `CustomFilter`, the built-in factors and filters, `attach_pipeline` / `pipeline_output`) | own daily and minute simulation; bundles are kept in memory, not as bcolz / SQLite files; the probes that measured it are in `quantrolean_shims/probes/zipline` |
 | `jesse` | jesse 3.7.7 as research scripts and strategies use it: `jesse.research.backtest` (routes, data routes, warm-up candles, gaps in the 1-minute candles), `Strategy` with every property and hook (entries as market / limit / stop orders, stop-loss and take-profit in parts, `update_position`, `liquidate`, filters, `@cached`, `trading_hours` / `is_trading_hours`), `jesse.utils`, `jesse.helpers`, the 27 indicators the collected strategies call (`ema`, `sma`, `rsi`, `atr`, `adx`, `bollinger_bands`, `donchian`, `ichimoku_cloud`, `macd`, `kdj`, `keltner`, `supertrend`, ...), `jesse.factories`, `jesse.services.trading_hours` | own timestamp simulator for dense and gapped data alike; not offered: `fast_mode`, live / paper trading, `research.get_candles` (it raises jesse's missing-.env error, as jesse does outside a project), `ma` types other than 0, 1, 2 and 11, Bollinger `devtype` 1 and 2, the other indicators (AttributeError); the probes are in `quantrolean_shims/probes/jesse` |
+| `hummingbot` | hummingbot dev-2.12.0 as script strategies use it: `ScriptStrategyBase`, `DirectionalStrategyBase` and `StrategyV2Base` (markets, buy / sell / cancel, balances, prices, events, status text), the clock, the paper exchange `MockPaperExchange` (order book, fees, budget checks, fills), `LimitOrder`, the event types and forwarders, `CandlesFactory` / `CandlesBase`, `MarketDataProvider`, the strategy V2 data types, controllers, executor orchestrator and the order, arbitrage and XEMM executors, the client config classes, `RateOracle`, the performance report | the position, DCA, grid and TWAP executors stop where the original stops on the paper exchange, which has no trading rules ([HB-NO-TRADING-RULES]); exchange connectors, the gateway, the terminal client, databases, MQTT, secrets and network fetches are importable and make no calls ([HB-NO-CLIENT], [HB-NO-GATEWAY], [HB-NO-DB], [HB-NO-MQTT], [HB-NO-SECRETS], [HB-NO-NETWORK], [HB-OFFLINE-FEEDS]); the probes are in `quantrolean_shims/probes/hummingbot` |
 | `talib` | TA-Lib 0.6 (function and abstract API, `MA_Type`, function groups) | Lean's indicators first (`talib/_lean.py`) where they give TA-Lib's bits; TA-Lib-exact own code where Lean lacks a function or differs (`_exact.py` averages, Wilder oscillators, directional movement, stochastics, regressions, window statistics, extremes, CCI / MFI / ULTOSC, BETA; `_hilbert.py` HT_* and MAMA; `_candles.py`) |
 | `freqtrade` | the parts of freqtrade a strategy imports (`IStrategy`, hyperopt parameters, `informative`, helpers, `DataProvider`, persistence, enums) | strategies run in `quantrolean_shims.freqtrade_engine` |
 | `freqtrade.vendor.qtpylib` | qtpylib as bundled with freqtrade (up to its 2025 releases) | also attached to pandas objects (`df.rsi(...)`) as the original does |
@@ -22,7 +23,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -104,6 +105,16 @@ equal. Random signals (`from_random_signals` with one or several `n` or probabil
   (the sandbox blocks the socket on both). The reference install was jesse 3.7.7 with jesse-rust 1.3.1 on the
   system's numpy 2.2.6 (jesse asks for numpy >= 2.2.6, < 2.6; with numpy 2.5 next to it numba refuses to load,
   "Numba needs NumPy 2.3 or less").
+- `hummingbot` against hummingbot dev-2.12.0 (its source distribution with the Cython modules built in place,
+  Windows, Python 3.13) with the probes in `quantrolean_shims/probes/hummingbot`: `imports_vs_reference.py` - the
+  153 modules and 269 names the collected scripts import give the same result on both (0 differences). Measured behaviour the shim
+  keeps: an AttributeError of the paper exchange names its Cython class
+  (`hummingbot.connector.test_support.mock_paper_exchange.MockPaperExchange`, [HB-CYTHON-NAME]); the executors
+  that read trading rules end in their constructor on the paper exchange ([HB-NO-TRADING-RULES]); on Windows the
+  original keeps a limit order's creation time in a 32-bit C long, so a microsecond timestamp wraps and age-based
+  cancels fire in the tick of the order - the shim keeps the full value as on Linux and macOS and truncates only
+  with `QL_HB_LONG32=1` ([HB-WIN-LONG32]), which `corpus_vs_reference.py` sets when it compares with a Windows
+  build.
 
 Behaviour that differs on purpose: a library function that looks ahead or is not implemented in the original
 (qtpylib `vwap`, finta's NotImplementedError functions, backtrader's `OLS_BetaN` on a current pandas) behaves as in
@@ -244,6 +255,12 @@ routes for the other timeframes the file asks `get_candles` for; the equity draw
 trades' executed orders on the 1-minute bars (details in its docstring: [JESSE-ROUTE], [JESSE-DATA-ROUTES],
 [JESSE-CANDLES], [JESSE-EQUITY-DD]); with `QL_JESSE_REFERENCE` set to the site folder of an original jesse install
 it runs the original instead.
+`quantrolean_shims/run_hummingbot.py` (same arguments, plus `--days`, default 7) runs a hummingbot script as
+hummingbot's loader picks its class, with a config class built with its defaults: a `MockPaperExchange` for every
+connector of its markets, the corpus 1-minute bars as a 15 s clock along each bar's path, candles feeds filled from
+the same bars, one event loop on the backtest clock, and `time.time()` returning the clock's time while the script
+runs (details in its docstring: [HB-SCRIPT], [HB-PAPER], [HB-PRICES], [HB-CANDLES], [HB-LOOP], [HB-DATA-TIME]);
+with `QL_HB_REFERENCE` set to the folder of an original hummingbot build it runs the original instead.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
