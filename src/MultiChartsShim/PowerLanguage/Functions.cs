@@ -139,6 +139,15 @@ namespace PowerLanguage
       }
    }
 
+   public static class ResolutionExtensions
+   {
+      /// <summary>[DAY-BASED] the bars of the resolution span whole sessions: Day, Week, Month, Quarter, Year (a
+      /// convention of the shim; a corpus run has minute bars).</summary>
+      public static bool IsDayBased(this EResolution r) =>
+         r == EResolution.Day || r == EResolution.Week || r == EResolution.Month || r == EResolution.Quarter
+         || r == EResolution.Year;
+   }
+
    public static class InstrumentExtensions
    {
       /// <summary>High - Low of each bar.</summary>

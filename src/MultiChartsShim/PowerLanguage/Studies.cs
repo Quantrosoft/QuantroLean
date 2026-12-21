@@ -174,6 +174,17 @@ namespace PowerLanguage
       /// <summary>Closed profit of the strategy so far.</summary>
       public double NetProfit => StrategyInfo.NetProfit;
 
+      /// <summary>[BROKER-SYNC] An order to the broker outside the strategy's orders, for auto trading in real time (the
+      /// corpus calls it only when IsRealTimeCalc and IsAutoTradingMode, both false in a backtest). Reached in a
+      /// backtest it stops the run with a named error.</summary>
+      public void GenerateATMarketOrder(bool buy, bool entry, int lots) =>
+         throw new NotSupportedException("[MCSHIM] GenerateATMarketOrder: an order to the broker in real-time auto trading; a backtest has no broker.");
+
+      /// <summary>[BROKER-SYNC] Sets the strategy position to the broker's in real-time auto trading. Reached in a
+      /// backtest it stops the run with a named error.</summary>
+      public void ChangeMarketPosition(int mpDelta, double fillPrice, string name = "") =>
+         throw new NotSupportedException("[MCSHIM] ChangeMarketPosition: the position synchronisation of real-time auto trading; a backtest has no broker.");
+
       protected virtual void CalcBar() { }
       internal override void McCalcBar() => CalcBar();
    }

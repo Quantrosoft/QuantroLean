@@ -45,11 +45,17 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 - Special orders per position (`CurSpecOrdersMode` of the strategy overrides it).
 - The bars' times in the exchange's time zone.
 - `Bars.LastBarOnChart` is true on the last bar of the run's last session.
-- `IsRealTimeCalc` is false (a backtest), the broker position is the strategy position.
+- `IsRealTimeCalc` and `IsAutoTradingMode` are false (a backtest), the broker position is the strategy position.
+- `EResolution.IsDayBased()` is true for Day, Week, Month, Quarter and Year bars.
 
 ## Not supported
 
-- Strategies on several data series (`BarsOfData(2)` and higher) stop with a named error.
+- Strategies on several data series (`BarsOfData(2)` and higher, a function made on data stream 2) stop with a
+  named error.
+- The broker functions of real-time auto trading (`GenerateATMarketOrder`, `ChangeMarketPosition`): the corpus
+  calls them only when `IsRealTimeCalc` and `IsAutoTradingMode`; reached in a backtest they stop the run with a
+  named error. Trade managers and account routing (`TradeManager`, `MCSymbolInfo`, multi-account routing) are not
+  part of the shim.
 - Portfolio strategies (`PortfolioSignalObject`), Windows Forms windows and drawings (drawings are kept but not shown).
 
 ## EasyLanguage
