@@ -162,7 +162,9 @@ namespace QuantroLean.Tools.PineMatrix
 
         /// <summary>What <c>--magnify</c> and <c>--neutral-account</c> change on a strategy right after its declaration: fills
         /// walk the lower-timeframe bars also where the script does not ask for it; no commission, no slippage, no margin
-        /// limit, and a percent-of-equity size becomes the same share of the initial capital on every trade.</summary>
+        /// limit, and a percent-of-equity size becomes the same share of the initial capital on every trade. The money of
+        /// a size is moved off its round number by 1.2e-5 of itself: 10,000 at a price of 1.25000 buys exactly 8,000
+        /// units, and what TradingView does on such a boundary is not measured on every tick size (the engine refuses).</summary>
         private static Action<PineContext> Attach(Options o, PineBarMagnifier? magnifier) => c =>
         {
             if (c.Strategy is not { } s)
@@ -173,8 +175,8 @@ namespace QuantroLean.Tools.PineMatrix
                 return;
             var set = s.Settings;
             set.CommissionValue = set.SlippageTicks = set.MarginLong = set.MarginShort = 0;
-            if (set.DefaultQtyType == "percent_of_equity")
-                (set.DefaultQtyType, set.DefaultQtyValue) = ("cash", set.InitialCapital * set.DefaultQtyValue * 0.01);
+            if (set.DefaultQtyType is "percent_of_equity" or "cash")
+                (set.DefaultQtyType, set.DefaultQtyValue) = ("cash", (set.DefaultQtyType == "cash" ? 1 : set.InitialCapital * 0.01) * set.DefaultQtyValue * 1.0000123457);
         };
 
         /// <summary>Compiles the script and runs it over every chart; false when a run did not come back.</summary>

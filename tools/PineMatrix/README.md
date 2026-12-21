@@ -37,7 +37,8 @@ in one compressed file. Made for sorting a large collection; a single strategy a
 A script's lines are written together after its last chart. A started part continues where it ended: scripts that have
 their lines are left out, and one during which the process ended twice gets the class `crash` (`<out>/<part>.begun`).
 Exit code 3 means that several scripts did not come back and the process ended itself; start it again. For more than one
-process give each its own `--part` and its own list of scripts.
+process give each its own `--part` and its own list of scripts; `tools/BotCorpus/run_pine.py` does that for a corpus
+and starts a part again.
 
 ## Look-ahead check
 
