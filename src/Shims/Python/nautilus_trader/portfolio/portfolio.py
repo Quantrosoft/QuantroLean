@@ -32,12 +32,21 @@ from nautilus_trader.model.objects import Money
 
 
 class PortfolioAnalyzer:
-    """the statistics a finished run reports (returns and pnls of the closed positions)"""
+    """the statistics a finished run reports.
+
+    [ANALYZER-RETURNS] Measured on nautilus_trader 1.231.0 (spec89): the returns are the daily changes of the
+    account's balance - the balance after the last account event of each UTC day, days without an event carry the
+    day before (return 0), the first day gives no return; the series ends with the day of the last account event and
+    has a daily DatetimeIndex (UTC). When all account events fall on one day, the returns are the realized returns
+    of the closed positions (snapshots included) at their close time. The volatility, Sharpe, Sortino and risk-return
+    figures use the returns summed per day, the average, average win / loss and profit factor the returns as they
+    are; a figure that is not finite (no data, a division by zero) is nan."""
 
     def __init__(self):
         self._positions = []
         self._account_balances = {}
         self._starting = {}
+        self._returns = None
 
     def reset(self) -> None:
         self.__init__()
@@ -48,52 +57,131 @@ class PortfolioAnalyzer:
     def calculate_statistics(self, account, positions) -> None:
         self._starting = {c: m.as_double() for c, m in account.starting_balances().items()}
         self._account_balances = {c: m.as_double() for c, m in account.balances_total().items()}
+        self._starting_dec = {c: m.as_decimal() for c, m in account.starting_balances().items()}
+        self._balances_dec = {c: m.as_decimal() for c, m in account.balances_total().items()}
         self._positions = list(positions)
+        self._returns = self._make_returns(account)
+
+    def _make_returns(self, account):
+        import pandas as pd
+        cur = account.base_currency
+        if cur is None:
+            cur = next(iter(account.starting_balances()), None)
+        stamps, values = [], []
+        for ev in account.events:
+            for bal in ev.balances:
+                if bal.currency == cur:
+                    stamps.append(pd.Timestamp(ev.ts_event, unit="ns", tz="UTC"))
+                    values.append(bal.total.as_double())
+                    break
+        if stamps:
+            daily = pd.Series(values, index=pd.DatetimeIndex(stamps), dtype="float64").resample("1D").last().ffill()
+            if len(daily) > 1:
+                return daily.pct_change().iloc[1:]
+        closed = [p for p in self._positions if p.is_closed and p.ts_closed]
+        if not closed:
+            return pd.Series(dtype="float64")
+        rets = pd.Series([float(p.realized_return) for p in closed],
+                         index=pd.DatetimeIndex([pd.Timestamp(p.ts_closed, unit="ns", tz="UTC") for p in closed]),
+                         dtype="float64")
+        return rets.groupby(level=0).sum().sort_index()
 
     def currencies(self) -> list:
         return list(self._account_balances)
 
     def total_pnl(self, currency=None, unrealized_pnl=None) -> float:
+        """[PNL-TOTAL] measured (spec26): balance minus starting balance as exact amounts (10003.56 - 10000 = 3.56)"""
         cur = currency or next(iter(self._account_balances), None)
         if cur is None:
             return 0.0
-        return self._account_balances.get(cur, 0.0) - self._starting.get(cur, 0.0) + \
-            (unrealized_pnl.as_double() if unrealized_pnl is not None else 0.0)
+        bal = getattr(self, "_balances_dec", {}).get(cur)
+        start = getattr(self, "_starting_dec", {}).get(cur)
+        pnl = float(bal - start) if bal is not None and start is not None else \
+            self._account_balances.get(cur, 0.0) - self._starting.get(cur, 0.0)
+        return pnl + (unrealized_pnl.as_double() if unrealized_pnl is not None else 0.0)
 
     def total_pnl_percentage(self, currency=None, unrealized_pnl=None) -> float:
+        """measured (spec26): from the balances as floats (0.03559999999999491 for 10003.56 on 10000)"""
         cur = currency or next(iter(self._account_balances), None)
         start = self._starting.get(cur, 0.0)
-        return (self.total_pnl(cur, unrealized_pnl) / start * 100.0) if start else 0.0
+        pnl = self._account_balances.get(cur, 0.0) - start + \
+            (unrealized_pnl.as_double() if unrealized_pnl is not None else 0.0)
+        return (pnl / start * 100.0) if start else 0.0
 
     def realized_pnls(self, currency=None):
         import pandas as pd
-        vals = [p.realized_pnl.as_double() for p in self._positions
-                if currency is None or p.realized_pnl.currency == currency]
-        return pd.Series(vals, dtype=float)
+        sel = [p for p in self._positions if currency is None or p.realized_pnl.currency == currency]
+        # measured (spec89): one value per position (snapshots included), indexed by the position id
+        return pd.Series([p.realized_pnl.as_double() for p in sel], index=[str(p.id) for p in sel], dtype=float)
 
     def get_performance_stats_pnls(self, currency=None, unrealized_pnl=None) -> dict:
         pnls = self.realized_pnls(currency)
         wins, losses = pnls[pnls > 0], pnls[pnls <= 0]
+        nan = float("nan")   # measured (spec26, spec89): no losers / no positions give nan
         return {"PnL (total)": self.total_pnl(currency, unrealized_pnl),
                 "PnL% (total)": self.total_pnl_percentage(currency, unrealized_pnl),
-                "Max Winner": float(wins.max()) if len(wins) else 0.0,
-                "Avg Winner": float(wins.mean()) if len(wins) else 0.0,
-                "Min Winner": float(wins.min()) if len(wins) else 0.0,
-                "Min Loser": float(losses.max()) if len(losses) else 0.0,
-                "Avg Loser": float(losses.mean()) if len(losses) else 0.0,
-                "Max Loser": float(losses.min()) if len(losses) else 0.0,
-                "Expectancy": float(pnls.mean()) if len(pnls) else 0.0,
-                "Win Rate": float(len(wins) / len(pnls)) if len(pnls) else 0.0}
+                "Max Winner": float(wins.max()) if len(wins) else nan,
+                "Avg Winner": float(wins.mean()) if len(wins) else nan,
+                "Min Winner": float(wins.min()) if len(wins) else nan,
+                "Min Loser": float(losses.max()) if len(losses) else nan,
+                "Avg Loser": float(losses.mean()) if len(losses) else nan,
+                "Max Loser": float(losses.min()) if len(losses) else nan,
+                "Expectancy": self._expectancy(list(pnls)) if len(pnls) else nan,
+                "Win Rate": float(len(wins) / len(pnls)) if len(pnls) else nan}
+
+    @staticmethod
+    def _expectancy(pnls) -> float:
+        """measured (spec89): win rate x average winner + loss rate x average loser, the sums in position order; this
+        matched 11 of 13 measured runs to the last bit (the plain mean 4 of 12), the other two differ in the last
+        digits only (about 1e-14)"""
+        def mean(xs):
+            s = 0.0
+            for x in xs:
+                s += x
+            return s / len(xs) if xs else 0.0
+        wins = [x for x in pnls if x > 0]
+        losses = [x for x in pnls if x <= 0]
+        n = len(pnls)
+        return (len(wins) / n) * mean(wins) + (len(losses) / n) * mean(losses)
+
+    @staticmethod
+    def _finite(x) -> float:
+        import math
+        x = float(x)
+        return x if math.isfinite(x) else float("nan")
 
     def get_performance_stats_returns(self) -> dict:
-        return {}
+        """[ANALYZER-RETURNS] the eight return figures, in the original's order"""
+        import numpy as np
+        r = self.returns()
+        day = r.resample("1D").sum() if len(r) else r
+        nan = float("nan")
+        root = np.sqrt(252.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            std = float(day.std(ddof=1)) if len(day) > 1 else nan
+            mean_day = float(day.mean()) if len(day) else nan
+            down = float(np.sqrt((np.minimum(day.to_numpy(), 0.0) ** 2).sum() / len(day))) if len(day) else nan
+            wins, losses = r[r > 0], r[r < 0]
+            return {"Returns Volatility (252 days)": self._finite(std * root),
+                    "Average (Return)": self._finite(r.mean()) if len(r) else nan,
+                    "Average Loss (Return)": self._finite(losses.mean()) if len(losses) else nan,
+                    "Average Win (Return)": self._finite(wins.mean()) if len(wins) else nan,
+                    "Sharpe Ratio (252 days)": self._finite(np.float64(mean_day) / np.float64(std) * root),
+                    "Sortino Ratio (252 days)": self._finite(np.float64(mean_day) / np.float64(down) * root),
+                    "Profit Factor": self._finite(np.float64(wins.sum()) / np.float64(abs(losses.sum()))),
+                    "Risk Return Ratio": self._finite(np.float64(mean_day) / np.float64(std))}
 
     def get_performance_stats_general(self) -> dict:
-        return {}
+        """measured (spec89): the share of positions (snapshots included) entered with a buy, rounded to 2 places"""
+        from nautilus_trader.model.enums import OrderSide
+        if not self._positions:
+            return {}
+        longs = sum(1 for p in self._positions if p.entry == OrderSide.BUY)
+        return {"Long Ratio": round(longs / len(self._positions), 2)}
 
     def returns(self):
         import pandas as pd
-        return pd.Series(dtype=float)
+        return self._returns if self._returns is not None else pd.Series(dtype="float64")
 
 
 class Portfolio:

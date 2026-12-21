@@ -33,6 +33,8 @@ original (Price.from_str("1.1").raw == 1_100_000_000):
 import math
 from decimal import Decimal
 
+from nautilus_trader.core._cyname import CyNamed
+
 from .enums import CurrencyType
 
 FIXED_PRECISION = 9
@@ -123,7 +125,7 @@ def _grouped(text: str) -> str:
     return ("-" if neg else "") + grouped + (("." + frac) if frac else "")
 
 
-class _Fixed:
+class _Fixed(CyNamed):
     """shared arithmetic of Price / Quantity / Money"""
     __slots__ = ("_raw", "_precision")
 

@@ -32,7 +32,8 @@ corpus runner does) are compared script by script.
 
 Compared per script: the run's status, and per strategy class status, stage, fills, trades, net, end value, equity
 drawdown, the error (type and message), the number of tick and async errors and the kinds of tick errors with the
-place they lie (the engine's own code counts as one place, "engine", on both sides), and the trade list.
+place they lie (the engine's own code counts as one place, "engine", on both sides), and the trade list; an import
+error is compared without the file path at its end ([IMPORT-PATH]).
 
 [NETWORK-TRIES] A data feed of the original that connects to an exchange (the Binance liquidations stream, an OKX
 feed) tries the network on every retry and logs the refusal (the worker's sandbox blocks sockets); the shim's feeds
@@ -48,6 +49,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +59,16 @@ WORKER = Path(__file__).resolve().parents[2] / "run_hummingbot.py"
 FIELDS = ("status", "stage", "fills", "trades", "net", "end_value", "equity_dd", "tick_errors", "async_errors",
           "trade_list")
 NETWORK = ("ClientConnector", "ClientOSError", "Cannot connect to host")
+# [IMPORT-PATH] an import error names the file of the module it looked in: the original's build folder on one side,
+# the snapshot on the other; the module name before it is compared
+IMPORT_PATH = re.compile(r" \([^()]*[\\/][^()]*\.py\)$")
+
+
+def message(e: dict) -> str:
+    msg = str(e.get("msg"))
+    if e.get("type") in ("ImportError", "ModuleNotFoundError"):
+        msg = IMPORT_PATH.sub("", msg)
+    return msg[:160]
 
 
 def summary(path: Path) -> dict:
@@ -67,13 +79,13 @@ def summary(path: Path) -> dict:
     for i, x in enumerate(r.get("results") or []):
         c = {f: x.get(f) for f in FIELDS}
         e = x.get("error") or {}
-        c["error"] = [e.get("type"), str(e.get("msg"))[:160]] if e else None
+        c["error"] = [e.get("type"), message(e)] if e else None
         c["tick_error_kinds"] = {k.replace("@reference", "@engine").replace("@shim", "@engine"): v
                                  for k, v in (x.get("tick_error_kinds") or {}).items()}
         s[f"class{i}"] = c
     if not r.get("results") and r.get("error"):
         e = r["error"]
-        s["error"] = [e.get("type"), str(e.get("msg"))[:160]]
+        s["error"] = [e.get("type"), message(e)]
     return s
 
 

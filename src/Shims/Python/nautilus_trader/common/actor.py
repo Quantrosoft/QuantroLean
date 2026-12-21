@@ -139,6 +139,9 @@ class Actor(Component):
         self._ql_msgbus = msgbus
         self._ql_cache = cache
         self._ql_clock = clock
+        if clock is not None and hasattr(clock, "register_default_handler"):
+            # measured (spec16): a timer set without a callback sends its TimeEvent to the actor's on_event
+            clock.register_default_handler(self.handle_event)
         self._ql_log = Logger(type(self).__name__)
         if self._ql_state == ComponentState.PRE_INITIALIZED:
             self._ql_initialize()   # [READY-ON-REGISTER] measured: register_base (direct, add_actor, add_strategy) -> READY

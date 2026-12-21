@@ -36,8 +36,11 @@
   last time), and the venues process once more, so the orders of on_stop (cancel_all_orders, close_all_positions)
   are executed; nothing reaches a stopped strategy;
 - the engine closes no position at the end; an exception in a handler leaves run()."""
+from __future__ import annotations   # [ENGINE-SIGNATURES] the annotations stay text, as the original shows them
+
 import datetime as _dt
 import heapq as _heapq
+import socket as _socket
 import uuid as _uuid
 
 import pandas as pd
@@ -57,7 +60,7 @@ from nautilus_trader.data.engine import DataEngine
 from nautilus_trader.execution.emulator import OrderEmulator
 from nautilus_trader.execution.engine import ExecutionEngine
 from nautilus_trader.model.data import Bar, OrderBookDelta, OrderBookDeltas, OrderBookDepth10, QuoteTick, TradeTick
-from nautilus_trader.model.enums import BookType
+from nautilus_trader.model.enums import BookType, OtoTriggerMode
 from nautilus_trader.model.identifiers import InstrumentId, TraderId, Venue
 from nautilus_trader.portfolio.portfolio import Portfolio
 from nautilus_trader.risk.engine import RiskEngine
@@ -97,7 +100,7 @@ class BacktestEngine:
         self._config = config
         self._trader_id = TraderId(str(config.trader_id))
         self._instance_id = UUID4()
-        self._machine_id = "backtest"
+        self._machine_id = _socket.gethostname()   # [MACHINE-ID] measured (spec26): the computer's host name
         self._log = Logger("BacktestEngine")
         self._clock = TestClock()
         # [LOG-ONCE] measured (spec53): the first engine of a process sets up logging from its LoggingConfig (none:
@@ -242,14 +245,21 @@ class BacktestEngine:
         return list(self._venues)
 
     # -- set up
-    def add_venue(self, venue, oms_type, account_type, starting_balances, base_currency=None, default_leverage=None,
-                  leverages=None, margin_model=None, modules=None, fill_model=None, fee_model=None,
-                  latency_model=None, book_type=None, routing=False, reject_stop_orders=True,
-                  support_gtd_orders=True, support_contingent_orders=True, oto_trigger_mode=None,
-                  use_position_ids=True, use_random_ids=False, use_reduce_only=True, use_market_order_acks=False,
-                  bar_execution=True, bar_adaptive_high_low_ordering=False, trade_execution=True,
-                  liquidity_consumption=False, queue_position=False, allow_cash_borrowing=False,
-                  frozen_account=False, price_protection_points=0, settlement_prices=None, **kwargs) -> None:
+    # [ENGINE-SIGNATURES] measured (spec18): the parameters, defaults and (text) annotations of the original
+    def add_venue(self, venue: Venue, oms_type: OmsType, account_type: AccountType, starting_balances: list[Money],
+                  base_currency: Currency | None = None, default_leverage: Decimal | None = None,
+                  leverages: dict[InstrumentId, Decimal] | None = None, margin_model: MarginModel = None,
+                  modules: list[SimulationModule] | None = None, fill_model: FillModel | None = None,
+                  fee_model: FeeModel | None = None, latency_model: LatencyModel | None = None,
+                  book_type: BookType = BookType.L1_MBP, routing: bool = False, reject_stop_orders: bool = True,
+                  support_gtd_orders: bool = True, support_contingent_orders: bool = True,
+                  oto_trigger_mode: OtoTriggerMode = OtoTriggerMode.PARTIAL, use_position_ids: bool = True,
+                  use_random_ids: bool = False, use_reduce_only: bool = True, use_message_queue: bool = True,
+                  use_market_order_acks: bool = False, bar_execution: bool = True,
+                  bar_adaptive_high_low_ordering: bool = False, trade_execution: bool = True,
+                  liquidity_consumption: bool = False, queue_position: bool = False,
+                  allow_cash_borrowing: bool = False, frozen_account: bool = False, price_protection_points=None,
+                  settlement_prices: dict[InstrumentId, float] | None = None) -> None:
         if not isinstance(venue, Venue):
             venue = Venue(str(venue))
         if venue in self._venues:
@@ -403,7 +413,8 @@ class BacktestEngine:
         self._portfolio.initialized = True
         self._accounts_ready = True
 
-    def run(self, start=None, end=None, run_config_id=None, streaming=False) -> None:
+    def run(self, start: datetime | str | int | None = None, end: datetime | str | int | None = None,
+            run_config_id: str | None = None, streaming: bool = False) -> None:
         try:
             self._run(start, end, run_config_id, streaming)
         except AccountError as e:
@@ -523,6 +534,12 @@ class BacktestEngine:
         self._started = False
         self._backtest_end = pd.Timestamp(ts, unit="ns", tz="UTC")
         self._run_finished = pd.Timestamp(_dt.datetime.now(_dt.timezone.utc))
+        # measured (spec89): after the run the analyzer already holds the statistics (returns() before get_result)
+        positions = self._cache.positions() + self._cache.position_snapshots()
+        for ex in self._venues.values():
+            account = self._cache.account(ex.account_id)
+            if account is not None:
+                self._portfolio.analyzer.calculate_statistics(account, positions)
         set_logging_clock(None)   # [LOG-ONCE] after the run the wall clock
 
     def get_result(self) -> BacktestResult:
@@ -538,8 +555,9 @@ class BacktestEngine:
                 stats_pnls[cur.code] = self._portfolio.analyzer.get_performance_stats_pnls(cur)
             stats_returns = self._portfolio.analyzer.get_performance_stats_returns()
         elapsed = 0.0
-        if self._run_started is not None and self._run_finished is not None:
-            elapsed = (self._run_finished - self._run_started).total_seconds()
+        if self._backtest_start is not None and self._backtest_end is not None:
+            # [RESULT-ELAPSED] measured (spec26): the span of the data run (backtest_end - backtest_start), seconds
+            elapsed = (self._backtest_end - self._backtest_start).total_seconds()
         return BacktestResult(
             trader_id=str(self._trader_id), machine_id=self._machine_id, run_config_id=self._run_config_id,
             instance_id=str(self._instance_id), run_id=str(self._run_id) if self._run_id else None,
@@ -549,7 +567,36 @@ class BacktestEngine:
             backtest_end=self._backtest_end.value if self._backtest_end is not None else None,
             elapsed_time=elapsed, iterations=self._iteration, total_events=self._exec_engine.event_count,
             total_orders=self._cache.orders_total_count(), total_positions=len(positions),
-            stats_pnls=stats_pnls, stats_returns=stats_returns, summary={})
+            summary=self._summary(), stats_pnls=stats_pnls, stats_returns=stats_returns)
+
+    def _summary(self) -> dict:
+        """[RESULT-SUMMARY] measured (spec26): counts of the run, the orders, the positions and the venues, then per
+        venue its account (id, type, base currency, event count, per currency the balance total / free / locked), all
+        as text"""
+        c = self._cache
+        n_pos = c.positions_total_count()
+        n_snap = len(c.position_snapshots())
+        out = {"iterations": str(self._iteration), "total_events": str(self._exec_engine.event_count),
+               "orders.total": str(c.orders_total_count()), "orders.open": str(c.orders_open_count()),
+               "orders.closed": str(c.orders_closed_count()), "orders.emulated": str(c.orders_emulated_count()),
+               "orders.inflight": str(c.orders_inflight_count()), "positions.total": str(n_pos),
+               "positions.open": str(c.positions_open_count()), "positions.closed": str(c.positions_closed_count()),
+               "positions.snapshots": str(n_snap), "positions.total_with_snapshots": str(n_pos + n_snap),
+               "venues.total": str(len(self._venues))}
+        for venue, ex in self._venues.items():
+            account = c.account(ex.account_id)
+            if account is None:
+                continue
+            key = f"account.{venue}"
+            out[f"{key}.id"] = str(account.id)
+            out[f"{key}.type"] = account.type.name
+            out[f"{key}.base_currency"] = str(account.base_currency)
+            out[f"{key}.event_count"] = str(account.event_count)
+            for cur in account.currencies():
+                out[f"{key}.balance.{cur.code}.total"] = str(account.balance_total(cur))
+                out[f"{key}.balance.{cur.code}.free"] = str(account.balance_free(cur))
+                out[f"{key}.balance.{cur.code}.locked"] = str(account.balance_locked(cur))
+        return out
 
     def reset(self) -> None:
         if self._started:
@@ -574,7 +621,6 @@ class BacktestEngine:
         self._run_id = None
         self._run_started = self._run_finished = None
         self._backtest_start = self._backtest_end = None
-        self._set_time(0)
 
     def dispose(self) -> None:
         if self._disposed:

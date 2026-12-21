@@ -161,7 +161,17 @@ def main():
     say("end orders", short(o.client_order_id for o in engine.cache.orders()))
     say("trader", (repr(engine.trader), [str(s.id) for s in engine.trader.strategies()],
                    str(engine.trader_id), engine.iteration))
-    say("result", repr(engine.get_result())[:600])
+    say("result", re.sub(r"run_started=\d+, run_finished=\d+", "run_started=<wall clock>, run_finished=<wall clock>",
+                         repr(engine.get_result()))[:600])
+    # every field of the result, the wall-clock stamps and the host name masked
+    res = engine.get_result()
+    for name in sorted(n for n in dir(res) if not n.startswith("_")):
+        v = getattr(res, name)
+        if callable(v):
+            continue
+        if name in ("run_started", "run_finished", "machine_id"):
+            v = type(v).__name__
+        print("  result field", name, "=", repr(v)[:1500])
 
 
 main()

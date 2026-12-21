@@ -25,25 +25,27 @@ import dataclasses
 import pandas as pd
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass
 class BacktestResult:
+    """[RESULT-FIELDS] measured (spec26): the fields in this order, none with a default, not frozen; the annotations
+    as the original keeps them (classes, some as text)"""
     trader_id: str
     machine_id: str
-    run_config_id: str | None
+    run_config_id: "str | None"
     instance_id: str
     run_id: str
-    run_started: int | None
-    run_finished: int | None
-    backtest_start: int | None
-    backtest_end: int | None
+    run_started: "int | None"
+    run_finished: "int | None"
+    backtest_start: "int | None"
+    backtest_end: "int | None"
     elapsed_time: float
     iterations: int
     total_events: int
     total_orders: int
     total_positions: int
-    stats_pnls: dict
-    stats_returns: dict
-    summary: dict = dataclasses.field(default_factory=dict)
+    summary: "dict[str, str]"
+    stats_pnls: "dict[str, dict[str, float]]"
+    stats_returns: "dict[str, float]"
 
 
 def _frame(rows: list, index: str) -> pd.DataFrame:

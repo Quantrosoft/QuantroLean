@@ -159,3 +159,52 @@ run("bracket with limit entry, cancel parent; reduce-only flat", {
     ("q", 3): lambda s: s.cancel_order([o for o in s.cache.orders_open() if o.price == p(1.10200)][0]),
     ("q", 7): lambda s: [s.say("order", o) for o in s.cache.orders()],
 }, QS)
+
+
+class Pids(Probe):
+    """the position id each order carries after every event"""
+
+    def on_event(self, event):
+        super().on_event(event)
+        if type(event).__name__ != "OrderInitialized":
+            print("         pids", [(str(o.client_order_id)[-1:], str(o.position_id),
+                                      str(self.cache.position_id(o.client_order_id))) for o in self.cache.orders()],
+                  # sorted: the original lists them in a fixed hash order (bracket O-1..3: 2, 3, 1; O-2..4: 3, 2, 4)
+                  sorted(str(o.client_order_id)[-1:] for p_ in self.cache.positions()
+                         for o in self.cache.orders_for_position(p_.id)))
+
+
+def run_pids(label, plan, quotes):
+    print("=====", label)
+    engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR")))
+    engine.add_venue(venue=Venue("SIM"), oms_type=OmsType.NETTING, account_type=AccountType.MARGIN,
+                     starting_balances=[Money(10000, USD)], base_currency=USD, bar_execution=False)
+    engine.add_instrument(INST)
+    engine.add_data([QuoteTick(INST.id, p(x), p(x + 0.0001), q(1000000), q(1000000),
+                               T0 + i * 20_000_000_000 + 1_000_000_000, T0 + i * 20_000_000_000 + 1_000_000_000)
+                     for i, x in enumerate(quotes)])
+    engine.add_strategy(Pids(plan))
+    engine.run()
+    engine.dispose()
+
+
+run_pids("position ids: bracket with market entry, take profit fills", {
+    ("q", 1): lambda s: s.submit_order_list(F(s).bracket(INST.id, OrderSide.BUY, q(10000), sl_trigger_price=p(1.09900),
+                                                         tp_price=p(1.10060))),
+}, QS)
+run_pids("position ids: bracket with limit entry, stop loss fills", {
+    ("q", 1): lambda s: s.submit_order_list(F(s).bracket(INST.id, OrderSide.BUY, q(10000),
+                                                         entry_order_type=OrderType.LIMIT, entry_price=p(1.09960),
+                                                         sl_trigger_price=p(1.09900), tp_price=p(1.10060))),
+}, QS)
+run_pids("position ids: plain limit order while a position is open, then canceled", {
+    ("q", 1): lambda s: s.submit_order(F(s).market(INST.id, OrderSide.BUY, q(10000))),
+    ("q", 2): lambda s: s.submit_order(F(s).limit(INST.id, OrderSide.SELL, q(10000), p(1.12000))),
+    ("q", 3): lambda s: s.cancel_all_orders(INST.id),
+}, QS[:5])
+run_pids("position ids: canceled order first, then a bracket with market entry", {
+    ("q", 1): lambda s: (s.submit_order(F(s).limit(INST.id, OrderSide.BUY, q(10000), p(1.09000))),
+                         s.cancel_all_orders(INST.id)),
+    ("q", 2): lambda s: s.submit_order_list(F(s).bracket(INST.id, OrderSide.BUY, q(10000), sl_trigger_price=p(1.09900),
+                                                         tp_price=p(1.10060))),
+}, QS[:4])

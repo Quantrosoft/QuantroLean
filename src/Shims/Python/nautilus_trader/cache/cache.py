@@ -662,7 +662,9 @@ class Cache:
         self._positions[position.id] = position
 
     def snapshot_position(self, position) -> None:
-        self._position_snapshots.setdefault(position.id, []).append(position.to_dict())
+        """measured (spec89): position_snapshots gives Position objects (the closed cycle of a reused position id);
+        the execution engine opens a new Position object after the snapshot, so the closed one stays as it was"""
+        self._position_snapshots.setdefault(position.id, []).append(position)
 
     def snapshot_position_state(self, position, ts_snapshot, unrealized_pnl=None, open_only=True) -> None:
         pass

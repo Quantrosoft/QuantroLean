@@ -30,6 +30,7 @@ from decimal import Decimal
 
 from nautilus_trader.core.datetime import unix_nanos_to_dt, unix_nanos_to_iso8601
 from nautilus_trader.core.fsm import InvalidStateTrigger
+from nautilus_trader.core._cyname import CyNamed
 from nautilus_trader.core.uuid import UUID4
 from nautilus_trader.model.enums import (ContingencyType, LiquiditySide, OrderSide, OrderStatus, OrderType,
                                          PositionSide, TimeInForce, TrailingOffsetType, TriggerType,
@@ -77,7 +78,7 @@ def _s(x):
     return str(x) if x is not None else None
 
 
-class Order:
+class Order(CyNamed):
     """the common part of every order, built from its OrderInitialized event"""
 
     def __init__(self, init: OrderInitialized):
@@ -832,7 +833,7 @@ def _from_init(cls, init):
     return order
 
 
-class OrderList:
+class OrderList(CyNamed):
     """orders submitted together (a bracket: entry, stop loss, take profit)"""
 
     def __init__(self, order_list_id, orders: list):
@@ -887,6 +888,15 @@ class OrderUnpacker:
     def from_init(init):
         return ORDER_CLASSES[init.order_type].create(init)
 
+
+# [CY-NAME] measured (spec44): each order class belongs to its own module in the original (repr, missing attributes)
+for _cls, _mod in ((MarketOrder, "market"), (LimitOrder, "limit"), (StopMarketOrder, "stop_market"),
+                   (MarketIfTouchedOrder, "market_if_touched"), (StopLimitOrder, "stop_limit"),
+                   (LimitIfTouchedOrder, "limit_if_touched"), (MarketToLimitOrder, "market_to_limit"),
+                   (TrailingStopMarketOrder, "trailing_stop_market"), (TrailingStopLimitOrder, "trailing_stop_limit"),
+                   (OrderList, "list"), (OrderUnpacker, "unpacker")):
+    _cls.__module__ = f"nautilus_trader.model.orders.{_mod}"
+del _cls, _mod
 
 __all__ = ["Order", "MarketOrder", "LimitOrder", "StopMarketOrder", "StopLimitOrder", "MarketIfTouchedOrder",
            "LimitIfTouchedOrder", "MarketToLimitOrder", "TrailingStopMarketOrder", "TrailingStopLimitOrder",

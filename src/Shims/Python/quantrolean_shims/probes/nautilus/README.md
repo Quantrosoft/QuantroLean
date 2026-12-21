@@ -85,6 +85,16 @@ python compare.py --ref ... --shim ... 29        # one probe
 | spec85 | test_kit.stubs.identifiers.TestIdStubs: every member with no argument, a counter, a wrong argument; types, repr and str of the ids |
 | spec86 | model.data.OptionGreeks: construction, the type of each field, repr, equality and hash, read-only fields, the argument errors; GreeksConvention; the option greeks subscription of actors and strategies (topic, handler, unsubscribe) |
 | spec87 | persistence.catalog.ParquetDataCatalog: folders and file names of write_data, the refusals (unsorted, overlapping, touching intervals, an existing file), the reads with instrument / bar type / start / end filters, the order of equal timestamps across instruments, get_intervals, list_data_types, a second catalog on the same folder |
+| spec88 | trailing stops per trigger type: the risk check without a trigger price (bid / ask, last trade), the trigger the venue gives at acceptance, MID_POINT refused, the fill of a buy whose trigger is already reached |
+| spec89 | the portfolio analyzer after a run: the returns series (daily balance changes, or position returns within one day), the return, pnl and general statistics, the position snapshots |
+| spec90 | the account state of a margin account around fills: balances and margins in each strategy handler, partial fills, a netting flip, a partly filled order when another order is accepted |
+
+spec18 also covers the position id of bracket children and the signatures of `BacktestEngine.add_venue`, `add_data`
+and `run`.
 
 A probe that prints `SAME` matches the original line for line. The remaining differences of a run are listed in the
-`.diff` files `compare.py` writes.
+`.diff` files `compare.py` writes. Known differences (run of 21.12.2026, 83 of 89 probes the same): spec05 / spec07
+list members that hand data to the original's Rust core (`from_pyo3`, `to_pyo3`, `capsule_from_list`,
+`base_from_dict`), two test-kit providers of inverse crypto spreads, and the wording of one argument error; spec12 /
+spec14 the signatures and docstrings of compiled classes; spec71 / spec74 two traceback frames of the original's
+compiled actor.

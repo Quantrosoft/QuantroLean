@@ -24,10 +24,12 @@
 strategy's submit_order, with the reason 'Instrument for X not found', 'quantity Q invalid (precision P > S)',
 'quantity Q invalid (< minimum trade size of M)', 'quantity Q invalid (> maximum trade size of M)' or 'price X invalid
 (precision P > S)'; a margin account is never denied for missing margin."""
+from decimal import Decimal
+
 from nautilus_trader.common.component import Component
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.core.uuid import UUID4
-from nautilus_trader.model.enums import OrderSide, OrderType, TradingState
+from nautilus_trader.model.enums import OrderSide, OrderType, TradingState, TrailingOffsetType, TriggerType
 from nautilus_trader.model.events.order import OrderDenied
 from nautilus_trader.model.objects import Money
 
@@ -135,12 +137,24 @@ class RiskEngine(Component):
             elif t in (OrderType.STOP_MARKET, OrderType.MARKET_IF_TOUCHED):
                 last_px = order.trigger_price
             elif t in (OrderType.TRAILING_STOP_MARKET, OrderType.TRAILING_STOP_LIMIT):
-                if order.trigger_price is None:
+                last_px = order.trigger_price if order.trigger_price is not None else self._trail_trigger(inst, order)
+                if last_px is None:
                     continue
-                last_px = order.trigger_price
             else:
                 last_px = order.price
-            qty = inst.make_qty(order.quantity.as_decimal() / last_px.as_decimal()) if order.is_quote_quantity \
+            conv_px = last_px
+            if order.is_quote_quantity and t in (OrderType.LIMIT, OrderType.STOP_LIMIT):
+                # [QUOTE-CONV-MARKETABLE] measured (spec88): a limit or stop-limit order converts its quote quantity
+                # at the price it would get now - a sell at the higher of limit and bid, a buy at the lower of limit
+                # and ask (the trigger plays no part); its notional and balance impact stay at the limit price. A
+                # limit-if-touched order converts at its limit, also when its trigger is in the market
+                tick = self._cache.quote_tick(inst.id)
+                if tick is not None:
+                    if order.side == OrderSide.BUY:
+                        conv_px = tick.ask_price if tick.ask_price.as_decimal() < last_px.as_decimal() else last_px
+                    else:
+                        conv_px = tick.bid_price if tick.bid_price.as_decimal() > last_px.as_decimal() else last_px
+            qty = inst.make_qty(order.quantity.as_decimal() / conv_px.as_decimal()) if order.is_quote_quantity \
                 else order.quantity
             notional = inst.notional_value(qty, last_px, use_quote_for_inverse=True)
             if max_notional is not None and notional.raw > max_notional.raw:
@@ -169,6 +183,35 @@ class RiskEngine(Component):
                         return order, (f"CUM_NOTIONAL_EXCEEDS_FREE_BALANCE: free={free}, "
                                        f"cum_notional={Money.from_raw(cum_sell, base)}")
         return None
+
+    def _trail_trigger(self, inst, order):
+        """[TRAIL-RISK-PX] measured (spec88): a trailing order without a trigger price is checked at the trigger it
+        would get now - the reference price less the offset (sell) or plus it (buy), the offset as a price, in basis
+        points of that price or in ticks. The reference: BID_ASK the bid (sell) / ask (buy); DEFAULT, LAST_PRICE and
+        LAST_OR_BID_ASK the last trade; without a trade LAST_OR_BID_ASK takes the bid / ask and DEFAULT is not checked
+        (LAST_PRICE without a trade: not measured, the venue stops the run on it, [TRAIL-NO-LAST]). MID_POINT (only
+        measured without trades) and the other trigger types are not checked."""
+        sell = order.side == OrderSide.SELL
+        trig = order.trigger_type
+        last = (TriggerType.DEFAULT, TriggerType.LAST_PRICE, TriggerType.LAST_OR_BID_ASK)
+        if trig != TriggerType.BID_ASK and trig not in last:
+            return None
+        ref = None
+        if trig in last:
+            trade = self._cache.trade_tick(inst.id)
+            ref = None if trade is None else trade.price
+        if ref is None and trig in (TriggerType.BID_ASK, TriggerType.LAST_OR_BID_ASK):
+            tick = self._cache.quote_tick(inst.id)
+            ref = None if tick is None else (tick.bid_price if sell else tick.ask_price)
+        if ref is None:
+            return None
+        r = ref.as_decimal()
+        off = Decimal(str(order.trailing_offset))
+        if order.trailing_offset_type == TrailingOffsetType.BASIS_POINTS:
+            off = r * off / Decimal(10000)
+        elif order.trailing_offset_type == TrailingOffsetType.TICKS:
+            off = off * inst.price_increment.as_decimal()
+        return inst.make_price(r - off if sell else r + off)
 
     def _deny(self, order, reason: str) -> None:
         ts = self._ql_clock.timestamp_ns()

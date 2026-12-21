@@ -22,7 +22,10 @@
 NotImplementedError "abstract property must be implemented", as in the original)"""
 
 
-class Data:
+from nautilus_trader.core._cyname import CyNamed
+
+
+class Data(CyNamed):
     """the base of everything the engine streams in time order"""
 
     @property

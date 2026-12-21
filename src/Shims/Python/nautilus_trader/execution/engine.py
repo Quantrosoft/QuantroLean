@@ -31,7 +31,7 @@ from nautilus_trader.common.component import Component
 from nautilus_trader.common.enums import ComponentState
 from nautilus_trader.core.fsm import InvalidStateTrigger
 from nautilus_trader.core.uuid import UUID4
-from nautilus_trader.model.enums import OmsType, OrderSide, OrderStatus
+from nautilus_trader.model.enums import ContingencyType, OmsType, OrderSide, OrderStatus
 from nautilus_trader.model.events.order import (OrderFilled, OrderPendingCancel, OrderPendingUpdate,
                                                  OrderSubmitted)
 from nautilus_trader.model.events.position import PositionChanged, PositionClosed, PositionOpened
@@ -132,11 +132,13 @@ class ExecutionEngine(Component):
                                     ex.account_id, UUID4(), ts, ts))
 
     # -- events (from the venues)
-    def process(self, event, account_hook=None) -> None:
+    def process(self, event, account_hook=None, position_hook=None, flip_hook=None) -> None:
         """account_hook: [STATE-BEFORE-EVENT] measured (spec53): the venue's account state for an accepted, updated,
         canceled, expired or (cash) filled order is made after the order took the event and before the strategy
-        gets it"""
-        self.event_count += 1
+        gets it; position_hook: the same for a margin fill, made after the position took the fill; flip_hook: for a
+        netting flip, called once the old position is closed and before the new one opens"""
+        if type(event) not in (OrderPendingCancel, OrderPendingUpdate):
+            self.event_count += 1   # [EVENT-COUNT] measured (spec26): the pending events made here are not counted
         order = self._cache.order(event.client_order_id)
         if order is None:
             return
@@ -145,15 +147,21 @@ class ExecutionEngine(Component):
         try:
             order.apply(event)
             self._cache.update_order(order)
+            if type(event) is OrderFilled and order.contingency_type == ContingencyType.OTO and \
+                    event.position_id is not None:
+                self._children_position(order, event.position_id)
         except InvalidStateTrigger:
             # [INVALID-TRIGGER] measured (spec44, spec53): the order stays as it is, the strategy still gets the
-            # event, the venue makes no account state for it
+            # event, the venue makes no account state for it (a margin fill still makes its state: spec77, the
+            # expiration close of an order that stays INITIALIZED)
             account_hook = None
         if account_hook is not None:
             account_hook()
         # measured (optacct probe, spec79): the position is up to date when the strategy gets the fill; its event
         # comes after the fill's
-        positions = self._position_fill(order, event) if type(event) is OrderFilled else ()
+        positions = self._position_fill(order, event, flip_hook) if type(event) is OrderFilled else ()
+        if position_hook is not None:
+            position_hook()
         self._ql_msgbus.publish(f"events.order.{event.strategy_id}", event)
         for position_event in positions:
             self._publish_position(position_event)
@@ -168,6 +176,16 @@ class ExecutionEngine(Component):
         order.apply(fill)
         self._cache.update_order(order)
 
+    def _children_position(self, parent, position_id) -> None:
+        """[OTO-CHILD-POSITION] measured (spec18): the fill of a bracket's entry gives its child orders (stop loss, take
+        profit) the fill's position id - on the order and in the cache index - before the strategy gets the fill"""
+        for cid in parent.linked_order_ids or []:
+            child = self._cache.order(cid)
+            if child is None or child.position_id is not None:
+                continue
+            child.position_id = position_id
+            self._cache.add_position_id(position_id, child.instrument_id.venue, cid, child.strategy_id)
+
     def _publish_position(self, event) -> None:
         self._ql_msgbus.publish(f"events.position.{event.strategy_id}", event)
 
@@ -175,7 +193,7 @@ class ExecutionEngine(Component):
         ex = self._exchange(fill.instrument_id)
         return ex.oms_type if ex is not None else OmsType.NETTING
 
-    def _position_fill(self, order, fill) -> list:
+    def _position_fill(self, order, fill, flip_hook=None) -> list:
         """the fill into its position (cache first); returns the position events to send after the fill's"""
         inst = self._cache.instrument(fill.instrument_id)
         if inst is None:
@@ -205,6 +223,8 @@ class ExecutionEngine(Component):
             self._cache.update_position(position)
             events.append(PositionClosed.create(position, f1, UUID4(), ts))
             self._cache.snapshot_position(position)
+            if flip_hook is not None:
+                flip_hook()
             new = Position(inst, f2)
             self._cache.add_position(new, self._oms(fill))
             events.append(PositionOpened.create(new, f2, UUID4(), ts))

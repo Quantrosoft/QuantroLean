@@ -33,3 +33,13 @@ in the tick it placed it. `corpus_vs_reference.py` turns the same truncation on 
 this machine's C long has 32 bits; without it the shim keeps the full value, as hummingbot does on Linux and macOS.
 
 Measured 21.12.2026 on the collected scripts: imports 153 modules and 269 names, 0 differences.
+
+Measured 21.12.2026 on the 352 collected scripts, each run on both engines (`compare`): 346 equal, 2 equal apart from
+the original's network tries, 4 different:
+
+- three copies of one volatility screener: the original's environment pins pandas-ta 0.4.71b0, whose `bbands` names
+  its columns with both standard deviations (`BBB_200_2.0_2.0`), so the script's `BBB_200_2.0` raises a KeyError on
+  every refresh (28 tick errors); QuantroLean's `pandas_ta` follows the 0.3.14b0 interface and finds the column. Both
+  sides make no trade.
+- one cross-exchange market maker on a gateway connector: the original fails in every tick on a missing application
+  warning method, the shim on the connector having no data feed in a backtest. Both sides make no trade.
