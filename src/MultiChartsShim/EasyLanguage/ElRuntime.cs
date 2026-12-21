@@ -312,7 +312,16 @@ namespace QuantroLean.EasyLanguage
             return false;
          for (var i = 1; i <= Math.Max(1, maxBarsBack); i++)
          {
-            var d = a(i) - b(i);
+            double d;
+            if (i == 1)
+               d = a(1) - b(1);   // the previous bar: a real need of bars back
+            else
+            {
+               // [CROSS-LOOKBACK] the look-back over equal values stays within the bars back the study already
+               // has: an operand read bars back of its own (B[Delay]) would otherwise raise it at every restart
+               try { d = a(i) - b(i); }
+               catch (QuantroLean.MultiChartsShim.MaxBarsBackException) { return false; }
+            }
             if (over ? d < 0 : d > 0) return true;
             if (over ? d > 0 : d < 0) return false;
          }

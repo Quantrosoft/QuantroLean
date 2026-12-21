@@ -74,7 +74,9 @@ Where EasyLanguage leaves a detail to the platform, the translation fixes it (`E
 
 - A division by 0 and a count or index that is not a finite number stop the run with `[ELRT]`; a count or index is
   the number's integer part.
+- An array element read bars back (`A[i][1]`) takes its index at the current bar: element i one bar ago.
 - `Round` rounds half away from zero; `Sine`, `Cosine`, `Tangent` and `ArcTangent` work in degrees.
-- `crosses over` / `crosses under` look back over equal values up to the maximum bars back.
+- `crosses over` / `crosses under` look back over equal values within the maximum bars back the strategy already has
+  (the look-back does not raise it; only the previous bar is a need of its own).
 - A drawing call (`TL_New`, `Text_New` ...) draws nothing; used for its id it is 0. `Plot`, `Alert`, file output
   are dropped; `Print` goes to the log.

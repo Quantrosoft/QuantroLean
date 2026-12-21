@@ -29,8 +29,8 @@ call site as EasyLanguage keeps a function's history per call. Indicators are no
 
 How EasyLanguage maps onto the shim:
 - A variable is a `VariableSeries` (it keeps its value from bar to bar and can be read bars back); an array an
-  `ElArray` (src/MultiChartsShim/EasyLanguage/ElRuntime.cs; it keeps its values from bar to bar, `A[i][1]` reads an
-  element bars back). A drawing call used for its id (`TL_ID = TL_New(...)`) is 0: a backtest draws nothing. An input with a constant default is an `[Input]` property; an input whose default is a price
+  `ElArray` (src/MultiChartsShim/EasyLanguage/ElRuntime.cs; it keeps its values from bar to bar, `A[i][1]` reads
+  element i - its index taken at the current bar - one bar back). A drawing call used for its id (`TL_ID = TL_New(...)`) is 0: a backtest draws nothing. An input with a constant default is an `[Input]` property; an input whose default is a price
   expression (Close, (H + L) / 2) is a function of bars ago.
 - An expression is translated for a bar offset, so an argument of a history function (Average, Highest, StdDev ...)
   is evaluated at the past bars it covers; a function call site with history of its own (XAverage, RSI, the file's
@@ -426,8 +426,9 @@ class Gen:
             if s is not None and s.kind == "array":
                 if len(idx) != s.dims:
                     raise ElError(f"array {base[2]} with {len(idx)} indexes")
-                # the index is evaluated at the bar the expression is evaluated for
-                index = ", ".join(self.tx_index(x, off) for x in idx)
+                # [ARRAY-INDEX] the index is a position, evaluated at the current bar; a bar offset reads the
+                # element's history (A[i][1] = element i one bar ago, i of this bar)
+                index = ", ".join(self.tx_index(x, "0") for x in idx)
                 if off == "0":
                     return f"{s.cs}[{index}]", s.type
                 return f"{s.cs}.Ago({off}, {index})", s.type
