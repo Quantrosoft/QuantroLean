@@ -24,7 +24,7 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
   `Bars.OpenNextBar()` / `Bars.TimeNextBar()` are known. Strategies with intra-bar order generation (`IOGMode.Enabled`)
   are calculated once per bar as well; the worker lists them in `iog_as_bar_close`.
 - **Maximum bars back** is found automatically: a reference beyond it restarts the run from the first bar with the
-  larger number, as MultiCharts does. Once an order has been filled the host stops with
+  larger number, as MultiCharts does (at most 1000 restarts). Once an order has been filled the host stops with
   `[MCHOST][MBB-RERUN] max bars back N` and the worker runs the strategy again starting with N.
 - **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
   limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses

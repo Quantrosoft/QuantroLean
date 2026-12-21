@@ -98,8 +98,15 @@ namespace PowerLanguage
       public IInstrument Bars => _bars;
       public IInstrument BarsOfData(int dataStream)
       {
+         McRequireDataStream(dataStream);
+         return _bars;
+      }
+
+      /// <summary>Data stream 1 is the study's own bars; a further one stops the run with a named error.</summary>
+      internal static void McRequireDataStream(int dataStream)
+      {
          if (dataStream <= 1)
-            return _bars;
+            return;
          throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture,
             "[MCSHIM] data stream {0}: the chart's further data series are not part of the strategy's source; the run has data 1 only.",
             dataStream));
@@ -192,6 +199,9 @@ namespace PowerLanguage
       private bool _calculating;
 
       protected FunctionSeries(CStudyControl ctx) : base(ctx) { }
+      /// <summary>A function on data stream `dataStream` of its owner (the corpus' own functions are written
+      /// `: base(master, ds)`); data stream 1 is the owner's bars.</summary>
+      protected FunctionSeries(CStudyControl ctx, int dataStream) : base(ctx) { McRequireDataStream(dataStream); }
 
       protected abstract T CalcBar();
 
@@ -249,6 +259,8 @@ namespace PowerLanguage
    public abstract class FunctionSimple<T> : CStudyControl
    {
       protected FunctionSimple(CStudyControl ctx) : base(ctx) { }
+      /// <summary>A function on data stream `dataStream` of its owner; data stream 1 is the owner's bars.</summary>
+      protected FunctionSimple(CStudyControl ctx, int dataStream) : base(ctx) { McRequireDataStream(dataStream); }
 
       protected abstract T CalcBar();
 

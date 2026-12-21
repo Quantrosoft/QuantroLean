@@ -29,7 +29,8 @@ result JSON.
 `MultiChartsCorpus compile` builds the file together with the PowerLanguage shim (src/MultiChartsShim) and the Lean
 host (src/MultiChartsHost) into one assembly. --deps <folder>: <folder>/<stem of the file> holds .cs files of the
 file's own repository it uses types of (its functions, helpers); they compile into the same assembly, a file of them
-that does not compile is left out. The file's file access is rewritten to the sandbox types of
+that does not compile is left out; when the file does not compile with them but does alone, it runs alone
+(`compile.deps_ignored`). The file's file access is rewritten to the sandbox types of
 tools/LeanCorpus/SandboxIO.cs (every path lands below out_<class>/sandbox_fs of the run, which starts empty); a file
 that reaches the network, other processes, native code or a URL is refused. Each strategy class (leaf classes first)
 then runs as one backtest of MultiChartsAlgorithm on ticks over the corpus test period: the corpus minute bars of SPY,
@@ -76,10 +77,26 @@ MAX_RERUNS = 3
 
 
 def compile_file(file: Path, rd: Path, args) -> dict:
+    deps = Path(args.deps) / file.stem if args.deps else None
+    if deps is None or not deps.is_dir():
+        return compile_once(file, rd, args, None)
+    comp = compile_once(file, rd, args, deps)
+    if comp.get("compiled") and not comp.get("refused"):
+        return comp
+    # [DEPS-FALLBACK] the repository files the compiler kept can break a file that compiles on its own (a helper of
+    # the repository using a file API the sandbox does not offer) or have it refused (a helper reaching native
+    # code): then the file alone, when it compiles and is not refused on its own
+    alone = compile_once(file, rd, args, None)
+    if alone.get("compiled") and not alone.get("refused"):
+        alone["deps_ignored"] = {"errors": comp.get("error_count"), "deps": comp.get("deps")}
+        return alone
+    return compile_once(file, rd, args, deps)
+
+
+def compile_once(file: Path, rd: Path, args, deps: Path | None) -> dict:
     dll, report = rd / "strategy.dll", rd / "compile.json"
     cmd = [args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
-    deps = Path(args.deps) / file.stem if args.deps else None
-    if deps is not None and deps.is_dir():
+    if deps is not None:
         cmd += ["--deps", str(deps)]
     proc = None
     try:
@@ -221,7 +238,7 @@ def run_file(file: Path, rd: Path, args, text: str, out: dict) -> None:
     t0 = time.time()
     comp = compile_file(file, rd, args)
     out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "deps", "deps_dropped",
-                                                "sandbox_io")}
+                                                "deps_ignored", "sandbox_io")}
     strategies = sorted(comp.get("strategies") or [], key=lambda s: not s.get("leaf"))
     classes = [s["name"] for s in strategies]
     out["classes_found"] = classes

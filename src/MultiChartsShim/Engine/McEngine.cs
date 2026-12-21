@@ -376,6 +376,10 @@ namespace QuantroLean.MultiChartsShim
          }
       }
 
+      /// <summary>[MBB-AUTO] A loop over growing offsets (a function summing Price[0 .. Length - 1] on its first bar)
+      /// raises the maximum once per offset; such restarts come early and replay few ticks.</summary>
+      private const int MaxRestarts = 1000;
+
       /// <summary>[MBB-AUTO] start again with the larger maximum and replay the stored ticks.</summary>
       private void Restart(int needed)
       {
@@ -385,8 +389,8 @@ namespace QuantroLean.MultiChartsShim
          if (_routedAny)
             throw new MaxBarsBackRerunException(needed);
          Restarts++;
-         if (Restarts > 50)
-            throw new InvalidOperationException("[MCSHIM] max bars back still rises after 50 restarts. No fallback.");
+         if (Restarts > MaxRestarts)
+            throw new InvalidOperationException($"[MCSHIM] max bars back still rises after {MaxRestarts} restarts. No fallback.");
          _mbb = needed;
          var ticks = _tickPrice.Count;
          var bars = _bars.ToList();
