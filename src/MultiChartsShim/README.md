@@ -29,6 +29,8 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
   always reads its whole span (`Summation`, `Average`, `StandardDeviation`, `Highest`, `Lowest`, `LinearRegValue`,
   `AverageTrueRange`) reads its oldest value first, so one restart takes the whole span; the final number is the same.
   A strategy may assign `ExecInfo.MaxBarsBack`; as on the platform that has no effect for a signal.
+- **`Create`** runs when the study object is made, **`StartCalc`** when the first bar to calculate is complete, directly
+  before its `CalcBar`: bars read in `StartCalc` (a text placed at `Bars.Time[0]`) are that bar and the bars before it.
 - `LinearRegValue`'s target bar counts back from the current bar, negative is ahead (TradeStation's TgtBar).
 - **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
   limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses

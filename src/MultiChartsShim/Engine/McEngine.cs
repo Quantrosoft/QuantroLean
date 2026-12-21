@@ -311,8 +311,31 @@ namespace QuantroLean.MultiChartsShim
          ApplyInputs(_study);
          _study.McCreate();
          CreateFunctions(0);
-         _study.McStartCalc();
-         StartFunctions();
+         _functionsStarted = 0;
+         _started = false;
+      }
+
+      private bool _started;
+
+      /// <summary>The bar StartCalc sees as the current one; -1 outside StartCalc.</summary>
+      internal int StartCalcBar { get; private set; } = -1;
+
+      /// <summary>[START-CALC-AT-FIRST-BAR] StartCalc runs when the first bar to calculate is complete, directly before
+      /// its CalcBar: a chart's bars are loaded when a study starts, and studies read them there (a text placed at
+      /// Bars.Time[0]). Series and variables written in StartCalc still count as written before the first bar.</summary>
+      private void StartCalc(int index)
+      {
+         _started = true;
+         StartCalcBar = index;
+         try
+         {
+            _study.McStartCalc();
+            StartFunctions();
+         }
+         finally
+         {
+            StartCalcBar = -1;
+         }
       }
 
       private int _functionsCreated, _functionsStarted;
@@ -556,6 +579,8 @@ namespace QuantroLean.MultiChartsShim
       /// the rest active for the next bar.</summary>
       private void Calculate(int index, DateTime utc)
       {
+         if (!_started)
+            StartCalc(index);
          _barIndex = index;
          _sent = new List<SentOrder>();
          _specSent = new SpecialOrders();

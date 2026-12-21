@@ -428,7 +428,7 @@ namespace PowerLanguage
          if (barsAgo < 0)
             throw new ArgumentOutOfRangeException(nameof(barsAgo), "[MCSHIM] the bars have no future values.");
          var e = E;
-         var index = e.BarIndex;
+         var index = e.BarIndex >= 0 ? e.BarIndex : e.StartCalcBar;   // [START-CALC-AT-FIRST-BAR]
          if (index < 0)
             throw new InvalidOperationException("[MCSHIM] the bars were read before the first bar.");
          e.CheckBarsBack(barsAgo);
