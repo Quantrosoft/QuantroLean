@@ -1,0 +1,47 @@
+# PineMatrix
+
+Runs many Pine strategies over many charts with the Pine engine of `src/Pine`: a whole folder of scripts, each compiled
+once and run over every chart (market and timeframe). Every script ends in one JSON line per chart, the trades of all runs
+in one compressed file. Made for sorting a large collection; a single strategy against a TradingView trade list is
+`tests/PineCompiler.RunTest`, a single backtest with a report `tools/PineLeanHost`.
+
+    dotnet build tools/PineMatrix/PineMatrix.csproj -c Release
+
+    PineMatrix --bars <chart.csv>... --out <folder> [--part <name>] [--feed <bars.csv>]... [--libraries <folder>]...
+               [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account]
+               [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
+
+| Option | Meaning |
+|---|---|
+| `--bars` | a chart: the bars file of the run test, with its symbol in `<chart.csv>.json` next to it (`tools/PineFeeds`) |
+| `--feed` | bars every script can request from (`request.security` of another symbol or a lower timeframe); `aliases` in the JSON next to it name the tickers it stands for. The line's `feeds` names every feed a run read |
+| `--libraries` | folders with the sources of imported libraries; `--any-library-version` takes another version of one that is there |
+| `--time-limit` | CPU seconds of one run for 50,000 bars (default 60), more on a longer chart. After a run that passed it the longer charts of that script are not run |
+| `--magnify` | fills walk the lower-timeframe bars inside each chart bar (TradingView's bar magnifier) also where the script does not ask for it; needs a feed of the chart's symbol that builds the lower timeframe (a chart without one runs unmagnified, named at the start). A run the magnifier refuses is made on the chart bar's assumed path (`magnified` false, the reason in `message`) |
+| `--neutral-account` | no commission, no slippage, no margin limit, and a percent-of-equity size is the same share of the initial capital on every trade: the trades of all scripts can be charged with the same costs afterwards |
+| `--cuts N` | the look-ahead check (below) |
+| `--bar-magnifier-bars` | the lower-timeframe bars one run may magnify (the engine's default is the number measured on TradingView) |
+
+## Output
+
+`<out>/<part>.jsonl`, one line per script and chart (`chart` is `*` when the script does not compile):
+
+- `class`: `ok`, `parse`, `bind`, `unsupported` and `codegen` (the compiler), `runtime` (the script's own error), `refused`
+  (the engine does not know what TradingView does there), `timeout`, `crash`; `message` has the reason.
+- `closed`, `open`: the trades. `settings`: the script's own declaration (capital, size, pyramiding, commission, slippage,
+  ...), as written, before `--neutral-account`.
+- `offset`, `bytes`: the run's trades in `<out>/<part>.trades`, a zlib block of 36 bytes a trade, little-endian: entry bar
+  and exit bar (int32, bar numbers of the chart file, exit -1 = open at the end), entry price, exit price, signed size
+  (float64), commission (float32).
+
+A script's lines are written together after its last chart. A started part continues where it ended: scripts that have
+their lines are left out, and one during which the process ended twice gets the class `crash` (`<out>/<part>.begun`).
+Exit code 3 means that several scripts did not come back and the process ended itself; start it again. For more than one
+process give each its own `--part` and its own list of scripts.
+
+## Look-ahead check
+
+A script that reads a day's close during the day trades on prices nobody has yet. `--cuts N` runs a script N times more on
+a chart that is the original up to a bar one of its entries fills on, followed by 35 days with moved prices (70 % and
+140 % by turns). Every trade up to that bar has to be the same: `cuts_differ` counts the runs in which one is not,
+`cuts_run` the runs that came through. Feeds are moved the same way; use feeds of a timeframe below the chart's.

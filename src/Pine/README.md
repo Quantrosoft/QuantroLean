@@ -652,6 +652,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tools/PineFeeds` | bars feeds for the run test and the host from published exchange data (Binance klines), with the symbol in a JSON next to the CSV |
 | `tools/TradingViewBarDump` | a chart's bars out of the Pine logs on any TradingView plan: indicator, panel collector, CSV converter |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub, Hugging Face) into a working folder, de-duplicates it and reports the parse test per source |
+| `tools/PineMatrix` | many scripts over many charts: one compile per script, one JSON line per run, compressed trades, a look-ahead check |
 | `tools/PineBuiltinCatalog` | generates the binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
