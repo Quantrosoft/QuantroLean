@@ -9,7 +9,7 @@ in one compressed file. Made for sorting a large collection; a single strategy a
 
     PineMatrix --bars <chart.csv>... --out <folder> [--part <name>] [--feed <bars.csv>]... [--libraries <folder>]...
                [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account]
-               [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
+               [--once-per-bar] [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
 
 | Option | Meaning |
 |---|---|
@@ -19,6 +19,7 @@ in one compressed file. Made for sorting a large collection; a single strategy a
 | `--time-limit` | CPU seconds of one run for 50,000 bars (default 60), more on a longer chart. After a run that passed it the longer charts of that script are not run |
 | `--magnify` | fills walk the lower-timeframe bars inside each chart bar (TradingView's bar magnifier) also where the script does not ask for it; needs a feed of the chart's symbol that builds the lower timeframe (a chart without one runs unmagnified, named at the start). A run the magnifier refuses is made on the chart bar's assumed path (`magnified` false, the reason in `message`) |
 | `--neutral-account` | no commission, no slippage, no margin limit, and a percent-of-equity size is the same share of the initial capital on every trade: the trades of all scripts can be charged with the same costs afterwards |
+| `--once-per-bar` | a strategy with `calc_on_order_fills` runs once a bar, at its close. On history TradingView runs it again after every fill inside the bar with that bar's final high, low and close, which nobody knows at the time of the fill: such a backtest is better than the same script live |
 | `--cuts N` | the look-ahead check (below) |
 | `--bar-magnifier-bars` | the lower-timeframe bars one run may magnify (the engine's default is the number measured on TradingView) |
 
@@ -45,4 +46,5 @@ and starts a part again.
 A script that reads a day's close during the day trades on prices nobody has yet. `--cuts N` runs a script N times more on
 a chart that is the original up to a bar one of its entries fills on, followed by 35 days with moved prices (70 % and
 140 % by turns). Every trade up to that bar has to be the same: `cuts_differ` counts the runs in which one is not,
-`cuts_run` the runs that came through. Feeds are moved the same way; use feeds of a timeframe below the chart's.
+`cuts_run` the runs that came through. What a script with
+`calc_on_order_fills` knows of the entry bar itself does not show here; run it with `--once-per-bar`. Feeds are moved the same way; use feeds of a timeframe below the chart's.

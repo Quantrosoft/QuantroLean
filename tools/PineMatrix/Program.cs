@@ -59,7 +59,7 @@ namespace QuantroLean.Tools.PineMatrix
             public string Out = "", Part = "part";
             public int Threads = 1, Cuts, Limit = int.MaxValue;
             public double TimeLimit = 60;
-            public bool AnyLibraryVersion, Magnify, NeutralAccount;
+            public bool AnyLibraryVersion, Magnify, NeutralAccount, OncePerBar;
         }
 
         private static int Main(string[] args)
@@ -81,13 +81,14 @@ namespace QuantroLean.Tools.PineMatrix
                     case "--cuts": o.Cuts = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
                     case "--magnify": o.Magnify = true; break;
                     case "--neutral-account": o.NeutralAccount = true; break;
+                    case "--once-per-bar": o.OncePerBar = true; break;
                     case "--bar-magnifier-bars": PineBarMagnifier.MaxBars = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
                     default: o.Scripts.Add(args[i]); break;
                 }
             }
             if (o.Bars.Count == 0 || o.Scripts.Count == 0 || o.Out.Length == 0)
             {
-                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account] [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
+                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account] [--once-per-bar] [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
                 return 2;
             }
             Directory.CreateDirectory(o.Out);
@@ -164,13 +165,17 @@ namespace QuantroLean.Tools.PineMatrix
         /// walk the lower-timeframe bars also where the script does not ask for it; no commission, no slippage, no margin
         /// limit, and a percent-of-equity size becomes the same share of the initial capital on every trade. The money of
         /// a size is moved off its round number by 1.2e-5 of itself: 10,000 at a price of 1.25000 buys exactly 8,000
-        /// units, and what TradingView does on such a boundary is not measured on every tick size (the engine refuses).</summary>
+        /// units, and what TradingView does on such a boundary is not measured on every tick size (the engine refuses).
+        /// <c>--once-per-bar</c> switches calc_on_order_fills off: on history the script runs again inside a bar with that
+        /// bar's final high, low and close, prices nobody has at the time of the fill.</summary>
         private static Action<PineContext> Attach(Options o, PineBarMagnifier? magnifier) => c =>
         {
             if (c.Strategy is not { } s)
                 return;
             if (magnifier is not null)
                 s.Magnifier = magnifier;
+            if (o.OncePerBar)
+                s.Settings.CalcOnOrderFills = false;
             if (!o.NeutralAccount)
                 return;
             var set = s.Settings;
