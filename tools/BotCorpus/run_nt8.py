@@ -25,7 +25,7 @@
                           [--stock-cache <stock.json>] [--period-start 2025-12-01] [--period-end 2026-11-30]
                           [--bars Minute,1] [--max-classes 2] [--run-timeout 480] [--trades] [--equity] [--reparse]
                           [--deps <folder>] [--keep-sandbox] [--market-replay [--replay-history-days 7]]
-                          [--param NAME=VALUE ...]
+                          [--param NAME=VALUE ...] [--time-zone <id>] [--plan <plan.csv>]
 
 `NinjaCorpus compile` builds the file together with QuantroLean.NinjaShim, QuantroLean.NinjaHost and the stock
 indicators of the local NinjaTrader 8 installation into one assembly (a NinjaScript strategy is a partial class of
@@ -40,7 +40,13 @@ first) then runs as one
 backtest of NinjaScriptAlgorithm (src/NinjaHost) on ticks over the corpus test period: the ticks are the corpus
 minute bars of SPY, or of QQQ when the file speaks of the Nasdaq (nq, mnq, nasdaq, ndx, qqq), that
 tools/BotCorpus/lean_ticks.py writes (four ticks per minute bar). The strategy runs with its own default parameters on
-the --bars series, its Time[] in this PC's time zone as NinjaTrader shows it.
+the --bars series, its Time[] in this PC's time zone as NinjaTrader shows it, or in --time-zone [PLATFORM-TIME-ZONE].
+
+[RUN-PLAN] --plan <csv with stem;root;bars;zone;hours>, one line per corpus file (stem = its name without .cs): the file
+runs on the dated futures contract of `root` (lean_ticks.py --futures wrote its ticks: the contract's prices, tick size
+and point value, with the night session), on `bars` as primary series and on a platform set to the time zone `zone`;
+`hours` = empty for the whole trading day or the chart's own window HH:mm-HH:mm in exchange time. A file without a line
+stops the run. The result then names the contract: root, the corpus symbol behind it and the point value.
 
 Result: per class status (ok / error), trades, orders, net, the equity drawdown and statistics from Lean's result (the
 same evaluation as run_lean.py), the closed trades with --trades, the daily equity with --equity (equity_<class>.csv),
@@ -51,6 +57,7 @@ file's repository that the corpus does not hold, shim, lean, data)."""
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime
 import json
 import os
@@ -62,6 +69,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import lean_ticks  # noqa: E402  [RUN-PLAN] the futures contracts it writes
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
 import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
 
@@ -73,6 +81,9 @@ NASDAQ = re.compile(r"\b(nq|mnq|nasdaq\w*|ndx|qqq)\b", re.IGNORECASE)
 # scaled): a strategy's AddDataSeries of one of these names gets the run's series, any other instrument stops the run
 # with a named error instead of running on a copy of its own series [OTHER-INSTRUMENT-SERIES].
 STAND_IN = {"SPY": "ES,MES,SPX,US500", "QQQ": "NQ,MNQ,NDX,NAS100"}
+STAND_IN_FUTURE = {"NAS100": "NQ,MNQ,NDX,NAS100,QQQ", "US500": "ES,MES,SPX,US500,SPY", "XAUUSD": "GC,MGC,XAUUSD",
+                   "EURUSD": "6E,M6E,EURUSD", "GBPUSD": "6B,M6B,GBPUSD", "BTCUSD": "BTC,MBT,BTCUSD",
+                   "ETHUSD": "ETH,MET,ETHUSD"}
 SHIM_EXCEPTION = re.compile(r"\[SHIM\]\[[^\]]+\]\[([^\]]+)\] (\w+): (.*)")
 END_LINE = re.compile(r"\[NINJAHOST\]\[END\].*?strategy trades (\d+)")
 MISSING_IDS = {"CS0246", "CS0234", "CS0103", "CS0117", "CS1061", "CS0012"}
@@ -144,7 +155,7 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # with IsExitOnSessionCloseStrategy closes before the session end, and no order is refused
                        # for lack of money (a replay run has no buying-power check)
                        "book-managed-trades": "true", "exit-on-session-close": "true",
-                       "no-buying-power-check": "true", "instrument-stand-in": STAND_IN[symbol],
+                       "no-buying-power-check": "true", "instrument-stand-in": STAND_IN.get(symbol, ""),
                        "round-order-prices": "true", "duplicate-series": "true",
                        # [MIRROR-FILLS] Lean books every order at the strategy's fill price (the platform's rules: a
                        # limit at its limit, a stop at its stop); Lean's own fill took the tick after it
@@ -153,6 +164,20 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # bar's open jumps across fills at the open, not at its level
                        "bar-path-ticks": "true"},
     }
+    if args.time_zone:
+        corpus["parameters"]["platform-time-zone"] = args.time_zone
+    contract = None
+    if args.contract:   # [RUN-PLAN]
+        root = args.contract
+        market, corpus_symbol = lean_ticks.FUTURES[root]
+        expiry = lean_ticks.contract_expiry(datetime.date.fromisoformat(args.period_end))
+        contract = {"root": root, "market": market, "corpus": corpus_symbol, "expiry": expiry.isoformat(),
+                    "multiplier": lean_ticks.contract_spec(Path(args.lean_data), root)[1], "time_zone": args.time_zone,
+                    "hours": args.hours}
+        corpus["parameters"].update({"symbol": root.upper(), "security-type": "Future", "market": market,
+                                     "trading-hours": args.hours,
+                                     "contract-expiry": expiry.isoformat(), "extended-market-hours": "true",
+                                     "instrument-stand-in": STAND_IN_FUTURE[corpus_symbol]})
     if args.market_replay:
         # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real
         # time (State != State.Realtime -> return) trades
@@ -175,6 +200,8 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
     cmd = [str(tool), "run", "--config", str(tool.parent / "config.json"), "--corpus", str(rd / f"corpus_{cls}.json")]
     t0 = time.time()
     res = {"class": cls, "status": "error", "symbol": symbol}
+    if contract:
+        res["contract"] = contract
     # [SANDBOX-IO] the strategy's file access lands in a folder of its own run, as on a machine it never ran on
     env = dict(os.environ)
     sandbox = run_lean.sandbox_env(env, out_dir)
@@ -226,6 +253,8 @@ def main():
                     help="with --market-replay: days of the period that run as history before the replay (0 = none)")
     ap.add_argument("--param", action="append", metavar="NAME=VALUE",
                     help="set a strategy property before the run (repeatable)")
+    ap.add_argument("--time-zone", default="", help="time zone the platform is set to (default: this PC's)")
+    ap.add_argument("--plan", default=None, help="csv stem;root;bars;zone;hours: futures contract, bars, zone, hours per file")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a strategy wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--reparse", action="store_true",
@@ -237,6 +266,17 @@ def main():
     file = Path(args.file).resolve()
     text = file.read_text(encoding="utf-8-sig", errors="replace")
     symbol = "QQQ" if NASDAQ.search(text) else "SPY"
+    args.contract = None
+    if args.plan:   # [RUN-PLAN]
+        with open(args.plan, encoding="utf-8-sig", newline="") as f:
+            line = [r for r in csv.DictReader(f, delimiter=";") if r["stem"] == file.stem]
+        if len(line) != 1:
+            raise SystemExit(f"{args.plan}: {len(line)} lines for {file.stem}, expected one")
+        args.contract, args.bars = line[0]["root"].lower(), line[0]["bars"]
+        args.time_zone, args.hours = line[0]["zone"], line[0]["hours"]
+        if args.contract not in lean_ticks.FUTURES:
+            raise SystemExit(f"{args.plan}: no futures ticks for root {args.contract!r}")
+        symbol = args.contract.upper()
     if args.reparse:
         reparse(rd, args, text)
         return
@@ -276,6 +316,8 @@ def reparse(rd: Path, args, text: str) -> None:
             continue
         res = {"class": cls, "status": "error", "symbol": old.get("symbol"), "exit": old.get("exit"),
                "seconds": old.get("seconds")}
+        if old.get("contract"):
+            res["contract"] = old["contract"]
         if old.get("stage") == "timeout" or (old.get("error") or {}).get("type") == "Timeout":
             res["stage"] = "timeout"
         results.append(evaluate(res, cls, out_dir, args, text))

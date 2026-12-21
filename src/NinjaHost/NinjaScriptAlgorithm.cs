@@ -48,9 +48,13 @@ namespace QuantroLean.NinjaHost
    ///   reset-on-new-day   true/false, default false: hosted bars (Tick/Range/Renko) restart each trading day
    ///   fill-at-next-tick  true/false, default false: a market order fills on the tick after the one it was sent on
    ///   local-bar-times    true/false, default true: the strategy's Time[] in the time zone of this PC, as NinjaTrader shows it
+   ///   platform-time-zone time zone id, default empty = this PC's zone: the zone the platform's options are set to; bar
+   ///                      times and every other local time of the strategy are in it [PLATFORM-TIME-ZONE]
    ///   verify-bars        true/false, default false: compare every primary bar with Lean's own consolidation of the ticks
    ///   extended-market-hours true/false, default false: also the data outside the regular session (a futures
    ///                      exchange's overnight session, as NinjaTrader's trading hours of the instrument include it)
+   ///   trading-hours      HH:mm-HH:mm in exchange time, default empty = the instrument's own trading day: the strategy
+   ///                      gets only the data of this daily window and its sessions are the window's [TRADING-HOURS]
    ///   market-replay      true/false, default false (backtests only): run the strategy as NinjaTrader's Market Replay
    ///                      runs it - the playback connection is connected (IsPlayback), the strategy is no Strategy
    ///                      Analyzer run, and it goes through Transition to State.Realtime at the first tick
@@ -98,6 +102,7 @@ namespace QuantroLean.NinjaHost
    {
       private LeanNinjaHost _host;
       private Security _security;
+      private TradingWindow _window;
 
       public override void Initialize()
       {
@@ -119,6 +124,9 @@ namespace QuantroLean.NinjaHost
          }
 
          DateTime Day(string key) => DateTime.ParseExact(Required(key), "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+         if (parameters.TryGetValue("platform-time-zone", out var zoneId) && !string.IsNullOrWhiteSpace(zoneId))
+            PlatformClock.Use(zoneId.Trim());   // [PLATFORM-TIME-ZONE] before anything reads the local zone
 
          SetStartDate(Day("start"));
          SetEndDate(Day("end"));
@@ -149,6 +157,7 @@ namespace QuantroLean.NinjaHost
             Portfolio.MarginCallModel = MarginCallModel.Null;
          }
 
+         _window = TradingWindow.Parse(parameters.TryGetValue("trading-hours", out var hours) ? hours : null);   // [TRADING-HOURS]
          var overrides = parameters.Where(kv => kv.Key.StartsWith("p_", StringComparison.Ordinal)).ToList();
          _host = new LeanNinjaHost(this, _security, Required("strategy"), PrimarySeriesSpec.Parse(Required("bars")),
             overrides, Flag("fill-at-next-tick", false), Flag("local-bar-times", true), Flag("verify-bars", false),
@@ -163,7 +172,8 @@ namespace QuantroLean.NinjaHost
                ? standIn.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray() : null,
             Flag("round-order-prices", false), Flag("fill-entries-in-call", false), Flag("duplicate-series", false),
             Flag("mirror-strategy-fills", false),   // [MIRROR-FILLS]
-            Flag("bar-path-ticks", false));         // [BAR-OPEN-FILL]
+            Flag("bar-path-ticks", false),          // [BAR-OPEN-FILL]
+            _window);
       }
 
       public override void OnData(Slice slice)
@@ -187,7 +197,7 @@ namespace QuantroLean.NinjaHost
                "[NINJAHOST] tick time {0:yyyy-MM-dd HH:mm:ss.fff} ({1}) = {2:yyyy-MM-dd HH:mm:ss.fff}Z differs from the "
                + "slice time {3:yyyy-MM-dd HH:mm:ss.fff}Z. No fallback.", tick.EndTime, _security.Exchange.TimeZone.Id, utc,
                slice.UtcTime));
-         _host.OnTick(tick, utc);
+         if (_window == null || _window.Contains(tick.EndTime)) _host.OnTick(tick, utc);
       }
 
       public override void OnOrderEvent(OrderEvent orderEvent) => _host.OnOrderEvent(orderEvent);

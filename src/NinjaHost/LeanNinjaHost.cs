@@ -133,7 +133,7 @@ namespace QuantroLean.NinjaHost
                            bool bookManagedTrades = false, DateTime? marketReplayStart = null,
                            IEnumerable<string> instrumentStandIn = null, bool roundOrderPrices = false,
                            bool fillEntriesInCall = false, bool duplicateSeries = false, bool mirrorStrategyFills = false,
-                           bool barPathTicks = false)
+                           bool barPathTicks = false, TradingWindow window = null)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -161,10 +161,10 @@ namespace QuantroLean.NinjaHost
 
          _strategy = (Strategy)Activator.CreateInstance(FindStrategyType(strategyName));
 
-         var sessionEndMinute = RegularSessionEndMinute(security, algorithm.StartDate);
+         var sessionEndMinute = window?.EndMinute ?? RegularSessionEndMinute(security, algorithm.StartDate);
          var spec = new ShimInstrumentSpec
          {
-            SymbolName = security.Symbol.Value,
+            SymbolName = InstrumentName(security),
             TickSize = (double)security.SymbolProperties.MinimumPriceVariation,
             PointValue = (double)security.SymbolProperties.ContractMultiplier,
             SessionEndTimeZoneId = security.Exchange.TimeZone.Id,
@@ -177,7 +177,7 @@ namespace QuantroLean.NinjaHost
             DefaultInstrument = spec.ToInstrument(),
             SessionEndTimeZone = spec.ResolveSessionEndTimeZone(),
             SessionEndMinuteOfDay = sessionEndMinute,
-            TradingHoursName = TradingHoursTemplateName(security),
+            TradingHoursName = TradingHoursTemplateName(security, window),
          };
          _runtime.FillAtBbo = true;
          _runtime.ExitTriggerAtBbo = true;
@@ -430,6 +430,13 @@ namespace QuantroLean.NinjaHost
          return (int)close.TimeOfDay.TotalMinutes;
       }
 
+      /// <summary>[FUTURE-NAME] The instrument's name as the platform shows it: a dated futures contract is its root and
+      /// month ("MNQ 12-26", master instrument "MNQ"), not Lean's ticker with the expiry day ("MNQ18Z26").</summary>
+      private static string InstrumentName(Security security)
+         => security.Type == SecurityType.Future
+            ? security.Symbol.ID.Symbol + security.Symbol.ID.Date.ToString(" MM-yy", CultureInfo.InvariantCulture)
+            : security.Symbol.Value;
+
       /// <summary>[TRADING-HOURS-NAME] US index futures roots the platform's instrument database files under the
       /// template "CME US Index Futures ETH" (measured, with their micro contracts).</summary>
       private static readonly HashSet<string> UsIndexFutureRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -439,12 +446,13 @@ namespace QuantroLean.NinjaHost
 
       /// <summary>[TRADING-HOURS-NAME] The trading hours template name of the instrument as the platform's
       /// instrument database gives it: a US stock "US Equities RTH" (the regular session the corpus data covers), a
-      /// US index future "CME US Index Futures ETH", anything else "Default 24 x 7".</summary>
-      private static string TradingHoursTemplateName(Security security)
+      /// US index future "CME US Index Futures ETH" (with a trading window of its own "CME US Index Futures RTH"),
+      /// anything else "Default 24 x 7".</summary>
+      private static string TradingHoursTemplateName(Security security, TradingWindow window)
       {
          if (security.Type == SecurityType.Equity) return "US Equities RTH";
          if (security.Type == SecurityType.Future && UsIndexFutureRoots.Contains(security.Symbol.ID.Symbol))
-            return "CME US Index Futures ETH";
+            return window == null ? "CME US Index Futures ETH" : "CME US Index Futures RTH";
          return "Default 24 x 7";
       }
 

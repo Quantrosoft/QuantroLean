@@ -606,6 +606,7 @@ NinjaScript files `<sha256>.cs` with the inventory CSV (platform `nt8`), outside
 ```
 dotnet build tools/NinjaCorpus/NinjaCorpus.csproj -c Debug
 python -I tools/BotCorpus/lean_ticks.py --tickers spy,qqq
+python -I tools/BotCorpus/lean_ticks.py --futures mnq,nq,mes,es,mgc,gc,6e,6b,mbt,met
 python -I tools/BotCorpus/run_nt8.py --file <strategy.cs> --run-dir <empty folder> --stock-cache <stock.json>
 python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform nt8 --corpus <folder>
        --worker tools/BotCorpus/run_nt8.py --out <out> --workers 16 --timeout 900
@@ -613,7 +614,23 @@ python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform n
 
 `lean_ticks.py` writes Lean trade and quote ticks from the corpus minute bars (four ticks per bar: open, low, high,
 close for a bar that closes at or above its open, open, high, low, close for one that closes below), as the NinjaHost
-runs on ticks. `NinjaCorpus compile` builds the file with
+runs on ticks. With `--futures` it writes the same four ticks a minute for one dated futures contract per root
+(`[FUTURE-TICKS]`), on the contract's tick grid and round the clock, from the corpus bars of the index, metal or currency
+behind it; the contract is the first quarterly one that expires after `--end`, so a window needs no roll. The price is the
+index's, metal's or currency's, not the contract's own history.
+
+`run_nt8.py --plan <plan.csv>` (`[RUN-PLAN]`; columns `stem;root;bars;zone;hours`, one line per corpus file, a file without
+a line stops) runs each file on the chart it was written for: the contract of `root` with its prices, tick size, point
+value and night session (the strategy sees the instrument as `MNQ 12-26`), `bars` as primary series, a platform set to the
+time zone `zone` and, where `hours` holds a window such as `09:30-16:00`, a chart that has ticks of that window only (in
+exchange time) and ends its session there. The result names the contract, its corpus symbol and its point value. Without a plan
+every file runs on an equity's cash hours at a hundredth of the index and on this PC's clock: rules written in points or in New
+York time then act at the wrong size or hour. Measured on a strategy that trades the New York cash
+session, on a PC six hours ahead of New York: first entries at 14:36 UTC with the plan (one minute bars, winter time).
+Runs without the new arguments are
+unchanged (four files: same trades, net and equity file).
+
+`NinjaCorpus compile` builds the file with
 the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of
 NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which
 and why, `left_out_errors`: up to 60 different compiler errors per file), the Draw methods of the stock drawing tools come in as generated stubs, and the same file sandbox and
@@ -836,8 +853,8 @@ or cancel one of them run over a snapshot (`[ORDER-SCAN-SNAPSHOT]`): a strategy 
 in `OnExecutionUpdate` stopped the run with an index out of range. `Bars.TradingHours.Name` is the template the
 platform's instrument database assigns (`[TRADING-HOURS-NAME]`: US stocks "US Equities RTH", the CME index futures "CME
 US Index Futures ETH"; a strategy that trades only on an RTH template refused the shim's former name), and
-`Globals.GeneralOptions.TimeZoneInfo` is the zone of the bar times (`[GENERAL-OPTIONS-ZONE]`; it stayed UTC while
-`Time[0]` is in the PC's zone, so a script converting a bar time to the exchange zone was an hour off). `run_nt8.py
+`Globals.GeneralOptions.TimeZoneInfo` is the zone of the bar times (`[GENERAL-OPTIONS-ZONE]`: the PC's zone, or the one
+the parameter `platform-time-zone` sets, `[PLATFORM-TIME-ZONE]`; it stayed UTC while `Time[0]` is in the PC's zone, so a script converting a bar time to the exchange zone was an hour off). `run_nt8.py
 --param NAME=VALUE` sets a strategy property before the run (a strategy whose automatic mode is a property that
 defaults to off). `--market-replay` runs a file as the platform's market replay: the strategy reaches
 `State.Realtime`, so one that trades only in real time trades (62 corpus files with such a check ran with 0 trades

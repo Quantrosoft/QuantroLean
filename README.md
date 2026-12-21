@@ -146,7 +146,10 @@ compiled unchanged together with the NinjaShim and the Lean host into one algori
 The configuration runs the example `SmaCrossoverStrategy` on SPY's ticks of 2013-10-07. Its parameters
 (`config.json`, `"parameters"`) are described in `src/NinjaHost/NinjaScriptAlgorithm.cs`: the strategy class, the
 security, the period, the primary bar series (`Minute,N`, `Second,N`, `Tick,N`) and `p_<Property>` values for the
-strategy's own properties.
+strategy's own properties. `security-type` `Future` with `contract-expiry` runs on a dated futures contract (the strategy
+sees `MNQ 12-26`, the contract's tick size and point value). `platform-time-zone` is the time zone NinjaTrader is set to
+(default: the PC's), the zone of `Time[0]`; `trading-hours` (`09:30-16:00`, exchange time) is a chart whose trading hours
+template covers a part of the day: the strategy gets no tick outside it and its session ends with it.
 
 How it runs:
 
