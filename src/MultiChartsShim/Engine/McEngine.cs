@@ -648,8 +648,8 @@ namespace QuantroLean.MultiChartsShim
                if (c != null)
                   candidates.Add(c);
             }
-            if (MarketPosition != 0)
-               candidates.AddRange(SpecialFillCandidates(from, to, atOpen));
+            if (MarketPosition != 0)   // a special exit whose level is not reached at this tick yields null
+               candidates.AddRange(SpecialFillCandidates(from, to, atOpen).Where(c => c != null));
             if (candidates.Count == 0)
                return;
             var next = candidates
