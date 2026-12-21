@@ -589,10 +589,14 @@ namespace PowerLanguage.Function
 
    internal static class Swing
    {
+      /// <summary>[SWING] the EasyLanguage swing rule: the swing bar lies within the last `length` bars (offsets
+      /// strength .. length-1); its `strength` older bars may lie beyond `length` (max bars back = length - 1 +
+      /// strength). A swing high is at least as high as each older bar and higher than each newer bar; a swing low at
+      /// least as low as each older bar and lower than each newer bar.</summary>
       public static double Find(ISeries<double> price, int instance, int strength, int length, bool high)
       {
          var found = 0;
-         for (var j = strength; j + strength < length; j++)
+         for (var j = strength; j < length; j++)
          {
             var v = price[j];
             var ok = true;
@@ -600,7 +604,7 @@ namespace PowerLanguage.Function
             {
                var older = price[j + k];
                var newer = price[j - k];
-               ok = high ? v > older && v >= newer : v < older && v <= newer;
+               ok = high ? v >= older && v > newer : v <= older && v < newer;
             }
             if (ok && ++found == Math.Max(1, instance))
                return v;

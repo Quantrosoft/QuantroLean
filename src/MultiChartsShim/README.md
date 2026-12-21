@@ -47,6 +47,9 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 - `Bars.LastBarOnChart` is true on the last bar of the run's last session.
 - `IsRealTimeCalc` and `IsAutoTradingMode` are false (a backtest), the broker position is the strategy position.
 - `EResolution.IsDayBased()` is true for Day, Week, Month, Quarter and Year bars.
+- `SwingHigh` / `SwingLow` follow the EasyLanguage swing rule: the swing bar lies within the last `length` bars, its
+  `strength` older bars may lie before them; a swing high is at least as high as each older bar and higher than each
+  newer bar (a swing low mirrored).
 
 ## Not supported
 
