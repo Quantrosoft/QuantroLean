@@ -503,6 +503,9 @@ class Gen:
             return fmt.format(n), "num"
         if low == "numtostr":
             return f"El.NumToStr({', '.join(self.tx_num(a, off) for a in args)})", "str"
+        if low == "bardatetime.tostring" and not args:
+            # [BARDATETIME-TEXT] the bar's date and time as text (a Print argument)
+            return f"El.DateTimeText(Bars.Time[{off}])", "str"
         if DRAW_ID.match(low):
             # [DRAWING-ID] a drawing call used for its id (TL_ID = TL_New(...)): a backtest draws nothing; the id
             # only goes back into drawing calls
@@ -824,6 +827,8 @@ def translate(text: str) -> tuple[str, list[dict]]:
     built: dict[str, tuple] = {}     # function -> (class text | None, error | None, functions it calls)
 
     def build_function(low: str):
+        if low not in built and functions[low]["unit"].get("error"):
+            built[low] = (None, functions[low]["unit"]["error"], set())   # [UNIT-RESYNC] it did not parse
         if low not in built:
             built[low] = (None, "recursive call", set())
             fu = functions[low]
@@ -847,6 +852,14 @@ def translate(text: str) -> tuple[str, list[dict]]:
 
     classes, needed, names = [], set(), set()
     for i, u in enumerate(units):
+        if u.get("error"):
+            # [UNIT-RESYNC] a study that did not parse: an error where it is a strategy (by its header or the orders
+            # before the error), otherwise left out with its error noted
+            strategy = u["header"][0] in ("strategy", "signal") or has_orders(u)
+            report.append({"unit": i, "kind": "strategy" if strategy else u["header"][0],
+                           "class": "El_" + ident(unit_name(u, i)) if strategy else None,
+                           "status": "error" if strategy else "skipped", "error": u["error"]})
+            continue
         if not has_orders(u):
             continue
         raw = unit_name(u, i) or f"Strategy{i + 1}"

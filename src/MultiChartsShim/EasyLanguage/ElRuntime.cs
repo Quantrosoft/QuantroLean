@@ -169,6 +169,10 @@ namespace QuantroLean.EasyLanguage
       public static T Iff<T>(bool condition, T whenTrue, T whenFalse) => condition ? whenTrue : whenFalse;
       public static string NumToStr(double x, double decimals) => x.ToString("F" + I(decimals), CultureInfo.InvariantCulture);
 
+      /// <summary>[BARDATETIME-TEXT] BarDateTime.ToString(): the bar's time as yyyy-MM-dd HH:mm:ss (a convention of the
+      /// shim; it only reaches the log).</summary>
+      public static string DateTimeText(DateTime barTime) => barTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
       // ------------------------------------------------------------------------------------------ history
 
       /// <summary>[DEEPEST-FIRST] a function that always reads its whole span reads the oldest value first: with

@@ -83,4 +83,6 @@ Where EasyLanguage leaves a detail to the platform, the translation fixes it (`E
 - `crosses over` / `crosses under` look back over equal values within the maximum bars back the strategy already has
   (the look-back does not raise it; only the previous bar is a need of its own).
 - A drawing call (`TL_New`, `Text_New` ...) draws nothing; used for its id it is 0. `Plot`, `Alert`, file output
-  are dropped; `Print` goes to the log.
+  are dropped; `Print` goes to the log, `BarDateTime.ToString()` as yyyy-MM-dd HH:mm:ss.
+- A listing with study headers (`Indicator: <name>`, `Strategy: <name>` ...) keeps its other studies when one does not
+  parse: an indicator or function that does not parse is left out (a strategy calling that function fails).

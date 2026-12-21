@@ -553,14 +553,32 @@ def split_units(text: str) -> list[dict]:
             if cur is None or cur["stmts"]:
                 cur = {"decls": [], "stmts": [], "line": start_tok.line, "comment": _comment_before(toks, start_tok)}
                 units.append(cur)
-            kind, items = p.decl_block()
+            try:
+                kind, items = p.decl_block()
+            except ElError as e:
+                _resync(p, cur, e)
+                continue
             cur["decls"].extend(items)
             continue
         if cur is None:
             cur = {"decls": [], "stmts": [], "line": start_tok.line, "comment": _comment_before(toks, start_tok)}
             units.append(cur)
-        cur["stmts"].append(p.statement())
+        try:
+            cur["stmts"].append(p.statement())
+        except ElError as e:
+            _resync(p, cur, e)
     return units
+
+
+def _resync(p: Parser, cur: dict, e: ElError) -> None:
+    """[UNIT-RESYNC] in a listing whose studies carry headers ("Indicator: <name>" ...), a study that does not parse
+    keeps its error and parsing goes on at the next header, so the file's other studies stay; without a header after
+    it the error stops the file"""
+    if not cur.get("header") or not any(t.kind == "unit" for t in p.toks[p.i:]):
+        raise e
+    cur["error"] = str(e)
+    while p.t.kind not in ("unit", "eof"):
+        p.take()
 
 
 def _comment_before(toks: list[Tok], tok: Tok) -> str:
