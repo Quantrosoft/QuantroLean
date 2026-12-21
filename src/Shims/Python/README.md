@@ -270,6 +270,12 @@ evenly over each signal column's candles and the candles without a signal ([SIGN
 changes only the cut's last candle, so a cut elsewhere would not see it. `state_differs` names the plain values the
 strategy keeps on itself after populate_* that differ between a cut and the full run ([STATE-LOOKAHEAD]: the
 backtest analyzes once, so a callback that reads such a value reads the run end's value at every trade).
+`run_freqtrade.py --detail 1m` checks the exits on the 1-minute candles inside each candle of the strategy
+([MINUTE-EXITS] in `freqtrade_engine.py`; the original's `--timeframe-detail` serves the same purpose): on one coarse
+candle a trailing stop is moved with the high before the low is looked at, so a trail closer than the candle's range
+leaves near the high every time. `--trail-next` is the cautious bound: a trailed stop counts from the next minute on and
+fills at the open of a minute that opens beyond it. Measured on a 1-hour strategy with a 0.1 % trail (BTC/USDT,
+1623 trades): 19970 before fees on hourly candles, 3664 on minutes, 2226 with `--trail-next`.
 With `QL_BT_REFERENCE` / `QL_BTPY_REFERENCE` / `QL_VBT_REFERENCE` set to the site folder of the original
 package, the backtrader / backtesting.py / vectorbt worker runs the file on the original instead, the same way
 on the same bars, for a differential test (the original vectorbt compiles with numba: the sandbox lets numba and

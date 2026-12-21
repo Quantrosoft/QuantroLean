@@ -23,7 +23,11 @@
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
                                 [--trades] [--equity] [--max-bars 5000]
-                                [--modules <folder>] [--lookahead N]
+                                [--modules <folder>] [--lookahead N] [--detail 1m [--trail-next]]
+
+--detail 1m: exits are checked on the 1-minute candles inside each candle of the strategy (freqtrade_engine
+[MINUTE-EXITS]; a strategy on 1m candles checks them on its own candles); --trail-next is the cautious bound: a
+trailed stop counts from the next minute on.
 
 --lookahead N: every class that traded is analyzed again on N cut-off data sets, each ending on a candle with a signal
 of the full run ([SIGNAL-CUTS]), and its signals compared with the full run's (lookahead_check, [LOOKAHEAD]); the
@@ -201,7 +205,11 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         state = _state(strategy)   # [STATE-LOOKAHEAD] before the backtest's callbacks touch it
         dp._set_cached_df(pair, tf, adf)
         stage = "backtest"
-        eng = Engine(strategy, pair, dp, tf)
+        fine = None
+        if ARGS.detail and _tf_minutes(tf) > _tf_minutes(ARGS.detail):   # [MINUTE-EXITS]
+            fine = bars.frame(pair, ARGS.detail)
+        res["detail"] = (ARGS.detail if fine is not None else tf) + (" trail-next" if ARGS.trail_next else "")
+        eng = Engine(strategy, pair, dp, tf, detail=fine, trail_next=ARGS.trail_next)
         equity = eng.run(adf)
         res.update(stats(eng, equity, adf))
         res["status"] = "ok"
@@ -445,5 +453,7 @@ if __name__ == "__main__":
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
     ap.add_argument("--max-bars", type=int, default=5000)
     ap.add_argument("--lookahead", type=int, default=0)  # [LOOKAHEAD] cuts per traded class, 0 = no check
+    ap.add_argument("--detail", default=None)  # [MINUTE-EXITS] fine candles for the exits, e.g. 1m
+    ap.add_argument("--trail-next", action="store_true")
     ARGS = ap.parse_args()
     main()

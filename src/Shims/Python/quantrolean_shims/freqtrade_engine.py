@@ -33,6 +33,13 @@ Per candle i (its open time is the "current time"):
             it; on the entry candle a trailing stop exits at the worst case the rules allow); ROI at the ROI price, at
             the open when a new ROI step starts at the candle open and the open is beyond it
   end       a trade still open after the last candle is closed at that candle's close ("force_exit")
+[MINUTE-EXITS] detail = a frame of finer candles of the same pair (1 minute): while a trade is open, the exits are
+            checked on every fine candle inside candle i instead of once on candle i (exit signal and entries still at
+            candle i's open). On one coarse candle the stop is moved with the candle's high before its low is looked
+            at, so a trailing stop closer than the candle's range always leaves at the high less the trail - a price
+            order inside the candle nobody measured. trail_next=True is the cautious bound on the fine candles: a stop
+            moved by a fine candle's high counts from the NEXT fine candle on, and a fine candle that opens beyond the
+            stop fills at its open. The real result lies between the two; ticks decide.
 Fees 0.1 % per side; stake per entry constant (ConstantInvest: 99 % of the 10000 start, never the grown balance).
 Equity per candle = start + closed profit + the open trade valued at the candle's worst price (low for a long, high
 for a short) - the drawdown is measured on that.
@@ -72,12 +79,15 @@ def check_numeric_attributes(strategy) -> None:
 
 class Engine:
     def __init__(self, strategy: IStrategy, pair: str, dp, timeframe: str, fee: float = FEE,
-                 start_balance: float = START_BALANCE):
+                 start_balance: float = START_BALANCE, detail: pd.DataFrame | None = None,
+                 trail_next: bool = False):
         self.s = strategy
         self.pair = pair
         self.dp = dp
         self.tf = timeframe
         self.tf_min = max(1, _tf_minutes(timeframe))
+        self.detail, self.trail_next, self.hit_level = detail, trail_next, None   # [MINUTE-EXITS]
+        self.step_min = 1 if detail is not None else self.tf_min
         self.fee = fee
         self.start_balance = start_balance
         self.stake = start_balance * STAKE_RATIO
@@ -123,6 +133,7 @@ class Engine:
         bound_profit = t.calc_profit_ratio(bound)
         dir_ok = (t.stop_loss > (high or rate)) if t.is_short else (t.stop_loss < (low or rate))
         stop_value = s.stoploss
+        level_before = t.stop_loss
         if s.use_custom_stoploss and dir_ok:
             v = self._safe("custom_stoploss", s.custom_stoploss, None, pair=t.pair, trade=t, current_time=now,
                            current_rate=bound, current_profit=bound_profit, after_fill=after_fill)
@@ -136,10 +147,15 @@ class Engine:
                 if s.trailing_stop_positive is not None and bound_profit > offset:
                     stop_value = s.trailing_stop_positive
                 t.adjust_stop_loss(bound, stop_value)
-        hit = (t.stop_loss <= (high or rate)) if t.is_short else (t.stop_loss >= (low or rate))
+        if self.trail_next and not after_fill:   # [MINUTE-EXITS] the level in force when this fine candle began
+            hit = (level_before <= (high or rate)) if t.is_short else (level_before >= (low or rate))
+            self.hit_level = level_before if hit else None
+        else:
+            hit = (t.stop_loss <= (high or rate)) if t.is_short else (t.stop_loss >= (low or rate))
         if hit:
             kind = ExitType.STOP_LOSS
-            if t.initial_stop_loss != t.stop_loss and (s.trailing_stop or s.use_custom_stoploss):
+            level = self.hit_level if self.trail_next and self.hit_level is not None else t.stop_loss
+            if t.initial_stop_loss != level and (s.trailing_stop or s.use_custom_stoploss):
                 kind = ExitType.TRAILING_STOP_LOSS
             return ExitCheckTuple(kind)
         return None
@@ -182,6 +198,8 @@ class Engine:
         sgn = -1 if t.is_short else 1
         if ex.exit_type in (ExitType.STOP_LOSS, ExitType.TRAILING_STOP_LOSS):
             stop = t.stop_loss
+            if self.trail_next and self.hit_level is not None:   # [MINUTE-EXITS]
+                return max(o, self.hit_level) if t.is_short else min(o, self.hit_level)
             if (t.is_short and stop < l_) or (not t.is_short and stop > h):
                 return o
             if ex.exit_type == ExitType.TRAILING_STOP_LOSS and dur == 0:
@@ -196,13 +214,13 @@ class Engine:
             k, roi = self.roi_entry(dur)
             if roi is None:
                 return o
-            if roi == -1 and k % self.tf_min == 0:
+            if roi == -1 and k % self.step_min == 0:
                 return o
             roi_rate = t.open_rate * roi
             open_fee = sgn * t.open_rate * (1 + sgn * t.fee_open)
             r = -(roi_rate + open_fee) / (t.fee_close - sgn * 1)
             new_roi = (o < r) if t.is_short else (o > r)
-            if dur > 0 and dur == k and k % self.tf_min == 0 and new_roi:
+            if dur > 0 and dur == k and k % self.step_min == 0 and new_roi:
                 return o
             return min(max(r, l_), h)
         return o
@@ -276,6 +294,14 @@ class Engine:
             t.amount -= amt
             t.stake_amount = t.amount * t.open_rate
 
+    def _fine_candles(self, dates: pd.Series):
+        """[MINUTE-EXITS] (first fine candle of every coarse candle + the end, the fine candles as plain lists)"""
+        d = self.detail
+        ft = d["date"].to_numpy(dtype="datetime64[s]").astype(np.int64)
+        ct = dates.to_numpy(dtype="datetime64[s]").astype(np.int64)
+        first = np.searchsorted(ft, np.r_[ct, ct[-1] + self.tf_min * 60])
+        return first.tolist(), tuple(d[c].to_numpy(float).tolist() for c in ("open", "high", "low")) + (ft.tolist(),)
+
     # ------------------------------------------------------------------ the run
     def run(self, df: pd.DataFrame):
         s = self.s
@@ -301,6 +327,29 @@ class Engine:
         use_confirm_out = self._overridden("confirm_trade_exit")
         use_exit_price = self._overridden("custom_exit_price")
         equity = np.full(n, self.start_balance)
+        fine = self._fine_candles(df["date"]) if self.detail is not None else None
+
+        def try_exits(t, i, now, o, h, lo, enter, exit_):
+            dur = int((now - t.open_date).total_seconds() // 60)
+            for ex in self.should_exit(t, now, o, enter, exit_, lo, h):
+                rate = self.close_rate(t, ex, o, h, lo, dur)
+                reason = ex.exit_reason
+                if ex.exit_type == ExitType.EXIT_SIGNAL and isinstance(xtag[i], str) and xtag[i]:
+                    reason = xtag[i]
+                if ex.exit_type in (ExitType.EXIT_SIGNAL, ExitType.CUSTOM_EXIT) and use_exit_price:
+                    p = self._safe("custom_exit_price", s.custom_exit_price, rate, pair=self.pair, trade=t,
+                                   current_time=now, proposed_rate=rate,
+                                   current_profit=t.calc_profit_ratio(rate), exit_tag=reason)
+                    if p is not None and p == p:
+                        rate = min(max(float(p), lo), h)
+                if use_confirm_out and not self._safe(
+                        "confirm_trade_exit", s.confirm_trade_exit, True, pair=self.pair, trade=t,
+                        order_type="limit", amount=t.amount, rate=rate, time_in_force="GTC", exit_reason=reason,
+                        sell_reason=reason, current_time=now):
+                    continue
+                self._close(t, now, rate, reason)
+                break
+
         for i in range(max(start, 1), n):
             now = dates[i]
             o, h, lo = o_[i], h_[i], l_a[i]
@@ -344,25 +393,15 @@ class Engine:
             if t is not None:
                 enter = sig["enter_short"][i] if t.is_short else sig["enter_long"][i]
                 exit_ = sig["exit_short"][i] if t.is_short else sig["exit_long"][i]
-                dur = int((now - t.open_date).total_seconds() // 60)
-                for ex in self.should_exit(t, now, o, bool(enter), bool(exit_), lo, h):
-                    rate = self.close_rate(t, ex, o, h, lo, dur)
-                    reason = ex.exit_reason
-                    if ex.exit_type == ExitType.EXIT_SIGNAL and isinstance(xtag[i], str) and xtag[i]:
-                        reason = xtag[i]
-                    if ex.exit_type in (ExitType.EXIT_SIGNAL, ExitType.CUSTOM_EXIT) and use_exit_price:
-                        p = self._safe("custom_exit_price", s.custom_exit_price, rate, pair=self.pair, trade=t,
-                                       current_time=now, proposed_rate=rate,
-                                       current_profit=t.calc_profit_ratio(rate), exit_tag=reason)
-                        if p is not None and p == p:
-                            rate = min(max(float(p), lo), h)
-                    if use_confirm_out and not self._safe(
-                            "confirm_trade_exit", s.confirm_trade_exit, True, pair=self.pair, trade=t,
-                            order_type="limit", amount=t.amount, rate=rate, time_in_force="GTC", exit_reason=reason,
-                            sell_reason=reason, current_time=now):
-                        continue
-                    self._close(t, now, rate, reason)
-                    break
+                if fine is None or fine[0][i] == fine[0][i + 1]:   # no fine candle inside candle i: candle i itself
+                    try_exits(t, i, now, o, h, lo, bool(enter), bool(exit_))
+                else:   # [MINUTE-EXITS]
+                    first, (f_o, f_h, f_l, f_t) = fine[0][i], fine[1]
+                    for k in range(first, fine[0][i + 1]):
+                        try_exits(t, i, datetime.fromtimestamp(f_t[k], timezone.utc), f_o[k], f_h[k], f_l[k],
+                                  bool(enter), bool(exit_) and k == first)
+                        if self.trade is None:
+                            break
             t = self.trade
             worst = 0.0
             if t is not None:
