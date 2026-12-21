@@ -21,14 +21,19 @@ SOFTWARE.
 */
 // [USING-NAMESPACES] Namespaces the strategy files name in `using` directives without using a type of them: the
 // default strategy template of MultiCharts .NET writes `using ATCenterProxy.interop;` (48 corpus files stopped on
-// it), and files outside PowerLanguage.Strategy write `using PowerLanguage.Strategy;`. A namespace exists for the
-// compiler only with a type in it.
+// it), files outside PowerLanguage.Strategy write `using PowerLanguage.Strategy;`, and a strategy may write the
+// indicators' `using PowerLanguage.Indicator;`. A namespace exists for the compiler only with a type in it.
 namespace ATCenterProxy.interop
 {
    internal static class NamespaceMarker { }
 }
 
 namespace PowerLanguage.Strategy
+{
+   internal static class NamespaceMarker { }
+}
+
+namespace PowerLanguage.Indicator
 {
    internal static class NamespaceMarker { }
 }

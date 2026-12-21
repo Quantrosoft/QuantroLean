@@ -326,7 +326,7 @@ namespace PowerLanguage
    {
       private readonly McEngine _e;
       public McExecInfo(McEngine engine) { _e = engine; }
-      public int MaxBarsBack => _e.MaxBarsBack;
+      public int MaxBarsBack { get => _e.MaxBarsBack; set { } }   // [MBB-SET] no effect for a signal
       public int BaseDataNumber => 1;
    }
 

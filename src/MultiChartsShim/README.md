@@ -11,7 +11,7 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 | `PowerLanguage/Functions.cs` | the standard functions the corpus strategies use (`AverageFC`, `XAverage`, `RSI`, `MACD`, `Stochastic`, `ParabolicSAR`, `SwingHigh` / `SwingLow`, `LinearRegValue`, `StandardDeviation`, `ADX`, `Dema`, ...) and the extension methods (`Highest`, `Lowest`, `Average`, `CrossesOver` / `CrossesUnder`, `AverageTrueRange`, `EntryPrice`, `BarsSinceEntry`, `MarketPosition`, `PublicFunctions` ...) |
 | `Engine/McEngine.cs` | builds the bars from ticks, calculates the study, holds its orders, positions and trades, fills orders on the price path and hands each fill to a router (the Lean host) |
 | `../MultiChartsHost/MultiChartsAlgorithm.cs` | the Lean algorithm that feeds the engine Lean's ticks and books each fill in Lean at the engine's price |
-| `PowerLanguage/Namespaces.cs` | the namespaces corpus files name in a `using` without using a type of them (`ATCenterProxy.interop`, `PowerLanguage.Strategy`) |
+| `PowerLanguage/Namespaces.cs` | the namespaces corpus files name in a `using` without using a type of them (`ATCenterProxy.interop`, `PowerLanguage.Strategy`, `PowerLanguage.Indicator`) |
 | `EasyLanguage/ElRuntime.cs` | what translated EasyLanguage calls: the math and history functions (`El.Average`, `El.Highest`, `El.StandardDev`, `El.CrossesOver` ...) and the array type `ElArray<T>` |
 | `../../tools/MultiChartsCorpus` | compiles one strategy file with the shim and the host into one Lean algorithm assembly and runs it (`tools/BotCorpus/run_mc.py` is its worker) |
 | `../../tools/EasyLanguage` | `el_parse.py` and `el_translate.py`: EasyLanguage strategies to C# studies of this shim (`tools/BotCorpus/run_el.py` is their worker) |
@@ -28,6 +28,7 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
   `[MCHOST][MBB-RERUN] max bars back N` and the worker runs the strategy again starting with N. A function that
   always reads its whole span (`Summation`, `Average`, `StandardDeviation`, `Highest`, `Lowest`, `LinearRegValue`,
   `AverageTrueRange`) reads its oldest value first, so one restart takes the whole span; the final number is the same.
+  A strategy may assign `ExecInfo.MaxBarsBack`; as on the platform that has no effect for a signal.
 - `LinearRegValue`'s target bar counts back from the current bar, negative is ahead (TradeStation's TgtBar).
 - **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
   limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses

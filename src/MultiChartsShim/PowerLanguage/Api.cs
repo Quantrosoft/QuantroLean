@@ -432,7 +432,9 @@ namespace PowerLanguage
 
    public interface IExecInfo
    {
-      int MaxBarsBack { get; }
+      /// <summary>[MBB-SET] a strategy can assign it, as on the platform, but the assignment has no effect there: a
+      /// signal's maximum bars back comes from its properties (here: auto-detected).</summary>
+      int MaxBarsBack { get; set; }
       int BaseDataNumber { get; }
    }
 
