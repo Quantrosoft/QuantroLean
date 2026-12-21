@@ -1,0 +1,71 @@
+# MultiCharts .NET shim
+
+Runs MultiCharts .NET strategies (PowerLanguage .NET, `SignalObject`) unchanged on Lean. The shim is QuantroLean's own
+code: the PowerLanguage .NET types a strategy compiles against (`PowerLanguage` / `PowerLanguage.Function` namespaces)
+and an engine that calculates the strategy bar by bar and decides its fills. MultiCharts .NET itself is not needed.
+
+| Path | Content |
+|---|---|
+| `PowerLanguage/Api.cs` | attributes (`Input`, `IOGMode`, `CalcAtOpenNextBar` ...), enums, series (`VariableSeries<T>`, `VariableObject<T>`, `ISeries<T>`), order types (`SOrderParameters`, `Contracts`, `OrderExit`, market / priced / stop-limit orders), instrument, positions, trades, environment, drawings |
+| `PowerLanguage/Studies.cs` | `CStudyControl`, `SignalObject`, `IndicatorObject`, `FunctionSeries<T>`, `FunctionSimple<T>` and the objects a study reads (`Bars`, `StrategyInfo`, `CurrentPosition`, `Positions`, `ExecInfo`, `Environment`, `Output`) |
+| `PowerLanguage/Functions.cs` | the standard functions the corpus strategies use (`AverageFC`, `XAverage`, `RSI`, `MACD`, `Stochastic`, `ParabolicSAR`, `SwingHigh` / `SwingLow`, `LinearRegValue`, `StandardDeviation`, `ADX`, `Dema`, ...) and the extension methods (`Highest`, `Lowest`, `Average`, `CrossesOver` / `CrossesUnder`, `AverageTrueRange`, `EntryPrice`, `BarsSinceEntry`, `MarketPosition`, `PublicFunctions` ...) |
+| `Engine/McEngine.cs` | builds the bars from ticks, calculates the study, holds its orders, positions and trades, fills orders on the price path and hands each fill to a router (the Lean host) |
+| `../MultiChartsHost/MultiChartsAlgorithm.cs` | the Lean algorithm that feeds the engine Lean's ticks and books each fill in Lean at the engine's price |
+| `PowerLanguage/Namespaces.cs` | the namespaces corpus files name in a `using` without using a type of them (`ATCenterProxy.interop`, `PowerLanguage.Strategy`) |
+| `EasyLanguage/ElRuntime.cs` | what translated EasyLanguage calls: the math and history functions (`El.Average`, `El.Highest`, `El.StandardDev`, `El.CrossesOver` ...) and the array type `ElArray<T>` |
+| `../../tools/MultiChartsCorpus` | compiles one strategy file with the shim and the host into one Lean algorithm assembly and runs it (`tools/BotCorpus/run_mc.py` is its worker) |
+| `../../tools/EasyLanguage` | `el_parse.py` and `el_translate.py`: EasyLanguage strategies to C# studies of this shim (`tools/BotCorpus/run_el.py` is their worker) |
+
+## What the engine does
+
+- **Bars** are built from the ticks: N-minute bars from the session's open, the last one ending at the session's close.
+  A bar's time is its close, in the exchange's time zone (`local-bar-times true`: this PC's zone).
+- **Calculation** once per bar at its close; with `[CalcAtOpenNextBar(true)]` at the open of the next bar, where
+  `Bars.OpenNextBar()` / `Bars.TimeNextBar()` are known. Strategies with intra-bar order generation (`IOGMode.Enabled`)
+  are calculated once per bar as well; the worker lists them in `iog_as_bar_close`.
+- **Maximum bars back** is found automatically: a reference beyond it restarts the run from the first bar with the
+  larger number, as MultiCharts does. Once an order has been filled the host stops with
+  `[MCHOST][MBB-RERUN] max bars back N` and the worker runs the strategy again starting with N.
+- **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
+  limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses
+  it, at the tick price when the bar opens beyond it. An order sent again in the same calculation replaces its earlier
+  send; an order not sent again in a calculation is cancelled.
+- **Positions**: an entry against the position closes it first; exits from all entries or one named entry
+  (`OrderExit.FromAll`, `FromEntry`, `Total` first-in-first-out).
+- **Special orders** (`GenerateStopLoss`, `GenerateProfitTarget`, `GenerateBreakEven`, the dollar / percent
+  trailing stops, the `Pt` variants) are checked on every tick of the price path; `GenerateExitOnClose` closes the
+  position at the close of the session's last bar.
+
+## Conventions of a corpus run
+
+MultiCharts leaves these to the user's settings; a corpus run fixes them:
+
+- 1 contract per order that names no size of its own (`Contracts.Default`).
+- No second entry in the direction of a held position.
+- Special orders per position (`CurSpecOrdersMode` of the strategy overrides it).
+- The bars' times in the exchange's time zone.
+- `Bars.LastBarOnChart` is true on the last bar of the run's last session.
+- `IsRealTimeCalc` is false (a backtest), the broker position is the strategy position.
+
+## Not supported
+
+- Strategies on several data series (`BarsOfData(2)` and higher) stop with a named error.
+- Portfolio strategies (`PortfolioSignalObject`), Windows Forms windows and drawings (drawings are kept but not shown).
+
+## EasyLanguage
+
+`tools/EasyLanguage/el_translate.py` translates the strategies of an EasyLanguage file (its text, as `.els` listings
+are published) into C# studies of this shim; they compile and run as a MultiCharts .NET file, with the conventions
+above. The translator handles the language, not the objects of TradeStation's `elsystem`: a study that uses them
+(`Bardatetime.ToString`, `of data2`, `numericref` outputs ...) is reported with the construct and its line, nothing is
+approximated. Indicators are not translated; a function of the same file becomes a `FunctionSeries<double>` with one
+object per call site, as EasyLanguage keeps a function's history per call.
+
+Where EasyLanguage leaves a detail to the platform, the translation fixes it (`ElRuntime.cs`):
+
+- A division by 0 and a count or index that is not a finite number stop the run with `[ELRT]`; a count or index is
+  the number's integer part.
+- `Round` rounds half away from zero; `Sine`, `Cosine`, `Tangent` and `ArcTangent` work in degrees.
+- `crosses over` / `crosses under` look back over equal values up to the maximum bars back.
+- A drawing call (`TL_New`, `Text_New` ...) draws nothing; used for its id it is 0. `Plot`, `Alert`, file output
+  are dropped; `Print` goes to the log.

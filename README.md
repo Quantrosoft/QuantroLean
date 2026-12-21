@@ -15,6 +15,7 @@ example algorithms, a data folder and extensions.
 | Market hours and symbol properties for Dukascopy forex and CFD symbols | available |
 | Run NinjaTrader 8 strategy source code unchanged on Lean (NinjaShim), backtest on Lean's tick data with tick-exact equity-drawdown measurement | available: equities, forex, CFDs, futures; primary series time / tick / Range / Renko bars |
 | NinjaTrader 8 strategies live through Lean's brokerages | built in, not yet run live |
+| Run MultiCharts .NET strategy source code (PowerLanguage .NET) unchanged on Lean (`src/MultiChartsShim`), and EasyLanguage strategies translated to it (`tools/EasyLanguage`) | works on the bot corpus: one data series, time bars; portfolio strategies and broker functions not (`src/MultiChartsShim/README.md`) |
 | NinjaTrader 8 as a Lean brokerage: live connection, accounts and market data of a local NinjaTrader 8 (futures) | available; orders built, not yet run live |
 | Gateway companion bundled (binaries only, no source) and copied next to the launcher, so a clone live-connects out of the box; the host keeps its native core current itself | available |
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
@@ -40,6 +41,8 @@ example algorithms, a data folder and extensions.
 | `src/Algorithms/QuantroLeanAlgo.NinjaScript` | NinjaScript strategies, compiled with the NinjaShim and the Lean host |
 | `src/NinjaShim` | NinjaScript compatibility layer: NinjaTrader 8's strategy API, run by a host on any engine |
 | `src/NinjaHost` | the Lean host of the NinjaShim (`NinjaScriptAlgorithm`) |
+| `src/MultiChartsShim` | MultiCharts .NET compatibility layer: the PowerLanguage .NET types a strategy compiles against and an engine that calculates it bar by bar and fills its orders; the runtime of translated EasyLanguage (`src/MultiChartsShim/README.md`) |
+| `src/MultiChartsHost` | the Lean host of the MultiCharts .NET shim (`MultiChartsAlgorithm`) |
 | `src/Brokerages/NinjaTrader8` | Lean brokerage and live data source for NinjaTrader 8 (futures), through a companion gateway process |
 | `src/DataSources/Dukascopy` | Dukascopy data source: free historical ticks for forex and CFDs (an `IDataDownloader`) |
 | `src/Pine` | Pine Script (TradingView) on Lean: compiler, runtime and host; design and status in `src/Pine/README.md` |
@@ -55,9 +58,11 @@ example algorithms, a data folder and extensions.
 | `tools/TradingViewBarDump` | a TradingView chart's bars out of the Pine logs on any plan (indicator, panel collector, CSV converter): the chart data the Pine engine runs on, without the paid chart export |
 | `tools/PineFeeds` | bars feeds for the Pine run test from published exchange data (Binance kline files): CSV plus the symbol in a JSON next to it, checked bar by bar |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
-| `tools/BotCorpus` | runs a shim worker over every bot of a strategy corpus kept outside the repository (`run_corpus.py`) and ranks what stops them (`gap_report.py`); `classify.py` sorts downloaded files by platform; `lean_bars.py` and `run_lean.py` run C# and Python Lean algorithms of such a corpus on QuantroLean, `lean_ticks.py` and `run_nt8.py` its NinjaTrader 8 strategies |
+| `tools/BotCorpus` | runs a shim worker over every bot of a strategy corpus kept outside the repository (`run_corpus.py`) and ranks what stops them (`gap_report.py`); `classify.py` sorts downloaded files by platform; `lean_bars.py` and `run_lean.py` run C# and Python Lean algorithms of such a corpus on QuantroLean, `lean_ticks.py` and `run_nt8.py` its NinjaTrader 8 strategies, `run_mc.py` its MultiCharts .NET and `run_el.py` its EasyLanguage strategies |
 | `tools/LeanCorpus` | compiles one C# Lean algorithm file (file access redirected to a sandbox folder of the run, a refusal scan for network and process access) and runs one C# or Python Lean algorithm on the corpus bars: missing tickers are mapped to a corpus symbol of the same asset class |
 | `tools/NinjaCorpus` | compiles one NinjaTrader 8 strategy file with the NinjaShim, the NinjaHost and the stock files of the local NinjaTrader installation into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
+| `tools/MultiChartsCorpus` | compiles one MultiCharts .NET strategy file with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
+| `tools/EasyLanguage` | EasyLanguage parser and translator: the strategies of an EasyLanguage file as MultiCharts .NET studies of the shim |
 | `tools/PineBuiltinCatalog` | generates the Pine binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
 | `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic |
