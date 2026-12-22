@@ -105,6 +105,13 @@ namespace QuantroLean.NinjaHost
    ///   quote-row-events   true/false, default false: in State.Realtime every quote row raises the platform's
    ///                      OnMarketData Bid or Ask event (price and size of that side) for every hosted strategy;
    ///                      needs data with every L1 event and its sizes [QUOTE-ROW-EVENTS]
+   ///   pause-quotes       true/false, default false, futures only: the rows stamped while the exchange is closed
+   ///                      (the daily pause of the session) reach the strategies' OnMarketData and nothing else; a
+   ///                      market call made there fills at the first trade after the reopen. Lean's market hours of
+   ///                      the instrument still decide what is closed; needs quote-row-events [PAUSE-QUOTES]
+   ///   unmanaged-net      true/false, default false: the orders of an unmanaged strategy net into one position, as
+   ///                      on the platform (a Sell while flat opens a short, a Buy beyond a short reverses, the oldest
+   ///                      lot closes first, EntriesPerDirection does not limit them) [UNMANAGED-NET]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -112,6 +119,8 @@ namespace QuantroLean.NinjaHost
       private LeanNinjaHost _host;
       private Security _security;
       private TradingWindow _window;
+      private SecurityExchangeHours _sessionHours;   // [PAUSE-QUOTES] the instrument's market hours (null: switch off)
+      private bool _extendedMarketHours;
 
       public override void Initialize()
       {
@@ -142,14 +151,34 @@ namespace QuantroLean.NinjaHost
          SetCash(decimal.Parse(Required("cash"), NumberStyles.Number, CultureInfo.InvariantCulture));
 
          var securityType = (SecurityType)Enum.Parse(typeof(SecurityType), Required("security-type"), ignoreCase: true);
+         _extendedMarketHours = Flag("extended-market-hours", false);
+         bool pauseQuotes = Flag("pause-quotes", false);   // [PAUSE-QUOTES]
+         if (pauseQuotes && securityType != SecurityType.Future)
+            throw new ArgumentException("[PAUSE-QUOTES] pause-quotes is built for futures only.");
+         if (pauseQuotes && !Flag("quote-row-events", false))
+            throw new ArgumentException("[PAUSE-QUOTES] pause-quotes needs quote-row-events=true: the pause rows reach "
+               + "the strategies as the quote row events of the session do.");
          if (securityType == SecurityType.Future)
          {
             // One dated futures contract (e.g. NQ Sep-2025 = NQU25, expiry 2025-09-19). A benchmark window that
             // sits inside a single contract needs no continuous-contract roll; when a window crosses NT8's roll
             // date, run it per contract. 'contract-expiry' = the contract's expiry date, yyyy-MM-dd.
             var contract = QuantConnect.Symbol.CreateFuture(Required("symbol"), Required("market"), Day("contract-expiry"));
+            if (pauseQuotes)
+            {
+               // [PAUSE-QUOTES] Lean's data feed drops every row outside the instrument's market hours. The entry is
+               // set always open BEFORE the contract is added (the security takes its hours from it), so every row
+               // arrives; the hours kept here sort them in Forward: what Lean dropped goes to the pause pump.
+               var mhdb = MarketHoursDatabase.FromDataFolder();
+               var entry = mhdb.GetEntry(contract.ID.Market, contract, SecurityType.Future);
+               _sessionHours = entry.ExchangeHours;
+               mhdb.SetEntry(contract.ID.Market, contract.ID.Symbol, SecurityType.Future,
+                  SecurityExchangeHours.AlwaysOpen(_sessionHours.TimeZone), entry.DataTimeZone);
+            }
             _security = AddFutureContract(contract, Resolution.Tick, fillForward: false,
-               extendedMarketHours: Flag("extended-market-hours", false));
+               extendedMarketHours: _extendedMarketHours);
+            if (pauseQuotes && !_security.Exchange.Hours.IsMarketAlwaysOpen)
+               throw new InvalidOperationException("[PAUSE-QUOTES] the contract did not take the always-open market hours.");
          }
          else if (securityType == SecurityType.Equity || securityType == SecurityType.Forex || securityType == SecurityType.Cfd)
          {
@@ -185,7 +214,9 @@ namespace QuantroLean.NinjaHost
             _window,
             Flag("tick-replay-order", false),       // [TICK-REPLAY-ORDER]
             Flag("limit-queue", false),             // [LIMIT-QUEUE]
-            Flag("quote-row-events", false));       // [QUOTE-ROW-EVENTS]
+            Flag("quote-row-events", false),        // [QUOTE-ROW-EVENTS]
+            _sessionHours,                          // [PAUSE-QUOTES]
+            Flag("unmanaged-net", false));          // [UNMANAGED-NET]
       }
 
       public override void OnData(Slice slice)
@@ -209,7 +240,12 @@ namespace QuantroLean.NinjaHost
                "[NINJAHOST] tick time {0:yyyy-MM-dd HH:mm:ss.fff} ({1}) = {2:yyyy-MM-dd HH:mm:ss.fff}Z differs from the "
                + "slice time {3:yyyy-MM-dd HH:mm:ss.fff}Z. No fallback.", tick.EndTime, _security.Exchange.TimeZone.Id, utc,
                slice.UtcTime));
-         if (_window == null || _window.Contains(tick.EndTime)) _host.OnTick(tick, utc);
+         if (_window != null && !_window.Contains(tick.EndTime)) return;
+         // [PAUSE-QUOTES] the rows Lean's filter would have dropped (the same test as its SubscriptionFilterEnumerator)
+         if (_sessionHours != null && !_sessionHours.IsOpen(tick.Time, tick.EndTime, _extendedMarketHours))
+            _host.OnPauseTick(tick, utc);
+         else
+            _host.OnTick(tick, utc);
       }
 
       public override void OnOrderEvent(OrderEvent orderEvent) => _host.OnOrderEvent(orderEvent);

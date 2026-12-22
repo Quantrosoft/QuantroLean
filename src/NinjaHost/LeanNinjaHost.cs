@@ -119,6 +119,9 @@ namespace QuantroLean.NinjaHost
       private readonly DateTime? _marketReplayStartUtc;
       private bool _finished;
       private double _bid, _ask;
+      private bool _inPauseRows;              // [PAUSE-QUOTES] the last row was one of a closed exchange
+      private double _pauseBid, _pauseAsk;    // [PAUSE-QUOTES] the book of the pause rows
+      private long _pauseRows;
       private long _tradeTicks, _quoteTicks;
       private int _barsVerified;
       private int _barsSeen;
@@ -135,7 +138,8 @@ namespace QuantroLean.NinjaHost
                            IEnumerable<string> instrumentStandIn = null, bool roundOrderPrices = false,
                            bool fillEntriesInCall = false, bool duplicateSeries = false, bool mirrorStrategyFills = false,
                            bool barPathTicks = false, TradingWindow window = null, bool tickReplayOrder = false,
-                           bool limitQueue = false, bool quoteRowEvents = false)
+                           bool limitQueue = false, bool quoteRowEvents = false,
+                           SecurityExchangeHours sessionHours = null, bool unmanagedNet = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -163,7 +167,9 @@ namespace QuantroLean.NinjaHost
 
          _strategy = (Strategy)Activator.CreateInstance(FindStrategyType(strategyName));
 
-         var sessionEndMinute = window?.EndMinute ?? RegularSessionEndMinute(security, algorithm.StartDate);
+         // [PAUSE-QUOTES] with the switch the security's own hours are always open; the instrument's come from the caller
+         var sessionEndMinute = window?.EndMinute
+            ?? RegularSessionEndMinute(sessionHours ?? security.Exchange.Hours, algorithm.StartDate);
          var spec = new ShimInstrumentSpec
          {
             SymbolName = InstrumentName(security),
@@ -205,6 +211,8 @@ namespace QuantroLean.NinjaHost
          _runtime.Nt8TickReplayOrder = tickReplayOrder;    // [TICK-REPLAY-ORDER]
          _runtime.Nt8LimitQueue = limitQueue;              // [LIMIT-QUEUE]
          _runtime.QuoteRowStrategyEvents = quoteRowEvents; // [QUOTE-ROW-EVENTS]
+         _runtime.PauseQuotes = sessionHours != null;      // [PAUSE-QUOTES]
+         _runtime.UnmanagedNetPosition = unmanagedNet;     // [UNMANAGED-NET] (acts with UnmanagedNt8Events)
          _bookSizes = limitQueue || quoteRowEvents;        // both need the sizes of every quote row
          if (marketReplay)
          {
@@ -292,7 +300,8 @@ namespace QuantroLean.NinjaHost
             + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}, "
             + "book managed trades {22}, other instrument series {23}, order prices on the tick grid {24}, "
             + "market entries fill in the call in real time {25}, series with a period added before {26}, "
-            + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}, limit queue {30}, quote row events {31}",
+            + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}, limit queue {30}, quote row events {31}, "
+            + "pause rows to OnMarketData {32}, unmanaged orders net into one position {33}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
@@ -300,13 +309,15 @@ namespace QuantroLean.NinjaHost
             exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades,
             instrumentStandIn == null ? "on the hosted data"
                : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
-            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder, limitQueue, quoteRowEvents));
+            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder, limitQueue, quoteRowEvents,
+            _runtime.PauseQuotes, unmanagedNet));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>
       public void OnTick(Tick tick, DateTime utc)
       {
          if (_finished) return;
+         _inPauseRows = false;   // [PAUSE-QUOTES]
          if (!_started)
          {
             _started = true;
@@ -364,6 +375,41 @@ namespace QuantroLean.NinjaHost
          if (!_algorithm.LiveMode) CheckPositionsAgree(utc);
       }
 
+      /// <summary>[PAUSE-QUOTES] One Lean tick stamped while the exchange is closed (see ShimRuntime.PumpPauseTick): it
+      /// reaches the strategies' OnMarketData only. The pause keeps a book of its own, which starts from the session's
+      /// last book; the session rows after the reopen carry the session's book again, so the fill engine never meets a
+      /// pause quote.</summary>
+      public void OnPauseTick(Tick tick, DateTime utc)
+      {
+         if (_finished || !_started) return;   // no strategy runs before the first session row
+         if (!_inPauseRows)
+         {
+            _inPauseRows = true;
+            _pauseBid = _bid; _pauseAsk = _ask;
+         }
+         _pauseRows++;
+         if (tick.TickType == TickType.Quote)
+         {
+            if (tick.BidPrice > 0) _pauseBid = (double)tick.BidPrice;
+            if (tick.AskPrice > 0) _pauseAsk = (double)tick.AskPrice;
+            if (_pauseBid <= 0 || _pauseAsk <= 0) return;   // no complete book yet
+            var quote = new ShimTick { Ts = utc, Price = 0, Bid = _pauseBid, Ask = _pauseAsk, Volume = 0, IsLast = false };
+            if (_bookSizes)
+            {
+               quote.BidSize = (long)tick.BidSize;
+               quote.AskSize = (long)tick.AskSize;
+            }
+            _runtime.PumpPauseTick(quote);
+         }
+         else if (tick.TickType == TickType.Trade && tick.Price > 0)
+         {
+            _runtime.PumpPauseTick(new ShimTick
+            {
+               Ts = utc, Price = (double)tick.Price, Bid = _pauseBid, Ask = _pauseAsk, Volume = (long)tick.Quantity, IsLast = true,
+            });
+         }
+      }
+
       public void OnOrderEvent(OrderEvent orderEvent)
       {
          if (orderEvent.Status == OrderStatus.Invalid)
@@ -405,6 +451,13 @@ namespace QuantroLean.NinjaHost
             _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
                "[NINJAHOST][SESSION-CLOSE] positions closed before the session end {0}, closed by the first tick after it {1}",
                _sessionClosesBeforeEnd, _runtime.TickDrivenSessionCloses));
+         if (_runtime.PauseQuotes)
+            _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
+               "[PAUSE-QUOTES] rows of a closed exchange {0} (to the shim {1}), market calls held to the reopen {2}",
+               _pauseRows, _runtime.PauseRows, _runtime.PauseCallsHeld));
+         if (_runtime.UnmanagedNetPosition && _strategy.IsUnmanaged)
+            _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
+               "[UNMANAGED-NET] lot closes against the position {0}", _runtime.UnmanagedNetCloses));
          _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
             "[NINJAHOST][END] trade ticks {0}, quote ticks {1}, last tick {2:yyyy-MM-dd HH:mm:ss.fff}Z, primary bars {3}, "
             + "bars verified against Lean {4}, strategy trades {5}, entries routed {6}, exits routed {7}, Lean fills {8}, "
@@ -438,9 +491,8 @@ namespace QuantroLean.NinjaHost
       /// weekend before Labor Day (early close 13:00) ran every day with the session end 13:00 (measured with a
       /// strategy on NQ, start 31.08.2025, "session end 13:00", bar sessions from 13:00 and two positions closed at
       /// 12:59:28 that NinjaTrader held).</summary>
-      private static int RegularSessionEndMinute(Security security, DateTime startDate)
+      private static int RegularSessionEndMinute(SecurityExchangeHours hours, DateTime startDate)
       {
-         var hours = security.Exchange.Hours;
          var close = hours.GetNextMarketClose(startDate.Date, false);
          for (int i = 0; i < 31 && hours.EarlyCloses.ContainsKey(close.Date); i++)
             close = hours.GetNextMarketClose(close.Date.AddDays(1), false);

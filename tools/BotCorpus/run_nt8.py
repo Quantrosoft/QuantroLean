@@ -195,6 +195,9 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         # [TICK-REPLAY-ORDER] the platform's market replay runs with Tick Replay: per trade OnBarUpdate first, then
         # OnMarketData Last and DailyVolume (the same probe); without it OnMarketData read the bar of the trade before
         corpus["parameters"]["tick-replay-order"] = "true"
+        # [UNMANAGED-NET] an unmanaged strategy's orders net into one position (measured on the platform's market
+        # replay: a Sell while flat opened a short, a Buy of 2 at a short of 1 left a long of 1, nothing was rejected)
+        corpus["parameters"]["unmanaged-net"] = "true"
         if args.all_quotes:
             # [LIMIT-QUEUE] [QUOTE-ROW-EVENTS] data with every L1 event of the recording and its sizes: a resting limit
             # fills by its place in the queue, and every quote row raises the platform's Bid / Ask event (measured on
@@ -202,6 +205,13 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
             # on one MNQ day, for managed and unmanaged strategies alike). The ticks are real (see --real-ticks).
             corpus["parameters"]["limit-queue"] = "true"
             corpus["parameters"]["quote-row-events"] = "true"
+            if args.pause_quotes:
+                # [PAUSE-QUOTES] the rows of the daily pause (exchange closed) reach OnMarketData only; a market
+                # call made there fills at the first trade after the reopen (measured on the platform's market
+                # replay: the strategy saw 11 Bid and 4 Ask events in the pause, nothing filled before 18:00 New York)
+                if contract is None:
+                    raise SystemExit("--pause-quotes is built for futures runs (--plan with a futures root)")
+                corpus["parameters"]["pause-quotes"] = "true"
         if args.replay_history_days > 0:
             # the history the platform processes before it plays back: the first days of the period run as
             # State.Historical, the replay (State.Realtime) starts after them; 0 = Realtime from the first tick
@@ -275,6 +285,9 @@ def main():
                     help="the Lean data holds every L1 event with its sizes (needs --market-replay; implies "
                          "--real-ticks): queue rule for resting limits and a Bid / Ask event per quote row "
                          "[LIMIT-QUEUE] [QUOTE-ROW-EVENTS]")
+    ap.add_argument("--pause-quotes", action="store_true",
+                    help="with --all-quotes, futures only: the rows of the daily pause reach the strategy's OnMarketData "
+                         "and nothing else; market calls made there fill at the first trade of the session [PAUSE-QUOTES]")
     ap.add_argument("--replay-history-days", type=int, default=7,
                     help="with --market-replay: days of the period that run as history before the replay (0 = none)")
     ap.add_argument("--param", action="append", metavar="NAME=VALUE",
@@ -286,6 +299,8 @@ def main():
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
+    if args.pause_quotes and not args.all_quotes:
+        raise SystemExit("--pause-quotes needs --all-quotes (the pause rows reach the strategy as quote row events)")
     if args.all_quotes and not args.market_replay:
         raise SystemExit("--all-quotes needs --market-replay (the queue rule and the quote events are real-time only)")
     rd = Path(args.run_dir).resolve()

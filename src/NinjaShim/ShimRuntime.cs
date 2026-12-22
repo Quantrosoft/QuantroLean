@@ -235,6 +235,7 @@ namespace QuantroLean.NinjaShim
          public NinjaTrader.Cbi.Order NtOrder;
          public NinjaScriptBase Owner;
          public bool RaiseOrderEvents;
+         public bool HeldFromPause;   // [PAUSE-QUOTES] submitted on a pause row: fills at the first session trade
       }
       private readonly Queue<PendingEntry> _pendingEntries = new();
       private PendingEntry _lastEnqueuedEntry;
@@ -441,6 +442,142 @@ namespace QuantroLean.NinjaShim
 
       public bool UnmanagedNt8Events { get; internal set; } = false;
 
+      /// <summary>[UNMANAGED-NET] True (with UnmanagedNt8Events): the orders of an unmanaged strategy net into ONE position
+      /// per instrument, whatever their OrderAction, as on the platform. Measured on the platform's market replay (MNQ
+      /// 03-26, 07.01.2026, Tick Replay, unmanaged probe, EntriesPerDirection 1, two runs with the same 8 fills): a Sell
+      /// while flat opened a short, a BuyToCover while flat a long; a Buy of 2 at a short of 1 left a long of 1 (one
+      /// execution); a Buy of 1 at a long of 1 made a long of 2 (EntriesPerDirection does not limit unmanaged orders);
+      /// a Sell of 3 at a long of 2 closed the older lot first and left a short of 1; a Sell Limit while flat worked and
+      /// filled as a short entry. Nothing was rejected; market orders filled inside the call at the strategy's touch.
+      /// Here an order first closes the open lots against it, oldest first (a lot partly), and opens a lot with the
+      /// rest; a priced Sell / BuyToCover without a position on the side it closes is an entry; a limit entry that
+      /// fills against an open position closes it first. Not built: the fill of a market order larger than the touch's
+      /// size (the platform filled the rest one tick worse, one sample). False (default): orders work as before.</summary>
+      public bool UnmanagedNetPosition { get; set; }
+      public long UnmanagedNetCloses { get; private set; }     // orders and fills that closed lots against the position
+      private bool _netEntry;                                  // an entry of the netting: no EntriesPerDirection
+
+      /// <summary>[UNMANAGED-NET] A label no open lot, pending entry or working limit uses: the signal name, else the
+      /// signal name with "#2", "#3" ... (a second lot of the same name would replace the first in the ledger).</summary>
+      private string NetLabel(string sig, string prefix)
+      {
+         string baseLabel = string.IsNullOrEmpty(sig) ? UnnamedEntryLabel(prefix) : sig;
+         string label = baseLabel;
+         for (int k = 2; LabelInUse(label) || PendingLimitLabelInUse(label); k++)
+            label = baseLabel + "#" + k.ToString(System.Globalization.CultureInfo.InvariantCulture);
+         return label;
+      }
+
+      private bool PendingLimitLabelInUse(string label)
+      {
+         foreach (var pl in _pendingLimits) if (pl.SignalName == label) return true;
+         return false;
+      }
+
+      /// <summary>[UNMANAGED-NET] Closes up to `qty` of the open lots of one side at `px`, oldest entry first, a lot
+      /// partly when less is left to close. Each closed part is a trade of the ledger and (route) an engine exit. The
+      /// caller raises the order's events and its ONE execution (the platform reported one execution of 2 for a Buy of
+      /// 2 at a short of 1). Returns what it closed.</summary>
+      private int CloseLotsAgainst(NinjaScriptBase from, bool closeLongs, int qty, Order order, double px, bool route = true)
+      {
+         var lots = new List<ShimPosition>();
+         foreach (var p in _openPositions.Values) if (p.IsLong == closeLongs) lots.Add(p);
+         lots.Sort((a, b) => a.EntryTs.CompareTo(b.EntryTs));   // List.Sort is not stable: equal times keep no order
+         int closed = 0;
+         var exitName = string.IsNullOrEmpty(order.Name) ? (closeLongs ? "Sell" : "BuyToCover") : order.Name;
+         foreach (var pos in lots)
+         {
+            if (closed >= qty) break;
+            int c = Math.Min(qty - closed, pos.Quantity);
+            TradeLedger.Add(new ShimTrade
+            {
+               Idx = TradeLedger.Count + 1, SignalName = pos.SignalName,
+               EntryBip = pos.EntryBip, ExitBip = pos.EntryBip, MaxPx = pos.MaxPx, MinPx = pos.MinPx,
+               EntryTs = pos.EntryTs, EntryPrice = pos.EntryPrice,
+               ExitTs = Now, ExitPrice = px, Quantity = c,
+               IsLong = pos.IsLong, ExitReason = exitName,
+               EntryBarIdx = pos.EntryBarIdx, ExitBarIdx = _bars?.Count ?? 0,
+            });
+            AppendStrategyTrade(TradeLedger[TradeLedger.Count - 1], exitName);
+            if (c < pos.Quantity) pos.Quantity -= c;
+            else
+            {
+               _openPositions.Remove(pos.SignalName);
+               _limitOrigin.Remove(pos.SignalName);
+            }
+            if (route)   // a fill of an entry the engine has already (it nets the entry itself)
+            {
+               RoutedFillPrice = px;   // [MIRROR-FILLS]
+               if (closeLongs) OrderRouter?.ExitLong(c, exitName, pos.SignalName);
+               else            OrderRouter?.ExitShort(c, exitName, pos.SignalName);
+            }
+            closed += c;
+            UnmanagedNetCloses++;
+         }
+         return closed;
+      }
+
+      /// <summary>[UNMANAGED-NET] A market order of an unmanaged strategy. One that only closes (its quantity at most the
+      /// position against it) fills at the touch inside the call: the lots close oldest first, then Filled, ONE
+      /// execution, the position event. One that opens (or reverses) is ONE market entry of its whole quantity
+      /// (EnterLong / EnterShort, which fill in the call in real time with FillEntriesInCall); its fill closes the lots
+      /// against it first (NetFillAgainst) and opens a lot with the rest, with one execution of the whole quantity.</summary>
+      private Order SubmitUnmanagedNetMarket(NinjaScriptBase from, int bip, bool isBuy, int qty, string sig, Order order)
+      {
+         if (HoldInPause(() => SubmitUnmanagedNetMarket(from, bip, isBuy, qty, sig, order))) return order;   // [PAUSE-QUOTES]
+         int net = GetPositionQuantity(bip);
+         int against = isBuy ? Math.Max(0, -net) : Math.Max(0, net);
+         if (qty <= against)
+         {
+            if (SeriesWarmup) return order;   // the warm-up trades nothing (as an entry there is refused)
+            double px = FillPx(isBuy);
+            CloseLotsAgainst(from, closeLongs: !isBuy, qty, order, px);
+            bool mpChanged = SyncHostedPositionFields(out int netNow, out double lastEntry, out var newMp);
+            FireOrderUpdate(from, order, OrderState.Filled, px, qty);
+            FireLimitExecution(from, order, px, qty, isLong: isBuy, isExit: true, idSuffix: "_net");
+            if (mpChanged) RaiseHostedPositionUpdates(netNow, lastEntry, newMp);
+            return order;
+         }
+         var label = NetLabel(sig, isBuy ? "long_" : "short_");
+         _netEntry = true;
+         _netEntryName = sig;
+         _netEntryAction = order.OrderAction;
+         try { return isBuy ? EnterLong(from, bip, qty, label) : EnterShort(from, bip, qty, label); }
+         finally { _netEntry = false; _netEntryName = null; }
+      }
+
+      private string _netEntryName;
+      private OrderAction _netEntryAction;
+      // [UNMANAGED-NET] the order objects of net entries: their action may be Sell / BuyToCover, which the exit
+      // heuristics of CancelOrder / ChangeOrder must not read as an exit (reference equality, as the order object is)
+      private readonly HashSet<Order> _netEntryOrders = new HashSet<Order>(ReferenceEqualityComparer.Instance);
+
+      /// <summary>[UNMANAGED-NET] The market entry of the netting gets the strategy's order name and action and raises
+      /// the unmanaged order events BEFORE it can fill: with FillEntriesInCall it fills inside EnterLong / EnterShort,
+      /// and before this switch the unmanaged flags came only after that call (no OnOrderUpdate Filled then).</summary>
+      private void NetEntryPrepare(NinjaScriptBase from, Order ntOrder)
+      {
+         if (!string.IsNullOrEmpty(_netEntryName)) ntOrder.Name = _netEntryName;   // unmanaged: Name == signalName
+         ntOrder.OrderAction = _netEntryAction;                                   // the strategy's action
+         _netEntryOrders.Add(ntOrder);
+         _lastEnqueuedEntry.Owner = from;
+         _lastEnqueuedEntry.RaiseOrderEvents = true;
+         _unmanagedLifecycleActive = true;
+      }
+
+      /// <summary>[UNMANAGED-NET] A fill of an unmanaged entry (a limit, stop or MIT entry, or a market entry filled after
+      /// the call) against an open position: it closes that position first, oldest lot first, at the fill price. The
+      /// engine already has the whole entry (it nets it), so nothing is routed for the close. Returns what is left to
+      /// open as a lot.</summary>
+      private int NetFillAgainst(NinjaScriptBase owner, int bip, bool isLong, int qty, Order order, double fillPx)
+      {
+         int netQ = GetPositionQuantity(bip);
+         int against = isLong ? Math.Max(0, -netQ) : Math.Max(0, netQ);
+         int c = Math.Min(qty, against);
+         if (c > 0) CloseLotsAgainst(owner, closeLongs: !isLong, c, order, fillPx, route: false);
+         return qty - c;
+      }
+
       /// <summary>[BOOK-MANAGED-TRADES] true: every closed trade goes into the hosted strategy's SystemPerformance
       /// (AllTrades, its winning/losing lists and TradesPerformance; RealTimeTrades in market replay and live) also for
       /// managed entries, as the platform keeps it for every strategy - a strategy's daily profit target or loss limit
@@ -498,8 +635,10 @@ namespace QuantroLean.NinjaShim
       private void FillEntryInCall(NinjaScriptBase from)
       {
          if (!FillEntriesInCall || from == null || from.State != NinjaTrader.NinjaScript.State.Realtime) return;
-         if (_curTick == null || _curTick.Ts != Now) return;
-         FinalisePendingEntries(_curTick);
+         if (_inPause) return;   // [PAUSE-QUOTES] the entry waits for the first session trade
+         var tick = _curQuoteRow ?? _curTick;   // [QUOTE-ROW-EVENTS] a call from a quote row's event fills there
+         if (tick == null || tick.Ts != Now) return;
+         FinalisePendingEntries(tick);
       }
 
       /// <summary>[ORDER-PRICE-TICK-GRID] The nearest tick as the double a price of the data has (696.68 at 0.01, not
@@ -1013,8 +1152,8 @@ namespace QuantroLean.NinjaShim
       /// Last -> DailyVolume, in the recording's order (inside one millisecond both before and after a trade); each event
       /// is one side: Price and Volume = that side's price and size (a size-only change is an event too), Bid / Ask = the
       /// book, the other side double.MinValue until it came once; the reads are those of the OnBarUpdate before it (the
-      /// last trade's bar, CurrentBar, Close[0], IsFirstTickOfBar). Last and DailyVolume events carry double.MinValue
-      /// as Bid and Ask there. The side of a row: the side whose price changed, else whose size changed; a row that changes
+      /// last trade's bar, CurrentBar, Close[0], IsFirstTickOfBar). DailyVolume events carry double.MinValue as Bid and
+      /// Ask there, Last events the events' book (LastEventBook). The side of a row: the side whose price changed, else whose size changed; a row that changes
       /// neither is counted (QuoteRowEventsSideUnknown) and raises nothing. In State.Realtime the shim's earlier Bid / Ask
       /// events of unmanaged strategies at trade ticks are off with the switch. State.Historical is not measured (the
       /// replay probe had no history): there nothing changes, the earlier events stay. Needs data with every L1 event and
@@ -1043,8 +1182,33 @@ namespace QuantroLean.NinjaShim
          if (t.AskSize >= 0) _rowAskSize = t.AskSize;
          if (SeriesWarmup || !QuoteEventsNow) return;
          if (!bidEv && !askEv) { QuoteRowEventsSideUnknown++; return; }
-         if (bidEv) RaiseQuoteEvent(t, MarketDataType.Bid);
-         if (askEv) RaiseQuoteEvent(t, MarketDataType.Ask);
+         _curQuoteRow = t;
+         try
+         {
+            if (bidEv) RaiseQuoteEvent(t, MarketDataType.Bid);
+            if (askEv) RaiseQuoteEvent(t, MarketDataType.Ask);
+         }
+         finally { _curQuoteRow = null; }
+      }
+
+      /// <summary>[QUOTE-ROW-EVENTS] The quote row whose Bid / Ask events are being raised (null otherwise): a market
+      /// order of such an event fills inside the call with FillEntriesInCall, as one of a trade's events does. Measured
+      /// on the platform's market replay (MNQ 03-26, 07.01.2026, unmanaged probe): market orders from a Bid event (2 of
+      /// 2) and from an Ask event (1 of 1) were filled before SubmitOrderUnmanaged returned. Until 22.12.2026 they filled
+      /// at the next trade here.</summary>
+      private ShimTick _curQuoteRow;
+
+      /// <summary>[QUOTE-ROW-EVENTS] The book of a Last event: the book of the Bid / Ask events before it, a side
+      /// double.MinValue until its first event, a trade above the ask with the trade price as ask and one below the bid
+      /// with it as bid. Measured on the platform's market replay (MNQ 03-26, 07.01.2026, Tick Replay, two probes, the
+      /// events printed in order): 443 of 443 Last events of one probe and 88 of 91 of the other (the 3 are the first
+      /// lines of a print window, the book before them not printed). Until 22.12.2026 the Last events here carried
+      /// double.MinValue for both sides (read from the stream start, where neither side had come yet); the DailyVolume
+      /// events do carry it.</summary>
+      private void LastEventBook(double price, out double bid, out double ask)
+      {
+         bid = _rtBidSeen ? Math.Min(_rowBid, price) : double.MinValue;
+         ask = _rtAskSeen ? Math.Max(_rowAsk, price) : double.MinValue;
       }
 
       private void RaiseQuoteEvent(ShimTick t, MarketDataType side)
@@ -1053,8 +1217,13 @@ namespace QuantroLean.NinjaShim
          if (isBid) _rtBidSeen = true; else _rtAskSeen = true;
          var ev = new MarketDataEventArgs
          {
-            Time = t.Ts, Price = isBid ? t.Bid : t.Ask, Volume = Math.Max(0, isBid ? t.BidSize : t.AskSize),
-            Bid = _rtBidSeen ? t.Bid : double.MinValue, Ask = _rtAskSeen ? t.Ask : double.MinValue,
+            Time = ScriptTime(t.Ts), Price = isBid ? t.Bid : t.Ask, Volume = Math.Max(0, isBid ? t.BidSize : t.AskSize),
+            // [QUOTE-ROW-EVENTS] a Bid above the book's ask shows that price as ask, an Ask below the book's bid shows it
+            // as bid - for this event only, the book keeps its side (as LastEventBook for a trade). Measured on the
+            // platform's market replay (MNQ 03-26, 07.01.2026, three probes): 322 of 322, 4,081 of 4,084 (the 3 are the
+            // first lines of a print window) and 9,467 of 9,467 Bid / Ask events.
+            Bid = !_rtBidSeen ? double.MinValue : isBid ? t.Bid : Math.Min(t.Bid, t.Ask),
+            Ask = !_rtAskSeen ? double.MinValue : isBid ? Math.Max(t.Ask, t.Bid) : t.Ask,
             MarketDataType = side,
          };
          QuoteRowEventsRaised++;
@@ -1072,6 +1241,91 @@ namespace QuantroLean.NinjaShim
             catch (Exception ex) { LogShimError(ns, isBid ? "OnMarketData(Bid)" : "OnMarketData(Ask)", ex); }
             if (onEachTick) ns.IsFirstTickOfBar = false;
          }
+      }
+
+      /// <summary>[PAUSE-QUOTES] True: the host hands the rows stamped while the exchange is closed (the daily pause of a
+      /// futures session, 17:00-18:00 New York for the CME index futures) to PumpPauseTick, and the strategy sees them in
+      /// OnMarketData; the fill engine never does. Measured on the platform's market replay (MNQ 03-26, 07.01.2026, Tick
+      /// Replay, unmanaged probe): the strategy received 11 Bid and 4 Ask events inside the pause, no Last, the book
+      /// locked and crossed at times; nothing filled inside the pause; a market order submitted there filled on the first
+      /// trade after the 18:00 reopen (the opening print), a buy limit at its limit on the first trade that reached it,
+      /// and a buy limit submitted before the pause on the first trade at its price after the reopen. Default false: the
+      /// host gets no such rows (Lean's market hours drop them), as before.</summary>
+      public bool PauseQuotes { get; internal set; } = false;
+      public long PauseRows { get; private set; }
+      public long PauseCallsHeld { get; private set; }
+      private bool _inPause;                                  // dispatching a pause row to the strategies
+      private readonly List<Action> _pauseHeld = new List<Action>();
+
+      /// <summary>[PAUSE-QUOTES] One row stamped while the exchange is closed: its Bid / Ask (and a Last of a trade row)
+      /// to the strategies' OnMarketData under the same rules as a session row with QuoteRowStrategyEvents, nothing else -
+      /// no bar, no fill check, no position update. The book and the last price the fill engine works with stay those of
+      /// the last session row: they are the row's only while the strategies run, so GetCurrentBid / GetCurrentAsk answer
+      /// with the pause book there. A market call the strategies make meanwhile is held (EnqueuePendingEntry,
+      /// ExitLong / ExitShort, CloseUnmanagedAtMarket) and runs at the first session trade (ReleasePauseHeld).</summary>
+      public void PumpPauseTick(ShimTick t)
+      {
+         if (!PauseQuotes)
+            throw new InvalidOperationException("[PAUSE-QUOTES] a pause row reached the shim with PauseQuotes off.");
+         if (!QuoteRowStrategyEvents)
+            throw new InvalidOperationException("[PAUSE-QUOTES] needs QuoteRowStrategyEvents (data with every L1 row): the "
+               + "pause rows reach the strategies as the quote row events of the session do.");
+         if (Nt8SecondGrid)
+            throw new InvalidOperationException("[PAUSE-QUOTES] is not built for the second grid.");
+         bool hasPrice = t.Price > 0, hasBbo = t.Bid > 0 && t.Ask > 0;
+         if (!hasPrice && !hasBbo) return;
+         PauseRows++;
+         double bid = LastBid, ask = LastAsk, last = LastPrice;
+         Now = t.Ts;
+         if (hasBbo) { LastBid = t.Bid; LastAsk = t.Ask; }
+         if (hasPrice && t.IsLast) LastPrice = t.Price;
+         _inPause = true;
+         try
+         {
+            if (!hasPrice) RaiseQuoteRowEvents(t);
+            else if (t.IsLast && !SeriesWarmup && _warmupGateOpen && QuoteEventsNow)
+            {
+               // a trade while the exchange is closed (none in the measured pause): its Last event with the book as
+               // the session's Last events carry it
+               LastEventBook(t.Price, out double pb, out double pa);
+               var ev = new MarketDataEventArgs
+               {
+                  Time = ScriptTime(t.Ts), Price = t.Price, Bid = pb, Ask = pa,
+                  Volume = t.Volume, MarketDataType = MarketDataType.Last,
+               };
+               foreach (var ns in _hosted)
+               {
+                  try { ns.DispatchMarketData(ev); }
+                  catch (Exception ex) { LogShimError(ns, "OnMarketData(Last, pause)", ex); }
+               }
+            }
+         }
+         finally
+         {
+            _inPause = false;
+            LastBid = bid; LastAsk = ask; LastPrice = last;
+         }
+      }
+
+      /// <summary>[PAUSE-QUOTES] Holds a market call made while a pause row is dispatched; ReleasePauseHeld runs it at the
+      /// first session trade, with that trade's time and book.</summary>
+      private bool HoldInPause(Action call)
+      {
+         if (!_inPause) return false;
+         _pauseHeld.Add(call);
+         PauseCallsHeld++;
+         return true;
+      }
+
+      private bool _releasingPause;   // the held market exits run now and fill at the trade's price
+
+      private void ReleasePauseHeld()
+      {
+         var calls = _pauseHeld.ToArray();
+         _pauseHeld.Clear();
+         _releasingPause = true;
+         try { foreach (var call in calls) call(); }
+         finally { _releasingPause = false; }
       }
 
       /// <summary>[LIMIT-QUEUE] The queue rule for a resting limit at L (see Nt8LimitQueue) - ONE place for the targets and
@@ -1194,7 +1448,7 @@ namespace QuantroLean.NinjaShim
       /// — a tick without a book must not book a price of 0.</summary>
       private double FillPx(bool isBuy)
       {
-         if (!FillAtBbo) return LastPrice;
+         if (!FillAtBbo || _releasingPause) return LastPrice;   // [PAUSE-QUOTES] a market exit of the pause: the print
          var px = isBuy ? LastAsk : LastBid;
          return px > 0 ? px : LastPrice;
       }
@@ -1289,7 +1543,7 @@ namespace QuantroLean.NinjaShim
          bool noBook = QuoteEventsNow;   // [QUOTE-ROW-EVENTS] the platform's DailyVolume event carries no book there
          var daily = new MarketDataEventArgs
          {
-            Time = t.Ts, Price = 0, Bid = noBook ? double.MinValue : t.Bid, Ask = noBook ? double.MinValue : t.Ask,
+            Time = ScriptTime(t.Ts), Price = 0, Bid = noBook ? double.MinValue : t.Bid, Ask = noBook ? double.MinValue : t.Ask,
             Volume = _sessionVolume, MarketDataType = MarketDataType.DailyVolume,
          };
          int formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
@@ -1427,6 +1681,7 @@ namespace QuantroLean.NinjaShim
 
          if (DiscardNonTradeTicks && !t.IsLast) return;
 
+         if (_pauseHeld.Count > 0 && t.IsLast) ReleasePauseHeld();   // [PAUSE-QUOTES] the market calls of the pause, at this trade
          FinalisePendingEntries(t);
          if (_closedStrategies.Count > 0 && _openPositions.Count > 0) CloseClosedStrategyPositions(t);   // [CLOSE-STRATEGY]
 
@@ -1469,7 +1724,7 @@ namespace QuantroLean.NinjaShim
                _lastBidEvent = t.Bid;
                var bev = new MarketDataEventArgs
                {
-                  Time = t.Ts, Price = t.Bid, Bid = t.Bid, Ask = t.Ask,
+                  Time = ScriptTime(t.Ts), Price = t.Bid, Bid = t.Bid, Ask = t.Ask,
                   Volume = 0, MarketDataType = MarketDataType.Bid,
                };
                foreach (var ns in _hosted)
@@ -1483,7 +1738,7 @@ namespace QuantroLean.NinjaShim
                _lastAskEvent = t.Ask;
                var aev = new MarketDataEventArgs
                {
-                  Time = t.Ts, Price = t.Ask, Bid = t.Bid, Ask = t.Ask,
+                  Time = ScriptTime(t.Ts), Price = t.Ask, Bid = t.Bid, Ask = t.Ask,
                   Volume = 0, MarketDataType = MarketDataType.Ask,
                };
                foreach (var ns in _hosted)
@@ -1493,11 +1748,11 @@ namespace QuantroLean.NinjaShim
                }
             }
          }
-         bool noBookInLast = QuoteEventsNow;   // [QUOTE-ROW-EVENTS] the platform's Last event carries no book there
+         double lastBid = t.Bid, lastAsk = t.Ask;
+         if (QuoteEventsNow) LastEventBook(t.Price, out lastBid, out lastAsk);   // [QUOTE-ROW-EVENTS] the events' book
          var mev = new MarketDataEventArgs
          {
-            Time = t.Ts, Price = t.Price,
-            Bid = noBookInLast ? double.MinValue : t.Bid, Ask = noBookInLast ? double.MinValue : t.Ask,
+            Time = ScriptTime(t.Ts), Price = t.Price, Bid = lastBid, Ask = lastAsk,
             Volume = t.Volume, MarketDataType = MarketDataType.Last,
          };
          if (!SeriesWarmup && _warmupGateOpen && !Nt8TickReplayOrder)   // [TICK-REPLAY-ORDER] there: after the bars
@@ -2872,6 +3127,7 @@ namespace QuantroLean.NinjaShim
       private bool EntryBlocked(NinjaScriptBase from, bool isLong, string sig)
       {
          if (SeriesWarmup) { WarmupEntriesRefused++; return true; }
+         if (_netEntry) return false;   // [UNMANAGED-NET] EntriesPerDirection does not limit unmanaged orders
          int perDirection = 1;
          var handling = NinjaTrader.NinjaScript.EntryHandling.AllEntries;
          if (from is NinjaTrader.NinjaScript.Strategies.Strategy st)
@@ -2897,6 +3153,7 @@ namespace QuantroLean.NinjaShim
       /// market order named "Close position", then enters (the reversal of EnterLong / EnterShort).</summary>
       private void CloseOpposite(NinjaScriptBase from, int bip, bool enteringLong, double price = double.NaN)
       {
+         if (_netEntry) return;   // [UNMANAGED-NET] the fill nets the position (NetFillAgainst), it is not reversed
          var opposite = new List<ShimPosition>();
          foreach (var p in _openPositions.Values)
             if (p.IsLong != enteringLong) opposite.Add(p);
@@ -3029,6 +3286,7 @@ namespace QuantroLean.NinjaShim
             OrderState = OrderState.Working,
          };
          _lastEnqueuedEntry.NtOrder = ntOrder;   // the fill updates the strategy's own order object
+         if (_netEntry) NetEntryPrepare(from, ntOrder);   // [UNMANAGED-NET]
          ManagedEntrySubmitted(from, ntOrder);   // [MANAGED-ORDER-EVENTS]
          RoutedFillPrice = EntryFillPrice(_lastEnqueuedEntry, null);   // [MIRROR-FILLS]
          OrderRouter?.MarketLong(qty, label);
@@ -3057,6 +3315,7 @@ namespace QuantroLean.NinjaShim
             OrderState = OrderState.Working,
          };
          _lastEnqueuedEntry.NtOrder = ntOrder;   // the fill updates the strategy's own order object
+         if (_netEntry) NetEntryPrepare(from, ntOrder);   // [UNMANAGED-NET]
          ManagedEntrySubmitted(from, ntOrder);   // [MANAGED-ORDER-EVENTS]
          // Entry MarketOrder only. SL/TP via CheckOpenPositionsExit
          // tick-check — see EnterLong comment.
@@ -3124,7 +3383,9 @@ namespace QuantroLean.NinjaShim
             SubmitPrice = LastPrice,
             SubmitGridBid = GridBid,   // see Nt8SecondGridEntryAtGridBook
             SubmitGridAsk = GridAsk,
+            HeldFromPause = _inPause,  // [PAUSE-QUOTES]
          };
+         if (_inPause) PauseCallsHeld++;
          if (_pendingProtection.TryGetValue(label, out var pp))
          {
             entry.Protection    = pp;   // NT8: the values stay for the next entry of this name as well
@@ -3176,14 +3437,18 @@ namespace QuantroLean.NinjaShim
                + p.SubmitTs.ToString("yyyy-MM-dd HH:mm:ss.fff") + " without a grid book (GridBid/GridAsk "
                + p.SubmitGridBid + "/" + p.SubmitGridAsk + ") - no fill price. No fallback.");
          }
-         if (FillAtNextTick && t == null) return double.NaN;
+         // [PAUSE-QUOTES] a market entry of the pause fills at the first trade of the session, at its price (the opening
+         // print on the platform's market replay, MNQ 07.01.2026: filled at 18:00:00.034 at the print, not at the book)
+         if (p.HeldFromPause) return t == null ? double.NaN : t.Price;
+         bool atTick = FillAtNextTick;
+         if (atTick && t == null) return double.NaN;
          // [FILL-AT-BBO] Entry on the buy side for a long, on the sell side for a short. The submit tick's BBO is
          // carried along in the pending record (SubmitBid/SubmitAsk), so no falling back to the CURRENT tick - the
          // fill belongs to the submit moment.
-         double fillPrice = FillAtNextTick ? t.Price : p.SubmitPrice;
+         double fillPrice = atTick ? t.Price : p.SubmitPrice;
          if (FillAtBbo)
          {
-            var bbo = FillAtNextTick ? (p.IsLong ? t.Ask : t.Bid)
+            var bbo = atTick ? (p.IsLong ? t.Ask : t.Bid)
                                      : (p.IsLong ? p.SubmitAsk : p.SubmitBid);
             if (bbo > 0) fillPrice = bbo;
          }
@@ -3200,9 +3465,26 @@ namespace QuantroLean.NinjaShim
          {
             // [NT8-SECOND-GRID] a market entry is working from the next whole second - not before
             if (OrderActivationInUse && t.Ts < p.ActiveTs) { _pendingEntries.Enqueue(p); continue; }
-            DateTime fillTs    = FillAtNextTick ? t.Ts : p.SubmitTs;
+            // [PAUSE-QUOTES] an entry of the pause waits for the first trade of the session
+            if (p.HeldFromPause && (_inPause || t == null || !t.IsLast)) { _pendingEntries.Enqueue(p); continue; }
+            DateTime fillTs    = FillAtNextTick || p.HeldFromPause ? t.Ts : p.SubmitTs;
             double fillPrice = EntryFillPrice(p, t);
             if (Nt8SecondGrid && Nt8SecondGridEntryAtGridBook) fillTs = p.SubmitTs;   // see EntryFillPrice
+            int orderQty = p.Quantity;
+            if (UnmanagedNetPosition && UnmanagedNt8Events && p.RaiseOrderEvents && p.NtOrder != null)
+            {
+               // [UNMANAGED-NET] the entry closes an open position against it first
+               int rest = NetFillAgainst(p.Owner, p.Bip, p.IsLong, p.Quantity, p.NtOrder, fillPrice);
+               if (rest == 0)
+               {
+                  bool mpChangedN = SyncHostedPositionFields(out int netN, out double lastEntryN, out var newMpN);
+                  FireOrderUpdate(p.Owner, p.NtOrder, OrderState.Filled, fillPrice, orderQty);
+                  FireLimitExecution(p.Owner, p.NtOrder, fillPrice, orderQty, p.IsLong, isExit: true, idSuffix: "_net");
+                  if (mpChangedN) RaiseHostedPositionUpdates(netN, lastEntryN, newMpN);
+                  continue;
+               }
+               p.Quantity = rest;   // the lot opens with the rest
+            }
             var pos = new ShimPosition
             {
                SignalName   = p.SignalName,
@@ -3236,8 +3518,8 @@ namespace QuantroLean.NinjaShim
                // OnOrderUpdate(Filled), ONE ledger execution at the ledger fill
                // price (not the engine mirror's), then OnPositionUpdate.
                bool mpChanged = SyncHostedPositionFields(out int net, out double lastEntry, out var newMp);
-               FireOrderUpdate(p.Owner, p.NtOrder, OrderState.Filled, fillPrice, p.Quantity);
-               FireLimitExecution(p.Owner, p.NtOrder, fillPrice, p.Quantity, p.IsLong);
+               FireOrderUpdate(p.Owner, p.NtOrder, OrderState.Filled, fillPrice, orderQty);
+               FireLimitExecution(p.Owner, p.NtOrder, fillPrice, orderQty, p.IsLong);   // [UNMANAGED-NET] one execution
                if (mpChanged) RaiseHostedPositionUpdates(net, lastEntry, newMp);
                continue;
             }
@@ -3417,6 +3699,12 @@ namespace QuantroLean.NinjaShim
             Time        = ScriptTime(Now),
             IsLiveUntilCancelled = raiseOrderEvents || liveUntilCancelled,
          };
+         if (_netEntry)   // [UNMANAGED-NET] the strategy's action and name from the first order event on (a Sell stays a Sell)
+         {
+            ntOrder.OrderAction = _netEntryAction;
+            if (!string.IsNullOrEmpty(_netEntryName)) ntOrder.Name = _netEntryName;
+            _netEntryOrders.Add(ntOrder);
+         }
          if (isStop && RejectStopEntryIfThroughMarket(from, ntOrder, isLong, limitPrice)) return ntOrder;
          var pl = new PendingLimit
          {
@@ -3604,6 +3892,27 @@ namespace QuantroLean.NinjaShim
       {
          // the managed approach reverses: an entry against an open position closes it when the entry fills
          if (!pl.RaiseOrderEvents) CloseOpposite(pl.Owner, 0, enteringLong: pl.IsLong, price: fillPx);
+         int orderQty = pl.Quantity;
+         if (UnmanagedNetPosition && UnmanagedNt8Events && pl.RaiseOrderEvents)
+         {
+            // [UNMANAGED-NET] the entry closes an open position against it first
+            int rest = NetFillAgainst(pl.Owner, pl.Bip, pl.IsLong, pl.Quantity, pl.NtOrder, fillPx);
+            if (rest == 0)
+            {
+               pl.NtOrder.OrderState = OrderState.Filled;
+               pl.NtOrder.AverageFillPrice = fillPx;
+               pl.NtOrder.Filled = orderQty;
+               RoutedFillPrice = fillPx;   // [MIRROR-FILLS] the engine gets the whole order, it nets it
+               OrderRouter?.LimitEntryFilled(orderQty, pl.IsLong, pl.SignalName);
+               bool mpChangedN = SyncHostedPositionFields(out int netN, out double lastEntryN, out var newMpN);
+               FireOrderUpdate(pl.Owner, pl.NtOrder, OrderState.Filled, fillPx, orderQty);
+               FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, orderQty, pl.IsLong, isExit: true, idSuffix: "_net");
+               if (mpChangedN) RaiseHostedPositionUpdates(netN, lastEntryN, newMpN);
+               CancelOcoSiblings(pl.NtOrder, "oco: " + pl.SignalName + " filled");   // [OCO-ENTRIES]
+               return;
+            }
+            pl.Quantity = rest;   // the lot opens with the rest
+         }
          var pos = new ShimPosition
          {
             SignalName   = pl.SignalName,
@@ -3624,22 +3933,22 @@ namespace QuantroLean.NinjaShim
 
          pl.NtOrder.OrderState       = OrderState.Filled;
          pl.NtOrder.AverageFillPrice = fillPx;
-         pl.NtOrder.Filled           = pl.Quantity;
+         pl.NtOrder.Filled           = orderQty;   // [UNMANAGED-NET] the whole order (= pl.Quantity without netting)
          // [ROUTE-ENTRY-FIRST] The engine gets the entry before the strategy hears of the fill: a strategy that exits at
          // the market from OnOrderUpdate / OnExecutionUpdate (an exit when the price is already beyond its stop) would
          // otherwise reach the engine first and open the opposite position there (measured 18.12.2026: ScalpingRatio's
          // long entries showed in the engine's trade list as short trades). Market entries are routed when they are
          // submitted, so they were in order already.
          RoutedFillPrice = fillPx;   // [MIRROR-FILLS]
-         OrderRouter?.LimitEntryFilled(pl.Quantity, pl.IsLong, pl.SignalName);
+         OrderRouter?.LimitEntryFilled(orderQty, pl.IsLong, pl.SignalName);   // [UNMANAGED-NET] the engine nets it
          if (UnmanagedNt8Events && pl.RaiseOrderEvents)
          {
             // [NT8-UNMANAGED] NT8's order of events for an unmanaged limit
             // fill: Position already reflects the fill, OnOrderUpdate(Filled)
             // on the strategy's own Order, ONE execution, then OnPositionUpdate.
             bool mpChanged = SyncHostedPositionFields(out int net, out double lastEntry, out var newMp);
-            FireOrderUpdate(pl.Owner, pl.NtOrder, OrderState.Filled, fillPx, pl.Quantity);
-            FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, pl.Quantity, pl.IsLong);
+            FireOrderUpdate(pl.Owner, pl.NtOrder, OrderState.Filled, fillPx, orderQty);
+            FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, orderQty, pl.IsLong);   // [UNMANAGED-NET] one execution
             if (mpChanged) RaiseHostedPositionUpdates(net, lastEntry, newMp);
             CancelOcoSiblings(pl.NtOrder, "oco: " + pl.SignalName + " filled");   // [OCO-ENTRIES]
             return;
@@ -3662,8 +3971,10 @@ namespace QuantroLean.NinjaShim
          SyncHostedPositions();
       }
 
+      /// <summary>One execution of `o` (an entry by default; [UNMANAGED-NET] also the closing part of a netted order, with
+      /// isExit and an execution id of its own). marketPosition is the execution's side, as the platform reports it.</summary>
       private void FireLimitExecution(NinjaScriptBase owner, Order o, double price,
-                                      int qty, bool isLong)
+                                      int qty, bool isLong, bool isExit = false, string idSuffix = "_lim")
       {
          var strat = owner as NinjaTrader.NinjaScript.Strategies.Strategy;
          if (strat == null)
@@ -3674,11 +3985,11 @@ namespace QuantroLean.NinjaShim
                          : NinjaTrader.Cbi.MarketPosition.Short;
          var exec = new NinjaTrader.Cbi.Execution
          {
-            ExecutionId = o.Name + "_lim",
+            ExecutionId = o.Name + idSuffix,
             Order = o, Price = price, Quantity = qty, Time = ScriptTime(Now),
             MarketPosition = mp, Instrument = DefaultInstrument,
             Name = o.Name, OrderAction = o.OrderAction,
-            IsEntry = true, IsExit = false,
+            IsEntry = !isExit, IsExit = isExit,
          };
          try
          {
@@ -3766,6 +4077,7 @@ namespace QuantroLean.NinjaShim
 
       private void CloseUnmanagedAtMarket(NinjaScriptBase from, bool exitsLong, Order order)
       {
+         if (HoldInPause(() => CloseUnmanagedAtMarket(from, exitsLong, order))) return;   // [PAUSE-QUOTES] same order object
          var label = FindOpenSignal(isLong: exitsLong);
          if (label.Length == 0 || !_openPositions.TryGetValue(label, out var pos))
          {
@@ -3810,6 +4122,9 @@ namespace QuantroLean.NinjaShim
       public Order ExitLong(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
          if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
+         if (double.IsNaN(price) && HoldInPause(() => ExitLong(from, bip, qty, sig, fes, price)))   // [PAUSE-QUOTES]
+            return new Order { OrderAction = OrderAction.Sell, Quantity = qty, SignalName = sig, FromEntrySignal = fes,
+                               OrderState = OrderState.Working };
          if (string.IsNullOrEmpty(fes) && FindOpenSignal(isLong: true).Length > 0)
          {
             // NT8: an exit without fromEntrySignal closes the whole long position, every entry of it
@@ -3874,6 +4189,9 @@ namespace QuantroLean.NinjaShim
       public Order ExitShort(NinjaScriptBase from, int bip, int qty, string sig, string fes, double price = double.NaN)
       {
          if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
+         if (double.IsNaN(price) && HoldInPause(() => ExitShort(from, bip, qty, sig, fes, price)))   // [PAUSE-QUOTES]
+            return new Order { OrderAction = OrderAction.BuyToCover, Quantity = qty, SignalName = sig, FromEntrySignal = fes,
+                               OrderState = OrderState.Working };
          if (string.IsNullOrEmpty(fes) && FindOpenSignal(isLong: false).Length > 0)
          {
             // NT8: an exit without fromEntrySignal closes the whole short position, every entry of it
@@ -4095,7 +4413,7 @@ namespace QuantroLean.NinjaShim
             if (ReferenceEquals(pos.StopOrder, order))   { pos.StopLossPx = pos.IsLong ? -FAR_PRICE : FAR_PRICE; pos.StopOrder = null; pos.PendingStopPx = double.NaN; matched = true; legOwner = pos.Owner; }
             if (ReferenceEquals(pos.TargetOrder, order)) { pos.TakeProfitPx = pos.IsLong ? FAR_PRICE : -FAR_PRICE; pos.TargetOrder = null; pos.PendingTargetPx = double.NaN; matched = true; legOwner = pos.Owner; }
          }
-         if (!matched)
+         if (!matched && !_netEntryOrders.Contains(order))   // [UNMANAGED-NET] a net entry's Sell is no exit
          {
             bool exitsLong = order.OrderAction == OrderAction.Sell;
             bool exitsShort = order.OrderAction == OrderAction.BuyToCover;
@@ -4200,7 +4518,7 @@ namespace QuantroLean.NinjaShim
             }
             if (ReferenceEquals(pos.TargetOrder, order)) { ApplyTargetChange(pos, limit); matched = true; }
          }
-         if (!matched)
+         if (!matched && !_netEntryOrders.Contains(order))   // [UNMANAGED-NET] a net entry's Sell is no exit
          {
             bool exitsLong = order.OrderAction == OrderAction.Sell;
             bool exitsShort = order.OrderAction == OrderAction.BuyToCover;
@@ -4360,6 +4678,45 @@ namespace QuantroLean.NinjaShim
          var order = new Order { OrderAction = action, OrderType = type, Quantity = qty,
                                  LimitPrice = limit, StopPrice = stop, Oco = oco, SignalName = sig,
                                  Name = sig, OrderState = OrderState.Working };
+
+         bool net = UnmanagedNetPosition && UnmanagedNt8Events;   // [UNMANAGED-NET]
+         if (net && type == OrderType.Market)
+            return SubmitUnmanagedNetMarket(from, bip, action == OrderAction.Buy || action == OrderAction.BuyToCover,
+                                            qty, sig, order);
+         if (net && ((action == OrderAction.Sell && FindOpenSignal(isLong: true).Length == 0)
+                     || (action == OrderAction.BuyToCover && FindOpenSignal(isLong: false).Length == 0)))
+            action = action == OrderAction.Sell ? OrderAction.SellShort : OrderAction.Buy;   // no position to close: an entry
+         if (net && (action == OrderAction.Buy || action == OrderAction.SellShort))
+         {
+            var label = NetLabel(sig, action == OrderAction.Buy ? "long_" : "short_");
+            Order priced = null;
+            _netEntry = true;
+            _netEntryName = sig;
+            _netEntryAction = order.OrderAction;
+            try
+            {
+               bool buy = action == OrderAction.Buy;
+               if (type == OrderType.Limit)
+                  priced = EnterLimitImpl(from, qty, limit, buy, label, oco: oco, raiseOrderEvents: true, bip: bip);
+               else if (type == OrderType.MIT)
+                  priced = SubmitMit(from, bip, qty, stop, buy, label, liveUntilCancelled: true, oco: oco, raiseOrderEvents: true);
+               else if (type == OrderType.StopMarket || type == OrderType.Stop)
+                  priced = EnterLimitImpl(from, qty, stop, buy, label, oco: oco, raiseOrderEvents: true, isStop: true, bip: bip);
+               else if (type == OrderType.StopLimit)
+                  priced = EnterLimitImpl(from, qty, stop, buy, label, oco: oco, raiseOrderEvents: true, isStop: true, bip: bip,
+                                          stopLimitPx: limit);
+            }
+            finally { _netEntry = false; _netEntryName = null; }
+            if (priced != null)
+            {
+               if (!string.IsNullOrEmpty(sig)) priced.Name = sig;   // unmanaged: Name == signalName
+               priced.OrderAction = order.OrderAction;               // the strategy's action (a Sell stays a Sell)
+               return priced;
+            }
+            if (type == OrderType.Limit || type == OrderType.MIT || type == OrderType.StopMarket || type == OrderType.Stop
+                || type == OrderType.StopLimit)
+               return null;
+         }
 
          if (action == OrderAction.Buy || action == OrderAction.SellShort)
          {
