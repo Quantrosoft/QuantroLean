@@ -36,9 +36,9 @@ file> holds the header files of the script's own repository it includes.
 with "[ZHOST][LOOKBACK-RERUN] lookback N"; the worker then runs it again with min-lookback N (at most 3 times).
 
 Result: status ok / error / refused / no_strategy, trades, orders, net, the equity drawdown and statistics from Lean's
-result (the same evaluation as run_lean.py), the closed trades with --trades, the daily equity with --equity
-(equity_ZorroStrategy.csv), the assets, those without data (assets_missing), the bar period, the lookback, the script's
-trade count and the shim's notes. An error names its stage (translate, compile, data, quit, initialize, runtime,
+result (the same evaluation as run_lean.py), the closed trades with --trades, the daily equity of the period with
+--equity (equity_ZorroStrategy.csv), the assets, those without data (assets_missing), the bar period, the lookback, the
+script's trade count and the shim's notes. An error names its stage (translate, compile, data, quit, initialize, runtime,
 timeout) and where it lies (translator, missing-module - a header of the script's repository -, strategy, shim, lean,
 data). What a backtest without the platform cannot do (a trained model, option chains, the network, a DLL of the
 script) is refused before it runs."""
@@ -166,7 +166,8 @@ def evaluate(res: dict, out_dir: Path, args) -> dict:
         path = out_dir.parent / res.get("equity_file", "-")
         if path.exists():
             head, *rows = path.read_text(encoding="utf-8").splitlines()
-            rows = [(d, float(v) - shift) for d, v in (r.split(",") for r in rows)]
+            # [EQUITY-FROM-START] without the days of the lookback, on which nothing can trade
+            rows = [(d, float(v) - shift) for d, v in (r.split(",") for r in rows) if d >= args.period_start]
             path.write_text("\n".join([head] + [f"{d},{v:.2f}" for d, v in rows]) + "\n", encoding="utf-8", newline="\n")
     log = read_log(out_dir)
     m = ASSETS.search(log)
@@ -229,6 +230,7 @@ def main():
     if args.reparse:
         if path.exists():
             out = json.loads(path.read_text(encoding="utf-8"))
+            args.period_start, args.period_end = out["period"]
             old = (out.get("results") or [None])[0]
             if old and (rd / f"out_{CLS}").is_dir():
                 res = {"class": CLS, "status": "error", "exit": old.get("exit"), "seconds": old.get("seconds")}
