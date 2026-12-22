@@ -39,7 +39,8 @@ namespace QuantroLean.Tools.NinjaCorpus
             if (args.Length > 0 && args[0] == "run")
                 return LeanCorpus.Program.RunBacktest(args.Skip(1).ToArray());
             Console.Error.WriteLine("usage: NinjaCorpus compile --file <strategy.cs> --out <algorithm.dll> --report <compile.json> " +
-                                    "[--nt8-custom <NinjaTrader 8 bin\\Custom>] [--stock-cache <stock.json>]");
+                                    "[--nt8-custom <NinjaTrader 8 bin\\Custom>] [--stock-cache <stock.json>] " +
+                                    "[--deps <folder>] [--platform nt8|nt7]");
             Console.Error.WriteLine("       NinjaCorpus run --config <lean config.json> [--corpus <run settings.json>] [--<key> <value> ...]");
             return 2;
         }

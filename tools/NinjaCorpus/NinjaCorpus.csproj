@@ -69,6 +69,8 @@
     <None Include="..\..\src\NinjaShim\**\*.cs" Exclude="..\..\src\NinjaShim\bin\**;..\..\src\NinjaShim\obj\**"
           Link="ninja_src\NinjaShim\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\NinjaHost\*.cs" Link="ninja_src\NinjaHost\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- the NinjaTrader 7 layer on the shim: compiled in for NinjaTrader 7 files only -->
+    <None Include="..\..\src\Ninja7Shim\*.cs" Link="ninja7_src\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- Lean's configuration, as the launcher has it -->
     <None Include="..\..\src\Lean\QuantroLeanLauncher\config.json" Link="config.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Algorithms\QuantroLeanAlgo.Python\AlgorithmImports.py" Link="AlgorithmImports.py" CopyToOutputDirectory="PreserveNewest" />

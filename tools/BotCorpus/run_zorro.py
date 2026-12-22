@@ -146,7 +146,7 @@ def run_once(args, lookback: int) -> dict:
         res["stage"] = "timeout"
     res["seconds"] = round(time.time() - t0, 1)
     run_lean.sandbox_done(res, sandbox, args.keep_sandbox)
-    return evaluate(res, out_dir, args)
+    return run_lean.slim(evaluate(res, out_dir, args), CLS, out_dir, args)
 
 
 def read_log(out_dir: Path) -> str:
@@ -216,6 +216,9 @@ def arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--param", action="append", metavar="NAME=VALUE", help="a parameter of the host (repeatable)")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a script wrote (out_ZorroStrategy/sandbox_fs); by default only count and size")
+    ap.add_argument("--slim", action="store_true",
+                    help="after the evaluation keep only the figures of a run: Lean's result files and its second log go, "
+                         "a long lean.log keeps its two ends [SLIM]")
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (log and Lean result files) without running anything")
     return ap
@@ -232,7 +235,7 @@ def main():
             out = json.loads(path.read_text(encoding="utf-8"))
             args.period_start, args.period_end = out["period"]
             old = (out.get("results") or [None])[0]
-            if old and (rd / f"out_{CLS}").is_dir():
+            if old and not old.get("slim") and (rd / f"out_{CLS}").is_dir():   # [SLIM] its files are gone
                 res = {"class": CLS, "status": "error", "exit": old.get("exit"), "seconds": old.get("seconds")}
                 if old.get("stage") == "timeout" or (old.get("error") or {}).get("type") == "Timeout":
                     res["stage"] = "timeout"

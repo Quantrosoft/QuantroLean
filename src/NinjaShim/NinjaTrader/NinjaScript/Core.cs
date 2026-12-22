@@ -330,9 +330,14 @@ namespace NinjaTrader.NinjaScript
          QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();   // [SCRIPT-DISPATCHER]
       }
 
+      /// <summary>Whether the script hears of the bar being processed; a script layer that holds OnBarUpdate back until
+      /// enough bars are there overrides it.</summary>
+      internal virtual bool BarUpdateDue => true;
+
       internal void DispatchBarUpdate()
       {
          if (State == State.Terminated) return;   // [CLOSE-STRATEGY] a strategy that closed itself gets no more bars
+         if (!BarUpdateDue) return;
          _runtime?.NotifyBarUpdateCalled(this);
          if (this is StrategyBase strategy && strategy.Account != null)   // [ACCOUNT-VALUES]
             QuantroLean.NinjaShim.Hosting.ShimAccountValues.For(strategy.Account).BarUpdate();

@@ -575,8 +575,8 @@ SPX500USD and NAS100USD (CFD, quote bars). A C# file is compiled by `LeanCorpus 
 (`File`, `Directory`, `FileInfo`, `DirectoryInfo`, `StreamWriter`, `StreamReader`, `FileStream`, `FileSystemWatcher`)
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
 lands below `out_<class>/sandbox_fs` of the run, which starts empty (the result keeps the count and size of the files,
-`--keep-sandbox` the files). A file that reaches the network, processes or native code is refused, not run. A Python
-file runs behind `quantrolean_shims/sandbox.py`. `run_lean.py --deps <folder>` [CS-DEPS] hands `LeanCorpus compile` the
+`--keep-sandbox` the files). A file that reaches the network, processes or native code is refused, not run; a `using`
+of such a namespace that the file does not need refuses nothing [UNUSED-USING]. A Python file runs behind `quantrolean_shims/sandbox.py`. `run_lean.py --deps <folder>` [CS-DEPS] hands `LeanCorpus compile` the
 .cs files of a C# file's own repository that declare types it uses (`<folder>/<sha256>/`, written outside the
 repository); they compile into the same assembly, one that clashes or does not compile stays out
 (`compile.deps_dropped`), and only the corpus file's own algorithm classes run.
@@ -590,7 +590,9 @@ option price model names of older Lean versions (`OptionPriceModels.CrankNicolso
 `asynchronous` position to `tag` (not `Liquidate`, which has a virtual overload). With `--modules`, a repository module
 that the refusal rules stop stays out of the run (`modules_dropped` in `result.json`) [DROP-REFUSED-MODULES]; a file
 is refused only for its own text. `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
-`result.json`) and runs the test period (default 2025-12-01 to 2026-11-30).
+`result.json`) and runs the test period (default 2025-12-01 to 2026-11-30). `--slim` [SLIM] (also in `run_nt8.py`,
+`run_mc.py` and `run_zorro.py`) deletes Lean's own result files of a class once its figures are in `result.json` and
+keeps the first and last 256 KB of a longer `lean.log` (`lean_log_ends.txt`); `--reparse` leaves such a class as it is.
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)
 or an error with where it lies: `lean` (Lean API or data QuantroLean does not provide - a gap; an undefined
@@ -629,6 +631,12 @@ York time then act at the wrong size or hour. Measured on a strategy that trades
 session, on a PC six hours ahead of New York: first entries at 14:36 UTC with the plan (one minute bars, winter time).
 Runs without the new arguments are
 unchanged (four files: same trades, net and equity file).
+
+`run_nt8.py --platform nt7` runs a NinjaTrader 7 file (inventory platform `nt7`): the layer of `src/Ninja7Shim` is
+compiled in and the file is rewritten to its names. Such a run needs a `--stock-cache` of its own - the cache holds
+which stock files compile against the shim, and the layer changes that. A NinjaTrader 7 file seldom comes with the
+indicators it calls; those of the same author's other repositories can lie in its `--deps` folder like the ones of its
+own repository. What the layer does not do is listed in `src/Ninja7Shim/README.md`.
 
 `NinjaCorpus compile` builds the file with
 the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of

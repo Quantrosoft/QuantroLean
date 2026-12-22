@@ -52,6 +52,10 @@ namespace QuantroLean.Tools.NinjaCorpus
     /// that compile into the same assembly; one that does not compile, or declares a type twice, is left out (listed in
     /// <c>deps_dropped</c>), and they pass the same file sandbox and refusal rules as the corpus file. The Draw methods of NinjaTrader's
     /// stock drawing tools come in as generated stubs (see <c>DrawStubs</c>).
+    ///
+    /// <c>--platform nt7</c>: the corpus file is a NinjaTrader 7 script. The NinjaTrader 7 layer on the shim
+    /// (<c>src/Ninja7Shim</c>, shipped as <c>ninja7_src</c>) compiles in, and the corpus file and its repository files are
+    /// rewritten to its names (<see cref="Nt7Source"/>); the stock indicators are NinjaTrader 8's.
     /// </summary>
     public static class NinjaCompiler
     {
@@ -70,13 +74,25 @@ namespace QuantroLean.Tools.NinjaCorpus
             if (file == null || output == null || reportPath == null)
             {
                 Console.Error.WriteLine("usage: NinjaCorpus compile --file <strategy.cs> --out <algorithm.dll> --report <compile.json> " +
-                                        "[--nt8-custom <NinjaTrader 8 bin\\Custom>] [--stock-cache <stock.json>] [--deps <folder>]");
+                                        "[--nt8-custom <NinjaTrader 8 bin\\Custom>] [--stock-cache <stock.json>] [--deps <folder>] " +
+                                        "[--platform nt8|nt7]");
                 return 2;
             }
+            var platform = LeanCorpus.Program.Arg(args, "--platform") ?? "nt8";
+            if (platform != "nt8" && platform != "nt7")
+            {
+                Console.Error.WriteLine($"NinjaCorpus: unknown --platform {platform} (nt8 or nt7).");
+                return 2;
+            }
+            var nt7 = platform == "nt7";
             var nt8Custom = LeanCorpus.Program.Arg(args, "--nt8-custom") ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NinjaTrader 8", "bin", "Custom");
-            var options = new CSharpParseOptions(LanguageVersion.Latest, preprocessorSymbols: new[] { Define });
-            var shim = ShimTrees(options);
+            // NT7: the symbol NinjaTrader 7 itself defines, read by the generated region of its indicators
+            var options = new CSharpParseOptions(LanguageVersion.Latest,
+                preprocessorSymbols: nt7 ? new[] { Define, "NT7" } : new[] { Define });
+            var shim = ShimTrees(options, "ninja_src");
+            if (nt7)
+                shim.AddRange(ShimTrees(options, "ninja7_src"));
             var stockFiles = StockFiles(nt8Custom);
             var drawFiles = DrawFiles(nt8Custom);
             var references = CorpusCompiler.References();
@@ -92,6 +108,14 @@ namespace QuantroLean.Tools.NinjaCorpus
                     .ToDictionary(p => p, p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), options, path: p),
                         StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+            if (nt7)
+            {
+                var stockTypes = Nt7Source.StockTypes(stock.Values);
+                var declared = Nt7Source.Declared(deps.Values.Append(tree));
+                tree = Nt7Source.Rewrite(tree, declared, stockTypes);
+                foreach (var path in deps.Keys.ToList())
+                    deps[path] = Nt7Source.Rewrite(deps[path], declared, stockTypes);
+            }
             string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
             var dropped = new List<string>();
             var depsDropped = new List<string>();
@@ -193,7 +217,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                     ["message"] = d.GetMessage(),
                 })
                 .ToList();
-            var strategies = Strategies(compilation, tree);
+            var strategies = Strategies(compilation, tree, shim);
             var emitted = false;
             if (errors.Count == 0 && refused.Count == 0)
             {
@@ -270,10 +294,11 @@ namespace QuantroLean.Tools.NinjaCorpus
             return compilation;
         }
 
-        /// <summary>The NinjaShim and the Lean host, as shipped next to this tool.</summary>
-        private static List<SyntaxTree> ShimTrees(CSharpParseOptions options)
+        /// <summary>The sources shipped next to this tool in a folder: <c>ninja_src</c> = the NinjaShim and the Lean host,
+        /// <c>ninja7_src</c> = the NinjaTrader 7 layer.</summary>
+        private static List<SyntaxTree> ShimTrees(CSharpParseOptions options, string folder)
         {
-            var root = Path.Combine(AppContext.BaseDirectory, "ninja_src");
+            var root = Path.Combine(AppContext.BaseDirectory, folder);
             if (!Directory.Exists(root))
                 throw new DirectoryNotFoundException($"NinjaCorpus: the shim sources are missing ({root}).");
             return Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
@@ -550,9 +575,11 @@ namespace QuantroLean.Tools.NinjaCorpus
             return Convert.ToHexString(sha.ComputeHash(bytes));
         }
 
-        /// <summary>The strategy classes of the corpus file that the host can make, with whether another derives from it.</summary>
-        private static List<Dictionary<string, object>> Strategies(CSharpCompilation compilation, SyntaxTree tree)
+        /// <summary>The strategy classes of the corpus file that the host can make, with whether another derives from it. A
+        /// class of the shim that the file only adds members to (NinjaTrader 7's partial Strategy) is none of them.</summary>
+        private static List<Dictionary<string, object>> Strategies(CSharpCompilation compilation, SyntaxTree tree, List<SyntaxTree> shim)
         {
+            var shimTrees = new HashSet<SyntaxTree>(shim);
             var baseType = compilation.GetTypeByMetadataName("NinjaTrader.NinjaScript.Strategies.Strategy");
             if (baseType == null)
                 return new List<Dictionary<string, object>>();
@@ -563,7 +590,8 @@ namespace QuantroLean.Tools.NinjaCorpus
                 {
                     if (member is INamespaceSymbol ns)
                         Walk(ns);
-                    else if (member is INamedTypeSymbol type && type.Locations.Any(l => l.SourceTree == tree))
+                    else if (member is INamedTypeSymbol type && type.Locations.Any(l => l.SourceTree == tree)
+                             && !type.Locations.Any(l => shimTrees.Contains(l.SourceTree)))
                     {
                         all.Add(type);
                         Walk(type);

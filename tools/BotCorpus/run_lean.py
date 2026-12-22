@@ -329,7 +329,29 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
         res["stage"] = "timeout"
     res["seconds"] = round(time.time() - t0, 1)
     sandbox_done(res, sandbox, getattr(args, "keep_sandbox", False))
-    return evaluate(res, cls, out_dir, args, text)
+    return slim(evaluate(res, cls, out_dir, args, text), cls, out_dir, args)
+
+
+def slim(res: dict, cls: str, out_dir: Path, args) -> dict:
+    """[SLIM] with --slim: the raw files of an evaluated run go - Lean's result (<cls>.json), its order events and
+    <cls>-log.txt, a second copy of lean.log; a lean.log over 512 KB leaves its first and last 256 KB in
+    lean_log_ends.txt. A corpus run of 1614 files wrote 16 GB of them, 0.3 GB of it are figures, trades and equity."""
+    if not getattr(args, "slim", False):
+        return res
+    for name in (f"{cls}.json", f"{cls}-order-events.json", f"{cls}-log.txt"):
+        (out_dir / name).unlink(missing_ok=True)
+    log, keep = out_dir / "lean.log", 256 * 1024
+    size = log.stat().st_size if log.exists() else 0
+    if size > 2 * keep:
+        with open(log, "rb") as f:
+            head = f.read(keep)
+            f.seek(size - keep)
+            tail = f.read()
+        (out_dir / "lean_log_ends.txt").write_bytes(
+            f"lean.log had {size} bytes; its first and last {keep} bytes follow\n".encode() + head + b"\n\n[...]\n\n" + tail)
+        log.unlink()
+    res["slim"] = True
+    return res
 
 
 def sandbox_env(env: dict, out_dir: Path) -> Path:
@@ -424,6 +446,9 @@ def main():
                     help="C#: keep the files a class wrote (out_<class>/sandbox_fs); by default only their count and size")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--deps", default=None)  # C#: folder of repository .cs folders, one per corpus file stem [CS-DEPS]
+    ap.add_argument("--slim", action="store_true",
+                    help="after the evaluation keep only the figures of a run: Lean's result files and its second log go, "
+                         "a long lean.log keeps its two ends [SLIM]")
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
@@ -537,7 +562,7 @@ def reparse(rd: Path, args, text: str) -> None:
     for old in out.get("results") or []:
         cls = old.get("class")
         out_dir = rd / f"out_{cls}"
-        if not cls or not out_dir.is_dir():
+        if not cls or not out_dir.is_dir() or old.get("slim"):   # [SLIM] its files are gone, its figures stay
             results.append(old)
             continue
         res = {"class": cls, "status": "error", "exit": old.get("exit"), "seconds": old.get("seconds")}

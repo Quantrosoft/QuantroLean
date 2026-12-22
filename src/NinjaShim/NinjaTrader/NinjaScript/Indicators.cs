@@ -699,6 +699,7 @@ namespace NinjaTrader.NinjaScript
       public void AppendDefault()  { _buf.Add(default); _valid.Add(false); } // per-bar advance, invalid until written
       internal void Set(int barsAgo, T value)
       {
+         Sync();
          int idx = _buf.Count - 1 - barsAgo;
          if (idx >= 0 && idx < _buf.Count) { _buf[idx] = value; _valid[idx] = true; }
       }

@@ -319,10 +319,20 @@ namespace QuantroLean.Tools.LeanCorpus
 
         /// <summary>Every use of a denied namespace, type or member, every extern method and every URL literal. A
         /// member used on a sandbox object (QuantroLean.Sandbox.IO, its path confined) is not a use of the System.IO
-        /// type it inherits from.</summary>
+        /// type it inherits from. [UNUSED-USING] A using directive that brings nothing into the file (the compiler's
+        /// CS8019) is no use: what the file does use of the namespace is found where it uses it.</summary>
         internal static List<string> Refused(SyntaxTree tree, SemanticModel model)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
+            List<Microsoft.CodeAnalysis.Text.TextSpan> unusedUsings = null;
+            bool InUnusedUsing(SyntaxNode node)
+            {
+                var directive = node.FirstAncestorOrSelf<UsingDirectiveSyntax>();
+                if (directive == null)
+                    return false;
+                unusedUsings ??= model.GetDiagnostics().Where(d => d.Id == "CS8019").Select(d => d.Location.SourceSpan).ToList();
+                return unusedUsings.Any(s => s.Contains(directive.Name.Span));
+            }
             var root = tree.GetRoot();
             foreach (var node in root.DescendantNodes())
             {
@@ -355,7 +365,7 @@ namespace QuantroLean.Tools.LeanCorpus
                 if (symbol == null)
                     continue;
                 var denied = Denied(symbol);
-                if (denied != null)
+                if (denied != null && !InUnusedUsing(node))
                     found.Add($"{line}: {denied}");
             }
             return found.Take(40).ToList();

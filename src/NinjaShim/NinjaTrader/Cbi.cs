@@ -143,7 +143,7 @@ namespace NinjaTrader.Cbi
          => Amount.ToString(format, provider);
    }
 
-   public class Position
+   public partial class Position
    {
       public Instrument Instrument { get; set; }
       public MarketPosition MarketPosition { get; set; } = MarketPosition.Flat;

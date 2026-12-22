@@ -176,7 +176,7 @@ def run_once(cls: str, location: str, symbol: str, args, text: str, mbb: int) ->
         res["stage"] = "timeout"
     res["seconds"] = round(time.time() - t0, 1)
     run_lean.sandbox_done(res, sandbox, args.keep_sandbox)
-    return evaluate(res, cls, out_dir, args, text)
+    return run_lean.slim(evaluate(res, cls, out_dir, args, text), cls, out_dir, args)
 
 
 def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
@@ -210,6 +210,9 @@ def arg_parser() -> argparse.ArgumentParser:
                     help="set an [Input] of the strategy before the run (repeatable)")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a strategy wrote (out_<class>/sandbox_fs); by default only their count and size")
+    ap.add_argument("--slim", action="store_true",
+                    help="after the evaluation keep only the figures of a run: Lean's result files and its second log go, "
+                         "a long lean.log keeps its two ends [SLIM]")
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     return ap
@@ -272,7 +275,7 @@ def reparse(rd: Path, args, text: str) -> None:
     for old in out.get("results") or []:
         cls = old.get("class")
         out_dir = rd / f"out_{cls}"
-        if not cls or not out_dir.is_dir():
+        if not cls or not out_dir.is_dir() or old.get("slim"):   # [SLIM] its files are gone, its figures stay
             results.append(old)
             continue
         res = {"class": cls, "status": "error", "symbol": old.get("symbol"), "exit": old.get("exit"),

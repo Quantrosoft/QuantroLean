@@ -96,6 +96,8 @@ def compile_file(file: Path, rd: Path, args) -> dict:
         cmd += ["--nt8-custom", args.nt8_custom]
     if args.stock_cache:
         cmd += ["--stock-cache", args.stock_cache]
+    if args.platform != "nt8":
+        cmd += ["--platform", args.platform]
     deps = Path(args.deps) / file.stem if args.deps else None
     if deps is not None and deps.is_dir():
         cmd += ["--deps", str(deps)]
@@ -247,7 +249,7 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         res["stage"] = "timeout"
     res["seconds"] = round(time.time() - t0, 1)
     run_lean.sandbox_done(res, sandbox, args.keep_sandbox)
-    return evaluate(res, cls, out_dir, args, text)
+    return run_lean.slim(evaluate(res, cls, out_dir, args, text), cls, out_dir, args)
 
 
 def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
@@ -273,6 +275,8 @@ def main():
                                                / "lean_data"))
     ap.add_argument("--nt8-custom", default=None)
     ap.add_argument("--stock-cache", default=None)
+    ap.add_argument("--platform", choices=("nt8", "nt7"), default="nt8",
+                    help="the NinjaTrader the file is written for; nt7 needs a --stock-cache of its own")
     ap.add_argument("--deps", default=None)  # folder of repository file folders, one per corpus file stem
     ap.add_argument("--period-start", default="2025-12-01")
     ap.add_argument("--period-end", default="2026-11-30")
@@ -300,6 +304,9 @@ def main():
     ap.add_argument("--plan", default=None, help="csv stem;root;bars;zone;hours: futures contract, bars, zone, hours per file")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a strategy wrote (out_<class>/sandbox_fs); by default only their count and size")
+    ap.add_argument("--slim", action="store_true",
+                    help="after the evaluation keep only the figures of a run: Lean's result files and its second log go, "
+                         "a long lean.log keeps its two ends [SLIM]")
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
@@ -358,7 +365,7 @@ def reparse(rd: Path, args, text: str) -> None:
     for old in out.get("results") or []:
         cls = old.get("class")
         out_dir = rd / f"out_{cls}"
-        if not cls or not out_dir.is_dir():
+        if not cls or not out_dir.is_dir() or old.get("slim"):   # [SLIM] its files are gone, its figures stay
             results.append(old)
             continue
         res = {"class": cls, "status": "error", "symbol": old.get("symbol"), "exit": old.get("exit"),
