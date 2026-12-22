@@ -921,6 +921,19 @@ namespace QuantroLean.NinjaShim
 
       public bool EmulateFormingBar { get; internal set; } = false;
 
+      /// <summary>[TICK-REPLAY-ORDER] the platform's event order with Tick Replay. Measured on a market replay of the
+      /// platform (version 8.1.9.3; a probe strategy, MNQ 1 min, Calculate.OnEachTick, Tick Replay on): per trade the
+      /// bars take the trade and OnBarUpdate runs first (the first one at CurrentBar 0, Count 1, IsFirstTickOfBar true,
+      /// BarsArray[0].IsTickReplay true), then OnMarketData type Last and then OnMarketData type DailyVolume (price 0),
+      /// both with the reads of that OnBarUpdate (Time[0], CurrentBar, IsFirstTickOfBar, Close[0]), from the first
+      /// trade of the run on. Without the switch OnMarketData (Last) runs before the bars take the trade and only after
+      /// the 20-trade warm-up gate, so it reads the bar of the trade before, and no DailyVolume event comes. The
+      /// order was measured in State.Realtime; State.Historical with Tick Replay is not measurable with the market
+      /// replay tool, the same order is used there. The DailyVolume event's volume is the sum of the trades of the
+      /// session the run saw (the provider's own count is not in the data). Bid / Ask events keep their place.</summary>
+      public bool Nt8TickReplayOrder { get; internal set; } = false;
+      private long _sessionVolume;   // [TICK-REPLAY-ORDER] the DailyVolume event's volume
+
       public bool HostedIndicatorsFollowStrategyCalculate { get; internal set; } = false;
 
       public bool DriveIndicatorInputFirst { get; internal set; } = false;
@@ -1057,6 +1070,33 @@ namespace QuantroLean.NinjaShim
             try { ns.DispatchBarUpdate(); }
             catch (Exception ex) { LogShimError(ns, "OnBarUpdate(boundary)", ex); }
             ns.IsFirstTickOfBar = false;
+         }
+      }
+
+      /// <summary>[TICK-REPLAY-ORDER] a trade's OnMarketData after the bars took it: type Last, then type DailyVolume
+      /// (price 0, volume = the session's trades so far), on the primary series with the reads the strategy's
+      /// OnBarUpdate of this trade had - CurrentBar the forming bar for Calculate.OnEachTick (else the last closed
+      /// bar) and IsFirstTickOfBar true when the trade began a bar.</summary>
+      private void DispatchTradeMarketData(MarketDataEventArgs last, ShimTick t, bool tickOpensBar)
+      {
+         var daily = new MarketDataEventArgs
+         {
+            Time = t.Ts, Price = 0, Bid = t.Bid, Ask = t.Ask,
+            Volume = _sessionVolume, MarketDataType = MarketDataType.DailyVolume,
+         };
+         int formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
+         foreach (var ns in _hosted)
+         {
+            bool onEachTick = ns.Calculate == Calculate.OnEachTick;
+            int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
+            if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
+               ns.CurrentBars[0] = idx;
+            ns.CurrentBar     = idx;
+            ns.BarsInProgress = 0;
+            if (onEachTick) ns.IsFirstTickOfBar = tickOpensBar;
+            try { ns.DispatchMarketData(last); ns.DispatchMarketData(daily); }
+            catch (Exception ex) { LogShimError(ns, "OnMarketData", ex); }
+            if (onEachTick) ns.IsFirstTickOfBar = false;
          }
       }
 
@@ -1246,7 +1286,7 @@ namespace QuantroLean.NinjaShim
             Time = t.Ts, Price = t.Price, Bid = t.Bid, Ask = t.Ask,
             Volume = t.Volume, MarketDataType = MarketDataType.Last,
          };
-         if (!SeriesWarmup && _warmupGateOpen)
+         if (!SeriesWarmup && _warmupGateOpen && !Nt8TickReplayOrder)   // [TICK-REPLAY-ORDER] there: after the bars
             foreach (var ns in _hosted)
             {
                try { ns.DispatchMarketData(mev); }
@@ -1268,8 +1308,13 @@ namespace QuantroLean.NinjaShim
             if (_tickOpensNewSession) _curSessionTradeDate = _tdTick;
             _closesThisTick = 0;
          }
+         if (Nt8TickReplayOrder)   // [TICK-REPLAY-ORDER] the session's volume including this trade
+            _sessionVolume = (_tickOpensNewSession ? 0 : _sessionVolume) + t.Volume;
+         int barsBeforeTick = _bars?.Count ?? 0;
          if (_barStream != null)
             _barStream.OnTick(t.Ts, t.Price, t.Bid, t.Ask, t.Volume, _onBarClosed);
+         // a bar began with this tick: one closed (its successor opens here) or the first forming slot opened
+         bool tickOpensBar = _anyBarClosed || (_bars?.Count ?? 0) > barsBeforeTick;
          // After the closes: does the now FORMING bar belong to the new
          // session as its first bar? Only if this tick rolled AND the
          // first bar was not already closed again within the same tick
@@ -1289,10 +1334,13 @@ namespace QuantroLean.NinjaShim
                   ns.CurrentBars[0] = _formingIdx;
                ns.CurrentBar      = _formingIdx;
                ns.BarsInProgress  = 0;
-               ns.IsFirstTickOfBar = false;   // the first tick was the bar close
+               // the first tick was the bar close; [TICK-REPLAY-ORDER] the run's first trade opens the first bar
+               // without a close and is its first tick (the platform: CurrentBar 0, IsFirstTickOfBar true)
+               ns.IsFirstTickOfBar = Nt8TickReplayOrder && tickOpensBar;
                DriveOnEachTickIndicators();   // NOT the OnBarClose indicators
                try { ns.DispatchBarUpdate(); }
                catch (Exception ex) { LogShimError(ns, "OnBarUpdate(OnEachTick)", ex); }
+               ns.IsFirstTickOfBar = false;
             }
          }
          else if (EmulateFormingBar)
@@ -1385,6 +1433,9 @@ namespace QuantroLean.NinjaShim
          foreach (var ns in _hosted)
             if (ns.Bars != null)
                ns.Bars.IsFirstBarOfSession = _formingBarIsFirst;
+
+         if (Nt8TickReplayOrder && !SeriesWarmup)
+            DispatchTradeMarketData(mev, t, tickOpensBar);   // [TICK-REPLAY-ORDER] after the bars took the trade
 
          TickCompleted?.Invoke(t);
       }

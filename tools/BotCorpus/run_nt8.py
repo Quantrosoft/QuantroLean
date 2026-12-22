@@ -183,6 +183,15 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         # time (State != State.Realtime -> return) trades
         corpus["parameters"]["market-replay"] = "true"
         corpus["parameters"]["fill-entries-in-call"] = "true"   # [FILL-IN-CALL] as the platform does in real time
+        # [REPLAY-FORMING-BAR] in real time the platform hands a Calculate.OnEachTick strategy the bar that is forming
+        # as [0], from the first tick of the run on: measured on a market replay of the platform (version 8.1.9.3, a
+        # probe strategy, MNQ 1 min, Tick Replay on), the first OnBarUpdate saw CurrentBar 0, Count 1 and Close[0] = the
+        # first trade, and the OnMarketData of that trade came after it with the same reads. Without the switch such a
+        # strategy saw only closed bars, and one that reads Close[0] in OnMarketData threw at the start of the run.
+        corpus["parameters"]["forming-bar"] = "true"
+        # [TICK-REPLAY-ORDER] the platform's market replay runs with Tick Replay: per trade OnBarUpdate first, then
+        # OnMarketData Last and DailyVolume (the same probe); without it OnMarketData read the bar of the trade before
+        corpus["parameters"]["tick-replay-order"] = "true"
         if args.replay_history_days > 0:
             # the history the platform processes before it plays back: the first days of the period run as
             # State.Historical, the replay (State.Realtime) starts after them; 0 = Realtime from the first tick

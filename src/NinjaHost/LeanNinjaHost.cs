@@ -133,7 +133,7 @@ namespace QuantroLean.NinjaHost
                            bool bookManagedTrades = false, DateTime? marketReplayStart = null,
                            IEnumerable<string> instrumentStandIn = null, bool roundOrderPrices = false,
                            bool fillEntriesInCall = false, bool duplicateSeries = false, bool mirrorStrategyFills = false,
-                           bool barPathTicks = false, TradingWindow window = null)
+                           bool barPathTicks = false, TradingWindow window = null, bool tickReplayOrder = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -200,6 +200,7 @@ namespace QuantroLean.NinjaHost
          _runtime.FillEntriesInCall = fillEntriesInCall;   // [FILL-IN-CALL]
          _runtime.DuplicateSeries = duplicateSeries;       // [DUPLICATE-SERIES]
          _runtime.BarPathTicks = barPathTicks;             // [BAR-OPEN-FILL]
+         _runtime.Nt8TickReplayOrder = tickReplayOrder;    // [TICK-REPLAY-ORDER]
          if (marketReplay)
          {
             // NinjaTrader's Market Replay: the strategy is no Strategy Analyzer run, the playback connection is
@@ -244,6 +245,9 @@ namespace QuantroLean.NinjaHost
             FromDate = algorithm.StartDate,
             ToDate = algorithm.EndDate,
             LocalWallTimes = localBarTimes,
+            // [TICK-REPLAY-ORDER] the platform's primary series of a Tick Replay run says so: BarsArray[0].IsTickReplay
+            // read True in DataLoaded, Historical and Realtime (MdOrderProbe, the measurement of the switch)
+            IsTickReplay = tickReplayOrder,
          };
          if (bars.IsHosted) _runtime.AttachPrimaryHostedBars(_bars, bars.Type, bars.Value, _resetOnNewTradingDay);
          else _runtime.AttachPrimaryBars(_bars, bars.Span);
@@ -278,7 +282,7 @@ namespace QuantroLean.NinjaHost
             + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}, "
             + "book managed trades {22}, other instrument series {23}, order prices on the tick grid {24}, "
             + "market entries fill in the call in real time {25}, series with a period added before {26}, "
-            + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}",
+            + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
@@ -286,7 +290,7 @@ namespace QuantroLean.NinjaHost
             exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades,
             instrumentStandIn == null ? "on the hosted data"
                : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
-            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks));
+            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>

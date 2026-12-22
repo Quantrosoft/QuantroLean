@@ -96,6 +96,9 @@ namespace QuantroLean.NinjaHost
    ///   bar-path-ticks     true/false, default false: the ticks are the paths of 1-minute bars (tools/BotCorpus/
    ///                      lean_ticks.py: each bar's open at the minute's first millisecond); an order the open jumps
    ///                      across fills at the open [BAR-OPEN-FILL]
+   ///   tick-replay-order  true/false, default false: the platform's event order with Tick Replay - per trade the bars
+   ///                      take the trade and OnBarUpdate runs first, then OnMarketData (Last), then OnMarketData
+   ///                      (DailyVolume), from the first trade of the run on [TICK-REPLAY-ORDER]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -173,7 +176,8 @@ namespace QuantroLean.NinjaHost
             Flag("round-order-prices", false), Flag("fill-entries-in-call", false), Flag("duplicate-series", false),
             Flag("mirror-strategy-fills", false),   // [MIRROR-FILLS]
             Flag("bar-path-ticks", false),          // [BAR-OPEN-FILL]
-            _window);
+            _window,
+            Flag("tick-replay-order", false));      // [TICK-REPLAY-ORDER]
       }
 
       public override void OnData(Slice slice)
