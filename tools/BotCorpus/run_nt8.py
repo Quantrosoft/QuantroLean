@@ -160,6 +160,10 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # [MIRROR-FILLS] Lean books every order at the strategy's fill price (the platform's rules: a
                        # limit at its limit, a stop at its stop); Lean's own fill took the tick after it
                        "mirror-strategy-fills": "true",
+                       # [MANAGED-ORDER-RULES] the platform's Internal Order Handling Rules (measured on its market
+                       # replay, 16 cases run twice): a priced entry against a position with a working stop / target
+                       # is ignored, not a reversal
+                       "managed-order-rules": "true",
                        # [BAR-OPEN-FILL] the ticks are lean_ticks.py's paths of the corpus minute bars: an order a
                        # bar's open jumps across fills at the open, not at its level
                        "bar-path-ticks": "true"},

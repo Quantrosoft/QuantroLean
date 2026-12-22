@@ -3205,6 +3205,7 @@ namespace QuantroLean.NinjaShim
                                string fromEntrySignal, bool liveUntilCancelled)
       {
          if (BeforeBarsRequired(from)) return null;   // [BARS-REQUIRED-TO-TRADE]
+         if (PricedExitIgnored(from, exitsLong, fromEntrySignal)) return null;   // [MANAGED-ORDER-RULES]
          price = OnTickGrid(price);   // [ORDER-PRICE-TICK-GRID]
          foreach (var p in _openPositions.Values)
          {
@@ -3500,7 +3501,9 @@ namespace QuantroLean.NinjaShim
                StopLossPx   = p.IsLong ? -FAR_PRICE :  FAR_PRICE,
                TakeProfitPx = p.IsLong ?  FAR_PRICE : -FAR_PRICE,
             };
-            ApplyProtection(pos, p.HasProtection, p.Protection, p.SubmitPrice);
+            // [MANAGED-ORDER-RULES] while a priced entry of the other direction works the entry gets no Set orders
+            bool oppositeWorks = OrderRulesOn && !p.RaiseOrderEvents && OppositePricedEntryWorks(p.IsLong);
+            if (!oppositeWorks) ApplyProtection(pos, p.HasProtection, p.Protection, p.SubmitPrice);
             _openPositions[p.SignalName] = pos;
             pos.EntryOrder       = p.NtOrder;
             pos.Owner            = p.Owner;
@@ -3533,6 +3536,7 @@ namespace QuantroLean.NinjaShim
                                  | _syncNetChanged;   // [MANAGED-EXIT-ORDER] a quantity change raises it too
                if (_openPositions.TryGetValue(p.SignalName, out var opened) && ReferenceEquals(opened, pos))
                   ManagedLegsSubmit(pos);
+               if (oppositeWorks) CancelOppositePricedEntries(p.IsLong);   // [MANAGED-ORDER-RULES]
                if (ExecutionsFromLedger)
                   RaiseLedgerFill(p.Owner, isEntry: true, signal: p.SignalName, fromSignal: null,
                                   exitSignal: null, isLong: p.IsLong, qty: p.Quantity,
@@ -3675,6 +3679,7 @@ namespace QuantroLean.NinjaShim
                   return w.NtOrder;
                }
          }
+         if (!raiseOrderEvents && PricedEntryIgnored(from, isLong)) return null;   // [MANAGED-ORDER-RULES]
          if (EntryBlocked(from, isLong, sig))      // NT8 EntriesPerDirection / EntryHandling of the strategy
          {
             LimitJournal("blocked", Now, isLong, limitPrice, sig,
@@ -3690,7 +3695,7 @@ namespace QuantroLean.NinjaShim
                           : isStop ? OrderType.StopMarket : OrderType.Limit,
             Quantity    = qty,
             SignalName  = label,
-            Name        = label,
+            Name        = OrderRulesOn && !raiseOrderEvents ? DefaultOrderName(isLong, true, sig) : label,
             LimitPrice  = isStopLimit ? stopLimitPx : isStop || isMit ? 0 : limitPrice,
             StopPrice   = isStop || isMit ? limitPrice : 0,
             Oco         = oco,
@@ -3724,7 +3729,9 @@ namespace QuantroLean.NinjaShim
          LimitJournal("submit", Now, isLong, limitPrice, label, $"active={pl.ActiveTs:HH:mm:ss.fff}", from);
          if (raiseOrderEvents) _unmanagedLifecycleActive = true;
          else ManagedPriceEntrySubmitted(from, ntOrder);   // [MANAGED-ORDER-EVENTS] into Orders, Submitted, Accepted
-         FireOrderUpdate(from, ntOrder, OrderState.Working, 0, 0);
+         // [MANAGED-ORDER-RULES] a resting stop entry stays Accepted on the platform until its stop is reached
+         if (!(OrderRulesOn && !raiseOrderEvents && ntOrder.OrderType == OrderType.StopMarket))
+            FireOrderUpdate(from, ntOrder, OrderState.Working, 0, 0);
          return ntOrder;
       }
 
@@ -3926,7 +3933,8 @@ namespace QuantroLean.NinjaShim
             StopLossPx   = pl.IsLong ? -FAR_PRICE :  FAR_PRICE,
             TakeProfitPx = pl.IsLong ?  FAR_PRICE : -FAR_PRICE,
          };
-         ApplyProtection(pos, pl.HasProtection, pl.Protection);
+         bool oppositeWorks = OrderRulesOn && !pl.RaiseOrderEvents && OppositePricedEntryWorks(pl.IsLong);
+         if (!oppositeWorks) ApplyProtection(pos, pl.HasProtection, pl.Protection);   // [MANAGED-ORDER-RULES]
          pos.EntryOrder = pl.NtOrder; pos.Owner = pl.Owner; pos.RaiseOrderEvents = pl.RaiseOrderEvents;
          _openPositions[pl.SignalName] = pos;
          _limitOrigin.Add(pl.SignalName);
@@ -3962,6 +3970,7 @@ namespace QuantroLean.NinjaShim
                               | _syncNetChanged;   // [MANAGED-EXIT-ORDER]
             if (_openPositions.TryGetValue(pl.SignalName, out var opened) && ReferenceEquals(opened, pos))
                ManagedLegsSubmit(pos);
+            if (oppositeWorks) CancelOppositePricedEntries(pl.IsLong);   // [MANAGED-ORDER-RULES]
             FireLimitExecution(pl.Owner, pl.NtOrder, fillPx, pl.Quantity, pl.IsLong);
             if (mpChangedM) RaiseHostedPositionUpdates(netM, lastEntryM, newMpM);
             return;

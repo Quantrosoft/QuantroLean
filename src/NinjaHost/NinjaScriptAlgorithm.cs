@@ -112,6 +112,10 @@ namespace QuantroLean.NinjaHost
    ///   unmanaged-net      true/false, default false: the orders of an unmanaged strategy net into one position, as
    ///                      on the platform (a Sell while flat opens a short, a Buy beyond a short reverses, the oldest
    ///                      lot closes first, EntriesPerDirection does not limit them) [UNMANAGED-NET]
+   ///   managed-order-rules true/false, default false: the platform's Internal Order Handling Rules of the managed
+   ///                      approach - priced entries against a position with a working stop, target or exit, priced
+   ///                      entries on both sides while flat and priced exits beside a Set order are ignored
+   ///                      [MANAGED-ORDER-RULES]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -216,7 +220,8 @@ namespace QuantroLean.NinjaHost
             Flag("limit-queue", false),             // [LIMIT-QUEUE]
             Flag("quote-row-events", false),        // [QUOTE-ROW-EVENTS]
             _sessionHours,                          // [PAUSE-QUOTES]
-            Flag("unmanaged-net", false));          // [UNMANAGED-NET]
+            Flag("unmanaged-net", false),           // [UNMANAGED-NET]
+            Flag("managed-order-rules", false));    // [MANAGED-ORDER-RULES]
       }
 
       public override void OnData(Slice slice)

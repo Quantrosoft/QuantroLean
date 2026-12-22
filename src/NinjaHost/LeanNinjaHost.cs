@@ -139,7 +139,8 @@ namespace QuantroLean.NinjaHost
                            bool fillEntriesInCall = false, bool duplicateSeries = false, bool mirrorStrategyFills = false,
                            bool barPathTicks = false, TradingWindow window = null, bool tickReplayOrder = false,
                            bool limitQueue = false, bool quoteRowEvents = false,
-                           SecurityExchangeHours sessionHours = null, bool unmanagedNet = false)
+                           SecurityExchangeHours sessionHours = null, bool unmanagedNet = false,
+                           bool managedOrderRules = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -213,6 +214,7 @@ namespace QuantroLean.NinjaHost
          _runtime.QuoteRowStrategyEvents = quoteRowEvents; // [QUOTE-ROW-EVENTS]
          _runtime.PauseQuotes = sessionHours != null;      // [PAUSE-QUOTES]
          _runtime.UnmanagedNetPosition = unmanagedNet;     // [UNMANAGED-NET] (acts with UnmanagedNt8Events)
+         _runtime.ManagedOrderRules = managedOrderRules;   // [MANAGED-ORDER-RULES] (acts with ManagedOrderEvents)
          _bookSizes = limitQueue || quoteRowEvents;        // both need the sizes of every quote row
          if (marketReplay)
          {
@@ -301,7 +303,8 @@ namespace QuantroLean.NinjaHost
             + "book managed trades {22}, other instrument series {23}, order prices on the tick grid {24}, "
             + "market entries fill in the call in real time {25}, series with a period added before {26}, "
             + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}, limit queue {30}, quote row events {31}, "
-            + "pause rows to OnMarketData {32}, unmanaged orders net into one position {33}",
+            + "pause rows to OnMarketData {32}, unmanaged orders net into one position {33}, "
+            + "managed order handling rules {34}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
@@ -310,7 +313,7 @@ namespace QuantroLean.NinjaHost
             instrumentStandIn == null ? "on the hosted data"
                : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
             roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder, limitQueue, quoteRowEvents,
-            _runtime.PauseQuotes, unmanagedNet));
+            _runtime.PauseQuotes, unmanagedNet, managedOrderRules));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>
@@ -458,6 +461,11 @@ namespace QuantroLean.NinjaHost
          if (_runtime.UnmanagedNetPosition && _strategy.IsUnmanaged)
             _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
                "[UNMANAGED-NET] lot closes against the position {0}", _runtime.UnmanagedNetCloses));
+         if (_runtime.ManagedOrderRules && !_strategy.IsUnmanaged)
+            _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
+               "[MANAGED-ORDER-RULES] priced entries ignored {0}, priced exits ignored {1}, entries cancelled by a fill of "
+               + "the other direction {2}",
+               _runtime.ManagedEntriesIgnored, _runtime.ManagedExitsIgnored, _runtime.ManagedEntriesCancelledByFill));
          _algorithm.Log(string.Format(CultureInfo.InvariantCulture,
             "[NINJAHOST][END] trade ticks {0}, quote ticks {1}, last tick {2:yyyy-MM-dd HH:mm:ss.fff}Z, primary bars {3}, "
             + "bars verified against Lean {4}, strategy trades {5}, entries routed {6}, exits routed {7}, Lean fills {8}, "

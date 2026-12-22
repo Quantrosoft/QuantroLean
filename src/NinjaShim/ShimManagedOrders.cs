@@ -36,8 +36,8 @@
 //     'Close position' and then the entry. An unnamed entry keeps the shim's internal label as SignalName.
 // Not measured yet: the name of the exit on session close (no session-close exit in the replay). Not built: order
 // events of managed exit stop / limit orders (ExitLongStopMarket, ExitShortLimit, ...) - the platform raises
-// Submitted .. Filled under the order's name, the shim only the execution; an exit order the platform ignores while a
-// stop of the position works (Internal Order Handling Rules, OrderNameProbe) still fills in the shim.
+// Submitted .. Filled under the order's name, the shim only the execution. Which orders the platform ignores
+// (Internal Order Handling Rules): ManagedOrderRules.
 using System;
 using System.Collections.Generic;
 using NinjaTrader.Cbi;
@@ -50,6 +50,102 @@ namespace QuantroLean.NinjaShim
       /// <summary>[MANAGED-ORDER-EVENTS] true: orders of the managed approach go into the strategy's Orders collection
       /// and raise OnOrderUpdate / OnPositionUpdate as on the platform. The host sets it for a managed strategy.</summary>
       public bool ManagedOrderEvents { get; set; }
+
+      /// <summary>[MANAGED-ORDER-RULES] True (with ManagedOrderEvents): orders of the managed approach follow the
+      /// platform's Internal Order Handling Rules. Measured on the platform's market replay (OrderRulesProbe, 16 cases
+      /// run twice, MNQ 1 min, 01.12.2026, version 8.1.9.3), and they hold across signal names:
+      ///   - A priced entry (limit, stop, market-if-touched) against an open position is ignored while a Set order
+      ///     (SetStopLoss, SetProfitTarget, ...) or a priced exit of that position works; the call returns null and
+      ///     raises no order event. With nothing working it reverses the position. Market entries always reverse.
+      ///   - While flat, a priced entry is ignored while a priced entry of the other direction works (no breakout
+      ///     bracket from two stop entries).
+      ///   - A priced exit is ignored while a Set order of the position works.
+      ///   - An entry that fills while a priced entry of the other direction works cancels that entry, after its own
+      ///     Filled and before its execution, and gets no Set orders.
+      ///   - An unnamed EnterLongLimit is named "Buy", as the market entry; a resting stop entry is Accepted, not
+      ///     Working (Working comes with its fill, as measured for the stop of SetStopLoss).
+      /// Before, the shim filled all of them: a strategy with a stop, a target and entries on both sides reversed
+      /// where the platform stays in its trade. Market-if-touched entries are taken as the other priced entries (not
+      /// measured). Not built: a reversing priced entry closes the position with a "Close position" order of its own
+      /// type and price, submitted with it (the shim closes at the entry's fill, at its price); a Set method called on
+      /// an open position while an entry of the other direction works (ignored by the documentation, not measured).
+      /// False (default): orders work as before.</summary>
+      public bool ManagedOrderRules { get; set; }
+      public int ManagedEntriesIgnored { get; private set; }
+      public int ManagedExitsIgnored { get; private set; }
+      public int ManagedEntriesCancelledByFill { get; private set; }
+      private readonly HashSet<object> _orderRulesLogged = new();
+
+      private bool OrderRulesOn => ManagedOrderRules && ManagedOrderEvents;
+      private bool SetOrderWorks(ShimPosition p) => HasStop(p) || HasTarget(p);
+
+      private static bool SetsAnOrder(PendingProtection p) => p.SlSet || p.TpSet || p.TrailSet || p.ParaSet;
+
+      /// <summary>The platform writes one line, at the first ignored order of a strategy.</summary>
+      private void LogIgnoredOrder(NinjaScriptBase from, string what)
+      {
+         if (_orderRulesLogged.Add(from))
+            WriteLine?.Invoke($"[SHIM][MANAGED-ORDER-RULES] {from.Name}: {what} at {Now:yyyy-MM-dd HH:mm:ss} is ignored "
+                              + "(Internal Order Handling Rules); later ones are not logged");
+      }
+
+      /// <summary>Whether the rules ignore a new priced entry of this direction.</summary>
+      private bool PricedEntryIgnored(NinjaScriptBase from, bool isLong)
+      {
+         if (!OrderRulesOn) return false;
+         bool flat = true, ignored = false;
+         foreach (var p in _openPositions.Values)
+         {
+            flat = false;
+            if (p.IsLong != isLong && (SetOrderWorks(p) || !double.IsNaN(p.OrderStopPx) || !double.IsNaN(p.OrderLimitPx)))
+               ignored = true;
+         }
+         foreach (var e in _pendingEntries)   // a market entry that has not filled yet: its position is about to open
+         {
+            flat = false;
+            if (e.IsLong != isLong && (SetsAnOrder(_allProtection) || e.HasProtection && SetsAnOrder(e.Protection)))
+               ignored = true;
+         }
+         if (flat) ignored = OppositePricedEntryWorks(isLong);
+         if (!ignored) return false;
+         ManagedEntriesIgnored++;
+         LogIgnoredOrder(from, isLong ? "a priced long entry" : "a priced short entry");
+         return true;
+      }
+
+      /// <summary>Whether the rules ignore a priced exit of this position's direction.</summary>
+      private bool PricedExitIgnored(NinjaScriptBase from, bool exitsLong, string fromEntrySignal)
+      {
+         if (!OrderRulesOn) return false;
+         foreach (var p in _openPositions.Values)
+            if (p.IsLong == exitsLong && (string.IsNullOrEmpty(fromEntrySignal) || p.SignalName == fromEntrySignal)
+                && SetOrderWorks(p))
+            {
+               ManagedExitsIgnored++;
+               LogIgnoredOrder(from, exitsLong ? "a priced exit of a long" : "a priced exit of a short");
+               return true;
+            }
+         return false;
+      }
+
+      private bool OppositePricedEntryWorks(bool isLong)
+      {
+         foreach (var w in _pendingLimits)
+            if (!w.RaiseOrderEvents && w.IsLong != isLong) return true;
+         return false;
+      }
+
+      /// <summary>An entry of this direction has filled: the priced entries of the other direction are cancelled.</summary>
+      private void CancelOppositePricedEntries(bool isLong)
+      {
+         foreach (var w in _pendingLimits.ToArray())   // [ORDER-SCAN-SNAPSHOT]
+         {
+            if (w.RaiseOrderEvents || w.IsLong == isLong || !_pendingLimits.Remove(w)) continue;
+            ManagedEntriesCancelledByFill++;
+            LimitJournal("cancel", Now, w.IsLong, w.LimitPrice, w.SignalName, "an entry of the other direction filled");
+            CancelPriceOrder(w.Owner, w.NtOrder, raiseOrderEvents: false);
+         }
+      }
 
       private static readonly OrderState[] SubmitToWorking = { OrderState.Submitted, OrderState.Accepted, OrderState.Working };
       private static readonly OrderState[] SubmitToAccepted = { OrderState.Submitted, OrderState.Accepted };
@@ -108,6 +204,7 @@ namespace QuantroLean.NinjaShim
          if (!ManagedOrderEvents || o == null) return;
          TrackOrder(owner, o);
          if (o.OrderType == OrderType.Market) FireStates(owner, o, SubmitToWorking);
+         else if (OrderRulesOn && o.OrderType == OrderType.StopMarket) FireOrderUpdate(owner, o, OrderState.Working, 0, 0);
          FireOrderUpdate(owner, o, OrderState.Filled, fillPx, qty);
       }
 
