@@ -99,6 +99,12 @@ namespace QuantroLean.NinjaHost
    ///   tick-replay-order  true/false, default false: the platform's event order with Tick Replay - per trade the bars
    ///                      take the trade and OnBarUpdate runs first, then OnMarketData (Last), then OnMarketData
    ///                      (DailyVolume), from the first trade of the run on [TICK-REPLAY-ORDER]
+   ///   limit-queue        true/false, default false: in State.Realtime a resting limit (an entry limit, a position's
+   ///                      target) fills by its place in the queue at its level, as the platform's market replay does;
+   ///                      needs data with every L1 event and its sizes [LIMIT-QUEUE]
+   ///   quote-row-events   true/false, default false: in State.Realtime every quote row raises the platform's
+   ///                      OnMarketData Bid or Ask event (price and size of that side) for every hosted strategy;
+   ///                      needs data with every L1 event and its sizes [QUOTE-ROW-EVENTS]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -177,7 +183,9 @@ namespace QuantroLean.NinjaHost
             Flag("mirror-strategy-fills", false),   // [MIRROR-FILLS]
             Flag("bar-path-ticks", false),          // [BAR-OPEN-FILL]
             _window,
-            Flag("tick-replay-order", false));      // [TICK-REPLAY-ORDER]
+            Flag("tick-replay-order", false),       // [TICK-REPLAY-ORDER]
+            Flag("limit-queue", false),             // [LIMIT-QUEUE]
+            Flag("quote-row-events", false));       // [QUOTE-ROW-EVENTS]
       }
 
       public override void OnData(Slice slice)

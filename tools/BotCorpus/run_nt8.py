@@ -164,6 +164,9 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # bar's open jumps across fills at the open, not at its level
                        "bar-path-ticks": "true"},
     }
+    if args.real_ticks or args.all_quotes:
+        # the ticks are recorded ones (real_lean_ticks.py), not bar paths: a tick at a whole minute is no bar open
+        corpus["parameters"]["bar-path-ticks"] = "false"
     if args.time_zone:
         corpus["parameters"]["platform-time-zone"] = args.time_zone
     contract = None
@@ -192,6 +195,13 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
         # [TICK-REPLAY-ORDER] the platform's market replay runs with Tick Replay: per trade OnBarUpdate first, then
         # OnMarketData Last and DailyVolume (the same probe); without it OnMarketData read the bar of the trade before
         corpus["parameters"]["tick-replay-order"] = "true"
+        if args.all_quotes:
+            # [LIMIT-QUEUE] [QUOTE-ROW-EVENTS] data with every L1 event of the recording and its sizes: a resting limit
+            # fills by its place in the queue, and every quote row raises the platform's Bid / Ask event (measured on
+            # the platform's market replay: 6.05 million Bid and 6.04 million Ask events against 0.90 million trades
+            # on one MNQ day, for managed and unmanaged strategies alike). The ticks are real (see --real-ticks).
+            corpus["parameters"]["limit-queue"] = "true"
+            corpus["parameters"]["quote-row-events"] = "true"
         if args.replay_history_days > 0:
             # the history the platform processes before it plays back: the first days of the period run as
             # State.Historical, the replay (State.Realtime) starts after them; 0 = Realtime from the first tick
@@ -258,6 +268,13 @@ def main():
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--market-replay", action="store_true")
+    ap.add_argument("--real-ticks", action="store_true",
+                    help="the Lean data holds recorded ticks (real_lean_ticks.py), not the bar paths of lean_ticks.py: "
+                         "no bar-path fills at whole minutes [BAR-OPEN-FILL]")
+    ap.add_argument("--all-quotes", action="store_true",
+                    help="the Lean data holds every L1 event with its sizes (needs --market-replay; implies "
+                         "--real-ticks): queue rule for resting limits and a Bid / Ask event per quote row "
+                         "[LIMIT-QUEUE] [QUOTE-ROW-EVENTS]")
     ap.add_argument("--replay-history-days", type=int, default=7,
                     help="with --market-replay: days of the period that run as history before the replay (0 = none)")
     ap.add_argument("--param", action="append", metavar="NAME=VALUE",
@@ -269,6 +286,8 @@ def main():
     ap.add_argument("--reparse", action="store_true",
                     help="re-evaluate an existing run folder (logs and Lean result files) without running anything")
     args = ap.parse_args()
+    if args.all_quotes and not args.market_replay:
+        raise SystemExit("--all-quotes needs --market-replay (the queue rule and the quote events are real-time only)")
     rd = Path(args.run_dir).resolve()
     rd.mkdir(parents=True, exist_ok=True)
     args.run_dir = str(rd)

@@ -40,6 +40,26 @@ namespace QuantroLean.NinjaShim
       public long     Volume;
 
       public bool     IsLast = true;
+
+      // [LIMIT-QUEUE] the sizes shown at the best bid / ask with this tick's book (a quote row of data written with every
+      // L1 event and its size); -1 = the source carries none (the queue keeps the last known ones)
+      public long     BidSize = -1;
+      public long     AskSize = -1;
+   }
+
+   /// <summary>[LIMIT-QUEUE 22.12.2026] a resting limit's place in the queue at its level, as ShimRuntime.QueueFilled moves
+   /// it: the level the queue belongs to (NaN = none yet; another level = a changed order, which the platform queues
+   /// anew), the size ahead fixed at the first touch (-1 = not touched yet), the volume traded at the level and the price
+   /// of the latest trade since the order works at that level (NaN = none yet), and the size the own side last showed at
+   /// the level (-1 = not yet). Taken unchanged from the NinjaShim of the QuantroTrader port, where the rule was measured
+   /// against the platform's market replay (see ShimRuntime.LimitQueue).</summary>
+   public sealed class LimitQueue
+   {
+      public double Level = double.NaN;
+      public long   Ahead = -1;
+      public long   Traded;
+      public double LastTrade = double.NaN;
+      public long   SizeAtL = -1;
    }
 
    /// <summary>
@@ -55,6 +75,8 @@ namespace QuantroLean.NinjaShim
       public bool     IsLong;        // true=Long, false=Short
       public int      EntryBarIdx;
       public int      EntryBip;      // [TRADE-EXECUTIONS] data series the entry order was submitted to
+      // [LIMIT-QUEUE] the target's place in the queue at its level (ShimRuntime.Nt8LimitQueue)
+      public readonly LimitQueue Queue = new LimitQueue();
       /// <summary>[TRADE-MAE-MFE] highest / lowest trade price since the entry (NaN before the first trade tick
       /// after the fill; the entry price counts as well).</summary>
       public double   MaxPx = double.NaN, MinPx = double.NaN;
@@ -247,6 +269,8 @@ namespace QuantroLean.NinjaShim
          // strategy holds NtOrder and gets OnOrderUpdate/OnExecutionUpdate on it.
          public bool   RaiseOrderEvents;
          public bool   CheckMarketableNext;
+         // [LIMIT-QUEUE] the entry's place in the queue at its limit (Nt8LimitQueue)
+         public readonly LimitQueue Queue = new LimitQueue();
          // managed stop entries (EnterLongStopMarket, ...) wait here too: IsStop = triggered by a trade at or beyond
          // LimitPrice (the stop price) and filled at that trade's price
          public bool   IsStop;
@@ -921,6 +945,33 @@ namespace QuantroLean.NinjaShim
 
       public bool EmulateFormingBar { get; internal set; } = false;
 
+      /// <summary>[FORMING-BAR-ONEACHTICK 22.12.2026] The forming bar is the view of a Calculate.OnEachTick strategy
+      /// (the measurement of [REPLAY-FORMING-BAR]); a strategy that runs on bar closes reads [0] as the bar its
+      /// CurrentBar points at, the last closed one. Measured on a market replay of the platform (CountProbe,
+      /// Calculate.OnBarClose, NQ 1 min): in State.Realtime the first OnBarUpdate read CurrentBar 0 with Count 2. The
+      /// shim's bar series read [0] at the end of the series, so with the forming slot on an OnBarClose strategy read
+      /// the bar the closing tick had just opened (Open = High = Low = Close = that tick): a strategy whose bands come
+      /// from High[0] - Low[0] never crossed them (CBASTesting on real MNQ ticks 16.-19.12.2025: 0 trades with the
+      /// forming bar, 80 without it and 80 with the Tick Replay event order alone). Called after State.Configure (the
+      /// place where a strategy sets Calculate at the latest) and before the first tick: with no hosted strategy on
+      /// Calculate.OnEachTick the forming bar goes off on the primary and on every secondary series, the strategy runs
+      /// on closed bars as without the switch. Not measured: the platform's Count of such a strategy in real time is
+      /// CurrentBar + 2 (the probe above), the shim's stays CurrentBar + 1 as before the switch. Returns true when it
+      /// switched the forming bar off.</summary>
+      public bool LimitFormingBarToOnEachTick()
+      {
+         if (!EmulateFormingBar) return false;
+         for (int i = 0; i < _hosted.Count; i++)
+            if (_hosted[i].Calculate == Calculate.OnEachTick) return false;
+         if ((_bars?.Count ?? 0) > 0)
+            throw new InvalidOperationException(
+               "[FORMING-BAR-ONEACHTICK] the forming bar is decided before the first tick; the primary series has bars.");
+         EmulateFormingBar = false;
+         if (_barStream != null) _barStream.EmulateFormingBar = false;
+         foreach (var sec in _secondaries) sec.stream.EmulateFormingBar = false;
+         return true;
+      }
+
       /// <summary>[TICK-REPLAY-ORDER] the platform's event order with Tick Replay. Measured on a market replay of the
       /// platform (version 8.1.9.3; a probe strategy, MNQ 1 min, Calculate.OnEachTick, Tick Replay on): per trade the
       /// bars take the trade and OnBarUpdate runs first (the first one at CurrentBar 0, Count 1, IsFirstTickOfBar true,
@@ -933,6 +984,162 @@ namespace QuantroLean.NinjaShim
       /// session the run saw (the provider's own count is not in the data). Bid / Ask events keep their place.</summary>
       public bool Nt8TickReplayOrder { get; internal set; } = false;
       private long _sessionVolume;   // [TICK-REPLAY-ORDER] the DailyVolume event's volume
+
+      /// <summary>[LIMIT-QUEUE 22.12.2026] A resting limit - an entry limit (EnterLongLimit, a Limit order of
+      /// SubmitOrderUnmanaged, ...) and a position's target (SetProfitTarget, ExitLongLimit, ...) - fills by its place in the
+      /// queue at its level, as the platform's market replay simulator does, instead of at the first trade at the level.
+      /// ONE rule for both, QueueFilled, taken unchanged from the NinjaShim of the QuantroTrader port: a buy limit rests on
+      /// the bid against the ask, a sell limit on the ask against the bid; the queue is the size the own side last showed
+      /// at the level when its best first stands there, fixed; the order fills on a trade through the level, on the book
+      /// crossing it, when the volume traded at the level exceeds the queue, or when the own side leaves the level after a
+      /// trade at or through it. Measured there against the platform's simulator trace: 34 of 34 target episodes (15
+      /// filled, 19 not), 18 of 18 sell targets, 131 of 131 buy targets; resting entry limits 280 of 296 later fills in
+      /// the same millisecond, 0 early. The fill is at the limit; when the book crosses it, at that side (the ask below a
+      /// buy limit). Runs on every trade and every quote row after the order's submit tick, in State.Realtime only (the
+      /// history before a replay's start is filled by the platform's backtest engine); the whole quantity fills at once.
+      /// Needs data with every L1 event and its size (BidSize / AskSize; a tick of the own side at the level without a
+      /// size stops the run). Off (default) nothing changes.</summary>
+      public bool Nt8LimitQueue { get; internal set; } = false;
+      private long _queueBidSize = -1, _queueAskSize = -1;   // [LIMIT-QUEUE] the sizes of the latest quote row
+      public long QueueEntryFills { get; private set; }
+      public long QueueTargetFills { get; private set; }
+      private bool QueueRealtime => _hosted.Count > 0 && _hosted[0].State == State.Realtime;
+
+      /// <summary>[QUOTE-ROW-EVENTS 22.12.2026] The platform's Bid / Ask events in State.Realtime of a market replay, from
+      /// every quote row of the data (one row = one L1 event of the recording, with its sizes). Measured on the platform's
+      /// market replay (version 8.1.9.3; probe strategies, MNQ 1 min, Calculate.OnEachTick, Tick Replay on, 07.01.2026
+      /// from 10:00 ET): OnMarketData Bid 6,053,182 and Ask 6,037,766 against 903,881 trades, for a managed and an unmanaged
+      /// strategy alike (every probe line equal); they come only between two trades, never inside a trade's OnBarUpdate ->
+      /// Last -> DailyVolume, in the recording's order (inside one millisecond both before and after a trade); each event
+      /// is one side: Price and Volume = that side's price and size (a size-only change is an event too), Bid / Ask = the
+      /// book, the other side double.MinValue until it came once; the reads are those of the OnBarUpdate before it (the
+      /// last trade's bar, CurrentBar, Close[0], IsFirstTickOfBar). Last and DailyVolume events carry double.MinValue
+      /// as Bid and Ask there. The side of a row: the side whose price changed, else whose size changed; a row that changes
+      /// neither is counted (QuoteRowEventsSideUnknown) and raises nothing. In State.Realtime the shim's earlier Bid / Ask
+      /// events of unmanaged strategies at trade ticks are off with the switch. State.Historical is not measured (the
+      /// replay probe had no history): there nothing changes, the earlier events stay. Needs data with every L1 event and
+      /// its size. Off (default) nothing changes.</summary>
+      public bool QuoteRowStrategyEvents { get; internal set; } = false;
+      public long QuoteRowEventsRaised { get; private set; }
+      public long QuoteRowEventsSideUnknown { get; private set; }
+      private double _rowBid, _rowAsk;                         // [QUOTE-ROW-EVENTS] the last row's book
+      private long _rowBidSize = -1, _rowAskSize = -1;
+      private bool _rtBidSeen, _rtAskSeen;                     // a side raised once in State.Realtime
+      private bool _lastTradeOpenedBar;                        // IsFirstTickOfBar of the last trade's OnBarUpdate
+      private bool QuoteEventsNow => QuoteRowStrategyEvents && QueueRealtime;
+
+      /// <summary>[QUOTE-ROW-EVENTS] the Bid or Ask event of one quote row to every hosted strategy (see
+      /// QuoteRowStrategyEvents).</summary>
+      private void RaiseQuoteRowEvents(ShimTick t)
+      {
+         bool bidEv = t.Bid != _rowBid, askEv = t.Ask != _rowAsk;
+         if (!bidEv && !askEv)
+         {
+            bidEv = t.BidSize >= 0 && t.BidSize != _rowBidSize;
+            askEv = !bidEv && t.AskSize >= 0 && t.AskSize != _rowAskSize;
+         }
+         _rowBid = t.Bid; _rowAsk = t.Ask;
+         if (t.BidSize >= 0) _rowBidSize = t.BidSize;
+         if (t.AskSize >= 0) _rowAskSize = t.AskSize;
+         if (SeriesWarmup || !QuoteEventsNow) return;
+         if (!bidEv && !askEv) { QuoteRowEventsSideUnknown++; return; }
+         if (bidEv) RaiseQuoteEvent(t, MarketDataType.Bid);
+         if (askEv) RaiseQuoteEvent(t, MarketDataType.Ask);
+      }
+
+      private void RaiseQuoteEvent(ShimTick t, MarketDataType side)
+      {
+         bool isBid = side == MarketDataType.Bid;
+         if (isBid) _rtBidSeen = true; else _rtAskSeen = true;
+         var ev = new MarketDataEventArgs
+         {
+            Time = t.Ts, Price = isBid ? t.Bid : t.Ask, Volume = Math.Max(0, isBid ? t.BidSize : t.AskSize),
+            Bid = _rtBidSeen ? t.Bid : double.MinValue, Ask = _rtAskSeen ? t.Ask : double.MinValue,
+            MarketDataType = side,
+         };
+         QuoteRowEventsRaised++;
+         int formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
+         foreach (var ns in _hosted)
+         {
+            bool onEachTick = ns.Calculate == Calculate.OnEachTick;
+            int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
+            if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
+               ns.CurrentBars[0] = idx;
+            ns.CurrentBar     = idx;
+            ns.BarsInProgress = 0;
+            if (onEachTick) ns.IsFirstTickOfBar = _lastTradeOpenedBar;
+            try { ns.DispatchMarketData(ev); }
+            catch (Exception ex) { LogShimError(ns, isBid ? "OnMarketData(Bid)" : "OnMarketData(Ask)", ex); }
+            if (onEachTick) ns.IsFirstTickOfBar = false;
+         }
+      }
+
+      /// <summary>[LIMIT-QUEUE] The queue rule for a resting limit at L (see Nt8LimitQueue) - ONE place for the targets and
+      /// the entry limits. Moves the queue `q` by this event and says whether the order fills on it; `bid` / `ask` = the
+      /// platform's book of the event (the other side clipped at a trade's price), `crossedThrough` = the fill came from
+      /// the opposite side standing strictly through L. Called once per event and order. Unchanged from the reference
+      /// port (its ShimRuntime.QueueFilled) but for the trade test: this shim has no fills-only rows.</summary>
+      private bool QueueFilled(LimitQueue q, bool sellLimit, double L, ShimTick t, string what, string sig,
+                               out bool trade, out double bid, out double ask, out bool crossedThrough)
+      {
+         crossedThrough = false;
+         if (!(q.Level == L))   // a new order or a changed one: the platform queues it anew (NaN compares unequal)
+         {
+            q.Level = L;
+            q.Ahead = -1;
+            q.Traded = 0;
+            q.LastTrade = double.NaN;
+            q.SizeAtL = -1;
+         }
+         trade = t.IsLast && t.Price > 0;
+         double p = t.Price;
+         if (trade) q.LastTrade = p;
+         // the platform's book of this event: the latest bid / ask, the other side clipped at a trade's price
+         bid = t.Bid; ask = t.Ask;
+         if (trade)
+         {
+            bid = bid > 0 ? Math.Min(bid, p) : p;
+            ask = ask > 0 ? Math.Max(ask, p) : p;
+         }
+         double own = sellLimit ? ask : bid, opp = sellLimit ? bid : ask;
+         bool ownAtL = own > 0 && Math.Abs(own - L) <= TickSizeEpsilon;
+         // the size the own side shows AT L: its latest event stands at L (unclipped book)
+         double ownEvent = sellLimit ? t.Ask : t.Bid;
+         if (ownEvent > 0 && Math.Abs(ownEvent - L) <= TickSizeEpsilon)
+         {
+            long size = sellLimit ? _queueAskSize : _queueBidSize;
+            if (size < 0)
+               throw new InvalidOperationException($"[LIMIT-QUEUE] the {what} of '{sig}' at {L:F2} meets its side at L at "
+                  + $"{t.Ts:yyyy-MM-dd HH:mm:ss.ffffff} but the book carries no size - the queue rule needs data with every L1 "
+                  + "event and its size (real_lean_ticks.py --all-quotes). No fallback.");
+            q.SizeAtL = size;
+         }
+         // the touch: the platform's book stands at L and a size at L is known - a trade's clip alone sets no queue
+         if (ownAtL && q.Ahead < 0 && q.SizeAtL >= 0)
+            q.Ahead = q.SizeAtL;
+         bool filled = false;
+         if (trade)
+         {
+            if (sellLimit ? p > L + TickSizeEpsilon : p < L - TickSizeEpsilon)
+               filled = true;                                                   // a trade through L
+            else if (Math.Abs(p - L) <= TickSizeEpsilon)
+            {
+               q.Traded += t.Volume;                                            // on the platform's book the own best is at L
+               if (q.Ahead >= 0 && q.Traded > q.Ahead)
+                  filled = true;                                                // the lots beyond the queue reach it
+            }
+         }
+         if (!filled && opp > 0 && (sellLimit ? opp >= L - TickSizeEpsilon : opp <= L + TickSizeEpsilon))
+         {
+            filled = true;                                                      // the book crosses L
+            crossedThrough = sellLimit ? opp > L + TickSizeEpsilon : opp < L - TickSizeEpsilon;
+         }
+         if (!filled && q.Ahead >= 0 && own > 0 && (sellLimit ? own > L + TickSizeEpsilon : own < L - TickSizeEpsilon)
+             && !double.IsNaN(q.LastTrade)
+             && (sellLimit ? q.LastTrade >= L - TickSizeEpsilon : q.LastTrade <= L + TickSizeEpsilon))
+            filled = true;                                                      // the level cleared after a trade at / through it
+         return filled;
+      }
 
       public bool HostedIndicatorsFollowStrategyCalculate { get; internal set; } = false;
 
@@ -1079,9 +1286,10 @@ namespace QuantroLean.NinjaShim
       /// bar) and IsFirstTickOfBar true when the trade began a bar.</summary>
       private void DispatchTradeMarketData(MarketDataEventArgs last, ShimTick t, bool tickOpensBar)
       {
+         bool noBook = QuoteEventsNow;   // [QUOTE-ROW-EVENTS] the platform's DailyVolume event carries no book there
          var daily = new MarketDataEventArgs
          {
-            Time = t.Ts, Price = 0, Bid = t.Bid, Ask = t.Ask,
+            Time = t.Ts, Price = 0, Bid = noBook ? double.MinValue : t.Bid, Ask = noBook ? double.MinValue : t.Ask,
             Volume = _sessionVolume, MarketDataType = MarketDataType.DailyVolume,
          };
          int formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
@@ -1181,6 +1389,8 @@ namespace QuantroLean.NinjaShim
          if (hasPrice && t.IsLast) _lastTradePx = t.Price;
          if (hasBbo) { LastBid = t.Bid; LastAsk = t.Ask; }
          if (hasPrice) LastPrice = t.Price;
+         if (t.BidSize >= 0) _queueBidSize = t.BidSize;   // [LIMIT-QUEUE]
+         if (t.AskSize >= 0) _queueAskSize = t.AskSize;
          LastVol  = t.Volume;
          Now      = t.Ts;
          {
@@ -1209,7 +1419,9 @@ namespace QuantroLean.NinjaShim
 
          if (!hasPrice)
          {
-            if ((Nt8SecondGrid || LimitBookTouch) && _pendingLimits.Count > 0) { BookOnlyTicksChecked++; CheckPendingLimits(t); }   // [LIMIT-BOOK-TOUCH]
+            if ((Nt8SecondGrid || LimitBookTouch || Nt8LimitQueue) && _pendingLimits.Count > 0) { BookOnlyTicksChecked++; CheckPendingLimits(t); }   // [LIMIT-BOOK-TOUCH] [LIMIT-QUEUE]
+            if (Nt8LimitQueue && _openPositions.Count > 0) CheckTargetQueues(t);   // [LIMIT-QUEUE] a quote row moves the targets' queues
+            if (QuoteRowStrategyEvents && hasBbo) RaiseQuoteRowEvents(t);          // [QUOTE-ROW-EVENTS] after the fills of the row
             return;
          }
 
@@ -1250,7 +1462,7 @@ namespace QuantroLean.NinjaShim
             if ((t.IsLast || QuoteDrivenExecution) && ++_warmupLastTicks >= 20)
                _warmupGateOpen = true;   // [BARS-REQUIRED-TO-TRADE] BarsRequiredToTrade is no longer set to 1 here
          }
-         if (!SeriesWarmup && UnmanagedNt8Events && (PlaybackMode || LiveMode) && _warmupGateOpen)
+         if (!SeriesWarmup && UnmanagedNt8Events && !QuoteEventsNow && (PlaybackMode || LiveMode) && _warmupGateOpen)
          {
             if (t.Bid > 0 && t.Bid != _lastBidEvent)
             {
@@ -1281,9 +1493,11 @@ namespace QuantroLean.NinjaShim
                }
             }
          }
+         bool noBookInLast = QuoteEventsNow;   // [QUOTE-ROW-EVENTS] the platform's Last event carries no book there
          var mev = new MarketDataEventArgs
          {
-            Time = t.Ts, Price = t.Price, Bid = t.Bid, Ask = t.Ask,
+            Time = t.Ts, Price = t.Price,
+            Bid = noBookInLast ? double.MinValue : t.Bid, Ask = noBookInLast ? double.MinValue : t.Ask,
             Volume = t.Volume, MarketDataType = MarketDataType.Last,
          };
          if (!SeriesWarmup && _warmupGateOpen && !Nt8TickReplayOrder)   // [TICK-REPLAY-ORDER] there: after the bars
@@ -1315,6 +1529,7 @@ namespace QuantroLean.NinjaShim
             _barStream.OnTick(t.Ts, t.Price, t.Bid, t.Ask, t.Volume, _onBarClosed);
          // a bar began with this tick: one closed (its successor opens here) or the first forming slot opened
          bool tickOpensBar = _anyBarClosed || (_bars?.Count ?? 0) > barsBeforeTick;
+         _lastTradeOpenedBar = tickOpensBar;   // [QUOTE-ROW-EVENTS] the reads of the quote events until the next trade
          // After the closes: does the now FORMING bar belong to the new
          // session as its first bar? Only if this tick rolled AND the
          // first bar was not already closed again within the same tick
@@ -1957,6 +2172,11 @@ namespace QuantroLean.NinjaShim
                bool crossedHere = !_eventJumps && (pos.IsLong ? prevTrigPx > slPx : prevTrigPx < slPx);
                reason = slReason; exitPx = crossedHere ? slPx : trigPx;
             }
+            else if (Nt8LimitQueue && QueueRealtime && Math.Abs(tpPx) < FAR_PRICE)
+            {
+               // [LIMIT-QUEUE] the target's place in the queue at its level decides; it fills at the level
+               if (tpLive && QueueTargetFilled(pos, tpPx, t)) { reason = tpReason; exitPx = tpPx; }
+            }
             else if (pos.IsLong ? (tpLive && trigPx >= tpPx) : (tpLive && trigPx <= tpPx))
             {
                // [STOP-FILL-TRADED] likewise a target already through the market when this event came is a
@@ -1970,6 +2190,50 @@ namespace QuantroLean.NinjaShim
                BookExit(label, pos, reason, exitPx, t.Ts, ref slTpClose, ref nt8Exits);
          }
          FinishExits(slTpClose, nt8Exits);
+      }
+
+      /// <summary>[LIMIT-QUEUE] one market event (a trade or a quote row) for a working target under Nt8LimitQueue: moves its
+      /// queue and says whether it fills on this event. Called once per event and position while the target works.</summary>
+      private bool QueueTargetFilled(ShimPosition pos, double L, ShimTick t)
+      {
+         bool filled = QueueFilled(pos.Queue, sellLimit: pos.IsLong, L, t, "target", pos.SignalName,
+                                   out bool trade, out double bid, out double ask, out _);
+         if (filled)
+         {
+            QueueTargetFills++;
+            WriteLine?.Invoke(FormattableString.Invariant($"[LIMIT-QUEUE] {(pos.IsLong ? "L" : "S")} sig='{pos.SignalName}' target={L:F2} queue ahead ")
+                            + FormattableString.Invariant($"{pos.Queue.Ahead} traded at L {pos.Queue.Traded} - filled on the {(trade ? "trade " + t.Price.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "quote row")} ")
+                            + FormattableString.Invariant($"at {t.Ts:yyyy-MM-dd HH:mm:ss.ffffff} (bid {bid:F2} ask {ask:F2})"));
+         }
+         return filled;
+      }
+
+      /// <summary>[LIMIT-QUEUE] a quote row (no trade) moves the queues of the working targets and fills those it reaches,
+      /// at their level. Only the targets: a quote row triggers no stop (the stop rules of CheckOpenPositionsExit test a
+      /// trade's price, which a quote row has none of).</summary>
+      private void CheckTargetQueues(ShimTick t)
+      {
+         if (!QueueRealtime) return;
+         List<string> closed = null;
+         List<(ShimPosition pos, string reason, double exitPx)> nt8Exits = null;
+         foreach (var (label, pos) in _openPositions)
+         {
+            if (pos.StopTriggerTs != DateTime.MinValue) continue;   // its stop fills first (FillTriggeredStops)
+            if (OrderActivationInUse)   // [ORDER-DELAY] as in CheckOpenPositionsExit: a changed target from its second on
+            {
+               if (!double.IsNaN(pos.PendingTargetPx) && t.Ts >= pos.PendingTargetActiveTs)
+               { pos.TakeProfitPx = pos.PendingTargetPx; pos.PendingTargetPx = double.NaN; }
+               if (t.Ts < pos.TargetActiveTs) continue;
+            }
+            double tpPx = pos.TakeProfitPx;
+            string tpReason = "TP";
+            if (!double.IsNaN(pos.OrderLimitPx) && (pos.IsLong ? pos.OrderLimitPx < tpPx : pos.OrderLimitPx > tpPx))
+            { tpPx = pos.OrderLimitPx; tpReason = "Limit"; }
+            if (!(Math.Abs(tpPx) < FAR_PRICE)) continue;
+            if (!QueueTargetFilled(pos, tpPx, t)) continue;
+            BookExit(label, pos, tpReason, tpPx, t.Ts, ref closed, ref nt8Exits);
+         }
+         FinishExits(closed, nt8Exits);
       }
 
       private void BookExit(string label, ShimPosition pos, string reason, double exitPx, DateTime exitTs,
@@ -3228,6 +3492,20 @@ namespace QuantroLean.NinjaShim
                }
                _pendingLimits.RemoveAt(i);
                FillPendingLimit(pl, t, fillPx);
+               continue;
+            }
+            if (Nt8LimitQueue && QueueRealtime)   // [LIMIT-QUEUE] its place in the queue decides, from the submit on
+            {
+               if (!QueueFilled(pl.Queue, sellLimit: !pl.IsLong, pl.LimitPrice, t, "entry limit", pl.SignalName,
+                                out bool qTrade, out double qBid, out double qAsk, out bool crossed))
+                  continue;
+               double qPx = crossed ? (pl.IsLong ? qAsk : qBid) : pl.LimitPrice;
+               QueueEntryFills++;
+               LimitJournal("fill", t.Ts, pl.IsLong, pl.LimitPrice, pl.SignalName,
+                  FormattableString.Invariant($"px={qPx:F2} rule=queue ahead={pl.Queue.Ahead} tradedAtL={pl.Queue.Traded} on ")
+                  + FormattableString.Invariant($"{(qTrade ? "trade " + t.Price.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "quote row")} bid={qBid:F2} ask={qAsk:F2}"));
+               _pendingLimits.RemoveAt(i);
+               FillPendingLimit(pl, t, qPx);
                continue;
             }
             double eventPx = 0;   // [LIMIT-FILL-TRADED] the price the rule below tests the limit against

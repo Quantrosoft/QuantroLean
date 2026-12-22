@@ -111,6 +111,7 @@ namespace QuantroLean.NinjaHost
       private readonly bool _formingBar;
       private readonly bool _exitOnSessionClose;
       private readonly bool _quotesUpdateBookOnly;
+      private readonly bool _bookSizes;   // [LIMIT-QUEUE] [QUOTE-ROW-EVENTS] the quote rows carry their sizes to the shim
       private int _sessionClosesBeforeEnd;
 
       private bool _started;
@@ -133,7 +134,8 @@ namespace QuantroLean.NinjaHost
                            bool bookManagedTrades = false, DateTime? marketReplayStart = null,
                            IEnumerable<string> instrumentStandIn = null, bool roundOrderPrices = false,
                            bool fillEntriesInCall = false, bool duplicateSeries = false, bool mirrorStrategyFills = false,
-                           bool barPathTicks = false, TradingWindow window = null, bool tickReplayOrder = false)
+                           bool barPathTicks = false, TradingWindow window = null, bool tickReplayOrder = false,
+                           bool limitQueue = false, bool quoteRowEvents = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -201,6 +203,9 @@ namespace QuantroLean.NinjaHost
          _runtime.DuplicateSeries = duplicateSeries;       // [DUPLICATE-SERIES]
          _runtime.BarPathTicks = barPathTicks;             // [BAR-OPEN-FILL]
          _runtime.Nt8TickReplayOrder = tickReplayOrder;    // [TICK-REPLAY-ORDER]
+         _runtime.Nt8LimitQueue = limitQueue;              // [LIMIT-QUEUE]
+         _runtime.QuoteRowStrategyEvents = quoteRowEvents; // [QUOTE-ROW-EVENTS]
+         _bookSizes = limitQueue || quoteRowEvents;        // both need the sizes of every quote row
          if (marketReplay)
          {
             // NinjaTrader's Market Replay: the strategy is no Strategy Analyzer run, the playback connection is
@@ -266,6 +271,11 @@ namespace QuantroLean.NinjaHost
          // here: the rest of its Configure did not run, its trades would come from a half-configured strategy
          if (_runtime.UnservedInstrument != null)
             throw new NotSupportedException(_runtime.UnservedInstrument);
+         // [FORMING-BAR-ONEACHTICK] the forming bar is the view of a Calculate.OnEachTick strategy; one on bar closes
+         // reads [0] as its last closed bar (ShimRuntime.LimitFormingBarToOnEachTick)
+         if (_runtime.LimitFormingBarToOnEachTick())
+            _algorithm.Log("[FORMING-BAR-ONEACHTICK] strategy Calculate " + _strategy.Calculate
+                         + ": no forming bar, the strategy reads [0] as the last closed bar");
 
          if (_verifyBars)
          {
@@ -282,15 +292,15 @@ namespace QuantroLean.NinjaHost
             + "strategy book at batch end {20}), exit on session close {19}, quotes update the book only {21}, "
             + "book managed trades {22}, other instrument series {23}, order prices on the tick grid {24}, "
             + "market entries fill in the call in real time {25}, series with a period added before {26}, "
-            + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}",
+            + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}, limit queue {30}, quote row events {31}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
-            resetOnNewTradingDay, marketReplay, formingBar, nt8SecondGrid, gridEntryAtGridBook, gridStopFillWorst,
+            resetOnNewTradingDay, marketReplay, _runtime.EmulateFormingBar, nt8SecondGrid, gridEntryAtGridBook, gridStopFillWorst,
             exitOnSessionClose, gridStrategyBookAtBatchEnd, quotesUpdateBookOnly, bookManagedTrades,
             instrumentStandIn == null ? "on the hosted data"
                : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
-            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder));
+            roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder, limitQueue, quoteRowEvents));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>
@@ -321,7 +331,13 @@ namespace QuantroLean.NinjaHost
             if (tick.AskPrice > 0) _ask = (double)tick.AskPrice;
             if (_bid <= 0 || _ask <= 0) return;   // no complete book yet
             if (_quotesUpdateBookOnly) return;     // the next trade tick carries this book
-            _runtime.PumpTick(new ShimTick { Ts = utc, Price = 0, Bid = _bid, Ask = _ask, Volume = 0, IsLast = false });
+            var quote = new ShimTick { Ts = utc, Price = 0, Bid = _bid, Ask = _ask, Volume = 0, IsLast = false };
+            if (_bookSizes)   // [LIMIT-QUEUE] [QUOTE-ROW-EVENTS] the row's sizes (data with every L1 event and its sizes)
+            {
+               quote.BidSize = (long)tick.BidSize;
+               quote.AskSize = (long)tick.AskSize;
+            }
+            _runtime.PumpTick(quote);
          }
          else if (tick.TickType == TickType.Trade)
          {
