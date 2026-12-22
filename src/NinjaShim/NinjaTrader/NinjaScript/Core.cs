@@ -199,9 +199,10 @@ namespace NinjaTrader.NinjaScript
             : _runtime?.DefaultInstrument;
 
       // ---- Output ---------------------------------------------------------
+      /// <summary>[PRINT-PLAIN] The platform has this one overload (read from its metadata). With a second one
+      /// (string format, params object[] args) every Print of a string went through string.Format: a text with a
+      /// brace threw and the strategy was disabled (corpus file 2c1c12da498e, 0 trades).</summary>
       public void Print(object msg) => _runtime?.Print(this, msg?.ToString() ?? "");
-      public void Print(string format, params object[] args) =>
-         _runtime?.Print(this, string.Format(format, args));
       public void Log(string msg, NinjaTrader.Cbi.LogLevel level = NinjaTrader.Cbi.LogLevel.Information) =>
          _runtime?.Log(this, msg, level);
       public void ClearOutputWindow() { /* no-op */ }
