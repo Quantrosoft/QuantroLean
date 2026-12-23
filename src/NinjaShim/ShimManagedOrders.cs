@@ -56,7 +56,8 @@ namespace QuantroLean.NinjaShim
       /// run twice, MNQ 1 min, 01.12.2026, version 8.1.9.3), and they hold across signal names:
       ///   - A priced entry (limit, stop, market-if-touched) against an open position is ignored while a Set order
       ///     (SetStopLoss, SetProfitTarget, ...) or a priced exit of that position works; the call returns null and
-      ///     raises no order event. With nothing working it reverses the position. Market entries always reverse.
+      ///     raises no order event. With nothing working it reverses the position. Market entries always reverse, also
+      ///     the second of two on both sides in one call.
       ///   - While flat, a priced entry is ignored while a priced entry of the other direction works (no breakout
       ///     bracket from two stop entries).
       ///   - A priced exit is ignored while a Set order of the position works.

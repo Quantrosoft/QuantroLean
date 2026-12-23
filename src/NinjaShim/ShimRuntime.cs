@@ -3486,6 +3486,16 @@ namespace QuantroLean.NinjaShim
                }
                p.Quantity = rest;   // the lot opens with the rest
             }
+            // [MANAGED-ORDER-RULES] a market entry always reverses: of a long and a short market entry submitted in one
+            // call the second closes the position the first one has just opened. In real time EnterLong / EnterShort does
+            // it itself, as the first entry fills inside its call. Before, the strategy held a long and a short at once,
+            // each with its stop and target (10 of 448 trading files of a corpus pass, one with half of its trades).
+            if (OrderRulesOn && !p.RaiseOrderEvents)
+            {
+               int booked = TradeLedger.Count;
+               CloseOpposite(p.Owner, p.Bip, enteringLong: p.IsLong, price: fillPrice);
+               for (int i = booked; i < TradeLedger.Count; i++) TradeLedger[i].ExitTs = fillTs;   // closed by this entry's fill
+            }
             var pos = new ShimPosition
             {
                SignalName   = p.SignalName,

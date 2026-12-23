@@ -43,7 +43,11 @@ namespace NinjaTrader
    {
       public static void Set<T>(this Series<T> series, T value) => series[0] = value;
       public static bool ContainsValue<T>(this ISeries<T> series, int barsAgo) => series.IsValidDataPoint(barsAgo);
-      public static T Get<T>(this ISeries<T> series, int barIndex) => series[series.Count - 1 - barIndex];
+      /// <summary>The value at a bar (the bar's index, not bars ago), the type's default where the series has none: scripts
+      /// of the corpus loop to Count included.</summary>
+      public static T Get<T>(this ISeries<T> series, int barIndex)
+         => series is Series<T> own ? own.GetValueAt(barIndex)
+          : barIndex >= 0 && barIndex < series.Count ? series[series.Count - 1 - barIndex] : default;
 
       /// <summary>Whether a series has a value at a bar (the bar's index, not bars ago).</summary>
       public static bool IsValidPlot<T>(this ISeries<T> series, int barIndex)

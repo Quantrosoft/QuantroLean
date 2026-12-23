@@ -69,11 +69,15 @@ namespace NinjaTrader.Indicator
       /// <summary>Whether the indicator has a value at a bar (the bar's index, not bars ago).</summary>
       public bool IsValidPlot(int barIndex) => Values != null && Values.Length > 0 && Values[0].IsValidPlot(barIndex);
 
-      /// <summary>Hosts the indicator: it runs on the bars of its input, Initialize() and OnStartUp() included.</summary>
+      /// <summary>Hosts the indicator: it runs on the bars of its input, Initialize() and OnStartUp() included. The
+      /// generated region of older files calls it before it adds the indicator to <see cref="Indicators"/>, where the
+      /// indicator learns which script asked: it is hosted then.</summary>
       public void SetUp()
       {
          var script = _script;
-         if (script?._runtime == null)
+         if (script == null) { _setUpDue = true; return; }
+         _setUpDue = false;
+         if (script._runtime == null)
             throw new InvalidOperationException("[SHIM] " + GetType().Name + ".SetUp: the script that asked for the indicator is not hosted.");
          script._runtime.RegisterHostedIndicator(this, Input, script);
       }
@@ -95,6 +99,7 @@ namespace NinjaTrader.Indicator
          _serves = true;
       }
       private bool _serves;
+      private bool _setUpDue;
 
       public sealed class IndicatorCollection : List<NinjaTrader.NinjaScript.Indicators.Indicator>
       {
@@ -109,6 +114,7 @@ namespace NinjaTrader.Indicator
                own.BarsArray = _of.BarsArray;
                own.CurrentBars = _of.CurrentBars;
                own.Bars = _of.Bars;
+               if (own._setUpDue) own.SetUp();
             }
             base.Add(indicator);
          }

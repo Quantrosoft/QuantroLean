@@ -636,7 +636,14 @@ unchanged (four files: same trades, net and equity file).
 compiled in and the file is rewritten to its names. Such a run needs a `--stock-cache` of its own - the cache holds
 which stock files compile against the shim, and the layer changes that. A NinjaTrader 7 file seldom comes with the
 indicators it calls; those of the same author's other repositories can lie in its `--deps` folder like the ones of its
-own repository. What the layer does not do is listed in `src/Ninja7Shim/README.md`.
+own repository. What the layer does not do is listed in `src/Ninja7Shim/README.md`. An unmanaged strategy's orders net
+into one position (`unmanaged-net`) in every NinjaTrader 7 run, not only with `--market-replay`.
+
+Two market entries of a managed strategy on both sides in one call (`EnterLong()` and `EnterShort()` on one bar while
+flat) `[MANAGED-ORDER-RULES]`: the second one closes the position the first one has just opened, as a market entry
+always reverses. Before, the shim opened both, each with its own stop and target - a long and a short at once. Of 448
+corpus files that traded, 9 had such trades, and a NinjaTrader 7 scalper half of its 41822. The check reads the
+strategy's own trade list for a long and a short that overlap in time.
 
 `NinjaCorpus compile` builds the file with
 the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of
@@ -905,7 +912,10 @@ as UTC lay after the session end and the iterator gave the next session's end. T
 `PropertyEditorAttribute.Filter`), and it ran into the stock Swing's range test: Swing checks `barsAgo >= Count`
 before it updates itself, and an indicator's `Count` was the length of its value series, empty before the first
 read. `[INDICATOR-COUNT]`: outside its own computation an indicator's `Count` is the bar count of its host series,
-as on the platform; check with the stock TrendLines on its first bars (no exception from `SwingHighBar`). The same
+as on the platform; check with the stock TrendLines on its first bars (no exception from `SwingHighBar`). While an
+indicator catches up over past bars, that count is the one at the bar being computed: before, the `Count` of an
+indicator it reads was already that of the last bar, so `CrossBelow(ROC(7), x, 1)` on the first bar of a catch-up
+read a bar before the first one and stopped the script. The same
 `Count` limited how far an indicator catches up when its input is another indicator that had not computed the
 current bar yet: an indicator that creates EMA(Close), EMA(E1) ... EMA(E5) in its OnBarUpdate and reads E6 first
 (the corpus TillsonT3) gave the value of the bar before on every bar, and so did the stock ChoppinessIndex, which

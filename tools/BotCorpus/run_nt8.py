@@ -187,6 +187,10 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                                      "trading-hours": args.hours,
                                      "contract-expiry": expiry.isoformat(), "extended-market-hours": "true",
                                      "instrument-stand-in": STAND_IN_FUTURE[corpus_symbol]})
+    if args.platform == "nt7":
+        # [UNMANAGED-NET] one position per strategy and instrument in every mode: without it an unmanaged strategy's
+        # resting entry that fills against its position opened a second one (2 of 32 trading files)
+        corpus["parameters"]["unmanaged-net"] = "true"
     if args.market_replay:
         # the platform's market replay: the strategy reaches State.Realtime, so one that trades only in real
         # time (State != State.Realtime -> return) trades

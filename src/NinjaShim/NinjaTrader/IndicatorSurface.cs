@@ -28,7 +28,10 @@ namespace NinjaTrader.NinjaScript.Indicators
       /// the current one: the stock Swing tests `barsAgo >= Count` before its Update() (@Swing.cs SwingHighBar), so
       /// the stock TrendLines, which calls it on a Swing it created, threw on its first bar while Count was the
       /// length of the still empty value series. Outside its own computation an indicator gives the bar count of its
-      /// host series (its values follow on the next read); inside, the bars it has computed.</summary>
+      /// host series (its values follow on the next read); inside, the bars it has computed. While another indicator
+      /// catches up over past bars, the host series ends at the bar being computed ([CATCHUP-HOST-ANCHOR]): before,
+      /// Count was that of the last bar, and CrossBelow(ROC(7), x, 1) on the first bar of the catch-up read a bar
+      /// before the first one.</summary>
       public int Count
       {
          get
@@ -37,6 +40,9 @@ namespace NinjaTrader.NinjaScript.Indicators
             if (_runtime == null || _driving) return own;
             int host = (CurrentBars != null && _hostIdx >= 0 && _hostIdx < CurrentBars.Length)
                           ? CurrentBars[_hostIdx] + 1 : own;
+            var hostBars = BarsArray != null && _hostIdx >= 0 && _hostIdx < BarsArray.Length ? BarsArray[_hostIdx] : null;
+            int anchor = hostBars != null ? ((IAnchorableSeries)hostBars.Close).AnchorIndex : -1;
+            if (anchor >= 0 && anchor + 1 < host) host = anchor + 1;
             return System.Math.Max(own, host);
          }
       }

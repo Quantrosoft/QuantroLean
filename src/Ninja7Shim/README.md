@@ -30,6 +30,10 @@ From NinjaTrader 7's help guide; the marks stand in the code.
 - **`[NT7-ACCOUNT-VALUE]`** `GetAccountValue` is 0 on historical bars.
 - **`[NT7-POSITION-INSTRUMENT]`** `Position.Instrument` is there from the first bar on, also before a trade.
 - **`[NT7-COLORS]`** The colours a script sets per bar are kept and come back as it reads them; nothing is drawn.
+- **`[UNMANAGED-NET]`** The orders of an unmanaged strategy net into one position per instrument in every run.
+- **`Indicators.Add` and `SetUp`** The generated region of older files sets an indicator up before it adds it, later ones
+  the other way round; both host it.
+- **`Get(barIndex)`** gives the type's default for a bar the series does not have (scripts loop to `Count` included).
 - **`[NO-DATABASE]`** `MySqlConnection.Open()` throws `MySqlException` 1042. A script that catches it trades on.
 
 ## Stock indicators
