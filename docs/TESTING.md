@@ -1153,6 +1153,35 @@ platform's backtest.
 
 Pass: every file has a `result.json` with per market `ok`, or an error with its stage and where it lies, as in step 19.
 
+## 22. Sierra Chart studies of a strategy corpus
+
+Needs `clang++` (17 or later), a Lean data folder with minute quote bars of the markets to run and a corpus folder of study
+files `<sha256>.cpp`. No Sierra Chart installation and none of its headers is needed (`src/SierraShim/README.md`).
+
+```
+dotnet build tools/SierraCorpus -c Release
+python -I tests/SierraShim/test_studies.py
+python -I tools/BotCorpus/run_sierra.py --file <studies.cpp> --run-dir <empty folder> --markets US500:5,XAUUSD:60 --lean-data <folder> --trades
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform sierra --corpus <folder>
+       --worker tools/BotCorpus/run_sierra.py --out <out> --workers 8 --timeout 86400 -- --lean-data <folder> --plan <plan.csv> --trades --equity
+```
+
+Every study that can send an order is run on every market, class `<study>_<market>_<minutes>`. `--plan` names per file or per
+study the markets with their bar minutes, the session and the settings (`sha256;study;markets;session;settings`):
+
+- `i:0=1` sets an input; most studies have one that switches trading on.
+- `s:2=ema:30` puts a stand-in where the study reads another study of the chart [OTHER-STUDY].
+- `buttons=1+2` presses buttons a study waits for [BUTTONS], `attach=8/16` is the target and stop of the user's trade window
+  [TRADE-WINDOW], `time-zone=America/Chicago` the clock of the author's times [CHART-ZONE].
+
+`--deps` gives the files a study includes, `--volume-dir` the volume per market [VOLUME-FEED].
+
+Checks: `test_studies.py` ends with `0 wrong`; it compares the calculations with their formulas and every order rule with the
+fills it must give. In a run `refused` counts the orders the platform's rules skip, `notes` says what the study reads and does
+not get, `said` has the first lines it logged.
+
+Pass: every file has a `result.json` with per study and market `ok`, or an error with its stage and where it lies, as in step 19.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a
