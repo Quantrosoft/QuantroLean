@@ -43,15 +43,17 @@ namespace QuantroLean.QuantowerShim
       private static readonly PriorityQueue<Action, (long Due, long Order)> s_due = new PriorityQueue<Action, (long, long)>();
       private static long s_order;
       private static long s_sleepsHere;
+      private static long s_slept;
       private static long s_ticks = DateTime.UnixEpoch.Ticks;
 
-      public static long Ticks => s_ticks;
-      public static DateTime UtcNow => new DateTime(s_ticks, DateTimeKind.Utc);
+      /// <summary>The time of the data plus what a handler has slept since [SLEEP-PASSES-TIME].</summary>
+      public static long Ticks => s_ticks + s_slept;
+      public static DateTime UtcNow => new DateTime(Ticks, DateTimeKind.Utc);
       public static DateTime Now => UtcNow.ToLocalTime();
       public static DateTime Today => Now.Date;
       public static DateTimeOffset OffsetUtcNow => new DateTimeOffset(UtcNow);
       public static DateTimeOffset OffsetNow => new DateTimeOffset(Now);
-      public static long TickCount64 => s_ticks / TimeSpan.TicksPerMillisecond;
+      public static long TickCount64 => Ticks / TimeSpan.TicksPerMillisecond;
       public static int TickCount => unchecked((int)TickCount64);
 
       /// <summary>Timers and delays shorter than this fire once per this time (the ticks of a bar path are 20 seconds
@@ -63,6 +65,7 @@ namespace QuantroLean.QuantowerShim
       internal static void Set(long ticks)
       {
          if (ticks <= s_ticks) return;
+         s_slept = Math.Max(0, s_ticks + s_slept - ticks);   // the clock never goes back
          s_ticks = ticks;
          s_sleepsHere = 0;
       }
@@ -88,15 +91,18 @@ namespace QuantroLean.QuantowerShim
 
       internal static long Step(TimeSpan wanted) => Math.Max(wanted.Ticks, ShortestStep.Ticks);
 
-      /// <summary>A wait inside a handler: the platform's other threads would deliver the pending events meanwhile, so
-      /// they are delivered here. The clock does not move. A loop that only waits ends with an exception.</summary>
+      /// <summary>[SLEEP-PASSES-TIME] A wait inside a handler: the platform's other threads would deliver the pending
+      /// events meanwhile, so they are delivered here, and the clock the strategy reads moves by the wait - a loop
+      /// "until the history is there, at most 5 seconds" ends after its 5 seconds. No tick arrives meanwhile: a loop
+      /// that waits for one without a limit of its own ends with an exception.</summary>
       public static void Sleep(int milliseconds)
       {
          if (++s_sleepsHere > 100000)
             throw new InvalidOperationException("[SIM-CLOCK] a loop waits for something that cannot happen while a handler of the strategy runs.");
+         s_slept += Math.Max(0, milliseconds) * TimeSpan.TicksPerMillisecond;
          QtEngine.Active.Drain();
       }
-      public static void Sleep(TimeSpan time) => Sleep(0);
+      public static void Sleep(TimeSpan time) => Sleep((int)Math.Min(time.TotalMilliseconds, int.MaxValue));
    }
 
    /// <summary>System.Threading.Timer on the run's time.</summary>

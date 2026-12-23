@@ -22,8 +22,9 @@ and the public examples; Quantower itself is not needed and no part of it is in 
 ## What the engine does
 
 - **Time** `[SIM-CLOCK]`: `DateTime.Now`, `Core.TimeUtils`, timers, `Task.Delay` and stopwatches of a strategy follow the time of
-  the data. A timer fires between two ticks, at most once per second. `[NO-THREADS]` A thread of the strategy's own does not run;
-  the end line of the run counts it.
+  the data. A timer fires between two ticks, at most once per second. `[SLEEP-PASSES-TIME]` `Thread.Sleep` in a handler
+  moves the clock the strategy reads by the wait; no tick arrives meanwhile. `[NO-THREADS]` A thread of the strategy's own
+  does not run; the end line of the run counts it.
 - **Events** `[EVENT-ORDER]`: a request (place, modify, cancel, close) returns at once with its result; what follows from it is
   delivered after the handler that made it has returned, before the next tick. A handler that throws is counted
   and does not stop the others.
