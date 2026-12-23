@@ -71,8 +71,12 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Position Position { get; internal set; } = new Position();
 
       public int DefaultQuantity { get; set; } = 1;   // an int on the platform (reflection on its metadata)
+      // [PLATFORM-DEFAULTS] A property a strategy does not set holds what the platform writes into its template: read from
+      // the templates of 59 probe strategies for the properties their code does not name. OrderFillResolutionType Minute,
+      // ConnectionLossHandling Recalculate and IsExitOnSessionCloseStrategy true (18 of 18, as the documentation says)
+      // were different here - a strategy that says nothing about the session's end kept its position overnight.
       public OrderFillResolution OrderFillResolution { get; set; } = OrderFillResolution.Standard;
-      public BarsPeriodType OrderFillResolutionType { get; set; } = BarsPeriodType.Tick;
+      public BarsPeriodType OrderFillResolutionType { get; set; } = BarsPeriodType.Minute;
       public int            OrderFillResolutionValue { get; set; } = 1;
       public TimeInForce TimeInForce { get; set; } = TimeInForce.Gtc;
       // EntriesPerDirection is `int` in NT8 (max simultaneous entries per
@@ -82,7 +86,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       public NinjaTrader.NinjaScript.EntryHandling EntryHandling { get; set; } = NinjaTrader.NinjaScript.EntryHandling.AllEntries;
       public StopTargetHandling StopTargetHandling { get; set; } = StopTargetHandling.PerEntryExecution;
       public bool IncludeCommission { get; set; }
-      public bool IsExitOnSessionCloseStrategy { get; set; }
+      public bool IsExitOnSessionCloseStrategy { get; set; } = true;
       public int ExitOnSessionCloseSeconds { get; set; } = 30;
       public bool IsFillLimitOnTouch { get; set; }
       public bool IsUnmanaged { get; set; }
@@ -92,7 +96,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       public StartBehavior StartBehavior { get; set; } = Strategies.StartBehavior.WaitUntilFlat;
       // real-time connection and account settings (NinjaTrader.Core.xml, StrategyBase): a backtest has no
       // connection to lose and no account position apart from the strategy's
-      public ConnectionLossHandling ConnectionLossHandling { get; set; } = ConnectionLossHandling.KeepRunning;
+      public ConnectionLossHandling ConnectionLossHandling { get; set; } = ConnectionLossHandling.Recalculate;
       public int DisconnectDelaySeconds { get; set; } = 10;
       public int NumberRestartAttempts { get; set; } = 4;
       public int RestartsWithinMinutes { get; set; } = 5;

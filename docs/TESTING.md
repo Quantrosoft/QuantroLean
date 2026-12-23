@@ -683,7 +683,8 @@ duplicates of every round. When `NinjaCorpus compile` ends without writing its r
 code and the end of its output in the error message [COMPILE-NO-REPORT] (in one corpus run two files failed this way
 once and compiled on a rerun with the same build; the run had kept no cause). run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
 SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]), `exit-on-session-close` (a strategy with
-IsExitOnSessionCloseStrategy closes before the session end, once per session [SESSION-CLOSE-ONCE]: measured on a
+IsExitOnSessionCloseStrategy - on for a strategy that does not set it, as on the platform [PLATFORM-DEFAULTS] - closes
+before the session end, once per session [SESSION-CLOSE-ONCE]: measured on a
 replay of the platform, a position opened after that exit inside the window is carried into the next session and
 closed by its exit on session close) and `no-buying-power-check` (Lean fills every order
 whatever the account's money and makes no margin call, [NO-BUYING-POWER-CHECK]: measured on a replay of the platform, a
