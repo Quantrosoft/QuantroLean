@@ -183,6 +183,28 @@ namespace NinjaTrader.NinjaScript.Indicators
          finally { SeriesReadShift.Current = shift; }
       }
 
+      /// <summary>[INPUT-NOT-READY] The bars this indicator's input can give now. Count of an indicator is the bar count
+      /// of its host series ([INDICATOR-COUNT]), also when it cannot compute yet because its own input is a series
+      /// another indicator fills in its OnBarUpdate and that one has not run on this bar. The per-bar pass over all
+      /// hosted indicators (DriveHostedIndicators, in the order they were made) reaches such children before their
+      /// parent: in Parent { TEMA(ownSeries, n) } the first EMA waited (no value in ownSeries), the second one - input:
+      /// the first EMA, Count 1 - ran, read a value that was not there and was stopped for the rest of the run
+      /// ([INDICATOR-ERROR-TERMINATES]). On the platform a hosted indicator runs when it is read ([PLOT-READ-UPDATES]),
+      /// here the parent's read brings the children up to date after it wrote its series.</summary>
+      private int InputBars()
+      {
+         var input = Input;
+         if (input == null) return int.MaxValue;
+         if (input is Series<double> own && own._ownerIndicator != null) return own.OwnCount;
+         int count = input.Count;
+         if (input is Indicator source && source._runtime != null && !source._driving)
+         {
+            int computed = source.Value != null ? source.Value.OwnCount : 0;
+            count = System.Math.Max(computed, System.Math.Min(count, source.InputBars()));
+         }
+         return count;
+      }
+
       private void EnsureUpdatedCore()
       {
          if (_runtime == null || _driving || _anchoredAt >= 0 || _errorBar >= 0) return;   // [INDICATOR-ERROR-TERMINATES]
@@ -190,8 +212,8 @@ namespace NinjaTrader.NinjaScript.Indicators
                         ? CurrentBars[_hostIdx] : CurrentBar;
          if (_runtime.DriveIndicatorInputFirst && Input is Indicator inputIndicator)
             inputIndicator.EnsureUpdated();
-         if (Input != null && Input.Count - 1 < target)
-            target = Input.Count - 1;
+         int inputBars = InputBars();
+         if (inputBars - 1 < target) target = inputBars - 1;
          // [NESTED-CATCHUP] an input another indicator's catch-up holds at a past bar (this one is read from inside
          // that catch-up): compute up to that bar only, as the reader is at that bar; after the drive the input gets
          // that anchor back instead of losing it (before, the reader then read the input's last bar for the rest of
@@ -580,7 +602,7 @@ namespace NinjaTrader.NinjaScript
 
       public Series(NinjaScriptBase owner) : this()
       {
-         if (owner is Indicator ind) ind._ownedSeries.Add(this);
+         if (owner is Indicator ind) { ind._ownedSeries.Add(this); _ownerIndicator = ind; }
          else _syncOwner = owner;
       }
 
@@ -589,6 +611,12 @@ namespace NinjaTrader.NinjaScript
       // advance with the indicator (EnsureUpdated); a series of a strategy (or any other owner) is grown here,
       // before each access, to the owner's primary bar count: one new slot per bar, invalid until written.
       private readonly NinjaScriptBase _syncOwner;
+
+      /// <summary>[INPUT-NOT-READY] the indicator that made this series for itself and fills it, null for any other</summary>
+      internal readonly Indicators.Indicator _ownerIndicator;
+
+      /// <summary>[INPUT-NOT-READY] the slots there are now, without bringing the owner up to date</summary>
+      internal int OwnCount => _buf.Count;
 
       /// <summary>[PLOT-READ-UPDATES] The indicator whose plot this series is (set when the indicator is hosted). The
       /// platform runs a hosted indicator only when it is read, then catches up every call it missed (HostedDupProbe on
