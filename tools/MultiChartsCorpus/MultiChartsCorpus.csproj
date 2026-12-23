@@ -62,7 +62,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- LeanCorpus's backtest, job queue, data provider and refusal rules -->
-    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs"
+    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs;..\LeanCorpus\FrameworkCasts.cs"
              Link="LeanCorpus\%(Filename)%(Extension)" />
     <!-- the shim and the Lean host as sources: compiled into each strategy's assembly -->
     <None Include="..\..\src\MultiChartsShim\**\*.cs" Exclude="..\..\src\MultiChartsShim\bin\**;..\..\src\MultiChartsShim\obj\**"

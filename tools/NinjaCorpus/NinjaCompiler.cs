@@ -53,6 +53,9 @@ namespace QuantroLean.Tools.NinjaCorpus
     /// <c>deps_dropped</c>), and they pass the same file sandbox and refusal rules as the corpus file. The Draw methods of NinjaTrader's
     /// stock drawing tools come in as generated stubs (see <c>DrawStubs</c>).
     ///
+    /// <c>--framework-casts true</c>: casts of floating-point values to integers give the .NET Framework's result, on
+    /// which NinjaTrader runs (<see cref="FrameworkCasts"/>, listed with their number per file in <c>framework_casts</c>).
+    ///
     /// <c>--platform nt7</c>: the corpus file is a NinjaTrader 7 script. The NinjaTrader 7 layer on the shim
     /// (<c>src/Ninja7Shim</c>, shipped as <c>ninja7_src</c>) compiles in, and the corpus file and its repository files are
     /// rewritten to its names (<see cref="Nt7Source"/>); the stock indicators are NinjaTrader 8's.
@@ -75,7 +78,7 @@ namespace QuantroLean.Tools.NinjaCorpus
             {
                 Console.Error.WriteLine("usage: NinjaCorpus compile --file <strategy.cs> --out <algorithm.dll> --report <compile.json> " +
                                         "[--nt8-custom <NinjaTrader 8 bin\\Custom>] [--stock-cache <stock.json>] [--deps <folder>] " +
-                                        "[--platform nt8|nt7]");
+                                        "[--platform nt8|nt7] [--framework-casts true]");
                 return 2;
             }
             var platform = LeanCorpus.Program.Arg(args, "--platform") ?? "nt8";
@@ -218,6 +221,23 @@ namespace QuantroLean.Tools.NinjaCorpus
                 })
                 .ToList();
             var strategies = Strategies(compilation, tree, shim);
+            // [FRAMEWORK-CASTS] a floating-point value outside an integer's range becomes what the platform's cast makes of it
+            var casts = new Dictionary<string, object>();
+            if (LeanCorpus.Program.Arg(args, "--framework-casts") == "true" && errors.Count == 0 && refused.Count == 0)
+            {
+                var trees = new List<(SyntaxTree Old, SyntaxTree New)>();
+                foreach (var path in new[] { file }.Concat(deps.Keys).Concat(stock.Keys))
+                {
+                    var current = compilation.SyntaxTrees.First(t => t.FilePath == path);
+                    var rewritten = FrameworkCasts.Rewrite(current, compilation.GetSemanticModel(current), out var count);
+                    if (count == 0)
+                        continue;
+                    trees.Add((current, rewritten));
+                    casts[path == file ? "(file)" : deps.ContainsKey(path) ? DepName(path) : "stock " + Path.GetFileName(path)] = count;
+                }
+                foreach (var (old, made) in trees)
+                    compilation = compilation.ReplaceSyntaxTree(old, made);
+            }
             var emitted = false;
             if (errors.Count == 0 && refused.Count == 0)
             {
@@ -245,6 +265,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                 ["deps_dropped"] = depsDropped,
                 ["clashes"] = clashLog,
                 ["sandbox_io"] = sandboxed,
+                ["framework_casts"] = casts,
                 ["strategies"] = strategies,
             };
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report));

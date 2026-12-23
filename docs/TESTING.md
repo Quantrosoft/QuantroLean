@@ -662,6 +662,14 @@ files) had such a primary chart, and 29 of 867 trading strategies add a `Day` se
 of its session (the platform's source gives it the date of the trading day); sessions that end early keep the ordinary
 end. Without the switch, as for other hosts, nothing changes. Check: `tests/BarStreamFormingTest`.
 
+Casts of floating-point values to integers give the .NET Framework's result (`--framework-casts true` of `NinjaCorpus
+compile` and `MultiChartsCorpus compile`, set by run_nt8.py and run_mc.py) `[FRAMEWORK-CASTS]`: NinjaTrader and MultiCharts
+.NET run on it, and there a value outside the integer's range, infinity and NaN become `int.MinValue`; since .NET 9 the
+same cast saturates and makes NaN 0. A strategy that divides its risk by a stop distance of 0 and takes
+`Math.Max(1, (int)size)` trades one contract on the platform and bought 2147483647 here, which ended the run with its first
+order. `framework_casts` in the compile report counts the casts per file, `casts_out_of_range` in result.json lists the
+source lines whose value was outside the range in the run (at most 20, with the first value).
+
 `NinjaCorpus compile` builds the file with
 the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of
 NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which

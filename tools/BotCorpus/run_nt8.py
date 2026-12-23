@@ -84,6 +84,7 @@ STAND_IN = {"SPY": "ES,MES,SPX,US500", "QQQ": "NQ,MNQ,NDX,NAS100"}
 STAND_IN_FUTURE = {"NAS100": "NQ,MNQ,NDX,NAS100,QQQ", "US500": "ES,MES,SPX,US500,SPY", "XAUUSD": "GC,MGC,XAUUSD",
                    "EURUSD": "6E,M6E,EURUSD", "GBPUSD": "6B,M6B,GBPUSD", "BTCUSD": "BTC,MBT,BTCUSD",
                    "ETHUSD": "ETH,MET,ETHUSD"}
+OUT_OF_RANGE = re.compile(r"\[FRAMEWORK-CASTS\] (line \d+: \S+)")
 SHIM_EXCEPTION = re.compile(r"\[SHIM\]\[[^\]]+\]\[([^\]]+)\] (\w+): (.*)")
 END_LINE = re.compile(r"\[NINJAHOST\]\[END\].*?strategy trades (\d+)")
 MISSING_IDS = {"CS0246", "CS0234", "CS0103", "CS0117", "CS1061", "CS0012"}
@@ -92,6 +93,9 @@ MISSING_IDS = {"CS0246", "CS0234", "CS0103", "CS0117", "CS1061", "CS0012"}
 def compile_file(file: Path, rd: Path, args) -> dict:
     dll, report = rd / "strategy.dll", rd / "compile.json"
     cmd = [args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
+    # [FRAMEWORK-CASTS] the platform runs on the .NET Framework, whose cast of a value outside an integer's range (a size divided by
+    # a stop distance of 0) gives int.MinValue, not int.MaxValue
+    cmd += ["--framework-casts", "true"]
     if args.nt8_custom:
         cmd += ["--nt8-custom", args.nt8_custom]
     if args.stock_cache:
@@ -263,6 +267,9 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
     res = run_lean.evaluate(res, cls, out_dir, args, text)
     log_path = out_dir / "lean.log"
     log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+    casts = OUT_OF_RANGE.findall(log)
+    if casts:
+        res["casts_out_of_range"] = casts[:20]
     exceptions = [m.groups() for m in SHIM_EXCEPTION.finditer(log)]
     if exceptions:
         res["strategy_exceptions"] = len(exceptions)
@@ -346,7 +353,7 @@ def main():
     t0 = time.time()
     comp = compile_file(file, rd, args)
     out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "stock_dropped", "deps",
-                                                "deps_dropped", "sandbox_io")}
+                                                "deps_dropped", "sandbox_io", "framework_casts")}
     classes = [s["name"] for s in sorted(comp.get("strategies") or [], key=lambda s: not s.get("leaf"))]
     out["classes_found"] = classes
     if comp.get("refused"):

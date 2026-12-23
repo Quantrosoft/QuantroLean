@@ -96,6 +96,9 @@ def compile_file(file: Path, rd: Path, args) -> dict:
 def compile_once(file: Path, rd: Path, args, deps: Path | None) -> dict:
     dll, report = rd / "strategy.dll", rd / "compile.json"
     cmd = [args.tool, "compile", "--file", str(file), "--out", str(dll), "--report", str(report)]
+    # [FRAMEWORK-CASTS] MultiCharts .NET runs on the .NET Framework, whose cast of a value outside an integer's range (a size divided by
+    # a stop distance of 0) gives int.MinValue, not int.MaxValue
+    cmd += ["--framework-casts", "true"]
     if deps is not None:
         cmd += ["--deps", str(deps)]
     proc = None
@@ -241,7 +244,7 @@ def run_file(file: Path, rd: Path, args, text: str, out: dict) -> None:
     t0 = time.time()
     comp = compile_file(file, rd, args)
     out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "deps", "deps_dropped",
-                                                "deps_ignored", "sandbox_io")}
+                                                "deps_ignored", "sandbox_io", "framework_casts")}
     strategies = sorted(comp.get("strategies") or [], key=lambda s: not s.get("leaf"))
     classes = [s["name"] for s in strategies]
     out["classes_found"] = classes

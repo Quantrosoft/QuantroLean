@@ -125,6 +125,23 @@ namespace QuantroLean.Tools.MultiChartsCorpus
                 })
                 .ToList();
             var strategies = Strategies(compilation, tree);
+            // [FRAMEWORK-CASTS] a floating-point value outside an integer's range becomes what the platform's cast makes of it
+            var casts = new Dictionary<string, object>();
+            if (LeanCorpus.Program.Arg(args, "--framework-casts") == "true" && errors.Count == 0 && refused.Count == 0)
+            {
+                var trees = new List<(SyntaxTree Old, SyntaxTree New)>();
+                foreach (var path in new[] { file }.Concat(deps.Keys))
+                {
+                    var current = compilation.SyntaxTrees.First(t => t.FilePath == path);
+                    var rewritten = FrameworkCasts.Rewrite(current, compilation.GetSemanticModel(current), out var count);
+                    if (count == 0)
+                        continue;
+                    trees.Add((current, rewritten));
+                    casts[path == file ? "(file)" : DepName(path)] = count;
+                }
+                foreach (var (old, made) in trees)
+                    compilation = compilation.ReplaceSyntaxTree(old, made);
+            }
             var emitted = false;
             if (errors.Count == 0 && refused.Count == 0)
             {
@@ -149,6 +166,7 @@ namespace QuantroLean.Tools.MultiChartsCorpus
                 ["deps"] = deps.Keys.Select(DepName).ToList(),
                 ["deps_dropped"] = depsDropped,
                 ["sandbox_io"] = sandboxed,
+                ["framework_casts"] = casts,
                 ["strategies"] = strategies,
             };
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report));
