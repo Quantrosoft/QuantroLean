@@ -18,6 +18,7 @@ example algorithms, a data folder and extensions.
 | NinjaTrader 8 strategies live through Lean's brokerages | built in, not yet run live |
 | Run MultiCharts .NET strategy source code (PowerLanguage .NET) unchanged on Lean (`src/MultiChartsShim`), and EasyLanguage strategies translated to it (`tools/EasyLanguage`) | works on the bot corpus: one data series, time bars; portfolio strategies and broker functions not (`src/MultiChartsShim/README.md`) |
 | Run Zorro trading scripts (lite-C), translated to C# (`tools/LiteC`), on Lean (`src/ZorroShim`) | works on the bot corpus: minute bars and longer; trained models, option chains and DLL functions not (`src/ZorroShim/README.md`) |
+| Run AmiBroker formulas (AFL) as strategies on Lean, evaluated bar by bar as they would trade live (`src/AflShim`) | works on the bot corpus: one market at a time, minute bars and longer; portfolio features and script blocks not (`src/AflShim/README.md`) |
 | NinjaTrader 8 as a Lean brokerage: live connection, accounts and market data of a local NinjaTrader 8 (futures) | available; orders built, not yet run live |
 | Gateway companion bundled (binaries only, no source) and copied next to the launcher, so a clone live-connects out of the box; the host keeps its native core current itself | available |
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
@@ -48,6 +49,8 @@ example algorithms, a data folder and extensions.
 | `src/MultiChartsHost` | the Lean host of the MultiCharts .NET shim (`MultiChartsAlgorithm`) |
 | `src/ZorroShim` | Zorro compatibility layer: the functions, variables and indicators a lite-C script uses and an engine that calls it bar by bar and decides its fills (`src/ZorroShim/README.md`) |
 | `src/ZorroHost` | the Lean host of the Zorro shim (`ZorroAlgorithm`) |
+| `src/AflShim` | AmiBroker compatibility layer: parser and interpreter of AFL and an engine that runs a formula bar by bar and decides its fills (`src/AflShim/README.md`) |
+| `src/AflHost` | the Lean host of the AFL shim (`AflAlgorithm`) |
 | `src/QuantowerShim` | Quantower compatibility layer: the types a Quantower Algo strategy (C#) compiles against and an engine that calls its handlers tick by tick and decides its fills (`src/QuantowerShim/README.md`) |
 | `src/QuantowerHost` | the Lean host of the Quantower shim (`QuantowerAlgorithm`) |
 | `src/Brokerages/NinjaTrader8` | Lean brokerage and live data source for NinjaTrader 8 (futures), through a companion gateway process |
@@ -66,13 +69,14 @@ example algorithms, a data folder and extensions.
 | `tools/PineFeeds` | bars feeds for the Pine run test from published exchange data (Binance kline files): CSV plus the symbol in a JSON next to it, checked bar by bar |
 | `tools/PineCorpus` | collects every freely obtainable Pine script (GitHub repositories, Hugging Face datasets) into a working folder outside the repository, de-duplicates it and reports the Pine parse test per source |
 | `tools/PineMatrix` | runs many Pine strategies over many charts: each script compiled once, one JSON line per script and chart, all trades in one compressed file, a look-ahead check (`tools/PineMatrix/README.md`) |
-| `tools/BotCorpus` | runs a shim worker over every bot of a strategy corpus kept outside the repository (`run_corpus.py`) and ranks what stops them (`gap_report.py`); `classify.py` sorts downloaded files by platform; `lean_bars.py` and `run_lean.py` run C# and Python Lean algorithms of such a corpus on QuantroLean, `lean_ticks.py` and `run_nt8.py` its NinjaTrader 8 and (`--platform nt7`) NinjaTrader 7 strategies (`nt8_market_hours.py` gives the futures of the Lean data the holidays of a NinjaTrader 8 trading-hours template), `run_mc.py` its MultiCharts .NET, `run_el.py` its EasyLanguage, `run_zorro.py` its Zorro, `run_qt.py` its Quantower and `run_pine.py` its Pine strategies |
+| `tools/BotCorpus` | runs a shim worker over every bot of a strategy corpus kept outside the repository (`run_corpus.py`) and ranks what stops them (`gap_report.py`); `classify.py` sorts downloaded files by platform; `lean_bars.py` and `run_lean.py` run C# and Python Lean algorithms of such a corpus on QuantroLean, `lean_ticks.py` and `run_nt8.py` its NinjaTrader 8 and (`--platform nt7`) NinjaTrader 7 strategies (`nt8_market_hours.py` gives the futures of the Lean data the holidays of a NinjaTrader 8 trading-hours template), `run_mc.py` its MultiCharts .NET, `run_el.py` its EasyLanguage, `run_zorro.py` its Zorro, `run_qt.py` its Quantower, `run_afl.py` its AmiBroker and `run_pine.py` its Pine strategies |
 | `tools/LeanCorpus` | compiles one C# Lean algorithm file (file access redirected to a sandbox folder of the run, network requests that fail as without a network, a refusal scan for process access and native code) and runs one C# or Python Lean algorithm on the corpus bars: missing tickers are mapped to a corpus symbol of the same asset class |
 | `tools/NinjaCorpus` | compiles one NinjaTrader 8 or (`--platform nt7`) NinjaTrader 7 strategy file with the NinjaShim, the NinjaHost and the stock files of the local NinjaTrader installation into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/MultiChartsCorpus` | compiles one MultiCharts .NET strategy file with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/EasyLanguage` | EasyLanguage parser and translator: the strategies of an EasyLanguage file as MultiCharts .NET studies of the shim |
 | `tools/LiteC` | lite-C parser and translator: a Zorro script as one C# class of the shim |
 | `tools/ZorroCorpus` | compiles one translated Zorro script with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
+| `tools/AflCorpus` | parses one AmiBroker formula and names what it needs, or runs it with the shim and the host as one Lean backtest |
 | `tools/QuantowerCorpus` | compiles one Quantower strategy file with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/PineBuiltinCatalog` | generates the Pine binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |

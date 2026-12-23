@@ -596,8 +596,8 @@ option price model names of older Lean versions (`OptionPriceModels.CrankNicolso
 that the refusal rules stop stays out of the run (`modules_dropped` in `result.json`) [DROP-REFUSED-MODULES]; a file
 is refused only for its own text. `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
 `result.json`) and runs the test period (default 2025-12-01 to 2026-11-30). `--slim` [SLIM] (also in `run_nt8.py`,
-`run_mc.py`, `run_zorro.py` and `run_qt.py`) deletes Lean's own result files of a class once its figures are in `result.json` and
-keeps the first and last 256 KB of a longer `lean.log` (`lean_log_ends.txt`); `--reparse` leaves such a class as it is.
+`run_mc.py`, `run_zorro.py`, `run_qt.py` and `run_afl.py`) deletes Lean's own result files of a class once its figures are in
+`result.json` and keeps the first and last 256 KB of a longer `lean.log` (`lean_log_ends.txt`); `--reparse` leaves such a class as it is.
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)
 or an error with where it lies: `lean` (Lean API or data QuantroLean does not provide - a gap; an undefined
@@ -1109,6 +1109,29 @@ without them after a day end, and 409 with `GTC`. `--restart-daily`: a strategy 
 with it 380.
 
 Pass: every file has a `result.json` with per class `ok` or an error with its stage and where it lies, as in step 19.
+
+## 21. AmiBroker formulas of a strategy corpus
+
+Needs a Lean data folder with minute quote bars of the markets to run and a corpus folder of formulas `<sha256>.afl`. No
+AmiBroker installation is needed: the language and the backtest rules are the shim's (`src/AflShim/README.md`).
+
+```
+dotnet build tools/AflCorpus -c Release
+python -I tools/BotCorpus/run_afl.py --file <formula.afl> --run-dir <empty folder> --markets SPY,XAUUSD --lean-data <folder> --trades
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform afl --corpus <folder>
+       --worker tools/BotCorpus/run_afl.py --out <out> --workers 8 --timeout 14400 -- --lean-data <folder> --plan <plan.csv> --trades --equity
+```
+
+`--plan` names per file the markets with their bar minutes, the session and the feeds that stand for the symbols the formula
+reads (`sha256;markets;session;foreign`); without it `--markets`, `--session` and `--foreign` say it. `--volume-dir` gives the
+volume per market [VOLUME-FEED], `--deps` the files a formula includes.
+
+Checks: `platform_trades` / `platform_net` are the platform's own backtest of the same bars. A formula that decides and trades
+at the close has the same number of trades in both, and a net that differs by the spread and by exits inside a bar.
+`look_ahead` counts the signals that need a bar's later prices to trade at its open: such a formula wins only in the
+platform's backtest.
+
+Pass: every file has a `result.json` with per market `ok`, or an error with its stage and where it lies, as in step 19.
 
 ## Reporting
 
