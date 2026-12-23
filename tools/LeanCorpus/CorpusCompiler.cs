@@ -38,8 +38,9 @@ namespace QuantroLean.Tools.LeanCorpus
     /// (id, line, message), the algorithm classes (concrete, derived from QCAlgorithm, with a parameterless
     /// constructor; <c>leaf</c> = no other of them derives from it) and what the file may not use. A corpus file is
     /// untrusted and runs in this process with full rights: its file access is rewritten to the sandbox types of
-    /// SandboxIO.cs (every path below the run's sandbox folder, [SANDBOX-IO]), and a file that reaches the network,
-    /// other processes, native code, the registry, assembly loading or a URL is refused before it runs
+    /// SandboxIO.cs (every path below the run's sandbox folder, [SANDBOX-IO]), its network classes to those of
+    /// SandboxNet.cs (a computer without a network: every request fails, [OFFLINE-NET]), and a file that reaches the
+    /// network another way, other processes, native code, the registry or assembly loading is refused before it runs
     /// (<c>refused</c> lists each use with its line). Exit code 0 = compiled and nothing refused.
     /// <c>--deps &lt;folder&gt;</c> [CS-DEPS]: the .cs files of the corpus file's own repository that declare types it uses
     /// (helper classes, enums, signal types) are compiled into the same assembly; one that clashes with another copy of a
@@ -65,12 +66,68 @@ namespace QuantroLean.Tools.LeanCorpus
         /// (tools/LeanCorpus/SandboxIO.cs: every path below the run's sandbox folder).</summary>
         private static readonly Dictionary<string, string> s_sandboxTypes = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["System.IO.File"] = "File", ["System.IO.Directory"] = "Directory", ["System.IO.FileInfo"] = "FileInfo",
-            ["System.IO.DirectoryInfo"] = "DirectoryInfo", ["System.IO.StreamWriter"] = "StreamWriter",
-            ["System.IO.StreamReader"] = "StreamReader", ["System.IO.FileStream"] = "FileStream",
-            ["System.IO.FileSystemWatcher"] = "FileSystemWatcher",
+            ["System.IO.File"] = "IO.File", ["System.IO.Directory"] = "IO.Directory", ["System.IO.FileInfo"] = "IO.FileInfo",
+            ["System.IO.DirectoryInfo"] = "IO.DirectoryInfo", ["System.IO.StreamWriter"] = "IO.StreamWriter",
+            ["System.IO.StreamReader"] = "IO.StreamReader", ["System.IO.FileStream"] = "IO.FileStream",
+            ["System.IO.FileSystemWatcher"] = "IO.FileSystemWatcher",
+            // [OFFLINE-NET] tools/LeanCorpus/SandboxNet.cs: the network classes of a computer without a network
+            ["System.Net.Http.HttpClient"] = "Net.HttpClient", ["System.Net.WebClient"] = "Net.WebClient",
+            ["System.Net.WebRequest"] = "Net.WebRequest", ["System.Net.HttpWebRequest"] = "Net.HttpWebRequest",
+            ["System.Net.Dns"] = "Net.Dns", ["System.Net.HttpListener"] = "Net.HttpListener",
+            ["System.Net.Sockets.Socket"] = "Net.Socket", ["System.Net.Sockets.TcpClient"] = "Net.TcpClient",
+            ["System.Net.Sockets.TcpListener"] = "Net.TcpListener", ["System.Net.Sockets.UdpClient"] = "Net.UdpClient",
+            ["System.Net.WebSockets.ClientWebSocket"] = "Net.ClientWebSocket", ["System.Net.Mail.SmtpClient"] = "Net.SmtpClient",
         };
-        private const string SandboxNamespace = "QuantroLean.Sandbox.IO";
+        private const string SandboxNamespace = "QuantroLean.Sandbox";
+        /// <summary>[OFFLINE-NET] What of System.Net a strategy may name: addresses, messages, headers, states and errors, which
+        /// reach nothing by themselves. Every other type of it that the sandbox does not stand in for is refused.</summary>
+        private static readonly HashSet<string> s_netData = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "System.Net.IPAddress", "System.Net.IPEndPoint", "System.Net.EndPoint", "System.Net.DnsEndPoint", "System.Net.IPHostEntry",
+            "System.Net.HttpStatusCode", "System.Net.HttpVersion", "System.Net.WebHeaderCollection", "System.Net.HttpRequestHeader",
+            "System.Net.HttpResponseHeader", "System.Net.WebException", "System.Net.WebExceptionStatus", "System.Net.WebResponse",
+            "System.Net.HttpWebResponse", "System.Net.SecurityProtocolType", "System.Net.ServicePointManager", "System.Net.ServicePoint",
+            "System.Net.NetworkCredential", "System.Net.CredentialCache", "System.Net.ICredentials", "System.Net.ICredentialsByHost",
+            "System.Net.IWebProxy", "System.Net.WebProxy", "System.Net.WebUtility", "System.Net.DecompressionMethods",
+            "System.Net.CookieContainer", "System.Net.Cookie", "System.Net.CookieCollection", "System.Net.AuthenticationSchemes",
+            "System.Net.WebRequestMethods", "System.Net.HttpListenerContext", "System.Net.HttpListenerRequest",
+            "System.Net.HttpListenerResponse", "System.Net.HttpListenerException", "System.Net.HttpListenerPrefixCollection",
+            "System.Net.DownloadStringCompletedEventArgs", "System.Net.DownloadStringCompletedEventHandler",
+            "System.Net.DownloadDataCompletedEventArgs", "System.Net.DownloadDataCompletedEventHandler",
+            "System.Net.UploadStringCompletedEventArgs", "System.Net.UploadStringCompletedEventHandler",
+            "System.Net.UploadValuesCompletedEventArgs", "System.Net.UploadValuesCompletedEventHandler",
+            "System.Net.DownloadProgressChangedEventArgs", "System.Net.DownloadProgressChangedEventHandler",
+            "System.Net.Security.SslPolicyErrors", "System.Net.Security.RemoteCertificateValidationCallback",
+            "System.Net.Sockets.SocketException", "System.Net.Sockets.SocketError", "System.Net.Sockets.SocketType",
+            "System.Net.Sockets.ProtocolType", "System.Net.Sockets.AddressFamily", "System.Net.Sockets.SocketFlags",
+            "System.Net.Sockets.SocketShutdown", "System.Net.Sockets.SocketOptionLevel", "System.Net.Sockets.SocketOptionName",
+            "System.Net.Sockets.SelectMode", "System.Net.Sockets.LingerOption", "System.Net.Sockets.NetworkStream",
+            "System.Net.Sockets.UdpReceiveResult", "System.Net.WebSockets.WebSocket", "System.Net.WebSockets.WebSocketState",
+            "System.Net.WebSockets.WebSocketMessageType", "System.Net.WebSockets.WebSocketReceiveResult",
+            "System.Net.WebSockets.WebSocketCloseStatus", "System.Net.WebSockets.WebSocketException",
+            "System.Net.WebSockets.WebSocketError", "System.Net.Mail.MailMessage", "System.Net.Mail.MailAddress",
+            "System.Net.Mail.MailAddressCollection", "System.Net.Mail.MailPriority", "System.Net.Mail.SmtpException",
+            "System.Net.Mail.SmtpStatusCode", "System.Net.Mail.SmtpDeliveryMethod", "System.Net.Mail.SmtpDeliveryFormat",
+            "System.Net.Mail.SmtpFailedRecipientException", "System.Net.Mail.SendCompletedEventHandler",
+            "System.Net.Mail.AttachmentCollection",
+        };
+        // System.Net.Http is data (messages, headers, contents) but for the client itself
+        private static readonly HashSet<string> s_netClients = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "System.Net.Http.HttpClient", "System.Net.Http.HttpMessageInvoker", "System.Net.Http.WinHttpHandler",
+        };
+        /// <summary>Types that open an address written as a string: a file that names one of them keeps being refused for its
+        /// URLs.</summary>
+        private static readonly HashSet<string> s_urlReaders = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "System.Xml.XmlDocument", "System.Xml.XmlReader", "System.Xml.XmlTextReader", "System.Xml.XmlUrlResolver",
+            "System.Xml.XPath.XPathDocument", "System.Xml.Linq.XDocument", "System.Xml.Linq.XElement", "System.Xml.Schema.XmlSchema",
+            "System.Xml.Schema.XmlSchemaSet", "System.Xml.Xsl.XslCompiledTransform", "System.Data.DataSet", "System.Data.DataTable",
+            "System.Media.SoundPlayer", "System.Windows.Media.MediaPlayer", "System.Windows.Media.Imaging.BitmapImage",
+            "System.Windows.Media.Imaging.BitmapFrame", "System.Windows.Media.Imaging.BitmapDecoder", "System.Windows.Controls.WebBrowser",
+            "System.Windows.Controls.Frame", "System.Windows.Controls.MediaElement", "System.Windows.Markup.XamlReader",
+            "System.Windows.Forms.WebBrowser", "System.Windows.Forms.PictureBox", "QuantConnect.Data.SubscriptionDataSource",
+        };
         private static readonly HashSet<string> s_deniedTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "System.IO.File", "System.IO.FileInfo", "System.IO.Directory", "System.IO.DirectoryInfo",
@@ -84,6 +141,13 @@ namespace QuantroLean.Tools.LeanCorpus
             "System.Reflection.Assembly.Load", "System.Reflection.Assembly.LoadFrom", "System.Reflection.Assembly.LoadFile",
             "System.Reflection.Assembly.UnsafeLoadFrom", "System.Activator.CreateInstanceFrom",
             "QuantConnect.Algorithm.QCAlgorithm.Download", "System.IO.StreamReader..ctor",
+            "QuantConnect.Extensions.DownloadData", "QuantConnect.Extensions.DownloadString", "QuantConnect.Extensions.TryDownloadData",
+            "QuantConnect.Extensions.DownloadByteArray",
+            // the real senders behind a message handler, reachable only from a class derived from one
+            "System.Net.Http.HttpClientHandler.SendAsync", "System.Net.Http.HttpClientHandler.Send",
+            "System.Net.Http.SocketsHttpHandler.SendAsync", "System.Net.Http.SocketsHttpHandler.Send",
+            "System.Net.Http.DelegatingHandler.SendAsync", "System.Net.Http.DelegatingHandler.Send",
+            "System.Net.Sockets.NetworkStream..ctor",
         };
 
         public static int Run(string[] args)
@@ -174,14 +238,14 @@ namespace QuantroLean.Tools.LeanCorpus
                     continue;
                 compilation = compilation.ReplaceSyntaxTree(deps[path], rewritten);
                 deps[path] = rewritten;
-                adapted.Add($"file access (System.IO) of {DepName(path)} redirected to the run's sandbox folder");
+                adapted.Add($"file and network access of {DepName(path)} redirected to the sandbox");
             }
             var sandboxed = SandboxIO(tree, compilation.GetSemanticModel(tree));
             if (sandboxed != tree)
             {
                 compilation = compilation.ReplaceSyntaxTree(tree, sandboxed);
                 tree = sandboxed;
-                adapted.Add("file access (System.IO) redirected to the run's sandbox folder");
+                adapted.Add("file and network access redirected to the sandbox");
             }
             var model = compilation.GetSemanticModel(tree);
             var refused = Refused(tree, model);
@@ -276,9 +340,10 @@ namespace QuantroLean.Tools.LeanCorpus
             }
         }
 
-        /// <summary>[SANDBOX-IO] The tree with every use of a System.IO file type (s_sandboxTypes) written as the
-        /// QuantroLean.Sandbox.IO type of the same name - the same tree when it has none. The refusal scan runs on the
-        /// result: what the sandbox types do not cover stays a compile error or a refusal.</summary>
+        /// <summary>[SANDBOX-IO] [OFFLINE-NET] The tree with every use of a file type of System.IO or a network type of
+        /// System.Net (s_sandboxTypes) written as the type of the same name of QuantroLean.Sandbox.IO / .Net - the same tree
+        /// when it has none. The refusal scan runs on the result: what the sandbox types do not cover stays a compile error
+        /// or a refusal.</summary>
         internal static SyntaxTree SandboxIO(SyntaxTree tree, SemanticModel model)
         {
             var root = tree.GetRoot();
@@ -312,18 +377,20 @@ namespace QuantroLean.Tools.LeanCorpus
         private static bool IsSandbox(ITypeSymbol type)
         {
             for (var t = type; t != null; t = t.BaseType)
-                if (t.ContainingNamespace?.ToDisplayString() == SandboxNamespace)
+                if (t.ContainingNamespace?.ToDisplayString().StartsWith(SandboxNamespace + ".", StringComparison.Ordinal) == true)
                     return true;
             return false;
         }
 
-        /// <summary>Every use of a denied namespace, type or member, every extern method and every URL literal. A
-        /// member used on a sandbox object (QuantroLean.Sandbox.IO, its path confined) is not a use of the System.IO
-        /// type it inherits from. [UNUSED-USING] A using directive that brings nothing into the file (the compiler's
+        /// <summary>Every use of a denied namespace, type or member, every extern method, and every URL literal of a file
+        /// that names a type which opens one (s_urlReaders; to any other file it is only a text). A member used on a sandbox
+        /// object (QuantroLean.Sandbox.IO / .Net) is not a use of the type it inherits from. [UNUSED-USING] A using directive that brings nothing into the file (the compiler's
         /// CS8019) is no use: what the file does use of the namespace is found where it uses it.</summary>
         internal static List<string> Refused(SyntaxTree tree, SemanticModel model)
         {
             var found = new SortedSet<string>(StringComparer.Ordinal);
+            var urls = new List<string>();
+            var opensUrls = false;
             List<Microsoft.CodeAnalysis.Text.TextSpan> unusedUsings = null;
             bool InUnusedUsing(SyntaxNode node)
             {
@@ -342,7 +409,7 @@ namespace QuantroLean.Tools.LeanCorpus
                     case LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression):
                         var value = literal.Token.ValueText;
                         if (value.Contains("://", StringComparison.Ordinal))
-                            found.Add($"{line}: URL literal");
+                            urls.Add($"{line}: URL literal");
                         continue;
                     case MethodDeclarationSyntax method when method.Modifiers.Any(m => m.IsKind(SyntaxKind.ExternKeyword)):
                         found.Add($"{line}: extern method {method.Identifier.ValueText}");
@@ -354,6 +421,11 @@ namespace QuantroLean.Tools.LeanCorpus
                                                       && binding.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>() is { } conditional
                                                       && IsSandbox(model.GetTypeInfo(conditional.Expression).Type):
                         continue;
+                    // a property set in the initializer of a sandbox object: new StreamWriter(path) { AutoFlush = true }
+                    case SimpleNameSyntax simple when simple.Parent is AssignmentExpressionSyntax set && set.Left == simple
+                                                      && set.Parent is InitializerExpressionSyntax { Parent: BaseObjectCreationExpressionSyntax made }
+                                                      && IsSandbox(model.GetTypeInfo(made).Type):
+                        continue;
                     case SimpleNameSyntax _:
                     case ObjectCreationExpressionSyntax _:
                     case ImplicitObjectCreationExpressionSyntax _:
@@ -364,11 +436,23 @@ namespace QuantroLean.Tools.LeanCorpus
                 var symbol = model.GetSymbolInfo(node).Symbol ?? model.GetSymbolInfo(node).CandidateSymbols.FirstOrDefault();
                 if (symbol == null)
                     continue;
+                opensUrls |= (symbol as ITypeSymbol ?? symbol.ContainingType) is { } used
+                             && s_urlReaders.Contains(used.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", ""));
                 var denied = Denied(symbol);
                 if (denied != null && !InUnusedUsing(node))
                     found.Add($"{line}: {denied}");
             }
+            if (opensUrls)
+                found.UnionWith(urls);
             return found.Take(40).ToList();
+        }
+
+        private static string Outer(ITypeSymbol type)
+        {
+            ISymbol outer = type;
+            while (outer.ContainingType != null)
+                outer = outer.ContainingType;
+            return outer.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
         }
 
         private static string Denied(ISymbol symbol)
@@ -388,6 +472,11 @@ namespace QuantroLean.Tools.LeanCorpus
                 if (memberName != null && s_deniedMembers.Contains(memberName))
                     return memberName;
                 var space = type.ContainingNamespace?.ToDisplayString() ?? "";
+                // [OFFLINE-NET] what reaches nothing by itself
+                if (s_netData.Contains(typeName) || (type.ContainingType != null && s_netData.Contains(Outer(type)))
+                    || (space.StartsWith("System.Net.Http", StringComparison.Ordinal) && !s_netClients.Contains(typeName))
+                    || space == "System.Net.Mime" || space == "System.Net.Cache")
+                    return null;
                 foreach (var denied in s_deniedNamespaces)
                     if (space == denied || space.StartsWith(denied + ".", StringComparison.Ordinal) || typeName.StartsWith(denied + ".", StringComparison.Ordinal))
                         return typeName;
@@ -395,6 +484,8 @@ namespace QuantroLean.Tools.LeanCorpus
             else if (symbol is INamespaceSymbol ns)
             {
                 var space = ns.ToDisplayString();
+                if (space == "System.Net" || space.StartsWith("System.Net.", StringComparison.Ordinal))
+                    return null;   // the types the file uses of it decide
                 foreach (var denied in s_deniedNamespaces)
                     if (space == denied || space.StartsWith(denied + ".", StringComparison.Ordinal))
                         return space;

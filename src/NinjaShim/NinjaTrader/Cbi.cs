@@ -244,6 +244,7 @@ namespace NinjaTrader.Cbi
       public event EventHandler<ExecutionEventArgs> ExecutionUpdate;
       public event EventHandler<PositionEventArgs> PositionUpdate;
       public event EventHandler<AccountItemEventArgs> AccountItemUpdate;
+      public static event EventHandler<AccountStatusEventArgs> AccountStatusUpdate;
 #pragma warning restore CS0067
 
       public Order CreateOrder(Instrument instrument, OrderAction action, OrderType orderType, TimeInForce timeInForce,
@@ -388,6 +389,15 @@ namespace NinjaTrader.Cbi
       ThailandBaht, TaiwanNewDollar, NewZealandDollar, SouthAfricanRand,
       CzechRepublicKoruna, NorwayKrone, DenmarkKrone, HungaryForint,
       PolandZloty, TurkeyLira, IsraeliShekel, RussiaRuble, SaudiRiyal,
+   }
+
+   /// <summary>The platform's members (reflection); the shim never raises the event: its one account stays connected.</summary>
+   public class AccountStatusEventArgs : EventArgs
+   {
+      public Account Account { get; set; }
+      public string Message { get; set; }
+      public ConnectionStatus PreviousStatus { get; set; }
+      public ConnectionStatus Status { get; set; }
    }
 
    public class AccountItemEventArgs : EventArgs

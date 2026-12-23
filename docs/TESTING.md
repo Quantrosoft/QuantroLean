@@ -575,8 +575,13 @@ SPX500USD and NAS100USD (CFD, quote bars). A C# file is compiled by `LeanCorpus 
 (`File`, `Directory`, `FileInfo`, `DirectoryInfo`, `StreamWriter`, `StreamReader`, `FileStream`, `FileSystemWatcher`)
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
 lands below `out_<class>/sandbox_fs` of the run, which starts empty (the result keeps the count and size of the files,
-`--keep-sandbox` the files). A file that reaches the network, processes or native code is refused, not run; a `using`
-of such a namespace that the file does not need refuses nothing [UNUSED-USING]. A Python file runs behind `quantrolean_shims/sandbox.py`. `run_lean.py --deps <folder>` [CS-DEPS] hands `LeanCorpus compile` the
+`--keep-sandbox` the files). The network classes (`HttpClient`, `WebClient`, `WebRequest`, `Dns`, `Socket`, `TcpClient`,
+`TcpListener`, `UdpClient`, `HttpListener`, `ClientWebSocket`, `SmtpClient`) are rewritten to those of `SandboxNet.cs`
+[OFFLINE-NET]: every request fails at once with the exception .NET raises on a computer without a network, nothing opens
+a socket, and the log says once that the strategy asked for it. Before, such a file was refused (354 of 1663 NinjaTrader 8
+files), also when it only reports its trades to a chat. A file that starts processes or calls native code, or that uses
+another way to the network, is refused, not run; a `using` of such a namespace that the file does not need refuses
+nothing [UNUSED-USING]. A Python file runs behind `quantrolean_shims/sandbox.py`. `run_lean.py --deps <folder>` [CS-DEPS] hands `LeanCorpus compile` the
 .cs files of a C# file's own repository that declare types it uses (`<folder>/<sha256>/`, written outside the
 repository); they compile into the same assembly, one that clashes or does not compile stays out
 (`compile.deps_dropped`), and only the corpus file's own algorithm classes run.
@@ -591,7 +596,7 @@ option price model names of older Lean versions (`OptionPriceModels.CrankNicolso
 that the refusal rules stop stays out of the run (`modules_dropped` in `result.json`) [DROP-REFUSED-MODULES]; a file
 is refused only for its own text. `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
 `result.json`) and runs the test period (default 2025-12-01 to 2026-11-30). `--slim` [SLIM] (also in `run_nt8.py`,
-`run_mc.py` and `run_zorro.py`) deletes Lean's own result files of a class once its figures are in `result.json` and
+`run_mc.py`, `run_zorro.py` and `run_qt.py`) deletes Lean's own result files of a class once its figures are in `result.json` and
 keeps the first and last 256 KB of a longer `lean.log` (`lean_log_ends.txt`); `--reparse` leaves such a class as it is.
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)
@@ -1074,6 +1079,36 @@ with the price panel dropped out of 13 corpus files' dependencies).
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown, the strategy's own
 trade count, the exceptions its event handlers raised) or an error with its stage (compile, refused, initialize,
 runtime, timeout) and where it lies (`strategy`, `missing-module`, `shim`, `lean`, `data`).
+
+## 20. Quantower strategies of a strategy corpus
+
+Needs the futures ticks of step 19 (`lean_ticks.py --futures`) and a corpus folder of Quantower strategy files
+`<sha256>.cs`. No Quantower installation is needed: the types are the shim's (`src/QuantowerShim/README.md`).
+
+```
+dotnet build tools/QuantowerCorpus -c Release
+python -I tools/BotCorpus/run_qt.py --file <strategy.cs> --run-dir <empty folder> --root mes --trades
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform quantower --corpus <folder>
+       --worker tools/BotCorpus/run_qt.py --out <out> --workers 8 --timeout 1200 -- --plan <plan.csv> --trades --equity
+```
+
+`--plan` [RUN-PLAN] names per file the futures root, the bar period, the time zone and the inputs its author leaves to the
+user; without it `--root`, `--bars-period`, `--time-zone` and `--param` say it. Variants of a run:
+`--offset-in-price` [OFFSET-TICKS], `--default-tif GTC` [NO-TIF], `--restart-daily` [DAILY-START], `--real-ticks` (recorded
+trades and quotes instead of the paths of 1-minute bars).
+
+Checks: a file with several `Symbol` inputs gets its instruments (`symbols` in the plan); `host_end` in `result.json`
+names what the strategy asked for that the run does not have (order book, longer history, threads);
+`exception_samples` the first exception of each handler. Of 81 corpus files 64 compile, 2 hold no strategy, 15 do not
+compile (mistakes of the file itself or packages that are not at hand). The holding times decide whether a result on
+bar paths means anything: one file made 4735 trades with a median holding time of 20 seconds and a profit of 97689.50
+USD, every entry and exit on one of the four points of a minute's path; on ten weeks of recorded ticks (`--real-ticks`) it
+made 5932 trades and lost the whole account of 100000 USD. `--default-tif`: a strategy that places
+its stop and target as orders of their own without a time in force made 6 trades with `Day`, because its position stayed open
+without them after a day end, and 409 with `GTC`. `--restart-daily`: a strategy whose trade counter is never reset made 4 trades,
+with it 380.
+
+Pass: every file has a `result.json` with per class `ok` or an error with its stage and where it lies, as in step 19.
 
 ## Reporting
 

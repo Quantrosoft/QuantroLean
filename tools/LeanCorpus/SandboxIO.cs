@@ -227,7 +227,10 @@ namespace QuantroLean.Sandbox.IO
       public StreamReader(string path, Encoding encoding, bool detectEncodingFromByteOrderMarks) : base(SandboxPaths.Map(path), encoding, detectEncodingFromByteOrderMarks) { }
       public StreamReader(System.IO.Stream stream) : base(stream) { }
       public StreamReader(System.IO.Stream stream, Encoding encoding) : base(stream, encoding) { }
+      public StreamReader(System.IO.Stream stream, Encoding encoding, bool detectEncodingFromByteOrderMarks) : base(stream, encoding, detectEncodingFromByteOrderMarks) { }
       public StreamReader(System.IO.Stream stream, bool detectEncodingFromByteOrderMarks) : base(stream, detectEncodingFromByteOrderMarks) { }
+      public StreamReader(System.IO.Stream stream, Encoding encoding = null, bool detectEncodingFromByteOrderMarks = true, int bufferSize = -1, bool leaveOpen = false)
+         : base(stream, encoding, detectEncodingFromByteOrderMarks, bufferSize, leaveOpen) { }
    }
 
    public class FileStream : System.IO.FileStream
