@@ -116,6 +116,10 @@ namespace QuantroLean.NinjaHost
    ///                      approach - priced entries against a position with a working stop, target or exit, priced
    ///                      entries on both sides while flat and priced exits beside a Set order are ignored
    ///                      [MANAGED-ORDER-RULES]
+   ///   session-bars       true/false, default false: the minute, second and day series cut their bars as the platform
+   ///                      does - counted from the session begin, the last one ending with the session, a day being
+   ///                      one session - and SessionIterator.ActualSessionBegin is the session's begin. Off: slices of
+   ///                      the UTC clock. Not with verify-bars [SESSION-BARS]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -221,7 +225,8 @@ namespace QuantroLean.NinjaHost
             Flag("quote-row-events", false),        // [QUOTE-ROW-EVENTS]
             _sessionHours,                          // [PAUSE-QUOTES]
             Flag("unmanaged-net", false),           // [UNMANAGED-NET]
-            Flag("managed-order-rules", false));    // [MANAGED-ORDER-RULES]
+            Flag("managed-order-rules", false),     // [MANAGED-ORDER-RULES]
+            Flag("session-bars", false));           // [SESSION-BARS]
       }
 
       public override void OnData(Slice slice)

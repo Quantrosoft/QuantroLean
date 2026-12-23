@@ -870,7 +870,7 @@ namespace QuantroLean.NinjaShim
       {
          bars.TradingHours = NewSessionTradingHours();   // [NO-UTC-DEFAULT]
          _bars = bars;
-         _barStream = new BarStream(bars, period) { EmulateFormingBar = EmulateFormingBar };
+         _barStream = new BarStream(bars, period) { EmulateFormingBar = EmulateFormingBar, SessionBars = SessionBars };
          foreach (var ns in _hosted)
          {
             ns.Bars = bars;
@@ -1980,9 +1980,18 @@ namespace QuantroLean.NinjaShim
                Name                  = TradingHoursName,
                SessionEndTimeZone    = RequireSessionZone("session trading hours of a bar series"),
                SessionEndMinuteOfDay = SessionEndMinuteOfDay,
+               SessionBeginMinuteOfDay = SessionBeginMinuteOfDay,
             };
 
       public int SessionEndMinuteOfDay { get; set; } = 1020;
+
+      /// <summary>[SESSION-BARS] The minute of day (exchange time) the trading session begins at; set, the time series
+      /// cut their bars from it (BarStream.SessionBars) and SessionIterator.ActualSessionBegin is it. Null (default):
+      /// bars are slices of the UTC clock and a session begins where the one before ended.</summary>
+      public int? SessionBeginMinuteOfDay { get; set; }
+
+      /// <summary>[SESSION-BARS] true when the session begin is set.</summary>
+      public bool SessionBars => SessionBeginMinuteOfDay.HasValue;
 
       /// <summary>[TRADING-HOURS-NAME] The name of the trading hours template every bar series carries
       /// (Bars.TradingHours.Name), set by the host from the instrument as the platform's instrument database names
@@ -2840,7 +2849,7 @@ namespace QuantroLean.NinjaShim
          // (AttachPrimaryBars) and the hosted secondaries above: under a Calculate.OnEachTick strategy NT8
          // delivers [0] = the forming bar and [1] = the bar that just closed. Without it [0] was the last
          // CLOSED bar, so an indicator on the series read [1] one bar too old.
-         else secStream = new BarStream(secBars, period) { EmulateFormingBar = EmulateFormingBar };
+         else secStream = new BarStream(secBars, period) { EmulateFormingBar = EmulateFormingBar, SessionBars = SessionBars };
          _secondaries.Add((secBars, secStream));
 
          // NT8: BarsArray index = AddDataSeries call order (primary = 0).

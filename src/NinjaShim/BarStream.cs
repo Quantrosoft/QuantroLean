@@ -32,6 +32,9 @@ namespace QuantroLean.NinjaShim
       private readonly TimeSpan _period;
       private readonly Bars     _bars;
       private DateTime _currentBarTs = DateTime.MinValue;
+      private DateTime _currentBarEnd;   // the running time bar's close stamp
+      private SessionIterator _sessions;   // [SESSION-BARS]
+      private DateTime _sessionBegin, _sessionEnd;
       private DateTime _lastTickTs;
       private double   _o, _h, _l, _c;
       private long     _vol, _askVol, _bidVol;
@@ -69,7 +72,53 @@ namespace QuantroLean.NinjaShim
       {
          _bars = bars;
          _period = period;
+         _byDay = bars.BarsPeriod?.BarsPeriodType == BarsPeriodType.Day;
       }
+
+      /// <summary>[SESSION-BARS] A time series cuts its bars as the platform's Minute, Second and Day bars types do
+      /// for a series that resets on a new trading day (the platform's default): minute and second bars count from the
+      /// session begin and the last one ends with the session, whatever the period; a day bar is one session (N of them
+      /// for Day,N). Without it a bar is a slice of the UTC clock: a 15-minute bar of a session that ends at 16:10
+      /// closed at 16:15, so no bar was the last of its session, 60-minute bars of a session from 09:30 ran from the
+      /// full hour and a day ended at midnight UTC.</summary>
+      public bool SessionBars
+      {
+         get => _sessions != null;
+         set => _sessions = value ? new SessionIterator { Bars = _bars } : null;
+      }
+
+      // Start and close stamp of the time bar a tick falls into.
+      private (DateTime start, DateTime end) TimeBarOf(DateTime ts)
+      {
+         if (_sessions == null)
+         {
+            var from = new DateTime((ts.Ticks / _period.Ticks) * _period.Ticks, DateTimeKind.Utc);
+            return (from, from + _period);
+         }
+         if (ts >= _sessionEnd)
+         {
+            (_sessionBegin, _sessionEnd) = _sessions.SessionOfUtc(ts);
+            _daySession++;
+         }
+         if (_byDay)
+         {
+            // N sessions make a bar; the bar in progress takes the sessions up to its N-th
+            if (_dayBarFirst == 0 || _daySession - _dayBarFirst >= _period.Days)
+            {
+               _dayBarFirst = _daySession;
+               _dayBarStart = _sessionBegin;
+            }
+            return (_dayBarStart, _sessionEnd);
+         }
+         long k = Math.Max(0, (ts - _sessionBegin).Ticks) / _period.Ticks;
+         var start = _sessionBegin.AddTicks(k * _period.Ticks);
+         var end = start + _period;
+         return (start, end > _sessionEnd ? _sessionEnd : end);
+      }
+
+      private readonly bool _byDay;
+      private int _daySession, _dayBarFirst;
+      private DateTime _dayBarStart;
 
       public BarStream(Bars bars, int ticksPerBar)
       {
@@ -207,12 +256,12 @@ namespace QuantroLean.NinjaShim
          }
 
          // ---- Time mode -------------------------------------------------
-         long periodTicks = _period.Ticks;
-         var barTs = new DateTime((ts.Ticks / periodTicks) * periodTicks, DateTimeKind.Utc);
+         var (barTs, barEnd) = TimeBarOf(ts);
 
          if (!_hasOpenBar)
          {
             // First tick — open the very first bar
+            _currentBarEnd = barEnd;
             StartBar(barTs, price, bid, ask);
             _hasOpenBar = true;
             if (EmulateFormingBar) OpenFormingSlot(price, barTs);
@@ -225,10 +274,12 @@ namespace QuantroLean.NinjaShim
             // Same order as in NT8/OnEachTick: first the forming bar exists on
             // index 0, THEN OnBarUpdate fires. Only that way is [1] the bar that
             // just closed. The dispatch must therefore come AFTER OpenFormingSlot.
+            _currentBarEnd = barEnd;
             StartBar(barTs, price, bid, ask);
             if (EmulateFormingBar) OpenFormingSlot(price, barTs);
             onBarClosed();
          }
+         else _currentBarEnd = barEnd;   // a bar of several days ends with its latest session
 
          // Update the OPEN bar's OHLC from TRADE (Last) prices only. Quote-only
          // ticks carry price<=0; including them corrupts Open/Low — a 0-seeded
@@ -255,7 +306,7 @@ namespace QuantroLean.NinjaShim
       private void OpenFormingSlot(double seedPrice, DateTime barTs)
       {
          AppendBar(seedPrice, seedPrice, seedPrice, seedPrice, 0,
-                   _period > TimeSpan.Zero ? barTs + _period : barTs, _openBid, _openAsk);
+                   _period > TimeSpan.Zero ? _currentBarEnd : barTs, _openBid, _openAsk);
          _formingSlotOpen = true;
          _bars.FormingSlotMirrored = true;   // [FORMING-BLIND]
       }
@@ -266,7 +317,7 @@ namespace QuantroLean.NinjaShim
       private void FinalizeFormingSlot()
       {
          MirrorIntoFormingSlot();
-         DateTime closeTs = _period > TimeSpan.Zero ? _currentBarTs + _period : _lastTickTs;
+         DateTime closeTs = _period > TimeSpan.Zero ? _currentBarEnd : _lastTickTs;
          ((Series<DateTime>)_bars.Time)[0] = closeTs;
          _formingSlotOpen = false;
          _bars.FormingSlotMirrored = false;   // [FORMING-BLIND] the slot is now a finished bar
@@ -304,7 +355,7 @@ namespace QuantroLean.NinjaShim
 
       private void CloseBarAndAppend()
       {
-         DateTime closeTs = _period > TimeSpan.Zero ? _currentBarTs + _period : _lastTickTs;
+         DateTime closeTs = _period > TimeSpan.Zero ? _currentBarEnd : _lastTickTs;
          AppendBar(_o, _h, _l, _c, _vol, closeTs, _openBid, _openAsk);
       }
 

@@ -140,7 +140,7 @@ namespace QuantroLean.NinjaHost
                            bool barPathTicks = false, TradingWindow window = null, bool tickReplayOrder = false,
                            bool limitQueue = false, bool quoteRowEvents = false,
                            SecurityExchangeHours sessionHours = null, bool unmanagedNet = false,
-                           bool managedOrderRules = false)
+                           bool managedOrderRules = false, bool sessionBars = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -166,6 +166,10 @@ namespace QuantroLean.NinjaHost
                "[NINJAHOST] verify-bars is not supported for a hosted bars type (Tick/Range/Renko): Lean's "
              + "TickConsolidator cannot reproduce it. Set verify-bars=false for these series.");
 
+         if (verifyBars && sessionBars)
+            throw new ArgumentException("[SESSION-BARS] verify-bars compares with Lean's consolidator, which cuts its bars at the "
+               + "clock and not at the session: set one of verify-bars and session-bars.");
+
          _strategy = (Strategy)Activator.CreateInstance(FindStrategyType(strategyName));
 
          // [PAUSE-QUOTES] with the switch the security's own hours are always open; the instrument's come from the caller
@@ -188,6 +192,10 @@ namespace QuantroLean.NinjaHost
             SessionEndMinuteOfDay = sessionEndMinute,
             TradingHoursName = TradingHoursTemplateName(security, window),
          };
+         if (sessionBars)   // [SESSION-BARS] before the series are attached: they take their trading hours then
+            _runtime.SessionBeginMinuteOfDay = window != null ? (int)window.Begin.TotalMinutes
+               : SessionBeginMinute(sessionHours ?? security.Exchange.Hours, algorithm.StartDate, sessionEndMinute,
+                                    security.IsExtendedMarketHours);
          _runtime.FillAtBbo = true;
          _runtime.ExitTriggerAtBbo = true;
          _runtime.FillAtNextTick = fillAtNextTick;
@@ -304,7 +312,7 @@ namespace QuantroLean.NinjaHost
             + "market entries fill in the call in real time {25}, series with a period added before {26}, "
             + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}, limit queue {30}, quote row events {31}, "
             + "pause rows to OnMarketData {32}, unmanaged orders net into one position {33}, "
-            + "managed order handling rules {34}",
+            + "managed order handling rules {34}, time bars of the session {35}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
@@ -313,7 +321,9 @@ namespace QuantroLean.NinjaHost
             instrumentStandIn == null ? "on the hosted data"
                : "stopped (stand-in for " + string.Join(", ", instrumentStandIn) + ")",
             roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder, limitQueue, quoteRowEvents,
-            _runtime.PauseQuotes, unmanagedNet, managedOrderRules));
+            _runtime.PauseQuotes, unmanagedNet, managedOrderRules,
+            _runtime.SessionBeginMinuteOfDay is int first
+               ? string.Format(CultureInfo.InvariantCulture, "from {0:D2}:{1:D2}", first / 60, first % 60) : "False"));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>
@@ -508,6 +518,28 @@ namespace QuantroLean.NinjaHost
             throw new InvalidOperationException($"[NINJAHOST] no regular session end within 31 trading days from {startDate:yyyy-MM-dd}: "
                + "every market close Lean's market hours give for that span is an early close.");
          return (int)close.TimeOfDay.TotalMinutes;
+      }
+
+      /// <summary>[SESSION-BARS] Minute of day (exchange time) at which the session that ends at
+      /// <paramref name="endMinute"/> begins, from Lean's market hours of the first ordinary trading day after the start
+      /// date's week: 18:00 for a CME future with its overnight session, 09:30 for a US stock. An instrument that never
+      /// closes begins where it ends.</summary>
+      private static int SessionBeginMinute(SecurityExchangeHours hours, DateTime startDate, int endMinute, bool extended)
+      {
+         if (hours.IsMarketAlwaysOpen) return endMinute % 1440;
+         for (var day = startDate.Date.AddDays(1); day < startDate.Date.AddDays(31); day = day.AddDays(1))
+         {
+            var end = day.AddMinutes(endMinute);
+            // a Tuesday to a Friday whose session began the evening before or that morning
+            if (day.DayOfWeek < DayOfWeek.Tuesday || day.DayOfWeek > DayOfWeek.Friday || hours.EarlyCloses.ContainsKey(day)
+                || hours.LateOpens.ContainsKey(day) || hours.Holidays.Contains(day) || hours.Holidays.Contains(day.AddDays(-1))
+                || hours.EarlyCloses.ContainsKey(day.AddDays(-1)) || !hours.IsOpen(end.AddMinutes(-1), extended)) continue;
+            var minute = end.AddMinutes(-1);
+            while (minute > end.AddDays(-1) && hours.IsOpen(minute.AddMinutes(-1), extended)) minute = minute.AddMinutes(-1);
+            return (int)minute.TimeOfDay.TotalMinutes;
+         }
+         throw new InvalidOperationException($"[SESSION-BARS] no session begin within 31 days from {startDate:yyyy-MM-dd}: Lean's "
+            + "market hours are closed in the minute before the session end.");
       }
 
       /// <summary>[FUTURE-NAME] The instrument's name as the platform shows it: a dated futures contract is its root and

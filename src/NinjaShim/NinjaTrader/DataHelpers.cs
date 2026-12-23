@@ -80,7 +80,9 @@ namespace NinjaTrader.Data
       /// the currently held session. The caller acknowledges that with
       /// GetNextSession — exactly the order the NT8 bar types run.</summary>
       public bool IsNewSession(DateTime time, bool includesEndTime)
-         => _endUtc == default || FromScriptTime(time) >= _endUtc;
+         => _endUtc == default || (includesEndTime && Bars?.TradingHours?.SessionBeginMinuteOfDay != null
+            ? FromScriptTime(time) > _endUtc       // [SESSION-BARS] a bar stamped at the end closes the session
+            : FromScriptTime(time) >= _endUtc);
 
       /// <summary>Sets the window to the session that contains <paramref name="time"/>:
       /// [last boundary <= time, next boundary > time). Returns bool as the platform's method does (its signature,
@@ -97,6 +99,14 @@ namespace NinjaTrader.Data
             return false;
          }
          var utc = FromScriptTime(time);
+         if (Th.SessionBeginMinuteOfDay.HasValue)   // [SESSION-BARS]
+         {
+            // the time stamp of a bar that closes the session belongs to that session when the caller says that the
+            // time includes it, as the platform's own minute bars ask with a finished bar
+            (_beginUtc, _endUtc) = SessionOfUtc(includesEndTime ? utc.AddTicks(-1) : utc);
+            ActualTradingDayExchange = TradingDateOfEnd(_endUtc);
+            return true;
+         }
          _endUtc   = NextBoundaryUtc(utc);
          _beginUtc = PrevBoundaryUtc(utc);
          ActualTradingDayExchange = _endUtc.Date;
@@ -121,15 +131,33 @@ namespace NinjaTrader.Data
       /// stamped exactly at a boundary is the last bar of the session that ends there.</summary>
       internal DateTime SessionEndOfBarUtc(DateTime barTimeUtc) => NextBoundaryUtc(barTimeUtc.AddTicks(-1));
 
+      /// <summary>[SESSION-BARS] Begin and end (UTC) of the session a tick belongs to; a tick between two sessions
+      /// belongs to the next one. Needs the trading hours' session begin.</summary>
+      internal (DateTime begin, DateTime end) SessionOfUtc(DateTime timeUtc)
+      {
+         var th = Th;
+         int first = th.SessionBeginMinuteOfDay ?? throw new InvalidOperationException(
+            "[SHIM] SessionIterator: the trading hours have no session begin [SESSION-BARS].");
+         var end = NextBoundaryUtc(timeUtc);
+         // a session that begins at or after the minute it ends at (18:00 to 17:00) began the day before
+         var day = TradingDateOfEnd(end).AddDays(first < th.SessionEndMinuteOfDay ? 0 : -1);
+         return (LocalMinuteToUtc(day, first), end);
+      }
+
+      private DateTime TradingDateOfEnd(DateTime endUtc)
+         => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(endUtc, DateTimeKind.Utc), Zone).Date;
+
       // ---- Boundary calculation ----------------------------------------------
       // The session boundary is a point in time LOCAL to the exchange zone (e.g.
       // 17:00 New York). Convert UTC -> local -> form the boundary -> back to UTC,
       // so that the switch to daylight saving time carries the boundary along
       // instead of shifting it.
-      private DateTime BoundaryUtcFor(DateTime localDate)
+      private DateTime BoundaryUtcFor(DateTime localDate) => LocalMinuteToUtc(localDate, Th.SessionEndMinuteOfDay);
+
+      private DateTime LocalMinuteToUtc(DateTime localDate, int minuteOfDay)
       {
          var tz = Zone;
-         var local = localDate.Date.AddMinutes(Th.SessionEndMinuteOfDay);
+         var local = localDate.Date.AddMinutes(minuteOfDay);
          // During the changeover gap the local time does not exist; then take
          // the next valid minute instead of throwing (the day still has a
          // boundary).
@@ -163,6 +191,10 @@ namespace NinjaTrader.Data
       /// <summary>NT8: the zone of the trading hours - here the exchange zone the session end is given in.</summary>
       public TimeZoneInfo TimeZoneInfo => SessionEndTimeZone;
       public int          SessionEndMinuteOfDay { get; set; }
+      /// <summary>[SESSION-BARS] The minute of day (exchange time) the session begins at, set with the switch only:
+      /// the bars of a time series then run from it and ActualSessionBegin is it. Null: ActualSessionBegin is the end
+      /// of the session before.</summary>
+      public int?         SessionBeginMinuteOfDay { get; set; }
    }
 
    // [NO-UTC-DEFAULT] The three named zones were all TimeZoneInfo.Utc and an unknown name fell back to UTC.

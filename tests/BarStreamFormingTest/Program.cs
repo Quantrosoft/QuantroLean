@@ -40,6 +40,79 @@ internal static class Program
         if (!ok) _fail++;
     }
 
+    private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+
+    // New York wall time of a January 2024 day in UTC
+    private static DateTime Ny(int day, int hour, int minute, int second = 0)
+        => TimeZoneInfo.ConvertTimeToUtc(new DateTime(2024, 1, day, hour, minute, second, DateTimeKind.Unspecified), NewYork);
+
+    private static Bars Series(BarsPeriodType type, int value, int? begin, int end) => new Bars
+    {
+        BarsPeriod = new BarsPeriod { BarsPeriodType = type, Value = value },
+        TradingHours = new TradingHours { SessionEndTimeZone = NewYork, SessionBeginMinuteOfDay = begin, SessionEndMinuteOfDay = end },
+    };
+
+    private static void Feed(BarStream stream, params DateTime[] ticks)
+    {
+        double price = 100;
+        foreach (var ts in ticks) { stream.OnTick(ts, price, price, price, 1, () => { }); price += 1; }
+    }
+
+    // [SESSION-BARS] the time series cut their bars as the platform's bars types do: from the session begin, the last bar
+    // ending with the session, a day being one session. Without the switch a bar is a slice of the UTC clock.
+    private static void SessionBarCases()
+    {
+        const int rth = 9 * 60 + 30, end1610 = 16 * 60 + 10;
+
+        var bars = Series(BarsPeriodType.Minute, 15, rth, end1610);
+        Feed(new BarStream(bars, TimeSpan.FromMinutes(15)) { SessionBars = true },
+             Ny(9, 9, 31), Ny(9, 9, 45), Ny(9, 16, 5), Ny(10, 9, 30, 5));
+        Check("session: 15-minute bars close at 09:45, 10:00 and with the session at 16:10", bars.Count == 3
+              && bars.Time.GetValueAt(0) == Ny(9, 9, 45) && bars.Time.GetValueAt(1) == Ny(9, 10, 0)
+              && bars.Time.GetValueAt(2) == Ny(9, 16, 10));
+        Check("session: the bar cut at the end is the last one of its session", bars.IsLastBarOfSession);
+
+        bars = Series(BarsPeriodType.Minute, 15, null, end1610);
+        Feed(new BarStream(bars, TimeSpan.FromMinutes(15)), Ny(9, 9, 31), Ny(9, 9, 45), Ny(9, 16, 5), Ny(10, 9, 30, 5));
+        Check("clock: without the switch the last bar closes at 16:15 and is not the last of its session",
+              bars.Time.GetValueAt(2) == Ny(9, 16, 15) && !bars.IsLastBarOfSession);
+
+        bars = Series(BarsPeriodType.Minute, 60, rth, 16 * 60);
+        Feed(new BarStream(bars, TimeSpan.FromMinutes(60)) { SessionBars = true },
+             Ny(9, 9, 31), Ny(9, 10, 15), Ny(9, 10, 30), Ny(9, 15, 45), Ny(10, 9, 30));
+        Check("session: 60-minute bars run from 09:30, the last one 30 minutes", bars.Count == 3
+              && bars.Time.GetValueAt(0) == Ny(9, 10, 30) && bars.Time.GetValueAt(1) == Ny(9, 11, 30)
+              && bars.Time.GetValueAt(2) == Ny(9, 16, 0));
+
+        bars = Series(BarsPeriodType.Minute, 390, rth, 16 * 60);
+        Feed(new BarStream(bars, TimeSpan.FromMinutes(390)) { SessionBars = true },
+             Ny(9, 9, 30), Ny(9, 12, 0), Ny(9, 15, 59), Ny(10, 9, 30), Ny(11, 9, 30));
+        Check("session: a 390-minute bar is the whole session", bars.Count == 2
+              && bars.Time.GetValueAt(0) == Ny(9, 16, 0) && bars.Time.GetValueAt(1) == Ny(10, 16, 0)
+              && bars.GetOpen(0) == 100 && bars.GetClose(0) == 102);
+
+        bars = Series(BarsPeriodType.Day, 1, 18 * 60, 17 * 60);
+        Feed(new BarStream(bars, TimeSpan.FromDays(1)) { SessionBars = true },
+             Ny(8, 18, 0), Ny(8, 23, 30), Ny(9, 16, 59), Ny(9, 18, 0), Ny(10, 18, 0));
+        Check("session: a day bar runs from 18:00 to 17:00 New York time", bars.Count == 2
+              && bars.Time.GetValueAt(0) == Ny(9, 17, 0) && bars.Time.GetValueAt(1) == Ny(10, 17, 0)
+              && bars.GetOpen(0) == 100 && bars.GetClose(0) == 102 && bars.GetOpen(1) == 103);
+
+        bars = Series(BarsPeriodType.Day, 2, 18 * 60, 17 * 60);
+        Feed(new BarStream(bars, TimeSpan.FromDays(2)) { SessionBars = true },
+             Ny(8, 18, 0), Ny(9, 18, 0), Ny(10, 18, 0), Ny(11, 18, 0), Ny(12, 9, 0));
+        Check("session: a bar of two days closes with its second session", bars.Count == 1
+              && bars.Time.GetValueAt(0) == Ny(10, 17, 0) && bars.GetClose(0) == 101);
+
+        var sessions = new SessionIterator { Bars = Series(BarsPeriodType.Minute, 1, 18 * 60, 17 * 60) };
+        sessions.GetNextSession(Ny(9, 17, 0), true);
+        Check("session: a bar stamped at the end belongs to the session it closes",
+              sessions.ActualSessionBegin == Ny(8, 18, 0) && sessions.ActualSessionEnd == Ny(9, 17, 0));
+        sessions.GetNextSession(Ny(9, 17, 30), false);
+        Check("session: a time in the daily pause gives the next session",
+              sessions.ActualSessionBegin == Ny(9, 18, 0) && sessions.ActualSessionEnd == Ny(10, 17, 0));
+    }
+
     private static int Main()
     {
         var t0 = new DateTime(2013, 10, 7, 14, 0, 30, DateTimeKind.Utc);   // minute 0
@@ -86,6 +159,8 @@ internal static class Program
             Check("no-forming: ClosedCount == Count (no forming slot)", closed == count);
             Check("no-forming: the just-closed bar's close is 100", closedBarClose == 100);
         }
+
+        SessionBarCases();
 
         Console.WriteLine(_fail == 0 ? "SUMMARY: all forming-bar checks passed" : "SUMMARY: " + _fail + " check(s) FAILED");
         return _fail == 0 ? 0 : 1;

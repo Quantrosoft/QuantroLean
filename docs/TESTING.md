@@ -650,6 +650,18 @@ always reverses. Before, the shim opened both, each with its own stop and target
 corpus files that traded, 9 had such trades, and a NinjaTrader 7 scalper half of its 41822. The check reads the
 strategy's own trade list for a long and a short that overlap in time.
 
+Time series are cut at the session (`session-bars`, set by run_nt8.py) `[SESSION-BARS]`: minute and second bars count
+from the session begin and the last one ends with the session, a `Day` series has one bar per session, and
+`SessionIterator.ActualSessionBegin` is the begin of the session. This is the rule of the platform's own Minute, Second
+and Day bars types (their source is part of its installation) for a series that resets on a new trading day, its
+default. Before, every bar was a slice of the UTC clock: 15-minute bars of a session that ends at 16:10 closed at 16:15,
+so `Bars.IsLastBarOfSession` was never true and a strategy that resets its daily trade counter there made 3 trades in
+seven years; 390-minute bars of the regular session (a daily chart) ran across its days and market orders filled at
+12:30; a `Day` series ended at midnight UTC, one or two hours into the next session. Of 9635 traded results, 74 (36
+files) had such a primary chart, and 29 of 867 trading strategies add a `Day` series. A day bar is stamped with the end
+of its session (the platform's source gives it the date of the trading day); sessions that end early keep the ordinary
+end. Without the switch, as for other hosts, nothing changes. Check: `tests/BarStreamFormingTest`.
+
 `NinjaCorpus compile` builds the file with
 the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript strategies are partial classes of
 NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which
