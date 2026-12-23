@@ -245,6 +245,33 @@ def add_repo_modules(folder: str | None, finder: MissingFinder) -> bool:
     return True
 
 
+def relative_levels(text: str) -> int:
+    """the highest level of the file's relative imports (from .x import y = 1, from ..x = 2), 0 without any"""
+    try:
+        return max((n.level for n in ast.walk(ast.parse(text)) if isinstance(n, ast.ImportFrom)), default=0)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return 0
+
+
+def own_package(folder: str | None, levels: int = 3) -> str:
+    """[RELATIVE-IMPORTS] nested synthetic packages for a file that imports relative to its own folder (from .x / ..x /
+    ...x import y); returns the innermost name, the file's __package__. The innermost stands for the file's own folder
+    and searches the repository module folder, the one above it <folder>/_ql_up1 (what the file and its modules take
+    from the folder above), then _ql_up2 ...; what none of them holds ends at the placeholder finder. The packages'
+    own __init__.py do not run."""
+    levels = max(levels, 3)
+    name = ""
+    for i in range(levels):
+        name += ("." if name else "") + f"_ql_file{i}"
+        up = levels - 1 - i
+        path = (os.path.join(folder, f"_ql_up{up}") if up else folder) if folder else None
+        pkg = types.ModuleType(name)
+        pkg.__path__ = [path] if path and os.path.isdir(path) else []
+        pkg.__package__ = name
+        sys.modules[name] = pkg
+    return name
+
+
 def installed_imports(text: str, own_packages) -> list:
     """the installed modules the file imports at any depth (read with ast, nothing of the file runs), the shim
     packages left out"""

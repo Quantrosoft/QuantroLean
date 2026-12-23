@@ -74,9 +74,10 @@ from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # noqa: E402
-from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
-                                             install_missing_finder, preload, repo_modules, repo_sources,
-                                             source_spec, user_data, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+                                             flush_equity, install_missing_finder, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
+                                             user_data, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
@@ -413,6 +414,8 @@ def main():
     try:
         spec = source_spec("ql_strategy", ARGS.file)
         mod = importlib.util.module_from_spec(spec)
+        if relative_levels(text):   # [RELATIVE-IMPORTS]
+            mod.__package__ = own_package(modules, relative_levels(text))
         sys.modules["ql_strategy"] = mod
         spec.loader.exec_module(mod)
         compat.numpy1_view(mod)

@@ -74,7 +74,6 @@ import re
 import sys
 import time
 import traceback
-import types
 from collections import Counter
 from pathlib import Path
 
@@ -99,9 +98,10 @@ import pandas as pd  # noqa: E402
 
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (add_libs, add_repo_modules, flush_equity, install_missing_finder,  # noqa: E402
-                                             preload, repo_modules, repo_sources, seed_draws, source_spec,
-                                             symbols_for, utf8_output)
+from quantrolean_shims.runner_common import (add_libs, add_repo_modules, flush_equity,  # noqa: E402
+                                             install_missing_finder, own_package, preload, relative_levels,
+                                             repo_modules, repo_sources, seed_draws, source_spec, symbols_for,
+                                             utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("zipline", "quantrolean_shims", "yfinance", "ccxt")
@@ -484,17 +484,6 @@ class _Capped(io.TextIOBase):
         self.f.flush()
 
 
-def own_package(folder: str | None) -> str:
-    """three nested synthetic packages for the file's relative imports (as run_nautilus [RELATIVE-IMPORTS])"""
-    names = ["_ql_file0", "_ql_file0._ql_file1", "_ql_file0._ql_file1._ql_file2"]
-    for i, name in enumerate(names):
-        pkg = types.ModuleType(name)
-        pkg.__path__ = [folder] if folder and i == len(names) - 1 else []
-        pkg.__package__ = name
-        sys.modules[name] = pkg
-    return names[-1]
-
-
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     run_dir = os.path.abspath(ARGS.run_dir)
@@ -537,7 +526,7 @@ def main():
     t0 = time.time()
     spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
-    mod.__package__ = own_package(modules)
+    mod.__package__ = own_package(modules, relative_levels(text))
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]
     sys.modules["__main__"] = mod

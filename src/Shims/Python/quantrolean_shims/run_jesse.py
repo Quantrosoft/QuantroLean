@@ -84,9 +84,10 @@ import pandas as pd  # noqa: E402
 
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             flush_equity, install_missing_finder, preload, repo_modules,
-                                             repo_sources, source_spec, symbols_for, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+                                             flush_equity, install_missing_finder, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
+                                             symbols_for, utf8_output)
 
 OWN_PACKAGES = ("jesse", "jesse_rust", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta")
 EXCHANGE = "Binance Perpetual Futures"
@@ -356,6 +357,8 @@ def main():
     t0 = time.time()
     spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
+    if relative_levels(text):   # [RELATIVE-IMPORTS]
+        mod.__package__ = own_package(modules, relative_levels(text))
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]
     sys.modules["__main__"] = mod

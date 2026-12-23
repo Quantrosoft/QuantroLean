@@ -292,7 +292,9 @@ With `--modules <folder>`, `<folder>/<stem of the file>` holds the modules the f
 (laid out as one entry of the module search path); every worker, `tools/BotCorpus/run_lean.py` included, puts it last
 on the search path once the sandbox is on, preloads the installed packages those modules import, and answers what
 they import but this environment lacks with placeholders as for the file itself; run_lean.py applies its refusal
-rules to them as well. The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
+rules to them as well. A file that imports relative to its own folder [RELATIVE-IMPORTS] finds `from .x` in that folder,
+`from ..x` in its subfolder `_ql_up1`, `from ...x` in `_ql_up2` and so on (`runner_common.own_package`; test:
+`tests/PythonShims/test_relative_imports.py`). The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
 folder). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
 and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the

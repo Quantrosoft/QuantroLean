@@ -121,9 +121,10 @@ _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume",
 _EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes in own_runs (_empty_csv), in the run folder
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
-from quantrolean_shims.runner_common import (seed_draws, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
-                                             install_missing_finder, preload, repo_modules, repo_sources,
-                                             source_spec, symbols_for, utf8_output)
+from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+                                             flush_equity, install_missing_finder, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
+                                             symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 FIELDS = ("open", "high", "low", "close", "volume")
@@ -685,6 +686,8 @@ def main():
     bt.Cerebro.optstrategy = first_combos
     spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
+    if relative_levels(text):   # [RELATIVE-IMPORTS]
+        mod.__package__ = own_package(modules, relative_levels(text))
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]
     sys.modules["__main__"] = mod  # pickle, dataclasses and `import __main__` see the file, not the worker
