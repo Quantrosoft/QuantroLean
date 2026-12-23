@@ -20,6 +20,7 @@ example algorithms, a data folder and extensions.
 | Run Zorro trading scripts (lite-C), translated to C# (`tools/LiteC`), on Lean (`src/ZorroShim`) | works on the bot corpus: minute bars and longer; trained models, option chains and DLL functions not (`src/ZorroShim/README.md`) |
 | Run AmiBroker formulas (AFL) as strategies on Lean, evaluated bar by bar as they would trade live (`src/AflShim`) | works on the bot corpus: one market at a time, minute bars and longer; portfolio features and script blocks not (`src/AflShim/README.md`) |
 | Run Sierra Chart trading studies (ACSIL, C++) as strategies on Lean without compiling them: clang writes the syntax tree, the shim interprets it (`src/SierraShim`) | works on the bot corpus: one chart, minute bars and longer; footprint, market depth and other charts not (`src/SierraShim/README.md`) |
+| Run ProRealTime trading programs (ProBuilder / ProOrder) as strategies on Lean (`src/ProBuilderShim`) | works on the bot corpus: one market at a time, minute bars to weekly ones; other time frames inside a program and arrays not (`src/ProBuilderShim/README.md`) |
 | NinjaTrader 8 as a Lean brokerage: live connection, accounts and market data of a local NinjaTrader 8 (futures) | available; orders built, not yet run live |
 | Gateway companion bundled (binaries only, no source) and copied next to the launcher, so a clone live-connects out of the box; the host keeps its native core current itself | available |
 | Read-only live example: stream a NinjaTrader 8 contract's ticks to the console (NinjaTrader8LiveTicksAlgorithm) | available; needs a local NinjaTrader 8 and the gateway companion |
@@ -52,6 +53,7 @@ example algorithms, a data folder and extensions.
 | `src/ZorroHost` | the Lean host of the Zorro shim (`ZorroAlgorithm`) |
 | `src/AflShim` | AmiBroker compatibility layer: parser and interpreter of AFL and an engine that runs a formula bar by bar and decides its fills (`src/AflShim/README.md`) |
 | `src/SierraShim` | Sierra Chart compatibility layer: the headers a study is read against, an interpreter of its C++, the chart and the platform's order rules (`src/SierraShim/README.md`) |
+| `src/ProBuilderShim` | ProRealTime compatibility layer: parser and interpreter of ProBuilder and an engine with the platform's order rules (`src/ProBuilderShim/README.md`) |
 | `src/AflHost` | the Lean host of the AFL shim (`AflAlgorithm`) |
 | `src/QuantowerShim` | Quantower compatibility layer: the types a Quantower Algo strategy (C#) compiles against and an engine that calls its handlers tick by tick and decides its fills (`src/QuantowerShim/README.md`) |
 | `src/QuantowerHost` | the Lean host of the Quantower shim (`QuantowerAlgorithm`) |
@@ -80,11 +82,13 @@ example algorithms, a data folder and extensions.
 | `tools/ZorroCorpus` | compiles one translated Zorro script with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/AflCorpus` | parses one AmiBroker formula and names what it needs, or runs it with the shim and the host as one Lean backtest |
 | `tools/SierraCorpus` | names the studies in the syntax tree of a Sierra Chart file, runs one on minutes from a file, or with the host as one Lean backtest |
+| `tools/ProBuilderCorpus` | names the trading programs of a ProRealTime file, runs one on minutes from a file, or with the host as one Lean backtest |
 | `tools/QuantowerCorpus` | compiles one Quantower strategy file with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/PineBuiltinCatalog` | generates the Pine binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
 | `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic and of its bars cut at the session |
 | `tests/SierraShim` | the Sierra Chart shim's C++ interpreter, its calculations and its order rules on made-up minutes (`python -I tests/SierraShim/test_studies.py`, needs `clang++`) |
+| `tests/ProBuilderShim` | the ProRealTime shim's language, its calculations and its order rules on made-up minutes (`python -I tests/ProBuilderShim/test_programs.py`) |
 | `tests/Nt8GatewayContractTest` | test of the NinjaTrader 8 gateway wire protocol (needs the gateway companion) |
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths with the Pine front end; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |

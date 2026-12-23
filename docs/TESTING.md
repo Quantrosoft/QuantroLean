@@ -1184,6 +1184,30 @@ not get, `said` has the first lines it logged.
 
 Pass: every file has a `result.json` with per study and market `ok`, or an error with its stage and where it lies, as in step 19.
 
+## 23. ProRealTime programs of a strategy corpus
+
+Needs a Lean data folder with minute quote bars of the markets to run and a corpus folder of programs `<sha256>.<ext>`, plain
+text. No ProRealTime installation is needed (`src/ProBuilderShim/README.md`).
+
+```
+dotnet build tools/ProBuilderCorpus -c Release
+python -I tests/ProBuilderShim/test_programs.py
+python -I tools/BotCorpus/run_prt.py --file <program> --run-dir <empty folder> --markets GER40:15,XAUUSD:1440 --lean-data <folder> --trades
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform prorealtime --corpus <folder>
+       --worker tools/BotCorpus/run_prt.py --out <out> --workers 8 --timeout 86400 -- --lean-data <folder> --plan <plan.csv> --trades --equity
+```
+
+Every trading program of a file is run on every market, class `Prt_<market>_<minutes>`. `--plan` names per file the markets with
+their bar minutes, the session and the settings (`sha256;markets;session;settings`): `v:x=2` is the value of a variable the
+program leaves to its user, `time-zone=America/New_York` the clock of its times. `--deps` gives the indicators a program calls,
+`--volume-dir` the volume per market [VOLUME-FEED].
+
+Checks: `test_programs.py` ends with `0 wrong`; it compares the language, the calculations and every order rule with values worked
+out apart from the shim.
+
+Pass: every file has a `result.json` with per program and market `ok`, `config_required` with the variables in `missing`, or an
+error with its stage and where it lies, as in step 19; `no_strategy` for a file without a trading program.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a
