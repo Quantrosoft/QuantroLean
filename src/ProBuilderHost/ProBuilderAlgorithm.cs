@@ -121,6 +121,7 @@ namespace QuantroLean.ProBuilderHost
          {
             Interval = minutes * 60, TradeFrom = start, AroundTheClock = session == null, TickSize = (double)_security.SymbolProperties.MinimumPriceVariation,
             PointSize = Value("point", point), ContractUnits = Value("contract", contract), Indicator = name => Indicator(Optional("include-dir", null), name),
+            AccountPerQuote = AccountPerQuote,
          };
          if (session != null)
          {
@@ -204,6 +205,13 @@ namespace QuantroLean.ProBuilderHost
          }
          if (_volume != null) q.Volume = _volume.TryGetValue((int)((startUtc - DateTime.UnixEpoch).Ticks / TimeSpan.TicksPerMinute), out var v) ? v : 0;
          return true;
+      }
+
+      private double AccountPerQuote()
+      {
+         var cash = _security.QuoteCurrency;
+         if (cash.ConversionRate <= 0) throw new PrtException("data", "no rate of " + cash.Symbol + " for the account");
+         return (double)cash.ConversionRate;
       }
 
       public override void OnData(Slice slice)

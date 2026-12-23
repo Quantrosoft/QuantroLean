@@ -96,7 +96,8 @@ namespace QuantroLean.Tools.ProBuilderCorpus
                 var config = new PrtConfig
                 {
                     Interval = int.Parse(Get("bar", "60"), CultureInfo.InvariantCulture) * 60, PointSize = Number(Get("point", "1")),
-                    ContractUnits = Number(Get("contract", "1")), AroundTheClock = session == null, Equity = 1e9,
+                    ContractUnits = Number(Get("contract", "1")), AroundTheClock = session == null,
+                    Equity = Number(Get("cash", "1000000000")), AccountPerQuote = () => Number(Get("rate", "1")),
                     TradeFrom = DateTime.ParseExact(Get("from", "2000-01-01T00:00"), Stamp, CultureInfo.InvariantCulture),
                     Indicator = name =>
                     {

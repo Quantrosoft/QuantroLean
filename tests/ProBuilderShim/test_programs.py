@@ -222,6 +222,10 @@ def orders(tool: Tool):
           [("10:01", 1, 101.5, "Buy"), ("10:02", 1, 102.5, "Buy"), ("10:02", -2, 102, "End of the test")])
     check("CumulateOrders = False does not add", fills("defparam cumulateorders = false\nif barindex < 2 then\n buy at market\nendif", flat(100, 101, 102)),
           [("10:01", 1, 101.5, "Buy"), ("10:02", -1, 102, "End of the test")])
+    many = "if barindex < 3 then\n buy at market\nendif"
+    check("the position's value stays within twenty times the account [NO-CASH]", fills(many, flat(100, 100, 100, 100, 100), contract="50000", cash="500000"),
+          [("10:01", 50000, 100.5, "Buy"), ("10:04", -50000, 100, "End of the test")])
+    check("... in the account's currency", len(fills(many, flat(100, 100, 100, 100, 100), contract="50000", cash="500000", rate="0.5")), 4)
     check("a part of the position leaves", fills(at.format(0, "buy 3 contracts at market") + at.format(1, "sell 1 contract at market"), flat(100, 100, 100)),
           [("10:01", 3, 100.5, "Buy"), ("10:02", -1, 100, "Sell"), ("10:02", -2, 100, "End of the test")])
     check("an exit without a position does nothing", fills("sell at market\nexitshort at 90 limit\nif 1 = 2 then\n buy at market\nendif", flat(100, 100, 100)), [])

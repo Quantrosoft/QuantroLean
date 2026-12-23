@@ -49,6 +49,8 @@ namespace QuantroLean.ProBuilderShim
       /// <summary>[NO-CASH] A position grows as far as this account carries it at this leverage; it stays the same for the whole
       /// run.</summary>
       public double Equity = 100000, Leverage = 20;
+      /// <summary>What a unit of the market's quote currency is worth in the account's.</summary>
+      public Func<double> AccountPerQuote = () => 1;
       /// <summary>Values of variables the program leaves to its user.</summary>
       public Dictionary<string, double> Variables = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
       /// <summary>The indicators a program calls by name; null: it is not there.</summary>
@@ -508,7 +510,7 @@ namespace QuantroLean.ProBuilderShim
          var size = Units(o, price);
          if (!(size > 0)) { Note("[NO-SIZE] an amount of money that buys nothing is not traded"); return; }
          var held = _units * side > 0 ? Math.Abs(_units) : 0;
-         if ((held + size) * price > _cfg.Equity * _cfg.Leverage)
+         if ((held + size) * price * _cfg.AccountPerQuote() > _cfg.Equity * _cfg.Leverage)
          {
             Note(string.Format(CultureInfo.InvariantCulture, "[NO-CASH] entries beyond {0:0} times the account of {1:0} are not traded", _cfg.Leverage, _cfg.Equity));
             return;

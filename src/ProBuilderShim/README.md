@@ -41,7 +41,7 @@ and no part of them is in this repository.
 - `BUY` and `SELLSHORT` open (one contract unless they say otherwise), `SELL` and `EXITSHORT` close (the whole position unless
   they say otherwise) and do nothing without it. `[TURN]` An entry against the position closes all of it, then opens its own size.
 - `CumulateOrders = False` lets no entry add to a position. Otherwise entries add up. `[NO-CASH]` The position may be worth
-  twenty times the constant account of 100000; entries beyond it are skipped with a note.
+  twenty times the constant account of 100000, in its currency; entries beyond it are skipped with a note.
 - `SET STOP` and `SET TARGET` belong to the position: the last statement of each kind counts, 0 takes it away, a new position
   begins without those of the one before. `LOSS`, `PROFIT` and `TRAILING` are distances in price, with `p` in points, with `%` in
   percent of the entry, with `$` in money of the whole position; `BREAKEVEN` and `PRICE`. A trailing stop follows the best quote
