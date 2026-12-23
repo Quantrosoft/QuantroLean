@@ -212,6 +212,14 @@ namespace TradingPlatform.BusinessLayer
       public virtual void Dispose() { HistoricalData?.RemoveIndicator(this); }
    }
 
+   /// <summary>What a chart calls on its indicators once their series has volume analysis. A strategy's series has no chart:
+   /// VolumeAnalysisData_Loaded is not called.</summary>
+   public interface IVolumeAnalysisIndicator
+   {
+      bool IsRequirePriceLevelsCalculation { get; }
+      void VolumeAnalysisData_Loaded();
+   }
+
    public class IndicatorInfo
    {
       internal readonly Func<Indicator> Make;
