@@ -1227,13 +1227,12 @@ namespace QuantroLean.NinjaShim
             MarketDataType = side,
          };
          QuoteRowEventsRaised++;
-         if ((_bars?.Count ?? 0) == 0) return;   // [NO-BAR-YET]
-         int formingIdx = _bars.Count - 1;
+         int formingIdx = (_bars?.Count ?? 0) - 1;
          foreach (var ns in _hosted)
          {
             bool onEachTick = ns.Calculate == Calculate.OnEachTick;
+            if (NoBarYet(onEachTick)) continue;   // [NO-BAR-YET]
             int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
-            if (idx < 0) continue;   // [NO-BAR-YET]
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
                ns.CurrentBars[0] = idx;
             ns.CurrentBar     = idx;
@@ -1539,6 +1538,9 @@ namespace QuantroLean.NinjaShim
       // [NO-BAR-YET] The platform raises market data for a strategy that runs, and one runs only with its historical bars
       // loaded: Close[0] always has a bar. A run whose data begins with its first quote has none - the events before the
       // first bar the strategy could read (the forming one for Calculate.OnEachTick, else a closed one) are left out.
+      // ClosedBarIndex is 0 before the first closed bar too, so the bars are counted here.
+      private bool NoBarYet(bool onEachTick)
+         => (EmulateFormingBar && onEachTick ? _bars?.Count ?? 0 : _barStream?.ClosedCount ?? _bars?.Count ?? 0) == 0;
 
       /// <summary>[TICK-REPLAY-ORDER] a trade's OnMarketData after the bars took it: type Last, then type DailyVolume
       /// (price 0, volume = the session's trades so far), on the primary series with the reads the strategy's
@@ -1552,12 +1554,12 @@ namespace QuantroLean.NinjaShim
             Time = ScriptTime(t.Ts), Price = 0, Bid = noBook ? double.MinValue : t.Bid, Ask = noBook ? double.MinValue : t.Ask,
             Volume = _sessionVolume, MarketDataType = MarketDataType.DailyVolume,
          };
-         int formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
+         int formingIdx = (_bars?.Count ?? 0) - 1;
          foreach (var ns in _hosted)
          {
             bool onEachTick = ns.Calculate == Calculate.OnEachTick;
+            if (NoBarYet(onEachTick)) continue;   // [NO-BAR-YET]
             int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
-            if (idx < 0) continue;   // [NO-BAR-YET]
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
                ns.CurrentBars[0] = idx;
             ns.CurrentBar     = idx;
@@ -1736,6 +1738,7 @@ namespace QuantroLean.NinjaShim
                };
                foreach (var ns in _hosted)
                {
+                  if (NoBarYet(ns.Calculate == Calculate.OnEachTick)) continue;   // [NO-BAR-YET]
                   try { ns.DispatchMarketData(bev); }
                   catch (Exception ex) { LogShimError(ns, "OnMarketData(Bid)", ex); }
                }
@@ -1750,6 +1753,7 @@ namespace QuantroLean.NinjaShim
                };
                foreach (var ns in _hosted)
                {
+                  if (NoBarYet(ns.Calculate == Calculate.OnEachTick)) continue;   // [NO-BAR-YET]
                   try { ns.DispatchMarketData(aev); }
                   catch (Exception ex) { LogShimError(ns, "OnMarketData(Ask)", ex); }
                }
@@ -1765,6 +1769,7 @@ namespace QuantroLean.NinjaShim
          if (!SeriesWarmup && _warmupGateOpen && !Nt8TickReplayOrder)   // [TICK-REPLAY-ORDER] there: after the bars
             foreach (var ns in _hosted)
             {
+               if (NoBarYet(ns.Calculate == Calculate.OnEachTick)) continue;   // [NO-BAR-YET]
                try { ns.DispatchMarketData(mev); }
                catch (Exception ex) { LogShimError(ns, "OnMarketData", ex); }
             }
