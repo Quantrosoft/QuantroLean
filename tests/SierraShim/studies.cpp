@@ -101,6 +101,17 @@ SCSFExport scsf_Bracket(SCStudyInterfaceRef sc)
    }
 }
 
+// sells as soon as the forming bar trades at 104, stop 1.00 above
+SCSFExport scsf_Fade(SCStudyInterfaceRef sc)
+{
+   if (sc.SetDefaults) { Settings(sc, "Fade", 1); return; }
+   s_SCNewOrder order;
+   order.OrderQuantity = 1;
+   order.OrderType = SCT_ORDERTYPE_MARKET;
+   order.Stop1Offset = 1;
+   if (sc.Close[sc.Index] >= 104) sc.SellEntry(order);
+}
+
 // leaves its exits to the trade window, waits for a button
 SCSFExport scsf_Window(SCStudyInterfaceRef sc)
 {

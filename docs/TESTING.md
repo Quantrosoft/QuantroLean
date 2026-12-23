@@ -1173,6 +1173,8 @@ study the markets with their bar minutes, the session and the settings (`sha256;
 - `s:2=ema:30` puts a stand-in where the study reads another study of the chart [OTHER-STUDY].
 - `buttons=1+2` presses buttons a study waits for [BUTTONS], `attach=8/16` is the target and stop of the user's trade window
   [TRADE-WINDOW], `time-zone=America/Chicago` the clock of the author's times [CHART-ZONE].
+- `calls=ends` calls the study with the open and the close of a minute only, not on its high and low [MINUTE-ENDS]; as
+  `--param calls=ends` for a whole run.
 
 `--deps` gives the files a study includes, `--volume-dir` the volume per market [VOLUME-FEED].
 

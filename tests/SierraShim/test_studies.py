@@ -222,6 +222,13 @@ def orders(tool: Tool, tree: Path):
 
 
 def bars(tool: Tool, tree: Path):
+    # [MINUTE-ENDS] a call on the minute's high sells there; with calls at the open and the close only the high of 10:03 goes
+    # unseen, the close of 10:04 is sold at its bid, and the stop still meets the high of 10:05
+    rows = flat(100, 3) + [(100, 106, 100, 103), (103, 104, 103, 104), (104, 106, 103, 103)] + flat(103, 2)
+    r = tool.chart(tree, "Fade", rows, bar=1)
+    check("calls: on the path of a minute", fills(r)[:1], [("10:03", -1, 105.75, "SellEntry")])
+    r = tool.chart(tree, "Fade", rows, bar=1, calls="ends")
+    check("calls: at the ends of a minute", fills(r), [("10:04", -1, 103.75, "SellEntry"), ("10:05", 1, 105, "Stop1")])
     # bars of 5 minutes over the change of the session at 17:00 / 18:00
     rows = [("2026-03-02T16:50", 100, 100, 100, 100, 10)] + [(100 + i, 100 + i, 100 + i, 100 + i, 10) for i in range(1, 10)]
     rows += [("2026-03-02T17:30", 1, 1, 1, 1, 10), ("2026-03-02T18:00", 200, 200, 200, 200, 10)] + [(200, 200, 200, 200, 10)] * 6

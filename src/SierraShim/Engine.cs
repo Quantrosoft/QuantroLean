@@ -43,13 +43,17 @@ namespace QuantroLean.SierraShim
       public DateTime TradeFrom;                                     // in the chart's zone
       public double OrderQuantity = 1;                               // of the platform's trade window
       public double WindowTarget, WindowStop;                        // [TRADE-WINDOW] its attached orders, in ticks; 0 = none
+      public bool MinuteEnds;                                        // [MINUTE-ENDS] calls at a minute's open and close only
       public readonly SortedDictionary<int, string> Inputs = new SortedDictionary<int, string>();   // the user's settings, by index
       public readonly List<int> Buttons = new List<int>();           // [BUTTONS] tools of the platform's bar the user switches on at the start
       public readonly Dictionary<int, string> Studies = new Dictionary<int, string>();              // [OTHER-STUDY] what stands for a study id
    }
 
    /// <summary>One study on one chart. The chart's bars grow with the minutes of the market; the study is called for the whole
-   /// history once and then with every price: the open of a minute, its two extremes and its close.</summary>
+   /// history once and then with every price: the open of a minute, its two extremes and its close.
+   /// [MINUTE-ENDS] A call that stands exactly on the high or low of a minute flatters every rule that trades against the move (it
+   /// sells at the high; with every tick it would have sold on the way there) and hurts every rule that follows it. With
+   /// MinuteEnds the study is called with the open and the close, while resting orders still see the extremes.</summary>
    public sealed partial class SierraEngine : IStudyHost
    {
       private static readonly string[] s_zones =
@@ -74,7 +78,7 @@ namespace QuantroLean.SierraShim
       private readonly bool _auto;
       private int _bars, _from, _day;
       private bool _full, _started;
-      private DateTime _barStart;
+      private DateTime _barStart, _minuteStart, _minuteLast;
       private double _barVolume, _barBid, _barAsk, _dayHigh, _dayLow, _dayVolume, _dayClose, _lastSeen;
 
       public readonly List<string> Said = new List<string>();        // the first lines the study wrote to the platform's log
@@ -235,10 +239,11 @@ namespace QuantroLean.SierraShim
          // the low comes first when the close is nearer to the high
          var lowFirst = h - c < c - l;
          var length = end - start;
+         (_minuteStart, _minuteLast) = (start, end.AddSeconds(-1));
          Price(start, o, q.BidO, q.AskO, q, true, live, from);
          Price(start + length / 3, lowFirst ? l : h, lowFirst ? q.BidL : q.BidH, lowFirst ? q.AskL : q.AskH, q, false, live, _bars - 1);
          Price(start + 2 * length / 3, lowFirst ? h : l, lowFirst ? q.BidH : q.BidL, lowFirst ? q.AskH : q.AskL, q, false, live, _bars - 1);
-         Price(end.AddSeconds(-1), c, q.BidC, q.AskC, q, false, live, _bars - 1);
+         Price(_minuteLast, c, q.BidC, q.AskC, q, false, live, _bars - 1);
          _dayClose = Grid(c);
       }
 
@@ -293,6 +298,7 @@ namespace QuantroLean.SierraShim
          _broker.Now = Natives.Micros(time);
          _broker.Move(raw, bid, ask, gap);
          if (price == _lastSeen) return;                             // a study is called when a price of the last bar changes
+         if (_config.MinuteEnds && Now > _minuteStart && Now < _minuteLast) return;   // [MINUTE-ENDS]
          _lastSeen = price;
          _study.Number("LastTradePrice", price);
          _study.Number("Bid", Grid(Math.Min(bid, raw)));

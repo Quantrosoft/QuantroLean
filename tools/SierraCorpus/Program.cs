@@ -139,7 +139,7 @@ namespace QuantroLean.Tools.SierraCorpus
             {
                 Symbol = "ES", Zone = Option("zone", "America/New_York"), Minutes = int.Parse(Option("bar", "5"), inv), TickSize = double.Parse(Option("tick", "0.25"), inv),
                 Contract = double.Parse(Option("contract", "50"), inv), SessionStart = session[0], SessionEnd = session[1],
-                TradeFrom = DateTime.Parse(Option("from", "2000-01-01"), inv),
+                TradeFrom = DateTime.Parse(Option("from", "2000-01-01"), inv), MinuteEnds = Option("calls", "path") == "ends",
             };
             foreach (var p in Pairs("input")) config.Inputs[int.Parse(p[0], inv)] = p[1];
             var attach = Option("attach", "0/0").Split('/').Select(v => double.Parse(v, inv)).ToArray();

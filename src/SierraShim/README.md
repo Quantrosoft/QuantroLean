@@ -37,6 +37,11 @@ repository. What is needed is `clang++` (17 or later) for the syntax tree.
 - The minutes before the first day of the period only make bars; then the study is called once for the whole history
   (`IsFullRecalculation`), and from then on with every change of the price. A minute has four prices: its open, its low and
   high (the low first when the close is nearer to the high) and its close. The last bar never counts as closed.
+- `[MINUTE-ENDS]` A call that stands exactly on the high or low of a minute flatters every rule that trades against the move: it
+  sells at the high, where a study called with every tick would have sold on the way there. An RSI reversal on gold made
+  +1.5 basis points a trade that way and -0.9 on the closes of the minutes. The parameter `calls=ends` calls the study with
+  the open and the close of a minute only; resting orders still meet its high and low. Take that for studies that decide
+  within a bar.
 - `AutoLoop` 1 calls the study per bar, 0 once per change with `UpdateStartIndex`.
 - `[OTHER-STUDY]` A study may read other studies its user has put on the chart. They are not there: the arrays are empty and the
   run has a note, unless the run names a stand-in for the study's id: `sma:20`, `ema:9`, `wma:20`, `atr:14`, `rsi:14`, `stddev:20`, `vwap`,

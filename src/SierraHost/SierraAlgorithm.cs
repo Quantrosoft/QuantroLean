@@ -62,6 +62,8 @@ namespace QuantroLean.SierraHost
    ///   attach           [TRADE-WINDOW] "8/16": target and stop in ticks the user has set up in the trade window, for studies that
    ///                    leave their exits to it (SupportAttachedOrdersForTrading)
    ///   buttons          [BUTTONS] "1+2": the tools of the platform's bar its user switches on before the study trades
+   ///   calls            [MINUTE-ENDS] "ends": the study is called with the open and the close of a minute, not on its high and low
+   ///                    (default "path": with all four prices)
    ///   i:N              value of the study's input N
    ///   s:N              [OTHER-STUDY] what stands for study N of the chart, "sma:20", "ema:9", "vwap" ...; N.K its subgraph K
    /// </summary>
@@ -152,6 +154,9 @@ namespace QuantroLean.SierraHost
             var ticks = attach.Split('/').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
             (config.WindowTarget, config.WindowStop) = (ticks[0], ticks[1]);
          }
+         var calls = Optional("calls", "path");
+         if (calls != "path" && calls != "ends") throw new ArgumentException($"[SHOST] calls '{calls}': path or ends");
+         config.MinuteEnds = calls == "ends";
          foreach (var button in Optional("buttons", "").Split('+', StringSplitOptions.RemoveEmptyEntries)) config.Buttons.Add(int.Parse(button, CultureInfo.InvariantCulture));
          _volumeDir = Optional("volume-dir", null);
          Subscribe(symbol);
