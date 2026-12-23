@@ -1227,11 +1227,13 @@ namespace QuantroLean.NinjaShim
             MarketDataType = side,
          };
          QuoteRowEventsRaised++;
-         int formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
+         if ((_bars?.Count ?? 0) == 0) return;   // [NO-BAR-YET]
+         int formingIdx = _bars.Count - 1;
          foreach (var ns in _hosted)
          {
             bool onEachTick = ns.Calculate == Calculate.OnEachTick;
             int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
+            if (idx < 0) continue;   // [NO-BAR-YET]
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
                ns.CurrentBars[0] = idx;
             ns.CurrentBar     = idx;
@@ -1534,6 +1536,10 @@ namespace QuantroLean.NinjaShim
          }
       }
 
+      // [NO-BAR-YET] The platform raises market data for a strategy that runs, and one runs only with its historical bars
+      // loaded: Close[0] always has a bar. A run whose data begins with its first quote has none - the events before the
+      // first bar the strategy could read (the forming one for Calculate.OnEachTick, else a closed one) are left out.
+
       /// <summary>[TICK-REPLAY-ORDER] a trade's OnMarketData after the bars took it: type Last, then type DailyVolume
       /// (price 0, volume = the session's trades so far), on the primary series with the reads the strategy's
       /// OnBarUpdate of this trade had - CurrentBar the forming bar for Calculate.OnEachTick (else the last closed
@@ -1551,6 +1557,7 @@ namespace QuantroLean.NinjaShim
          {
             bool onEachTick = ns.Calculate == Calculate.OnEachTick;
             int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
+            if (idx < 0) continue;   // [NO-BAR-YET]
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
                ns.CurrentBars[0] = idx;
             ns.CurrentBar     = idx;
