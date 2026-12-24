@@ -352,7 +352,7 @@ class Strategy(LineIterator):
             return self.close(data=data, size=possize, price=price, **kwargs)
         value = self.broker.getvalue(datas=[data])
         comminfo = self.broker.getcommissioninfo(data)
-        price = price if price is not None else data.close[0]
+        price = price if price is not None else _core.engine_close(data)
         if target > value:
             size = comminfo.getsize(price, target - value)
             return self.buy(data=data, size=size, price=price, **kwargs)

@@ -504,6 +504,7 @@ class Cerebro(MetaBase):
                 # cheat-on-open phase: the feeds already show the new bar, the strategy, its indicators and its
                 # clock still stand on the previous one
                 self._step_view(master, clocks, i, before, heads, True)
+                _Ctx.opening = True   # [OPEN-READ]
                 if has_timers:
                     self._fire_timers(strats, now, cheat=True)
                 if self.p.cheat_on_open:
@@ -515,6 +516,7 @@ class Cerebro(MetaBase):
                             s.nextstart_open()
                         else:
                             s.prenext_open()
+                _Ctx.opening = False
             self._step_view(master, clocks, i, before, heads, False)
             self._broker.next()
             if self.p.quicknotify:

@@ -597,9 +597,12 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         strats = [x for r in (out or []) for x in (r if isinstance(r, (list, tuple)) else [r])]
         results = [strategy_result(s, want_trades) for s in strats if isinstance(s, bt.Strategy)]
         future = {} if REFERENCE else bt_core.future_reads()
+        opening = {} if REFERENCE else bt_core.opening_reads()
         for r in results:
             if future:   # reads of bars behind the one read at (the run's, every strategy of it) [FUTURE-READ]
                 r["future_reads"] = future
+            if opening:  # lines of a bar read while it was only opening (the run's) [OPEN-READ]
+                r["opening_reads"] = opening
         if not results:
             results = [{"class": label, "status": "error", "stage": "run",
                         "error": {"type": "NoStrategy", "msg": "the run returned no strategy", "where": "?"}}]

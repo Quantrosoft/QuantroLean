@@ -264,6 +264,8 @@ the equity at the last step of each UTC day). A backtrader result whose run read
 carries `future_reads` (count, distinct bars, the first read) [FUTURE-READ]: backtrader reads array[idx + ago], so a
 position before the first bar counts from the end of a preloaded series - `high[-60]` on the 60th bar is the LAST bar
 of the test window. The engine reads the same; the count marks a result built on bars the strategy could not know live.
+`opening_reads` (line name: count) does it for a run with cheat-on-open or cheat timers [OPEN-READ]: there the feeds already
+show the new bar, whose high, low, close and volume are not known at its open - nor is a line the script computed from them.
 `quantrolean_shims/run_nautilus.py` (same arguments) runs each nautilus_trader Strategy subclass of a file in a
 BacktestEngine of its own: the instruments are those the file writes out as ids (else one from its words), the config
 keeps its defaults and takes the constant values of the file's own calls of the config and strategy classes, the

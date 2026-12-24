@@ -58,6 +58,7 @@ class _Ctx:
     frozen = False        # the strategies of a vectorised run are stepping (see _ql_freeze)
     preload = True        # backtrader preloads the datas of this run (so their lines hold all bars in __init__)
     runonce = True        # backtrader runs this run vectorised (so the buffers of indicators hold all bars)
+    opening = False       # before the broker sees a new bar: cheat-on-open calls and cheat timers [OPEN-READ]
 
 
 def _reset_ctx():
@@ -73,16 +74,24 @@ class _FutureReads:
     end of the series (see LineBuffer._i) - a value the strategy could not know live (19.12.2026: a fixed grid built on its
     60th bar from high[-1] .. high[-60] took its top from the last bar of the test window, 115 of 115 trades depend
     on it). The engine reads the same; the runner reports the count so a result built on future bars is known as
-    such. Kept for the whole Cerebro.run (every combination of it), reset by the runner before each run."""
+    such. Kept for the whole Cerebro.run (every combination of it), reset by the runner before each run.
+
+    [OPEN-READ] in the cheat-on-open calls and the cheat timers the feeds already show the new bar, of which only the
+    open and the stamp are known: a read of its high, low, close, volume, open interest or of a line the script fed
+    itself is counted by line in `opening` (24.12.2026: a signal computed from each bar's close, read in next_open and
+    filled at the open of that bar, won 720 of 791 trades)."""
     reads = 0
     positions: set = set()
     first = ""
+    opening: dict = {}
 
 
 def future_reads_reset():
     _FutureReads.reads = 0
     _FutureReads.positions = set()
     _FutureReads.first = ""
+    _FutureReads.opening = {}
+    _Ctx.opening = False      # a run that ended inside such a call
 
 
 def future_reads() -> dict:
@@ -91,6 +100,27 @@ def future_reads() -> dict:
     if not _FutureReads.reads:
         return {}
     return {"reads": _FutureReads.reads, "bars": len(_FutureReads.positions), "first": _FutureReads.first}
+
+
+def opening_reads() -> dict:
+    """the reads since the last reset of a bar that was only opening: {line name: count} [OPEN-READ]"""
+    return dict(_FutureReads.opening)
+
+
+def engine_close(data) -> float:
+    """data.close[0] for the engine's own use - the creation price of an order, a size, the account's value: backtrader
+    takes the running bar's close there too; it is not a read of the strategy [OPEN-READ]"""
+    was, _Ctx.opening = _Ctx.opening, False
+    try:
+        return data.close[0]
+    finally:
+        _Ctx.opening = was
+
+
+def _note_opening_read(line):
+    name = line._name or type(line).__name__
+    if name not in ("open", "datetime"):
+        _FutureReads.opening[name] = _FutureReads.opening.get(name, 0) + 1
 
 
 def _note_future_read(line, at: int, landed: int, how: str):
@@ -668,6 +698,8 @@ class LineBuffer(LineRoot):
         at = self._pos()
         if i > at:   # behind the bar read at: ago > 0, or a position before the first bar [FUTURE-READ]
             _note_future_read(self, at, i, f"[{int(ago)}]")
+        elif _Ctx.opening and i > self.clock.idx:   # the new bar, before it has traded [OPEN-READ]
+            _note_opening_read(self)
         return float(self.arr[i])
 
     def __setitem__(self, ago, value):
@@ -715,6 +747,8 @@ class LineBuffer(LineRoot):
         out = self.arr[:n][i - int(size) + 1:i + 1]
         if i + 1 < 0 and len(out) and n + i > self._pos():   # a slice counted from the end [FUTURE-READ]
             _note_future_read(self, self._pos(), n + i, f".get({int(ago)}, {int(size)})")
+        elif _Ctx.opening and i > self.clock.idx and len(out):   # [OPEN-READ]
+            _note_opening_read(self)
         return _pyarray.array("d", out.tolist())
 
     def getzero(self, idx=0, size=1):

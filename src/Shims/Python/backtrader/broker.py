@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import collections
 
-from ._core import MetaBase
+from ._core import MetaBase, engine_close
 from .comminfo import CommInfoBase
 from .order import BuyOrder, Order, SellOrder
 from .position import Position
@@ -243,7 +243,7 @@ class BackBroker(BrokerBase):
         """(value with leverage, value without leverage, unrealized profit) of the position in data"""
         ci = self.getcommissioninfo(data)
         pos = self.positions[data]
-        close = data.close[0]
+        close = engine_close(data)
         if self.p.shortcash:
             levered = ci.getvaluesize(pos.size, close)
         else:

@@ -21,6 +21,7 @@
 """Sizers: the size of an order placed without one."""
 from __future__ import annotations
 
+from .._core import engine_close
 from ..sizer import Sizer, SizerBase  # noqa: F401
 
 
@@ -74,7 +75,7 @@ class PercentSizer(Sizer):
     def _getsizing(self, comminfo, cash, data, isbuy):
         position = self.broker.getposition(data)
         if not position:
-            size = cash / data.close[0] * (self.params.percents / 100)
+            size = cash / engine_close(data) * (self.params.percents / 100)
         else:
             size = position.size
         if self.p.retint:

@@ -27,7 +27,7 @@ import copy
 import datetime
 import itertools
 
-from ._core import date2num, num2date
+from ._core import date2num, engine_close, num2date
 from .utils import AutoOrderedDict
 
 
@@ -166,7 +166,7 @@ class OrderBase:
         dt = pclose = 0.0
         if data is not None:
             try:
-                dt, pclose = data.datetime[0], data.close[0]
+                dt, pclose = data.datetime[0], engine_close(data)
             except IndexError:
                 dt = pclose = 0.0
         self._plen = len(data) if data is not None else 0
