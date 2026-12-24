@@ -21,7 +21,7 @@
 """Write the corpus bars as a Lean data folder, for tools/LeanCorpus (the Lean algorithms of the bot corpus).
 
     python -I lean_bars.py --out <lean data folder> [--bars <corpus bars folder>] [--lean-data <repo data folder>]
-                           [--equity-days]
+                           [--equity-days] [--fx-days]
 
 run_lean.py reads the Lean data folder from %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data unless told otherwise.
 
@@ -41,6 +41,12 @@ own equity data. Until 24.12.2026 they came from the corpus' UTC-day bars: in Ne
 20:00 of the evening before and got that evening's date, so an algorithm that mixed daily and minute data saw the close of
 the day it was trading in, and Lean dropped the bars stamped on a Saturday or Sunday. --equity-days rewrites only these
 files in a folder that exists.
+
+[NY-DAYS] The daily files of forex and cfd hold the corpus' daily bars. These follow the trading day of the market: it changes
+at 17:00 New York (gold and the indices 18:00), so there are five a week, the Sunday evening is part of Monday, and a bar
+carries 00:00 UTC of its trading day. Lean hands it over at 00:00 UTC of the next date, two or three hours after its close.
+Until 24.12.2026 the corpus cut them at 00:00 UTC (six a week, one of them two hours of a Sunday). --fx-days rewrites only
+these files in a folder that exists.
 
 The market-hours and symbol-properties databases are copied from the repository's `data` folder (put there by
 tools/SampleData). A Lean algorithm that adds another ticker of these types gets the bars of the type's corpus ticker
@@ -140,14 +146,18 @@ def regular_session(minute: pd.DataFrame, out: Path) -> pd.DataFrame:
 
 
 def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str, sym: str, kind: str,
-                 equity_days: bool = False) -> dict:
+                 only: str = "") -> dict:
     zone = ZONE[typ]
     first = float(bars.frame(sym, "1d")["close"].iloc[0])
     scale = equity_scale(first) if typ == "equity" else 1.0
     kinds = ("trade", "quote") if kind == "both" else (kind,)
+    if only == "fx-days":       # [NY-DAYS]
+        rows = lines(local_frame(bars, sym, "1d", zone, scale), typ, "quote", lambda t: f"{t:%Y%m%d %H:%M}")
+        write_zip(out / typ / market / "daily" / f"{ticker}.zip", f"{ticker}.csv", rows)
+        return {"ticker": ticker, "days": len(rows)}
     minute = local_frame(bars, sym, "1m", zone, scale)
     days = 0
-    for day, frame in minute.groupby(minute.index.normalize()) if not equity_days else ():
+    for day, frame in minute.groupby(minute.index.normalize()) if only != "equity-days" else ():
         ms = lambda t, d=day: str(int((t - d).total_seconds() * 1000))  # noqa: E731
         for k in kinds:
             write_zip(out / typ / market / "minute" / ticker / f"{day:%Y%m%d}_{k}.zip",
@@ -158,7 +168,7 @@ def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str,
             frame = regular_session(minute, out)
             frame = frame.groupby(frame.index.floor("h" if res == "hour" else "D")).agg(
                 {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
-        else:                   # UTC markets: the corpus' own hours and days
+        else:                   # UTC markets: the corpus' own hours and days [NY-DAYS]
             frame = local_frame(bars, sym, tf, zone, scale)
         stamp = lambda t: f"{t:%Y%m%d %H:%M}"  # noqa: E731
         for k in kinds:
@@ -174,14 +184,17 @@ def main() -> None:
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--lean-data", default=str(REPO / "data"))
     ap.add_argument("--equity-days", action="store_true", help="only the hour and daily files of the equities [EQUITY-DAYS]")
+    ap.add_argument("--fx-days", action="store_true", help="only the daily files of forex and cfd [NY-DAYS]")
     args = ap.parse_args()
     out = Path(args.out)
-    if args.equity_days:
+    if args.equity_days or args.fx_days:
         bars = BarSource(Path(args.bars), "US500")
         for t in TICKERS:
-            if t[0] == "equity":
-                write_ticker(out, bars, *t, equity_days=True)
+            if t[0] == "equity" and args.equity_days:
+                write_ticker(out, bars, *t, only="equity-days")
                 print("hour and daily files of", t[2], "written")
+            elif t[0] in ("forex", "cfd") and args.fx_days:
+                print("daily file of", t[2], "written:", write_ticker(out, bars, *t, only="fx-days")["days"], "days")
         return
     out.mkdir(parents=True, exist_ok=True)
     for sub in ("market-hours", "symbol-properties"):

@@ -81,11 +81,17 @@ def main():
         assert int(hour[0][1]) == int(daily[0][1]) and int(hour[6][4]) == int(daily[0][4]) and len(hour) == 7 + 4 + 7 + 7
         before = (out / "equity/usa/daily/spy.zip").read_bytes()
         minutes = sorted(p.stat().st_mtime_ns for p in (out / "equity/usa/minute/spy").iterdir())
-        lean_bars.write_ticker(out, bars, "equity", "usa", "spy", "US500", "trade", equity_days=True)
+        lean_bars.write_ticker(out, bars, "equity", "usa", "spy", "US500", "trade", only="equity-days")
         assert rows(out / "equity/usa/daily/spy.zip") == daily and len(before)
         assert minutes == sorted(p.stat().st_mtime_ns for p in (out / "equity/usa/minute/spy").iterdir())
         lean_bars.write_ticker(out, bars, "crypto", "coinbase", "btcusd", "BTCUSD", "trade")
         assert rows(out / "crypto/coinbase/daily/btcusd_trade.zip")[1][0] == "20240702 00:00"
+        lean_bars.write_ticker(out, bars, "forex", "oanda", "eurusd", "EURUSD", "quote", only="fx-days")      # the corpus' own days, nothing else
+        days = bars.frame("EURUSD", "1d")
+        got = rows(out / "forex/oanda/daily/eurusd.zip")
+        assert [x[0] for x in got] == [f"{d:%Y%m%d %H:%M}" for d in days["date"]]
+        assert np.allclose([float(x[4]) for x in got], days["close"], rtol=1e-9)
+        assert [p.name for p in (out / "forex/oanda").iterdir()] == ["daily"]
 
     low = np.array([100 + k / 48 for k in range(96)])       # the half hours of two days
     assert np.allclose(closed_stamps(np.array([100.0, 101.0]), low, "1d", "30m"), [100 + 47 / 48, 101 + 47 / 48])

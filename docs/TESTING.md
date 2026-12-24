@@ -584,7 +584,9 @@ python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform l
 (equity, trade bars), EURUSD and GBPUSD (forex, quote bars), BTCUSD and ETHUSD (crypto, trade and quote bars), XAUUSD,
 SPX500USD and NAS100USD (CFD, quote bars). The hour and daily bars of the two equities hold the regular New York session and
 carry its date [EQUITY-DAYS]; a folder written before 24.12.2026 has them one day early (an algorithm with daily and minute
-data then read the close of the running day) and gets new ones with `lean_bars.py --out <folder> --equity-days`
+data then read the close of the running day) and gets new ones with `lean_bars.py --out <folder> --equity-days`.
+The daily bars of forex and CFD follow the trading day of the market, which changes at 17:00 New York (gold and the indices
+18:00) [NY-DAYS]; `lean_bars.py --out <folder> --fx-days` writes them anew when the corpus' daily bars changed
 (test: `python -I tests/PythonShims/test_bar_stamps.py`). A C# file is compiled by `LeanCorpus compile`; its file access
 (`File`, `Directory`, `FileInfo`, `DirectoryInfo`, `StreamWriter`, `StreamReader`, `FileStream`, `FileSystemWatcher`)
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
