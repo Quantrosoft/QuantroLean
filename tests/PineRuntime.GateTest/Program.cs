@@ -82,6 +82,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 Check("Hybrid 2026-05-14 14:30: the margin check on the raw equity refuses it", double.IsNaN(StrategyEngine.GateEntryLots(equity / Tick, lots, LotsPerContract, price, Tick, price)));
             }
 
+            OvernightDays.Run(Check);
+
             Console.WriteLine(_failed == 0 ? "[GATETEST][END] all cases as measured" : $"[GATETEST][END] {_failed} case(s) FAILED");
             return _failed == 0 ? 0 : 1;
         }

@@ -196,11 +196,13 @@ namespace QuantroLean.Pine.Runtime
         public double minute => LocalBar.Minute;
         public double second => LocalBar.Second;
         public double weekofyear => ISOWeek.GetWeekOfYear(LocalBar);
+        /// <summary>00:00 UTC of the trading day of the bar's session, on weekly and monthly bars of the bar's last one
+        /// (user manual, Concepts / Time) [OVERNIGHT-DAYS].</summary>
         public double time_tradingday
         {
             get
             {
-                var d = Local(Timeframe.IsDwm ? Bars.Time[Bar] : Bars.TimeClose[Bar]).Date;
+                var d = Timeframe.IsWeekly || Timeframe.IsMonthly ? Local(Bars.TimeClose[Bar] - 1).Date : TradingDay(Bar);
                 return (d - DateTime.UnixEpoch).TotalMilliseconds;
             }
         }
@@ -227,7 +229,7 @@ namespace QuantroLean.Pine.Runtime
 
         // --- sessions --------------------------------------------------------------------------------------------
 
-        private DateTime TradingDay(int bar) => Local(Bars.Time[bar]).Date;
+        private DateTime TradingDay(int bar) => PineCalendar.TradingDate(this, Local(Bars.Time[bar]));
         public bool session_isfirstbar => Bar == 0 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar - 1);
         public bool session_islastbar => Bar == Bars.Count - 1 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar + 1);
         public bool session_isfirstbar_regular => session_isfirstbar;

@@ -295,12 +295,15 @@ close placed by such an execution):
 Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=2 ok=2 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
 
 The broker emulator's big-money sizing gate is checked against the sizing events PyneSys measured on TradingView
-(BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program):
+(BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program). The same program
+checks the trading days of sessions that run over midnight against the user manual (Concepts / Time, `time_tradingday`):
+the Monday bar of EURUSD opens on Sunday at 17:00 New York, days, weeks, months and 4-hour bars are cut there, and
+sessions within one calendar day are cut as before:
 
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 09.12.2026 (exit code 0): 14 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 24.12.2026 (exit code 0): 26 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

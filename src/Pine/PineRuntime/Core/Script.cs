@@ -323,15 +323,29 @@ namespace QuantroLean.Pine.Runtime
         private static readonly DateTime Monday = new DateTime(1970, 1, 5);
 
         /// <summary>
+        /// [OVERNIGHT-DAYS] The trading day an exchange-local time belongs to: the day its session ends on. A session
+        /// that runs over midnight ("1700-1700" of a currency pair) opens on the previous calendar day. Evidence: the
+        /// user manual, Concepts / Time, time_tradingday: "the 'Monday' session for 'EURUSD' starts on Sunday at 17:00
+        /// and ends on Monday"; its value "changes only when a new session starts".
+        /// </summary>
+        public static DateTime TradingDate(PineContext c, DateTime local)
+        {
+            var (start, end) = c.SessionMinutes;
+            return end > 1440 && local.TimeOfDay.TotalMinutes >= start ? local.Date.AddDays(1) : local.Date;
+        }
+
+        /// <summary>
         /// The period of timeframe <paramref name="tf"/> the bar opening at <paramref name="timeMs"/> belongs to.
-        /// Days are calendar days in the exchange time zone (the session of an equity lies within one day); weeks
-        /// start on Monday; months are calendar months, multiples counted from January (3M = quarters); intraday
-        /// periods are counted from the session start of the day, as an equity's 60-minute bars start at 09:30.
+        /// Days are trading days (<see cref="TradingDate"/>; the session of an equity lies within one calendar day);
+        /// weeks start on Monday; months are calendar months, multiples counted from January (3M = quarters); intraday
+        /// periods are counted from the session start of the day, as an equity's 60-minute bars start at 09:30 and a
+        /// currency pair's 4-hour bars at 17:00.
         /// </summary>
         public static long PeriodKey(PineContext c, long timeMs, PineTimeframe tf)
         {
             var local = c.Local(timeMs);
-            long day = (long)(local.Date - DateTime.UnixEpoch.Date).TotalDays;
+            var date = TradingDate(c, local);
+            long day = (long)(date - DateTime.UnixEpoch.Date).TotalDays;
             int m = Math.Max(tf.Multiplier, 1);
             switch (tf.Unit)
             {
@@ -340,20 +354,33 @@ namespace QuantroLean.Pine.Runtime
                         throw new PineNotSupportedException($"the {m}D timeframe (multi-day periods)");
                     return day;
                 case "W":
-                    return (long)Math.Floor((local.Date - Monday).TotalDays / 7) / m;
+                    return (long)Math.Floor((date - Monday).TotalDays / 7) / m;
                 case "M":
-                    return (local.Year * 12L + local.Month - 1) / m;
+                    return (date.Year * 12L + date.Month - 1) / m;
                 case "T":
                     throw new PineNotSupportedException("tick timeframes");
                 default:
-                    double sinceSession = (local - local.Date).TotalSeconds - c.SessionMinutes.Start * 60.0;
+                    double sinceSession = (local - SessionStart(c, date)).TotalSeconds;
                     return day * 1_000_000 + (long)Math.Floor(sinceSession / tf.Seconds);
             }
         }
 
+        /// <summary>The exchange-local start and end of the session of a trading day.</summary>
+        private static DateTime SessionStart(PineContext c, DateTime tradingDate)
+        {
+            var (start, end) = c.SessionMinutes;
+            return tradingDate.AddMinutes(end > 1440 ? start - 1440 : start);
+        }
+
+        private static DateTime SessionEnd(PineContext c, DateTime tradingDate)
+        {
+            int end = c.SessionMinutes.End;
+            return tradingDate.AddMinutes(end > 1440 ? end - 1440 : end);
+        }
+
         /// <summary>
         /// Fills the close time of bars that do not carry one. Intraday: the next period's start, capped at the
-        /// session end. Daily: the session end of the day. Weekly and monthly: the session end of the last weekday of
+        /// session end. Daily: the session end of the trading day. Weekly and monthly: the session end of the last weekday of
         /// the period. The close time of a daily bar on TradingView is not measured yet (open point in
         /// src/Pine/README.md).
         /// </summary>
@@ -361,22 +388,22 @@ namespace QuantroLean.Pine.Runtime
         {
             var b = c.Bars;
             var tf = c.Timeframe;
-            var (start, end) = c.SessionMinutes;
             for (int i = 0; i < b.Count; i++)
             {
                 if (b.TimeClose[i] != 0)
                     continue;
                 var local = c.Local(b.Time[i]);
+                var date = TradingDate(c, local);
                 DateTime closeLocal;
                 if (tf.IsIntraday)
                 {
                     var next = local.AddSeconds(tf.Seconds);
-                    var sessionEnd = local.Date.AddMinutes(end);
+                    var sessionEnd = SessionEnd(c, date);
                     closeLocal = local < sessionEnd && next > sessionEnd ? sessionEnd : next;
                 }
                 else
                 {
-                    var last = local.Date;
+                    var last = date;
                     if (tf.IsWeekly)
                     {
                         int toFriday = ((int)DayOfWeek.Friday - (int)last.DayOfWeek + 7) % 7;
@@ -388,7 +415,7 @@ namespace QuantroLean.Pine.Runtime
                         while (last.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
                             last = last.AddDays(-1);
                     }
-                    closeLocal = last.AddMinutes(end);
+                    closeLocal = SessionEnd(c, last);
                 }
                 b.TimeClose[i] = ToUtcMs(c, closeLocal);
             }

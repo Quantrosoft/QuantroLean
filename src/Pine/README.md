@@ -301,7 +301,9 @@ reference), a log or `alert()` call (where TradingView places them is not measur
 
 `Series<T>`, `na` arithmetic, the `ta.*` kernels (incremental: sliding sums, Wilder RMA, monotonic deques for
 `highest`/`lowest`, `sar`, `vwap` per session), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
-`matrix.*`, `map.*`, `color.*`, time and session functions on the exchange time zone, drawings (`line`, `label`, `box`,
+`matrix.*`, `map.*`, `color.*`, time and session functions on the exchange time zone (days, weeks, months and intraday
+periods are cut at the start of the symbol's session: the Monday bar of a currency pair with the hours `1700-1700` opens
+on Sunday at 17:00), drawings (`line`, `label`, `box`,
 `table`, `polyline`, `linefill`) kept as data, `log.*`, `runtime.error`, and the strategy namespace: the broker emulator.
 Numbers compare with TradingView's absolute tolerance of 1e-10, as PyneSys measured (PyneCore `core/pine_compare.py`):
 values closer than that are equal (`0.1 + 0.2 == 0.3`), the boundary counts as equal, ints stay exact
@@ -657,7 +659,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
 | `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bar CSV; groups the findings per class; exit code 0 = no generator fault and no crash |
-| `tests/PineRuntime.GateTest` | checks the broker emulator's big-money sizing gate against the sizing events PyneSys measured on TradingView; exit code 0 = every case as measured |
+| `tests/PineRuntime.GateTest` | checks the broker emulator's big-money sizing gate against the sizing events PyneSys measured on TradingView, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
 
 ## Status
 
