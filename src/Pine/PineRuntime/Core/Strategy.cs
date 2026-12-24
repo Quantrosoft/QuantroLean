@@ -1137,9 +1137,9 @@ namespace QuantroLean.Pine.Runtime
             }
             SamplePath(0, o);
             _legOpen = o;
-            if (Magnifier is { } magnifier)
+            if (Magnifier is { } magnifier && magnifier.Of(_c.Bar, _c) is { Count: > 0 } inside)
             {
-                MagnifiedBar(magnifier, o, cl);
+                MagnifiedBar(magnifier.Bars, inside.First, inside.Count, o, cl);
                 return;
             }
             WalkPath(o, h, l, cl);
@@ -1174,10 +1174,8 @@ namespace QuantroLean.Pine.Runtime
         /// 3560.54), on that bar. The excursions and the equity extremes come from the lower-timeframe bars (see
         /// <see cref="PineBarMagnifier"/>). A margin call on the way is not measured with the magnifier: refused.
         /// </summary>
-        private void MagnifiedBar(PineBarMagnifier magnifier, double open, double close)
+        private void MagnifiedBar(PineBars sub, int first, int count, double open, double close)
         {
-            var (first, count) = magnifier.Of(_c.Bar, _c);
-            var sub = magnifier.Bars;
             Walk(open, open);
             double high = double.NegativeInfinity, low = double.PositiveInfinity;
             _magnifying = true;

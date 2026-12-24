@@ -161,7 +161,7 @@ namespace QuantroLean.Tools.PineMatrix
         {
             var c = new PineContext(PineContext.FindZone(symbol.Timezone)) { Bars = bars, Timeframe = PineTimeframe.Infer(bars), Symbol = symbol, Feeds = feeds };
             PineCalendar.FillTimeClose(c);
-            return PineBarMagnifier.Build(c);
+            return PineBarMagnifier.Build(c, coarse: true);
         }
 
         /// <summary>What <c>--magnify</c> and <c>--neutral-account</c> change on a strategy right after its declaration: fills

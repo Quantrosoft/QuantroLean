@@ -528,7 +528,9 @@ corpus pair every trade exactly. A requested context runs the strategy without t
 there is refused (whether TradingView magnifies a requested context is not measured). A margin call on a
 lower-timeframe bar is refused (not measured), and so is a run of
 more lower-timeframe bars than TradingView is measured to magnify (286,500: the probes prove the magnifier from the
-chart bar of 2025-04-01 02:15 UTC to the end of their lists; the Help Center names a cap of 200,000).
+chart bar of 2025-04-01 02:15 UTC to the end of their lists; the Help Center names a cap of 200,000). PineMatrix's
+`--magnify`, and `--assume` for a script that asks for the magnifier itself, use a coarse one: without bars of the
+table's timeframe the finest feed below the chart's, and the assumed path for a chart bar that has none.
 
 ### Lean host (`PineHost`, `PineLauncher`)
 

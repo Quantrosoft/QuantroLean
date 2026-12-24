@@ -130,7 +130,7 @@ namespace QuantroLean.Pine.Runtime
             if (use_bar_magnifier && C.IsSecurity)
                 e.MagnifierInRequest = true;
             else if (use_bar_magnifier)
-                e.Magnifier = PineBarMagnifier.Build(C);
+                e.Magnifier = OwnMagnifier(C);
             var s = e.Settings;
             s.Pyramiding = Math.Max(1, (int)pyramiding);
             s.BacktestFillLimitsAssumption = backtest_fill_limits_assumption;
@@ -335,6 +335,24 @@ namespace QuantroLean.Pine.Runtime
         {
             if (!C.Timeframe.IsDwm && C.SessionMinutes.End > 1440)
                 throw new PineNotSupportedException($"{fn} on a session over midnight ({C.Symbol.SessionHours}; its trading day is not measured)");
+        }
+
+        /// <summary>The magnifier a script asks for; under <see cref="PineAssumptions"/> a coarse one, or none on a chart no
+        /// feed is finer than.</summary>
+        private static PineBarMagnifier? OwnMagnifier(PineContext C)
+        {
+            if (!PineAssumptions.Active)
+                return PineBarMagnifier.Build(C);
+            try
+            {
+                var m = PineBarMagnifier.Build(C, coarse: true);
+                PineAssumptions.Take($"the bar magnifier walks {m.Timeframe.Period(C.Version)} bars, and a chart bar without one along its own path");
+                return m;
+            }
+            catch (PineNotSupportedException) when (PineAssumptions.Take("no feed for the bar magnifier: every bar along its own path"))
+            {
+                return null;
+            }
         }
 
         /// <summary>strategy.risk.max_intraday_filled_orders (StrategyEngine.Filled): the day is the exchange's

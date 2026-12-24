@@ -41,6 +41,12 @@ namespace QuantroLean.Pine.Runtime
     /// magnified; that probe proves the magnifier on 84 trades from the chart bar of 2025-04-01 02:15 UTC to the end
     /// of its list (2026-05-04 00:00 UTC), 286,500 two-minute bars. A run with more lower-timeframe bars is refused:
     /// where TradingView stops magnifying is not measured.</para>
+    /// <para>[COARSE] A coarse magnifier (<see cref="Build"/>, for PineMatrix <c>--magnify</c> and, noted, under
+    /// <see cref="PineAssumptions"/>) is for sorting, not for TradingView's list: without bars of the table's timeframe
+    /// it walks the finest ones below the chart's (1 minute on a 5-minute chart), and a chart bar without any (only
+    /// its last minute traded, and that minute's 2-minute bar ends in the next one) keeps its assumed path. Until
+    /// 24.12.2026 one such bar in eight years took the magnifier from the whole run: 2,288 of 2,336 runs of one
+    /// collection on five of seven 15-minute charts.</para>
     /// </summary>
     public sealed class PineBarMagnifier
     {
@@ -64,9 +70,11 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Their timeframe.</summary>
         public PineTimeframe Timeframe { get; }
         private readonly int[] _first, _count;
+        private readonly bool _coarse;
 
-        private PineBarMagnifier(PineBars bars, PineTimeframe timeframe, int[] first, int[] count)
+        private PineBarMagnifier(PineBars bars, PineTimeframe timeframe, int[] first, int[] count, bool coarse)
         {
+            _coarse = coarse;
             Bars = bars;
             Timeframe = timeframe;
             _first = first;
@@ -87,8 +95,9 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>The magnifier of the chart's bars (the script's own context; a requested context runs its strategy
         /// without one), built from the run's feed of the chart's symbol; refused when no feed builds the lower
-        /// timeframe.</summary>
-        public static PineBarMagnifier Build(PineContext C)
+        /// timeframe. <paramref name="coarse"/>: see the class, [COARSE]; refused when no feed is finer than the
+        /// chart.</summary>
+        public static PineBarMagnifier Build(PineContext C, bool coarse = false)
         {
             var chart = C;
             var tf = IntrabarTimeframe(chart.Timeframe);
@@ -99,6 +108,15 @@ namespace QuantroLean.Pine.Runtime
                         && (PineFeeds.Same(f.Timeframe, tf) || PineFeeds.Builds(f.Timeframe, tf))
                         && (best is null || f.Timeframe.Seconds > best.Timeframe.Seconds))
                         best = f;
+            if (best is null && coarse && C.Feeds is { } any)
+            {
+                foreach (var f in any.All)
+                    if (f.Symbol.TickerId == chart.Symbol.TickerId && !f.Timeframe.IsTicks && f.Timeframe.Seconds < chart.Timeframe.Seconds
+                        && (best is null || f.Timeframe.Seconds < best.Timeframe.Seconds))
+                        best = f;
+                if (best is not null)
+                    tf = best.Timeframe;
+            }
             if (best is null)
                 throw new PineNotSupportedException($"strategy(use_bar_magnifier=true) on {chart.Timeframe.Period(C.Version)}: no bars of {chart.Symbol.TickerId} in this run build its lower timeframe {tf.Period(C.Version)}");
             lock (C.Chart.FeedsRead)
@@ -125,13 +143,15 @@ namespace QuantroLean.Pine.Runtime
             }
             if (assigned > MaxBars)
                 throw new PineNotSupportedException($"the bar magnifier over {assigned} lower-timeframe bars (TradingView is measured to magnify {MeasuredBars}; where it stops is not measured)");
-            return new PineBarMagnifier(sub, tf, first, count);
+            return new PineBarMagnifier(sub, tf, first, count, coarse);
         }
 
-        /// <summary>The lower-timeframe bars of a chart bar: the index of the first and their number; refused when it
-        /// has none.</summary>
+        /// <summary>The lower-timeframe bars of a chart bar: the index of the first and their number; when it has none
+        /// refused, or 0 of a coarse magnifier.</summary>
         public (int First, int Count) Of(int chartBar, PineContext C)
         {
+            if (_coarse && chartBar < _first.Length && _first[chartBar] < 0)
+                return (0, 0);
             if (chartBar >= _first.Length || _first[chartBar] < 0)
                 throw new PineNotSupportedException($"the bar magnifier on the chart bar at {C.Local(C.Bars.Time[chartBar]):yyyy-MM-dd HH:mm} (no lower-timeframe bars of it in this run)");
             return (_first[chartBar], _count[chartBar]);
