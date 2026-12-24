@@ -34,6 +34,9 @@ of the full run ([SIGNAL-CUTS]), and its signals compared with the full run's (l
 result names the cuts and candles whose signals differ. random,
 numpy.random and optuna's samplers are seeded with 0 ([SEEDED-DRAWS]) before every analysis, with or without the option.
 
+Each class' result counts the candles with an entry signal ("signals", [SIGNAL-COUNT]): 0 = its conditions never met on this
+pair, more without a trade = the entries were refused or met an exit signal on the same candle.
+
 --rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, and
 classes another one derives from that are whole strategies themselves
 (quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
@@ -211,6 +214,7 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         adf = analyze(strategy, df, pair)
         state = _state(strategy)   # [STATE-LOOKAHEAD] before the backtest's callbacks touch it
         dp._set_cached_df(pair, tf, adf)
+        res["signals"] = {k: int((adf[k] == 1).sum()) for k in ("enter_long", "enter_short") if k in adf}   # [SIGNAL-COUNT]
         stage = "backtest"
         fine = None
         if ARGS.detail and _tf_minutes(tf) > _tf_minutes(ARGS.detail):   # [MINUTE-EXITS]

@@ -55,7 +55,9 @@ Result: per class status (ok / error), trades (closed trades), orders, net (end 
 drawdown from Lean's equity chart, Lean's statistics, the substituted tickers; an error names its stage (compile,
 refused, initialize, runtime, timeout) and where it lies (strategy, missing-module, lean, sandbox, refused, data -
 prices of a kind the corpus has not: futures, options, indexes, alternative data; listed in missing_data). A class is
-ok when LeanCorpus exits 0 (the algorithm completed) with statistics. --trades adds the closed trades (entry and exit time, quantity, entry and exit price, profit/loss, symbol,
+ok when LeanCorpus exits 0 (the algorithm completed) with statistics and Lean sent no runtime error (an error in the function
+that selects a universe ends the run with exit 0 [SELECTION-ERROR]). company_figures names the figures of companies the
+algorithm asked for and the corpus lacks [SHARE-LIST]. --trades adds the closed trades (entry and exit time, quantity, entry and exit price, profit/loss, symbol,
 direction, fees, orders), --equity
 writes the daily equity of each class beside result.json (equity_<class>.csv, date_utc,equity: the last value of
 Lean's Strategy Equity chart on each UTC day). --reparse re-evaluates an existing run folder from its logs and Lean
@@ -322,6 +324,7 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
         "object-store-root": str(rd / "storage"), "log-handler": "QuantConnect.Logging.ConsoleLogHandler",
         "corpus-period-start": args.period_start, "corpus-period-end": args.period_end,
         "corpus-redirect-log": str(out_dir / "redirects.txt"), "show-missing-data-logs": False,
+        "corpus-fundamental-log": str(out_dir / "company_figures.txt"),
         "debugging": False, "close-automatically": True,
     }
     for typ, target in maps.items():
@@ -403,6 +406,9 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
     log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
     redirects = out_dir / "redirects.txt"
     res["substituted"] = redirects.read_text(encoding="utf-8").splitlines() if redirects.exists() else []
+    figures = out_dir / "company_figures.txt"     # [SHARE-LIST] company figures the algorithm asked for and the corpus lacks
+    if figures.exists():
+        res["company_figures"] = figures.read_text(encoding="utf-8").splitlines()
     result_file = out_dir / f"{cls}.json"
     result = {}
     if result_file.exists():
@@ -434,7 +440,9 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
     err = lean_error(log, text)
     if res.get("stage") == "timeout":
         res["error"] = {"type": "Timeout", "msg": f"over {args.run_timeout} s", "where": "lean"}
-    elif res.get("exit") == 0 and stats:  # LeanCorpus exits 0 only when the algorithm completed
+    # LeanCorpus exits 0 only when the algorithm completed; [SELECTION-ERROR] an error in a universe's selection function ends the
+    # data instead, and Lean closes the run as completed after it
+    elif res.get("exit") == 0 and stats and "Engine.Run(): Sending runtime error to user" not in log:
         res["status"] = "ok"
     elif err:
         res["stage"] = "initialize" if "initializ" in err["text"].lower()[:300] else "runtime"
