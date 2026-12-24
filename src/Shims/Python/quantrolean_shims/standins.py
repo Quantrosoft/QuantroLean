@@ -59,18 +59,34 @@ def timeframe_for(text: str) -> str:
 
 class Prices:
     """the corpus bars the stand-ins hand out: one OHLCV frame per requested ticker (columns Open High Low Close
-    Volume, a UTC DatetimeIndex), the last --max-bars bars of the file's time frame"""
+    Volume, a UTC DatetimeIndex), the last --max-bars bars of the file's time frame. share_prices: a ticker without
+    bars of its own (a share, an ETF) gets the main symbol's prices divided by a power of ten into 50 - 500, for the
+    engines that trade whole units (a position of a few index points' worth is otherwise refused for margin).
+    handed: every set of bars given out, by which a worker knows a frame the script made from them
+    (pricefiles.origin)"""
 
-    def __init__(self, bars: BarSource, tf: str, max_bars: int):
-        self.bars, self.tf, self.max_bars = bars, tf, max_bars
+    def __init__(self, bars: BarSource, tf: str, max_bars: int, share_prices: bool = False):
+        self.bars, self.tf, self.max_bars, self.share_prices = bars, tf, max_bars, share_prices
         self.used: dict = {}
+        self.handed: list = []
+
+    def window(self, symbol: str) -> tuple:
+        """the first and the last stamp of the bars a ticker of this corpus symbol gets"""
+        date = self.bars.frame(symbol, self.tf)["date"].tail(self.max_bars)
+        return date.iloc[0], date.iloc[-1]
 
     def frame(self, ticker) -> pd.DataFrame:
         sym = self.bars.symbol_of(str(ticker))
         df = self.bars.frame(sym, self.tf).tail(self.max_bars)
         self.used[str(ticker)] = sym
-        return pd.DataFrame({"Open": df["open"].values, "High": df["high"].values, "Low": df["low"].values,
-                             "Close": df["close"].values, "Volume": df["volume"].values.astype(float)},
+        scale = 1.0
+        while self.share_prices and str(ticker) in self.bars.substituted and float(df["close"].iloc[0]) / scale >= 500.0:
+            scale *= 10.0
+        self.handed.append({"symbol": sym, "tf": self.tf, "price_scale": scale,
+                            "close": df["close"].to_numpy(float) / scale})
+        return pd.DataFrame({"Open": df["open"].values / scale, "High": df["high"].values / scale,
+                             "Low": df["low"].values / scale, "Close": df["close"].values / scale,
+                             "Volume": df["volume"].values.astype(float)},
                             index=pd.DatetimeIndex(pd.to_datetime(df["date"]).values, name="Date").tz_localize("UTC"))
 
 

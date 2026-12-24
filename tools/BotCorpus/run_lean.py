@@ -42,7 +42,9 @@ folder), loaded by a wrapper module (`ql_algo.py`) that keeps only the chosen cl
 are found after the installed packages, and what they import is answered like the file's own imports. A repository
 module (or package) that the refusal rules stop stays out of the run [DROP-REFUSED-MODULES] - the file's import of it
 then meets the placeholder of a missing module, as without --modules - and the result lists it in modules_dropped
-(the run uses a copy of the module folder without it, deleted after the run).
+(the run uses a copy of the module folder without it, deleted after the run). A Python file that does not parse although
+its algorithm is whole (dates with leading zeros, print statements, code inside a chat answer) runs from its readable
+text [READABLE-SOURCE] (quantrolean_shims/readable.py; the result's source_steps names what was done).
 --deps <folder>: <folder>/<stem of the file> holds the .cs files of a C# file's own repository that declare types it
 uses [CS-DEPS]; `LeanCorpus compile --deps` compiles them into the same assembly (one that clashes or does not compile
 stays out, listed in compile.deps_dropped; the others pass the same sandbox and refusal rules).
@@ -60,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -169,6 +172,9 @@ for _ql_s in _ql_sources(_QL_MODULES):
     _ql_preload(_ql_s, ())
 _ql_sandbox.install({run_dir!r})
 _QL_MISSING = _ql_missing(_QL_FILE)
+if {python2!r}:
+    from quantrolean_shims.readable import python2_names as _ql_python2
+    _ql_python2()
 _ql_add_modules(_QL_MODULES, _QL_MISSING)
 exec(compile(_QL_SRC, _QL_FILE, "exec"), globals())
 # [ORDER-TAG-POSITION] the chosen class, or its subclass that takes order tags passed by position; Lean's loader takes
@@ -179,6 +185,14 @@ for _ql_name, _ql_value in list(globals().items()):
             getattr(_ql_value, "__module__", "") == __name__:
         _ql_value.__module__ = "ql_corpus_other"
 '''
+
+
+def load_readable(shim_root: str):
+    """quantrolean_shims/readable.py by its path: this worker runs without the shims on its search path"""
+    spec = importlib.util.spec_from_file_location("ql_readable", Path(shim_root) / "quantrolean_shims" / "readable.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def lean_error(log: str, text: str = "") -> dict | None:
@@ -456,7 +470,11 @@ def main():
     rd.mkdir(parents=True, exist_ok=True)
     args.run_dir = str(rd)
     file = Path(args.file).resolve()
-    text = file.read_text(encoding="utf-8-sig", errors="replace")
+    source, fixes = file, []
+    if file.suffix.lower() != ".cs":
+        path, fixes = load_readable(args.shim_root).use_readable(str(file), str(rd))   # [READABLE-SOURCE]
+        source = Path(path)
+    text = source.read_text(encoding="utf-8-sig", errors="replace")
     maps = corpus_map(text)
     if args.reparse:
         reparse(rd, args, text)
@@ -465,6 +483,8 @@ def main():
     modules = Path(args.modules) / file.stem if args.modules and file.suffix.lower() != ".cs" else None
     modules = modules if modules is not None and modules.is_dir() else None
     out["repo_modules"] = modules is not None
+    if fixes:
+        out["source_steps"] = fixes
     t0 = time.time()
     if file.suffix.lower() == ".cs":
         lang = "CSharp"
@@ -510,9 +530,11 @@ def main():
             # stays out (its whole top-level module or package), as a repository .cs file that does not compile does
             # for NinjaCorpus
             dropped = {}
+            readable = load_readable(args.shim_root).readable
             for p in sorted(modules.rglob("*.py")):
                 try:
-                    sub = python_refused(ast.parse(p.read_text(encoding="utf-8-sig", errors="replace")))
+                    mod = p.read_text(encoding="utf-8-sig", errors="replace")
+                    sub = python_refused(ast.parse(readable(mod)[0] or mod))    # as its import reads it
                 except (SyntaxError, ValueError, RecursionError):
                     continue
                 if sub:
@@ -542,7 +564,8 @@ def main():
             for cls in classes[:args.max_classes]:
                 if lang == "Python":
                     (rd / "ql_algo.py").write_text(WRAPPER.format(tool_dir=str(Path(args.tool).parent),
-                                                                  shim_root=args.shim_root, file=str(file),
+                                                                  shim_root=args.shim_root, file=str(source),
+                                                                  python2="python2" in fixes,
                                                                   modules=str(modules) if modules else "",
                                                                   run_dir=str(rd), cls=cls), encoding="utf-8")
                 results.append(run_class(cls, lang, location, args, maps, text))

@@ -22,7 +22,7 @@
 
   python -I -B run_backtestingpy.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                     [--bars <folder>] [--max-classes 4] [--max-bars 5000] [--trades] [--equity]
-                                    [--modules <folder>]
+                                    [--modules <folder>] [--max-driven 8]
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
@@ -33,8 +33,13 @@ runs as __main__ under the sandbox (quantrolean_shims.sandbox), with an empty ar
 Backtest.run() or Backtest.optimize(), that Backtest is taken over ("captured"): its strategy and its settings (cash,
 commission, spread, margin, trade_on_close, hedging, exclusive_orders, finalize_trades; a FractionalBacktest its
 unit) stay, its data is replaced by corpus bars (columns the file added to its frame are kept as NaN) and it runs
-once - an optimisation with the first value of each parameter. A file that never gets there (a download or data file
-it cannot have, a run inside a function nobody calls) runs each leaf Strategy subclass it defines in a Backtest of
+once - an optimisation with the first value of each parameter. A frame the file made from bars the stand-ins gave it
+(yfinance, ccxt, a price file) stays [OWN-FRAME], with the columns the file added. A price file or download link that
+is not here is answered with corpus bars of the symbol and time frame of its name [PRICE-FILES]
+(quantrolean_shims/pricefiles.py). A file whose run sits in a function nobody calls is driven [FILE-RUNS]: its
+functions that reach a Backtest are called, callers first, at most --max-driven, until one runs it
+(quantrolean_shims/driver.py). A file that never gets there, or whose driven run fails or closes no trade, runs each
+leaf Strategy subclass it defines in a Backtest of
 its own (cash 10000, no commission). Each run calls the Backtest's own run() (a FractionalBacktest scales its prices
 there) after seeding random, numpy.random and optuna's samplers with 0 ([SEEDED-DRAWS]), so a strategy that draws random numbers draws the same ones on
 every engine and in every run.
@@ -84,6 +89,10 @@ import backtesting.test  # noqa: E402,F401
 from backtesting import Backtest, Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.dates import Mover  # noqa: E402
+from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
+from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -216,6 +225,37 @@ def run_backtest(make, label: str, kwargs: dict, cash: float, want_trades: bool,
     return res
 
 
+def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> list:
+    """[FILE-RUNS] call the file's functions that reach a Backtest, callers first, until one runs it"""
+    report = []
+    frame, bars_given = share_frame(prices, symbol)
+    for name, fn in driven_functions(mod, ARGS.file, {"Backtest", "FractionalBacktest"})[:ARGS.max_driven]:
+        try:
+            kwargs, missing = arguments(fn, frame, symbol, prices.tf, classes)
+        except (TypeError, ValueError):
+            continue
+        if missing:
+            report.append({"function": name, "status": "skipped", "missing": missing})
+            continue
+        if kwargs:
+            prices.handed.append(bars_given)
+        try:
+            seed_draws()  # [SEEDED-DRAWS]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fn(**kwargs)
+            report.append({"function": name, "status": "no run"})
+        except _Captured:
+            report.append({"function": name, "status": "captured"})
+        except BaseException as e:  # noqa: BLE001 - a failing function is reported, the next one is tried
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            report.append({"function": name, "status": "error", "error": describe_exc(e)})
+        if captured:
+            break
+    return report
+
+
 def leaf_classes(mod) -> list:
     own = [c for c in vars(mod).values() if isinstance(c, type) and issubclass(c, Strategy)
            and c.__module__ == mod.__name__]
@@ -263,6 +303,9 @@ class _Capped(io.TextIOBase):
 
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
+    if steps:
+        out["source_steps"] = steps
     run_dir = os.path.abspath(ARGS.run_dir)
     os.makedirs(run_dir, exist_ok=True)
     utf8_output()
@@ -285,9 +328,11 @@ def main():
         preload(source, OWN_PACKAGES)
     # yfinance / ccxt answered with corpus bars, the same on both engines (the real yfinance reaches the network
     # through a native library the sandbox cannot see)
-    prices = Prices(bars, tf, ARGS.max_bars)
+    prices = Prices(bars, tf, ARGS.max_bars, share_prices=True)
     sys.modules["yfinance"] = yfinance_module(prices)
     sys.modules["ccxt"] = ccxt_module(prices)
+    files = PriceFiles(prices, symbols, run_dir, text)
+    files.install()  # [PRICE-FILES]
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
@@ -312,7 +357,10 @@ def main():
         raise _Captured()
 
     Backtest.__init__, Backtest.run, Backtest.optimize = init, capture_run, capture_opt
-    spec = source_spec("__main__", ARGS.file)
+    mover = Mover(text, *prices.window(symbols[0]))  # [AUTHOR-DATES]
+    if mover.report:
+        out["dates_moved"] = mover.report
+    spec = source_spec("__main__", ARGS.file, mover)
     mod = importlib.util.module_from_spec(spec)
     if relative_levels(text):   # [RELATIVE-IMPORTS]
         mod.__package__ = own_package(modules, relative_levels(text))
@@ -329,12 +377,17 @@ def main():
         if isinstance(e, KeyboardInterrupt):
             raise
         out["main_error"] = describe_exc(e)
+    compat.numpy1_view(mod)
+    classes = leaf_classes(mod)
+    try:
+        if not captured:
+            driven = drive(mod, prices, symbols[0], classes, captured)
+            if driven:
+                out["driven"] = driven
     finally:
         Backtest.__init__, Backtest.run, Backtest.optimize = real_init, real_run, real_opt
         sys.argv = argv
         sys.modules["__main__"] = worker_main
-    compat.numpy1_view(mod)
-    classes = leaf_classes(mod)
     out["classes_found"] = [c.__name__ for c in classes]
     out["placeholder_modules"] = finder.used
     out["symbols"] = symbols[:1]
@@ -343,7 +396,12 @@ def main():
         args, init_kwargs = getattr(bt, "_ql_init", ((), {}))
         own = args[0] if args else init_kwargs.get("data")
         data = frame.copy()
-        if isinstance(own, pd.DataFrame):
+        found = origin(prices.handed, own["Close"]) if isinstance(own, pd.DataFrame) and "Close" in own.columns else None
+        if found is not None:   # [OWN-FRAME]
+            data = own
+            info = {"datas": [{"symbol": found["symbol"], "tf": found["tf"], "bars": len(own),
+                               "price_scale": found["price_scale"], "own_frame": True}]}
+        elif isinstance(own, pd.DataFrame):
             for col in own.columns:
                 if col not in data.columns:
                     data[col] = np.nan
@@ -358,10 +416,19 @@ def main():
 
         out["mode"] = "captured"
         out["results"] = [run_backtest(make, strategy.__name__, kwargs, cash, ARGS.trades, info)]
-    elif classes:
-        out["mode"] = "own"
-        out["results"] = [run_backtest(lambda c=c: Backtest(frame, c, cash=10_000), c.__name__, {}, 10_000.0,
-                                       ARGS.trades, info) for c in classes[:ARGS.max_classes]]
+    failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
+    if classes and (not captured or failed):
+        info = {"datas": [{"symbol": symbols[0], "tf": tf, "bars": len(frame), "price_scale": scale}]}
+        alone = [run_backtest(lambda c=c: Backtest(frame, c, cash=10_000), c.__name__, {}, 10_000.0,
+                              ARGS.trades, info) for c in classes[:ARGS.max_classes]]
+        if not captured or any(r.get("trades") for r in alone):   # a driven run without a trade gives way to one with
+            if captured:
+                out["driven_results"] = [{k: v for k, v in r.items() if not k.startswith("_") and k != "trade_list"}
+                                         for r in out["results"]]
+            out["mode"] = "own"
+            out["results"] = alone
+    if files.answered:
+        out["price_files"] = files.answered
     if out.get("results"):
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
     elif "main_error" in out:
@@ -384,6 +451,7 @@ if __name__ == "__main__":
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-classes", type=int, default=4)
+    ap.add_argument("--max-driven", type=int, default=8)
     ap.add_argument("--max-bars", type=int, default=5000)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")

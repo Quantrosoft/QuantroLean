@@ -32,7 +32,9 @@ are found after the installed packages, and what they import is answered like th
 A vectorbt script is a script, not a class: it fetches prices, computes signals and builds portfolios. The script
 runs as __main__ under the sandbox (quantrolean_shims.sandbox) with an empty argv and stdin; its price sources answer
 with corpus bars (quantrolean_shims/bars.py): yfinance (download, Ticker.history), ccxt exchanges (fetch_ohlcv) and
-vectorbt's own data classes (YFData, BinanceData, CCXTData, AlpacaData ... .download). The symbol comes from the words
+vectorbt's own data classes (YFData, BinanceData, CCXTData, AlpacaData ... .download); a price file or download link
+that is not here with those of the symbol and time frame of its name [PRICE-FILES] (quantrolean_shims/pricefiles.py).
+The symbol comes from the words
 of the file, the time frame from an interval the file names (default daily), the last --max-bars bars. Every
 portfolio the script builds with Portfolio.from_signals / from_orders / from_holding is recorded; the first
 --max-portfolios are reported, each with its first --max-columns columns: trades, net (final minus initial value),
@@ -44,7 +46,8 @@ called - callers first, at most --max-driven - with its required parameters fill
 (close / open / high / low / volume / returns, also in Turkish -> that Series; df / data / ohlcv / prices ... or a
 DataFrame annotation -> the OHLCV frame; symbol / ticker -> the symbol, a title / label / name too; start / end ->
 the first / last date; interval / timeframe -> the time frame; initial cash -> 10000; fees / slippage -> 0). A
-function with another required parameter is skipped: the runner invents no strategy values.
+function with another required parameter is skipped: the runner invents no strategy values
+(quantrolean_shims/driver.py [FILE-RUNS]).
 
 Differential test: with the environment variable QL_VBT_REFERENCE set to the site folder of the original vectorbt
 package, that package is imported instead of the shim's, with the same stand-ins and bars; its compiled functions
@@ -57,7 +60,6 @@ from __future__ import annotations
 import argparse
 import importlib.machinery
 import importlib.util
-import inspect
 import io
 import json
 import os
@@ -102,6 +104,10 @@ import pandas as pd  # noqa: E402
 import vectorbt as vbt  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.dates import Mover  # noqa: E402
+from quantrolean_shims.driver import arguments, driven_functions  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
+from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -275,132 +281,18 @@ def portfolio_result(builder: str, pf) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- function driver
-SERIES_ARGS = {"close": "Close", "closes": "Close", "close_price": "Close", "close_prices": "Close", "price": "Close",
-               "prices": "Close", "price_series": "Close", "series": "Close", "src": "Close", "source": "Close",
-               "open": "Open", "open_price": "Open", "high": "High", "low": "Low", "volume": "Volume",
-               "vol": "Volume", "kapanis": "Close", "acilis": "Open", "yuksek": "High", "dusuk": "Low",
-               "hacim": "Volume"}
-FRAME_ARGS = {"df", "data", "ohlcv", "ohlc", "bars", "candles", "dataframe", "frame", "df_ohlcv", "ohlcv_df",
-              "price_data", "prices_df", "market_data", "data_df", "stock_data", "hist", "history", "klines",
-              "df_price", "price_df", "dfs", "raw", "raw_data", "candle_data", "ohlcv_data"}
-SYMBOL_ARGS = {"symbol", "ticker", "pair", "asset", "coin", "instrument", "stock", "market"}
-SYMBOLS_ARGS = {"symbols", "tickers", "pairs", "assets", "coins", "instruments", "stocks"}
-START_ARGS = {"start", "start_date", "since", "from_date", "begin"}
-END_ARGS = {"end", "end_date", "until", "to_date"}
-TF_ARGS = {"interval", "timeframe", "tf", "freq", "granularity"}
-TITLE_ARGS = {"title", "label", "name", "baslik", "tag"}
-CASH_ARGS = {"init_cash", "initial_cash", "cash", "capital", "initial_capital", "starting_cash", "start_cash"}
-COST_ARGS = {"fees", "fee", "fee_rate", "commission", "slippage", "slippage_fraction", "fixed_fees"}
 BUILD_NAMES = {"from_signals", "from_orders", "from_holding"}
-
-
-class AnyCaseFrame(pd.DataFrame):
-    """the OHLCV frame handed to a driven function: df["close"] and df.close find "Close" as well"""
-
-    @property
-    def _constructor(self):
-        return pd.DataFrame
-
-    def __getitem__(self, key):
-        try:
-            return super().__getitem__(key)
-        except KeyError:
-            if isinstance(key, str):
-                for c in self.columns:
-                    if isinstance(c, str) and c.lower() == key.lower():
-                        return super().__getitem__(c)
-            raise
-
-    def __getattr__(self, name):
-        if not name.startswith("_"):
-            for c in pd.DataFrame.__getattribute__(self, "columns"):
-                if isinstance(c, str) and c.lower() == name.lower():
-                    return pd.DataFrame.__getitem__(self, c)
-        return pd.DataFrame.__getattr__(self, name)
-
-
-def _code_names(code) -> set:
-    names = set(code.co_names)
-    for c in code.co_consts:
-        if isinstance(c, types.CodeType):
-            names |= _code_names(c)
-    return names
-
-
-def driven_functions(mod) -> list:
-    """(name, function) of the file's module-level functions that build a portfolio, directly or through its other
-    functions; those no other such function calls first, then the rest, in file order"""
-    here = os.path.abspath(ARGS.file)
-    funcs = {n: f for n, f in vars(mod).items()
-             if isinstance(f, types.FunctionType) and os.path.abspath(f.__code__.co_filename) == here}
-    names = {n: _code_names(f.__code__) for n, f in funcs.items()}
-    reach = {n for n, used in names.items() if used & BUILD_NAMES}
-    grew = True
-    while grew:
-        grew = False
-        for n, used in names.items():
-            if n not in reach and used & reach:
-                reach.add(n)
-                grew = True
-    called = set()
-    for n in reach:
-        called |= names[n] & reach - {n}
-    order = [n for n in funcs if n in reach and n not in called] + [n for n in funcs if n in reach and n in called]
-    return [(n, funcs[n]) for n in order]
-
-
-_MISSING = object()
-
-
-def _arg_value(param, frame: pd.DataFrame, symbol: str, tf: str):
-    name = param.name.lower()
-    ann = param.annotation
-    ann_name = getattr(ann, "__name__", str(ann)) if ann is not inspect.Parameter.empty else ""
-    if name in SERIES_ARGS:
-        return frame[SERIES_ARGS[name]].rename(SERIES_ARGS[name])
-    if name in ("returns", "rets", "ret"):
-        return frame["Close"].pct_change().rename("Close")
-    if name in FRAME_ARGS or ann_name == "DataFrame":
-        return AnyCaseFrame(frame)
-    if ann_name == "Series":
-        return frame["Close"]
-    if name in SYMBOL_ARGS:
-        return symbol
-    if name in SYMBOLS_ARGS:
-        return [symbol]
-    if name in START_ARGS:
-        return str(frame.index[0].date())
-    if name in END_ARGS:
-        return str(frame.index[-1].date())
-    if name in TF_ARGS:
-        return tf
-    if name in TITLE_ARGS:
-        return symbol
-    if name in CASH_ARGS:
-        return 10000.0
-    if name in COST_ARGS:
-        return 0.0
-    return _MISSING
 
 
 def drive(mod, prices: "Prices", symbol: str, tf: str, recorder: "Recorder") -> list:
     """call the file's portfolio functions with corpus data until one builds a portfolio"""
     report = []
     frame = prices.frame(symbol)
-    for name, fn in driven_functions(mod)[:ARGS.max_driven]:
+    for name, fn in driven_functions(mod, ARGS.file, BUILD_NAMES)[:ARGS.max_driven]:
         try:
-            sig = inspect.signature(fn)
+            kwargs, missing = arguments(fn, frame, symbol, tf)
         except (TypeError, ValueError):
             continue
-        kwargs, missing = {}, []
-        for prm in sig.parameters.values():
-            if prm.kind in (prm.VAR_POSITIONAL, prm.VAR_KEYWORD) or prm.default is not prm.empty:
-                continue
-            v = _arg_value(prm, frame, symbol, tf)
-            if v is _MISSING:
-                missing.append(prm.name)
-            else:
-                kwargs[prm.name] = v
         if missing:
             report.append({"function": name, "status": "skipped", "missing": missing})
             continue
@@ -451,6 +343,9 @@ def write_result(out: dict) -> None:
 
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    ARGS.file, steps = use_readable(ARGS.file, RUN_DIR)  # [READABLE-SOURCE]
+    if steps:
+        out["source_steps"] = steps
     utf8_output()
     os.environ["TEMP"] = os.environ["TMP"] = RUN_DIR
     text = Path(ARGS.file).read_text(encoding="utf-8", errors="replace")
@@ -469,6 +364,8 @@ def main():
     for source in repo_sources(modules):  # installed imports load before the sandbox as well
         preload(source, OWN_PACKAGES)
     install_data(prices)
+    files = PriceFiles(prices, symbols, RUN_DIR, text)
+    files.install()  # [PRICE-FILES]
     quiet_figures()
     recorder = Recorder()
     recorder.install()
@@ -480,7 +377,10 @@ def main():
     sys.stdin = io.StringIO("")
     seed_draws()  # scripts that draw random numbers draw the same ones on every engine and in every run [SEEDED-DRAWS]
     t0 = time.time()
-    spec = source_spec("__main__", ARGS.file)
+    mover = Mover(text, *prices.window(symbols[0]))  # [AUTHOR-DATES]
+    if mover.report:
+        out["dates_moved"] = mover.report
+    spec = source_spec("__main__", ARGS.file, mover)
     mod = importlib.util.module_from_spec(spec)
     if relative_levels(text):   # [RELATIVE-IMPORTS]
         mod.__package__ = own_package(modules, relative_levels(text))
@@ -515,7 +415,11 @@ def main():
     out["portfolios_built"] = recorder.count
     out["results"] = results
     out["placeholder_modules"] = finder.used
-    out["symbols"] = prices.used or {symbols[0]: symbols[0]}
+    if files.answered:
+        out["price_files"] = files.answered
+        if not prices.used:     # the bars all came from files: their time frame is the run's
+            tf = files.answered[0]["tf"]
+    out["symbols"] = {**prices.used, **{x["file"]: x["symbol"] for x in files.answered}} or {symbols[0]: symbols[0]}
     out["tf"] = tf
     if any(r["status"] == "ok" for r in results):
         out["status"] = "ok"

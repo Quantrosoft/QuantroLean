@@ -492,6 +492,20 @@ class LogReturnsRolling(TimeFrameAnalyzerBase):
             self.rets[self.dtkey] = float("nan")
         self._closed_at = self._now
 
+class TotalValue(Analyzer):
+    """[FORK-NAMES] the broker's value at every step, by time. Not in backtrader itself: scripts written for a widely
+    copied fork of it add this analyzer"""
+
+    def start(self):
+        self.rets = collections.OrderedDict()
+
+    def next(self):
+        self.rets[self.strategy.datetime.datetime(0)] = self.strategy.broker.getvalue()
+
+    def get_analysis(self):
+        return self.rets
+
+
 class PeriodStats(Analyzer):
     params = (("timeframe", TimeFrame.Years), ("compression", 1), ("zeroispos", False), ("fund", None))
 

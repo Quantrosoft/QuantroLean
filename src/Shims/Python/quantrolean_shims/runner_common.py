@@ -53,6 +53,8 @@ import re
 import sys
 import types
 
+from quantrolean_shims.readable import readable, readable_modules
+
 
 class MissingModuleError(ImportError):
     """a placeholder of a module this environment does not have was used"""
@@ -231,7 +233,8 @@ def repo_sources(folder: str | None, limit: int = 400) -> list:
         for name in sorted(files):
             if name.endswith(".py") and len(texts) < limit:
                 with open(os.path.join(base, name), encoding="utf-8-sig", errors="replace") as f:
-                    texts.append(f.read())
+                    text = f.read()
+                texts.append(readable(text)[0] or text)
     return texts
 
 
@@ -241,6 +244,7 @@ def add_repo_modules(folder: str | None, finder: MissingFinder) -> bool:
     if not folder:
         return False
     sys.path.append(folder)
+    readable_modules(folder)        # [READABLE-SOURCE]
     finder.roots.append(os.path.normcase(os.path.abspath(folder)) + os.sep)
     return True
 
@@ -300,11 +304,16 @@ def installed_imports(text: str, own_packages) -> list:
     return out
 
 
-def source_spec(name: str, path: str):
+def source_spec(name: str, path: str, mover=None):
     """the import spec of a script file read as Python source whatever its extension (a corpus file may be saved as
-    .bak, .txt or .pyi; spec_from_file_location finds no loader for those and returns None)"""
-    return importlib.util.spec_from_file_location(name, path,
-                                                  loader=importlib.machinery.SourceFileLoader(name, path))
+    .bak, .txt or .pyi; spec_from_file_location finds no loader for those and returns None); mover: a dates.Mover that
+    moves the script's window dates onto its bars [AUTHOR-DATES]"""
+    if mover is not None and mover.report is not None:
+        from quantrolean_shims.dates import MovedLoader
+        loader = MovedLoader(name, path, mover)
+    else:
+        loader = importlib.machinery.SourceFileLoader(name, path)
+    return importlib.util.spec_from_file_location(name, path, loader=loader)
 
 
 def preload(text: str, own_packages) -> None:

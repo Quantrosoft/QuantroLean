@@ -1043,6 +1043,57 @@ class CommodityChannelIndex(Indicator):
 CCI = CommodityChannelIndex
 
 
+# [FORK-NAMES] three indicators of a widely copied fork of backtrader that scripts written for it use; backtrader itself
+# has none of them. They follow the indicators' published formulas.
+class AppliedPriceCCI(Indicator):
+    """the Commodity Channel Index of one price line, the mean deviation taken from the last bar's mean (as MetaTrader and
+    TA-Lib do; CommodityChannelIndex above takes each bar's own mean, as backtrader does)"""
+    lines = ("cci",)
+    params = (("period", 20), ("factor", 0.015))
+
+    def __init__(self, *args, **kwargs):
+        self.addminperiod(self.p.period)
+
+    def next(self):
+        last = self.data.get(size=self.p.period)
+        mean = math.fsum(last) / self.p.period
+        dev = math.fsum(abs(x - mean) for x in last) / self.p.period
+        self.lines.cci[0] = (last[-1] - mean) / (self.p.factor * dev) if dev else 0.0
+
+
+class WeightedPrice(Indicator):
+    """(high + low + 2 x close) / 4, MetaTrader's PRICE_WEIGHTED"""
+    lines = ("value",)
+
+    def __init__(self, *args, **kwargs):
+        self.lines.value = (self.data.high + self.data.low + 2.0 * self.data.close) / 4.0
+
+
+class MoneyFlowIndex(Indicator):
+    """100 x the share of the money flow (typical price x volume) of the last `period` bars that came on bars with a
+    typical price above that of the bar before; 100 without any falling bar"""
+    lines = ("mfi",)
+    params = (("period", 14),)
+
+    def __init__(self, *args, **kwargs):
+        self.addminperiod(self.p.period + 1)
+
+    def next(self):
+        up = down = 0.0
+        d = self.data
+        for i in range(1 - self.p.period, 1):
+            now = (d.high[i] + d.low[i] + d.close[i]) / 3.0
+            before = (d.high[i - 1] + d.low[i - 1] + d.close[i - 1]) / 3.0
+            if now > before:
+                up += now * d.volume[i]
+            elif now < before:
+                down += now * d.volume[i]
+        self.lines.mfi[0] = 100.0 - 100.0 / (1.0 + up / down) if down else 100.0
+
+
+MFI = MoneyFlowIndex
+
+
 class MACD(Indicator):
     lines = ("macd", "signal")
     params = (("period_me1", 12), ("period_me2", 26), ("period_signal", 9), ("movav", ExponentialMovingAverage))

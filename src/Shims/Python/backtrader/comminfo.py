@@ -131,6 +131,18 @@ class ComminfoDC(CommInfoBase):
     params = (("stocklike", False), ("commtype", CommInfoBase.COMM_PERC), ("percabs", True))
 
 
+class ComminfoFuturesPercent(CommInfoBase):
+    """[FORK-NAMES] a futures contract whose margin and commission are shares of its value, price x mult. Not in
+    backtrader itself: a class of a widely copied fork, which scripts written for that one import"""
+    params = (("stocklike", False), ("commtype", CommInfoBase.COMM_PERC), ("percabs", True))
+
+    def get_margin(self, price):
+        return price * self.p.mult * self.p.margin
+
+    def _getcommission(self, size, price, pseudoexec):
+        return abs(size) * price * self.p.mult * self.p.commission
+
+
 class CommInfo(CommInfoBase):
     pass
 

@@ -216,9 +216,31 @@ the Cerebro it runs, replacing its data sources, or runs each Strategy class of 
 gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
 same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]);
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
-`vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; a script
-that only defines functions which build portfolios has them called with corpus data; the `yfinance` / `ccxt`
-stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). `--trades` adds the trade
+`vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; the
+`yfinance` / `ccxt` stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers).
+
+These three workers also run what a script does with data it does not have here:
+
+- [PRICE-FILES] a price file or download link the file names (`pd.read_csv("XAUUSD_M15.csv")`) that is not there is
+  answered with corpus bars of the symbol and time frame of its name, in the columns and the date format the script
+  reads (`quantrolean_shims/pricefiles.py`; the result's `price_files` lists them).
+- [OWN-FRAME] a pandas feed (backtrader) or a Backtest frame that the script made from such bars stays as the script
+  made it, with the signal columns it computed; every other data source is replaced by corpus bars, and columns those
+  lack are NaN (`nan_lines`). The result's data says `own_frame`.
+- [FILE-RUNS] a file whose backtest sits in a function nobody calls - a module of a larger project, a pytest test, a
+  `main()` the author starts by hand - has its functions called that reach a Cerebro, a Backtest or a Portfolio,
+  callers first, with their required parameters filled by name (`quantrolean_shims/driver.py`; the result's `driven`
+  lists the calls). When none of them closes a trade, backtrader and backtesting.py files run each Strategy class
+  alone, as before.
+- [AUTHOR-DATES] the dates by which a script cuts its data - a start and an end, a train and a test part - move onto
+  the bars it gets, in proportion (`quantrolean_shims/dates.py`; the result's `dates_moved`; test:
+  `tests/PythonShims/test_dates.py`).
+
+`backtrader` also has a few names of a widely copied fork that scripts import and backtrader itself lacks
+([FORK-NAMES]: `ComminfoFuturesPercent`, `backtrader.utils.load_data`), written from how those scripts use them. Test
+of all of this: `tests/PythonShims/test_price_files.py`.
+
+`--trades` adds the trade
 list to each result (one row per trade with its direction and size: backtrader open, close, data, average entry
 price, net pnl, bars, direction, largest size, average exit price, commission, units in, number of adding fills, the
 first 50 adding fills as [time, units, price] - size, prices and units from the trade's
@@ -294,7 +316,11 @@ on the search path once the sandbox is on, preloads the installed packages those
 they import but this environment lacks with placeholders as for the file itself; run_lean.py applies its refusal
 rules to them as well. A file that imports relative to its own folder [RELATIVE-IMPORTS] finds `from .x` in that folder,
 `from ..x` in its subfolder `_ql_up1`, `from ...x` in `_ql_up2` and so on (`runner_common.own_package`; test:
-`tests/PythonShims/test_relative_imports.py`). The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
+`tests/PythonShims/test_relative_imports.py`). A Python file that does not parse although its
+strategy is whole - code inside a chat answer, a terminal's lines around it, dates with leading zeros, Python 2 print
+statements, a text cut off behind the last class - runs from its readable text in every worker, `run_lean.py` included,
+and so do the modules of its repository [READABLE-SOURCE] (`quantrolean_shims/readable.py`; the result's `source_steps`; test:
+`tests/PythonShims/test_readable.py`). The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
 folder). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
 and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the

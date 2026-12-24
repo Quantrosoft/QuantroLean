@@ -74,6 +74,7 @@ from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # noqa: E402
+from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -385,6 +386,9 @@ def leaf_classes(mod) -> list:
 
 def main():
     out = {"file": ARGS.file, "pair": ARGS.pair, "status": "error"}
+    ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
+    if steps:
+        out["source_steps"] = steps
     run_dir = os.path.abspath(ARGS.run_dir)
     os.makedirs(run_dir, exist_ok=True)
     os.environ["TEMP"] = os.environ["TMP"] = run_dir

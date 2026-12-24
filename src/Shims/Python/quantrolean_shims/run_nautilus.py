@@ -125,6 +125,7 @@ from nautilus_trader.trading.strategy import Strategy  # noqa: E402
 
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, load_real_names, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -931,6 +932,9 @@ class _Capped(io.TextIOBase):
 
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
+    if steps:
+        out["source_steps"] = steps
     run_dir = os.path.abspath(ARGS.run_dir)
     os.makedirs(run_dir, exist_ok=True)
     utf8_output()

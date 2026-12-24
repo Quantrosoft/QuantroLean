@@ -22,7 +22,7 @@
 
   python -I -B run_backtrader.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                  [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--max-opt 4] [--trades]
-                                 [--equity]
+                                 [--equity] [--max-driven 8]
                                  [--modules <folder>]
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
@@ -39,8 +39,14 @@ combinations in backtrader's order (every argument at its first value, the last 
 for - the same on the shim and on the original; a captured Cerebro without any data (the script globbed a folder that
 is not here) gets one. random, numpy.random and optuna's samplers are seeded with 0 ([SEEDED-DRAWS]) before the file runs and before every run, so a
 strategy that draws random numbers draws the same ones on both engines and in every run. A file
-that never gets there (a data file or download it cannot have, arguments it demands, a run inside a function nobody
-calls) runs each leaf Strategy subclass it defines in a Cerebro of its own ("own") on one data, and again on three
+whose run sits in a function nobody calls (a pytest test, a module of a larger project) is driven [FILE-RUNS]: its
+functions that reach a Cerebro are called, callers first, at most --max-driven, until one runs a Cerebro
+(quantrolean_shims/driver.py). A price file or download link the file names but that is not here is answered with
+corpus bars of the symbol and time frame of its name [PRICE-FILES] (quantrolean_shims/pricefiles.py). A pandas feed
+whose frame the file made from such bars, or from yfinance / ccxt ones, keeps it [OWN-FRAME]: the signal columns the
+file computed are then there; only its fromdate / todate are dropped.
+A file that never gets there (arguments it demands, a source nobody can answer), or whose driven run fails or closes
+no trade, runs each leaf Strategy subclass it defines in a Cerebro of its own ("own") on one data, and again on three
 when the first run fails for want of a second data; the file's global name `cerebro` (which its strategies may read,
 set in its main block) is then that Cerebro. The datas get the file's own feed class - when it defines several (one
 per data), a class with the lines of all of them.
@@ -121,6 +127,10 @@ _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume",
 _EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes in own_runs (_empty_csv), in the run folder
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.dates import Mover  # noqa: E402
+from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
+from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -320,6 +330,29 @@ def source_key(src):
     return ("object", id(src))
 
 
+def own_frame(d, handed: list) -> dict | None:
+    """[OWN-FRAME] symbol, time frame, bars and price divisor of a pandas feed whose frame the file made from bars the
+    stand-ins handed out, None for any other data"""
+    src = getattr(d.p, "dataname", None)
+    if not handed or not isinstance(src, pd.DataFrame) or not len(src):
+        return None
+    spec = getattr(d.p, "close", -1)
+    if isinstance(spec, int) and not isinstance(spec, bool) and 0 <= spec < src.shape[1]:
+        closes = src.iloc[:, spec]
+    else:
+        want = spec.lower() if isinstance(spec, str) else "close"
+        closes = next((src.iloc[:, i] for i, c in enumerate(src.columns) if str(c).lower() == want), None)
+    found = origin(handed, closes) if closes is not None else None
+    if found is None:
+        return None
+    tf = found["tf"]
+    if isinstance(src.index, pd.DatetimeIndex) and len(src) > 2:
+        s = int(pd.Series(src.index).diff().median().total_seconds())
+        unit = next(((n, u) for n, u in ((86400, "d"), (3600, "h"), (60, "m")) if s >= n and s % n == 0), None)
+        tf = f"{s // unit[0]}{unit[1]}" if unit else tf
+    return {"symbol": found["symbol"], "tf": tf, "bars": int(len(src)), "price_scale": found["price_scale"]}
+
+
 class Feeder:
     """puts corpus bars into the data sources of a Cerebro. Each data gets the next corpus symbol, except [SAME-SOURCE]:
     a data built from the same source as an earlier one (source_key) gets that one's symbol and names it in
@@ -328,8 +361,9 @@ class Feeder:
     data1.compensate(data0), both read from the same file; data0 US500, data1 NAS100 sold every US500 position at the
     NAS100 price, 51 of 51 trades won, Calmar 501.95)"""
 
-    def __init__(self, bars: _Bars, symbols: list, max_bars: int):
+    def __init__(self, bars: _Bars, symbols: list, max_bars: int, handed: list | None = None):
         self.bars, self.symbols, self.max_bars = bars, symbols, max_bars
+        self.handed = handed or []    # the bars the stand-ins gave out [OWN-FRAME]
         self.used = []
         self._done = set()
         self._pending = []
@@ -359,6 +393,11 @@ class Feeder:
         if isinstance(d, (_ResampledData, DataClone)):
             if isinstance(getattr(d, "data", None), AbstractDataBase):
                 self.fill(d.data)
+            return
+        own = own_frame(d, self.handed)
+        if own is not None:
+            d.p.fromdate = d.p.todate = None
+            self.used.append({"name": d._name, "feed": type(d).__name__, "nan_lines": [], "own_frame": True, **own})
             return
         key = source_key(getattr(d.p, "dataname", None))
         sym, first = self._by_source.get(key, (None, None)) if key is not None else (None, None)
@@ -584,6 +623,35 @@ def new_feed(cls):
         return bt.feeds.PandasData(dataname=_EMPTY, timeframe=bt.TimeFrame.Minutes, compression=60)
 
 
+def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> list:
+    """[FILE-RUNS] call the file's functions that reach a Cerebro, callers first, until one runs it"""
+    report = []
+    frame, bars_given = share_frame(prices, symbol)
+    for name, fn in driven_functions(mod, ARGS.file, {"Cerebro"})[:ARGS.max_driven]:
+        try:
+            kwargs, missing = arguments(fn, frame, symbol, prices.tf, classes)
+        except (TypeError, ValueError):
+            continue
+        if missing:
+            report.append({"function": name, "status": "skipped", "missing": missing})
+            continue
+        if kwargs:
+            prices.handed.append(bars_given)
+        try:
+            seed_draws()  # [SEEDED-DRAWS]
+            fn(**kwargs)
+            report.append({"function": name, "status": "no run"})
+        except _Captured:
+            report.append({"function": name, "status": "captured"})
+        except BaseException as e:  # noqa: BLE001 - a failing function is reported, the next one is tried
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            report.append({"function": name, "status": "error", "error": describe_exc(e)})
+        if captured:
+            break
+    return report
+
+
 def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bool, mod=None) -> list:
     results = []
     script_globals = vars(mod) if mod is not None else {}
@@ -630,6 +698,9 @@ class _Capped(io.TextIOBase):
 
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
+    if steps:
+        out["source_steps"] = steps
     run_dir = os.path.abspath(ARGS.run_dir)
     os.makedirs(run_dir, exist_ok=True)
     utf8_output()
@@ -649,9 +720,11 @@ def main():
         preload(source, OWN_PACKAGES)
     # yfinance / ccxt answered with corpus bars, the same on both engines (the real yfinance reaches the network
     # through a native library the sandbox cannot see)
-    prices = Prices(bars, timeframe_for(text), ARGS.max_bars)
+    prices = Prices(bars, timeframe_for(text), ARGS.max_bars, share_prices=True)
     sys.modules["yfinance"] = yfinance_module(prices)
     sys.modules["ccxt"] = ccxt_module(prices)
+    files = PriceFiles(prices, symbols, run_dir, text)
+    files.install()  # [PRICE-FILES]
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
@@ -684,7 +757,10 @@ def main():
         return real_opt(self, strategy, *[first(a) for a in args], **cut)
 
     bt.Cerebro.optstrategy = first_combos
-    spec = source_spec("__main__", ARGS.file)
+    mover = Mover(text, *prices.window(symbols[0]))  # [AUTHOR-DATES]
+    if mover.report:
+        out["dates_moved"] = mover.report
+    spec = source_spec("__main__", ARGS.file, mover)
     mod = importlib.util.module_from_spec(spec)
     if relative_levels(text):   # [RELATIVE-IMPORTS]
         mod.__package__ = own_package(modules, relative_levels(text))
@@ -700,13 +776,18 @@ def main():
         if isinstance(e, KeyboardInterrupt):
             raise
         out["main_error"] = describe_exc(e)
+    compat.numpy1_view(mod)
+    classes = leaf_classes(mod)
+    try:
+        if not captured:
+            driven = drive(mod, prices, symbols[0], classes, captured)
+            if driven:
+                out["driven"] = driven
     finally:
         bt.Cerebro.run = real_run
         bt.Cerebro.optstrategy = real_opt
         sys.argv = argv
         sys.modules["__main__"] = worker_main
-    compat.numpy1_view(mod)
-    classes = leaf_classes(mod)
     out["classes_found"] = [c.__name__ for c in classes]
     out["placeholder_modules"] = finder.used
     out["symbols"] = symbols[:3]
@@ -716,10 +797,19 @@ def main():
         if not cerebro.datas:   # the script found none of its data files (a folder it globs is not here)
             cerebro.adddata(new_feed(feed_class(mod)), name=symbols[0])
             out["datas_added"] = 1
-        out["results"] = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars), "captured", kwargs, ARGS.trades)
-    elif classes:
-        out["mode"] = "own"
-        out["results"] = own_runs(classes, feed_class(mod), bars, symbols, ARGS.trades, mod)
+        out["results"] = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars, prices.handed), "captured", kwargs,
+                                     ARGS.trades)
+    failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
+    if classes and (not captured or failed):
+        alone = own_runs(classes, feed_class(mod), bars, symbols, ARGS.trades, mod)
+        if not captured or any(r.get("trades") for r in alone):   # a driven run without a trade gives way to one with
+            if captured:
+                out["driven_results"] = [{k: v for k, v in r.items() if not k.startswith("_") and k not in (
+                    "trade_list", "open_list")} for r in out["results"]]
+            out["mode"] = "own"
+            out["results"] = alone
+    if files.answered:
+        out["price_files"] = files.answered
     if out.get("results"):
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
     elif "main_error" in out:
@@ -744,6 +834,7 @@ if __name__ == "__main__":
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--max-bars", type=int, default=20000)
     ap.add_argument("--max-opt", type=int, default=4)
+    ap.add_argument("--max-driven", type=int, default=8)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
