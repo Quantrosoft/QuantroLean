@@ -21,7 +21,11 @@ SOFTWARE.
 */
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using NinjaTrader.Data;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.Strategies;
 using QuantroLean.NinjaShim;
 
 // Unit test for the forming bar on a time-based series (ShimRuntime [TIME-SECONDARY-FORMING]).
@@ -113,6 +117,69 @@ internal static class Program
               sessions.ActualSessionBegin == Ny(9, 18, 0) && sessions.ActualSessionEnd == Ny(10, 17, 0));
     }
 
+    // Notes what a strategy reads at each OnBarUpdate: bar index, first tick of the bar, first bar of the session, close.
+    private sealed class Reads : Strategy
+    {
+        internal readonly List<(int Bar, bool Tick, bool Day, double Px)> Calls = new();
+        protected override void OnBarUpdate() => Calls.Add((CurrentBar, IsFirstTickOfBar, Bars.IsFirstBarOfSession, Close[0]));
+    }
+
+    private static List<(int Bar, bool Tick, bool Day, double Px)> Run(Calculate calculate, bool replayOrder,
+                                                                      params (DateTime At, double Px)[] ticks)
+    {
+        var run = new ShimRuntime { SessionEndTimeZone = NewYork, SessionEndMinuteOfDay = 17 * 60, WriteLine = _ => { } };
+        void Switch(string name) => typeof(ShimRuntime).GetProperty(name).SetValue(run, true);   // the host's switches
+        Switch("EmulateFormingBar");
+        Switch("HostedIndicatorsFollowStrategyCalculate");
+        if (replayOrder) Switch("Nt8TickReplayOrder");
+        var reads = new Reads();
+        run.Host(reads);
+        run.DriveLifecycle(reads, State.SetDefaults);
+        reads.Calculate = calculate;
+        reads.BarsRequiredToTrade = 0;
+        run.AttachPrimaryBars(Series(BarsPeriodType.Minute, 5, 18 * 60, 17 * 60), TimeSpan.FromMinutes(5));
+        run.DriveLifecycle(reads, State.Configure);
+        run.LimitFormingBarToOnEachTick();
+        foreach (var s in new[] { State.DataLoaded, State.Historical, State.Transition, State.Realtime })
+            run.DriveLifecycle(reads, s);
+        foreach (var (at, px) in ticks)
+            run.PumpTick(new ShimTick { Ts = at, Price = px, Bid = px, Ask = px, Volume = 1 });
+        return reads.Calls;
+    }
+
+    // [FIRST-BAR-FLAG] and [ON-PRICE-CHANGE]: which bar a strategy that runs on ticks takes for its session's first
+    // one, and at which ticks it runs.
+    private static void TickCalculationCases()
+    {
+        (DateTime, double)[] ticks =
+        {
+            (Ny(9, 16, 51), 100), (Ny(9, 16, 52), 100), (Ny(9, 16, 56), 101), (Ny(9, 16, 57), 102),
+            (Ny(9, 18, 1), 102), (Ny(9, 18, 2), 102), (Ny(9, 18, 3), 103), (Ny(9, 18, 6), 103), (Ny(9, 18, 7), 104),
+        };
+        foreach (var order in new[] { false, true })
+        {
+            string w = order ? " (tick replay order)" : "";
+            var each = Run(Calculate.OnEachTick, order, ticks);
+            Check("each tick: one call per tick" + w, each.Count == ticks.Length);
+            Check("each tick: the bar of 18:00 is the first of its session on every tick, the bars beside it on none" + w,
+                  each.Where(c => c.Bar == 2).Select(c => c.Day).SequenceEqual(new[] { true, true, true })
+                  && each.Where(c => c.Bar == 1 || c.Bar == 3).All(c => !c.Day));
+            Check("each tick: one tick carries both flags in the session's first bar" + w,
+                  each.Count(c => c.Tick && c.Day && c.Bar == 2) == 1);
+            var price = Run(Calculate.OnPriceChange, order, ticks);
+            Check("price change: no call at the price of the tick before, one at each bar's first tick" + w,
+                  price.Select(c => (c.Bar, c.Px)).SequenceEqual(
+                      new[] { (0, 100.0), (1, 101.0), (1, 102.0), (2, 102.0), (2, 103.0), (3, 103.0), (3, 104.0) }));
+            Check("price change: the bar of 18:00 is the first of its session, the bars beside it are not" + w,
+                  price.Where(c => c.Bar == 2).All(c => c.Day) && price.Where(c => c.Bar == 1 || c.Bar == 3).All(c => !c.Day));
+        }
+        Check("the first bar of the series is the first one of a session",
+              Run(Calculate.OnEachTick, true, ticks).Where(c => c.Bar == 0).All(c => c.Day));
+        var close = Run(Calculate.OnBarClose, false, ticks);
+        Check("bar close: three closed bars, the one of 18:00 is the first of its session",
+              close.Select(c => (c.Bar, c.Day)).SequenceEqual(new[] { (0, true), (1, false), (2, true) }));
+    }
+
     private static int Main()
     {
         var t0 = new DateTime(2013, 10, 7, 14, 0, 30, DateTimeKind.Utc);   // minute 0
@@ -161,6 +228,7 @@ internal static class Program
         }
 
         SessionBarCases();
+        TickCalculationCases();
 
         Console.WriteLine(_fail == 0 ? "SUMMARY: all forming-bar checks passed" : "SUMMARY: " + _fail + " check(s) FAILED");
         return _fail == 0 ? 0 : 1;

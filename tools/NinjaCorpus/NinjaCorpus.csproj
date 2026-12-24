@@ -63,7 +63,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- LeanCorpus's backtest, job queue, data provider and refusal rules -->
-    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs;..\LeanCorpus\FrameworkCasts.cs"
+    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusFundamentalProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs;..\LeanCorpus\FrameworkCasts.cs"
              Link="LeanCorpus\%(Filename)%(Extension)" />
     <!-- the NinjaShim and the Lean host as sources: compiled into each strategy's assembly -->
     <None Include="..\..\src\NinjaShim\**\*.cs" Exclude="..\..\src\NinjaShim\bin\**;..\..\src\NinjaShim\obj\**"

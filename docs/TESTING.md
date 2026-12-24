@@ -932,7 +932,12 @@ without it), and a market entry in real time fills inside its `EnterLong` / `Ent
 `Position` already updated and all its events inside the call; without it an `EnterLong` followed by an `ExitLong` in
 one `OnBarUpdate` left the shim long, as the exit found no position yet); the first `--replay-history-days` (7) of the period run as `State.Historical` before it
 (`market-replay-start`, `[REPLAY-HISTORY]`: the history the platform processes before it plays back; without it the
-strategy reached Realtime without a bar, and one reading `Time[0]` in its Realtime branch threw). The stock
+strategy reached Realtime without a bar, and one reading `Time[0]` in its Realtime branch threw). In that run a
+`Calculate.OnPriceChange` strategy sees the forming bar as an `OnEachTick` one does and runs at every trade at another
+price than the trade before it and at the first trade of a bar (`[ON-PRICE-CHANGE]`; it ran on bar closes before), and
+`Bars.IsFirstBarOfSession` at the first tick of a bar is the flag of that bar (`[FIRST-BAR-FLAG]`; it was the flag of the
+bar the tick closed, so a strategy that starts its day at `IsFirstTickOfBar && Bars.IsFirstBarOfSession` started it one
+bar late). Check of both: `tests/BarStreamFormingTest`. The stock
 indicators Pivots, CamarillaPivots and FibonacciPivots compile (`[PERIOD-END-TIMES]`: `GetEndOfWeekTime` and
 `GetEndOfMonthTime` as measured on the platform, the Friday of the week and the last day of the month at 00:00;
 `[PROPERTY-DESCRIPTOR-EXTENDED]`; `Point.ToVector2`; the chart panel bounds are `int` as on the platform), and so do

@@ -1084,6 +1084,17 @@ namespace QuantroLean.NinjaShim
 
       public bool EmulateFormingBar { get; internal set; } = false;
 
+      /// <summary>[ON-PRICE-CHANGE] The strategies whose [0] is the forming bar: Calculate.OnEachTick and
+      /// Calculate.OnPriceChange. The platform runs the second one's OnBarUpdate at the trades of the first one's, except a
+      /// trade at the price of the trade before it; a trade that opens a bar runs both (its help, Calculate: of two ticks in
+      /// a row with the same price the second does not trigger OnBarUpdate; note 2: called when the price has changed
+      /// intrabar or the bar has closed). Such a strategy ran on bar closes here before.</summary>
+      internal static bool ReadsFormingBar(Calculate c) => c == Calculate.OnEachTick || c == Calculate.OnPriceChange;
+
+      // [ON-PRICE-CHANGE] a trade at the price of the trade before it, inside a bar: no OnBarUpdate for this strategy
+      private bool SamePriceForPriceChange(NinjaScriptBase ns, ShimTick t)
+         => ns.Calculate == Calculate.OnPriceChange && t.Price == _tradePxBeforeTick;
+
       /// <summary>[FORMING-BAR-ONEACHTICK 22.12.2026] The forming bar is the view of a Calculate.OnEachTick strategy
       /// (the measurement of [REPLAY-FORMING-BAR]); a strategy that runs on bar closes reads [0] as the bar its
       /// CurrentBar points at, the last closed one. Measured on a market replay of the platform (CountProbe,
@@ -1093,15 +1104,15 @@ namespace QuantroLean.NinjaShim
       /// from High[0] - Low[0] never crossed them (CBASTesting on real MNQ ticks 16.-19.12.2025: 0 trades with the
       /// forming bar, 80 without it and 80 with the Tick Replay event order alone). Called after State.Configure (the
       /// place where a strategy sets Calculate at the latest) and before the first tick: with no hosted strategy on
-      /// Calculate.OnEachTick the forming bar goes off on the primary and on every secondary series, the strategy runs
-      /// on closed bars as without the switch. Not measured: the platform's Count of such a strategy in real time is
+      /// Calculate.OnEachTick or OnPriceChange the forming bar goes off on the primary and on every secondary series, the
+      /// strategy runs on closed bars as without the switch. Not measured: the platform's Count of such a strategy in real time is
       /// CurrentBar + 2 (the probe above), the shim's stays CurrentBar + 1 as before the switch. Returns true when it
       /// switched the forming bar off.</summary>
       public bool LimitFormingBarToOnEachTick()
       {
          if (!EmulateFormingBar) return false;
          for (int i = 0; i < _hosted.Count; i++)
-            if (_hosted[i].Calculate == Calculate.OnEachTick) return false;
+            if (ReadsFormingBar(_hosted[i].Calculate)) return false;
          if ((_bars?.Count ?? 0) > 0)
             throw new InvalidOperationException(
                "[FORMING-BAR-ONEACHTICK] the forming bar is decided before the first tick; the primary series has bars.");
@@ -1230,7 +1241,7 @@ namespace QuantroLean.NinjaShim
          int formingIdx = (_bars?.Count ?? 0) - 1;
          foreach (var ns in _hosted)
          {
-            bool onEachTick = ns.Calculate == Calculate.OnEachTick;
+            bool onEachTick = ReadsFormingBar(ns.Calculate);
             if (NoBarYet(onEachTick)) continue;   // [NO-BAR-YET]
             int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
@@ -1403,14 +1414,14 @@ namespace QuantroLean.NinjaShim
       public bool PlotSeriesAtSetDefaults { get; internal set; } = false;
 
       /// <summary>True while the switch above applies: forming bar on and a
-      /// hosted strategy with Calculate.OnEachTick.</summary>
+      /// hosted strategy with Calculate.OnEachTick or OnPriceChange.</summary>
       internal bool FormingViewForAllHosted
       {
          get
          {
             if (!HostedIndicatorsFollowStrategyCalculate || !EmulateFormingBar) return false;
             for (int i = 0; i < _hosted.Count; i++)
-               if (_hosted[i].Calculate == Calculate.OnEachTick) return true;
+               if (ReadsFormingBar(_hosted[i].Calculate)) return true;
             return false;
          }
       }
@@ -1521,12 +1532,16 @@ namespace QuantroLean.NinjaShim
          for (int i = 0; i < _hosted.Count; i++)
          {
             var ns = _hosted[i];
-            if (ns.Calculate != Calculate.OnEachTick) continue;
+            if (!ReadsFormingBar(ns.Calculate)) continue;
             int idx = Math.Max(0, (_bars?.Count ?? 0) - 1);
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
                ns.CurrentBars[0] = idx;
             ns.CurrentBar       = idx;
             ns.BarsInProgress   = 0;
+            // [FIRST-BAR-FLAG] the flag of the bar this tick opened (the platform's help: "if the current bar processing is
+            // the first bar updated in a trading session"), not of the bar it closed, which DispatchBarClose left: a strategy
+            // that resets its day at IsFirstBarOfSession && IsFirstTickOfBar did so one bar late
+            if (ns.Bars != null) ns.Bars.IsFirstBarOfSession = _formingBarIsFirst;
             ns.IsFirstTickOfBar = true;
             DriveOnEachTickIndicators();
             try { ns.DispatchBarUpdate(); }
@@ -1557,7 +1572,7 @@ namespace QuantroLean.NinjaShim
          int formingIdx = (_bars?.Count ?? 0) - 1;
          foreach (var ns in _hosted)
          {
-            bool onEachTick = ns.Calculate == Calculate.OnEachTick;
+            bool onEachTick = ReadsFormingBar(ns.Calculate);
             if (NoBarYet(onEachTick)) continue;   // [NO-BAR-YET]
             int idx = EmulateFormingBar && onEachTick ? formingIdx : ClosedBarIndex;
             if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
@@ -1595,7 +1610,7 @@ namespace QuantroLean.NinjaShim
             if (ns.Bars != null) ns.Bars.IsFirstBarOfSession = _isNewSession;
             ns.IsFirstTickOfBar = true;
             DriveHostedIndicators();   // bring indicators current before signal eval
-            if (EmulateFormingBar && ns.Calculate == Calculate.OnEachTick)
+            if (EmulateFormingBar && ReadsFormingBar(ns.Calculate))
             {
                ns.IsFirstTickOfBar = false;
                continue;
@@ -1738,7 +1753,7 @@ namespace QuantroLean.NinjaShim
                };
                foreach (var ns in _hosted)
                {
-                  if (NoBarYet(ns.Calculate == Calculate.OnEachTick)) continue;   // [NO-BAR-YET]
+                  if (NoBarYet(ReadsFormingBar(ns.Calculate))) continue;   // [NO-BAR-YET]
                   try { ns.DispatchMarketData(bev); }
                   catch (Exception ex) { LogShimError(ns, "OnMarketData(Bid)", ex); }
                }
@@ -1753,7 +1768,7 @@ namespace QuantroLean.NinjaShim
                };
                foreach (var ns in _hosted)
                {
-                  if (NoBarYet(ns.Calculate == Calculate.OnEachTick)) continue;   // [NO-BAR-YET]
+                  if (NoBarYet(ReadsFormingBar(ns.Calculate))) continue;   // [NO-BAR-YET]
                   try { ns.DispatchMarketData(aev); }
                   catch (Exception ex) { LogShimError(ns, "OnMarketData(Ask)", ex); }
                }
@@ -1769,7 +1784,7 @@ namespace QuantroLean.NinjaShim
          if (!SeriesWarmup && _warmupGateOpen && !Nt8TickReplayOrder)   // [TICK-REPLAY-ORDER] there: after the bars
             foreach (var ns in _hosted)
             {
-               if (NoBarYet(ns.Calculate == Calculate.OnEachTick)) continue;   // [NO-BAR-YET]
+               if (NoBarYet(ReadsFormingBar(ns.Calculate))) continue;   // [NO-BAR-YET]
                try { ns.DispatchMarketData(mev); }
                catch (Exception ex) { LogShimError(ns, "OnMarketData", ex); }
             }
@@ -1810,7 +1825,8 @@ namespace QuantroLean.NinjaShim
             for (int i = 0; EmulateFormingBar && i < _hosted.Count; i++)
             {
                var ns = _hosted[i];
-               if (ns.Calculate != Calculate.OnEachTick) continue;
+               if (!ReadsFormingBar(ns.Calculate)) continue;
+               if (!tickOpensBar && SamePriceForPriceChange(ns, t)) continue;   // [ON-PRICE-CHANGE]
                int _formingIdx = Math.Max(0, (_bars?.Count ?? 0) - 1);
                if (ns.CurrentBars != null && ns.CurrentBars.Length > 0)
                   ns.CurrentBars[0] = _formingIdx;
@@ -1819,6 +1835,7 @@ namespace QuantroLean.NinjaShim
                // the first tick was the bar close; [TICK-REPLAY-ORDER] the run's first trade opens the first bar
                // without a close and is its first tick (the platform: CurrentBar 0, IsFirstTickOfBar true)
                ns.IsFirstTickOfBar = Nt8TickReplayOrder && tickOpensBar;
+               if (tickOpensBar && ns.Bars != null) ns.Bars.IsFirstBarOfSession = _formingBarIsFirst;   // [FIRST-BAR-FLAG]
                DriveOnEachTickIndicators();   // NOT the OnBarClose indicators
                try { ns.DispatchBarUpdate(); }
                catch (Exception ex) { LogShimError(ns, "OnBarUpdate(OnEachTick)", ex); }
@@ -1864,7 +1881,7 @@ namespace QuantroLean.NinjaShim
             {
                if (ns.CurrentBars != null && seriesIdx < ns.CurrentBars.Length)
                   ns.CurrentBars[seriesIdx] = closedCount;
-               if (formingDispatch && ns.Calculate == Calculate.OnEachTick)
+               if (formingDispatch && ReadsFormingBar(ns.Calculate))
                {
                   // [FORMING-SECONDARY] indicators advance on the finished bar
                   // here; the strategy sees this bar as [1] after the tick.
@@ -1893,12 +1910,12 @@ namespace QuantroLean.NinjaShim
                if (last >= 0)
                   foreach (var ns in _hosted)
                   {
-                     if (ns.Calculate != Calculate.OnEachTick) continue;
+                     if (!ReadsFormingBar(ns.Calculate)) continue;
                      if (ns.CurrentBars == null || seriesIdx >= ns.CurrentBars.Length) continue;
                      if (countAfter > countBefore)
                         for (int b = countBefore; b <= last; b++)
                            DispatchSecondaryFormingTick(ns, sek.bars, sek.stream, seriesIdx, b, firstTick: true);
-                     else if (sek.bars.FormingSlotMirrored)
+                     else if (sek.bars.FormingSlotMirrored && !SamePriceForPriceChange(ns, t))   // [ON-PRICE-CHANGE]
                         DispatchSecondaryFormingTick(ns, sek.bars, sek.stream, seriesIdx, last, firstTick: false);
                   }
             }
@@ -1908,7 +1925,7 @@ namespace QuantroLean.NinjaShim
             foreach (var ns in _hosted)
             {
                ns.BarsInProgress = 0;
-               ns.CurrentBar     = (EmulateFormingBar && ns.Calculate == Calculate.OnEachTick)
+               ns.CurrentBar     = (EmulateFormingBar && ReadsFormingBar(ns.Calculate))
                                    ? Math.Max(0, (_bars?.Count ?? 0) - 1) : ClosedBarIndex;
             }
 
@@ -3012,7 +3029,7 @@ namespace QuantroLean.NinjaShim
       {
          bool all = FormingViewForAllHosted;
          for (int i = 0; i < _indicators.Count; i++)
-            if (all || _indicators[i].Calculate == Calculate.OnEachTick)
+            if (all || ReadsFormingBar(_indicators[i].Calculate))
                _indicators[i].EnsureUpdated();
       }
 

@@ -62,7 +62,8 @@ namespace QuantroLean.NinjaHost
    ///                      before it run as State.Historical, the history the platform loads and processes before it
    ///                      plays back, so the strategy reaches State.Realtime with bars [REPLAY-HISTORY]
    ///   forming-bar        true/false, default false: NinjaTrader's view for a Calculate.OnEachTick strategy - [0] is the
-   ///                      bar that is forming, the strategy and its hosted indicators are driven on every tick of it
+   ///                      bar that is forming, the strategy and its hosted indicators are driven on every tick of it, for
+   ///                      Calculate.OnPriceChange on every tick at another price than the tick before [ON-PRICE-CHANGE]
    ///   nt8-second-grid    true/false, default false: NinjaTrader Market Replay's order timing - orders become marketable at
    ///                      the next whole second and fill on the next event of their side
    ///   nt8-second-grid-entry-at-grid-book true/false, default false (needs nt8-second-grid): a market entry fills at the

@@ -61,7 +61,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- LeanCorpus's backtest, job queue, data provider and refusal rules -->
-    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs"
+    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusFundamentalProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs"
              Link="LeanCorpus\%(Filename)%(Extension)" />
     <Compile Include="..\..\src\SierraShim\*.cs" Link="SierraShim\%(Filename)%(Extension)" />
     <Compile Include="..\..\src\SierraHost\*.cs" Link="SierraHost\%(Filename)%(Extension)" />
