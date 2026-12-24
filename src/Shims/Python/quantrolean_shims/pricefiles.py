@@ -30,8 +30,9 @@ exists / is_file say yes to such a path, so that a script that looks before it r
 a script looks for its own cache, and loads the data without it).
 
 Which bars: the symbol and the time frame of the file's name (XAUUSD_M15.csv, btc-1h.csv, data/5m/eurusd.csv); a name
-without a symbol gets the run's first symbol that no other file has, the same name the same one; without a time frame
-the one the script names, else daily. The last max_bars bars. A symbol that is only a stand-in (a share, an ETF, an unknown name) has its
+without a symbol gets the run's first symbol that no other file has, the same name the same one - AES_4h.csv, AES_d.csv
+and AES_w.csv, train.csv and test.csv, open.csv and close.csv are files of one instrument [ONE-INSTRUMENT]; without a
+time frame the one the script names, else daily. The last max_bars bars. A symbol that is only a stand-in (a share, an ETF, an unknown name) has its
 prices divided by a power of ten into 50 - 500, the range of share prices; one that the name states keeps its own.
 A later file of the same time frame gets the time stamps of the first one ([ONE-CALENDAR]: prices of a missing stamp
 are the last ones before it), as files of one market have.
@@ -66,6 +67,14 @@ NOT_PRICES = re.compile(
 PRICE_WORDS = re.compile(r"\b(data|prices?|ohlcv?|hist|history|historical|candles?|klines?|bars?|quotes?|stocks?|"
                          r"daily|day|hourly|hour|minutes?|min|weekly|ticks?)\b")
 SHARES = re.compile(r"\b(spy|qqq|gld|aapl|msft|tsla|nvda|amzn|goog\w*|meta)\b")   # their prices are share prices
+# [ONE-INSTRUMENT] the words of a file name that do not name its instrument: time frames, years and dates, parts of a data
+# set, columns (six digits are a share's code, not a date)
+NOT_NAMES = re.compile(
+    r"(?<![a-z0-9])(m\d+|h\d+|d1|w1|mn1?|\d+ ?(?:minutes?|mins?|m|t|hours?|hrs?|h|days?|d|weeks?|wk|w|months?|mo|y[a-z]*)|"
+    r"daily|day|hourly|hour|weekly|week|monthly|month|minutes?|min|(?:19|20)\d\d(?:\d{4})?|present|"
+    r"train\w*|test\w*|valid\w*|val|sample|insample|outsample|oos|clean\w*|raw|full|merged|processed|adj\w*|"
+    r"open|high|low|close|volume|data|dataset|ohlcv?|prices?|hist|history|historical|candles?|klines?|bars?|"
+    r"(?<=[a-z0-9] )[dwhm]$)(?![a-z0-9])")
 PAIR = re.compile(r"\b(?:(?:usd|eur|gbp|aud|nzd|cad|chf|jpy|sek|nok|cnh) ?){2}")
 FUNDS = (("US500", re.compile(r"\b(ivv|voo|vti|vt|iwm|dia|efa|eem|acwi)\b")),
          ("XAUUSD", re.compile(r"\b(iau|gdx|slv)\b")))
@@ -131,14 +140,18 @@ def timeframe_of(words: str) -> str | None:
             n, u = n // 60, "h"
         if u == "h" and n >= 24 and n % 24 == 0:
             n, u = n // 24, "d"
-        return f"{n}{u}" if 0 < n < 60 else None
+        if 0 < n < 60:      # not the year of 2006-week-001.txt
+            return f"{n}{u}"
     if re.search(r"\b(daily|day)\b", words):
         return "1d"
     if re.search(r"\b(hourly|hour)\b", words):
         return "1h"
     if re.search(r"\b(minutes?|min)\b", words):
         return "1m"
-    return None
+    if re.search(r"\b(weekly|week)\b", words):
+        return "1w"
+    m = re.search(r"[a-z0-9] ([dwh])$", words)       # AES_d.csv, AES_w.csv
+    return "1" + m.group(1) if m else None
 
 
 class PriceFiles:
@@ -146,6 +159,7 @@ class PriceFiles:
         self.prices, self.symbols, self.run_dir, self.text = prices, symbols, os.path.abspath(run_dir), text
         self.answered = []       # one entry per file name: {"file", "symbol", "tf", "bars", "price_scale", "columns"}
         self._by_name = {}       # words of the name without its time frame -> symbol
+        self._scale = {}         # symbol -> price divisor of its first file: one for all its time frames
         self._calendar = {}      # time frame -> time stamps of the first file [ONE-CALENDAR]
         self._real = {}
 
@@ -173,7 +187,7 @@ class PriceFiles:
         named = next((sym for sym, rx in SYMBOL_WORDS if re.search(rx, words)), None)
         own = named is not None and named in self.prices.bars.available and not SHARES.search(words)
         if named is None or named not in self.prices.bars.available:
-            key = re.sub(r"(?<![a-z0-9])(m\d+|h\d+|d1|w1|\d+ ?[a-z]+|daily|hourly)(?![a-z0-9])", "", words).strip()
+            key = " ".join(NOT_NAMES.sub(" ", words).split())      # [ONE-INSTRUMENT]
             if key not in self._by_name:
                 self._by_name[key] = self._next_symbol(words)
             named = self._by_name[key]
@@ -198,6 +212,7 @@ class PriceFiles:
         scale = 1.0
         while not own and len(df) and float(df["close"].iloc[0]) / scale >= 500.0:
             scale *= 10.0
+        scale = 1.0 if own else self._scale.setdefault(named, scale)
         for col in ("open", "high", "low", "close"):
             df[col] = df[col] / scale
         return named, tf, scale, df

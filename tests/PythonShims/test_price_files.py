@@ -153,6 +153,12 @@ def main():
 
         made = got["title"].df["Close"].shift(1).dropna().rolling(1).mean().iloc[20:]
         assert origin(prices.handed, made)["symbol"] == "XAUUSD"
+        names = ("AES_4h", "AES_d", "AES_w", "AES_2019_daily", "2006-day-001", "2006-week-001", "train", "test", "close_data",
+                 "600000", "600001")
+        same = {n: files.bars("in/" + n + ".csv")[:2] for n in names}      # [ONE-INSTRUMENT]
+        assert len({same[n][0] for n in names[:4]}) == 1 and same["AES_d"][1] == "1d" and same["AES_w"][1] == "1w", same
+        assert same["2006-day-001"][0] == same["2006-week-001"][0] and same["2006-week-001"][1] == "1w", same
+        assert same["train"][0] == same["test"][0] == same["close_data"][0] and same["600000"][0] != same["600001"][0], same
         four = got["title"].df["Close"].resample("1h").last().dropna()
         assert origin(prices.handed, four)["symbol"] == "XAUUSD"
         assert origin(prices.handed, np.random.default_rng(3).normal(100, 5, 200)) is None
