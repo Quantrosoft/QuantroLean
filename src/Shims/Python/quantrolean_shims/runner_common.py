@@ -29,6 +29,7 @@
   written by probes/<platform>/real_names.py from the original): a module of it the shim lacks is answered as the
   corpus run of the original answers it - the original's import error where its import fails, else a placeholder
   that gives only the original module's names (any other name raises ImportError as the original does).
+- [QUIET-MODULES] a missing package that only shows, logs or repeats something (quiet.py) answers every use instead of raising.
 - live trading clients (LIVE_CLIENTS: MetaTrader5, ib_insync, alpaca ...): never the installed package, so no corpus
   file reaches a real terminal or account; the strategy gets a placeholder, a library sees ImportError.
 - repository modules (--modules <root> of the workers): <root>/<stem of the corpus file> holds the modules the file
@@ -57,6 +58,7 @@ import re
 import sys
 import types
 
+from quantrolean_shims import quiet
 from quantrolean_shims.readable import readable, readable_modules
 
 
@@ -101,6 +103,7 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         self.file = os.path.abspath(file)
         self.roots = []    # folders of the strategy's own repository modules (add_repo_modules)
         self.used = []
+        self.quiet = []    # [QUIET-MODULES] those that answered every use
         self.real = real or {}   # [REAL-NAMES] module -> {"package", "names"} or {"error", "msg"} of an original
         self.real_tops = {m.split(".")[0] for m in self.real}
 
@@ -147,6 +150,9 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return importlib.util.spec_from_loader(fullname, self, is_package=True)
 
     def create_module(self, spec):
+        if quiet.quiet(spec.name):
+            self.quiet.append(spec.name)
+            return quiet.module(spec.name)
         m = _PlaceholderModule(spec.name)
         entry = self.real.get(spec.name)
         if entry is not None:   # [REAL-NAMES] the original module's names, a package only where it is one
@@ -463,6 +469,9 @@ def daily_equity(stamps, values) -> list:
     """[UTC date, equity at the last step of that day] of an equity series (stamps: datetimes, naive = UTC)"""
     import numpy as np
     import pandas as pd
+    if isinstance(stamps, pd.MultiIndex):       # (symbol, date): the level that holds the dates
+        dates = [i for i, level in enumerate(stamps.levels) if isinstance(level, pd.DatetimeIndex)]
+        stamps = stamps.get_level_values(dates[0] if dates else 0)
     idx = pd.DatetimeIndex(pd.to_datetime(list(stamps) if not hasattr(stamps, "dtype") else stamps))
     if idx.tz is not None:
         idx = idx.tz_convert("UTC").tz_localize(None)
@@ -478,7 +487,11 @@ def flush_equity(run_dir: str, results) -> None:
     ("equity_file")"""
     def write(item, name):
         stamps, values = item.pop("_equity")
-        rows = daily_equity(stamps, values)
+        try:
+            rows = daily_equity(stamps, values)
+        except (TypeError, ValueError) as e:        # bars without dates: the trades are still the run's result
+            item["equity_error"] = f"{type(e).__name__}: {e}"[:200]
+            return
         with open(os.path.join(run_dir, name), "w", encoding="utf-8", newline="") as f:
             f.write("date_utc,equity\n")
             f.writelines(f"{day},{v}\n" for day, v in rows)

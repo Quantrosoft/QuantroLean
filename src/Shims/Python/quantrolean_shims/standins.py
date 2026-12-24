@@ -285,6 +285,11 @@ def ccxt_module(prices: Prices) -> types.ModuleType:
             pass
 
         @staticmethod
+        def parse_timeframe(timeframe):
+            """seconds of a time frame, as ccxt gives them"""
+            return int(timeframe[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000, "y": 31536000}[timeframe[-1]]
+
+        @staticmethod
         def parse8601(s):
             return int(pd.Timestamp(s).tz_localize(None).value // 1_000_000) if s else None
 

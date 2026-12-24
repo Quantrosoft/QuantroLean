@@ -61,6 +61,10 @@ class Function:
                 "output_names": outputs}
 
     @property
+    def input_names(self):
+        return self.info["input_names"]
+
+    @property
     def output_names(self):
         return _api.FUNCS[self.__name][2]
 

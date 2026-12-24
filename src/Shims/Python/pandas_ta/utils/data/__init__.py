@@ -30,5 +30,14 @@ def av(ticker: str, **kwargs):
 
 
 def yf(ticker: str, **kwargs):
-    print("[X] Please install yfinance (pip install yfinance) to use this function.")
-    return None
+    """the bars yfinance has for the ticker, None without yfinance (in the runners its stand-in: corpus bars)"""
+    try:
+        import yfinance
+        ticker_of = yfinance.Ticker
+    except (ImportError, AttributeError):
+        print("[X] Please install yfinance (pip install yfinance) to use this function.")
+        return None
+    asked = {k: kwargs[k] for k in ("start", "end") if kwargs.get(k) is not None}
+    if not asked or kwargs.get("period"):
+        asked["period"] = kwargs.get("period") or "max"
+    return ticker_of(str(ticker).upper()).history(interval=kwargs.get("interval") or "1d", **asked)

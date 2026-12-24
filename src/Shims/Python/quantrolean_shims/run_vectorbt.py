@@ -41,7 +41,7 @@ that is not here with those of the symbol and time frame of its name [PRICE-FILE
 The symbol comes from the words
 of the file, the time frame from an interval the file names (default daily), the last --max-bars bars. Every
 portfolio the script builds with Portfolio.from_signals / from_orders / from_holding is recorded; the first
---max-portfolios are reported, each with its first --max-columns columns: trades, net (final minus initial value),
+--max-portfolios (and at least one of each driven call) are reported, each with its first --max-columns columns: trades, net (final minus initial value),
 equity drawdown (largest fall of the portfolio value from its running peak). Figures are not shown.
 
 A file that builds no portfolio when it runs but defines functions that do (a backtest module of a larger project) is
@@ -49,9 +49,16 @@ driven: each module-level function that builds a portfolio, directly or through 
 called - callers first, at most --max-driven - with its required parameters filled by name from the same corpus bars
 (close / open / high / low / volume / returns, also in Turkish -> that Series; df / data / ohlcv / prices ... or a
 DataFrame annotation -> the OHLCV frame; symbol / ticker -> the symbol, a title / label / name too; start / end ->
-the first / last date; interval / timeframe -> the time frame; initial cash -> 10000; fees / slippage -> 0). A
-function with another required parameter is skipped: the runner invents no strategy values
+the first / last date; interval / timeframe -> the time frame; initial cash -> 10000; fees / slippage -> 0). After the
+functions come the methods of the file's own classes [CLASS-RUNS]; a configuration, a dictionary of settings, the entries and
+exits and the strategies a function wants are taken from the file and its repository [OWN-CONFIG] [OWN-PARAMS] [OWN-SIGNALS]
+[OWN-STRATEGY] (each result names the call that made it, "made_by")
+(quantrolean_shims/plans.py). What needs another value is skipped: the runner invents no strategy values
 (quantrolean_shims/driver.py [FILE-RUNS]).
+
+Clients of brokers, exchanges and data vendors answer with corpus bars too [PRICE-CLIENTS] (quantrolean_shims/clients.py);
+packages that only show, log or repeat something are answered quietly [QUIET-MODULES] (quiet.py); pools of processes run in
+this one [ONE-PROCESS], and arguments a script demands are filled by name [ASKED-ARGS] (oneprocess.py).
 
 Differential test: with the environment variable QL_VBT_REFERENCE set to the site folder of the original vectorbt
 package, that package is imported instead of the shim's, with the same stand-ins and bars; its compiled functions
@@ -107,10 +114,11 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import vectorbt as vbt  # noqa: E402
-from quantrolean_shims import sandbox  # noqa: E402
+from quantrolean_shims import clients, oneprocess, sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
-from quantrolean_shims.driver import arguments, driven_functions  # noqa: E402
+from quantrolean_shims.driver import known_value  # noqa: E402
+from quantrolean_shims.plans import lower_columns, plans  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
@@ -174,6 +182,12 @@ class StandInData:
             return pd.DataFrame({s: df[cols[0]] for s, df in self.data.items()}).rename_axis("symbol", axis=1)
         return tuple(pd.DataFrame({s: df[c] for s, df in self.data.items()}).rename_axis("symbol", axis=1)
                      for c in cols)
+
+    def concat(self, level_name="symbol"):
+        """{column: frame of that column with the symbols beside each other}"""
+        frames = self.data
+        return {c: pd.concat({s: f[c] for s, f in frames.items()}, axis=1, names=[level_name])
+                for c in next(iter(frames.values())).columns}
 
     def update(self, *args, **kwargs):
         return self
@@ -241,6 +255,8 @@ class Recorder:
     def __init__(self):
         self.portfolios: list = []
         self.count = 0
+        self.made_by: dict = {}     # position in portfolios -> the driven call that built it
+        self.most = ARGS.max_portfolios
 
     def install(self):
         for name in BUILDERS:
@@ -249,7 +265,7 @@ class Recorder:
             def wrapped(*args, __real=real, __name=name, **kwargs):
                 pf = __real(*args, **kwargs)
                 self.count += 1
-                if len(self.portfolios) < ARGS.max_portfolios:
+                if len(self.portfolios) < self.most:
                     self.portfolios.append((__name, pf))
                 return pf
 
@@ -293,30 +309,30 @@ def portfolio_result(builder: str, pf) -> dict:
 BUILD_NAMES = {"from_signals", "from_orders", "from_holding"}
 
 
-def drive(mod, prices: "Prices", symbol: str, tf: str, recorder: "Recorder") -> list:
-    """call the file's portfolio functions with corpus data until one builds a portfolio"""
-    report = []
+def drive(mod, prices: "Prices", symbol: str, tf: str, recorder: "Recorder", text: str, modules) -> list:
+    """call the file's portfolio functions and methods with corpus data until one builds a portfolio"""
+    report, tried = [], 0
     frame = prices.frame(symbol)
-    for name, fn in driven_functions(mod, ARGS.file, BUILD_NAMES)[:ARGS.max_driven]:
-        try:
-            kwargs, missing = arguments(fn, frame, symbol, tf)
-        except (TypeError, ValueError):
-            continue
-        if missing:
+    frame.attrs["lower_columns"] = lower_columns(chr(10).join([text, *repo_sources(modules)]))
+    for name, calls, missing in plans(mod, ARGS.file, BUILD_NAMES, frame, symbol, tf, modules, text):
+        if not calls and len(report) < 40:
             report.append({"function": name, "status": "skipped", "missing": missing})
-            continue
-        before = recorder.count
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                fn(**kwargs)
-            report.append({"function": name, "status": "ok", "portfolios": recorder.count - before})
-        except BaseException as e:  # noqa: BLE001 - a failing function is reported, the next one is tried
-            if isinstance(e, KeyboardInterrupt):
-                raise
-            report.append({"function": name, "status": "error", "portfolios": recorder.count - before,
-                           "error": describe_exc(e)})
-        if recorder.count:
+        for label, call in calls:
+            before, held = recorder.count, len(recorder.portfolios)
+            recorder.most = max(ARGS.max_portfolios, held + 1)      # each strategy of the repository has at least one in the report
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    call()
+                report.append({"function": label, "status": "ok", "portfolios": recorder.count - before})
+            except BaseException as e:  # noqa: BLE001 - a failing function is reported, the next one is tried
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                report.append({"function": label, "status": "error", "portfolios": recorder.count - before,
+                               "error": describe_exc(e)})
+            recorder.made_by.update({i: label for i in range(held, len(recorder.portfolios))})
+        tried += bool(calls)
+        if recorder.count or tried >= ARGS.max_driven:
             break
     return report
 
@@ -357,11 +373,14 @@ def main():
     files = PriceFiles(prices, symbols, RUN_DIR, text)
     files.install()  # [PRICE-FILES]
     quiet_figures()
+    oneprocess.install()
     recorder = Recorder()
     recorder.install()
     sandbox.install(RUN_DIR)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
+    oneprocess.fill_argparse(known_value(prices, symbols[0], tf), symbols[0], tf)
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(RUN_DIR) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
@@ -391,20 +410,22 @@ def main():
     if not recorder.count:
         sys.argv = [ARGS.file]
         try:
-            out["driven"] = drive(mod, prices, symbols[0], tf, recorder)
+            out["driven"] = drive(mod, prices, symbols[0], tf, recorder, text, modules)
         finally:
             sys.argv = argv
     results = []
-    for builder, pf in recorder.portfolios:
+    for i, (builder, pf) in enumerate(recorder.portfolios):
         try:
             results.append({"status": "ok", **portfolio_result(builder, pf)})
+            if i in recorder.made_by:
+                results[-1]["made_by"] = recorder.made_by[i]
         except BaseException as e:  # noqa: BLE001
             if isinstance(e, KeyboardInterrupt):
                 raise
             results.append({"status": "error", "builder": builder, "error": describe_exc(e)})
     out["portfolios_built"] = recorder.count
     out["results"] = results
-    out["placeholder_modules"] = finder.used
+    out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     if files.answered:
         out["price_files"] = files.answered
         if not prices.used:     # the bars all came from files: their time frame is the run's

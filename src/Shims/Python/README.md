@@ -248,7 +248,25 @@ These three workers also run what a script does with data it does not have here:
   `main()` the author starts by hand - has its functions called that reach a Cerebro, a Backtest or a Portfolio,
   callers first, with their required parameters filled by name (`quantrolean_shims/driver.py`; the result's `driven`
   lists the calls). When none of them closes a trade, backtrader and backtesting.py files run each Strategy class
-  alone, as before.
+  alone, as before. A parameter named after a decision (`entries`, `signals`, `positions`) never gets prices, whatever its
+  annotation says.
+- [CLASS-RUNS] in a vectorbt file the methods of its own classes that reach a Portfolio come after those functions
+  (`quantrolean_shims/plans.py`): the object is made with the same values, a configuration class or dataclass of the author's with
+  its defaults [OWN-CONFIG], `params` / `config` from the one dictionary of settings the file defines [OWN-PARAMS], `entries`
+  and `exits` from the file's own signal functions, the first four that give them [OWN-SIGNALS]; an engine that takes a
+  strategy object runs with each strategy class of its repository that needs no other value, at most forty, and each result
+  names the call that made it (`made_by`) [OWN-STRATEGY]; the bars have
+  lower-case columns where the file writes them so [COLUMN-CASE]. What needs any other value is skipped and listed with the names
+  it lacks: no strategy value is invented.
+- [PRICE-CLIENTS] the price calls of python-binance, MetaTrader5, openalgo (with its `ta` helpers), alpaca, akshare, tushare,
+  yahoo_fin, openbb, polygon, tvDatafeed and alpha_vantage answer with corpus bars in the shape of the client's documentation
+  (`quantrolean_shims/clients.py`; the result's `price_clients`); their orders and accounts stay placeholders.
+- [QUIET-MODULES] missing packages that only show, log or repeat something (streamlit, plotly, structlog, seaborn, tenacity,
+  retrying, IPython ...) answer every use; a streamlit page runs with the values its widgets start with and with the button pressed
+  that starts the run (`quantrolean_shims/quiet.py`; the result's `quiet_modules`).
+- [ONE-PROCESS] pools of processes run in the worker's own process, and [ASKED-ARGS] command line arguments a script demands are
+  filled by name (symbol, dates, time frame, cash, a price file, an output folder; `quantrolean_shims/oneprocess.py`).
+  Test of these five: `tests/PythonShims/test_class_runs.py`.
 - [AUTHOR-DATES] the dates by which a script cuts its data - a start and an end, a train and a test part - move onto
   the bars it gets, in proportion (`quantrolean_shims/dates.py`; the result's `dates_moved`; test:
   `tests/PythonShims/test_dates.py`).
@@ -327,7 +345,8 @@ of the bot's own repository, other packages) becomes a placeholder, so the class
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
 Clients of live trading terminals, brokers and exchange accounts (`LIVE_CLIENTS` there: MetaTrader5, ib_insync,
 ibapi, alpaca, ctrader_open_api ...) are placeholders even where the package is installed and are never preloaded, so
-no corpus file reaches a real terminal or account; a library importing one sees it as not installed. With
+no corpus file reaches a real terminal or account; a library importing one sees it as not installed (what they answer:
+[PRICE-CLIENTS] above). With
 `--libs <folder>` a folder of extra library packages (pure Python, such as the plotting package the original
 library's own environment has) goes on the search path before preload, so both sides of a comparison have it.
 With `--modules <folder>`, `<folder>/<stem of the file>` holds the modules the file imports from its own repository

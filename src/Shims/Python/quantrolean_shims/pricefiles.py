@@ -108,7 +108,7 @@ CANON = {"open": "open", "o": "open", "openprice": "open", "high": "high", "h": 
          "dateutc": "date", "timeutc": "date", "unnamed0": "date", "unix": "date", "time": "time"}
 DATE_WORDS = ("datetime", "Datetime", "DateTime", "Date", "date", "DATE", "timestamp", "Timestamp", "time", "Time",
               "open_time", "Open time", "Open Time", "opentime", "trade_date", "Gmt time", "Local time", "dt", "ts",
-              "Unnamed: 0", "unix")
+              "Unnamed: 0", "unix", "\u65e5\u671f")
 EXTRA_WORDS = ("Adj Close", "Adj_Close", "adj_close", "AdjClose", "adjclose", "openinterest", "OpenInterest",
                "open_interest", "spread", "tick_volume", "real_volume", "amount", "turnover", "quote_volume", "vwap",
                "symbol", "ticker", "Symbol", "Ticker", "tic")
@@ -366,7 +366,10 @@ class PriceFiles:
                 return flat[:2] if len(flat) > 1 and canon(flat[1]) == "time" else flat[:1]
         if index:
             return index[:1]
-        counts = {w: len(re.findall(r"""['"]%s['"]""" % re.escape(w), text)) for w in DATE_WORDS}
+        # a column the script makes itself out of another one (df["date"] = pd.to_datetime(df["timestamp"])) is not in the file
+        made = {m.group(1) for m in re.finditer(r"""\[['"](\w+)['"]\]\s*=(?!=)([^\n]*)""", text)
+                if m.group(1) not in re.split("[^A-Za-z0-9_]+", m.group(2))}
+        counts = {w: 0 if w in made else len(re.findall(r"""['"]%s['"]""" % re.escape(w), text)) for w in DATE_WORDS}
         best = max(DATE_WORDS, key=lambda w: counts[w])
         return [best if counts[best] else "Date" if title else "date"]
 

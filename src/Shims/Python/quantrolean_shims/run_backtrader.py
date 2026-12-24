@@ -139,7 +139,7 @@ _EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes i
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder, tf_seconds  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
-from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
+from quantrolean_shims.driver import arguments, driven_functions, known_value, share_frame  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin, stated  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
@@ -147,6 +147,7 @@ from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_l
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
+from quantrolean_shims import clients, oneprocess  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS]
 
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims", "yfinance", "ccxt")
@@ -796,6 +797,9 @@ def main():
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
+    oneprocess.install()
+    oneprocess.fill_argparse(known_value(prices, symbols[0], chart_tf or prices.tf), symbols[0], chart_tf or prices.tf)
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
@@ -857,7 +861,7 @@ def main():
         sys.argv = argv
         sys.modules["__main__"] = worker_main
     out["classes_found"] = [c.__name__ for c in classes]
-    out["placeholder_modules"] = finder.used
+    out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     out["symbols"] = symbols[:3]
     if captured:
         cerebro, kwargs = captured[0]

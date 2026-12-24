@@ -146,6 +146,8 @@ _shell = os.system
 def install(run_folder: str) -> None:
     """refuse the actions above from now on; writes stay possible inside run_folder"""
     _state["root"] = os.path.abspath(run_folder)
+    if "numba" in sys.modules:      # @njit(cache=True) in a module of the strategy: its folder is not writable, numba then refuses
+        sys.modules["numba"].config.CACHE_DIR = os.path.join(_state["root"], "numba")
     ct = sys.modules.get("ctypes")
     _state["ctypes_dir"] = os.path.normcase(os.path.dirname(os.path.abspath(ct.__file__))) + os.sep if ct else ""
     _state["native_dirs"] = tuple(os.path.normcase(os.path.dirname(os.path.abspath(m.__file__))) + os.sep
