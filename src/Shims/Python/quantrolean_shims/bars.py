@@ -26,7 +26,12 @@ A bar folder holds `<SYMBOL>_<tf>.csv` (time = candle open in UTC epoch seconds,
 time label, left-closed). Pairs map to symbols by their base currency (`BTC/USDT`, `BTC/USDT:USDT`, `BTCUSDT` ->
 `BTCUSD`), and the names a market has at the usual price sources map to it (`EURUSD=X`, `^GSPC`, `CL=F`, `SLV`)
 [MARKET-NAMES]; a name whose market has no bars here falls back to the run's main symbol. Both the fund of an index or a
-metal (another price level) and a fallback are reported as substituted."""
+metal (another price level) and a fallback are reported as substituted.
+
+[OTHER-FUTURE] With `BarSource.other_future` set (a runner's --other-future, epoch seconds) every bar that ends after that
+moment has another price: mirrored at the open of the first of them, log returns with the sign turned, high and low
+changing places. What may be known at the moment stays as it is - the bars that ended and the open of the running one, in
+every timeframe. A rule that knows only the past does there what it did before."""
 from __future__ import annotations
 
 import json
@@ -96,6 +101,8 @@ def prepare(folder: Path) -> list:
 
 
 class BarSource:
+    other_future = None   # [OTHER-FUTURE]
+
     def __init__(self, folder: Path, main_symbol: str, start_ts: int | None = None, end_ts: int | None = None):
         self.folder = Path(folder)
         self.main = main_symbol
@@ -130,8 +137,14 @@ class BarSource:
                 m &= t >= self.start_ts
             if self.end_ts is not None:
                 m &= t < self.end_ts
-            self._cache[key] = pd.DataFrame({"date": pd.to_datetime(t[m], unit="s", utc=True), "open": z["o"][m],
-                                             "high": z["h"][m], "low": z["l"][m], "close": z["c"][m],
+            o, h, lo, c = z["o"], z["h"], z["l"], z["c"]
+            if self.other_future is not None:
+                i = int(np.searchsorted(t + BASE_TF_S[tf], self.other_future, side="right"))
+                if i < len(t):
+                    k = float(o[i]) ** 2
+                    o, h, lo, c = (np.concatenate((a[:i], k / b[i:])) for a, b in ((o, o), (h, lo), (lo, h), (c, c)))
+            self._cache[key] = pd.DataFrame({"date": pd.to_datetime(t[m], unit="s", utc=True), "open": o[m],
+                                             "high": h[m], "low": lo[m], "close": c[m],
                                              "volume": z["v"][m]})
         return self._cache[key]
 

@@ -104,6 +104,7 @@ ap.add_argument("--equity", action="store_true")
 ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
 ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
 ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
+ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)
 ap.add_argument("--max-driven", type=int, default=4)
 ARGS = ap.parse_args()
 RUN_DIR = os.path.abspath(ARGS.run_dir)
@@ -357,6 +358,7 @@ def main():
     if market or chart_tf:
         out["chart"] = [market, chart_tf]
     tf = chart_tf or timeframe_for(text)
+    BarSource.other_future = ARGS.other_future
     bars = BarSource(Path(ARGS.bars or default_folder()), symbols[0])
     prices = Prices(bars, tf, ARGS.max_bars)
     os.chdir(RUN_DIR)

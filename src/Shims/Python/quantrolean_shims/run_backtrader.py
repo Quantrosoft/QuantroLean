@@ -831,6 +831,7 @@ def main():
         symbols = [market] + [s for s in symbols if s != market]
     if market or chart_tf:
         out["chart"] = [market, chart_tf]
+    BarSource.other_future = ARGS.other_future
     bars = _Bars(Path(ARGS.bars), symbols[0])
     os.chdir(run_dir)
     from quantrolean_shims import lean
@@ -977,5 +978,6 @@ if __name__ == "__main__":
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
+    ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)
     ARGS = ap.parse_args()
     main()

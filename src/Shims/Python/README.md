@@ -257,6 +257,10 @@ These three workers also run what a script does with data it does not have here:
   more without a trade = refused, or an exit signal on the same candle.
 - [NAMED-STRATEGIES] a freqtrade strategy that loads others by name (`StrategyResolver.load_strategy`) gets them from its own file and
   from the module folder of its repository (`--modules`). Test: `tests/PythonShims/test_left_out.py`.
+- [OTHER-FUTURE] `--other-future <epoch seconds>` (backtrader, vectorbt, backtesting.py) gives every bar that ends after that moment
+  another price, mirrored at the open of the first of them; the bars that ended and the open of the running one stay. Set it to the
+  moment of one of a strategy's own entries: whoever decides on what was known enters all the same, a strategy that reads the next
+  bar does not.
 - [LEFT-OUT] a normal run takes the first four strategy classes nobody derives from, or the strategies of the file's own run.
   `--rest` (freqtrade, backtrader, backtesting.py, nautilus) runs what stays behind instead: the classes after the fourth, those the
   file's own run does not use, and whole strategies another class derives from (`quantrolean_shims/leftout.py`; test:

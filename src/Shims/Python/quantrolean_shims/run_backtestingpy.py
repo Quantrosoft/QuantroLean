@@ -304,6 +304,7 @@ def main():
     if market or chart_tf:
         out["chart"] = [market, chart_tf]
     tf = chart_tf or timeframe_for(text)
+    BarSource.other_future = ARGS.other_future
     bars = BarSource(Path(ARGS.bars), symbols[0])
     frame, scale = corpus_frame(bars, symbols[0], tf, ARGS.max_bars)
     info = {"datas": [{"symbol": symbols[0], "tf": tf, "bars": len(frame), "price_scale": scale}]}
@@ -462,5 +463,6 @@ if __name__ == "__main__":
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
     ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
+    ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)
     ARGS = ap.parse_args()
     main()
