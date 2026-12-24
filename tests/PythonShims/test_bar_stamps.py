@@ -35,6 +35,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import lean_bars  # noqa: E402
+import run_lean  # noqa: E402
 from quantrolean_shims.run_backtrader import closed_stamps  # noqa: E402
 
 HOURS = [{"start": "04:00:00", "end": "09:30:00", "state": "premarket"}, {"start": "09:30:00", "end": "16:00:00", "state": "market"},
@@ -92,6 +93,20 @@ def main():
         assert [x[0] for x in got] == [f"{d:%Y%m%d %H:%M}" for d in days["date"]]
         assert np.allclose([float(x[4]) for x in got], days["close"], rtol=1e-9)
         assert [p.name for p in (out / "forex/oanda").iterdir()] == ["daily"]
+        # [ADD-MARKETS] a share of another bars folder, at its own price and under both of its names
+        more = out / "more"
+        more.mkdir()
+        for tf in ("1m", "1h", "1d"):
+            x = bars.frame("", tf)
+            np.savez(more / f"NEW_{tf}.npz", time=((x["date"] - pd.Timestamp(0, tz="UTC")) // pd.Timedelta(seconds=1)).to_numpy(),
+                     **{k[0]: x[k].to_numpy() + (2000 if k != "volume" else 0) for k in ("open", "high", "low", "close", "volume")})
+        (more / "NEW_1m.csv.json").write_text(json.dumps({"symbol": "NEW", "lean": "equity/usa/new,equity/usa/old"}), encoding="utf-8")
+        (out / "corpus_manifest.json").write_text(json.dumps([{"type": "equity", "market": "usa", "ticker": "spy", "from": "US500"}]), encoding="utf-8")
+        lean_bars.add_markets(out, more, 1)
+        for name in ("new", "old"):
+            got = rows(out / f"equity/usa/daily/{name}.zip")
+            assert [x[0] for x in got] == [x[0] for x in daily] and int(got[0][1]) == int(daily[0][1]) + 2000 * 10000, got
+        assert run_lean.corpus_names(str(out), {"old", "spy", "ibm"}) == {"old": "NEW", "spy": "US500"}
 
     low = np.array([100 + k / 48 for k in range(96)])       # the half hours of two days
     assert np.allclose(closed_stamps(np.array([100.0, 101.0]), low, "1d", "30m"), [100 + 47 / 48, 101 + 47 / 48])

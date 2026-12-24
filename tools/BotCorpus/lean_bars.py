@@ -21,7 +21,7 @@
 """Write the corpus bars as a Lean data folder, for tools/LeanCorpus (the Lean algorithms of the bot corpus).
 
     python -I lean_bars.py --out <lean data folder> [--bars <corpus bars folder>] [--lean-data <repo data folder>]
-                           [--equity-days] [--fx-days]
+                           [--equity-days] [--fx-days] [--add <folder> [--procs 4]]
 
 run_lean.py reads the Lean data folder from %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data unless told otherwise.
 
@@ -48,6 +48,11 @@ carries 00:00 UTC of its trading day. Lean hands it over at 00:00 UTC of the nex
 Until 24.12.2026 the corpus cut them at 00:00 UTC (six a week, one of them two hours of a Sunday). --fx-days rewrites only
 these files in a folder that exists.
 
+[ADD-MARKETS] --add writes further markets into a folder that exists: every symbol of another bars folder (the same npz files)
+whose <symbol>_1m.csv.json names its place in Lean ("lean": "equity/usa/aapl", "forex/oanda/usdjpy", "crypto/coinbase/solusd",
+"cfd/oanda/wticousd", several places with commas), at its own prices. A ticker that is there already is left alone.
+corpus_manifest.json names all of them; run_lean.py puts the names of the traded ones into its result ("corpus").
+
 The market-hours and symbol-properties databases are copied from the repository's `data` folder (put there by
 tools/SampleData). A Lean algorithm that adds another ticker of these types gets the bars of the type's corpus ticker
 (LeanCorpus' data provider), so every algorithm of the corpus has prices; the run reports the substitution."""
@@ -59,6 +64,7 @@ import os
 import shutil
 import sys
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +82,7 @@ TICKERS = (("equity", "usa", "spy", "US500", "trade"), ("equity", "usa", "qqq", 
            ("crypto", "coinbase", "btcusd", "BTCUSD", "both"), ("crypto", "coinbase", "ethusd", "ETHUSD", "both"),
            ("cfd", "oanda", "xauusd", "XAUUSD", "quote"), ("cfd", "oanda", "spx500usd", "US500", "quote"),
            ("cfd", "oanda", "nas100usd", "NAS100", "quote"))
+KINDS = {"equity": "trade", "forex": "quote", "crypto": "both", "cfd": "quote"}
 ZONE = {"equity": "America/New_York", "forex": "UTC", "crypto": "UTC", "cfd": "UTC"}
 
 
@@ -146,10 +153,10 @@ def regular_session(minute: pd.DataFrame, out: Path) -> pd.DataFrame:
 
 
 def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str, sym: str, kind: str,
-                 only: str = "") -> dict:
+                 only: str = "", scale: float = 0.0) -> dict:
     zone = ZONE[typ]
     first = float(bars.frame(sym, "1d")["close"].iloc[0])
-    scale = equity_scale(first) if typ == "equity" else 1.0
+    scale = scale or (equity_scale(first) if typ == "equity" else 1.0)
     kinds = ("trade", "quote") if kind == "both" else (kind,)
     if only == "fx-days":       # [NY-DAYS]
         rows = lines(local_frame(bars, sym, "1d", zone, scale), typ, "quote", lambda t: f"{t:%Y%m%d %H:%M}")
@@ -178,6 +185,33 @@ def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str,
             "first": str(minute.index[0]), "last": str(minute.index[-1]), "zone": zone}
 
 
+def add_one(job: tuple) -> dict:
+    out, folder, sym, place = job
+    typ, market, ticker = place.split("/")
+    return write_ticker(Path(out), BarSource(Path(folder), sym), typ, market, ticker, sym, KINDS[typ], scale=1.0)
+
+
+def add_markets(out: Path, folder: Path, procs: int) -> None:
+    """[ADD-MARKETS]"""
+    listed = out / "corpus_manifest.json"
+    manifest = json.loads(listed.read_text(encoding="utf-8"))
+    have = {(m["type"], m["market"], m["ticker"]) for m in manifest}
+    jobs = []
+    for p in sorted(folder.glob("*_1m.csv.json")):
+        side = json.loads(p.read_text(encoding="utf-8"))
+        for place in (side.get("lean") or "").split(","):
+            if place and tuple(place.split("/")) not in have:
+                jobs.append((str(out), str(folder), side["symbol"], place))
+    with ProcessPoolExecutor(procs) as pool:
+        for m in pool.map(add_one, jobs):
+            manifest.append(m)
+            print(f"{m['type']}/{m['market']}/{m['ticker']} from {m['from']}: {m['minute_days']} days", flush=True)
+            tmp = listed.with_suffix(".tmp")
+            tmp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            os.replace(tmp, listed)
+    print(f"{len(jobs)} markets added, the folder holds {len(manifest)}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -185,8 +219,13 @@ def main() -> None:
     ap.add_argument("--lean-data", default=str(REPO / "data"))
     ap.add_argument("--equity-days", action="store_true", help="only the hour and daily files of the equities [EQUITY-DAYS]")
     ap.add_argument("--fx-days", action="store_true", help="only the daily files of forex and cfd [NY-DAYS]")
+    ap.add_argument("--add", help="a bars folder whose markets are written into the existing folder [ADD-MARKETS]")
+    ap.add_argument("--procs", type=int, default=4)
     args = ap.parse_args()
     out = Path(args.out)
+    if args.add:
+        add_markets(out, Path(args.add), args.procs)
+        return
     if args.equity_days or args.fx_days:
         bars = BarSource(Path(args.bars), "US500")
         for t in TICKERS:

@@ -587,7 +587,12 @@ carry its date [EQUITY-DAYS]; a folder written before 24.12.2026 has them one da
 data then read the close of the running day) and gets new ones with `lean_bars.py --out <folder> --equity-days`.
 The daily bars of forex and CFD follow the trading day of the market, which changes at 17:00 New York (gold and the indices
 18:00) [NY-DAYS]; `lean_bars.py --out <folder> --fx-days` writes them anew when the corpus' daily bars changed
-(test: `python -I tests/PythonShims/test_bar_stamps.py`). A C# file is compiled by `LeanCorpus compile`; its file access
+(test: `python -I tests/PythonShims/test_bar_stamps.py`). `lean_bars.py --out <folder> --add <bars folder>` [ADD-MARKETS]
+writes further markets into it: every symbol of a bars folder whose `<symbol>_1m.csv.json` names its place in Lean
+(`"lean": "equity/usa/aapl"`). An algorithm that asks for a ticker the folder lacks gets the bars of the type's corpus ticker,
+as the run's `substituted` says; a ticker with minutes of its own is never mixed with them on the days it lacks [OWN-DATA], and
+a pair, CFD or coin of another market (`binance btcusdt`) reads the folder's own file of it [SAME-MARKET]
+(`tools/LeanCorpus/CorpusDataProvider.cs`). A C# file is compiled by `LeanCorpus compile`; its file access
 (`File`, `Directory`, `FileInfo`, `DirectoryInfo`, `StreamWriter`, `StreamReader`, `FileStream`, `FileSystemWatcher`)
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
 lands below `out_<class>/sandbox_fs` of the run, which starts empty (the result keeps the count and size of the files,

@@ -389,6 +389,13 @@ def sandbox_done(res: dict, sandbox: Path, keep: bool) -> None:
         shutil.rmtree(sandbox, ignore_errors=True)
 
 
+def corpus_names(folder: str, tickers: set) -> dict:
+    """ticker -> the corpus symbol whose bars the data folder holds under it (lean_bars.py's corpus_manifest.json)"""
+    p = Path(folder) / "corpus_manifest.json"
+    listed = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    return {m["ticker"]: m["from"] for m in listed if m["ticker"] in tickers}
+
+
 def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
     """the result of one class from its run folder (Lean's log and result JSON); res holds class, exit, seconds
     and stage = timeout when the run was stopped"""
@@ -416,6 +423,8 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
                                                          "Win Rate", "Compounding Annual Return")}})
         if args.trades:
             res["trade_list"] = [trade_row(t) for t in closed]
+            res["corpus"] = corpus_names(args.lean_data, {str(t[6]).lower() for t in res["trade_list"]}
+                                         | {x.split()[-1] for x in res["substituted"]})
         if getattr(args, "equity", False):
             name = f"equity_{cls}.csv"
             with open(out_dir.parent / name, "w", encoding="utf-8", newline="") as f:

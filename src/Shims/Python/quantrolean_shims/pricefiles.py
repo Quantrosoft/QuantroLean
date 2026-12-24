@@ -56,6 +56,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+from quantrolean_shims.bars import OTHER_NAMES
 from quantrolean_shims.runner_common import FALLBACK_ORDER, SYMBOL_WORDS
 
 EXTENSIONS = (".csv", ".txt", ".tsv", ".gz", ".zip", ".parquet", ".feather", ".pkl", ".pickle")
@@ -84,7 +85,13 @@ STATED = (("XAUUSD", re.compile(r"(?<![a-z0-9])(?:xau(?: ?usd[a-z]?)?|gold)(?![a
           ("ETHUSD", re.compile(r"(?<![a-z0-9])(?:eth|ethereum)(?: ?(?:usd[a-z]?|busd|eur))?(?![a-z])")),
           ("NAS100", re.compile(r"(?<![a-z0-9])(?:nas ?100|us ?100|ustec|ndx|m?nq)(?![a-z])")),
           ("US500", re.compile(r"(?<![a-z0-9])(?:us ?500|sp ?500|spx(?: ?500)?|m?es)(?![a-z])")))
-FUNDS = (("US500", re.compile(r"\b(ivv|voo|vti|vt|iwm|dia|efa|eem|acwi)\b")),
+FUND = re.compile("SPY|VOO|IVV|QQQ|DIA|IWM|GLD|IAU|SLV|USO|UNG")
+QUOTES =("USDT", "BUSD", "USDC", "USD")
+# [SHARE-TICKERS] tickers that are words of file names as well: a share only where the name writes them in capitals (NOW_1d.csv)
+SHARE_WORDS = frozenset("ARE BALL CAT COST DAY DOC DOW FAST GEN HAS ICE KEY KEYS LEN LIN LOW MAR MET NOW PEG POOL TAP TECH TEL WELL".split())
+FUNDS = (("US2000", re.compile(r"iwm")), ("US30", re.compile(r"dia")), ("XAGUSD", re.compile(r"slv")),
+         ("SPOTCRUDE", re.compile(r"uso")), ("NATGAS", re.compile(r"ung")),
+         ("US500", re.compile(r"\b(ivv|voo|vti|vt|iwm|dia|efa|eem|acwi)\b")),
          ("XAUUSD", re.compile(r"\b(iau|gdx|slv)\b")))
 CANON = {"open": "open", "o": "open", "openprice": "open", "high": "high", "h": "high", "highprice": "high",
          "max": "high", "low": "low", "l": "low", "lowprice": "low", "min": "low", "close": "close", "c": "close",
@@ -123,13 +130,17 @@ def canon(name) -> str:
     return CANON.get(re.sub(r"[^a-z0-9]", "", str(name).lower()), "")
 
 
-def _words(path: str) -> str:
-    """a file name (and its folder) as words: XAUUSD_M15.csv -> 'xauusd m15'"""
+def _written(path: str) -> str:
+    """a file name as words, letters as written: XAUUSD_M15.csv -> 'XAUUSD M15'"""
     stem = os.path.basename(str(path).split("?")[0].replace("\\", "/").rstrip("/"))
     for ext in EXTENSIONS + EXTENSIONS:
         if stem.lower().endswith(ext):
             stem = stem[:-len(ext)]
-    return re.sub(r"[^A-Za-z0-9]+", " ", stem).strip().lower()
+    return re.sub(r"[^A-Za-z0-9]+", " ", stem).strip()
+
+
+def _words(path: str) -> str:
+    return _written(path).lower()
 
 
 def timeframe_of(words: str) -> str | None:
@@ -165,14 +176,21 @@ def timeframe_of(words: str) -> str | None:
     return "1" + m.group(1) if m else None
 
 
-def market_in(words: str, available) -> str | None:
-    """[NAMED-FEED] the market a file name states itself, when its bars are here: a corpus market by its usual words, any
-    symbol of the bars folder by its own name (USDJPY, 'usd jpy', AAPL, SOLUSDT -> SOLUSD)"""
+def market_in(written: str, available) -> str | None:
+    """[NAMED-FEED] the market a file name (_written) states itself, when its bars are here: a corpus market by its usual words,
+    any symbol of the bars folder by its own name (USDJPY, 'usd jpy', AAPL, SOLUSDT and 'DOGE USDT' [QUOTE-WORD] -> SOLUSD,
+    DOGEUSD). A ticker of two letters or one of SHARE_WORDS counts in capitals only, "ALL" never"""
+    words = written.lower()
     parts = words.upper().split()
-    for name in parts + [a + b for a, b in zip(parts, parts[1:]) if len(a) == len(b) == 3]:
+    pairs = [a + b for a, b in zip(parts, parts[1:]) if len(a) == len(b) == 3 or b in QUOTES]
+    for name in parts + pairs:
         coin = next((name[:-len(q)] + "USD" for q in ("USDT", "BUSD", "USDC") if name.endswith(q)), name)
-        if len(name) > 2 and coin in available:
+        if coin in available and name != "ALL" and (len(name) > 2 and name not in SHARE_WORDS
+                                                    or len(name) > 1 and name in written.split() and name not in OTHER_NAMES):
             return coin
+    for name in written.split():        # another name of a market, in capitals: DAX, GC, CL (a fund's price is a share's: _next_symbol)
+        if OTHER_NAMES.get(name) in available and not FUND.fullmatch(name):
+            return OTHER_NAMES[name]
     sym = next((s for s, rx in STATED if rx.search(words)), None)
     return sym if sym in available and not SHARES.search(words) else None
 
@@ -182,7 +200,7 @@ def stated(path, available) -> tuple:
     when it names the market itself and its bars are here, a time frame only of a file (a ticker has none)"""
     words = _words(path)
     is_file = str(path).split("?")[0].lower().endswith(EXTENSIONS)
-    return market_in(words, available), (timeframe_of(words) if is_file else None)
+    return market_in(_written(path), available), (timeframe_of(words) if is_file else None)
 
 
 class PriceFiles:
@@ -215,7 +233,7 @@ class PriceFiles:
         words = _words(path)
         folder = re.sub(r"[^A-Za-z0-9]+", " ", os.path.basename(os.path.dirname(str(path).replace("\\", "/")))).lower()
         tf = timeframe_of(words) or timeframe_of(folder) or self.prices.tf
-        named = market_in(words, self.prices.bars.available)
+        named = market_in(_written(path), self.prices.bars.available)
         own = named is not None
         if named is None:
             named = next((sym for sym, rx in SYMBOL_WORDS if re.search(rx, words)), None)

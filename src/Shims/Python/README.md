@@ -216,7 +216,9 @@ the Cerebro it runs, replacing its data sources, or runs each Strategy class of 
 gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
 same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]; its `p.fromdate` and `p.todate`
 are the days of the bars it got, [FEED-DATES]; a data source of the file's own Cerebro that names its market or its
-time frame - `XAUUSD_5m_5Yea.csv`, `BTC-USD` - gets the bars it names, a named market undivided, [NAMED-FEED]; `--charts <csv>`
+time frame - `XAUUSD_5m_5Yea.csv`, `BTC-USD`, `SOL_USDT_5m.csv` [QUOTE-WORD] - gets the bars it names, a named market
+undivided, [NAMED-FEED]; a share's ticker of two letters or one that is a word as well (KO, NOW) counts in a file name only
+in capitals, [SHARE-TICKERS]; `--charts <csv>`
 (`stem;symbol;timeframe`, also of the `backtesting.py` and `vectorbt` workers) names the market and the time frame a file
 is meant for: a class that runs alone and a price file whose name states nothing get those bars instead of 1-hour or
 daily ones, while a download without an interval stays daily as at its source, [OWN-CHART]; `--safediv` gives RSI and

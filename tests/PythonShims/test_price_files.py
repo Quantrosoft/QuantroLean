@@ -110,8 +110,15 @@ def main():
     assert stated("GBPUSD_H1.csv", have - {"GBPUSD"}) == (None, "1h")
     wide = have | {"USDJPY", "AAPL", "SOLUSD", "XAGUSD", "US30", "SPOTCRUDE"}
     for name, want in (("USDJPY_5m_5Yea.csv", ("USDJPY", "5m")), ("usd-jpy daily.csv", ("USDJPY", "1d")),
-                       ("AAPL.csv", ("AAPL", None)), ("SOLUSDT-1h.csv", ("SOLUSD", "1h")), ("MSFT_1d.csv", (None, "1d"))):
+                       ("AAPL.csv", ("AAPL", None)), ("SOLUSDT-1h.csv", ("SOLUSD", "1h")), ("MSFT_1d.csv", (None, "1d")),
+                       ("SOL_USDT_PERP_5m.csv", ("SOLUSD", "5m")), ("data/SOL-USD_1h.pkl", ("SOLUSD", "1h")),
+                       ("DOGE_USDT_4h_20170817.pkl", (None, "4h"))):
         assert stated(name, wide) == want, (name, stated(name, wide))
+    shares = wide | {"KO", "NOW", "ALL", "MA", "ES", "LOW"}     # [SHARE-TICKERS]
+    for name, want in (("daily-KO.csv", "KO"), ("ko_1h.csv", None), ("NOW_1d.csv", "NOW"), ("run_now.csv", None), ("ALL_1d.csv", None),
+                       ("ma_1h.csv", None), ("MA.csv", "MA"), ("futures_ES_daily.csv", "US500"), ("low.parquet", None),
+                       ("CL_1h.csv", "SPOTCRUDE"), ("cl_1h.csv", None), ("SLV.csv", None), ("AAPL_SLV.csv", "AAPL")):
+        assert stated(name, shares)[0] == want, (name, stated(name, shares))
     for name, want in (("EURUSD=X", "EURUSD"), ("JPY=X", "USDJPY"), ("^GSPC", "US500"), ("SPY", "US500"), ("CL=F", "SPOTCRUDE"),
                        ("SLV", "XAGUSD"), ("ES=F", "US500"), ("MSFT", None), ("CHF=X", None), ("aapl", "AAPL")):
         assert market_name(name, wide) == want, (name, market_name(name, wide))
