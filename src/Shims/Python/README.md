@@ -253,7 +253,10 @@ These three workers also run what a script does with data it does not have here:
 - [CLASS-RUNS] in a vectorbt file the methods of its own classes that reach a Portfolio come after those functions
   (`quantrolean_shims/plans.py`): the object is made with the same values, a configuration class or dataclass of the author's with
   its defaults [OWN-CONFIG], `params` / `config` from the one dictionary of settings the file defines [OWN-PARAMS], `entries`
-  and `exits` from the file's own signal functions, the first four that give them [OWN-SIGNALS]; an engine that takes a
+  and `exits` from the file's own signal functions, the first four that give them [OWN-SIGNALS], or else from the strategy
+  modules of its repository [REPO-SIGNALS]; settings that are only read with a default (`params.get("fast", 20)`) are an
+  empty dictionary [OWN-DEFAULTS]; a function that takes the name of a strategy runs with each name the file knows
+  [EACH-CHOICE], one that takes a signal function with each of the file's [OWN-FUNCTIONS]; an engine that takes a
   strategy object runs with each strategy class of its repository that needs no other value, at most forty, and each result
   names the call that made it (`made_by`) [OWN-STRATEGY]; the bars have
   lower-case columns where the file writes them so [COLUMN-CASE]. What needs any other value is skipped and listed with the names

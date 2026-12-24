@@ -26,22 +26,34 @@ driver.arg_value knows by name (bars, symbol, dates, cash, no costs); what only 
               concrete child in the file) gets an object of it, made the same way;
 [OWN-PARAMS]  params / config / settings without a value get the dictionary of that kind the class or the file defines
               (DEFAULT_PARAMS, self.PARAMS_DEFAULT, CONFIG) when there is exactly one;
+[OWN-DEFAULTS] without one, an empty dictionary where the function (or the class) reads every setting with a default of its own
+              (params.get("fast", 20)) or hands them on by name (**params): what runs are the author's defaults;
 [OWN-SIGNALS] entries and exits (or a frame / series of signals) come from the file's own signal functions, one run for each of the
               first four: functions or methods named after signals or strategies that build no portfolio themselves and give a
-              pair of series, or a frame or dictionary with such columns.
+              pair of series, or a frame, a dictionary or an object with such columns.
+[REPO-SIGNALS] where the file has none, they come from the strategy modules of its repository: the signal methods of each class made with
+              its own defaults, and signal functions, one run for each of at most forty that give a pair of series or a frame of
+              the bars' length with a column of signals.
 [OWN-STRATEGY] an engine that takes a strategy (strategy, strategy_class) runs with each concrete strategy class of the file and of the
               modules of its repository: those derived from the class the parameter is annotated with, or, without one, those that
               have every method the file calls on it; each made with its own defaults, at most forty.
+[EACH-CHOICE]  a function that takes the name of a strategy (strategy, strategy_name, strategy_type, signal_type) runs once with each name
+              the file compares it with (strategy_name == "donchian") or looks it up under (STRATEGIES[strategy_name]);
+[OWN-FUNCTIONS] one that takes a signal function (strategy_func, signal_fn) runs with each signal function of the file, or else of the
+              repository's strategy modules, that gives signals for the bars.
 A function that needs anything else is skipped with the names it lacks: no strategy value is invented."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import enum
 import importlib
+import importlib.util
 import inspect
 import os
 import re
 import sys
+import textwrap
 import types
 
 import numpy as np
@@ -65,6 +77,10 @@ SEARCH = re.compile(r"optim|grid|walk|sweep|sensitiv|monte|plot|compar|report|_a
 RESULT_HEAD = 4
 STRATEGY_ARG = re.compile(r"_?strat(?:egy)?(?:_?(?:instance|obj|object|class|cls|type))?", re.I)
 MOST_STRATEGIES = 40
+MAKER_ARG = re.compile(r"(?:strat(?:egy)?|signals?|entry)_?(?:func|fn|function|callable|generator|factory)", re.I)
+CHOICE_ARG = re.compile(r"_?strat(?:egy)?(?:_?(?:name|type|id|key|kind))?|signal_type", re.I)
+NO_MAKER = re.compile(r"optim|grid|walk|sweep|plot|compar|report|_all|load|save|send|store|publish|fetch|regist|describe|valid|count|list|summar", re.I)
+SIGNAL_COLUMN = re.compile(r"(?:^|_)(?:signals?|entry|entries|exits?|buys?|sells?|positions?|long|short)(?:_|$)", re.I)
 LIBRARY_ROOTS = (sys.base_prefix, sys.prefix, os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -117,8 +133,34 @@ def building_methods(mod, file: str, build_names: set) -> list:
     return [(c, order) for c, order, _ in sorted(found, key=lambda x: x[0] in used)]
 
 
-def repo_classes(folder, package: str) -> list:
-    """the classes of the repository modules that hold strategies (by the name of the module or of a class in it); package: the
+def reads_defaults(fn, name: str) -> bool:
+    """[OWN-DEFAULTS] is every setting of the dictionary `name` read with a default: only x.get(key, default), at least once, never
+    x[key], x.get(key) or x.key (x = the parameter, or the attribute of that name a constructor keeps it in)"""
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    except (OSError, TypeError, SyntaxError, ValueError):
+        return False
+    names = {name, "_" + name}
+
+    def is_it(node) -> bool:
+        return isinstance(node, ast.Name) and node.id == name or isinstance(node, ast.Attribute) and node.attr in names \
+            and isinstance(node.value, ast.Name) and node.value.id == "self"
+    calls = {id(n.func): n for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    good = sum(k.arg is None and is_it(k.value) for n in calls.values() for k in n.keywords)
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Subscript) and is_it(n.value) and isinstance(n.ctx, ast.Load):
+            return False
+        if isinstance(n, ast.Attribute) and is_it(n.value):
+            call = calls.get(id(n))
+            if n.attr == "get" and call is not None and len(call.args) + len(call.keywords) == 2:
+                good += 1
+            elif n.attr not in ("copy", "items", "update", "keys", "setdefault"):
+                return False
+    return good > 0
+
+
+def strategy_modules(folder, package: str) -> list:
+    """the repository modules that hold strategies (by the name of the module or of a class in it); package: the
     synthetic package of a file with relative imports, whose upper folders lie in _ql_up<n> (runner_common.own_package)"""
     out = []
     for base, _dirs, files in sorted(os.walk(folder)) if folder else ():
@@ -129,19 +171,85 @@ def repo_classes(folder, package: str) -> list:
                 continue
             with open(path, encoding="utf-8-sig", errors="replace") as s:
                 text = s.read()
-            if "class " not in text or not (re.search("strateg", "/".join(parts), re.I) or re.search(r"class [A-Za-z0-9_]*Strateg", text)):
+            if "def " not in text or not (re.search("strateg|signal", "/".join(parts), re.I) or re.search(r"class [A-Za-z0-9_]*Strateg", text)):
                 continue
             up = re.fullmatch(r"_ql_up([0-9]+)", parts[0])
             if up:
                 parts = package.split(".")[:-int(up[1])] + parts[1:]
             try:
-                m = importlib.import_module(".".join(parts))
+                if all(p.isidentifier() for p in parts):
+                    m = importlib.import_module(".".join(parts))
+                else:       # strategies/007-donchian/strategy.py
+                    name = re.sub("[^A-Za-z0-9_]", "_", "_ql_" + "_".join(parts))
+                    spec = importlib.util.spec_from_file_location(name, path)
+                    m = sys.modules[name] = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(m)
             except BaseException as e:      # noqa: BLE001 - a module that does not load gives no strategies
                 if isinstance(e, KeyboardInterrupt):
                     raise
                 continue
-            out += [c for n, c in vars(m).items() if isinstance(c, type) and c.__module__ == m.__name__ and c.__name__ == n]
+            out.append(m)
     return out
+
+
+def repo_classes(modules: list) -> list:
+    """the classes those modules define themselves"""
+    return [c for m in modules for n, c in vars(m).items() if isinstance(c, type) and c.__module__ == m.__name__ and c.__name__ == n]
+
+
+def choices(mod, text: str, name: str) -> list:
+    """[EACH-CHOICE] the names the file compares `name` with, or finds it under in a dictionary of its own, in their order"""
+    out = []
+
+    def add(node):
+        for c in node.elts if isinstance(node, (ast.Tuple, ast.List, ast.Set)) else [node]:
+            if isinstance(c, ast.Constant) and isinstance(c.value, str) and c.value:
+                out.append(c.value)
+
+    def table(node):
+        """a dictionary the module or one of its classes holds under that name"""
+        key = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+        for place in (mod, *own_classes(mod).values()) if key else ():
+            d = vars(place).get(key)
+            if isinstance(d, dict) and d and all(isinstance(k, str) for k in d):
+                out.extend(d)
+                return
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+
+    called = {}         # the parameters of the file's functions: a name handed on may have another name there
+    for f in ast.walk(tree):
+        if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            called[f.name] = [a.arg for a in f.args.posonlyargs + f.args.args if a.arg not in ("self", "cls")]
+    names, before = {name}, 0
+    while len(names) > before:
+        before = len(names)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call):
+                args = called.get(n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else "", [])
+                names |= {args[i] for i, a in enumerate(n.args[:len(args)]) if isinstance(a, ast.Name) and a.id in names}
+                names |= {k.arg for k in n.keywords if k.arg in args and isinstance(k.value, ast.Name) and k.value.id in names}
+
+    def bare(node):
+        """strategy_name.lower() is strategy_name"""
+        while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("lower", "upper", "strip"):
+            node = node.func.value
+        return isinstance(node, ast.Name) and node.id in names
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Compare) and bare(n.left) and len(n.ops) == 1 and isinstance(n.ops[0], (ast.Eq, ast.In)):
+            add(n.comparators[0]) if not isinstance(n.comparators[0], (ast.Name, ast.Attribute)) else table(n.comparators[0])
+        elif isinstance(n, ast.Subscript) and bare(n.slice):
+            table(n.value)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and n.args and bare(n.args[0]):
+            table(n.func.value)
+        elif isinstance(n, ast.Match) and bare(n.subject):
+            for c in n.cases:
+                for p in c.pattern.patterns if isinstance(c.pattern, ast.MatchOr) else [c.pattern]:
+                    if isinstance(p, ast.MatchValue):
+                        add(p.value)
+    return list(dict.fromkeys(out))
 
 
 class Filler:
@@ -149,10 +257,26 @@ class Filler:
 
     def __init__(self, mod, frame: pd.DataFrame, symbol: str, tf: str, folder=None, text: str = ""):
         self.mod, self.frame, self.symbol, self.tf, self.folder, self.text = mod, frame, symbol, tf, folder, text
-        self.classes = None
+        self.classes = self.modules = None
+
+    def repository(self) -> list:
+        if self.modules is None:
+            self.modules = strategy_modules(self.folder, self.mod.__package__ or "")
+        return self.modules
 
     def strategies(self, fn, missing: list) -> tuple:
         """[OWN-STRATEGY] (the parameter that takes a strategy, [(class name, what makes the value)]) when it is all that is missing"""
+        if len(missing) == 1 and CHOICE_ARG.fullmatch(missing[0]):     # [EACH-CHOICE]
+            names = choices(self.mod, self.text, missing[0])
+            if names:
+                return missing[0], [(c, lambda c=c: c) for c in names[:MOST_STRATEGIES]]
+        if not missing:         # a name with a default: the other names the file knows run after it
+            for prm in inspect.signature(fn).parameters.values():
+                if CHOICE_ARG.fullmatch(prm.name) and isinstance(prm.default, str):
+                    names = choices(self.mod, self.text, prm.name)
+                    if prm.default in names and len(names) > 1:
+                        return prm.name, [(c, lambda c=c: c) for c in sorted(names, key=lambda c: c != prm.default)[:MOST_STRATEGIES]]
+            return None, []
         if len(missing) != 1 or not STRATEGY_ARG.fullmatch(missing[0]):
             return None, []
         prm = inspect.signature(fn).parameters[missing[0]]
@@ -163,7 +287,7 @@ class Filler:
         if base is None and note in ("str", "<class 'str'>", "dict", "<class 'dict'>"):
             return None, []
         if self.classes is None:
-            self.classes = list(own_classes(self.mod).values()) + repo_classes(self.folder, self.mod.__package__ or "")
+            self.classes = list(own_classes(self.mod).values()) + repo_classes(self.repository())
         called = set(re.findall(rf"(?<![A-Za-z0-9_]){re.escape(prm.name)}[.]([A-Za-z0-9_]+)[(]", self.text))
         as_class = bool(re.search("class|cls|type", prm.name, re.I)) or note.lower().startswith(("type[", "typing.type["))
         out = []
@@ -217,7 +341,7 @@ class Filler:
                 return dict(values[0])
         return MISSING
 
-    def value(self, prm, owner=None, depth: int = 0):
+    def value(self, prm, owner=None, depth: int = 0, fn=None):
         name, note = prm.name.lower(), str(prm.annotation)
         cls = None if STRATEGY_ARG.fullmatch(name) else self.class_of(prm.annotation)
         if cls is not None and depth < 3:
@@ -227,12 +351,13 @@ class Filler:
         if name in FRAMES_ARGS or ("ict[" in note and "DataFrame" in note):
             return {self.symbol: handed(self.frame)}
         if PARAMS_ARG.fullmatch(name):
-            return self.settings(owner)
+            found = self.settings(owner)
+            return {} if found is MISSING and fn is not None and reads_defaults(fn, prm.name) else found
         return MISSING
 
     def arguments(self, fn, owner=None, depth: int = 0) -> tuple:
         """(keyword arguments, names of the required parameters without a value)"""
-        return arguments(fn, self.frame, self.symbol, self.tf, more=lambda prm: self.value(prm, owner, depth))
+        return arguments(fn, self.frame, self.symbol, self.tf, more=lambda prm: self.value(prm, owner, depth, fn))
 
 
 def _is_flags(x, n: int) -> bool:
@@ -248,14 +373,24 @@ def _is_flags(x, n: int) -> bool:
         return False
 
 
+def _plain(made):
+    """an object that holds series (a dataclass or named tuple with entries and exits) as a dictionary, anything else as it is"""
+    if hasattr(made, "_asdict"):
+        return made._asdict()
+    if made is None or isinstance(made, (pd.Series, pd.DataFrame, np.ndarray, tuple, list, dict, str, type)) or not hasattr(made, "__dict__"):
+        return made
+    held = {k: v for k, v in vars(made).items() if isinstance(v, (pd.Series, np.ndarray))}
+    return held or made
+
+
 def _signals(made, need: list, n: int):
     """the needed signal arguments out of what a signal function gave, None when it does not hold them"""
-    out = {}
+    out, whole, made = {}, made, _plain(made)
     for name in need:
         low = name.lower()
         if low in WHOLE:
             if isinstance(made, (pd.DataFrame, dict)) or _is_flags(made, n):
-                out[name] = made
+                out[name] = whole
             continue
         side = next((i for i, words in enumerate(SIDES) if low in words), None)
         if side is None:
@@ -280,6 +415,61 @@ def signal_makers(mod, build_names: set, file: str, owner=None) -> list:
     out += [(n, f) for n, f in vars(mod).items() if isinstance(f, types.FunctionType) and f.__module__ == mod.__name__
             and MAKER.search(n) and n not in reach]
     return out
+
+
+def repo_makers(fill, build_names: set, modules=None):
+    """[REPO-SIGNALS] (label, callable, its object) of the signal methods and functions of the repository's strategy modules"""
+    modules = fill.repository() if modules is None else modules
+    for m in modules:
+        for n, f in list(vars(m).items()):
+            if isinstance(f, types.FunctionType) and f.__module__ == m.__name__ and not n.startswith("_") and MAKER.search(n) \
+                    and not NO_MAKER.search(n) and not _code_names(f.__code__) & build_names:
+                yield n, f, m
+    for c in repo_classes(modules):
+        if inspect.isabstract(c) or issubclass(c, (enum.Enum, BaseException)):
+            continue
+        names = [n for n in dir(c) if not n.startswith("_") and MAKER.search(n) and not NO_MAKER.search(n) and callable(getattr(c, n, None))]
+        if not names:
+            continue
+        try:
+            kwargs, lacks = fill.arguments(c)
+            obj = None if lacks else c(**kwargs)
+        except Exception:           # noqa: BLE001 - a class that cannot be made gives no signals
+            continue
+        for n in names if obj is not None else ():
+            yield f"{c.__name__}.{n}", getattr(obj, n), obj
+
+
+def signal_functions(fill, mod, build_names: set, file: str, owner) -> list:
+    """[OWN-FUNCTIONS] (name, what gives the function) of the signal functions that give signals for the bars: the file's, else the repository's"""
+    out = []
+    for makers in (lambda: ((n, f, owner) for n, f in signal_makers(mod, build_names, file, owner)),
+                   lambda: repo_makers(fill, build_names, [mod]), lambda: repo_makers(fill, build_names)):
+        for name, make, obj in makers():
+            try:
+                args, lacks = fill.arguments(make, obj)
+                if not lacks and any(isinstance(v, (pd.DataFrame, pd.Series)) for v in args.values()) and signal_frame(_run(make, args), fill.frame):
+                    out.append((name, lambda make=make: make))
+            except Exception:       # noqa: BLE001 - a function that fails gives no run
+                continue
+            if len(out) == MOST_STRATEGIES:
+                break
+        if out:
+            break
+    return out
+
+
+def signal_frame(made, frame: pd.DataFrame) -> bool:
+    """is it a pair of series, a series or a frame of the bars' length with a column of signals the bars do not have"""
+    made = _plain(made)
+    if isinstance(made, tuple):
+        return len(made) > 1 and all(_is_flags(x, len(frame)) for x in made[:2])
+    if isinstance(made, dict):
+        return any(SIGNAL_COLUMN.search(str(k)) and _is_flags(v, len(frame)) for k, v in made.items())
+    if isinstance(made, pd.DataFrame):
+        have = {str(c).lower() for c in frame.columns}
+        return len(made) == len(frame) and any(SIGNAL_COLUMN.search(str(c)) and str(c).lower() not in have for c in made.columns)
+    return isinstance(made, pd.Series) and _is_flags(made, len(frame))
 
 
 def _run(fn, kwargs: dict):
@@ -310,6 +500,19 @@ def plans(mod, file: str, build_names: set, frame: pd.DataFrame, symbol: str, tf
                 calls.append((f"{name} <- {made_by}", lambda got=got: _run(fn, {**kwargs, **got})))
             if len(calls) == RESULT_HEAD:
                 break
+        for made_by, make, obj in repo_makers(fill, build_names) if not calls else ():      # [REPO-SIGNALS]
+            try:
+                args, lacks = fill.arguments(make, obj)
+                if lacks or not any(isinstance(v, (pd.DataFrame, pd.Series)) for v in args.values()):       # it must read the bars
+                    continue
+                made = _run(make, args)
+                got = _signals(made, missing, len(frame)) if signal_frame(made, frame) else None
+            except Exception:       # noqa: BLE001 - as above
+                continue
+            if got is not None:
+                calls.append((f"{name} <- {made_by}", lambda got=got: _run(fn, {**kwargs, **got})))
+            if len(calls) == MOST_STRATEGIES:
+                break
         return calls
 
     def plan(name, fn, owner=None):
@@ -320,6 +523,8 @@ def plans(mod, file: str, build_names: set, frame: pd.DataFrame, symbol: str, tf
         except Exception as e:      # noqa: BLE001 - a configuration of the file that cannot be made is this function's failure
             return name, [(name, lambda e=e: _raise(e))], []
         prm, made = fill.strategies(fn, missing)
+        if len(missing) == 1 and MAKER_ARG.fullmatch(missing[0]):       # [OWN-FUNCTIONS]
+            prm, made = missing[0], signal_functions(fill, mod, build_names, file, owner)
         calls = [(f"{name} <- {label}", lambda make=make: _run(fn, {**kwargs, prm: make()})) for label, make in made]
         calls = calls or with_signals(name, fn, kwargs, missing, owner)
         if calls:

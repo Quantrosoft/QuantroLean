@@ -51,7 +51,8 @@ TF_ARGS = {"interval", "timeframe", "tf", "freq", "granularity"}
 TITLE_ARGS = {"title", "label", "name", "baslik", "tag"}
 CASH_ARGS = {"init_cash", "initial_cash", "cash", "capital", "initial_capital", "starting_cash", "start_cash",
              "startcash", "initial_balance"}
-COST_ARGS = {"fees", "fee", "fee_rate", "commission", "slippage", "slippage_fraction", "fixed_fees", "comm"}
+COST_ARGS = {"fees", "fee", "fee_rate", "commission", "slippage", "slippage_fraction", "fixed_fees", "comm", "fee_bps",
+             "slippage_bps", "fees_bps", "commission_bps", "commission_rate", "fee_pct", "slippage_pct", "commission_pct"}
 STRATEGY_ARGS = {"strategy", "strategy_class", "strategy_cls", "strat", "strat_class", "strategyclass", "cls"}
 DECIDED = re.compile(r"(?:^|_)(?:entry|entries|exits?|signals?|sig|buys?|sells?|positions?|weights?|orders?|trades?)(?:_|$)")
 MISSING = object()

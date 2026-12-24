@@ -111,6 +111,73 @@ def run_backtest(strategy: BaseStrategy, df: pd.DataFrame):
     entries, exits = strategy.generate_signals(df)
     return vbt.Portfolio.from_signals(df["close"], entries, exits)
 """
+RULES = """import dataclasses
+import pandas as pd
+
+
+@dataclasses.dataclass
+class Decisions:
+    entries: pd.Series
+    exits: pd.Series
+    direction: str = "long"
+
+
+def cross_signals(df, params: dict):
+    fast, slow = df["close"].rolling(params.get("fast", 5)).mean(), df["close"].rolling(int(params.get("slow", 20))).mean()
+    return Decisions(fast > slow, fast < slow)
+
+
+def threshold_signals(df, params: dict):
+    return df["close"] > params["level"], df["close"] < params["level"]
+
+
+def signal_count(df):
+    raise RuntimeError("no rule")
+"""
+WANTS_SIGNALS = HEAD + """
+
+def run_backtest(df: pd.DataFrame, entries: pd.Series, exits: pd.Series):
+    return vbt.Portfolio.from_signals(df["close"], entries, exits)
+"""
+BY_NAME = HEAD + """
+
+class Rules:
+    @staticmethod
+    def cross(df):
+        fast, slow = df["close"].rolling(5).mean(), df["close"].rolling(20).mean()
+        return fast > slow, fast < slow
+
+    @staticmethod
+    def reverse(df):
+        return Rules.cross(df)[::-1]
+
+
+MAP = {"cross": Rules.cross, "reverse": Rules.reverse}
+
+
+def signals_of(name, df):
+    if name not in MAP:
+        raise KeyError(name)
+    return MAP.get(name)(df)
+
+
+def run_backtest(df, strategy_name: str):
+    entries, exits = signals_of(strategy_name, df)
+    return vbt.Portfolio.from_signals(df["close"], entries, exits)
+"""
+BY_FUNCTION = HEAD + """
+
+class Rules:
+    @staticmethod
+    def cross_strategy(df):
+        fast, slow = df["close"].rolling(5).mean(), df["close"].rolling(20).mean()
+        return fast > slow, fast < slow
+
+
+def run_backtest(df, strategy_func):
+    entries, exits = strategy_func(df)
+    return vbt.Portfolio.from_signals(df["close"], entries, exits)
+"""
 SIGNALS = HEAD + """DEFAULT_PARAMS = {"n": 10}
 
 
@@ -320,6 +387,14 @@ def own_strategies(t: Path, bars: Path):
         assert [d["function"] for d in res["driven"]] == want, res["driven"]
         assert [r["made_by"] for r in res["results"]] == want, res["results"]
         assert res["results"][0]["columns"][0]["trades"] > 0, res["results"]
+    (folder / "rules.py").write_text(RULES, encoding="utf-8")
+    for text, calls in ((WANTS_SIGNALS, ["cross_signals", "Cross.generate_signals", "Reverse.generate_signals"]),       # [REPO-SIGNALS] [OWN-DEFAULTS]
+                        (BY_NAME, ["cross", "reverse"]),                                 # [EACH-CHOICE]
+                        (BY_FUNCTION, ["Rules.cross_strategy"])):                         # [OWN-FUNCTIONS]
+        res = result("run_vectorbt.py", t, bars, text, "--modules", str(t / "modules"))
+        got = [d["function"].partition(" <- ")[2] for d in res["driven"]]
+        assert sorted(got) == sorted(calls), got
+        assert all(r["columns"][0]["trades"] > 0 for r in res["results"]), res["results"]
 
 
 def main():
