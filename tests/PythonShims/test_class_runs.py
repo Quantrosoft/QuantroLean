@@ -344,7 +344,7 @@ def one_process():
     p.start()
     p.join()
     assert got == [2, 7] and p.exitcode == 0
-    oneprocess.fill_argparse({"symbol": "US500"}.get, "US500", "1h")
+    oneprocess.fill_argparse({"symbol": "US500", "timeframe": "1h"}.get, "US500", "1h")
     argv, sys.argv = sys.argv, ["x"]
     try:
         p = argparse.ArgumentParser()
@@ -360,6 +360,7 @@ def one_process():
         sub.add_parser("backtest").add_argument("--data", required=True)
         a = p.parse_args()
         assert (a.command, a.data) == ("backtest", "US500_1h.csv"), a
+        assert (input("Enter the ticker symbol: "), input("Timeframe (1d, 4h or 1h): ")) == ("US500", "1h")
         p = argparse.ArgumentParser(exit_on_error=False)
         p.add_argument("--threshold", required=True)
         sys.stderr, err = open("nul" if sys.platform == "win32" else "/dev/null", "w"), sys.stderr
@@ -408,7 +409,7 @@ def main():
         own_strategies(t, bars)
         price_clients(bars)
         one_process()
-    print("class runs, own strategies, quiet modules, price clients, one process, asked arguments: all checks passed")
+    print("class runs, own strategies, quiet modules, price clients, one process, asked arguments and questions: all checks passed")
 
 
 if __name__ == "__main__":

@@ -26,10 +26,12 @@ time differs.
 [ASKED-ARGS] A script started without arguments that demands some (argparse) gets those the runner knows by name: the symbol, the
 first and the last date, the time frame, 10000 of cash, no costs, a price file named after both (pricefiles.py answers it),
 a folder for its results, and of several commands the one that names a run. If one of them stays unknown the script ends
-as it does without arguments."""
+as it does without arguments. [ASKED-INPUT] input() answers a question for the symbol, the time frame, a date or the cash by
+the words of its prompt; any other question ends the script as before (there is nobody to answer)."""
 from __future__ import annotations
 
 import argparse
+import builtins
 import concurrent.futures
 import concurrent.futures.process
 import multiprocessing
@@ -163,8 +165,33 @@ FILE_ARG = re.compile(r"(?:in_?|input_?)?(?:data|csv|file|price|path|ohlc|hist|m
 OUT_ARG = re.compile(r"(?:out|save|result|report|log|journal|plot)", re.I)
 
 
+QUESTIONS = (   # words of a prompt -> the name the runner knows the answer by
+    (r"time ?frame|interval|zaman aral|\u5468\u671f", "timeframe"),
+    (r"start|from date|begin|baslangic|\u5f00\u59cb", "start"),
+    (r"end date|to date|until|bitis|\u7ed3\u675f", "end"),
+    (r"capital|cash|balance|deposit|sermaye", "initial_cash"),
+    (r"symbol|ticker|stock|coin|(?<![a-z])pair|asset|hisse|sembol|\uc885\ubaa9|\uc8fc\uc2dd|\u80a1\u7968|\u4ee3\u7801", "symbol"))
+
+
+def fill_input(value) -> None:
+    """[ASKED-INPUT]"""
+    real = builtins.input
+
+    def answer(prompt=""):
+        text = str(prompt).lower()
+        name = next((n for words, n in QUESTIONS if re.search(words, text)), None)
+        known = value(name) if name else None
+        if known is None:
+            return real(prompt)
+        print(f"{prompt}{known}")
+        return str(known)
+
+    builtins.input = answer
+
+
 def fill_argparse(value, symbol: str, tf: str) -> None:
     """[ASKED-ARGS] value(name) -> what the runner knows for a parameter of that name, None without one"""
+    fill_input(value)
     real = argparse.ArgumentParser.parse_known_args
 
     def wanted(action):
