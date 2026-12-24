@@ -214,10 +214,17 @@ file on one pair; `quantrolean_shims/run_backtrader.py` (same arguments) runs th
 the Cerebro it runs, replacing its data sources, or runs each Strategy class of the file in a Cerebro of its own
 (details in its docstring; `yfinance` and `ccxt` are answered with corpus bars, the same on both engines; each data
 gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
-same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]);
+same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]; its `p.fromdate` and `p.todate`
+are the days of the bars it got, [FEED-DATES]; `--safediv` gives RSI and Stochastic backtrader's own `safediv=True`
+for files that stop with ZeroDivisionError on a bar without a down move or a range, [SAFE-DIVISION]);
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; the
-`yfinance` / `ccxt` stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers).
+`yfinance` / `ccxt` stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). A download gets the time frame
+it names (`interval="1h"`, `timeframe="15m"`) [ASKED-FRAME] and, where it asks for more history than `--max-bars` bars
+(`start`, `since`, `period="2y"`, "1 year ago"), as much of it as the corpus has, at most 50000 bars [ASKED-RANGE]. ccxt
+has its exception classes, `ccxt.base.errors`, `ccxt.async_support` and `ccxt.pro`, and its exchanges list the corpus'
+crypto pairs. Test: `tests/PythonShims/test_standins.py`, which also covers the captured stdout
+(`runner_common.Captured`) and the names newer Python, pandas and scikit-learn versions dropped (`compat.py`).
 
 These three workers also run what a script does with data it does not have here:
 
@@ -320,9 +327,13 @@ rules to them as well. A file that imports relative to its own folder [RELATIVE-
 strategy is whole - code inside a chat answer, a terminal's lines around it, dates with leading zeros, Python 2 print
 statements, a text cut off behind the last class - runs from its readable text in every worker, `run_lean.py` included,
 and so do the modules of its repository [READABLE-SOURCE] (`quantrolean_shims/readable.py`; the result's `source_steps`; test:
-`tests/PythonShims/test_readable.py`). The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
+`tests/PythonShims/test_readable.py`). `run_lean.py` also corrects two slips that end Initialize in the original as well
+and can mean only one thing [AUTHOR-SLIPS]: the resolution in the place of the moving average type
+(`self.rsi(symbol, 14, Resolution.DAILY)`) and a `BrokerageName` that does not exist. The strategy file is untrusted: it runs in its own `python -I` process behind the sandbox
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
-folder). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
+folder). What it writes elsewhere - a log folder beside its file, a report on the author's drive - is made in the run
+folder's `_disk`, read there again, and a missing folder is made [OWN-DISK] (`quantrolean_shims/owndisk.py`; test:
+`tests/PythonShims/test_own_disk.py`). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
 and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the
 workers therefore never load the data packages `yfinance` and `ccxt` but answer them with corpus bars.
 

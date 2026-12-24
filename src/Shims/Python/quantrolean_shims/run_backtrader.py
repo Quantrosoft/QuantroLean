@@ -21,7 +21,7 @@
 """Worker: run the backtrader strategies of ONE file on the corpus bars and write a result JSON.
 
   python -I -B run_backtrader.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
-                                 [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--max-opt 4] [--trades]
+                                 [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--max-opt 4] [--safediv] [--trades]
                                  [--equity] [--max-driven 8]
                                  [--modules <folder>]
 
@@ -33,12 +33,13 @@ The shim packages (src/Shims/Python) come first on sys.path, so `backtrader` and
 runs as __main__ under the sandbox (quantrolean_shims.sandbox), with an empty argv and stdin. When it calls
 Cerebro.run(), that Cerebro is taken over ("captured"): its own broker, sizers, analyzers, observers, timers and
 strategy parameters stay; every data source is replaced by corpus bars - name, filters and resample / replay links
-kept, fromdate / todate dropped - and it runs once. An optimisation (optstrategy) runs its first --max-opt parameter
+kept, fromdate / todate dropped and then set to the days of the corpus bars [FEED-DATES] - and it runs once. An optimisation (optstrategy) runs its first --max-opt parameter
 combinations in backtrader's order (every argument at its first value, the last keyword argument at its first
 --max-opt values), in this process (maxcpus=1) and with full strategies (optreturn=False), whatever the file asked
 for - the same on the shim and on the original; a captured Cerebro without any data (the script globbed a folder that
 is not here) gets one. random, numpy.random and optuna's samplers are seeded with 0 ([SEEDED-DRAWS]) before the file runs and before every run, so a
-strategy that draws random numbers draws the same ones on both engines and in every run. A file
+strategy that draws random numbers draws the same ones on both engines and in every run. --safediv: RSI and
+Stochastic divide safely (safediv=True) unless the file says otherwise [SAFE-DIVISION]. A file
 whose run sits in a function nobody calls (a pytest test, a module of a larger project) is driven [FILE-RUNS]: its
 functions that reach a Cerebro are called, callers first, at most --max-driven, until one runs a Cerebro
 (quantrolean_shims/driver.py). A price file or download link the file names but that is not here is answered with
@@ -79,6 +80,7 @@ bars (other lines NaN), and it is never live. The result names the engine ("engi
 from __future__ import annotations
 
 import argparse
+import datetime
 import importlib.util
 import io
 import itertools
@@ -131,7 +133,7 @@ from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
@@ -330,6 +332,15 @@ def source_key(src):
     return ("object", id(src))
 
 
+def feed_dates(d, first, last):
+    """[FEED-DATES] the first day of the data's bars and the day after the last one as its fromdate / todate (UTC days without
+    a zone; they cut nothing off); None, None: no dates"""
+    d.p.fromdate = d.p.todate = None
+    if first is not None:
+        d.p.fromdate = datetime.datetime(first.year, first.month, first.day)
+        d.p.todate = datetime.datetime(last.year, last.month, last.day) + datetime.timedelta(days=1)
+
+
 def own_frame(d, handed: list) -> dict | None:
     """[OWN-FRAME] symbol, time frame, bars and price divisor of a pandas feed whose frame the file made from bars the
     stand-ins handed out, None for any other data"""
@@ -396,7 +407,11 @@ class Feeder:
             return
         own = own_frame(d, self.handed)
         if own is not None:
-            d.p.fromdate = d.p.todate = None
+            days = d.p.dataname.index
+            days = days[days.notna()] if isinstance(days, pd.DatetimeIndex) else ()
+            if len(days) and days.tz is not None:       # the feed reads them in UTC
+                days = days.tz_convert("UTC")
+            feed_dates(d, days.min(), days.max()) if len(days) else feed_dates(d, None, None)
             self.used.append({"name": d._name, "feed": type(d).__name__, "nan_lines": [], "own_frame": True, **own})
             return
         key = source_key(getattr(d.p, "dataname", None))
@@ -429,7 +444,9 @@ class Feeder:
 
     def apply(self):
         """datas of one time frame get the bars of the time stamps they all have (as datas of one market would;
-        the original backtrader cannot combine lines of datas of different lengths), then their bars"""
+        the original backtrader cannot combine lines of datas of different lengths), then their bars. [FEED-DATES] Their first
+        day and the day after their last one become the data's fromdate and todate: strategies compute a year's return from
+        self.data.p.todate - self.data.p.fromdate"""
         by_tf = {}
         for d, arrays, entry in self._pending:
             by_tf.setdefault(entry["tf"], []).append((d, arrays, entry))
@@ -447,6 +464,8 @@ class Feeder:
                     _load_from(d, arrays)
                 else:
                     d._ql_arrays = arrays
+                if len(arrays["datetime"]):
+                    feed_dates(d, *(datetime.datetime.fromordinal(int(arrays["datetime"][i])) for i in (0, -1)))
         self._pending = []
 
 
@@ -672,32 +691,24 @@ def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bo
     return results
 
 
-class _Capped(io.TextIOBase):
-    """stdout of the strategy: kept in the run folder up to a size, the rest counted"""
-
-    def __init__(self, path: Path, limit: int):
-        self.f = open(path, "w", encoding="utf-8", errors="replace")
-        self.left, self.dropped = limit, 0
-
-    def writable(self):
-        return True
-
-    def write(self, s):
-        if self.left > 0:
-            part = s[:self.left]
-            self.f.write(part)
-            self.left -= len(part)
-            self.dropped += len(s) - len(part)
-        else:
-            self.dropped += len(s)
-        return len(s)
-
-    def flush(self):
-        self.f.flush()
+def safe_division():
+    """[SAFE-DIVISION] --safediv: RSI and Stochastic take backtrader's own parameter safediv=True unless the file sets it.
+    Without it a bar on which the average down move or the range is exactly zero (fourteen higher closes in a row with
+    RSI_SMA) ends the run with ZeroDivisionError, in backtrader as here: such a file never gets a result on long bars"""
+    for cls in {id(c): c for c in vars(bt.indicators).values() if isinstance(c, type)}.values():
+        p = getattr(cls, "params", None)
+        if any(n == "safediv" for n, _ in getattr(p, "_items", ())):
+            p._items = tuple((n, True if n == "safediv" else v) for n, v in p._items)
+            p.safediv = True
 
 
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    if ARGS.safediv:
+        if REFERENCE:
+            raise SystemExit("--safediv is for the shim's indicators")
+        safe_division()
+        out["safediv"] = True
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -712,7 +723,7 @@ def main():
     from quantrolean_shims import lean
     lean.indicators()  # load the .NET runtime and Lean before the sandbox: it blocks loading native libraries
     from quantrolean_shims import compat
-    compat.install()  # numpy 1 / pandas 1 names the strategy may still use
+    compat.install(text)  # numpy 1 / pandas 1 names the strategy may still use
     add_libs(ARGS.libs)  # --libs: extra library packages, before preload
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
     modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their
@@ -729,7 +740,7 @@ def main():
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     real_stdout = sys.stdout
-    sys.stdout = _Capped(Path(run_dir) / "stdout.txt", 2_000_000)
+    sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
     t0 = time.time()
     captured = []
@@ -835,6 +846,7 @@ if __name__ == "__main__":
     ap.add_argument("--max-bars", type=int, default=20000)
     ap.add_argument("--max-opt", type=int, default=4)
     ap.add_argument("--max-driven", type=int, default=8)
+    ap.add_argument("--safediv", action="store_true")       # [SAFE-DIVISION]
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem

@@ -108,7 +108,7 @@ from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
@@ -154,9 +154,9 @@ from quantrolean_shims.standins import (Prices, ccxt_module, timeframe_for,  # n
 class StandInData:
     """vectorbt's Data objects (YFData.download(...) and the like) on corpus bars: get(), data, symbols"""
 
-    def __init__(self, symbols, prices: Prices):
+    def __init__(self, symbols, prices: Prices, *asked):
         self.symbols = _tickers(symbols)
-        self.data = {s: prices.frame(s) for s in self.symbols}
+        self.data = {s: prices.frame(s, *asked) for s in self.symbols}
 
     def get(self, column=None, **kwargs):
         if len(self.symbols) == 1:
@@ -199,7 +199,11 @@ def install_data(prices: Prices) -> None:
     sys.modules["ccxt"] = ccxt_module(prices)
 
     def download(cls, symbols=None, *args, **kwargs):
-        return StandInData(symbols if symbols is not None else "SPY", prices)
+        # every download_symbol of vectorbt.data.custom has "1d" as its interval / timeframe and all history as its range
+        asked = kwargs.get("interval") or kwargs.get("timeframe") or "1d", kwargs.get("start") or 0, None
+        if "period" in kwargs and not kwargs.get("start"):
+            asked = asked[0], None, kwargs["period"]
+        return StandInData(symbols if symbols is not None else "SPY", prices, *asked)
 
     for name in DATA_CLASSES:
         cls = getattr(vbt, name, None)
@@ -312,30 +316,6 @@ def drive(mod, prices: "Prices", symbol: str, tf: str, recorder: "Recorder") -> 
     return report
 
 
-class _Capped(io.TextIOBase):
-    """stdout of the script: kept in the run folder up to a size, the rest counted"""
-
-    def __init__(self, path: Path, limit: int):
-        self.f = open(path, "w", encoding="utf-8", errors="replace")
-        self.left, self.dropped = limit, 0
-
-    def writable(self):
-        return True
-
-    def write(self, s):
-        if self.left > 0:
-            part = s[:self.left]
-            self.f.write(part)
-            self.left -= len(part)
-            self.dropped += len(s) - len(part)
-        else:
-            self.dropped += len(s)
-        return len(s)
-
-    def flush(self):
-        self.f.flush()
-
-
 def write_result(out: dict) -> None:
     flush_equity(RUN_DIR, out.get("results"))
     Path(RUN_DIR, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
@@ -357,7 +337,7 @@ def main():
     from quantrolean_shims import lean
     lean.indicators()  # load the .NET runtime and Lean before the sandbox: it blocks loading native libraries
     from quantrolean_shims import compat
-    compat.install()  # numpy 1 / pandas 1 names the script may still use
+    compat.install(text)  # numpy 1 / pandas 1 names the script may still use
     add_libs(ARGS.libs)  # --libs: extra library packages, before preload
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
     modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their
@@ -373,7 +353,7 @@ def main():
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     real_stdout = sys.stdout
-    sys.stdout = _Capped(Path(RUN_DIR) / "stdout.txt", 2_000_000)
+    sys.stdout = Captured(Path(RUN_DIR) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
     seed_draws()  # scripts that draw random numbers draw the same ones on every engine and in every run [SEEDED-DRAWS]
     t0 = time.time()
@@ -419,6 +399,9 @@ def main():
         out["price_files"] = files.answered
         if not prices.used:     # the bars all came from files: their time frame is the run's
             tf = files.answered[0]["tf"]
+    given = {x["tf"] for x in prices.handed}
+    if len(given) == 1 and prices.used:     # every download named the same time frame [ASKED-FRAME]
+        tf = given.pop()
     out["symbols"] = {**prices.used, **{x["file"]: x["symbol"] for x in files.answered}} or {symbols[0]: symbols[0]}
     out["tf"] = tf
     if any(r["status"] == "ok" for r in results):

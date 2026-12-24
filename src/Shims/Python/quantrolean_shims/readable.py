@@ -36,7 +36,15 @@ only when the result does, and nothing that would invent or change a rule:
 
 A file that is cut off inside a class or function, has a line missing or a merge conflict stays as it is. Line numbers
 stay those of the original file. The modules a file imports from its own repository are read the same way, each at
-its import (readable_modules)."""
+its import (readable_modules).
+
+[AUTHOR-SLIPS] lean_slips, for Lean algorithms that parse but name one thing Lean does not take where only one thing can
+be meant, so that Initialize ends there in the original as well (the step is listed in the result):
+
+- "resolution": the resolution in the place of the moving average type, self.rsi(symbol, 14, Resolution.DAILY): Lean's
+  signature is (symbol, period, movingAverageType, resolution, selector). It becomes resolution=Resolution.DAILY
+- "brokerage": a BrokerageName that does not exist: PAPER_BROKERAGE (the default is the paper one), ZERODHA_BROKERAGE,
+  INTERACTIVE_BROKERS, and BrokerageModel.QuantConnectBrokerage"""
 from __future__ import annotations
 
 import ast
@@ -185,11 +193,65 @@ def readable(text: str) -> tuple:
     return None, []
 
 
-def use_readable(file: str, run_dir: str) -> tuple:
-    """(the path the worker runs, the steps taken): the file itself, or its readable text under the same name in run_dir"""
+# [AUTHOR-SLIPS] QCAlgorithm's indicator methods with a moving average type: its place; the resolution and the selector follow
+AVERAGE_PLACE = {"abands": 3, "ao": 3, "apo": 3, "atr": 2, "bb": 3, "cci": 2, "cks": 4, "dem": 2, "fi": 2, "kch": 3, "kst": 10,
+                 "macd": 4, "ppo": 3, "rsi": 2, "rvi": 2, "sobv": 2, "srsi": 5, "stc": 4, "str": 3, "tsi": 4}
+BROKERAGES = {"PAPER_BROKERAGE": "DEFAULT", "PaperBrokerage": "Default", "ZERODHA_BROKERAGE": "ZERODHA",
+              "ZerodhaBrokerage": "Zerodha", "INTERACTIVE_BROKERS": "INTERACTIVE_BROKERS_BROKERAGE",
+              "InteractiveBrokers": "InteractiveBrokersBrokerage"}
+
+
+def lean_slips(text: str) -> tuple:
+    """[AUTHOR-SLIPS] (text, steps) of a Lean algorithm; (text, []) when there is none"""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return text, []
+    raw = text.encode("utf-8")
+    starts = [0]
+    for line in raw.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    edits, steps = [], set()        # (from, to, bytes)
+
+    def at(line, col):
+        return starts[line - 1] + col
+
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            place = AVERAGE_PLACE.get(n.func.attr.lower())
+            if place is None or len(n.args) <= place or any(k.arg in ("resolution", None) for k in n.keywords):
+                continue
+            names = [ast.unparse(a) for a in n.args[place:]]
+            if any(isinstance(a, ast.Starred) for a in n.args) or not names[0].startswith("Resolution.") or \
+                    len(names) > 2 or len(names) == 2 and not names[1].startswith("Field."):
+                continue
+            for a, key in zip(n.args[place:], (b"resolution=", b"selector=")):
+                edits.append((at(a.lineno, a.col_offset), at(a.lineno, a.col_offset), key))
+            steps.add("resolution")
+        elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+            end = at(n.end_lineno, n.end_col_offset)
+            if n.value.id == "BrokerageName" and n.attr in BROKERAGES:
+                edits.append((end - len(n.attr), end, BROKERAGES[n.attr].encode()))
+                steps.add("brokerage")
+            elif n.value.id == "BrokerageModel" and n.attr == "QuantConnectBrokerage":
+                edits.append((at(n.lineno, n.col_offset), end, b"BrokerageName.Default"))
+                steps.add("brokerage")
+    for a, b, new in sorted(edits, reverse=True):
+        raw = raw[:a] + new + raw[b:]
+    return raw.decode("utf-8"), sorted(steps)
+
+
+def use_readable(file: str, run_dir: str, slips=None) -> tuple:
+    """(the path the worker runs, the steps taken): the file itself, or its readable text under the same name in run_dir.
+    slips: a function text -> (text, steps) for a text that parses (lean_slips)"""
     with open(file, encoding="utf-8-sig", errors="replace") as f:
         text = f.read()
     fixed, done = readable(text)
+    if slips is not None:
+        fixed, more = slips(fixed if done else text)
+        done = done + more
     if not done:
         return file, []
     path = os.path.join(os.path.abspath(run_dir), os.path.splitext(os.path.basename(file))[0] + ".py")

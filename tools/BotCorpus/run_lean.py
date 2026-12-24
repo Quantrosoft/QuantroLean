@@ -44,7 +44,9 @@ module (or package) that the refusal rules stop stays out of the run [DROP-REFUS
 then meets the placeholder of a missing module, as without --modules - and the result lists it in modules_dropped
 (the run uses a copy of the module folder without it, deleted after the run). A Python file that does not parse although
 its algorithm is whole (dates with leading zeros, print statements, code inside a chat answer) runs from its readable
-text [READABLE-SOURCE] (quantrolean_shims/readable.py; the result's source_steps names what was done).
+text [READABLE-SOURCE], and one that puts the resolution where the moving average type belongs or names a brokerage
+Lean does not have runs as its author means it [AUTHOR-SLIPS] (both quantrolean_shims/readable.py; the result's
+source_steps names what was done).
 --deps <folder>: <folder>/<stem of the file> holds the .cs files of a C# file's own repository that declare types it
 uses [CS-DEPS]; `LeanCorpus compile --deps` compiles them into the same assembly (one that clashes or does not compile
 stays out, listed in compile.deps_dropped; the others pass the same sandbox and refusal rules).
@@ -472,7 +474,8 @@ def main():
     file = Path(args.file).resolve()
     source, fixes = file, []
     if file.suffix.lower() != ".cs":
-        path, fixes = load_readable(args.shim_root).use_readable(str(file), str(rd))   # [READABLE-SOURCE]
+        reader = load_readable(args.shim_root)
+        path, fixes = reader.use_readable(str(file), str(rd), reader.lean_slips)   # [READABLE-SOURCE] [AUTHOR-SLIPS]
         source = Path(path)
     text = source.read_text(encoding="utf-8-sig", errors="replace")
     maps = corpus_map(text)

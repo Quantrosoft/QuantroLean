@@ -22,11 +22,21 @@
 loading and file changes outside the run folder. Installed after the engine has loaded its own modules; it cannot
 be removed again in the same process (audit hooks are permanent), so every strategy runs in its own worker process.
 
+Folders and files a strategy makes outside the run folder are made inside it instead (owndisk.py [OWN-DISK]).
+
+[LOOP-SOCKETS] An asyncio event loop wakes itself through a pair of sockets; on Windows socket.socketpair() makes them
+with a bind and a connect on the loopback address. Those two calls, made by that function, are allowed.
+
+[NO-SHELL] os.system() runs nothing and returns 1, the exit code of a command that failed: scripts clear the screen with
+it and do not look at the result.
+
 A refused action raises SandboxViolation (a PermissionError) inside the strategy; the worker reports it."""
 from __future__ import annotations
 
 import os
 import sys
+
+from . import owndisk
 
 BLOCKED = {"socket.connect", "socket.bind", "socket.getaddrinfo", "socket.gethostbyname", "socket.sendto",
            "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile", "os.fork",
@@ -34,7 +44,8 @@ BLOCKED = {"socket.connect", "socket.bind", "socket.getaddrinfo", "socket.gethos
            "webbrowser.open", "urllib.Request", "http.client.connect", "ftplib.connect", "smtplib.connect",
            "winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "msvcrt.open_osfhandle"}
 FILE_CHANGES = {"os.remove", "os.rmdir", "os.rename", "os.replace", "os.mkdir", "os.chmod", "os.truncate",
-                "shutil.rmtree", "shutil.move", "shutil.copyfile", "os.link", "os.symlink", "os.utime"}
+                "shutil.rmtree", "shutil.move", "os.link", "os.symlink", "os.utime"}
+COPIES = {"shutil.copyfile", "_winapi.CopyFile2"}   # (source, target, ...): only the target changes
 
 
 class SandboxViolation(PermissionError):
@@ -85,8 +96,18 @@ def _compiler_native_call() -> bool:
     return any(name.startswith(d) for d in dirs)
 
 
+def _loop_sockets(args) -> bool:
+    """[LOOP-SOCKETS] bind / connect on the loopback address made by the socket module's own socketpair()"""
+    module = sys.modules.get("socket")
+    code = sys._getframe(2).f_code
+    return (module is not None and code.co_filename == module.__file__ and "socketpair" in code.co_name
+            and isinstance(args[1], tuple) and args[1][0] in ("127.0.0.1", "::1"))
+
+
 def _hook(event, args):
     if not _state["on"]:
+        return
+    if event in ("socket.bind", "socket.connect") and _loop_sockets(args):
         return
     if event == "ctypes.dlopen" and args and _installed_library(args[0]):
         return
@@ -103,11 +124,23 @@ def _hook(event, args):
             _state["events"].append(f"open-write {path}")
             raise SandboxViolation(f"sandbox: writing {path} is not allowed (only inside the run folder)")
         return
-    if event in FILE_CHANGES:
+    if event in FILE_CHANGES or event in COPIES:
         paths = [a for a in args if isinstance(a, (str, bytes, os.PathLike))]
+        if event in COPIES:
+            paths = paths[1:2]
         if not paths or not all(_inside(p) for p in paths):
             _state["events"].append(f"{event} {paths[:1]}")
             raise SandboxViolation(f"sandbox: {event} outside the run folder is not allowed")
+
+
+def _system(command) -> int:
+    if _state["on"]:
+        _state["events"].append(f"os.system {str(command)[:80]}")
+        return 1
+    return _shell(command)
+
+
+_shell = os.system
 
 
 def install(run_folder: str) -> None:
@@ -121,10 +154,12 @@ def install(run_folder: str) -> None:
         sys.addaudithook(_hook)
         sys._quantrolean_sandbox = True
     _state["on"] = True
+    os.system = _system
+    owndisk.start(run_folder, lambda: _state["on"])
 
 
 def events() -> list:
-    return list(_state["events"])
+    return list(_state["events"]) + [f"own disk {p}" for p in owndisk.made()]
 
 
 def suspend():

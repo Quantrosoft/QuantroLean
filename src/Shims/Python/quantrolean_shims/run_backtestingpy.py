@@ -93,7 +93,7 @@ from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
@@ -277,30 +277,6 @@ def first_values(kwargs: dict) -> dict:
     return out
 
 
-class _Capped(io.TextIOBase):
-    """stdout of the strategy: kept in the run folder up to a size, the rest counted"""
-
-    def __init__(self, path: Path, limit: int):
-        self.f = open(path, "w", encoding="utf-8", errors="replace")
-        self.left, self.dropped = limit, 0
-
-    def writable(self):
-        return True
-
-    def write(self, s):
-        if self.left > 0:
-            part = s[:self.left]
-            self.f.write(part)
-            self.left -= len(part)
-            self.dropped += len(s) - len(part)
-        else:
-            self.dropped += len(s)
-        return len(s)
-
-    def flush(self):
-        self.f.flush()
-
-
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
@@ -320,7 +296,7 @@ def main():
     from quantrolean_shims import lean
     lean.indicators()  # load the .NET runtime and Lean before the sandbox: it blocks loading native libraries
     from quantrolean_shims import compat
-    compat.install()  # numpy 1 / pandas 1 names the strategy may still use
+    compat.install(text)  # numpy 1 / pandas 1 names the strategy may still use
     add_libs(ARGS.libs)  # --libs: extra library packages, before preload
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
     modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their
@@ -337,7 +313,7 @@ def main():
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     real_stdout = sys.stdout
-    sys.stdout = _Capped(Path(run_dir) / "stdout.txt", 2_000_000)
+    sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
     t0 = time.time()
     captured = []

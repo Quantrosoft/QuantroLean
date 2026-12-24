@@ -37,6 +37,8 @@
 - installed_imports / preload: the installed libraries a file imports are imported before the sandbox, because some
   load native parts (DLL calls) when imported, which the sandbox refuses for a strategy.
 - utf8_output: print() of any character (emoji in log lines) never fails on a Windows code page.
+- Captured: the stdout of a strategy file, kept in the run folder up to a size; it has what scripts do to a console
+  (reconfigure, buffer, encoding).
 - user_data: the folders a freqtrade-style strategy expects in its working folder.
 - daily_equity / flush_equity: --equity, the daily equity of every result as a file beside result.json (date_utc,equity:
   the equity at the last step of each UTC day)."""
@@ -47,6 +49,7 @@ import builtins
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -360,6 +363,55 @@ def utf8_output() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+
+
+class _Buffer(io.BufferedIOBase):
+    """the bytes side of Captured (sys.stdout.buffer): a script wraps it in a TextIOWrapper or writes bytes to it"""
+
+    def __init__(self, text: "Captured"):
+        self.text = text
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        # a TextIOWrapper on Windows has made each line end two characters, the file does it again
+        self.text.write(bytes(b).decode("utf-8", errors="replace").replace("\r\n", "\n"))
+        return len(b)
+
+    def flush(self):
+        self.text.flush()
+
+    def close(self):
+        """stays open: a wrapper the script drops closes its buffer, the runner still writes"""
+
+
+class Captured(io.TextIOBase):
+    """stdout of the strategy: kept in the run folder up to `limit` characters, the rest counted"""
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, path, limit: int):
+        self.f = open(path, "w", encoding="utf-8", errors="replace")
+        self.left, self.dropped = limit, 0
+        self.buffer = _Buffer(self)
+
+    def writable(self):
+        return True
+
+    def write(self, s):
+        part = s[:self.left] if self.left > 0 else ""
+        if part:
+            self.f.write(part)
+            self.left -= len(part)
+        self.dropped += len(s) - len(part)
+        return len(s)
+
+    def reconfigure(self, **kwargs):
+        """sys.stdout.reconfigure(encoding="utf-8"): it is UTF-8 already"""
+
+    def flush(self):
+        self.f.flush()
 
 
 USER_DATA = ("data", "csvs", "logs", "models", "strategies", "notebooks", "plot", "backtest_results",

@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "Shims" / "Python"))
-from quantrolean_shims.readable import readable, readable_modules, use_readable  # noqa: E402
+from quantrolean_shims.readable import lean_slips, readable, readable_modules, use_readable  # noqa: E402
 
 CODE = '''import pandas as pd
 
@@ -114,6 +114,19 @@ def main():
             raise AssertionError("a module that is cut off must not load")
         except SyntaxError:
             pass
+
+    lean = ("class A(QCAlgorithm):\n    def initialize(self):\n        \"\"\"\u20ac\"\"\"\n"        # [AUTHOR-SLIPS]
+            "        self.set_brokerage_model(BrokerageName.PAPER_BROKERAGE, AccountType.CASH); x = '\u20ac', self.rsi(s, 14, Resolution.DAILY)\n"
+            "        self.m = self.MACD(s, 12, 26, 9,\n                           Resolution.Daily, Field.Close)\n"
+            "        self.b = self.bb(s, 20, 2, MovingAverageType.SIMPLE, Resolution.DAILY)\n"
+            "        self.e = self.ema(s, 20, Resolution.DAILY)\n        self.a = self.atr(s, 14, resolution=Resolution.DAILY)\n"
+            "        self.SetBrokerageModel(BrokerageModel.QuantConnectBrokerage)\n        y = BrokerageName.INTERACTIVE_BROKERS_BROKERAGE\n")
+    text, steps = lean_slips(lean)
+    assert steps == ["brokerage", "resolution"] and text == (
+        lean.replace("PAPER_BROKERAGE", "DEFAULT").replace("14, Resolution", "14, resolution=Resolution")
+        .replace(" Resolution.Daily, Field", " resolution=Resolution.Daily, selector=Field")
+        .replace("BrokerageModel.QuantConnectBrokerage", "BrokerageName.Default")), text
+    assert lean_slips(text) == (text, []) and lean_slips("def f(:") == ("def f(:", [])
     print("readable source: all checks passed")
 
 

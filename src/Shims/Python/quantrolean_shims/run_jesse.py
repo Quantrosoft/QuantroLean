@@ -85,7 +85,7 @@ import pandas as pd  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
-from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
@@ -290,30 +290,6 @@ def warm_engine(minutes: np.ndarray) -> None:
                           warmup_candles={key: {"exchange": EXCHANGE, "symbol": js, "candles": minutes[:2]}})
 
 
-class _Capped(io.TextIOBase):
-    """stdout of the strategy: kept in the run folder up to a size, the rest counted"""
-
-    def __init__(self, path: Path, limit: int):
-        self.f = open(path, "w", encoding="utf-8", errors="replace")
-        self.left, self.dropped = limit, 0
-
-    def writable(self):
-        return True
-
-    def write(self, s):
-        if self.left > 0:
-            part = s[:self.left]
-            self.f.write(part)
-            self.left -= len(part)
-            self.dropped += len(s) - len(part)
-        else:
-            self.dropped += len(s)
-        return len(s)
-
-    def flush(self):
-        self.f.flush()
-
-
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
@@ -346,7 +322,7 @@ def main():
                      "last": pd.Timestamp(minutes[-1, 0], unit="ms", tz="UTC").isoformat(),
                      "minutes": int(len(minutes) - start_i), "warmup_minutes": int(start_i - warm_i)}
     from quantrolean_shims import compat
-    compat.install()  # numpy 1 / pandas 1 names the strategy may still use
+    compat.install(text)  # numpy 1 / pandas 1 names the strategy may still use
     add_libs(ARGS.libs)
     preload(text, OWN_PACKAGES)
     modules = repo_modules(ARGS.modules, ARGS.file)
@@ -356,7 +332,7 @@ def main():
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     real_stdout = sys.stdout
-    sys.stdout = _Capped(Path(run_dir) / "stdout.txt", 2_000_000)
+    sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
     t0 = time.time()
     spec = source_spec("__main__", ARGS.file)

@@ -400,7 +400,7 @@ def main():
     from quantrolean_shims import lean
     lean.indicators()  # load the .NET runtime and Lean before the sandbox: it blocks loading native libraries
     from quantrolean_shims import compat
-    compat.install()  # numpy 1 / pandas 1 names the strategy may still use
+    compat.install(text)  # numpy 1 / pandas 1 names the strategy may still use
     add_libs(ARGS.libs)  # --libs: extra library packages, before preload
     preload(text, OWN_PACKAGES)  # libraries may load native parts (DLL calls) on import: before the sandbox
     modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their

@@ -126,7 +126,7 @@ from nautilus_trader.trading.strategy import Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
-from quantrolean_shims.runner_common import (add_libs, add_repo_modules, flush_equity,  # noqa: E402
+from quantrolean_shims.runner_common import (Captured, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, load_real_names, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
@@ -912,24 +912,6 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
 
 # ---------------------------------------------------------------- the file
 
-class _Capped(io.TextIOBase):
-    """stdout into a file, at most `cap` characters (the rest counted)"""
-
-    def __init__(self, path: Path, cap: int):
-        self.f = open(path, "w", encoding="utf-8", errors="replace")
-        self.cap, self.n, self.dropped = cap, 0, 0
-
-    def write(self, s):
-        if self.n < self.cap:
-            self.f.write(s[: self.cap - self.n])
-        self.dropped += max(0, len(s) - max(0, self.cap - self.n))
-        self.n += len(s)
-        return len(s)
-
-    def flush(self):
-        self.f.flush()
-
-
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
@@ -960,7 +942,7 @@ def main():
     finder = install_missing_finder(ARGS.file, None if REFERENCE else load_real_names(REAL_NAMES))
     out["repo_modules"] = add_repo_modules(modules, finder)
     real_stdout = sys.stdout
-    sys.stdout = _Capped(Path(run_dir) / "stdout.txt", 2_000_000)
+    sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
     t0 = time.time()
     spec = source_spec("__main__", ARGS.file)

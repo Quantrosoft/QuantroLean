@@ -22,7 +22,9 @@
 
 install() adds each name only where the installed version lacks it, with the meaning it had before removal:
 numpy's constant and type aliases (`np.NaN`, `np.float`, `np.float_` ...), `DataFrame.append` / `Series.append`
-(pandas 1: concatenation, a dict or a named Series becomes one row) and `iteritems` (pandas 1: `items`).
+(pandas 1: concatenation, a dict or a named Series becomes one row) and `iteritems` (pandas 1: `items`). The same for
+names other packages dropped (MOVED_NAMES: a pandas warning class moved to pandas.errors ...) and `time.clock`, the
+processor clock Python 3.8 removed.
 
 numpy1_view(module) gives one strategy module `where` / `select` that accept strings mixed with numbers, a pattern
 older strategies use (`np.where(c, 'up', np.nan)`) and numpy 2 refuses with a DTypePromotionError: the numeric
@@ -30,6 +32,8 @@ operand is converted to strings (NaN becomes 'nan')."""
 from __future__ import annotations
 
 import builtins
+import importlib
+import time
 import types
 import warnings
 
@@ -45,6 +49,14 @@ NUMPY_ALIASES = {
     "float": builtins.float, "int": builtins.int, "bool": builtins.bool, "object": builtins.object,
     "str": builtins.str, "complex": builtins.complex, "long": builtins.int, "unicode": builtins.str,
     "product": np.prod, "cumproduct": np.cumprod, "sometrue": np.any, "alltrue": np.all, "round_": np.round,
+}
+
+
+# module that lost the name -> {name: module that has it now}; done only where that module is installed and loads
+MOVED_NAMES = {
+    "pandas.core.common": {"SettingWithCopyWarning": "pandas.errors", "PerformanceWarning": "pandas.errors",
+                           "SettingWithCopyError": "pandas.errors", "AbstractMethodError": "pandas.errors"},
+    "sklearn.utils.fixes": {"loguniform": "scipy.stats"},
 }
 
 
@@ -138,9 +150,29 @@ def numpy1_view(module) -> list:
     return swapped
 
 
-def install() -> list:
-    """add the missing names; returns the ones added"""
+def install(text: str = "") -> list:
+    """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
+    is imported only when the source names it (scikit-learn takes seconds to load)"""
     added = []
+    if not hasattr(time, "clock"):
+        time.clock = time.perf_counter
+        added.append("time.clock")
+    for old, names in MOVED_NAMES.items():
+        if not old.startswith("pandas.") and old not in text:
+            continue
+        try:
+            module = importlib.import_module(old)
+        except ImportError:
+            continue
+        for name, new in names.items():
+            if hasattr(module, name):
+                continue
+            value = getattr(importlib.import_module(new), name, None)
+            if value is None and name.endswith("Warning"):   # pandas 3 has no SettingWithCopyWarning anywhere: nothing raises it
+                value = type(name, (Warning,), {})
+            if value is not None:
+                setattr(module, name, value)
+                added.append(f"{old}.{name}")
     for name, value in NUMPY_ALIASES.items():
         if _missing(np, name):
             setattr(np, name, value)
