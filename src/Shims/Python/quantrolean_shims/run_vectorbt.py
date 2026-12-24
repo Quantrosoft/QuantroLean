@@ -25,6 +25,10 @@
                                [--max-driven 4] [--equity]
                                [--modules <folder>]
 
+--charts <csv>: stem;symbol;timeframe - the market and the time frame the file is meant for: the first of its symbols, and
+the bars of a price file whose name states none; a download without an interval stays daily, as at its source
+[OWN-CHART].
+
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
 (quantrolean_shims/runner_common.py).
@@ -91,6 +95,7 @@ ap.add_argument("--max-columns", type=int, default=4)
 ap.add_argument("--trades", action="store_true")
 ap.add_argument("--equity", action="store_true")
 ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
 ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
 ap.add_argument("--max-driven", type=int, default=4)
 ARGS = ap.parse_args()
@@ -109,7 +114,7 @@ from quantrolean_shims.driver import arguments, driven_functions  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             flush_equity, install_missing_finder, own_package, preload,
+                                             chart_of, flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
 
@@ -323,6 +328,7 @@ def write_result(out: dict) -> None:
 
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    market, chart_tf = chart_of(ARGS.charts, ARGS.file)  # [OWN-CHART]
     ARGS.file, steps = use_readable(ARGS.file, RUN_DIR)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -330,7 +336,11 @@ def main():
     os.environ["TEMP"] = os.environ["TMP"] = RUN_DIR
     text = Path(ARGS.file).read_text(encoding="utf-8", errors="replace")
     symbols = symbols_for(text)
-    tf = timeframe_for(text)
+    if market:
+        symbols = [market] + [s for s in symbols if s != market]
+    if market or chart_tf:
+        out["chart"] = [market, chart_tf]
+    tf = chart_tf or timeframe_for(text)
     bars = BarSource(Path(ARGS.bars or default_folder()), symbols[0])
     prices = Prices(bars, tf, ARGS.max_bars)
     os.chdir(RUN_DIR)

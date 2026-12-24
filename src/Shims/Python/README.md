@@ -215,14 +215,21 @@ the Cerebro it runs, replacing its data sources, or runs each Strategy class of 
 (details in its docstring; `yfinance` and `ccxt` are answered with corpus bars, the same on both engines; each data
 gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
 same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]; its `p.fromdate` and `p.todate`
-are the days of the bars it got, [FEED-DATES]; `--safediv` gives RSI and Stochastic backtrader's own `safediv=True`
+are the days of the bars it got, [FEED-DATES]; a data source of the file's own Cerebro that names its market or its
+time frame - `XAUUSD_5m_5Yea.csv`, `BTC-USD` - gets the bars it names, a named market undivided, [NAMED-FEED]; `--charts <csv>`
+(`stem;symbol;timeframe`, also of the `backtesting.py` and `vectorbt` workers) names the market and the time frame a file
+is meant for: a class that runs alone and a price file whose name states nothing get those bars instead of 1-hour or
+daily ones, while a download without an interval stays daily as at its source, [OWN-CHART]; `--safediv` gives RSI and
+Stochastic backtrader's own `safediv=True`
 for files that stop with ZeroDivisionError on a bar without a down move or a range, [SAFE-DIVISION]; with datas of
 several time frames a bar of a longer one shows with the last shorter bar inside it, [CLOSED-FRAMES]);
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; the
 `yfinance` / `ccxt` stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). A download gets the time frame
 it names (`interval="1h"`, `timeframe="15m"`) [ASKED-FRAME] and, where it asks for more history than `--max-bars` bars
-(`start`, `since`, `period="2y"`, "1 year ago"), as much of it as the corpus has, at most 50000 bars [ASKED-RANGE]. ccxt
+(`start`, `since`, `period="2y"`, "1 year ago"), as much of it as the corpus has, at most 50000 bars [ASKED-RANGE]. It
+gets the market it names when the bars folder holds it - by its own name or by the one of the price source (`EURUSD=X`,
+`^GSPC`, `CL=F`, `SLV`; `quantrolean_shims/bars.py`, [MARKET-NAMES]) -, else the run's main market. ccxt
 has its exception classes, `ccxt.base.errors`, `ccxt.async_support` and `ccxt.pro`, and its exchanges list the corpus'
 crypto pairs. Test: `tests/PythonShims/test_standins.py`, which also covers the captured stdout
 (`runner_common.Captured`) and the names newer Python, pandas and scikit-learn versions dropped (`compat.py`).
@@ -246,7 +253,8 @@ These three workers also run what a script does with data it does not have here:
 
 `backtrader` also has a few names of a widely copied fork that scripts import and backtrader itself lacks
 ([FORK-NAMES]: `ComminfoFuturesPercent`, `backtrader.utils.load_data`), written from how those scripts use them. Test
-of all of this: `tests/PythonShims/test_price_files.py`.
+of all of this: `tests/PythonShims/test_price_files.py`; of the named feeds and `--charts`:
+`tests/PythonShims/test_charts.py`.
 
 `--trades` adds the trade
 list to each result (one row per trade with its direction and size: backtrader open, close, data, average entry

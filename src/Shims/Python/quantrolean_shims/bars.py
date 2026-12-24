@@ -24,7 +24,9 @@ A bar folder holds `<SYMBOL>_<tf>.csv` (time = candle open in UTC epoch seconds,
 `.json` sidecar, for base timeframes 1m 5m 15m 30m 1h 4h 1d; `prepare()` writes a `.npz` copy of each for fast loading
 (workers only read). Other timeframes are resampled from the largest base timeframe that divides them (candle open
 time label, left-closed). Pairs map to symbols by their base currency (`BTC/USDT`, `BTC/USDT:USDT`, `BTCUSDT` ->
-`BTCUSD`); a pair without bars falls back to the run's main symbol and is reported as substituted."""
+`BTCUSD`), and the names a market has at the usual price sources map to it (`EURUSD=X`, `^GSPC`, `CL=F`, `SLV`)
+[MARKET-NAMES]; a name whose market has no bars here falls back to the run's main symbol. Both the fund of an index or a
+metal (another price level) and a fallback are reported as substituted."""
 from __future__ import annotations
 
 import json
@@ -37,6 +39,14 @@ import pandas as pd
 BASE_TF_S = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
 UNIT_S = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 QUOTES = ("USDT", "BUSD", "USDC", "TUSD", "FDUSD", "USD", "EUR", "BTC", "ETH", "BNB")
+# [MARKET-NAMES] the names of a corpus market at Yahoo, at a futures exchange, as an exchange-traded fund
+MARKET_NAMES = {
+    "US500": "^GSPC GSPC SPX ^SPX SP500 ES ES=F MES MES=F SPY VOO IVV", "NAS100": "^NDX NDX ^IXIC IXIC US100 USTEC NQ NQ=F MNQ MNQ=F QQQ",
+    "US30": "^DJI DJI DJIA YM YM=F MYM=F DIA", "US2000": "^RUT RUT RTY RTY=F M2K=F IWM", "GER40": "^GDAXI GDAXI DAX DE40 DAX40",
+    "UK100": "^FTSE FTSE", "JPN225": "^N225 N225 NIKKEI", "AUS200": "^AXJO AXJO",
+    "XAUUSD": "GC GC=F MGC=F GOLD GLD IAU", "XAGUSD": "SI SI=F SILVER SLV", "SPOTCRUDE": "CL CL=F MCL=F WTI USOIL USO XTIUSD",
+    "SPOTBRENT": "BZ=F BRENT UKOIL XBRUSD", "NATGAS": "NG NG=F XNGUSD UNG"}
+OTHER_NAMES = {name: sym for sym, names in MARKET_NAMES.items() for name in names.split()}
 
 
 class TimeframeError(ValueError):
@@ -52,6 +62,16 @@ def tf_seconds(tf: str) -> int:
     if unit == "M":
         return 30 * 86400 * int(count or 1)
     return int(count or 1) * UNIT_S[unit]
+
+
+def market_name(name: str, available) -> str | None:
+    """[MARKET-NAMES] the market with bars here that a price source's name means: EURUSD=X, JPY=X (US dollar against it),
+    ^GSPC, CL=F, SLV"""
+    up = name.strip().upper()
+    if up.endswith("=X"):
+        up = up[:-2] if len(up) > 5 else "USD" + up[:-2]
+    sym = OTHER_NAMES.get(up, up)
+    return sym if sym in available else None
 
 
 def default_folder() -> Path:
@@ -86,6 +106,11 @@ class BarSource:
     def symbol_of(self, pair: str) -> str:
         if pair.upper() in self.available:  # a corpus symbol itself (US500, NAS100, EURUSD ...)
             return pair.upper()
+        known = market_name(pair, self.available)
+        if known is not None:       # [MARKET-NAMES] another price level than the name's (SPY is a tenth of the index)
+            if not pair.upper().endswith("=X"):
+                self.substituted[pair] = known
+            return known
         p = pair.split(":")[0].upper().replace("-", "/").replace("_", "/")
         base = p.split("/")[0] if "/" in p else next((p[:-len(q)] for q in QUOTES if p.endswith(q) and len(p) > len(q)), p)
         sym = base + "USD"

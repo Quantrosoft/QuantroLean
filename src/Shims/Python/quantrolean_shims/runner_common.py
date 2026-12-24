@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import csv
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -445,6 +446,17 @@ def symbols_for(text: str) -> list:
     rest = [s for s in FALLBACK_ORDER if s not in first]
     lead = FAMILY[(first or rest)[0]]
     return first + sorted(rest, key=lambda s: FAMILY[s] != lead)
+
+
+def chart_of(path, file: str) -> tuple:
+    """[OWN-CHART] (symbol, time frame) that a table (csv, stem;symbol;timeframe with the names of the bars folder) gives
+    the file of that stem, None for what it leaves open or without a table"""
+    if not path:
+        return None, None
+    stem = os.path.splitext(os.path.basename(file))[0]
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        row = next((r for r in csv.DictReader(f, delimiter=";") if r["stem"] == stem), {})
+    return row.get("symbol") or None, row.get("timeframe") or None
 
 
 def daily_equity(stamps, values) -> list:

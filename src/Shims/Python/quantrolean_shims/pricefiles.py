@@ -76,6 +76,14 @@ NOT_NAMES = re.compile(
     r"open|high|low|close|volume|data|dataset|ohlcv?|prices?|hist|history|historical|candles?|klines?|bars?|"
     r"(?<=[a-z0-9] )[dwhm]$)(?![a-z0-9])")
 PAIR = re.compile(r"\b(?:(?:usd|eur|gbp|aud|nzd|cad|chf|jpy|sek|nok|cnh) ?){2}")
+# [NAMED-FEED] the words by which a file name states the market itself (SYMBOL_WORDS also sends every coin to BTCUSD)
+STATED = (("XAUUSD", re.compile(r"(?<![a-z0-9])(?:xau(?: ?usd[a-z]?)?|gold)(?![a-z])")),
+          ("EURUSD", re.compile(r"(?<![a-z0-9])eur ?usd[a-z]?(?![a-z])")),
+          ("GBPUSD", re.compile(r"(?<![a-z0-9])gbp ?usd[a-z]?(?![a-z])")),
+          ("BTCUSD", re.compile(r"(?<![a-z0-9])(?:btc|xbt|bitcoin)(?: ?(?:usd[a-z]?|busd|eur))?(?![a-z])")),
+          ("ETHUSD", re.compile(r"(?<![a-z0-9])(?:eth|ethereum)(?: ?(?:usd[a-z]?|busd|eur))?(?![a-z])")),
+          ("NAS100", re.compile(r"(?<![a-z0-9])(?:nas ?100|us ?100|ustec|ndx|m?nq)(?![a-z])")),
+          ("US500", re.compile(r"(?<![a-z0-9])(?:us ?500|sp ?500|spx(?: ?500)?|m?es)(?![a-z])")))
 FUNDS = (("US500", re.compile(r"\b(ivv|voo|vti|vt|iwm|dia|efa|eem|acwi)\b")),
          ("XAUUSD", re.compile(r"\b(iau|gdx|slv)\b")))
 CANON = {"open": "open", "o": "open", "openprice": "open", "high": "high", "h": "high", "highprice": "high",
@@ -129,6 +137,9 @@ def timeframe_of(words: str) -> str | None:
     m = re.search(r"(?<![a-z0-9])(m(?:1|2|3|5|10|15|20|30)|h(?:1|2|4|6|8|12)|d1|w1)(?![a-z0-9])", words)
     if m:
         return m.group(1)[1:] + m.group(1)[0]
+    m = re.search(r"(?<![a-z0-9])min 0(\d\d)$", words)        # 2006-min-005.txt, backtrader's sample data
+    if m:
+        return f"{int(m.group(1))}m"
     m = re.match(r"(?:[a-z]{6}|gold|us\d+|nas\d+)(1|5|15|30|60|240|1440)$", words)   # a MetaTrader 4 export
     if m:
         return {"60": "1h", "240": "4h", "1440": "1d"}.get(m.group(1), m.group(1) + "m")
@@ -152,6 +163,26 @@ def timeframe_of(words: str) -> str | None:
         return "1w"
     m = re.search(r"[a-z0-9] ([dwh])$", words)       # AES_d.csv, AES_w.csv
     return "1" + m.group(1) if m else None
+
+
+def market_in(words: str, available) -> str | None:
+    """[NAMED-FEED] the market a file name states itself, when its bars are here: a corpus market by its usual words, any
+    symbol of the bars folder by its own name (USDJPY, 'usd jpy', AAPL, SOLUSDT -> SOLUSD)"""
+    parts = words.upper().split()
+    for name in parts + [a + b for a, b in zip(parts, parts[1:]) if len(a) == len(b) == 3]:
+        coin = next((name[:-len(q)] + "USD" for q in ("USDT", "BUSD", "USDC") if name.endswith(q)), name)
+        if len(name) > 2 and coin in available:
+            return coin
+    sym = next((s for s, rx in STATED if rx.search(words)), None)
+    return sym if sym in available and not SHARES.search(words) else None
+
+
+def stated(path, available) -> tuple:
+    """[NAMED-FEED] (symbol, time frame) as a price file's name states them, None for what it leaves open: a symbol only
+    when it names the market itself and its bars are here, a time frame only of a file (a ticker has none)"""
+    words = _words(path)
+    is_file = str(path).split("?")[0].lower().endswith(EXTENSIONS)
+    return market_in(words, available), (timeframe_of(words) if is_file else None)
 
 
 class PriceFiles:
@@ -184,8 +215,11 @@ class PriceFiles:
         words = _words(path)
         folder = re.sub(r"[^A-Za-z0-9]+", " ", os.path.basename(os.path.dirname(str(path).replace("\\", "/")))).lower()
         tf = timeframe_of(words) or timeframe_of(folder) or self.prices.tf
-        named = next((sym for sym, rx in SYMBOL_WORDS if re.search(rx, words)), None)
-        own = named is not None and named in self.prices.bars.available and not SHARES.search(words)
+        named = market_in(words, self.prices.bars.available)
+        own = named is not None
+        if named is None:
+            named = next((sym for sym, rx in SYMBOL_WORDS if re.search(rx, words)), None)
+            own = named is not None and named in self.prices.bars.available and not SHARES.search(words)
         if named is None or named not in self.prices.bars.available:
             key = " ".join(NOT_NAMES.sub(" ", words).split())      # [ONE-INSTRUMENT]
             if key not in self._by_name:

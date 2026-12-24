@@ -36,9 +36,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "Shims" / "Python"))
-from quantrolean_shims.bars import BarSource, prepare  # noqa: E402
+from quantrolean_shims.bars import BarSource, market_name, prepare  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions  # noqa: E402
-from quantrolean_shims.pricefiles import PriceFiles, canon, origin, timeframe_of  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles, canon, origin, stated, timeframe_of  # noqa: E402
 from quantrolean_shims.standins import Prices  # noqa: E402
 
 CASES = {
@@ -97,8 +97,24 @@ def load(name: str, text: str, folder: Path):
 
 def main():
     for name, tf in (("xauusd m15", "15m"), ("btc 1h", "1h"), ("eurusd 5min", "5m"), ("xauusd60", "1h"), ("es daily", "1d"),
-                     ("spx 240min", "4h"), ("data", None), ("aapl 2020 2024", None)):
+                     ("spx 240min", "4h"), ("data", None), ("aapl 2020 2024", None), ("2006 min 005", "5m"),
+                     ("2005 2006 day 001", "1d")):
         assert timeframe_of(name) == tf, (name, timeframe_of(name))
+    have = {"XAUUSD", "EURUSD", "GBPUSD", "BTCUSD", "ETHUSD", "US500", "NAS100"}      # [NAMED-FEED]
+    for name, want in (("data/XAUUSD_5m_5Yea.csv", ("XAUUSD", "5m")), ("GBPUSD_H1.csv", ("GBPUSD", "1h")),
+                       ("eurcad.csv", (None, None)), ("BTC-USD", ("BTCUSD", None)), ("btc_usdt_m5_2024.csv", ("BTCUSD", "5m")),
+                       ("LTCUSDT-5m-2023-01.csv", (None, "5m")), ("SPY.csv", (None, None)), ("ethbtc_1h.csv", (None, "1h")),
+                       ("eth_1hour_data_90day.csv", ("ETHUSD", "1h")), ("resampled_Niftyfutures-5m.csv", (None, "5m")),
+                       ("orcl-1995-2014.txt", (None, None)), ("GOLDMAN.csv", (None, None))):
+        assert stated(name, have) == want, (name, stated(name, have))
+    assert stated("GBPUSD_H1.csv", have - {"GBPUSD"}) == (None, "1h")
+    wide = have | {"USDJPY", "AAPL", "SOLUSD", "XAGUSD", "US30", "SPOTCRUDE"}
+    for name, want in (("USDJPY_5m_5Yea.csv", ("USDJPY", "5m")), ("usd-jpy daily.csv", ("USDJPY", "1d")),
+                       ("AAPL.csv", ("AAPL", None)), ("SOLUSDT-1h.csv", ("SOLUSD", "1h")), ("MSFT_1d.csv", (None, "1d"))):
+        assert stated(name, wide) == want, (name, stated(name, wide))
+    for name, want in (("EURUSD=X", "EURUSD"), ("JPY=X", "USDJPY"), ("^GSPC", "US500"), ("SPY", "US500"), ("CL=F", "SPOTCRUDE"),
+                       ("SLV", "XAGUSD"), ("ES=F", "US500"), ("MSFT", None), ("CHF=X", None), ("aapl", "AAPL")):
+        assert market_name(name, wide) == want, (name, market_name(name, wide))
     assert [canon(x) for x in ("<TICKVOL>", "Adj Close", "Unnamed: 0", "\u6536\u76d8\u4ef7", "rsi")] == ["volume", "close", "date", "close", ""]
     home = os.getcwd()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
