@@ -25,6 +25,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    allow:
+      # only the Lean packages; every other package is updated by hand (allow also filters security update pull requests)
+      - dependency-name: "QuantConnect.*"
     groups:
       # all QuantConnect.* packages come from the same Lean build and are updated together
       lean:
