@@ -25,7 +25,7 @@
     NuGet Central Package Management: every package version of the solution is set here, once.
     All QuantConnect.* packages are built from the same Lean commit and must carry the same version;
     the Lean sources copied into src/Lean must match that commit (see README, "Updating Lean").
-    2.5.18257 = Lean commit 530072ee159c591b31b14e45843bb59226f7ce60.
+    2.5.18356 = Lean commit 78ec670f01303b9c2d6724b06af1033e3ceabbb3.
   -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>

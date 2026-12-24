@@ -274,6 +274,8 @@ namespace QuantroLean.ZorroHost
          var lot = security.SymbolProperties.LotSize;
          if (quantity == 0 || quantity % lot != 0)
             throw new InvalidOperationException($"[ZHOST] fill of {quantity} {asset.Name} ({tag}): Lean's lot is {lot}. No fallback.");
+         // Lean cuts an order's tag at OrderRequest.MaxTagLength characters; the queue holds the tag the order will carry
+         tag = tag?.Truncate(QuantConnect.Orders.OrderRequest.MaxTagLength);
          _mirror.Enqueue((security.Symbol, quantity, (decimal)price, tag));
          var ticket = MarketOrder(security.Symbol, quantity, asynchronous: false, tag: tag);
          if (ticket.Status != OrderStatus.Filled)

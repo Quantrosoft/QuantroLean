@@ -34,12 +34,17 @@ partial holidays (a session that ends early or begins late). For every calendar 
 the root's holidays / earlyCloses / lateOpens so that Lean's own rules (SecurityExchangeHours.GetMarketHours) give
 exactly the template's open minutes; the weekly hours stay as they are. Lean adds the holidays of the market's "[*]"
 entry to every root, so those move from there into every other root of the market, which keeps its calendar.
-Nothing is written unless every day of the range agrees."""
+Nothing is written unless every day of the range agrees.
+
+Lean 2.5.18356 reads `market-hours.json` and takes `market-hours-database.json` only when that file is missing. It
+accepts the format written here under either name, so an --out named `market-hours-database.json` is also written as
+`market-hours.json` beside it - otherwise Lean would run on the unpatched file `lean_bars.py` copied there."""
 import argparse
 import json
 import sys
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -216,9 +221,12 @@ def main():
         n = lambda s: sum(1 for x in s if inside(x))
         print(f"{prefix}{root}: {first}..{last} as '{template.name}': {n(holidays)} closed days, {n(early)} early closes, "
               f"{n(late)} late opens; every day agrees")
-    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(database, f, indent=2)
-        f.write("\n")
+    out = Path(args.out)
+    for path in [out] + ([out.with_name("market-hours.json")] if out.name == "market-hours-database.json" else []):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(database, f, indent=2)
+            f.write("\n")
+        print("written", path)
     return 0
 
 

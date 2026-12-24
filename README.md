@@ -112,10 +112,11 @@ With NinjaTrader 8 installed (Windows):
 
 No data is part of this repository; the examples run on Lean's sample data, which `tools/SampleData` puts into
 `data/`. It fetches each file from Lean at the exact commit the `QuantConnect.*` packages were built from and checks
-it against that commit's size and SHA-256; a file already present with other content stops it. Two of the files, the
-market-hours and symbol-properties databases, are Lean's base plus this repository's own Dukascopy rows: the tool
-fetches Lean's base (SHA-256 checked) and merges in the MIT overlay shipped in `data-overlay/`. Take the data from a
-local clone of Lean, or download it from Lean's GitHub repository:
+it against that commit's size and SHA-256; a file already present with other content stops it. Three of the files, the
+market-hours database in both of its formats and the symbol-properties database, are Lean's base plus this
+repository's own Dukascopy rows: the tool fetches Lean's base (SHA-256 checked), merges in the MIT overlay shipped in
+`data-overlay/` and writes them anew on every run. Run it again after an update of the Lean packages. Take the data
+from a local clone of Lean, or download it from Lean's GitHub repository:
 
     dotnet run --project tools/SampleData -- --to data --from <Lean clone>/Data
     dotnet run --project tools/SampleData -- --to data --download
@@ -293,11 +294,15 @@ filled (`sma_cross.pine`'s fixed quantity of 1 on Binance's BTCUSDT bars with 10
 ## Data
 
 `data/` has Lean's data folder layout, but none of it is committed (only `cfd/dukascopy/Placeholder.txt`);
-`tools/SampleData` and the downloaders put it there (see "Sample data"). `market-hours/market-hours-database.json`
-and `symbol-properties/symbol-properties-database.csv` are Lean's files at the package version with this repository's
-own entries for the market `dukascopy` merged in: the CFD market hours `Cfd-dukascopy-[*]` and 1,148 CFD symbol
-definitions (the MIT overlay in `data-overlay/`). Market data (bars, ticks, factor files) comes from `tools/SampleData`
-or the downloader and is ignored by git.
+`tools/SampleData` and the downloaders put it there (see "Sample data"). `market-hours/market-hours.json`,
+`market-hours/market-hours-database.json` and `symbol-properties/symbol-properties-database.csv` are Lean's files at
+the package version with this repository's own entries for the market `dukascopy` merged in: the CFD market hours
+`Cfd-dukascopy-[*]` and 1,148 CFD symbol definitions (the MIT overlay in `data-overlay/`). Lean reads
+`market-hours.json`; the other file holds the same database in the older format, which Lean takes only when the first
+is missing (with an `ERROR` line in the log) and the tools in `tools/BotCorpus` read. The Dukascopy holidays end on
+2025-12-31, so a run on that market logs one `ERROR` line `calendar 'cfd-dukascopy' has no dates after 2025-12-31`:
+a backtest up to that day is not affected, after it the holidays are missing. Market data (bars, ticks, factor files)
+comes from `tools/SampleData` or the downloader and is ignored by git.
 
 ## Dukascopy
 
@@ -344,13 +349,13 @@ daily returns. The Monte Carlo is an independent implementation written from the
 2. Look up the Lean commit the packages were built from: the `<repository ... commit="...">` element in the
    `.nuspec` of `QuantConnect.Lean.Engine`.
 3. Set the new commit and every fetched file's size and SHA-256 in `tools/SampleData/Program.cs` (the market data,
-   the security database, and the Lean base of the two merged databases), then run `tools/SampleData` and confirm it
+   the security database, and the Lean base of the three merged files), then run `tools/SampleData` and confirm it
    fetches and merges without a mismatch. If Lean changed the schema of the market-hours or symbol-properties
    database, update this repository's Dukascopy overlay in `data-overlay/` to match.
 4. The launcher, optimizer and downloader entry points (`src/Lean`) are this repository's own thin wrappers over
    Lean's public API; adjust them only if that API changed. No Lean source is copied into the repository.
 
-Current: `2.5.18257` = Lean commit `530072ee159c591b31b14e45843bb59226f7ce60`.
+Current: `2.5.18356` = Lean commit `78ec670f01303b9c2d6724b06af1033e3ceabbb3`.
 
 ## Relationship to Lean
 

@@ -66,8 +66,9 @@ With NinjaTrader 8 installed (Windows only):
 
 No data is part of this repository; the examples run on Lean's sample data. `tools/SampleData` puts it into `data/`
 and checks every file against its size and SHA-256 at the Lean commit of the package version; a file with other content
-stops it. The market-hours and symbol-properties databases are Lean's base with this repository's own Dukascopy rows
-(the MIT overlay in `data-overlay/`) merged in.
+stops it. The market-hours database (`market-hours.json`, which Lean reads, and the older format
+`market-hours-database.json`) and the symbol-properties database are Lean's base with this repository's own Dukascopy
+rows (the MIT overlay in `data-overlay/`) merged in. Run the tool again after an update of the Lean packages.
 
     dotnet run --project tools/SampleData -- --to data --download
 

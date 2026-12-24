@@ -198,6 +198,8 @@ namespace QuantroLean.MultiChartsHost
             throw new InvalidOperationException($"[MCHOST] fill with quantity 0 ({tag}). No fallback.");
          if (double.IsNaN(price) || double.IsInfinity(price) || price <= 0)
             throw new InvalidOperationException($"[MCHOST] fill at price {price} ({tag}). No fallback.");
+         // Lean cuts an order's tag at OrderRequest.MaxTagLength characters; the queue holds the tag the order will carry
+         tag = tag?.Truncate(QuantConnect.Orders.OrderRequest.MaxTagLength);
          _mirror.Enqueue((signedQuantity, (decimal)price, tag));
          var ticket = MarketOrder(_security.Symbol, signedQuantity, asynchronous: false, tag: tag);
          if (ticket.Status == OrderStatus.Invalid)

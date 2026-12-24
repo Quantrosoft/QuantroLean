@@ -12,7 +12,7 @@
       "trade per month of the window has none and is not ranked. CoFu Calmar, CoFu Sharpe and CoFu Sortino are reported",
       "as well. A target or constraint names its statistic with the full path, Statistics.<name>: Lean reads the criterion",
       "from JSON through Objective's parameterless constructor, which does not add the Statistics. prefix itself",
-      "(QuantConnect.Common 2.5.18257), so 'Goal Fitness' alone would be looked up at the top of the result and never found."
+      "(QuantConnect.Common 2.5.18356), so 'Goal Fitness' alone would be looked up at the top of the result and never found."
    ],
    "lean-binaries-location": "../../PineLauncher/bin/Debug/QuantroLeanLauncher.Pine.exe",
    "algorithm-type-name": "PineScriptAlgorithm",

@@ -249,6 +249,8 @@ namespace QuantroLean.QuantowerHost
          if (quantity == 0) throw new InvalidOperationException($"[QTHOST] fill with quantity 0 ({tag}). No fallback.");
          if (double.IsNaN(price) || double.IsInfinity(price)) throw new InvalidOperationException($"[QTHOST] fill at price {price} ({tag}). No fallback.");
          var leanSymbol = instrument.Security.Symbol;
+         // Lean cuts an order's tag at OrderRequest.MaxTagLength characters; the queue holds the tag the order will carry
+         tag = tag?.Truncate(QuantConnect.Orders.OrderRequest.MaxTagLength);
          _mirror.Enqueue((leanSymbol, quantity, (decimal)price, tag));
          var ticket = MarketOrder(leanSymbol, quantity, asynchronous: false, tag: tag);
          if (ticket.Status == QuantConnect.Orders.OrderStatus.Invalid)

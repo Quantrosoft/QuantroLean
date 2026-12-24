@@ -27,9 +27,10 @@ Expected (SmaCrossoverAlgorithm on the SPY minute sample):
 - `STATISTICS:: OrderListHash de803e729bf9ff126459e165d7f3ad0e`
 
 `OrderListHash` is Lean's own serialization of the order list and is specific to the Lean package version: it can change
-on a Lean upgrade even when the orders and the equity are identical (it changed with the upgrade to the current
-QuantConnect.* 2.5.18257 while `Total Orders` 85 and `End Equity` 99889.20 stayed the same), so `Total Orders` and `End
-Equity` are the primary checks and the hash is a tie-breaker for the pinned package version.
+on a Lean upgrade even when the orders and the equity are identical (it changed with the upgrade to QuantConnect.*
+2.5.18257 while `Total Orders` 85 and `End Equity` 99889.20 stayed the same; the current 2.5.18356 gives all three
+values unchanged), so `Total Orders` and `End Equity` are the primary checks and the hash is a tie-breaker for the
+pinned package version.
 
 ## 4. Dukascopy download and content check (network)
 
@@ -56,10 +57,14 @@ Expected (DukascopyExampleAlgorithm on the EUR_USD minute data of 2024-01-02):
 
 A Forex/CFD-currency backtest runs on the New York trading day: the session boundary is always 17:00 New York time
 (`exchangeTimeZone` `America/New_York` in `data-overlay/market-hours-dukascopy.json`), not the UTC day, even though the
-Dukascopy data is UTC. These figures are for QuantConnect.* 2.5.18257; a Lean market-hours bugfix at that 17:00-NY
-boundary shifted the result from the earlier 30 orders / 99643.87 (same data, same algorithm) - a Forex/CFD backtest
-can move between Lean package versions when Lean corrects its session handling, so `Total Orders` and `End Equity` are
-the primary checks and `OrderListHash` is the version tie-breaker.
+Dukascopy data is UTC. These figures are for QuantConnect.* 2.5.18257 and 2.5.18356; a Lean market-hours bugfix at
+that 17:00-NY boundary shifted the result from the earlier 30 orders / 99643.87 (same data, same algorithm) - a
+Forex/CFD backtest can move between Lean package versions when Lean corrects its session handling, so `Total Orders`
+and `End Equity` are the primary checks and `OrderListHash` is the version tie-breaker.
+
+The `ERROR` line `calendar 'cfd-dukascopy' has no dates after 2025-12-31, please update market-hours.json` is expected
+(the overlay's holidays end there, `README.md`, Data). An `ERROR` line that `market-hours.json` was not found is not:
+run step 2 again.
 
 ## 6. Monte Carlo, trade resampling (no network)
 
@@ -75,6 +80,9 @@ Expected:
 - determinism: `a/montecarlo_bootstrap_summary.json` and `b/...` are byte-identical (same for the `_simulations.csv`).
 - reshuffle invariant: with `--method reshuffle`, the NetProfit distribution's min, max and real value are equal
   (reshuffle keeps the total), while MaxDrawdown's min and max differ.
+- the figures move by a few hundredths against a Lean version before 2.5.18356: since then `closedTrades[].profitLoss`
+  is no longer rounded to cents (249.4794 instead of 249.48; the 42 trades of step 3 add up to 176.8767 instead of
+  176.88).
 - all four methods (`reshuffle`, `bootstrap`, `block`, `stationary`) finish with exit code 0.
 
 ## 7. Monte Carlo, synthetic price path (needs step 4's data, no extra network)
@@ -85,8 +93,8 @@ Expected:
     MonteCarloSpp ... (identical, --out-dir b)
 
 Expected:
-- it reads 1438 EUR_USD minute bars, re-runs the backtest on 30 synthetic paths, and reports `real run: 15 trades,
-  net -356.13`.
+- it reads 1438 EUR_USD minute bars, re-runs the backtest on 30 synthetic paths, and reports `real run: 22 trades,
+  net -226.17` (step 5's 44 orders).
 - determinism: `a` and `b` are byte-identical (each re-runs 30 deterministic backtests).
 
 ## 8. NinjaShim host smoke test (needs NinjaTrader 8)
@@ -381,7 +389,7 @@ the nine sets, `input-1`/`input-2`:
 | 4 | -0.8586167904536204 | -0.5449869518595775 | -0.4443000640146695 |
 
 The target names its statistic with the full path: a bare `Goal Fitness` is looked up at the top of the result JSON,
-never found, and the run ends with `Result was not reached` (Lean 2.5.18257, `src/Pine/README.md`, Lean host).
+never found, and the run ends with `Result was not reached` (Lean 2.5.18356, `src/Pine/README.md`, Lean host).
 
 ## 15. Walk-forward of a Pine strategy (needs step 13)
 

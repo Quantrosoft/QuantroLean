@@ -242,6 +242,8 @@ namespace QuantroLean.AflHost
             throw new InvalidOperationException($"[AHOST] fill at price {price} ({tag}). No fallback.");
          var quantity = Math.Round((decimal)signedUnits, 4);
          if (quantity == 0) throw new InvalidOperationException($"[AHOST] fill of zero units ({tag}). No fallback.");
+         // Lean cuts an order's tag at OrderRequest.MaxTagLength characters; the queue holds the tag the order will carry
+         tag = tag?.Truncate(QuantConnect.Orders.OrderRequest.MaxTagLength);
          _mirror.Enqueue((quantity, (decimal)price, tag));
          var ticket = MarketOrder(security.Symbol, quantity, asynchronous: false, tag: tag);
          if (ticket.Status != OrderStatus.Filled)

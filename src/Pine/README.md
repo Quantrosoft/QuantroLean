@@ -547,7 +547,7 @@ the drawdowns and the equity per bar, `parameters` as `input-<N>`, `history.item
 walk-forward child. Initialize compiles the script and runs it with TradingView's
 broker emulator over the chart's bars; Lean then gets the same bars as custom data (`TradingViewBar`, a point-in-time
 value at the bar's close with the open time as a property: Lean rounds the time of a bar with a span down to the span in the
-exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18257, which shifts session bars) and, at the
+exchange time zone, `Engine/DataFeeds/SubscriptionData.cs` in Lean 2.5.18356, which shifts session bars) and, at the
 end of each bar, every fill the emulator made in it as a market order tagged `pine-fill <n>` (Lean's lot size is
 10^-s, s the most decimals of a fill's quantity, so Lean takes every quantity whole). A mirror fill model fills
 it at the emulator's price and a mirror fee model charges the emulator's commission, so Lean's portfolio, cash, equity
@@ -584,7 +584,7 @@ backtests at a time; run the optimizer from that folder (it reads `config.json` 
 
 A target or constraint names its statistic with the full path `Statistics.<name>`: Lean reads the criterion from the
 configuration through `Objective`'s parameterless constructor, which does not add the `Statistics.` prefix (Lean
-2.5.18257), so `Goal Fitness` alone is looked up at the top of the result, never found, and the optimization ends
+2.5.18356), so `Goal Fitness` alone is looked up at the top of the result, never found, and the optimization ends
 with "Result was not reached". Next for the host: `calc_on_every_tick` with intrabar data.
 
 ### TradingView data

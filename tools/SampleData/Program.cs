@@ -21,7 +21,10 @@ SOFTWARE.
 */
 
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -36,18 +39,19 @@ namespace QuantroLean.Tools.SampleData
    /// commit <see cref="LeanCommit"/>, the commit the Lean NuGet packages of Directory.Packages.props were built from.
    /// Text files are compared with LF line ends (git may check them out with CRLF).
    ///
-   /// Two of the files - the market-hours and symbol-properties databases - are Lean's base plus QuantroLean's own
-   /// Dukascopy rows. The tool fetches Lean's base (SHA-256 checked), then merges in the Dukascopy overlay shipped next
-   /// to this tool (data-overlay/, which is this repository's own MIT content), and writes the result.
+   /// Three of the files - the market-hours database in both of its formats and the symbol-properties database - are
+   /// Lean's base plus QuantroLean's own Dukascopy rows. The tool fetches Lean's base (SHA-256 checked), then merges in
+   /// the Dukascopy overlay shipped next to this tool (data-overlay/, which is this repository's own MIT content), and
+   /// writes the result.
    ///
    /// Usage:
    ///   SampleData --to &lt;data folder&gt; --from &lt;Data folder of a Lean clone&gt;   copy from a local Lean clone
    ///   SampleData --to &lt;data folder&gt; --download                           download from github.com/QuantConnect/Lean
    /// A plain file already in the target with the right content is kept; one with other content stops the tool
-   /// (exit 2) without touching it. The two merged databases are always (re)written from Lean's base and the overlay.</summary>
+   /// (exit 2) without touching it. The three merged files are always (re)written from Lean's base and the overlay.</summary>
    internal static class Program
    {
-      private const string LeanCommit = "530072ee159c591b31b14e45843bb59226f7ce60";
+      private const string LeanCommit = "78ec670f01303b9c2d6724b06af1033e3ceabbb3";
 
       // Bit-exact Lean files: fetched and checked against size and SHA-256, then written unchanged.
       private static readonly (string Path, long Size, string Sha256)[] Files =
@@ -73,15 +77,19 @@ namespace QuantroLean.Tools.SampleData
          ("symbol-properties/security-database.csv", 158, "f44be6a97ccd3ea4e89574b3982f053f0a0dac418c0096447805058be755dd66"),
       };
 
-      private enum Merge { CsvAppend, JsonEntries }
+      private enum Merge { CsvAppend, JsonEntries, JsonVersion2 }
 
       // Lean base + QuantroLean Dukascopy overlay: the base is fetched and SHA-256 checked, the overlay is merged in.
       private static readonly (string Path, long BaseSize, string BaseSha256, string Overlay, Merge Kind)[] Merged =
       {
-         ("symbol-properties/symbol-properties-database.csv", 713026,
-            "53072f5a5ac4ff1b0d6f14a28fb93c43b633c0713635539fda0c2695089e236a", "symbol-properties-dukascopy.csv", Merge.CsvAppend),
-         ("market-hours/market-hours-database.json", 3397460,
-            "f44effe21e7937a76a426bdb6a0de427b6440160b811b33bb6ed28c0f04ea1f0", "market-hours-dukascopy.json", Merge.JsonEntries),
+         ("symbol-properties/symbol-properties-database.csv", 713032,
+            "f7c70706eedf9b0334c2ee5d5d58190345dab80a1fc9b7412cca5c846c8a04fc", "symbol-properties-dukascopy.csv", Merge.CsvAppend),
+         // the file Lean reads; it takes the version 1 file below only when this one is missing, with an ERROR line per run
+         ("market-hours/market-hours.json", 352660,
+            "b41746f884f6728734048e038c8fe9ef5f1c7ebf33a38c613cfa34783f3ab5c8", "market-hours-dukascopy.json", Merge.JsonVersion2),
+         // the same database in its version 1 format, which the tools in tools/BotCorpus read
+         ("market-hours/market-hours-database.json", 3397796,
+            "7d205c2c7024386d4ec80afcbb4d3ead74ecc89a9205378a3cc01547c119eaa2", "market-hours-dukascopy.json", Merge.JsonEntries),
       };
 
       private static HttpClient _http;
@@ -188,9 +196,12 @@ namespace QuantroLean.Tools.SampleData
             return -4;
          }
 
-         var merged = kind == Merge.CsvAppend
-            ? MergeCsv(baseData, File.ReadAllBytes(overlayPath))
-            : MergeJsonEntries(baseData, File.ReadAllText(overlayPath, Encoding.UTF8));
+         var merged = kind switch
+         {
+            Merge.CsvAppend => MergeCsv(baseData, File.ReadAllBytes(overlayPath)),
+            Merge.JsonEntries => MergeJsonEntries(baseData, File.ReadAllText(overlayPath, Encoding.UTF8)),
+            _ => MergeJsonVersion2(baseData, File.ReadAllText(overlayPath, Encoding.UTF8)),
+         };
 
          var target = Path.Combine(to, path.Replace('/', Path.DirectorySeparatorChar));
          WriteFile(target, merged);
@@ -206,7 +217,8 @@ namespace QuantroLean.Tools.SampleData
          return Encoding.UTF8.GetBytes(baseText + "\n" + overlayText + "\n");
       }
 
-      /// <summary>Adds the overlay's entries to the "entries" object of Lean's base market-hours database.</summary>
+      /// <summary>Adds the overlay's entries to the "entries" object of Lean's market-hours database in its version 1
+      /// format (market-hours-database.json).</summary>
       private static byte[] MergeJsonEntries(byte[] baseData, string overlayJson)
       {
          var root = JsonNode.Parse(Encoding.UTF8.GetString(baseData)).AsObject();
@@ -216,7 +228,68 @@ namespace QuantroLean.Tools.SampleData
          {
             entries[kv.Key] = kv.Value?.DeepClone();
          }
+         return ToBytes(root);
+      }
 
+      /// <summary>Adds the overlay's entries to the version 2 format of Lean's market-hours database (market-hours.json):
+      /// an entry there names a calendar (its closed days, early closes and late opens) and a schedule (its week). The
+      /// overlay itself stays in the version 1 notation, so it is written once for both files. A date that is a holiday
+      /// and a late open is closed, as Lean reads it in version 1.</summary>
+      private static byte[] MergeJsonVersion2(byte[] baseData, string overlayJson)
+      {
+         var root = JsonNode.Parse(Encoding.UTF8.GetString(baseData)).AsObject();
+         var database = root["2"]?.AsObject()
+                        ?? throw new InvalidDataException("market-hours.json has no version 2 of the database.");
+         foreach (var kv in JsonNode.Parse(overlayJson).AsObject())
+         {
+            // "<security type>-<market>-<ticker>", "[*]" for every ticker without an entry of its own
+            var key = kv.Key.ToLowerInvariant().Split('-', 3);
+            var entry = kv.Value.AsObject();
+            var ticker = key[2] == "[*]" ? "*" : key[2];
+            var name = ticker == "*" ? $"{key[0]}-{key[1]}" : $"{key[0]}-{key[1]}-{ticker}";
+
+            string Day(string date) => DateTime.ParseExact(date, "M/d/yyyy", CultureInfo.InvariantCulture)
+                                               .ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            JsonArray Dates(IEnumerable<string> days) => new(days.Order().Select(x => (JsonNode)x).ToArray());
+            var closed = entry["holidays"].AsArray().Select(x => Day((string)x)).ToHashSet();
+            var hours = new JsonArray();
+            foreach (var (from, to) in new[] { ("earlyCloses", "close"), ("lateOpens", "open") })
+            {
+               foreach (var time in entry[from].AsObject().GroupBy(x => (string)x.Value, x => Day(x.Key)).OrderBy(x => x.Key))
+               {
+                  hours.Add(new JsonObject { [to] = time.Key, ["dates"] = Dates(time.Where(x => !closed.Contains(x))) });
+               }
+            }
+            var twice = hours.SelectMany(x => x["dates"].AsArray()).GroupBy(x => (string)x).FirstOrDefault(x => x.Count() > 1);
+            if (twice != null) throw new InvalidDataException($"{kv.Key}: {twice.Key} has an early close and a late open.");
+
+            var week = new JsonObject();
+            foreach (var day in Enum.GetNames<DayOfWeek>().Select(x => x.ToLowerInvariant()))
+            {
+               if (entry[day].AsArray().Count > 0) week[day] = entry[day].DeepClone();
+            }
+            database["calendars"].AsObject().Add(name, new JsonObject
+            {
+               ["timeZone"] = (string)entry["exchangeTimeZone"],
+               ["days"] = new JsonObject { ["closed"] = Dates(closed) },
+               ["hours"] = hours,
+            });
+            database["schedules"].AsObject().Add(name, new JsonArray(week));
+            database["entries"][key[0]].AsArray().Add(new JsonObject
+            {
+               ["market"] = key[1],
+               ["tickers"] = new JsonArray(ticker),
+               ["dataTimeZone"] = (string)entry["dataTimeZone"],
+               ["exchangeTimeZone"] = (string)entry["exchangeTimeZone"],
+               ["calendars"] = new JsonArray(name),
+               ["schedule"] = name,
+            });
+         }
+         return ToBytes(root);
+      }
+
+      private static byte[] ToBytes(JsonNode root)
+      {
          var options = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
          return Encoding.UTF8.GetBytes(root.ToJsonString(options) + "\n");
       }

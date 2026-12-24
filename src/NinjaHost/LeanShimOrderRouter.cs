@@ -146,6 +146,8 @@ namespace QuantroLean.NinjaHost
       {
          if (signedQuantity == 0)
             throw new InvalidOperationException($"[NINJAHOST] order with quantity 0 for {_symbol} ({tag}). No fallback.");
+         // Lean cuts an order's tag at OrderRequest.MaxTagLength characters; the queue holds the tag the order will carry
+         tag = tag.Truncate(OrderRequest.MaxTagLength);
          if (_mirrorFills)
          {
             double price = _runtime.TakeRoutedFillPrice();
