@@ -357,7 +357,7 @@ namespace QuantroLean.Pine.Runtime
         internal StrategyEngine StrategyRead(string? fn = null)
         {
             var s = Strategy ?? throw NoStrategy(fn);
-            if (s.MagnifierInRequest)
+            if (s.MagnifierInRequest && !PineAssumptions.Take("the strategy in a requested context fills without the bar magnifier"))
                 throw new PineNotSupportedException($"{fn ?? "strategy.*"} read in a requested context of a strategy with use_bar_magnifier=true (whether TradingView magnifies there is not measured)");
             return s;
         }

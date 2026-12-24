@@ -500,7 +500,7 @@ namespace QuantroLean.Pine.Runtime
             if (string.IsNullOrEmpty(separator))
                 return @string.Length == 0 ? new PineArray<string?>(new string?[] { "" }) : new PineArray<string?>(@string.Select(ch => (string?)ch.ToString()));
             var parts = @string.Split(separator);
-            if (parts.Length > 1 && Array.IndexOf(parts, "") >= 0)
+            if (parts.Length > 1 && Array.IndexOf(parts, "") >= 0 && !PineAssumptions.Take("str.split() keeps empty parts"))
                 throw new PineNotSupportedException("str.split() with an empty part (TradingView's handling of empty parts is not measured yet)");
             return new PineArray<string?>(parts);
         }
@@ -778,6 +778,9 @@ namespace QuantroLean.Pine.Runtime
                 return double.NaN;
             // A published script calls timestamp(0, 0, 0, 0, 0, 0); what TradingView returns for a year outside 1..9999
             // (and for the months and days that roll into one) is not measured yet: refused, never approximated.
+            const double before = -62135596800000, after = 253402300799000;   // 01.01.0001 and 31.12.9999, in ms since 1970
+            if ((year < 1 || year > 9999) && PineAssumptions.Take("timestamp() outside the years 1 to 9999 is the nearest date inside"))
+                return year < 1 ? before : after;
             if (year < 1 || year > 9999)
                 throw new PineNotSupportedException($"timestamp() with the year {year} (TradingView's value outside the years 1 to 9999 is not measured yet)");
             var zone = ZoneOf(C, timezone);
@@ -792,6 +795,8 @@ namespace QuantroLean.Pine.Runtime
             {
                 // a published v4 strategy's default end date is timestamp(9999, 31, 12, 23, 59): month 31 rolls past
                 // the year 9999, which no date of this runtime can hold
+                if (PineAssumptions.Take("timestamp() outside the years 1 to 9999 is the nearest date inside"))
+                    return year > 5000 ? after : before;
                 throw new PineNotSupportedException($"timestamp({year}, {month}, {day}, {hour}, {minute}, {second}) rolls past the year 9999 "
                     + "(TradingView's value there is not measured yet)");
             }
@@ -807,6 +812,10 @@ namespace QuantroLean.Pine.Runtime
         {
             if (dateString is null)
                 return double.NaN;
+            if (PineAssumptions.Active && DateString.Parse(dateString) is null
+                && DateTimeOffset.TryParse(dateString, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var read)
+                && PineAssumptions.Take($"timestamp() reads the date '{dateString}' as {read.UtcDateTime:yyyy-MM-dd HH:mm} UTC"))
+                return read.ToUnixTimeMilliseconds();
             return DateString.Parse(dateString) is { } time
                 ? time.ToUnixTimeMilliseconds()
                 : throw new PineNotSupportedException($"timestamp() of the date '{dateString}' (TradingView's reading of this form is not measured yet)");
@@ -905,7 +914,13 @@ namespace QuantroLean.Pine.Runtime
 
         // --- runtime, logs, alerts ------------------------------------------------------------------------------------
 
-        public static void runtime_error(string? message) => throw new PineRuntimeException(message ?? "runtime.error");
+        public static void runtime_error(PineContext C, string? message)
+        {
+            // the summary some scripts print this way; everything the strategy does is done by then
+            if (PineAssumptions.Active && C.barstate_islast && PineAssumptions.Take("runtime.error on the last bar is a message"))
+                return;
+            throw new PineRuntimeException(message ?? "runtime.error");
+        }
 
         public static void log_info(PineContext C, string? message) => C.Log("info", message);
         public static void log_warning(PineContext C, string? message) => C.Log("warning", message);
@@ -946,7 +961,7 @@ namespace QuantroLean.Pine.Runtime
         /// sequence) is not rolled back, and what TradingView keeps of it is not measured: refused.</summary>
         internal void RefuseInOrderFillPass(string what)
         {
-            if (InOrderFillPass)
+            if (InOrderFillPass && !PineAssumptions.Take($"{what} in an execution after a fill changes nothing"))
                 throw new PineNotSupportedException($"{what} in an execution that strategy(calc_on_order_fills=true) repeats after a fill (not measured)");
         }
 
@@ -1020,6 +1035,13 @@ namespace QuantroLean.Pine.Runtime
                     Add(feed.Symbol);
             if (found.Count == 1)
                 return found[0].TickerId;
+            // The aliases of a feed are names of its symbol by the run's own word: [ASSUME] takes them for a bare ticker too.
+            if (PineAssumptions.Active && found.Count == 0)
+            {
+                var named = Feeds?.All.FirstOrDefault(f => f.Aliases.Contains(value));
+                if (PineAssumptions.Take(named is null ? $"input.symbol '{value}' names no symbol of this run" : $"input.symbol '{value}' is {named.Symbol.TickerId}"))
+                    return named?.Symbol.TickerId ?? value;
+            }
             throw new PineNotSupportedException($"input.symbol '{value}' without an exchange prefix ("
                 + (found.Count == 0 ? "no symbol of this run has that ticker" : "more than one symbol of this run has that ticker")
                 + "; TradingView resolves it with its symbol search)");

@@ -176,6 +176,8 @@ namespace QuantroLean.Pine.Runtime
             // The user manual's timeframe string specification: a multiplier and one of the units S, D, W, M, T, none
             // for minutes. What TradingView does with another unit ("4H", built by some published scripts) is not
             // measured: refused, not guessed.
+            if (unit is "H" && PineAssumptions.Take($"the timeframe string '{text}' means hours"))
+                return new PineTimeframe { Multiplier = multiplier * 60, Unit = "" };
             if (unit is not ("" or "S" or "D" or "W" or "M" or "T"))
                 throw new PineNotSupportedException($"the timeframe string '{text}' (the documented units are S, D, W, M, T and none for minutes; TradingView's handling of others is not measured yet)");
             return new PineTimeframe { Multiplier = multiplier, Unit = unit };

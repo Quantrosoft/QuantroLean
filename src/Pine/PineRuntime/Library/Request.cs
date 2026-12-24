@@ -23,6 +23,7 @@ SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace QuantroLean.Pine.Runtime
 {
@@ -97,12 +98,13 @@ namespace QuantroLean.Pine.Runtime
                     return TryTarget(C, symbol, timeframe, currency, out _, out _)
                         ? member ? value : expression()
                         : Na<T>.Value;
-                var own = Target(C, symbol, timeframe, currency, fn);
+                if (Target(C, symbol, timeframe, currency, fn) is not { } own)
+                    return Na<T>.Value;
                 if (member && own.IsOwn(C))
                     return value;
                 return Read<T>(C, cs, site, own, gaps, lookahead, fn);
             }
-            return Read<T>(C, cs, site, Target(C, symbol, timeframe, currency, fn), gaps, lookahead, fn);
+            return Target(C, symbol, timeframe, currency, fn) is { } target ? Read<T>(C, cs, site, target, gaps, lookahead, fn) : Na<T>.Value;
         }
 
         private static T Read<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string lookahead, string fn)
@@ -138,7 +140,8 @@ namespace QuantroLean.Pine.Runtime
                         ? new PineArray<T>(new[] { member ? value : expression() })
                         : null!;
             }
-            var target = Target(C, symbol, timeframe, currency, fn);
+            if (Target(C, symbol, timeframe, currency, fn) is not { } target)
+                return new PineArray<T>();
             if (target.Timeframe.Seconds > C.Timeframe.Seconds)
             {
                 if (ignore_invalid_timeframe)
@@ -297,12 +300,29 @@ namespace QuantroLean.Pine.Runtime
                 Symbol.TickerId == C.Symbol.TickerId && PineFeeds.Same(Timeframe, C.Timeframe) && ChartType == C.ChartType;
         }
 
-        /// <summary>The requested symbol, timeframe and chart type; refuses what the run has no data for.</summary>
-        private static RequestTarget Target(PineContext C, string symbol, string timeframe, string currency, string fn)
+        /// <summary>The requested symbol, timeframe and chart type; refuses what the run has no data for. [ASSUME] null = the
+        /// run has no bars of the symbol or none that build the timeframe, and the request answers na (what TradingView
+        /// answers for a symbol it does not know when the call says ignore_invalid_symbol).</summary>
+        private static RequestTarget? Target(PineContext C, string symbol, string timeframe, string currency, string fn)
         {
             if (!TryTarget(C, symbol, timeframe, currency, out var target, out var reason))
-                throw new PineNotSupportedException(fn + reason);
+                return reason.StartsWith(" of symbol", StringComparison.Ordinal) && PineAssumptions.Take($"na: {fn} of '{symbol}', no bars of it in this run")
+                    ? null
+                    : throw new PineNotSupportedException(fn + reason);
+            if (PineAssumptions.Active && !target.IsOwn(C))
+            {
+                string of = target.Symbol.TickerId + " on " + target.Timeframe.Period(6);
+                if (!PineAssumptions.HasBars(of, () => HasBars(C, target)) && PineAssumptions.Take($"na: {fn} of {of}, no bars in this run build that timeframe"))
+                    return null;
+            }
             return target;
+        }
+
+        private static bool HasBars(PineContext C, RequestTarget target)
+        {
+            bool Serves(PineSymbol s, PineTimeframe tf) =>
+                s.TickerId == target.Symbol.TickerId && (PineFeeds.Same(tf, target.Timeframe) || PineFeeds.Builds(tf, target.Timeframe));
+            return Serves(C.Chart.Symbol, C.Chart.Timeframe) || C.Feeds is { } feeds && feeds.All.Any(f => Serves(f.Symbol, f.Timeframe));
         }
 
         private static bool TryTarget(PineContext C, string symbol, string timeframe, string currency, out RequestTarget target, out string reason)
@@ -358,7 +378,7 @@ namespace QuantroLean.Pine.Runtime
         {
             if (Names(C.Symbol, sym))
                 return C.Symbol;
-            if (Names(C.Chart.Symbol, sym))
+            if (Names(C.Chart.Symbol, sym) || PineAssumptions.IsOwn(sym))
                 return C.Chart.Symbol;
             return C.Feeds is { } feeds && feeds.Of(sym) is { Count: > 0 } found ? found[0].Symbol : null;
         }
@@ -370,22 +390,18 @@ namespace QuantroLean.Pine.Runtime
         // The other request.* functions need data a run of exported chart bars does not have (TradingView fills
         // them from its own fundamental, corporate-action and economic databases).
         public static double request_dividends(PineContext C, string ticker, string field = "gross", string gaps = "gaps_on",
-            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) =>
-            throw new PineNotSupportedException("request.dividends");
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) => NoData("request.dividends");
         public static double request_earnings(PineContext C, string ticker, string field = "actual", string gaps = "gaps_on",
-            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) =>
-            throw new PineNotSupportedException("request.earnings");
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) => NoData("request.earnings");
         public static double request_splits(PineContext C, string ticker, string field, string gaps = "gaps_on",
-            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false) =>
-            throw new PineNotSupportedException("request.splits");
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false) => NoData("request.splits");
         public static double request_financial(PineContext C, string symbol, string financial_id, string period, string gaps = "gaps_off",
-            bool ignore_invalid_symbol = false, string currency = null!) =>
-            throw new PineNotSupportedException("request.financial");
+            bool ignore_invalid_symbol = false, string currency = null!) => NoData("request.financial");
         public static double request_economic(PineContext C, string country_code, string field, string gaps = "gaps_off",
-            bool ignore_invalid_symbol = false) =>
-            throw new PineNotSupportedException("request.economic");
+            bool ignore_invalid_symbol = false) => NoData("request.economic");
         public static double request_quandl(PineContext C, string ticker, string gaps = "gaps_off", double index = 0, bool ignore_invalid_symbol = false) =>
-            throw new PineNotSupportedException("request.quandl");
+            NoData("request.quandl");
+        private static double NoData(string fn) => PineAssumptions.Take($"na: {fn}, a series no bars file carries") ? double.NaN : throw new PineNotSupportedException(fn);
         public static T request_seed<T>(PineContext C, string source, string symbol, T expression, bool ignore_invalid_symbol = false,
             double calc_bars_count = double.NaN) =>
             throw new PineNotSupportedException("request.seed");
@@ -428,7 +444,23 @@ namespace QuantroLean.Pine.Runtime
         public static bool volume_row_has_sell_imbalance(PineContext C, PineVolumeRow id) => throw new PineNotSupportedException("volume_row.has_sell_imbalance() " + NoFootprint);
 
         public static double request_currency_rate(PineContext C, string from, string to, bool ignore_invalid_currency = false) =>
-            from == to ? 1 : throw new PineNotSupportedException($"request.currency_rate from {from} to {to}");
+            from == to ? 1
+            : PineAssumptions.Active && DailyRate(C, from, to) is { } rate && PineAssumptions.Take($"request.currency_rate from {from} to {to} is the close of the last finished day") ? rate
+            : throw new PineNotSupportedException($"request.currency_rate from {from} to {to}");
+
+        /// <summary>[ASSUME] The last daily close known at the bar's open, of the pair or of its inverse; null without a daily feed.</summary>
+        private static double? DailyRate(PineContext C, string from, string to)
+        {
+            foreach (var f in C.Feeds?.All ?? Array.Empty<PineFeeds.Feed>())
+            {
+                bool inverse = f.Symbol.Ticker == to + from;
+                if (!f.Timeframe.IsDaily || !inverse && f.Symbol.Ticker != from + to)
+                    continue;
+                int j = PineCalendar.LastAtOrBefore(f.Bars.TimeClose, f.Bars.Count, C.Bars.Time[C.Bar]);
+                return j < 0 ? double.NaN : inverse ? 1 / f.Bars.Close[j] : f.Bars.Close[j];
+            }
+            return null;
+        }
 
         // ---- time(), time_close(), timeframe.change() ----
 

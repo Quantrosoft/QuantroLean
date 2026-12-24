@@ -657,7 +657,7 @@ namespace QuantroLean.Pine.Runtime
             if (money >= GateMoneyHigh)
                 return gated;
             double below = BelowGate(qty, lots, money, unit, price, factor, market);
-            if (gated != below)
+            if (gated != below && !PineAssumptions.Take("an order of 9e6 to 1.01e7 of money is sized by the big-money gate"))
                 throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture,
                     $"a default-sized order of 9e6 to 1.01e7 of money that TradingView's big-money gate sizes otherwise than the rule below it (where the gate starts in that range is not measured): money {money:R}, {gated:R} or {below:R} contracts"));
             return gated;
@@ -691,6 +691,8 @@ namespace QuantroLean.Pine.Runtime
             if (!(floorCost <= money && money < floorCost * (1.0 + Math.Pow(2, -33))))
                 return qty;
             double tick = _c.Symbol.MinTick;
+            if (!TickIsCent(tick) && PineAssumptions.Take("a market entry whose money just covers its lots keeps them"))
+                return qty;
             if (!TickIsCent(tick))
                 throw new PineNotSupportedException("a default-sized market entry whose money covers its floored size by less than 2^-33 on a tick size other than 0.01 (TradingView's last-lot drop is measured on 0.01 only)");
             double ticks = price / tick;
@@ -719,7 +721,8 @@ namespace QuantroLean.Pine.Runtime
             double floorCost = lots / factor * unit, nextCost = (lots + 1) / factor * unit;
             double grid = Math.Max(GateGrid(nextCost / tick) * tick, GateGrid(nextCost / 0.01) * 0.01);
             double band = 2 * (grid + contracts * 5e-6 + nextCost * Math.Pow(2, -31));
-            if (Math.Abs(money - floorCost) < band || Math.Abs(nextCost - money) < band)
+            if ((Math.Abs(money - floorCost) < band || Math.Abs(nextCost - money) < band)
+                && !PineAssumptions.Take("the big-money gate counts lots on this tick size as on 0.01"))
                 throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture,
                     $"{what} from 9e6 of money within TradingView's big-money grid of a lot boundary on a tick other than 0.01, where the gate is not measured: money {money:R}, {lots} lots cost {floorCost:R}, one more {nextCost:R}"));
         }
@@ -1647,7 +1650,7 @@ namespace QuantroLean.Pine.Runtime
             {
                 bool loss = equity != _lastDayEquity && equity < _lastDayEquity + 1e-9 * Math.Abs(_lastDayEquity);
                 _consLossDays = loss ? _consLossDays + 1 : 0;
-                if (_consLossDays >= MaxConsLossDays)
+                if (_consLossDays >= MaxConsLossDays && !PineAssumptions.Take("without the halt of strategy.risk.max_cons_loss_days"))
                     throw new PineNotSupportedException($"strategy.risk.max_cons_loss_days({MaxConsLossDays}) can be reached on bar {_c.Bar}; its halt is not implemented");
             }
             _lastDayEquity = equity;
@@ -1678,13 +1681,13 @@ namespace QuantroLean.Pine.Runtime
             {
                 _ddPeak = Math.Max(_ddPeak, Math.Max(Settings.InitialCapital, Settings.InitialCapital + NetProfit));
                 double limit = MaxDrawdownInPercent ? _ddPeak * MaxDrawdownValue / 100 : MaxDrawdownValue;
-                if (_ddPeak - worst >= limit * (1 - 1e-9))
+                if (_ddPeak - worst >= limit * (1 - 1e-9) && !PineAssumptions.Take("without the halt of strategy.risk.max_drawdown"))
                     throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture, $"strategy.risk.max_drawdown({MaxDrawdownValue}{(MaxDrawdownInPercent ? "%" : "")}) can be reached on bar {_c.Bar} (peak {_ddPeak}, equity down to {worst}); its halt is not implemented"));
             }
             if (!double.IsNaN(MaxIntradayLossValue))
             {
                 double limit = MaxIntradayLossInPercent ? Math.Abs(_dayAnchor) * MaxIntradayLossValue / 100 : MaxIntradayLossValue;
-                if (_dayAnchor - worst >= limit * (1 - 1e-9))
+                if (_dayAnchor - worst >= limit * (1 - 1e-9) && !PineAssumptions.Take("without the halt of strategy.risk.max_intraday_loss"))
                     throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture, $"strategy.risk.max_intraday_loss({MaxIntradayLossValue}{(MaxIntradayLossInPercent ? "%" : "")}) can be reached on bar {_c.Bar} (day anchor {_dayAnchor}, equity down to {worst}); its halt is not implemented"));
             }
         }

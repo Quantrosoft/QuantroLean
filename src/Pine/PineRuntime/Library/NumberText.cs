@@ -141,9 +141,25 @@ namespace QuantroLean.Pine.Runtime
                 case "price" or "inherit":
                     if (!double.IsFinite(x))
                         return "NaN";
+                    if (PineAssumptions.Take($"str.tostring() with format.{format} prints the number without a format"))
+                        return ToStringDefault(x);
                     throw new PineNotSupportedException($"str.tostring() with format.{format} (TradingView's digits are not measured)");
                 default:
-                    return double.IsFinite(x) ? Mask(x, format) : "NaN";
+                    if (!double.IsFinite(x))
+                        return "NaN";
+                    if (!PineAssumptions.Active)
+                        return Mask(x, format);
+                    string plain = $"str.tostring() with the pattern '{format}' prints the number without a format";
+                    if (PineAssumptions.Taken(plain))
+                        return ToStringDefault(x);
+                    try
+                    {
+                        return Mask(x, format);
+                    }
+                    catch (PineNotSupportedException) when (PineAssumptions.Take(plain))
+                    {
+                        return ToStringDefault(x);
+                    }
             }
         }
 
@@ -231,6 +247,8 @@ namespace QuantroLean.Pine.Runtime
         {
             if (double.IsNaN(x))
                 return "NaN";
+            if ((x < 0 || x == 0 && double.IsNegative(x)) && PineAssumptions.Take("str.format() writes a negative amount as -$"))
+                return "-" + Format(-x, "$#,##0.00");
             if (x < 0 || x == 0 && double.IsNegative(x))
                 throw new PineNotSupportedException("str.format() of a negative number in the currency style (not measured)");
             return Format(x, "$#,##0.00");

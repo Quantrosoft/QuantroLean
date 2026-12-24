@@ -140,7 +140,7 @@ namespace QuantroLean.Pine.Runtime
         /// compares the counter with it, which is false for na); an na `by` runs the body once (measured by PyneSys,
         /// see the code generator's EmitForTo). How many iterations a loop with an na `from` runs is not documented and
         /// not measured on TradingView yet: such a loop is refused, not run zero times.</summary>
-        public double LoopBound(double value) => double.IsNaN(value)
+        public double LoopBound(double value) => double.IsNaN(value) && !PineAssumptions.Take("a for loop with an na start runs zero times")
             ? throw new PineNotSupportedException("a for loop with an na start (TradingView's iteration count is not measured yet)")
             : value;
 

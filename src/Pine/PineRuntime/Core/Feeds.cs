@@ -69,9 +69,18 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>The feeds a request names: by ticker id or alias, the bare ticker of a feed that has no exchange
         /// prefix included.</summary>
-        internal List<Feed> Of(string name) =>
-            _feeds.Where(f => name == f.Symbol.TickerId || f.Aliases.Contains(name)
+        internal List<Feed> Of(string name)
+        {
+            var found = _feeds.Where(f => name == f.Symbol.TickerId || f.Aliases.Contains(name)
                               || (f.Symbol.Prefix.Length == 0 && name == f.Symbol.Ticker)).ToList();
+            if (found.Count == 0 && PineAssumptions.Active)
+            {
+                found = _feeds.Where(f => name.Equals(f.Symbol.TickerId, StringComparison.OrdinalIgnoreCase) || f.Aliases.Contains(name, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (found.Count > 0)
+                    PineAssumptions.Take($"'{name}' is {found[0].Symbol.TickerId}");
+            }
+            return found;
+        }
 
         internal static bool Same(PineTimeframe a, PineTimeframe b) => a.Unit == b.Unit && a.Seconds == b.Seconds;
 

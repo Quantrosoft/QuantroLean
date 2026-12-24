@@ -31,7 +31,7 @@ namespace QuantroLean.Pine.Runtime
 {
     /// <summary>
     /// A bars file of a run: the CSV that <see cref="PineBars.LoadCsv"/> reads and the JSON next to it,
-    /// <c>&lt;csv&gt;.json</c>, that names the symbol of the bars (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>,
+    /// <c>&lt;csv&gt;.json</c>, that names the symbol of the bars (<c>prefix</c>, <c>ticker</c>, <c>root</c>, <c>aliases</c>,
     /// <c>type</c>, <c>currency</c>, <c>basecurrency</c>, <c>description</c>, <c>timezone</c>, <c>session</c>,
     /// <c>session_hours</c>, <c>mintick</c>, <c>pointvalue</c>, <c>mincontract</c>), their <c>timeframe</c> and their <c>source</c>
     /// ("TradingView" for bars taken out of TradingView). A key that is missing takes the default of
@@ -59,6 +59,7 @@ namespace QuantroLean.Pine.Runtime
             {
                 Prefix = S("prefix", defaults.Prefix),
                 Ticker = ticker,
+                Root = S("root", defaults.Root),
                 Type = S("type", defaults.Type),
                 Currency = S("currency", defaults.Currency),
                 BaseCurrency = S("basecurrency", defaults.BaseCurrency),

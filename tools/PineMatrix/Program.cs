@@ -59,7 +59,8 @@ namespace QuantroLean.Tools.PineMatrix
             public string Out = "", Part = "part";
             public int Threads = 1, Cuts, Limit = int.MaxValue;
             public double TimeLimit = 60;
-            public bool AnyLibraryVersion, Magnify, NeutralAccount, OncePerBar;
+            public bool AnyLibraryVersion, Magnify, NeutralAccount, OncePerBar, Assume;
+            public readonly List<string> OwnSymbols = new List<string>();
         }
 
         private static int Main(string[] args)
@@ -82,18 +83,20 @@ namespace QuantroLean.Tools.PineMatrix
                     case "--magnify": o.Magnify = true; break;
                     case "--neutral-account": o.NeutralAccount = true; break;
                     case "--once-per-bar": o.OncePerBar = true; break;
+                    case "--assume": o.Assume = true; break;
+                    case "--own-symbol": o.OwnSymbols.Add(args[++i]); break;
                     case "--bar-magnifier-bars": PineBarMagnifier.MaxBars = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
                     default: o.Scripts.Add(args[i]); break;
                 }
             }
             if (o.Bars.Count == 0 || o.Scripts.Count == 0 || o.Out.Length == 0)
             {
-                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account] [--once-per-bar] [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
+                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account] [--once-per-bar] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
                 return 2;
             }
             Directory.CreateDirectory(o.Out);
             PineFeeds? feeds = null;
-            foreach (var path in o.Feeds)
+            foreach (var path in o.Feeds.SelectMany(f => Directory.Exists(f) ? Directory.EnumerateFiles(f, "*.csv").OrderBy(x => x, StringComparer.Ordinal) : Enumerable.Repeat(f, 1)))
                 PineBarsFile.AddFeed(feeds ??= new PineFeeds(), path);
             var charts = o.Bars.Select(b => LoadChart(b, feeds, o.Magnify)).OrderBy(c => c.Bars.Count).ToList();
             var libraries = o.Libraries.Count > 0 ? new PineLibraryFolder(o.Libraries, o.AnyLibraryVersion) : null;
@@ -265,6 +268,8 @@ namespace QuantroLean.Tools.PineMatrix
         {
             var watch = Stopwatch.StartNew();
             line.Message = "";
+            if (o.Assume)
+                PineAssumptions.Begin(o.OwnSymbols);   // of this thread, and so of this run
             try
             {
                 PineContext Run(PineBarMagnifier? magnifier) => PineRunner.Run(compiled.Factory!, chart.Bars, chart.Symbol, version: compiled.Version, recordPlots: false,
@@ -314,6 +319,8 @@ namespace QuantroLean.Tools.PineMatrix
             }
             finally
             {
+                if (o.Assume)
+                    line.Unverified.AddRange(PineAssumptions.End().Select(a => "assumed: " + a));
                 line.Seconds = Math.Round(watch.Elapsed.TotalSeconds, 2);
             }
         }

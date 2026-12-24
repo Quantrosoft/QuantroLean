@@ -9,17 +9,19 @@ in one compressed file. Made for sorting a large collection; a single strategy a
 
     PineMatrix --bars <chart.csv>... --out <folder> [--part <name>] [--feed <bars.csv>]... [--libraries <folder>]...
                [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account]
-               [--once-per-bar] [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
+               [--once-per-bar] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
 
 | Option | Meaning |
 |---|---|
 | `--bars` | a chart: the bars file of the run test, with its symbol in `<chart.csv>.json` next to it (`tools/PineFeeds`) |
-| `--feed` | bars every script can request from (`request.security` of another symbol or a lower timeframe); `aliases` in the JSON next to it name the tickers it stands for. The line's `feeds` names every feed a run read |
+| `--feed` | bars every script can request from (`request.security` of another symbol or a lower timeframe); `aliases` in the JSON next to it name the tickers it stands for. The line's `feeds` names every feed a run read. A folder stands for all its `*.csv` |
 | `--libraries` | folders with the sources of imported libraries; `--any-library-version` takes another version of one that is there |
 | `--time-limit` | CPU seconds of one run for 50,000 bars (default 60), more on a longer chart. After a run that passed it the longer charts of that script are not run |
 | `--magnify` | fills walk the lower-timeframe bars inside each chart bar (TradingView's bar magnifier) also where the script does not ask for it; needs a feed of the chart's symbol that builds the lower timeframe (a chart without one runs unmagnified, named at the start). A run the magnifier refuses is made on the chart bar's assumed path (`magnified` false, the reason in `message`) |
 | `--neutral-account` | no commission, no slippage, no margin limit, and a percent-of-equity size is the same share of the initial capital on every trade: the trades of all scripts can be charged with the same costs afterwards |
 | `--once-per-bar` | a strategy with `calc_on_order_fills` runs once a bar, at its close. On history TradingView runs it again after every fill inside the bar with that bar's final high, low and close, which nobody knows at the time of the fill: such a backtest is better than the same script live |
+| `--assume` | instead of refusing a script the run goes on with a named assumption where TradingView's behaviour is not measured or a series is missing: a number pattern prints the plain number, a date beyond the year 9999 is the last one, a symbol without bars in this run answers na, and so on (`PineAssumptions`). Every assumption the run used stands in the line's `unverified` as `assumed: ...`. For sorting only: such a run says whether the script deserves a closer look |
+| `--own-symbol` | with `--assume`: a ticker id an author wrote for the very symbol the strategy trades (`FTX:GSTPERP`); a request of it is answered by the chart's symbol |
 | `--cuts N` | the look-ahead check (below) |
 | `--bar-magnifier-bars` | the lower-timeframe bars one run may magnify (the engine's default is the number measured on TradingView) |
 

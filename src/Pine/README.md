@@ -399,7 +399,7 @@ truncated to whole ticks; `default_qty_type` cash / percent of equity sizes a ma
 at the close and the close pushed by the slippage, a stop or limit order at its fill from the money frozen at placement
 (at the placement price when the open gapped through it), the percent-of-equity unit cost includes a percent or
 per-contract commission, the money is rounded to 10 significant digits and the quantity floored to whole lots of
-`syminfo.mincontract` (the bars sidecar's `mincontract`; without it a fractional quantity makes the run `unverified`),
+`syminfo.root` (the bars sidecar's `root`, the ticker without it), `syminfo.mincontract` (its `mincontract`; without it a fractional quantity makes the run `unverified`),
 and TradingView judges the floored size again (the big-money sizing judgment below); a `strategy.exit` covers a position of
 its entry id when it was called after the id's previous position closed, fires once per position with its own
 quantity and trail, and is spent when the position closes (`_drop_binding`). The exits of one position take

@@ -76,7 +76,7 @@ namespace QuantroLean.Pine.Runtime
         // and force_overlay place the output on the chart and change no value.
         static void CheckCalcBarsCount(string kind, double calc_bars_count)
         {
-            if (!double.IsNaN(calc_bars_count) && calc_bars_count > 0)
+            if (!double.IsNaN(calc_bars_count) && calc_bars_count > 0 && !PineAssumptions.Take("calc_bars_count: every bar is calculated"))
                 throw new PineNotSupportedException($"{kind}(calc_bars_count=...) (TradingView's bar_index and history on the first calculated bar are not measured yet)");
         }
 
@@ -109,6 +109,8 @@ namespace QuantroLean.Pine.Runtime
             // calc_on_order_fills: the script runs again after the fills inside a bar (PineRunner.Execute,
             // StrategyEngine.ProcessPass). With the bar magnifier TradingView marks such an execution at the last fill of
             // a lower-timeframe bar (PyneCore lib/strategy _mark_to_last_fill): not implemented.
+            if (calc_on_order_fills && use_bar_magnifier && PineAssumptions.Take("calc_on_order_fills with the bar magnifier runs once per bar"))
+                calc_on_order_fills = false;
             if (calc_on_order_fills && use_bar_magnifier)
                 throw new PineNotSupportedException("strategy(calc_on_order_fills=true) with the bar magnifier");
             CheckCalcBarsCount("strategy", calc_bars_count);
