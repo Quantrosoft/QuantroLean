@@ -264,7 +264,12 @@ def use_readable(file: str, run_dir: str, slips=None) -> tuple:
 
 
 class _Loader(importlib.machinery.SourceFileLoader):
-    """a module file that does not parse is compiled from its readable text"""
+    """a module file that does not parse is compiled from its readable text; its numpy is the one the strategy file gets"""
+
+    def exec_module(self, module):
+        super().exec_module(module)
+        from quantrolean_shims.compat import numpy1_view
+        numpy1_view(module)
 
     def source_to_code(self, data, path, *, _optimize=-1):
         try:

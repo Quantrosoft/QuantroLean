@@ -419,6 +419,8 @@ def main():
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    from freqtrade import resolvers
+    resolvers.FOLDER = modules   # [NAMED-STRATEGIES]
     t0 = time.time()
     try:
         spec = source_spec("ql_strategy", ARGS.file)

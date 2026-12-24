@@ -311,6 +311,16 @@ class IStrategy(HyperStrategyMixin):
             df = df.drop(columns=["exit_tag"], errors="ignore").rename(columns={"sell_tag": "exit_tag"})
         return df
 
+    def advise_buy(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+        """advise_entry under its older name, which strategies that combine others still call; the signal is in `buy` too"""
+        df = self.advise_entry(dataframe, metadata)
+        return df.assign(buy=df["enter_long"]) if df is not None and "enter_long" in df.columns else df
+
+    def advise_sell(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+        """advise_exit under its older name; the signal is in `sell` too"""
+        df = self.advise_exit(dataframe, metadata)
+        return df.assign(sell=df["exit_long"]) if df is not None and "exit_long" in df.columns else df
+
     def ft_advise(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
         """indicators, entry and exit signals; signal columns the strategy did not set are added as 0 / None"""
         df = self.advise_indicators(dataframe, metadata)

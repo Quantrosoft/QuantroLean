@@ -18,7 +18,8 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""[LEFT-OUT]: --rest runs the strategies of a file its normal run leaves out, and only those (quantrolean_shims/leftout.py).
+"""[LEFT-OUT]: --rest runs the strategies of a file its normal run leaves out, and only those (quantrolean_shims/leftout.py);
+[NAMED-STRATEGIES]: a freqtrade strategy loads others by name (freqtrade/resolvers).
 
     python -I tests/PythonShims/test_left_out.py
 
@@ -136,6 +137,40 @@ class Full(Bare):
         dataframe.loc[dataframe["close"] < dataframe["close"].shift(1), "enter_long"] = 1
         return dataframe
 """
+MEMBERS = """
+from freqtrade.resolvers import StrategyResolver
+from freqtrade.strategy import IStrategy
+from marks import mark
+
+
+class Combined(IStrategy):
+    timeframe = "1h"
+    stoploss = -0.1
+    minimal_roi = {"0": 0.01}
+
+    def populate_indicators(self, dataframe, metadata):
+        return dataframe
+
+    def populate_entry_trend(self, dataframe, metadata):
+        self.config["strategy"] = "Full"
+        member = StrategyResolver.load_strategy(self.config)
+        member.dp = self.dp
+        assert member.timeframe == "1h"
+        assert mark(dataframe)[0] == "nan"      # numpy 1's where in a module of the repository
+        dataframe["enter_long"] = member.advise_entry(member.advise_indicators(dataframe.copy(), metadata), metadata)["enter_long"]
+        assert (member.advise_buy(dataframe.copy(), metadata)["buy"].fillna(0) == dataframe["enter_long"].fillna(0)).all()
+        return dataframe
+
+    def populate_exit_trend(self, dataframe, metadata):
+        return dataframe
+"""
+MARKS = """
+import numpy as np
+
+
+def mark(frame):
+    return np.where(frame.index > 0, "up", np.nan)
+"""
 
 
 def bars(folder: Path) -> None:
@@ -192,6 +227,16 @@ def main():
         assert names(r) == ["Trailed", "Full"], names(r)
         r = run(t, "freqtrade", "base", FT, "--rest")
         assert names(r) == ["Base"] and traded(r), r
+        # [NAMED-STRATEGIES] Combined loads Full from the module folder: the same trades as Full's own
+        full = [x for x in run(t, "freqtrade", "base", FT)["results"] if x["class"] == "Full"][0]
+        (t / "modules" / "combined").mkdir(parents=True)
+        (t / "modules" / "combined" / "marks.py").write_text(MARKS, encoding="utf-8")
+        r = run(t, "freqtrade", "combined", MEMBERS, "--modules", str(t / "modules"))
+        assert r["status"] == "error" and "no file of the strategy's repository" in r["results"][0]["error"]["msg"], r
+        (t / "modules" / "combined" / "strategies").mkdir()
+        (t / "modules" / "combined" / "strategies" / "many.py").write_text(FT, encoding="utf-8")
+        r = run(t, "freqtrade", "combined", MEMBERS, "--modules", str(t / "modules"), "--trades")["results"][0]
+        assert r["status"] == "ok" and r["trades"] == full["trades"] > 0, (r, full)
     print("test_left_out: passed")
 
 

@@ -28,7 +28,8 @@ processor clock Python 3.8 removed.
 
 numpy1_view(module) gives one strategy module `where` / `select` that accept strings mixed with numbers, a pattern
 older strategies use (`np.where(c, 'up', np.nan)`) and numpy 2 refuses with a DTypePromotionError: the numeric
-operand is converted to strings (NaN becomes 'nan')."""
+operand is converted to strings (NaN becomes 'nan'). The modules of the file's repository get it too
+(readable._Loader)."""
 from __future__ import annotations
 
 import builtins
