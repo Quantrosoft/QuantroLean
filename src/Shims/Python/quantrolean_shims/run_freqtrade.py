@@ -23,7 +23,7 @@
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
                                 [--trades] [--equity] [--max-bars 5000]
-                                [--modules <folder>] [--lookahead N] [--detail 1m [--trail-next]]
+                                [--modules <folder>] [--lookahead N] [--detail 1m [--trail-next]] [--rest]
 
 --detail 1m: exits are checked on the 1-minute candles inside each candle of the strategy (freqtrade_engine
 [MINUTE-EXITS]; a strategy on 1m candles checks them on its own candles); --trail-next is the cautious bound: a
@@ -33,6 +33,10 @@ trailed stop counts from the next minute on.
 of the full run ([SIGNAL-CUTS]), and its signals compared with the full run's (lookahead_check, [LOOKAHEAD]); the
 result names the cuts and candles whose signals differ. random,
 numpy.random and optuna's samplers are seeded with 0 ([SEEDED-DRAWS]) before every analysis, with or without the option.
+
+--rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, and
+classes another one derives from that are whole strategies themselves
+(quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
@@ -75,6 +79,7 @@ from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
+from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -433,10 +438,14 @@ def main():
         return
     classes = leaf_classes(mod)
     out["classes_found"] = [c.__name__ for c in classes]
-    if not classes:
-        out["status"] = "no_strategy"
+    chosen = classes[:ARGS.max_classes]
+    if ARGS.rest:   # [LEFT-OUT]
+        out["mode"] = "rest"
+        chosen = left_out(mod, IStrategy, ARGS.max_classes, acts=("populate_entry_trend", "populate_buy_trend"))
+    if not chosen:
+        out["status"] = "nothing_left" if classes else "no_strategy"
     else:
-        out["results"] = [run_class(c, bars, ARGS.pair, run_dir, ARGS.trades) for c in classes[:ARGS.max_classes]]
+        out["results"] = [run_class(c, bars, ARGS.pair, run_dir, ARGS.trades) for c in chosen]
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
     out["placeholder_modules"] = finder.used
     out["substituted_pairs"] = bars.substituted
@@ -462,5 +471,6 @@ if __name__ == "__main__":
     ap.add_argument("--lookahead", type=int, default=0)  # [LOOKAHEAD] cuts per traded class, 0 = no check
     ap.add_argument("--detail", default=None)  # [MINUTE-EXITS] fine candles for the exits, e.g. 1m
     ap.add_argument("--trail-next", action="store_true")
+    ap.add_argument("--rest", action="store_true")  # [LEFT-OUT] only what a normal run leaves out
     ARGS = ap.parse_args()
     main()

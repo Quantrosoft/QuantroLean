@@ -250,6 +250,13 @@ These three workers also run what a script does with data it does not have here:
   lists the calls). When none of them closes a trade, backtrader and backtesting.py files run each Strategy class
   alone, as before. A parameter named after a decision (`entries`, `signals`, `positions`) never gets prices, whatever its
   annotation says.
+- [LIVE-FEED] backtrader files written for a live feed wait for its notice "LIVE" (`notify_data`) or ask its state before they trade.
+  With `--live` the corpus bars send that notice once at the start and have such a feed's fields; the broker of a live library gives
+  way to the engine's own. Test: `tests/PythonShims/test_live_feed.py`.
+- [LEFT-OUT] a normal run takes the first four strategy classes nobody derives from, or the strategies of the file's own run.
+  `--rest` (freqtrade, backtrader, backtesting.py, nautilus) runs what stays behind instead: the classes after the fourth, those the
+  file's own run does not use, and whole strategies another class derives from (`quantrolean_shims/leftout.py`; test:
+  `tests/PythonShims/test_left_out.py`).
 - [CLASS-RUNS] in a vectorbt file the methods of its own classes that reach a Portfolio come after those functions
   (`quantrolean_shims/plans.py`): the object is made with the same values, a configuration class or dataclass of the author's with
   its defaults [OWN-CONFIG], `params` / `config` from the one dictionary of settings the file defines [OWN-PARAMS], `entries`

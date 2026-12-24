@@ -55,6 +55,12 @@ class AbstractDataBase(OHLCDateTime):
               ("fromdate", None), ("todate", None), ("sessionstart", None), ("sessionend", None), ("filters", []),
               ("tz", None), ("tzinput", None), ("qcheck", 0.0), ("calendar", None))
     _clone = False
+    # values of the class, as in backtrader: a feed whose __init__ does not call this one's has them too
+    _compensate = _feed = _store = _tz = _tzinput = _calendar = _owner = None
+    _started = False
+    _id = _laststatus = 0
+    _qcheck = 0.0
+    _tmoffset = _dt.timedelta()
     _ql_feed = True        # a data feed: a coupler of it runs on its owner's clock (_core._coupler_clock)
     resampling = 0         # set to 1 on a resampled data, replaying to True on a replayed one, as in backtrader
     replaying = 0

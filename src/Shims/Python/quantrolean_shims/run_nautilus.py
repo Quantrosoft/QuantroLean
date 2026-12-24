@@ -22,7 +22,11 @@
 
   python -I -B run_nautilus.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--trades] [--equity]
-                               [--modules <folder>] [--libs <folder>]
+                               [--modules <folder>] [--libs <folder>] [--rest]
+
+--rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, and
+classes another one derives from that are whole strategies themselves
+(quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
 
 The file runs as __main__ under the sandbox (quantrolean_shims.sandbox) with an empty argv and stdin, so its classes
 get defined; its own main usually stops early (a data catalog, a CSV or arguments it cannot have) - that is recorded
@@ -126,6 +130,7 @@ from nautilus_trader.trading.strategy import Strategy  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
+from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, load_real_names, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -961,7 +966,8 @@ def main():
     finally:
         sys.argv = argv
         sys.modules["__main__"] = worker_main
-    classes = leaf_strategies(mod)
+    classes = leaf_strategies(mod) if not ARGS.rest else left_out(   # [LEFT-OUT]
+        mod, Strategy, ARGS.max_classes, calls=frozenset(("submit_order", "submit_order_list")))
     out["classes_found"] = [c.__name__ for c in classes]
     out["placeholder_modules"] = finder.used
     out["symbol"] = symbol
@@ -970,10 +976,12 @@ def main():
     if uni.unbuilt:
         out["instruments_unbuilt"] = uni.unbuilt
     if classes:
-        out["mode"] = "own"
+        out["mode"] = "rest" if ARGS.rest else "own"
         out["results"] = [run_one(c, mod, uni, bars, text, tree, ARGS.trades) for c in classes]
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else (
             "config_required" if all(r["status"] == "config_required" for r in out["results"]) else "error")
+    elif ARGS.rest and leaf_strategies(mod):
+        out["status"] = "nothing_left"
     elif "main_error" in out:
         out["stage"] = "import"
         out["error"] = out["main_error"]
@@ -996,6 +1004,7 @@ if __name__ == "__main__":
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-classes", type=int, default=4)
+    ap.add_argument("--rest", action="store_true")  # [LEFT-OUT] only what a normal run leaves out
     ap.add_argument("--max-bars", type=int, default=20000)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")

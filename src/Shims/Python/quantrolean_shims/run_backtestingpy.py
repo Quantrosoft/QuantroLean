@@ -22,11 +22,15 @@
 
   python -I -B run_backtestingpy.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                     [--bars <folder>] [--max-classes 4] [--max-bars 5000] [--trades] [--equity]
-                                    [--modules <folder>] [--max-driven 8]
+                                    [--modules <folder>] [--max-driven 8] [--rest]
 
 --charts <csv>: stem;symbol;timeframe - the market and the time frame the file is meant for: the first of its symbols, and
 the bars of a class that runs alone and of a price file whose name states none; a download without an interval stays daily, as at its source
 [OWN-CHART].
+
+--rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, those the
+file's own run does not use, and classes another one derives from that are whole strategies themselves
+(quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
@@ -97,6 +101,7 @@ from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions, known_value, share_frame  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
+from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              chart_of, flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -380,7 +385,15 @@ def main():
     out["classes_found"] = [c.__name__ for c in classes]
     out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     out["symbols"] = symbols[:1]
-    if captured:
+
+    def alone_runs(chosen):
+        return [run_backtest(lambda c=c: Backtest(frame, c, cash=10_000), c.__name__, {}, 10_000.0, ARGS.trades, info) for c in chosen]
+
+    if ARGS.rest:   # [LEFT-OUT]
+        out["mode"] = "rest"
+        out["results"] = alone_runs(left_out(mod, Strategy, ARGS.max_classes, calls=frozenset(("buy", "sell", "set_signal")),
+                                             used=[captured[0][0]._strategy] if captured else None))
+    elif captured:
         bt, kwargs = captured[0]
         args, init_kwargs = getattr(bt, "_ql_init", ((), {}))
         own = args[0] if args else init_kwargs.get("data")
@@ -406,10 +419,9 @@ def main():
         out["mode"] = "captured"
         out["results"] = [run_backtest(make, strategy.__name__, kwargs, cash, ARGS.trades, info)]
     failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
-    if classes and (not captured or failed):
+    if classes and (not captured or failed) and not ARGS.rest:
         info = {"datas": [{"symbol": symbols[0], "tf": tf, "bars": len(frame), "price_scale": scale}]}
-        alone = [run_backtest(lambda c=c: Backtest(frame, c, cash=10_000), c.__name__, {}, 10_000.0,
-                              ARGS.trades, info) for c in classes[:ARGS.max_classes]]
+        alone = alone_runs(classes[:ARGS.max_classes])
         if not captured or any(r.get("trades") for r in alone):   # a driven run without a trade gives way to one with
             if captured:
                 out["driven_results"] = [{k: v for k, v in r.items() if not k.startswith("_") and k != "trade_list"}
@@ -420,6 +432,8 @@ def main():
         out["price_files"] = files.answered
     if out.get("results"):
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
+    elif ARGS.rest and classes:
+        out["status"] = "nothing_left"
     elif "main_error" in out:
         out["stage"] = "import"
         out["error"] = out["main_error"]
@@ -441,6 +455,7 @@ if __name__ == "__main__":
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-classes", type=int, default=4)
     ap.add_argument("--max-driven", type=int, default=8)
+    ap.add_argument("--rest", action="store_true")  # [LEFT-OUT] only what a normal run leaves out
     ap.add_argument("--max-bars", type=int, default=5000)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")

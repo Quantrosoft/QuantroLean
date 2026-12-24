@@ -121,6 +121,14 @@ def binance(bars: Bars) -> None:
     intervals = {"1MINUTE": "1m", "3MINUTE": "3m", "5MINUTE": "5m", "15MINUTE": "15m", "30MINUTE": "30m", "1HOUR": "1h", "2HOUR": "2h",
                  "4HOUR": "4h", "6HOUR": "6h", "8HOUR": "8h", "12HOUR": "12h", "1DAY": "1d", "3DAY": "3d", "1WEEK": "1w", "1MONTH": "1M"}
     words = {f"KLINE_INTERVAL_{k}": v for k, v in intervals.items()}
+    orders = ("LIMIT", "MARKET", "STOP_LOSS", "STOP_LOSS_LIMIT", "TAKE_PROFIT", "TAKE_PROFIT_LIMIT", "LIMIT_MAKER")
+    words.update({f"ORDER_TYPE_{k}": k for k in orders})
+    words.update({f"FUTURE_ORDER_TYPE_{k}": k for k in ("LIMIT", "MARKET", "STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET",
+                                                       "LIMIT_MAKER", "TRAILING_STOP_MARKET")})
+    words.update({f"ORDER_STATUS_{k}": k for k in ("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "PENDING_CANCEL", "REJECTED", "EXPIRED")})
+    words.update({f"ORDER_RESP_TYPE_{k}": k for k in ("ACK", "RESULT", "FULL")})
+    words.update({f"TIME_IN_FORCE_{k}": k for k in ("GTC", "IOC", "FOK", "GTX")})
+    words.update(SIDE_BUY="BUY", SIDE_SELL="SELL", SYMBOL_TYPE_SPOT="SPOT")
 
     def rows(df) -> list:
         step = int((df.index[1] - df.index[0]).total_seconds() * 1000) if len(df) > 1 else 60000

@@ -22,7 +22,8 @@
 
   python -I -B run_backtrader.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                  [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--max-opt 4] [--safediv] [--trades]
-                                 [--equity] [--max-driven 8] [--charts <csv>]
+                                 [--equity] [--max-driven 8] [--charts <csv>] [--rest]
+                                 [--live]
                                  [--modules <folder>]
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
@@ -51,6 +52,15 @@ no trade, runs each leaf Strategy subclass it defines in a Cerebro of its own ("
 when the first run fails for want of a second data; the file's global name `cerebro` (which its strategies may read,
 set in its main block) is then that Cerebro. The datas get the file's own feed class - when it defines several (one
 per data), a class with the lines of all of them.
+
+--live: the data act like a live feed [LIVE-FEED]. A strategy written for a broker's or an exchange's feed waits for its
+notice "LIVE" (notify_data) or asks the feed for its state before it trades, and a backtest feed gives neither. With --live every
+data sends LIVE once, after the strategies' start(), and has the fields such feeds have (_state 0 = live, contractdetails None); a
+broker class of a live library gives way to the engine's own broker. For files that wait so; others need no --live.
+
+--rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, those the
+file's own run does not use, and classes another one derives from that are whole strategies themselves
+(quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
 
 --charts <csv>: stem;symbol;timeframe - the market and the time frame a file is meant for, as its repository, its code
 or its comments state them [OWN-CHART]. The symbol then leads the file's symbols, and the classes that run alone get
@@ -142,6 +152,7 @@ from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions, known_value, share_frame  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin, stated  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
+from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              chart_of, flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
@@ -618,6 +629,10 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
             feeder.fill(d)
         feeder.apply()
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
+        if ARGS.live:
+            cerebro.addanalyzer(_LiveNotice, _name="_ql_live")
+            if not isinstance(cerebro.broker, bt.brokers.BackBroker):
+                cerebro.broker = bt.brokers.BackBroker()
         stage = "run"
         seed_draws()  # strategies that draw random numbers run the same draws on every engine and in every run [SEEDED-DRAWS]
         if not REFERENCE:
@@ -643,6 +658,43 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         r["datas"] = feeder.used
         r["seconds"] = round(time.time() - t0, 2)
     return results
+
+
+# [LEFT-OUT] the calls by which a strategy enters the market
+ENTERS = frozenset(("buy", "sell", "buy_bracket", "sell_bracket", "order_target_size", "order_target_value", "order_target_percent",
+                    "signal_add"))
+
+
+class _LiveStore:
+    """what strategies ask the store of a live broker: the name of a time frame"""
+
+    @staticmethod
+    def get_interval(timeframe, compression=1):
+        unit = {bt.TimeFrame.Minutes: "m", bt.TimeFrame.Days: "d", bt.TimeFrame.Weeks: "w", bt.TimeFrame.Months: "M"}.get(timeframe)
+        return (f"{compression // 60}h" if unit == "m" and compression % 60 == 0 else f"{compression}{unit}") if unit else None
+
+
+class _LiveNotice(bt.Analyzer):
+    """[LIVE-FEED] every data of the strategy says LIVE once, after the strategy's own start()"""
+
+    def start(self):
+        strat = self.strategy
+        own = strat.start
+
+        def start():
+            own()
+            for d in strat.datas:
+                d._laststatus = d.LIVE
+                strat.notify_data(d, d.LIVE)
+
+        strat.start = start
+
+
+def live_feeds():
+    """[LIVE-FEED] the fields a live feed and its broker have"""
+    AbstractDataBase._state = 0
+    AbstractDataBase.contractdetails = AbstractDataBase.contract = AbstractDataBase.tradecontract = None
+    bt.brokers.BackBroker._store = _LiveStore
 
 
 def leaf_classes(mod) -> list:
@@ -728,7 +780,7 @@ def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bo
     results = []
     script_globals = vars(mod) if mod is not None else {}
     keep_global = isinstance(script_globals.get("cerebro"), bt.Cerebro)
-    for cls in classes[:ARGS.max_classes]:
+    for cls in classes:
         for n in (1, 3):
             cerebro = bt.Cerebro()
             if not keep_global:       # strategies that read the script's global `cerebro` (set in its main block)
@@ -762,6 +814,9 @@ def main():
             raise SystemExit("--safediv is for the shim's indicators")
         safe_division()
         out["safediv"] = True
+    if ARGS.live:
+        live_feeds()
+        out["live"] = True
     market, chart_tf = chart_of(ARGS.charts, ARGS.file)  # [OWN-CHART]
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
@@ -863,7 +918,12 @@ def main():
     out["classes_found"] = [c.__name__ for c in classes]
     out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     out["symbols"] = symbols[:3]
-    if captured:
+    if ARGS.rest:   # [LEFT-OUT]
+        used = [entry[0] for combo in captured[0][0].strats for entry in combo] if captured else None
+        left = left_out(mod, bt.Strategy, ARGS.max_classes, calls=ENTERS, used=used)
+        out["mode"] = "rest"
+        out["results"] = own_runs(left, feed_class(mod), bars, symbols, ARGS.trades, mod, chart_tf)
+    elif captured:
         cerebro, kwargs = captured[0]
         out["mode"] = "captured"
         if not cerebro.datas:   # the script found none of its data files (a folder it globs is not here)
@@ -872,8 +932,8 @@ def main():
         out["results"] = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars, prices.handed), "captured", kwargs,
                                      ARGS.trades)
     failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
-    if classes and (not captured or failed):
-        alone = own_runs(classes, feed_class(mod), bars, symbols, ARGS.trades, mod, chart_tf)
+    if classes and (not captured or failed) and not ARGS.rest:
+        alone = own_runs(classes[:ARGS.max_classes], feed_class(mod), bars, symbols, ARGS.trades, mod, chart_tf)
         if not captured or any(r.get("trades") for r in alone):   # a driven run without a trade gives way to one with
             if captured:
                 out["driven_results"] = [{k: v for k, v in r.items() if not k.startswith("_") and k not in (
@@ -884,6 +944,8 @@ def main():
         out["price_files"] = files.answered
     if out.get("results"):
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
+    elif ARGS.rest and classes:
+        out["status"] = "nothing_left"
     elif "main_error" in out:
         out["stage"] = "import"
         out["error"] = out["main_error"]
@@ -904,6 +966,8 @@ if __name__ == "__main__":
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-classes", type=int, default=4)
+    ap.add_argument("--live", action="store_true")  # [LIVE-FEED] the data say they are live
+    ap.add_argument("--rest", action="store_true")  # [LEFT-OUT] only what a normal run leaves out
     ap.add_argument("--max-bars", type=int, default=20000)
     ap.add_argument("--max-opt", type=int, default=4)
     ap.add_argument("--max-driven", type=int, default=8)
