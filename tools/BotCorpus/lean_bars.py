@@ -21,6 +21,7 @@
 """Write the corpus bars as a Lean data folder, for tools/LeanCorpus (the Lean algorithms of the bot corpus).
 
     python -I lean_bars.py --out <lean data folder> [--bars <corpus bars folder>] [--lean-data <repo data folder>]
+                           [--equity-days]
 
 run_lean.py reads the Lean data folder from %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data unless told otherwise.
 
@@ -33,6 +34,13 @@ own file layout and number formats, minute files per day and one hour and one da
 | eurusd, gbpusd | forex / oanda (quote bars, UTC) | EURUSD, GBPUSD | as they are, bid = ask |
 | btcusd, ethusd | crypto / coinbase (trade and quote bars, UTC) | BTCUSD, ETHUSD | as they are, bid = ask |
 | xauusd, spx500usd, nas100usd | cfd / oanda (quote bars, UTC) | XAUUSD, US500, NAS100 | as they are, bid = ask |
+
+[EQUITY-DAYS] The hour and daily files of the equities hold the minutes of the exchange's regular session only (09:30 -
+16:00 New York, early closes and holidays of the market-hours database), a day stamped with its New York date, as Lean's
+own equity data. Until 24.12.2026 they came from the corpus' UTC-day bars: in New York time such a bar starts at 19:00 or
+20:00 of the evening before and got that evening's date, so an algorithm that mixed daily and minute data saw the close of
+the day it was trading in, and Lean dropped the bars stamped on a Saturday or Sunday. --equity-days rewrites only these
+files in a folder that exists.
 
 The market-hours and symbol-properties databases are copied from the repository's `data` folder (put there by
 tools/SampleData). A Lean algorithm that adds another ticker of these types gets the bars of the type's corpus ticker
@@ -109,24 +117,49 @@ def local_frame(bars: BarSource, sym: str, tf: str, zone: str, scale: float) -> 
     return out
 
 
-def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str, sym: str, kind: str) -> dict:
+def regular_session(minute: pd.DataFrame, out: Path) -> pd.DataFrame:
+    """[EQUITY-DAYS] the minutes of the US equity market's regular session (index = New York time)"""
+    entry = json.loads((out / "market-hours" / "market-hours-database.json").read_text(encoding="utf-8"))["entries"]["Equity-usa-[*]"]
+    span = {}
+    for n, name in enumerate(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")):
+        for part in entry.get(name) or []:
+            if part["state"] == "market":
+                span[n] = pd.Timedelta(part["start"]), pd.Timedelta(part["end"])
+    holidays = {pd.Timestamp(d) for d in entry["holidays"]}
+    early = {pd.Timestamp(d): pd.Timedelta(t) for d, t in (entry.get("earlyCloses") or {}).items()}
+    day = minute.index.normalize()
+    start, end = {}, {}
+    for d in day.unique():
+        a, b = span.get(d.weekday(), (None, None))
+        if a is not None and d not in holidays:
+            start[d], end[d] = d + a, d + early.get(d, b)
+    never = pd.Timestamp.max
+    first = pd.DatetimeIndex([start.get(d, never) for d in day.unique()])[day.unique().get_indexer(day)]
+    last = pd.DatetimeIndex([end.get(d, never) for d in day.unique()])[day.unique().get_indexer(day)]
+    return minute[(minute.index >= first) & (minute.index < last)]
+
+
+def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str, sym: str, kind: str,
+                 equity_days: bool = False) -> dict:
     zone = ZONE[typ]
     first = float(bars.frame(sym, "1d")["close"].iloc[0])
     scale = equity_scale(first) if typ == "equity" else 1.0
     kinds = ("trade", "quote") if kind == "both" else (kind,)
     minute = local_frame(bars, sym, "1m", zone, scale)
     days = 0
-    for day, frame in minute.groupby(minute.index.normalize()):
+    for day, frame in minute.groupby(minute.index.normalize()) if not equity_days else ():
         ms = lambda t, d=day: str(int((t - d).total_seconds() * 1000))  # noqa: E731
         for k in kinds:
             write_zip(out / typ / market / "minute" / ticker / f"{day:%Y%m%d}_{k}.zip",
                       f"{day:%Y%m%d}_{ticker}_minute_{k}.csv", lines(frame, typ, k, ms))
         days += 1
     for res, tf in (("hour", "1h"), ("daily", "1d")):
-        frame = local_frame(bars, sym, tf, zone, scale)
-        if res == "daily":  # one bar per local day, stamped at its midnight
-            frame = frame.groupby(frame.index.normalize()).agg(
+        if typ == "equity":     # [EQUITY-DAYS]
+            frame = regular_session(minute, out)
+            frame = frame.groupby(frame.index.floor("h" if res == "hour" else "D")).agg(
                 {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+        else:                   # UTC markets: the corpus' own hours and days
+            frame = local_frame(bars, sym, tf, zone, scale)
         stamp = lambda t: f"{t:%Y%m%d %H:%M}"  # noqa: E731
         for k in kinds:
             name = f"{ticker}_{k}.zip" if typ == "crypto" else f"{ticker}.zip"
@@ -140,8 +173,16 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--lean-data", default=str(REPO / "data"))
+    ap.add_argument("--equity-days", action="store_true", help="only the hour and daily files of the equities [EQUITY-DAYS]")
     args = ap.parse_args()
     out = Path(args.out)
+    if args.equity_days:
+        bars = BarSource(Path(args.bars), "US500")
+        for t in TICKERS:
+            if t[0] == "equity":
+                write_ticker(out, bars, *t, equity_days=True)
+                print("hour and daily files of", t[2], "written")
+        return
     out.mkdir(parents=True, exist_ok=True)
     for sub in ("market-hours", "symbol-properties"):
         src = Path(args.lean_data) / sub

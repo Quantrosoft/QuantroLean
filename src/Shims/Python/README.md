@@ -216,7 +216,8 @@ the Cerebro it runs, replacing its data sources, or runs each Strategy class of 
 gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
 same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]; its `p.fromdate` and `p.todate`
 are the days of the bars it got, [FEED-DATES]; `--safediv` gives RSI and Stochastic backtrader's own `safediv=True`
-for files that stop with ZeroDivisionError on a bar without a down move or a range, [SAFE-DIVISION]);
+for files that stop with ZeroDivisionError on a bar without a down move or a range, [SAFE-DIVISION]; with datas of
+several time frames a bar of a longer one shows with the last shorter bar inside it, [CLOSED-FRAMES]);
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; the
 `yfinance` / `ccxt` stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). A download gets the time frame

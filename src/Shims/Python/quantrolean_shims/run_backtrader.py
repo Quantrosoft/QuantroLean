@@ -57,7 +57,8 @@ gold, Nasdaq, S&P words; default US500), the next datas get the next symbols, th
 forex, crypto) first; the time frame from the feed's own timeframe / compression (backtrader's default is Days; ticks
 and seconds get 1-minute bars; a resampled or replayed data gets the bars of its source's time frame on both
 engines), built from the folder's base time frames, the last --max-bars bars. Datas of one time
-frame keep only the time stamps they all have.
+frame keep only the time stamps they all have; in a run with datas of several time frames a bar of a longer one shows
+with the last shorter bar inside it, not at its opening [CLOSED-FRAMES].
 Prices above 500 are divided by a power of ten into 50 - 500 (share-price range; the factor is in the result).
 Volumes are the folder's (tick counts of CFD quotes): they exercise the code, they are no basis for a volume signal.
 yfinance and ccxt are answered with corpus bars of the time frame the file names (quantrolean_shims/standins.py): a
@@ -128,7 +129,7 @@ _EMPTY = pd.DataFrame({n: [] for n in ("open", "high", "low", "close", "volume",
                       index=pd.DatetimeIndex([], name="datetime"))
 _EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes in own_runs (_empty_csv), in the run folder
 from quantrolean_shims import sandbox  # noqa: E402
-from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.bars import BarSource, default_folder, tf_seconds  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
@@ -450,6 +451,13 @@ class Feeder:
         by_tf = {}
         for d, arrays, entry in self._pending:
             by_tf.setdefault(entry["tf"], []).append((d, arrays, entry))
+        if len(by_tf) > 1:
+            low = min(by_tf, key=tf_seconds)
+            for tf, group in by_tf.items():
+                if tf != low:
+                    for _, arrays, entry in group:
+                        arrays["datetime"] = closed_stamps(arrays["datetime"], by_tf[low][0][1]["datetime"], tf, low)
+                        entry["closed_frames"] = low
         for group in by_tf.values():
             if len(group) > 1:
                 common = group[0][1]["datetime"]
@@ -467,6 +475,18 @@ class Feeder:
                 if len(arrays["datetime"]):
                     feed_dates(d, *(datetime.datetime.fromordinal(int(arrays["datetime"][i])) for i in (0, -1)))
         self._pending = []
+
+
+def closed_stamps(high: np.ndarray, low: np.ndarray, tf: str, low_tf: str) -> np.ndarray:
+    """[CLOSED-FRAMES] corpus bars are stamped with their opening. In a run that also has a data of a shorter time frame a
+    bar of the longer one gets the stamp of the last shorter bar inside it: with its opening stamp the strategy would read
+    the close of a day at its first minute (backtrader's CSV feeds stamp a day with its session end for the same reason)"""
+    span, step = tf_seconds(tf) / 86400.0, tf_seconds(low_tf) / 86400.0
+    out = high + span - step
+    i = np.searchsorted(low, high + span - 1e-9) - 1
+    inside = (i >= 0) & (low[np.maximum(i, 0)] >= high - 1e-9) if len(low) else np.zeros(len(high), bool)
+    out[inside] = low[i[inside]]
+    return out
 
 
 def _load_from(d, arrays: dict):

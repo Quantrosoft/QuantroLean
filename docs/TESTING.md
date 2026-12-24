@@ -571,7 +571,10 @@ python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform l
 
 `lean_bars.py` writes the Lean data folder (`%LOCALAPPDATA%\Quantrosoft\BotCorpus\lean_data`): SPY and QQQ
 (equity, trade bars), EURUSD and GBPUSD (forex, quote bars), BTCUSD and ETHUSD (crypto, trade and quote bars), XAUUSD,
-SPX500USD and NAS100USD (CFD, quote bars). A C# file is compiled by `LeanCorpus compile`; its file access
+SPX500USD and NAS100USD (CFD, quote bars). The hour and daily bars of the two equities hold the regular New York session and
+carry its date [EQUITY-DAYS]; a folder written before 24.12.2026 has them one day early (an algorithm with daily and minute
+data then read the close of the running day) and gets new ones with `lean_bars.py --out <folder> --equity-days`
+(test: `python -I tests/PythonShims/test_bar_stamps.py`). A C# file is compiled by `LeanCorpus compile`; its file access
 (`File`, `Directory`, `FileInfo`, `DirectoryInfo`, `StreamWriter`, `StreamReader`, `FileStream`, `FileSystemWatcher`)
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
 lands below `out_<class>/sandbox_fs` of the run, which starts empty (the result keeps the count and size of the files,
