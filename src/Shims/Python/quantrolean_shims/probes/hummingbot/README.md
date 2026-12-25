@@ -2,7 +2,7 @@
 
 The QuantroLean package `hummingbot` (in `src/Shims/Python/hummingbot`) is QuantroLean's own code. Its behaviour was
 derived black-box: the probes run the same scripts on an original hummingbot build and on the shim and compare what
-comes out. The notes in the shim's modules name the rule they implement (for example `[HB-NO-TRADING-RULES]`,
+comes out. The notes in the shim's modules name the rule they implement (for example `[HB-CYTHON-NAME]`,
 `[HB-WIN-LONG32]`).
 
 The original build folder (`--ref`) holds `src`, hummingbot's source distribution (dev-2.12.0) with its Cython

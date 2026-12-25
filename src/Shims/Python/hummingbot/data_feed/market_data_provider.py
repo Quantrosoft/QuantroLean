@@ -169,6 +169,8 @@ class MarketDataProvider:
         return self._non_trading_connectors[connector_name]
 
     def _create_non_trading_connector(self, connector_name: str):
+        if connector_name in self.connectors:   # in a backtest the exchange of the run is the only source there is
+            return self.connectors[connector_name]
         if self.conn_settings.get(connector_name) is None:
             self.logger().error(f"Connector {connector_name} not found")
             raise ValueError(f"Connector {connector_name} not found")

@@ -325,6 +325,8 @@ def function_form(name):
             arrays.append(arr)
             index = index if index is not None else idx
         if len(arrays) < len(inputs):
+            if len(inputs) == 1 and inputs[0] not in kwargs and "real" in kwargs:   # the library's own name of a single input
+                kwargs[inputs[0]] = kwargs.pop("real")
             for p in inputs[len(arrays):]:
                 if p in kwargs:
                     arr, idx = _as_array(kwargs.pop(p), p)

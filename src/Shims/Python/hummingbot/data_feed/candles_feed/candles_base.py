@@ -84,6 +84,10 @@ class CandlesBase(NetworkBase):
         return len(self._candles) == self._candles.maxlen
 
     @property
+    def is_ready(self):                                          # its name until 1.23
+        return self.ready
+
+    @property
     def name(self):
         raise NotImplementedError
 

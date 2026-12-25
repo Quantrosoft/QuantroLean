@@ -22,8 +22,9 @@
 rejected); ClientFieldData: the prompt data of a field."""
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
-from typing import Any, Callable, Optional
+from typing import Any, Callable, ClassVar, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.json_schema import DEFAULT_REF_TEMPLATE, GenerateJsonSchema, JsonSchemaMode, model_json_schema
@@ -45,7 +46,33 @@ class ClientFieldData:
     is_updatable: bool = False
 
 
-class BaseClientModel(BaseModel):
+class ClientModelMeta(type(BaseModel)):
+    """[PYDANTIC-1] hummingbot's models were pydantic 1 models until 2025. There a subclass gives an inherited setting a new
+    value without repeating its type, and any plain value of the class is readable: both are kept for files of that time, as
+    are settings written with pydantic.v1's Field."""
+
+    def __new__(mcs, name, bases, namespace, **kwargs):
+        types = namespace.setdefault("__annotations__", {})
+        inherited = {}
+        for base in reversed(bases):
+            inherited.update(getattr(base, "model_fields", None) or {})
+        for key, value in list(namespace.items()):
+            if type(value).__module__ == "pydantic.v1.fields" and type(value).__name__ == "FieldInfo":
+                extra = dict(value.extra)
+                extra = {"json_schema_extra": extra} if extra else {}
+                made = value.default_factory
+                namespace[key] = value = Field(default_factory=made, **extra) if made else Field(
+                    default=... if repr(value.default) in ("PydanticUndefined", "Ellipsis") else value.default, **extra)
+            if key.startswith("_") or key == "model_config" or key in types:
+                continue
+            if key in inherited:
+                types[key] = inherited[key].annotation
+            elif isinstance(value, (bool, int, float, str, dict, list, tuple, set, Decimal)):
+                types[key] = ClassVar[Any]
+        return super().__new__(mcs, name, bases, namespace, **kwargs)
+
+
+class BaseClientModel(BaseModel, metaclass=ClientModelMeta):
     model_config = ConfigDict(validate_assignment=True, title=None, extra="forbid", json_encoders={
         datetime: lambda dt: dt.strftime("%Y-%m-%d %H:%M:%S"),
     })

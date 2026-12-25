@@ -275,6 +275,13 @@ def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
     added = []
+    if re.search(r"BB[LMUBP]_[0-9X.]+_[0-9X.]+_[0-9X.]+", re.sub(r"\{[^{}]*\}", "X", text)):   # [TWO-STD]
+        try:
+            volatility = importlib.import_module("pandas_ta.volatility")
+            volatility.NEW_NAMES = True
+            added.append("pandas_ta.bbands: columns of release 0.4")
+        except ImportError:
+            pass
     if not hasattr(time, "clock"):
         time.clock = time.perf_counter
         added.append("time.clock")

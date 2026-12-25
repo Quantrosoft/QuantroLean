@@ -20,6 +20,7 @@
 # SOFTWARE.
 """ExecutorBase: an executor runs one trading task (a position, a DCA, a grid ...) in its own control loop. It
 places orders through the strategy and listens to the order events of its connectors while it runs."""
+import asyncio
 from decimal import Decimal
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple, Union
@@ -74,6 +75,10 @@ class ExecutorBase(RunnableBase):
             (MarketEvent.SellOrderCompleted, self._complete_sell_order_forwarder),
             (MarketEvent.OrderFailure, self._failed_order_forwarder),
         ]
+        try:   # [OLD-START] until 2024 an executor started when it was made; one nobody has started by then starts itself
+            asyncio.get_running_loop().call_soon(self.start)
+        except RuntimeError:   # made outside of the event loop
+            pass
 
     @property
     def status(self):
@@ -123,8 +128,9 @@ class ExecutorBase(RunnableBase):
         return exchange in sorted(AllConnectorSettings.get_gateway_amm_connector_names())
 
     def start(self):
-        super().start()
-        self.register_events()
+        if self._status == RunnableStatus.NOT_STARTED:
+            super().start()
+            self.register_events()
 
     def stop(self):
         self.close_timestamp = self._strategy.current_timestamp
@@ -182,6 +188,8 @@ class ExecutorBase(RunnableBase):
 
     def place_order(self, connector_name: str, trading_pair: str, order_type: OrderType, side: TradeType,
                     amount: Decimal, position_action: PositionAction = PositionAction.NIL, price=Decimal("NaN")):
+        if order_type == OrderType.LIMIT_MAKER:   # the paper exchange knows market and limit orders
+            order_type = OrderType.LIMIT
         if side == TradeType.BUY:
             return self._strategy.buy(connector_name, trading_pair, amount, order_type, price, position_action)
         return self._strategy.sell(connector_name, trading_pair, amount, order_type, price, position_action)

@@ -18,20 +18,23 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""DCAExecutor: builds a position in several orders at a list of prices and closes it at take profit, stop loss,
-trailing stop or time limit. See trading_rules_note.py [HB-NO-TRADING-RULES] for how far it gets in a backtest."""
+"""DCAExecutor: builds a position in levels - each level an amount at a price - and closes all of it at a take profit, stop
+loss, trailing stop or time limit, measured on the result after fees relative to the value opened.
+
+[DCA-STEPS] MAKER: each level is a limit order at its price, sent once the market is within the first activation bound of
+it (at once without bounds). TAKER: a level is bought at the market once the price has reached it. The stop loss counts when
+every level is filled; the other barriers as soon as anything is."""
 import logging
 from decimal import Decimal
-from typing import List, Optional
 
+from hummingbot.core.data_type.common import OrderType, TradeType
 from hummingbot.strategy.script_strategy_base import ScriptStrategyBase
 from hummingbot.strategy_v2.executors.dca_executor.data_types import DCAExecutorConfig, DCAMode
-from hummingbot.strategy_v2.executors.executor_base import ExecutorBase
-from hummingbot.strategy_v2.executors.trading_rules_note import not_modeled
-from hummingbot.strategy_v2.models.executors import CloseType, TrackedOrder
+from hummingbot.strategy_v2.executors.many_orders import ManyOrdersExecutor
+from hummingbot.strategy_v2.models.executors import CloseType
 
 
-class DCAExecutor(ExecutorBase):
+class DCAExecutor(ManyOrdersExecutor):
     _logger = None
 
     @classmethod
@@ -52,12 +55,8 @@ class DCAExecutor(ExecutorBase):
         self.n_levels = len(config.amounts_quote)
         if self.config.mode == DCAMode.TAKER and not self.config.activation_bounds:
             self.config.activation_bounds = [Decimal("0.0001"), Decimal("0.005")]
-        self._open_orders: List[TrackedOrder] = []
-        self._close_orders: List[TrackedOrder] = []
-        self._failed_orders: List[TrackedOrder] = []
-        self._trailing_stop_trigger_pct: Optional[Decimal] = None
-        self._current_retries = 0
-        self._max_retries = max_retries
+        self._prepare(max_retries)
+        self._level = 0                                          # the next level to open
 
     def is_any_amount_lower_than_min_order_size(self):
         rules = self.connectors[self.config.connector_name].trading_rules[self.config.trading_pair]
@@ -71,5 +70,42 @@ class DCAExecutor(ExecutorBase):
         self.close_timestamp = self._strategy.current_timestamp
         self.stop()
 
-    async def control_task(self):
-        await not_modeled(self)
+    @property
+    def all_open_orders_executed(self) -> bool:
+        return self._level >= self.n_levels and not self._opening
+
+    def _reached(self, price) -> bool:
+        """TAKER: the market is at the level or beyond it; MAKER: within the first bound of it"""
+        market, bounds = self.mid_price, self.config.activation_bounds
+        if self.config.mode == DCAMode.TAKER:
+            return market <= price if self.config.side == TradeType.BUY else market >= price
+        if not bounds:
+            return True
+        return price >= market * (1 - bounds[0]) if self.config.side == TradeType.BUY else price <= market * (1 + bounds[0])
+
+    def _control(self):
+        c = self.config
+        expired = c.time_limit and self._strategy.current_timestamp >= c.timestamp + c.time_limit
+        if self._level < self.n_levels and not expired and self._reached(c.prices[self._level]):
+            price = c.prices[self._level]
+            self._send(True, c.amounts_quote[self._level] / price,
+                       OrderType.MARKET if c.mode == DCAMode.TAKER else OrderType.LIMIT, price)
+            self._level += 1
+        if self._enough(self.amount_to_close):
+            net = self.net_pnl_pct
+            if c.stop_loss and self.all_open_orders_executed and net <= -c.stop_loss:
+                return self._finish(CloseType.STOP_LOSS)
+            if self._trailed(c.trailing_stop):
+                return self._finish(CloseType.TRAILING_STOP)
+            if c.take_profit and net >= c.take_profit:
+                return self._finish(CloseType.TAKE_PROFIT)
+            if expired:
+                return self._finish(CloseType.TIME_LIMIT)
+        elif expired:
+            return self._finish(CloseType.EXPIRED)
+
+    def get_custom_info(self):
+        return {"side": self.config.side, "level_id": self.config.level_id, "order_ids": self._order_ids,
+                "current_position_average_price": self.current_position_average_price,
+                "current_retries": self._current_retries, "max_retries": self._max_retries,
+                "all_open_orders_executed": self.all_open_orders_executed}

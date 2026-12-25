@@ -37,6 +37,11 @@ What a run is - the same for both engines, everything below goes through the eng
   StrategyV2Base. A config class (a subclass of BaseClientModel other than BaseClientModel and StrategyV2ConfigBase)
   is built with its defaults and handed to the script's init_markets and constructor, as a config file made with
   hummingbot's defaults would be; without one the script gets its connectors only.
+- Controller [CONTROLLER]: a file without a script class that holds a controller (a subclass of ControllerBase other
+  than the framework's three bases) runs under a StrategyV2Base that adds nothing of its own, with the controller as
+  its only one - what hummingbot's script for controllers does. Its config class is built with its defaults; a
+  setting without one gets what the framework's own controllers preset (binance_perpetual, 3m) or the corpus has
+  (BTC-USDT), 500 candles back, and is named in `asked`. The markets are those the config adds, else those of its candles.
 - Exchanges [HB-PAPER]: every connector of the script's `markets` is a MockPaperExchange (hummingbot's paper
   exchange with a settable order book), fees 0.1 % maker and taker. Its balances: 5000 of each quote asset and 5000
   quote worth of each base asset at the first price (start value 10000 for one pair).
@@ -196,6 +201,8 @@ class TickErrors(logging.Handler):
 class App:
     """stand-in for HummingbotApplication.main_application(): counts what the strategy notifies"""
 
+    _mqtt = None   # no remote control
+
     def __init__(self):
         self.notified = 0
 
@@ -351,6 +358,180 @@ def pick_config_class(mod, bases):
     return None
 
 
+CONTROLLER_BASES = ("ControllerBase", "MarketMakingControllerBase", "DirectionalTradingControllerBase")
+ASKED = {"connector": "binance_perpetual", "connector_name": "binance_perpetual", "exchange": "binance_perpetual",
+         "trading_pair": "BTC-USDT", "candle_interval": "3m", "candles_interval": "3m", "interval": "3m", "bars_back": 500,
+         "max_records": 500}
+
+
+def controller_script(mod, stem: str, out: dict):
+    """[CONTROLLER] (script class, function that makes its config) for a module that holds a controller, else (None, None)"""
+    from hummingbot.strategy.strategy_v2_base import StrategyV2Base, StrategyV2ConfigBase
+    from hummingbot.strategy_v2.controllers.controller_base import ControllerBase, ControllerConfigBase
+    classes = [m for _name, m in inspect.getmembers(mod) if inspect.isclass(m)]
+    controller = next((c for c in classes if issubclass(c, ControllerBase) and c.__name__ not in CONTROLLER_BASES), None)
+    bases = [b + "Config" for b in CONTROLLER_BASES] + [b.replace("Base", "ConfigBase") for b in CONTROLLER_BASES]
+    config_class = next((c for c in classes if issubclass(c, ControllerConfigBase) and c.__name__ not in bases), None)
+    if controller is None or config_class is None:
+        return old_controller_script(mod, classes, out)
+    values = {"id": stem[:12], "controller_name": stem[:12]}
+    for name, field in config_class.model_fields.items():
+        if field.is_required() and name not in values:
+            if name not in ASKED:
+                raise ValueError(f"the controller's setting {name} has no default")
+            values[name] = ASKED[name]
+    out["asked"] = {k: v for k, v in values.items() if k in ASKED}
+    # hummingbot writes every setting to the config file and reads it back: the checks of a setting see its default too
+    rules = config_class.__pydantic_decorators__
+    checked = {f for d in [*rules.field_validators.values(), *rules.validators.values()] for f in d.info.fields}
+    for name, field in config_class.model_fields.items():
+        if name in checked and name not in values:
+            values[name] = field.get_default(call_default_factory=True)
+    settings = config_class(**values)
+
+    class Config(StrategyV2ConfigBase):
+        def load_controller_configs(self):
+            return [settings]
+
+    class Controllers(StrategyV2Base):
+        @classmethod
+        def init_markets(cls, config):
+            super().init_markets(config)
+            if not cls.markets:
+                for c in settings.candles_config:
+                    cls.markets.setdefault(c.connector, set()).add(c.trading_pair)
+
+        def create_actions_proposal(self):
+            return []
+
+        def stop_actions_proposal(self):
+            return []
+
+    Controllers.__name__ = Controllers.__qualname__ = controller.__name__
+    return Controllers, lambda: Config(markets={}, candles_config=[])
+
+
+def old_controller_script(mod, classes: list, out: dict):
+    """[OLD-COMPONENTS] the same for a controller of 1.18 to 1.22, whose order levels were set in the script that ran it: here
+    those of the two examples hummingbot shipped"""
+    old = sys.modules.get("hummingbot.smart_components")
+    if old is None:
+        return None, None
+    controller = next((c for c in classes if issubclass(c, old.ControllerBase) and c.__module__ == mod.__name__), None)
+    config_class = next((c for c in classes if issubclass(c, old.ControllerConfigBase) and c.__module__ == mod.__name__), None)
+    if controller is None or config_class is None or controller.__name__ in CONTROLLER_BASES:
+        return None, None
+    from hummingbot.core.data_type.common import OrderType, TradeType
+    from hummingbot.data_feed.candles_feed.data_types import CandlesConfig
+    from hummingbot.strategy.script_strategy_base import ScriptStrategyBase
+    making = not issubclass(controller, old.DirectionalTradingControllerBase)
+    barriers = old.TripleBarrierConf(
+        stop_loss=Decimal("0.03") if making else Decimal("0.01"), take_profit=Decimal("0.02") if making else Decimal("0.06"),
+        time_limit=60 * 60 * 24, trailing_stop_activation_price_delta=Decimal("0.002") if making else Decimal("0.01"),
+        trailing_stop_trailing_delta=Decimal("0.0005") if making else Decimal("0.004"),
+        open_order_type=OrderType.LIMIT if making else OrderType.MARKET)
+    levels = [old.OrderLevel(level=i, side=side, order_amount_usd=Decimal(usd), spread_factor=Decimal(spread), cooldown_time=15,
+                             order_refresh_time=300, triple_barrier_conf=barriers)
+              for side in (TradeType.BUY, TradeType.SELL)
+              for i, (usd, spread) in enumerate([("20", "1.0"), ("50", "2.5")] if making else [("15", "0")])]
+    conn, pair = ASKED["exchange"], ASKED["trading_pair"]
+    out["asked"] = {"exchange": conn, "trading_pair": pair, "interval": ASKED["interval"], "order_levels": len(levels)}
+    settings = config_class(exchange=conn, trading_pair=pair, order_levels=levels, candles_config=[
+        CandlesConfig(connector=conn, trading_pair=pair, interval=ASKED["interval"], max_records=ASKED["max_records"])])
+    handler = old.MarketMakingExecutorHandler if making else old.DirectionalTradingExecutorHandler
+
+    class OldController(ScriptStrategyBase):
+        markets = {conn: {pair}}
+
+        def __init__(self, connectors):
+            super().__init__(connectors)
+            self.executor_handler = handler(strategy=self, controller=controller(config=settings))
+
+        def on_tick(self):
+            if self.executor_handler.status == old.ExecutorHandlerStatus.NOT_STARTED:
+                self.executor_handler.start()
+
+    OldController.__name__ = OldController.__qualname__ = controller.__name__
+    return OldController, None
+
+
+class PaperOrders:
+    """[PAPER-ORDERS] the trading rules and the order tracker of a live connector for the paper exchange: every executor asks for
+    them. The rules are those of BTC-USDT on the largest exchange in round numbers: steps of 0.00001 coins, at least 5 quote."""
+
+    def __init__(self, ex, pairs):
+        from hummingbot.connector.trading_rule import TradingRule
+        from hummingbot.core.data_type.common import TradeType
+        from hummingbot.core.data_type.in_flight_order import InFlightOrder, OrderState, TradeUpdate
+        from hummingbot.core.event.events import MarketEvent
+        self.orders = {}
+        self.all_orders = self.orders
+        step = Decimal("0.00001")
+        ex.trading_rules = {p: TradingRule(p, min_order_size=step, min_price_increment=Decimal("0.01"), min_base_amount_increment=step,
+                                           min_notional_size=Decimal("5")) for p in pairs}
+        ex._order_tracker = self
+
+        place = ex._place
+
+        def placed(is_buy, trading_pair, amount, order_type, price):   # known from the moment it is sent, like on a live connector
+            order_id = place(is_buy, trading_pair, amount, order_type, price)
+            self.orders[order_id] = InFlightOrder(order_id, trading_pair, order_type, TradeType.BUY if is_buy else TradeType.SELL,
+                                                  ex.c_quantize_order_amount(trading_pair, amount), ex.current_timestamp, price=price,
+                                                  exchange_order_id=order_id, initial_state=OrderState.PENDING_CREATE)
+            return order_id
+
+        ex._place = placed
+
+        def created(e):
+            o = self.orders.get(e.order_id)
+            if o is not None and o.current_state == OrderState.PENDING_CREATE:
+                o.current_state = OrderState.OPEN
+
+        def filled(e):
+            o = self.orders.get(e.order_id)
+            if o is not None:
+                o.update_with_trade_update(TradeUpdate(f"{e.order_id}_{len(o.order_fills)}", e.order_id, e.order_id, e.trading_pair,
+                                                       e.timestamp, e.price, e.amount, e.price * e.amount, e.trade_fee))
+
+        def ended(state):
+            def f(e):
+                if e.order_id in self.orders:
+                    self.orders[e.order_id].current_state = state
+            return f
+
+        first = {MarketEvent.BuyOrderCreated.value: created, MarketEvent.SellOrderCreated.value: created,
+                 MarketEvent.OrderFilled.value: filled, MarketEvent.BuyOrderCompleted.value: ended(OrderState.FILLED),
+                 MarketEvent.SellOrderCompleted.value: ended(OrderState.FILLED),
+                 MarketEvent.OrderCancelled.value: ended(OrderState.CANCELED), MarketEvent.OrderFailure.value: ended(OrderState.FAILED)}
+        trigger = ex.c_trigger_event
+
+        def tracked_first(tag, event):   # a listener that asks for the order finds the event already in it
+            if tag in first:
+                first[tag](event)
+            trigger(tag, event)
+
+        ex.c_trigger_event = tracked_first
+
+    def fetch_order(self, client_order_id=None, exchange_order_id=None):
+        return self.orders.get(client_order_id or exchange_order_id)
+
+
+def perpetual(ex):
+    """[PERPETUAL] what a script asks a futures connector and the paper exchange, a spot one, does not have: the collateral is
+    the quote asset, a fee does not depend on whether the order opens or closes; position mode and leverage change nothing,
+    the balances carry both directions"""
+    for name in ("set_position_mode", "set_leverage"):
+        if not hasattr(ex, name):
+            setattr(ex, name, lambda *a, **k: None)
+    for name in ("get_buy_collateral_token", "get_sell_collateral_token"):
+        if not hasattr(ex, name):
+            setattr(ex, name, lambda trading_pair: trading_pair.split("-")[1])
+    if not hasattr(ex, "account_positions"):
+        ex.account_positions = {}
+    fee = ex.get_fee
+    ex.get_fee = lambda *a, position_action=None, **k: fee(*a, **k)
+
+
 def fifo_trades(fills: list) -> list:
     """fills [ts, connector, pair, side, price, amount, fee] -> trades [entry ts, exit ts, side, qty, entry, exit,
     pnl, fee, connector, pair] first in first out per connector and pair"""
@@ -397,6 +578,10 @@ async def run_script(env: dict, cls, cfg_cls, out: dict) -> dict:
         for conn, plist in markets.items():
             ex = hb["MockPaperExchange"](trade_fee_schema=fee_schema)
             exchanges[conn] = ex
+            if "perpetual" in conn:
+                perpetual(ex)
+            if not REFERENCE:
+                PaperOrders(ex, plist)
             quotes_done = set()
             for pair in plist:
                 base_a, quote_a = pair.split("-")[:2]
@@ -565,6 +750,9 @@ def main():
     from hummingbot.strategy.strategy_v2_base import StrategyV2Base, StrategyV2ConfigBase
     from hummingbot.client.config.config_data_types import BaseClientModel
     import hummingbot.client.hummingbot_application as hb_app
+    if not REFERENCE:   # the application makes the recorder before it starts a strategy
+        from hummingbot.connector.markets_recorder import MarketsRecorder
+        MarketsRecorder(None, [], "", Path(ARGS.file).stem, None)
     version_file = Path(hummingbot.__file__).parent / "VERSION"
     out["hummingbot_version"] = version_file.read_text().strip() if version_file.is_file() else None
     app = App()
@@ -586,9 +774,14 @@ def main():
     feeds = []
     Feed = feed_class(CandlesBase, NetworkStatus)
 
-    def get_candle(cls, candles_config):
-        pair = str(candles_config.trading_pair)
-        f = Feed(pair, candles_config.interval, candles_config.max_records, str(candles_config.connector))
+    def get_candle(cls, candles_config=None, trading_pair=None, interval="1m", max_records=500, connector=None):
+        if hasattr(candles_config, "trading_pair"):
+            connector, trading_pair = candles_config.connector, candles_config.trading_pair
+            interval, max_records = candles_config.interval, candles_config.max_records
+        else:   # [OLD-CANDLES] before CandlesConfig: get_candle(connector, trading_pair, interval, max_records)
+            connector = connector or candles_config
+        pair = str(trading_pair)
+        f = Feed(pair, interval, max_records, str(connector))
         f._ql_sym = BARS_OF_BASE.get(pair.split("-")[0].upper(), "BTCUSD")
         feeds.append(f)
         return f
@@ -609,6 +802,9 @@ def main():
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    if "hummingbot.smart_components.controllers" in text and modules:   # [OLD-COMPONENTS] a controller the platform shipped
+        from hummingbot import smart_components
+        smart_components.controllers.__path__.append(str(Path(modules) / "hummingbot" / "smart_components" / "controllers"))
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
@@ -639,6 +835,14 @@ def main():
     cfg_cls = pick_config_class(mod, (BaseClientModel, (BaseClientModel, StrategyV2ConfigBase)))
     out["classes_found"] = [cls.__name__] if cls else []
     out["config_class"] = cfg_cls.__name__ if cfg_cls else None
+    if cls is None and "main_error" not in out:   # [CONTROLLER]
+        try:
+            cls, cfg_cls = controller_script(mod, Path(ARGS.file).stem, out)
+        except Exception as e:  # noqa: BLE001 - a config that cannot be built is the file's error
+            out["main_error"] = describe_exc(e)
+        if cls is not None:
+            out["classes_found"], out["controller"] = [cls.__name__], True
+            sys.modules["__main__"] = mod   # the config finds its controller by importing its own module
     out["placeholder_modules"] = finder.used
     if cls is not None:
         with warnings.catch_warnings():
@@ -663,6 +867,7 @@ def main():
     time.time = wall_time
     out["seconds"] = round(time.time() - t0, 2)
     sandbox.suspend()
+    sys.modules["__main__"] = worker_main
     flush_equity(run_dir, out.get("results"))
     Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")
 

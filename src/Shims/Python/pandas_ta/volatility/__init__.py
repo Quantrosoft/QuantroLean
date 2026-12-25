@@ -98,9 +98,15 @@ def atr(high, low, close, length=None, mamode=None, talib=None, drift=None, offs
     return done(out, offset, kwargs, f"ATR{mamode[0]}_{length}{'p' if pct else ''}", _CAT)
 
 
+NEW_NAMES = False   # set by quantrolean_shims.compat for a source that reads the newer column names
+
+
 def bbands(close, length=None, std=None, ddof=0, mamode=None, talib=None, offset=None, **kwargs):
     from pandas_ta.statistics import stdev
     length = pint(length, 5)
+    # [TWO-STD] from release 0.4 on the function takes a width for each side and names both in its columns
+    two = NEW_NAMES or "lower_std" in kwargs or "upper_std" in kwargs
+    down, above = pfloat(kwargs.pop("lower_std", std), 2.0), pfloat(kwargs.pop("upper_std", std), 2.0)
     std = pfloat(std, 2.0)
     mamode = mamode if isinstance(mamode, str) else "sma"
     ddof = int(ddof) if ddof >= 0 and ddof < length else 1
@@ -109,11 +115,11 @@ def bbands(close, length=None, std=None, ddof=0, mamode=None, talib=None, offset
     if close is None:
         return None
     if use_talib(talib):
-        up, mid, lo = _talib.BBANDS(close, length, std, std, tal_ma(mamode))
+        up, mid, lo = _talib.BBANDS(close, length, above if two else std, down if two else std, tal_ma(mamode))
     else:
-        dev = std * stdev(close=close, length=length, ddof=ddof)
+        dev = stdev(close=close, length=length, ddof=ddof)
         mid = ma(mamode, close, length=length, **kwargs)
-        lo, up = mid - dev, mid + dev
+        lo, up = mid - (down if two else std) * dev, mid + (above if two else std) * dev
     ulr = non_zero_range(up, lo)
     bw = 100 * ulr / mid
     pc = non_zero_range(close, lo) / ulr
@@ -121,7 +127,7 @@ def bbands(close, length=None, std=None, ddof=0, mamode=None, talib=None, offset
         lo, mid, up, bw = lo.shift(offset), mid.shift(offset), up.shift(offset), bw.shift(offset)
         pc = bw.shift(offset)  # the library takes the shifted bandwidth here
     lo, mid, up, bw, pc = (fill(s, kwargs) for s in (lo, mid, up, bw, pc))
-    p = f"_{length}_{std}"
+    p = f"_{length}_{down}_{above}" if two else f"_{length}_{std}"
     for s, nm in ((lo, "BBL"), (mid, "BBM"), (up, "BBU"), (bw, "BBB"), (pc, "BBP")):
         tag(s, f"{nm}{p}", _CAT)
     return frame({lo.name: lo, mid.name: mid, up.name: up, bw.name: bw, pc.name: pc}, f"BBANDS{p}", _CAT)
