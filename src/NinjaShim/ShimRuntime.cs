@@ -614,6 +614,15 @@ namespace QuantroLean.NinjaShim
       /// Default false (the behaviour hosts had before this switch).</summary>
       public bool FillEntriesInCall { get; set; }
 
+      /// <summary>[PROTECTION-AT-FILL] True: a new position takes the stop and target its signal name has when the entry
+      /// fills. The platform's documentation of SetStopLoss: the orders are "submitted immediately to the market upon
+      /// receiving an execution from an entry order" - so a strategy that calls EnterLong first and SetStopLoss with a
+      /// price after it in the same OnBarUpdate protects this trade, not the next one. False: the values the name had
+      /// when the entry was submitted (the trade before's: a price of an earlier day closes the position on its first
+      /// tick). With FillEntriesInCall the entries of State.Realtime fill before such a call, which then moves the
+      /// orders of the open position: no difference there. Default false (the behaviour hosts had before).</summary>
+      public bool ProtectionAtFill { get; set; }
+
       /// <summary>[DUPLICATE-SERIES] True: AddDataSeries with the period of the primary series or of a series added
       /// before is a series of its own, as on the platform: measured on a market replay (DupSeriesProbe, 1-minute chart
       /// with AddDataSeries(Minute, 1), AddDataSeries(Instrument.FullName, Minute, 1) and AddDataSeries(Minute, 5)),
@@ -3551,6 +3560,7 @@ namespace QuantroLean.NinjaShim
             };
             // [MANAGED-ORDER-RULES] while a priced entry of the other direction works the entry gets no Set orders
             bool oppositeWorks = OrderRulesOn && !p.RaiseOrderEvents && OppositePricedEntryWorks(p.IsLong);
+            if (ProtectionAtFill) p.HasProtection = _pendingProtection.TryGetValue(p.SignalName, out p.Protection);
             if (!oppositeWorks) ApplyProtection(pos, p.HasProtection, p.Protection, p.SubmitPrice);
             _openPositions[p.SignalName] = pos;
             pos.EntryOrder       = p.NtOrder;
@@ -3982,6 +3992,7 @@ namespace QuantroLean.NinjaShim
             TakeProfitPx = pl.IsLong ?  FAR_PRICE : -FAR_PRICE,
          };
          bool oppositeWorks = OrderRulesOn && !pl.RaiseOrderEvents && OppositePricedEntryWorks(pl.IsLong);
+         if (ProtectionAtFill) pl.HasProtection = _pendingProtection.TryGetValue(pl.SignalName, out pl.Protection);
          if (!oppositeWorks) ApplyProtection(pos, pl.HasProtection, pl.Protection);   // [MANAGED-ORDER-RULES]
          pos.EntryOrder = pl.NtOrder; pos.Owner = pl.Owner; pos.RaiseOrderEvents = pl.RaiseOrderEvents;
          _openPositions[pl.SignalName] = pos;

@@ -121,6 +121,9 @@ namespace QuantroLean.NinjaHost
    ///                      does - counted from the session begin, the last one ending with the session, a day being
    ///                      one session - and SessionIterator.ActualSessionBegin is the session's begin. Off: slices of
    ///                      the UTC clock. Not with verify-bars [SESSION-BARS]
+   ///   protection-at-fill true/false, default false: a position takes the stop and target its signal name has when
+   ///                      the entry fills, as on the platform, also when the strategy sets them after the entry call
+   ///                      [PROTECTION-AT-FILL]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -227,7 +230,8 @@ namespace QuantroLean.NinjaHost
             _sessionHours,                          // [PAUSE-QUOTES]
             Flag("unmanaged-net", false),           // [UNMANAGED-NET]
             Flag("managed-order-rules", false),     // [MANAGED-ORDER-RULES]
-            Flag("session-bars", false));           // [SESSION-BARS]
+            Flag("session-bars", false),            // [SESSION-BARS]
+            Flag("protection-at-fill", false));     // [PROTECTION-AT-FILL]
       }
 
       public override void OnData(Slice slice)

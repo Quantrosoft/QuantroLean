@@ -681,6 +681,16 @@ always reverses. Before, the shim opened both, each with its own stop and target
 corpus files that traded, 9 had such trades, and a NinjaTrader 7 scalper half of its 41822. The check reads the
 strategy's own trade list for a long and a short that overlap in time.
 
+A stop or target set after the entry call protects that entry (`protection-at-fill`, set by run_nt8.py)
+`[PROTECTION-AT-FILL]`: the platform's documentation says the orders of `SetStopLoss` are submitted "upon receiving an
+execution from an entry order", so the values that count are those of the fill. The shim took those of the entry call: a
+strategy that calls `EnterLong` and then `SetStopLoss` with a price in one `OnBarUpdate` got the price of the trade
+before and left its position on the first tick. 165 of the 1,614 corpus strategies set a stop or target after the entry;
+a market replay hides the fault, as its entries fill inside the call (`fill-entries-in-call`). One of them, on the same
+1-minute bars once as a replay and once as history (04/2024 to 03/2026): of the trades entered in the same minute 0 of
+267 left at the replay's price without the switch, 278 of 286 with it. Without the switch, as for other hosts, the
+values of the entry call are used.
+
 Time series are cut at the session (`session-bars`, set by run_nt8.py) `[SESSION-BARS]`: minute and second bars count
 from the session begin and the last one ends with the session, a `Day` series has one bar per session, and
 `SessionIterator.ActualSessionBegin` is the begin of the session. This is the rule of the platform's own Minute, Second

@@ -173,6 +173,8 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # [SESSION-BARS] minute and second bars from the session begin, the last one cut at the session
                        # end, a day series by trading days (the platform's own bars types)
                        "session-bars": "true",
+                       # [PROTECTION-AT-FILL] SetStopLoss after EnterLong in one OnBarUpdate protects that entry
+                       "protection-at-fill": "true",
                        # [BAR-OPEN-FILL] the ticks are lean_ticks.py's paths of the corpus minute bars: an order a
                        # bar's open jumps across fills at the open, not at its level
                        "bar-path-ticks": "true"},
