@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import re
 import time
 import types
 import warnings
@@ -151,6 +152,125 @@ def numpy1_view(module) -> list:
     return swapped
 
 
+class _Ix:
+    """[OLD-PANDAS] .ix: labels first, positions for whole numbers on an axis that has none as labels"""
+
+    def __init__(self, obj):
+        self.obj = obj
+
+    def _axis(self, key, axis):
+        """(positions?, key) of one axis"""
+        index = self.obj.axes[axis]
+        parts = [x for x in ((key.start, key.stop) if isinstance(key, slice) else key if isinstance(key, (list, np.ndarray, pd.Index)) else [key])
+                 if x is not None]
+        whole = bool(parts) and all(isinstance(x, (int, np.integer)) and not isinstance(x, (bool, np.bool_)) for x in parts)
+        return whole and not pd.api.types.is_integer_dtype(index), key
+
+    def _labels(self, key):
+        keys = key if isinstance(key, tuple) and self.obj.ndim > 1 else (key,)
+        out = []
+        for axis, k in enumerate(keys):
+            by_position, k = self._axis(k, axis)
+            out.append(self.obj.axes[axis][k] if by_position and not isinstance(k, slice) else
+                       self.obj.axes[axis][k].tolist() if by_position else k)
+        return out
+
+    def __getitem__(self, key):
+        out = self._labels(key)
+        return self.obj.loc[tuple(out)] if len(out) > 1 else self.obj.loc[out[0]]
+
+    def __setitem__(self, key, value):
+        out = self._labels(key)
+        self.obj.loc[tuple(out) if len(out) > 1 else out[0]] = value
+
+
+def _frame_sort(self, columns=None, axis=0, ascending=True, inplace=False, **kwargs):
+    columns = kwargs.get("by", columns)
+    if columns is None:
+        return self.sort_index(axis=axis, ascending=ascending, inplace=inplace)
+    return self.sort_values(by=columns, ascending=ascending, inplace=inplace)
+
+
+def _series_order(self, na_last=None, ascending=True, kind="quicksort", na_position="last", inplace=False):
+    return self.sort_values(ascending=ascending, na_position=na_position, inplace=inplace)
+
+
+def _series_sort(self, axis=0, ascending=True, kind="quicksort", na_position="last", inplace=True):
+    return self.sort_values(ascending=ascending, na_position=na_position, inplace=inplace)
+
+
+def _rolling(how: str, kind: str):
+    def call(arg, *args, **kwargs):
+        x = arg if isinstance(arg, (pd.Series, pd.DataFrame)) else pd.Series(np.asarray(arg, dtype=float))
+        args = list(args)
+        other = args.pop(0) if how in ("corr", "cov") and args and not isinstance(args[0], int) else kwargs.pop("arg2", None)
+        if kind == "rolling":
+            window = kwargs.pop("window", None) or args.pop(0)
+        func = kwargs.pop("func", None) or (args.pop(0) if how in ("apply", "quantile") else None)
+        least = kwargs.pop("min_periods", None)
+        least = args.pop(0) if least is None and args else least
+        w = x.rolling(int(window), min_periods=least, center=bool(kwargs.pop("center", False))) if kind == "rolling" else \
+            x.expanding(min_periods=1 if least is None else least)
+        extra = {"ddof": kwargs["ddof"]} if how in ("std", "var") and "ddof" in kwargs else {}
+        out = w.apply(func, raw=True) if how == "apply" else w.quantile(func) if how == "quantile" else \
+            getattr(w, how)(other) if other is not None else getattr(w, how)(**extra)
+        return out if isinstance(arg, (pd.Series, pd.DataFrame)) else out.to_numpy()
+    return call
+
+
+def _ewm(how: str):
+    def call(arg, com=None, span=None, halflife=None, alpha=None, min_periods=0, freq=None, adjust=True, how_=None, ignore_na=False, **kwargs):
+        x = arg if isinstance(arg, (pd.Series, pd.DataFrame)) else pd.Series(np.asarray(arg, dtype=float))
+        out = getattr(x.ewm(com=com, span=span, halflife=halflife, alpha=alpha, min_periods=min_periods, adjust=adjust, ignore_na=ignore_na), how)()
+        return out if isinstance(arg, (pd.Series, pd.DataFrame)) else out.to_numpy()
+    return call
+
+
+def _index_sets(name: str, how: str):
+    real = getattr(pd.Index, name)
+    if getattr(real, "_ql", False):
+        return
+
+    def call(self, other):
+        return getattr(self, how)(other) if isinstance(other, pd.Index) and self.dtype == object else real(self, other)
+    call._ql = True
+    setattr(pd.Index, name, call)
+
+
+def old_pandas(text: str) -> list:
+    """[OLD-PANDAS] what pandas dropped between 0.17 and 1.0, only the names the source calls: a column may bear the same name"""
+    added = []
+
+    def add(owner, name, value, pattern):
+        if re.search(pattern, text) and _missing(owner, name):
+            setattr(owner, name, value)
+            added.append(f"{getattr(owner, '__name__', owner)}.{name}")
+    for cls in (pd.DataFrame, pd.Series):
+        add(cls, "ix", property(_Ix), r"\.ix\s*\[")
+        add(cls, "irow", lambda self, i: self.iloc[i], r"\.irow\(")
+        add(cls, "iget", lambda self, i: self.iloc[i], r"\.iget\(")
+        add(cls, "as_matrix", lambda self, columns=None: (self if columns is None else self[columns]).to_numpy(), r"\.as_matrix\(")
+    add(pd.DataFrame, "icol", lambda self, i: self.iloc[:, i], r"\.icol\(")
+    add(pd.DataFrame, "sort", _frame_sort, r"\.sort\(")
+    add(pd.Series, "sort", _series_sort, r"\.sort\(")
+    add(pd.Series, "order", _series_order, r"\.order\(")
+    add(pd.Series, "iget_value", lambda self, i: self.iloc[i], r"\.iget_value\(")
+    add(pd.DataFrame, "get_value", lambda self, i, c: self.at[i, c], r"\.get_value\(")
+    add(pd, "TimeSeries", pd.Series, r"\bTimeSeries\b")
+    add(pd.DataFrame, "from_items", classmethod(lambda cls, items, columns=None, orient="columns": cls(
+        dict(items), columns=columns) if orient == "columns" else cls.from_dict(dict(items), orient, columns=columns)), r"\.from_items\(")
+    if ".index" in text and re.search(r"[)a-z] [|&] [(a-z]", text):      # longs.index | shorts.index was the union of both
+        for name, how in (("__or__", "union"), ("__and__", "intersection")):
+            _index_sets(name, how)
+            added.append("Index." + name)
+    for how in ("mean", "std", "var", "sum", "max", "min", "median", "apply", "corr", "cov", "quantile", "skew", "kurt", "count"):
+        add(pd, "rolling_" + how, _rolling(how, "rolling"), r"\brolling_" + how)
+        add(pd, "expanding_" + how, _rolling(how, "expanding"), r"\bexpanding_" + how)
+    for name, how in (("ewma", "mean"), ("ewmstd", "std"), ("ewmvar", "var"), ("ewmvol", "std")):
+        add(pd, name, _ewm(how), r"\b" + name)
+    return added
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
@@ -188,4 +308,4 @@ def install(text: str = "") -> list:
         if _missing(cls, "iteritems"):
             cls.iteritems = cls.items
             added.append(f"{cls.__name__}.iteritems")
-    return added
+    return added + old_pandas(text)

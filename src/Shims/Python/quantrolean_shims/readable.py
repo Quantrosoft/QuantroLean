@@ -27,6 +27,8 @@ only when the result does, and nothing that would invent or change a rule:
   parses, after the steps below if need be
 - "shell": lines a terminal wrote into the file (the kubectl / cat command it was printed with, "cat: x: No such file or
   directory" behind the last line) and notebook lines (%matplotlib inline, !pip install, pip install) go
+- "spaces": invisible characters a web page left between the words (no-break spaces, byte order marks) and the blanks in
+  front of the first statement go
 - "zeros": numbers with leading zeros, SetStartDate(2013, 01, 07), which Python 3 refuses
 - "python2": print statements, `except X, e`, `raise X, text`, <>; xrange, unicode, basestring, long, raw_input and
   reduce exist again while the file runs
@@ -88,6 +90,17 @@ def _shell(text: str) -> str:
         line = line[:cut.start()] if cut else line
         out.append("" if SHELL.match(line) else line)
     return "\n".join(out)
+
+
+def _spaces(text: str) -> str:
+    text = text.replace(chr(0xA0), " ")
+    for c in (0xFEFF, 0x200B, 0x200C, 0x200D, 0x200E, 0x2060):
+        text = text.replace(chr(c), "")
+    e, lines = _fault(text), text.split("\n")
+    first = next((i for i, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), None)
+    if e is not None and "unexpected indent" in (e.msg or "") and first is not None and e.lineno == first + 1:
+        lines[first] = lines[first].lstrip()
+    return "\n".join(lines)
 
 
 def _zeros(text: str) -> str:
@@ -157,7 +170,7 @@ def _end(text: str) -> str:
     return text
 
 
-STEPS = (("shell", _shell), ("zeros", _zeros), ("python2", _python2), ("zeros", _zeros), ("digit", _digit), ("end", _end))
+STEPS = (("shell", _shell), ("spaces", _spaces), ("zeros", _zeros), ("python2", _python2), ("zeros", _zeros), ("digit", _digit), ("end", _end))
 
 
 def _steps(text: str) -> tuple:

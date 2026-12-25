@@ -34,8 +34,9 @@ import re
 import types
 
 MODULES = frozenset({
-    "IPython", "altair", "bokeh", "coloredlogs", "discord", "git", "logzero", "mlflow", "mplfinance", "netifaces", "plotly",
-    "prometheus_client", "retrying", "seaborn", "slack_sdk", "streamlit", "structlog", "telegram", "tenacity", "wandb"})
+    "IPython", "alphalens", "altair", "bokeh", "coloredlogs", "discord", "git", "logbook", "logzero", "matplotlib", "mlflow", "mplfinance",
+    "netifaces", "plotly", "prometheus_client", "pyfolio", "pylab", "retrying", "seaborn", "slack_sdk", "streamlit", "structlog",
+    "telegram", "tenacity", "wandb"})
 RUN_LABEL = re.compile(r"run|start|back\s*-?test|analy|calc|simul|execut|optimi|generat|fetch|load|show|go\b|submit|apply|compute|test|"
                        r"\u00e7al\u0131\u015ft\u0131r|hesapla|ba\u015flat|ejecutar|iniciar|calcular|\u0437\u0430\u043f\u0443\u0441\u043a|rodar|\u56de\u6d4b|\u8fd0\u884c|\u5f00\u59cb", re.I)
 
@@ -135,6 +136,17 @@ def _end(*args, **kwargs):
     raise SystemExit(0)
 
 
+def _subplots(nrows=1, ncols=1, *args, **kwargs):
+    """plt.subplots: a figure and as many axes as asked for"""
+    import numpy as np
+    axes = np.empty((nrows, ncols), dtype=object)
+    for i in range(nrows * ncols):
+        axes.flat[i] = Quiet("axes")
+    if kwargs.get("squeeze", True):
+        axes = axes[0, 0] if axes.size == 1 else axes.ravel() if 1 in (nrows, ncols) else axes
+    return Quiet("figure"), axes
+
+
 WIDGETS = {
     "slider": lambda label="", min_value=None, max_value=None, value=None, *a, **k: value if value is not None else 0 if min_value is None else min_value,
     "number_input": lambda label="", min_value=None, max_value=None, value="min", *a, **k:
@@ -175,6 +187,8 @@ class QuietModule(types.ModuleType):
             value = type(name, (Exception,), {"__module__": self.__name__})
         elif self.__name__ == "streamlit":
             value = {"session_state": State, "query_params": State, "secrets": Secrets}.get(name, lambda: getattr(Page("streamlit"), name))()
+        elif self.__name__ == "matplotlib.pyplot" and name == "subplots":
+            value = _subplots
         elif self.__name__ == "IPython" and name == "get_ipython":
             value = lambda: None        # noqa: E731 - not in a notebook
         else:

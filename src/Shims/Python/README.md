@@ -326,6 +326,16 @@ that a file's own call runs on that bundle, and takes trades and equity from the
 `QL_ZIP_REFERENCE` set to the site folder of an original zipline-reloaded install it runs the original instead, and
 with `QL_ZIP_SITE` the shim runs on that site's other packages, so the two runs differ in zipline only (details in
 its docstring: [ZIP-ASSETS], [ZIP-BARS], [ZIP-RUNS], [ZIP-FILLS]).
+On QuantroLean's engine (not with `QL_ZIP_REFERENCE`) it also runs what was never a Python module of today's zipline:
+pages of quantopian.com, where the platform's names stand without an import (`old_zipline.py` [SCRIPT-NAMES], [OLD-API]),
+with the page's own imports, share universes and estimated company sizes (`quantopian_names.py` [SHARE-UNIVERSE],
+[COMPANY-FIGURES]: the corpus has no balance sheets, any other figure stops the run with its name), sources written for
+Python 2 (`python2.py` [PAGE-PYTHON2]), and algorithms of Blueshift, pylivetrader, RustyBT and pipeline_live, whose API is
+zipline's under another package name (`zipline_relatives.py` [RELATIVES], bars of other frequencies [MORE-FREQUENCIES]).
+The corpus has no chains of futures contracts: a future is the market that stands for its root, with a multiplier of 1
+([CFD-FUTURES]).
+What a file took from these layers is listed in its result (`old_api`). `--prepare-daily <npz>` writes the session bars
+of all shares once, `--daily <npz>` reads them; `--libs <folder>` holds packages a file imports.
 `quantrolean_shims/run_jesse.py` (same arguments, plus `--timeframe`, default 4h, and `--days`) runs each jesse
 Strategy subclass of a file through `jesse.research.backtest` on one route (Binance Perpetual Futures, the file's
 crypto symbol as `<BASE>-USDT`, starting balance 10000, leverage 1) with the corpus 1-minute bars as candles and data
