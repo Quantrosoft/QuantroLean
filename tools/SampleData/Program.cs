@@ -238,8 +238,8 @@ namespace QuantroLean.Tools.SampleData
 
       /// <summary>Adds the overlay's entries to the version 2 format of Lean's market-hours database (market-hours.json):
       /// an entry there names a calendar (its closed days, early closes and late opens) and a schedule (its week). The
-      /// overlay itself stays in the version 1 notation, so it is written once for both files. A date that is a holiday
-      /// and a late open is closed, as Lean reads it in version 1.</summary>
+      /// overlay itself stays in the version 1 notation, so it is written once for both files. A date with an early close
+      /// and a later late open pauses in between, a holiday is closed whatever else is set, as Lean reads version 1.</summary>
       private static byte[] MergeJsonVersion2(byte[] baseData, string overlayJson)
       {
          var root = JsonNode.Parse(Encoding.UTF8.GetString(baseData)).AsObject();
@@ -257,16 +257,19 @@ namespace QuantroLean.Tools.SampleData
                                                .ToString("yyyyMMdd", CultureInfo.InvariantCulture);
             JsonArray Dates(IEnumerable<string> days) => new(days.Order().Select(x => (JsonNode)x).ToArray());
             var closed = entry["holidays"].AsArray().Select(x => Day((string)x)).ToHashSet();
+            var closes = entry["earlyCloses"].AsObject().ToDictionary(x => Day(x.Key), x => (string)x.Value);
+            var opens = entry["lateOpens"].AsObject().ToDictionary(x => Day(x.Key), x => (string)x.Value);
             var hours = new JsonArray();
-            foreach (var (from, to) in new[] { ("earlyCloses", "close"), ("lateOpens", "open") })
+            foreach (var dates in closes.Keys.Union(opens.Keys).Where(x => !closed.Contains(x))
+                                        .GroupBy(x => (Close: closes.GetValueOrDefault(x), Open: opens.GetValueOrDefault(x)))
+                                        .OrderBy(x => x.Key))
             {
-               foreach (var time in entry[from].AsObject().GroupBy(x => (string)x.Value, x => Day(x.Key)).OrderBy(x => x.Key))
-               {
-                  hours.Add(new JsonObject { [to] = time.Key, ["dates"] = Dates(time.Where(x => !closed.Contains(x))) });
-               }
+               var times = new JsonObject();
+               if (dates.Key.Close != null) times["close"] = dates.Key.Close;
+               if (dates.Key.Open != null) times["open"] = dates.Key.Open;
+               times["dates"] = Dates(dates);
+               hours.Add(times);
             }
-            var twice = hours.SelectMany(x => x["dates"].AsArray()).GroupBy(x => (string)x).FirstOrDefault(x => x.Count() > 1);
-            if (twice != null) throw new InvalidDataException($"{kv.Key}: {twice.Key} has an early close and a late open.");
 
             var week = new JsonObject();
             foreach (var day in Enum.GetNames<DayOfWeek>().Select(x => x.ToLowerInvariant()))

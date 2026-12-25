@@ -52,15 +52,17 @@ The feed throttles heavy use; a day can take a few minutes with retries. This is
 
 Expected (DukascopyExampleAlgorithm on the EUR_USD minute data of 2024-01-02):
 - `STATISTICS:: Total Orders 44`
-- `STATISTICS:: End Equity 99773.83`
-- `STATISTICS:: OrderListHash 7020dd046acd9b6f58f5158105f726b2`
+- `STATISTICS:: End Equity 99767.06`
+- `STATISTICS:: OrderListHash e758949603f063a0d6d898e87d1aca67`
 
 A Forex/CFD-currency backtest runs on the New York trading day: the session boundary is always 17:00 New York time
 (`exchangeTimeZone` `America/New_York` in `data-overlay/market-hours-dukascopy.json`), not the UTC day, even though the
-Dukascopy data is UTC. These figures are for QuantConnect.* 2.5.18257 and 2.5.18356; a Lean market-hours bugfix at
-that 17:00-NY boundary shifted the result from the earlier 30 orders / 99643.87 (same data, same algorithm) - a
-Forex/CFD backtest can move between Lean package versions when Lean corrects its session handling, so `Total Orders`
-and `End Equity` are the primary checks and `OrderListHash` is the version tie-breaker.
+Dukascopy data is UTC. These figures are for QuantConnect.* 2.5.18356 and the overlay with the evening of New Year's
+Day 2024 open, as Dukascopy trades it from 17:00: Lean now also reads the last minute before midnight, the averages
+are ready one minute earlier (before: 44 orders, 99773.83). A Lean market-hours bugfix at that 17:00-NY boundary had
+shifted the result from the earlier 30 orders / 99643.87 (same data, same algorithm) - a Forex/CFD backtest can move
+between Lean package versions when Lean corrects its session handling, so `Total Orders` and `End Equity` are the
+primary checks and `OrderListHash` is the version tie-breaker.
 
 An `ERROR` line that `market-hours.json` was not found, or `calendar 'cfd-dukascopy' has no dates after ...`, is not
 expected: run step 2 again. If the second one stays, the overlay needs the holidays of the next year (`README.md`, Data).
