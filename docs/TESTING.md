@@ -597,7 +597,8 @@ a pair, CFD or coin of another market (`binance btcusdt`) reads the folder's own
 (`tools/LeanCorpus/CorpusDataProvider.cs`). `--earlier <bars folder> --from <day>` [EARLIER-DAYS] puts older days
 in front of the ones a folder has. `lean_bars.py --out <folder> --share-list` [SHARE-LIST] writes the daily list of all
 shares that an algorithm chooses its universe from (`AddUniverse(coarse => ...)`): close, volume and dollar volume of the folder's
-shares, and whether the ticker is a company; `tools/LeanCorpus/CorpusFundamentalProvider.cs` reads it, because Lean's own reader
+shares, and whether the ticker is a company (`--funds <file>` names the exchange-traded funds, which are none);
+`tools/LeanCorpus/CorpusFundamentalProvider.cs` reads it, because Lean's own reader
 of these files answers "no" to `HasFundamentalData` for every share. Company figures (price/earnings, sector ...) stay empty; the
 result names the ones an algorithm asked for (`company_figures`). An older C# algorithm that takes its data in `OnData(TradeBars data)`
 or another method per collection gets the calls Lean made until April 2024 [TYPED-DATA]; today's Lean calls only `OnData(Slice)`,

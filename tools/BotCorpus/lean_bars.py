@@ -21,7 +21,7 @@
 """Write the corpus bars as a Lean data folder, for tools/LeanCorpus (the Lean algorithms of the bot corpus).
 
     python -I lean_bars.py --out <lean data folder> [--bars <corpus bars folder>] [--lean-data <repo data folder>]
-                           [--equity-days] [--fx-days] [--add <folder> [--procs 4]] [--share-list [--dollars <csv>]]
+                           [--equity-days] [--fx-days] [--add <folder> [--procs 4]] [--share-list [--dollars <csv>] [--funds <file>]]
                            [--earlier <folder> --from <YYYY-MM-DD> [--procs 4]]
 
 run_lean.py reads the Lean data folder from %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data unless told otherwise.
@@ -63,6 +63,7 @@ equity/usa/fundamental/coarse/<YYYYMMDD>.csv: identifier, ticker, close, volume,
 factor 1) from the daily files of the folder; Lean hands the list of a day over at the next midnight in New York. A company that
 is in the folder under an old ticker too (META: fb) is listed once, under today's. spy and qqq are made from an index and carry its
 tick count as volume: --dollars (ticker;date;dollars, date YYYY-MM-DD) names their real dollar volume, and the shares follow from it.
+--funds names the exchange-traded funds of the folder (tickers, one a line): they stand in the list without company figures, as in Lean's.
 The list knows the shares of the folder only - some 490 large companies of today, not the 8000 listed ones - and no company figures.
 
 The market-hours and symbol-properties databases are copied from the repository's `data` folder (put there by
@@ -260,9 +261,10 @@ def add_markets(out: Path, folder: Path, procs: int) -> None:
     print(f"{len(jobs)} markets added, the folder holds {len(manifest)}")
 
 
-def share_list(out: Path, dollars: str | None) -> None:
+def share_list(out: Path, dollars: str | None, funds: str | None = None) -> None:
     """[SHARE-LIST]"""
     real = {}
+    no_company = {"US500", "NAS100"} | (set(Path(funds).read_text(encoding="utf-8").split()) if funds else set())
     if dollars:
         with open(dollars, encoding="utf-8") as f:
             next(f)
@@ -277,7 +279,7 @@ def share_list(out: Path, dollars: str | None) -> None:
         ticker, own = m["ticker"], m["from"].lower()
         if ticker != own and own in names:      # an old ticker beside today's
             continue
-        company = m["from"] not in ("US500", "NAS100")
+        company = m["from"] not in no_company
         with zipfile.ZipFile(out / "equity" / "usa" / "daily" / f"{ticker}.zip") as z:
             rows = z.read(z.namelist()[0]).decode("ascii").splitlines()
         money = 0.0
@@ -308,6 +310,7 @@ def main() -> None:
     ap.add_argument("--procs", type=int, default=4)
     ap.add_argument("--share-list", action="store_true", help="the daily list of all shares from the daily files [SHARE-LIST]")
     ap.add_argument("--dollars", help="real dollar volumes of the index tickers for --share-list (ticker;date;dollars)")
+    ap.add_argument("--funds", help="tickers of the exchange-traded funds for --share-list, one a line")
     args = ap.parse_args()
     out = Path(args.out)
     if args.add:
@@ -319,7 +322,7 @@ def main() -> None:
         earlier_days(out, Path(args.earlier), args.start, args.procs)
         return
     if args.share_list:
-        share_list(out, args.dollars)
+        share_list(out, args.dollars, args.funds)
         return
     if args.equity_days or args.fx_days:
         bars = BarSource(Path(args.bars), "US500")
