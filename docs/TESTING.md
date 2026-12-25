@@ -62,9 +62,8 @@ that 17:00-NY boundary shifted the result from the earlier 30 orders / 99643.87 
 Forex/CFD backtest can move between Lean package versions when Lean corrects its session handling, so `Total Orders`
 and `End Equity` are the primary checks and `OrderListHash` is the version tie-breaker.
 
-The `ERROR` line `calendar 'cfd-dukascopy' has no dates after 2025-12-31, please update market-hours.json` is expected
-(the overlay's holidays end there, `README.md`, Data). An `ERROR` line that `market-hours.json` was not found is not:
-run step 2 again.
+An `ERROR` line that `market-hours.json` was not found, or `calendar 'cfd-dukascopy' has no dates after ...`, is not
+expected: run step 2 again. If the second one stays, the overlay needs the holidays of the next year (`README.md`, Data).
 
 ## 6. Monte Carlo, trade resampling (no network)
 

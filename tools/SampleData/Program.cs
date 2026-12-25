@@ -79,6 +79,11 @@ namespace QuantroLean.Tools.SampleData
 
       private enum Merge { CsvAppend, JsonEntries, JsonVersion2 }
 
+      // The closed days of the overlay's market are only around the new year. Lean logs an ERROR when a calendar ends, 45
+      // days before its last date unless the calendar sets its own notice; -303 is what Lean's file uses for such a market
+      // (cfd-oanda): 303 days after the last date, in November, when the next dates are about to be published.
+      private const int CalendarNoticeDays = -303;
+
       // Lean base + QuantroLean Dukascopy overlay: the base is fetched and SHA-256 checked, the overlay is merged in.
       private static readonly (string Path, long BaseSize, string BaseSha256, string Overlay, Merge Kind)[] Merged =
       {
@@ -270,6 +275,7 @@ namespace QuantroLean.Tools.SampleData
             }
             database["calendars"].AsObject().Add(name, new JsonObject
             {
+               ["noticeDays"] = CalendarNoticeDays,
                ["timeZone"] = (string)entry["exchangeTimeZone"],
                ["days"] = new JsonObject { ["closed"] = Dates(closed) },
                ["hours"] = hours,

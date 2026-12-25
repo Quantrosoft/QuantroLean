@@ -299,10 +299,12 @@ filled (`sma_cross.pine`'s fixed quantity of 1 on Binance's BTCUSDT bars with 10
 the package version with this repository's own entries for the market `dukascopy` merged in: the CFD market hours
 `Cfd-dukascopy-[*]` and 1,148 CFD symbol definitions (the MIT overlay in `data-overlay/`). Lean reads
 `market-hours.json`; the other file holds the same database in the older format, which Lean takes only when the first
-is missing (with an `ERROR` line in the log) and the tools in `tools/BotCorpus` read. The Dukascopy holidays end on
-2025-12-31, so a run on that market logs one `ERROR` line `calendar 'cfd-dukascopy' has no dates after 2025-12-31`:
-a backtest up to that day is not affected, after it the holidays are missing. Market data (bars, ticks, factor files)
-comes from `tools/SampleData` or the downloader and is ignored by git.
+is missing (with an `ERROR` line in the log) and the tools in `tools/BotCorpus` read. The Dukascopy holidays are those
+of the currency pairs and reach to New Year's Day 2027; metals and indices close on more days. Dukascopy publishes the
+next Christmas and New Year hours in its Trading Breaks Calendar in December: add them to
+`data-overlay/market-hours-dukascopy.json` (times in New York time) and run `tools/SampleData` again. From November on
+Lean reminds of it with one `ERROR` line per run, `calendar 'cfd-dukascopy' has no dates after ...`. Market data (bars,
+ticks, factor files) comes from `tools/SampleData` or the downloader and is ignored by git.
 
 ## Dukascopy
 
