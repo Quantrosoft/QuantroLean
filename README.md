@@ -300,8 +300,9 @@ the package version with this repository's own entries for the market `dukascopy
 `Cfd-dukascopy-[*]` and 1,148 CFD symbol definitions (the MIT overlay in `data-overlay/`). Lean reads
 `market-hours.json`; the other file holds the same database in the older format, which Lean takes only when the first
 is missing (with an `ERROR` line in the log) and the tools in `tools/BotCorpus` read. The Dukascopy holidays are those
-of the currency pairs and reach to New Year's Day 2027; metals and indices close on more days. Dukascopy publishes the
-next Christmas and New Year hours in its Trading Breaks Calendar in December: add them to
+of the currency pairs, up to 2022 as EUR/USD traded on the public feed, from 2023 to New Year's Day 2027 from
+Dukascopy's Trading Breaks Calendar; metals and indices close on more days. Dukascopy publishes the next Christmas and
+New Year hours in that calendar in December: add them to
 `data-overlay/market-hours-dukascopy.json` (times in New York time) and run `tools/SampleData` again. From November on
 Lean reminds of it with one `ERROR` line per run, `calendar 'cfd-dukascopy' has no dates after ...`. Market data (bars,
 ticks, factor files) comes from `tools/SampleData` or the downloader and is ignored by git.
