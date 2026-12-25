@@ -21,6 +21,7 @@
 """Programs that trade through the MetaTrader5 package: what the simulated terminal (terminal5.py) fills and shows at a
 moment, against prices written down here, and how the runner starts, repeats and ends such programs on its clock."""
 import calendar
+import hashlib
 import json
 import os
 import subprocess
@@ -144,7 +145,7 @@ def bars_of_the_moment(folder):
 def run(folder, text, *more):
     out = tempfile.mkdtemp(dir=folder)
     page = Path(out) / "bot.py"
-    page.write_text(text, encoding="utf-8")
+    page.write_text(text, encoding="utf-8", newline="")
     env = dict(os.environ, PYTHONPATH=str(ROOT))
     p = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "quantrolean_shims" / "run_mt5_python.py"), "--file", str(page), "--run-dir", out + "/run", "--quotes", folder,
                         "--start", "2026-01-05", "--end", "2026-01-07", "--trades", *more], env=env, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL, check=False)
@@ -256,6 +257,24 @@ if __name__ == "__main__":
     App(root)
     root.mainloop()
 """
+SETTINGS = HEAD + """
+import json
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv()
+C = json.load(open("config/settings.json"))
+D = json.loads((Path(__file__).resolve().parent.parent / "config" / "settings.json").read_text())
+assert C == D
+login = int(os.getenv("BROKER_LOGIN"))
+for _ in range(3):
+    mt5.copy_rates_from_pos(C["symbol"], mt5.TIMEFRAME_H1, 0, 2)
+    if not C["risk"]["dry_run"] and os.environ["LOTS"] == "0.3" and login == 12345678:
+        buy()
+    time.sleep(3600)
+while True:
+    time.sleep(3600)
+"""
 
 
 def programs(folder):
@@ -279,6 +298,18 @@ def programs(folder):
     check("a thread that outlives its program", r["results"][0]["open_at_end"], 7)
     r = run(folder, SWITCHED)
     check("[LIVE-SWITCH] [MESSAGES]", (r["source_steps"], r["results"][0]["open_at_end"]), (["live-switch"], 10))
+    data = Path(folder) / "data"
+    blobs = {"config/settings.json": b'{"symbol": "XAUUSD",\n          "risk": {\n            "dry_run": true}}', ".env": b"BROKER_LOGIN=your_login\nLOTS=0.3\n"}
+    for body in blobs.values():
+        blob = hashlib.sha1(body).hexdigest()
+        (data / "blobs" / blob[:2]).mkdir(parents=True, exist_ok=True)
+        (data / "blobs" / blob[:2] / blob).write_bytes(body)
+    (data / "bots").mkdir()
+    (data / "bots" / (hashlib.sha256(SETTINGS.encode()).hexdigest() + ".json")).write_text(
+        json.dumps({"path": "src/bot.py", "files": {p: hashlib.sha1(b).hexdigest() for p, b in blobs.items()}}))
+    r = run(folder, SETTINGS, "--data", str(data))
+    check("[SETTINGS-FILES]", (r.get("main_error"), r["settings"], r["results"][0]["open_at_end"], list(r["results"][0]["asked"])),
+          (None, ["config/settings.json", ".env"], 3, ["XAUUSD H1"]))
     r = run(folder, WINDOW)
     check("[WINDOW-PROGRAMS]", (r["pressed"], r["results"][0]["open_at_end"], list(r["results"][0]["asked"])), (["Enable auto trading", "Start bot"], 9, ["XAUUSD H1"]))
     r = run(folder, HEAD)

@@ -128,6 +128,8 @@ def _hook(event, args):
         paths = [a for a in args if isinstance(a, (str, bytes, os.PathLike))]
         if event in COPIES:
             paths = paths[1:2]
+        if event == "os.remove" and paths and not os.path.lexists(paths[0]):
+            return      # nothing is there: the disk says so (Path.unlink(missing_ok=True))
         if not paths or not all(_inside(p) for p in paths):
             _state["events"].append(f"{event} {paths[:1]}")
             raise SandboxViolation(f"sandbox: {event} outside the run folder is not allowed")

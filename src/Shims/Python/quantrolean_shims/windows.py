@@ -127,7 +127,7 @@ class Widget:
 
     # ---- options
     def configure(self, cnf=None, **options):
-        self._options.update(cnf or {}, **options)
+        self._options.update(cnf if isinstance(cnf, dict) else {}, **options)       # a ttk.Style names a style first
 
     config = configure
 

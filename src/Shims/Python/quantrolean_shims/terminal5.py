@@ -573,7 +573,7 @@ def _group(name: str, group: str) -> bool:
 
 def module(term: Terminal, ask=lambda question: None) -> types.ModuleType:
     mt5 = types.ModuleType("MetaTrader5")
-    mt5.__version__ = "5.0.5200"
+    mt5.__version__, mt5.__author__ = "5.0.5200", "MetaQuotes Ltd."
     mt5.__path__ = []
     ok, wrong, missing = (1, "Success"), (-2, "Terminal: Invalid params"), (-4, "Terminal: Not found")
     state = {"login": 12345678, "server": "MetaQuotes-Demo", "request": 0}

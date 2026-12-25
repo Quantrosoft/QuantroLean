@@ -21,7 +21,7 @@
 """Corpus worker: one Python program that trades through the MetaTrader5 package, run from --start to --end of --quotes.
 
     python run_mt5_python.py --file <corpus .py> --run-dir <folder> --quotes <folder> [--start 2025-12-01] [--end 2026-12-01]
-                             [--time-limit 900] [--modules <folder>] [--libs <folder>] [--trades] [--equity]
+                             [--time-limit 900] [--modules <folder>] [--data <folder>] [--libs <folder>] [--trades] [--equity]
 
 These programs are not strategies of a framework but whole live traders: they log in, loop, sleep and never end. The file
 runs as __main__ on a simulated terminal (terminal5.py) and a simulated clock (simclock.py). It never sees a price before
@@ -38,6 +38,9 @@ its moment; a real terminal, the network and the disk outside the run folder sta
               it reads ("grain" in the result, seconds); it then decides a few seconds into every such bar.
 [LIVE-SWITCH] a switch that keeps the program from sending orders stands as in a live run: --live, --execute, --confirm ... are given,
               DRY_RUN = True, "paper_mode": True or LIVE_TRADING = False at the edge of the file or of a module ("source_steps").
+[SETTINGS-FILES] --data: the files a program reads its settings from: <data>/bots/<sha256 of the program>.json = {"path": the program's path
+              in its repository, "files": {path: git blob}}, <data>/blobs/<xx>/<blob>. They lie in the working folder and where the program and
+              its modules look beside themselves; a switch in them stands as in a live run ("settings" in the result).
 [TIME-LIMIT]  after --time-limit seconds of real time the run ends where it is ("until" in the result); a program that then does not
               come back to its clock is left ("hangs").
 The first moment is 10:00 of --start: a program that looks once finds the markets open.
@@ -54,6 +57,7 @@ from __future__ import annotations
 import argparse
 import builtins
 import calendar
+import hashlib
 import io
 import json
 import os
@@ -86,13 +90,46 @@ START = re.compile(r"^(main|run|start|trade|bot|launch|execute|loop|begin|live)(
 ENV = re.compile(r"""(?:getenv|environ\.get|environ|config|decouple\.config|env(?:\.str|\.int)?)\s*[\[(]\s*["']([A-Za-z_]\w*)["']\s*(,)?""")
 KNOWN = ((r"login|account|user", "12345678"), (r"pass|pwd", "demo"), (r"server", "MetaQuotes-Demo"), (r"path|terminal", "terminal64.exe"),
          (r"symbols|pairs", "XAUUSD,EURUSD"), (r"symbol|pair|instrument|ticker", "XAUUSD"), (r"timeframe|interval_?tf|\btf\b", "M15"), (r"lot|volume", "0.1"),
-         (r"magic", "20261"), (r"risk", "1.0"), (r"deviation|slippage", "20"), (r"token|key|chat|secret|url|hook", "0"))
+         (r"magic", "20261"), (r"risk", "1.0"), (r"deviation|slippage", "20"),
+         (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
+OWN_READER = re.compile(r"""\(\s*["']((?:MT5|MT|META\w*|TELEGRAM|TG|BROKER|ACCOUNT|TRAD\w*)_[A-Z][A-Z0-9_]*)["']""")      # cfg("MT5_LOGIN") reads the environment in a function of its own
 
 
 SWITCHES = re.compile(r"^(live(_.*)?|execute(_.*)?|confirm(_.*)?|trade|allow_(live|auto).*|place_orders|send_orders?|enable_(order|live|auto|trad).*|auto_(start|trade)|real|loop)$", re.I)
 KEPT = re.compile(r"""((?:^["' ]{0,5}|[{,] *["'])(?:dry_?run|paper_?(?:mode|trad\w*)|simulat(?:e|ion)(?:_?mode)?|(?:mt5_)?demo_?mode|signals?_?only)["']?\s*(?::\s*bool\s*)?[=:]\s*)True\b"""
                   r"""|((?:^["' ]{0,5}|[{,] *["'])(?:live|live_?trad\w*|live_?mode|enable_?(?:live_?)?(?:auto_?)?trad\w*|enable_?orders?\w*|auto_?trad\w*|trad(?:ing|e)_?enabled|live_?trading_?enabled"""
                   r"""|allow_?live\w*|send_?orders?|execute_?(?:live|trades|orders)|real_?trad\w*)["']?\s*(?::\s*bool\s*)?[=:]\s*)False\b""", re.I | re.M)
+
+
+KEPT_FILE = re.compile(KEPT.pattern.replace("{0,5}", "*"), re.I | re.M)       # in json, yaml, ini and .env a switch may stand far to the right
+
+
+def switch_file(text: str) -> str:
+    """[LIVE-SWITCH] in a settings file"""
+    def turned(m):
+        word = "false" if m[1] else "true"
+        old = m[0][len(m[1] or m[2]):]
+        return (m[1] or m[2]) + (word if old.islower() else word.upper() if old.isupper() else word.capitalize())
+    return KEPT_FILE.sub(turned, text)
+
+
+def example(text: str, lists=()) -> str:
+    """an author's example of a .env: the words that stand for the reader's own values get one of ours or go"""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"\s*(?:export\s+)?(\w+)\s*=\s*(.*)$", line)
+        if m:
+            name, value = m[1], m[2].split(" #")[0].strip().strip("\"'")
+            word = re.search(r"your|<.*>|xxx|change|insert|placeholder|here\b|\.\.\.", value, re.I)
+            if word or re.search(r"login|account", name, re.I) and not value.isdigit():
+                ours = next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None)
+                if ours is None:
+                    continue
+                line = f"{name}={ours}"
+            elif name.upper() in lists and not value.startswith("["):       # pydantic reads a list as json
+                line = f"{name}={json.dumps([x.strip() for x in value.split(',') if x.strip()])}"
+        out.append(line)
+    return "\n".join(out) + "\n"
 
 
 def switch_on(text: str) -> tuple:
@@ -109,16 +146,35 @@ def describe_exc(e: BaseException, file: str) -> dict:
             "strategy_line": f"{own[-1].lineno}: {(own[-1].line or '')[:160]}" if own else ""}
 
 
-def fill_environment(texts) -> list:
-    """[ASKED-ENV]"""
+SETTINGS_CLASS = re.compile(r"^class \w+\([^)]*BaseSettings\):[^\n]*\n((?:[ \t]+[^\n]*\n|[ \t\r]*\n)+)", re.M)
+FIELD = re.compile(r"^[ \t]+(\w+)[ \t]*:[ \t]*(\w+)[^=\n]*$", re.M)
+PRESET = re.compile(r"^[ ]+([a-zA-Z_]+[a-zA-Z_0-9]*)[ ]*:[^=:#]*=", re.M)
+
+
+def fill_environment(texts, given=()) -> list:
+    """[ASKED-ENV]; given: the names the author's example of a .env has a value for"""
     filled = []
+    kept = {name.upper() for text in texts for body in SETTINGS_CLASS.findall(text) for name in PRESET.findall(body)}      # a field with a value of the author's
     for text in texts:
-        for name, default in ENV.findall(text):
+        own = [(name, "") for name in OWN_READER.findall(text)] if "environ" in text or "getenv" in text else []
+        for body in SETTINGS_CLASS.findall(text):       # class Settings(BaseSettings): mt5_login: int
+            for name, kind in FIELD.findall(body):
+                value = next((v for rx, v in KNOWN if re.search(rx, name, re.I)), {"int": "1", "float": "1.0", "bool": "true"}.get(kind, "demo"))
+                if kind.lower() in ("list", "tuple", "set", "sequence"):     # pydantic reads these as json
+                    value = json.dumps(["XAUUSD", "EURUSD"] if re.search(r"symbol|pair|instrument|ticker", name, re.I) else [])
+                if name.upper() not in given and name.upper() not in os.environ:
+                    os.environ[name.upper()] = value if kind not in ("int", "float") or re.fullmatch(r"[0-9.]+", value) else "1"
+                    filled.append(name.upper())
+        for name, default in ENV.findall(text) + own:
+            if name in kept:
+                continue
             if KEPT.match(name + "=True") or KEPT.match(name + "=False"):      # [LIVE-SWITCH]
                 os.environ.setdefault(name, "false" if KEPT.match(name + "=True") else "true")
                 filled.append(name)
                 continue
             value = next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None)
+            if name in given and not re.search(r"login|account|user|pass|pwd|server|path|terminal|token|key|chat|_id$|licen[cs]e|secret|url|hook", name, re.I):
+                continue
             if value is not None and name not in os.environ and (not default or re.search(r"login|account|pass|pwd|server", name, re.I)):
                 os.environ[name] = value
                 filled.append(name)
@@ -268,6 +324,37 @@ class Run:
             self.out["time_limit"] = True
             self.clock.end = moment
 
+    def settings(self, file, modules) -> list:
+        """[SETTINGS-FILES] (path in the repository, bytes) of the program's settings files, and the paths each is laid at"""
+        name = hashlib.sha256(Path(file).read_bytes()).hexdigest()
+        try:
+            job = json.loads(Path(ARGS.data, "bots", name + ".json").read_text(encoding="utf-8"))
+        except (OSError, TypeError):
+            return []
+        out = []
+        above = job["path"].split("/")[:-1]
+        for path, blob in job["files"].items():
+            body = Path(ARGS.data, "blobs", blob[:2], blob).read_bytes()
+            try:
+                shown = switch_file(body.decode("utf-8-sig"))
+                if path.endswith(".env"):
+                    shown = example(shown, self.lists)
+                body = shown.encode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            roots = [modules] if modules else []
+            places = [path] + [os.path.join(m, path) for m in roots]
+            for up in range(len(above) + 1):        # beside the program, beside the folder above it ...
+                head = "/".join(above[:len(above) - up]) + "/" if up < len(above) else ""
+                if path.startswith(head):
+                    places.append(os.path.join(os.path.dirname(os.path.abspath(file)), *[".."] * up, path[len(head):]))
+                    if up == 0:
+                        places += [path[len(head):]] + [os.path.join(m, path[len(head):]) for m in roots]
+                    else:
+                        places += [os.path.join(m, f"_ql_up{up}", path[len(head):]) for m in roots]
+            out.append((path, body, list(dict.fromkeys(os.path.abspath(p) for p in places))))
+        return out
+
     def once(self, code, text, modules) -> dict:
         mod = types.ModuleType("__main__")
         mod.__file__ = ARGS.file
@@ -299,6 +386,7 @@ class Run:
         self.finish()
 
     def go(self) -> None:
+        given_file = ARGS.file
         ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir, switch_on)    # [READABLE-SOURCE]
         readable.SLIPS[0] = switch_on
         if steps:
@@ -325,7 +413,10 @@ class Run:
         sources = list(repo_sources(modules))
         for source in sources:
             preload(source, OWN_PACKAGES)
-        self.out["environment"] = fill_environment([text] + sources)
+        self.lists = {name.upper() for t in [text] + sources for body in SETTINGS_CLASS.findall(t) for name in re.findall(r"^[ ]+(\w+)[ ]*:[ ]*(?:List|Sequence|Tuple|Set)\b", body, re.M | re.I)}
+        settings = self.settings(given_file, modules) if ARGS.data else []
+        given = [n for p, body, _ in settings if p.endswith(".env") for n in re.findall(r"^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*[^\s#]", body.decode("utf-8", "replace"), re.M)]
+        self.out["environment"] = fill_environment([text] + sources, given)
         begin = lambda day: calendar.timegm(time.strptime(day, "%Y-%m-%d"))      # noqa: E731
         self.term = term = terminal5.Terminal(ARGS.quotes)
         self.clock = clock = simclock.Clock(begin(ARGS.start) + 10 * 3600, begin(ARGS.end), term.forward, self.move, self.finish, terminal5.ahead)
@@ -335,6 +426,12 @@ class Run:
         mt5 = terminal5.module(term, clock.ask)
         answer_messages()
         sandbox.install(self.run_dir)
+        for _, body, places in settings:
+            for p in places:
+                with open(p, "wb") as f:
+                    f.write(body)
+        if settings:
+            self.out["settings"] = [p for p, _, _ in settings]
         self.finder = install_missing_finder(ARGS.file)
         self.out["repo_modules"] = add_repo_modules(modules, self.finder)
         sys.modules["MetaTrader5"] = mt5
@@ -402,6 +499,7 @@ if __name__ == "__main__":
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)
+    ap.add_argument("--data", default=None)
     ap.add_argument("--libs", default=None)
     ARGS = ap.parse_args()
     np.seterr(all="ignore")
