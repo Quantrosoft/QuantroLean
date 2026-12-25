@@ -23,7 +23,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `run_mt5_python.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -236,7 +236,18 @@ has its exception classes, `ccxt.base.errors`, `ccxt.async_support` and `ccxt.pr
 crypto pairs. Test: `tests/PythonShims/test_standins.py`, which also covers the captured stdout
 (`runner_common.Captured`) and the names newer Python, pandas and scikit-learn versions dropped (`compat.py`).
 
-These three workers also run what a script does with data it does not have here:
+`quantrolean_shims/run_mt5_python.py` runs live programs that trade through the `MetaTrader5` package (also behind `mt5linux`), from
+`--start` to `--end`: on a simulated terminal (`terminal5.py`: bid and ask minutes, bars built up to the moment, market and
+pending orders, stop loss and take profit, margin, account and history) and a simulated clock (`simclock.py`: time, datetime,
+sleeps, threads, queues, asyncio), so that a loop with `time.sleep(60)` passes a year in minutes. The terminal's day ends at
+17:00 New York. The program never sees a price before its moment; no real terminal, account or network is reached.
+`--quotes <folder>` holds `<MARKET>_t.npy`, `_x.npy` and `_v.npy` (minute starts UTC; bid and ask open high low close; ticks); the net has the
+spread, commission and swaps are not in it. A program that looks once and ends runs again for every bar of its smallest time
+frame [RUN-AGAIN], one that only defines its start is started [MAIN-CALL], one too slow for the period is asked less often
+[COARSE] or cut [TIME-LIMIT]; a volume too large for 10000 USD gets an account of ten million [BIG-ACCOUNT] (`deposit` in the
+result). Test: `tests/PythonShims/test_mt5_python.py`.
+
+These three workers (backtrader, backtesting.py, vectorbt) also run what a script does with data it does not have here:
 
 - [PRICE-FILES] a price file or download link the file names (`pd.read_csv("XAUUSD_M15.csv")`) that is not there is
   answered with corpus bars of the symbol and time frame of its name, in the columns and the date format the script

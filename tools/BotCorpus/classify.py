@@ -81,6 +81,17 @@ RULES = {
         "not": [],
         "kinds": [],
     },
+    "mt5_python": {     # a live program: it logs in, asks for prices, sends orders and has a start of its own
+        "bot": [rx(r"^\s*(import|from)\s+(MetaTrader5|mt5linux|pymt5linux)\b"), rx(r"\border_send\s*\("),
+                rx(r"\bcopy_(rates|ticks)_\w+\s*\(|\bsymbol_info_tick\s*\("),
+                rx(r"^if\s+__name__\s*==|^while\b|^(asyncio\.)?\w*(main|run|start|loop|bot|trade)\w*(\.\w+)*\s*\(|^(if\s+not\s+)?mt5\.initialize"
+                   r"|^\s*(async\s+)?def\s+(main|run|start|trade|bot|launch|execute|loop|begin|live)(_\w*)?\s*\(")],
+        "not": [rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\("),
+                rx(r"^\s*(import|from)\s+(telethon|pyrogram)\b"), rx(r"^\s*(import|from)\s+(unittest|pytest)\b")],
+        "kinds": [("signal-copier", rx(r"^\s*(import|from)\s+(telethon|pyrogram)\b")), ("test", rx(r"^\s*(import|from)\s+(unittest|pytest)\b")),
+                  ("service", rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(")),
+                  ("library", rx(r"^(class|def)\s+\w+"))],
+    },
     "lean_py": {
         "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*QCAlgorithm\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\(")],
         "not": [],
@@ -187,7 +198,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py"}
+      "ctrader_py", "mt5_python"}
 
 
 def read_text(path):

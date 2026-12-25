@@ -55,6 +55,10 @@ class Quiet:
     def __setattr__(self, name, value):
         pass
 
+    def __await__(self):
+        return self
+        yield       # a coroutine that is done at once
+
     def __call__(self, *args, **kwargs):
         if len(args) == 1 and not kwargs and isinstance(args[0], (types.FunctionType, types.MethodType, type)):
             return args[0]          # a decorator: the function stays what it is
