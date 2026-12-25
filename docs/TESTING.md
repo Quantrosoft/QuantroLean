@@ -556,7 +556,9 @@ original platform stops there as well, or a module of the bot's repository is mi
 `--platform mt5_python --worker .../run_mt5_python.py --timeout 1100 -- --quotes <folder> --trades --time-limit 900` (bid and ask minutes as
 in `src/Shims/Python/README.md`). vn.py, PyAlgoTrade and Lumibot:
 `--platform vnpy --worker .../run_vnpy.py -- --bars <folder> --markets XAUUSD,NAS100 --trades`, `--platform pyalgotrade --worker
-.../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`. Gekko (needs Node.js): `--platform gekko --worker
+.../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`; TqSdk `--platform tqsdk --worker .../run_tqsdk.py --
+--bars <folder> --markets XAUUSD,NAS100 --trades` (minute bars); bt `--platform bt --worker .../run_bt.py -- --bars <folder with daily bars
+of funds and shares> --trades`. Gekko (needs Node.js): `--platform gekko --worker
 .../run_gekko.py -- --bars <folder> --data <folder of the repositories' files> --markets BTCUSD,XAUUSD --timeframes 1h,4h --trades`;
 Zenbot the same with `--platform zenbot --worker .../run_zenbot.py` and `--timeframes own,1h,4h`; FMZ `--platform fmz --worker
 .../run_fmz.py -- --bars <folder> --markets BTCUSD,ETHUSD,XAUUSD --trades` (minute bars).

@@ -98,6 +98,16 @@ RULES = {
         "kinds": [("framework", rx(r"^class\s+(CtaTemplate|BacktestingEngine|CtaEngine)\b")), ("portfolio-strategy", rx(r"\(\s*(StrategyTemplate|SpreadStrategyTemplate)\s*\)")),
                   ("signal", rx(r"\(\s*CtaSignal\s*\)"))],
     },
+    "bt": {         # portfolios of the bt library: a script around a bt.Strategy
+        "bot": [rx(r"^\s*(import\s+bt\b|from\s+bt\b|import\s+[\w, ]*\bbt\b)"), rx(r"\bStrategy\s*\(|\bBacktest\s*\("), rx(r"\balgos\b|\bAlgo\b")],
+        "not": [rx(r"^class\s+(StrategyBase|Backtest|AlgoStack|RunOnce|SelectAll)\b|\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b|^def\s+test_")],
+        "kinds": [("framework", rx(r"^class\s+(StrategyBase|Backtest|AlgoStack|RunOnce|SelectAll)\b")), ("test", rx(r"\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b|^def\s+test_"))],
+    },
+    "tqsdk": {      # programs of their own around a TqApi
+        "bot": [rx(r"^\s*(from|import)\s+tqsdk\b"), rx(r"\bTqApi\s*\("), rx(r"\b(insert_order|set_target_volume)\s*\(|\bTargetPosTask\b")],
+        "not": [rx(r"^class\s+(TqApi|TargetPosTask|TqSim)\b|\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b")],
+        "kinds": [("framework", rx(r"^class\s+(TqApi|TargetPosTask|TqSim)\b")), ("data", rx(r"\bTqApi\s*\("))],
+    },
     "pyalgotrade": {
         "bot": [rx(r"^class\s+\w+\s*\([^)]*(BacktestingStrategy|BaseStrategy|strategy\.Strategy|LiveStrategy)[^)]*\)"), rx(r"def\s+onBars\s*\(")],
         "not": [rx(r"^class\s+(BacktestingStrategy|BaseStrategy)\b|\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b")],
@@ -232,7 +242,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py", "mt5_python", "vnpy", "pyalgotrade", "lumibot"}
+      "ctrader_py", "mt5_python", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt"}
 
 
 def read_text(path):

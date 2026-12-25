@@ -376,7 +376,23 @@ import paths, written after the public documentation:
   trader; an iteration sees the bars that ended before it and trades at the open of the bar that begins [AT-THE-OPEN], brackets
   and trailing stops walk the bars that follow. Strategies that read news with a language model or trade options have no
   data here (`classify.py`: kinds `news-model`, `options`).
-Tests: `tests/PythonShims/test_vnpy.py`, `test_pyalgotrade.py`, `test_lumibot.py`.
+- `tqsdk_names.py` and `run_tqsdk.py`: programs for TqSdk (Chinese futures), endless loops around `api.wait_update()`. The market
+  gives two moments a minute, its opening and its close; a program that looks at nothing but the start of a new candle meets that
+  moment alone [QUIET-STEPS], one too slow for `--time-limit` gets longer steps [TQ-STEPS]. The first contract a program names is
+  the market of the run, further products take the other markets [OTHER-CONTRACTS]; prices, tick and size are those of the
+  author's product, so that sums and stops in points mean what they meant [AUTHOR-SCALE], and the trades come back in the
+  market's own prices. Market orders fill at the last price, resting ones when a later minute trades beyond theirs [TQ-FILLS]. The
+  time is the market's own as if it were Beijing's, a trading day begins at 17:00 New York (coins 00:00 UTC) [SESSION-TIME].
+  Coroutines, `TargetPosTask`, notes of changes and the former `klines[-1]` work; several folders in `--bars` are joined, the
+  oldest first.
+Tests: `tests/PythonShims/test_vnpy.py`, `test_pyalgotrade.py`, `test_lumibot.py`, `test_tqsdk.py`.
+
+Portfolios of funds and shares: the packages `bt` (strategies as stacks of algos, strategies inside strategies, `bt.run` and its
+report) and `ffn` (figures and weights), written from their public documentation. Fixed income, hedges and the risk algos are not
+there (`NotImplementedError`). `quantrolean_shims/run_bt.py` runs a script on daily corpus bars; every Backtest it runs is a
+result, its trades are those of every holding, each sale against the oldest units bought. A strategy the script only builds runs over
+eight funds [OWN-TABLE]; price files and simple database queries of closes are answered with a table, one column for each ticker
+[PRICE-TABLE]. Test: `tests/PythonShims/test_bt.py`.
 
 JavaScript strategies run in Node.js (20 or later), started by a Python worker; `quantrolean_shims/js` holds that side:
 - `host.js` gives the file a context of its own without process, disk or network (Node's permission model behind it), the

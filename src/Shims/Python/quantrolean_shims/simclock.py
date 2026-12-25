@@ -58,7 +58,8 @@ UTC = dt.timezone.utc
 
 
 class Clock:
-    def __init__(self, start: float, end: float, forward, advance, finish, ahead=lambda t: 0):
+    def __init__(self, start: float, end: float, forward, advance, finish, ahead=lambda t: 0, east=0):
+        self.east = east            # seconds the wall clock of the program's machine is ahead of time.time()
         self.start, self.now, self.end = float(start), float(start), float(end)
         self.forward, self.advance, self.finish, self.ahead = forward, advance, finish, ahead
         self.lock = threading.Condition(threading.RLock())
@@ -166,7 +167,7 @@ def install(clock: Clock) -> None:
         @classmethod
         def now(cls, tz=None):
             if tz is None:
-                return cls.utcfromtimestamp(clock.ask())
+                return cls.utcfromtimestamp(clock.ask() + clock.east)
             here = super().fromtimestamp(clock.now, tz)
             return here if not here.utcoffset() else super().fromtimestamp(clock.now - clock.ahead(clock.now), tz)
 
@@ -180,17 +181,17 @@ def install(clock: Clock) -> None:
 
         @classmethod
         def utcfromtimestamp(cls, stamp):
-            return cls.fromtimestamp(stamp, UTC).replace(tzinfo=None)
+            return super().fromtimestamp(stamp, UTC).replace(tzinfo=None)
 
         @classmethod
         def fromtimestamp(cls, stamp, tz=None):
-            return super().fromtimestamp(stamp, UTC).replace(tzinfo=None) if tz is None else super().fromtimestamp(stamp, tz)
+            return super().fromtimestamp(stamp + clock.east, UTC).replace(tzinfo=None) if tz is None else super().fromtimestamp(stamp, tz)
 
         def timestamp(self):
-            return calendar.timegm(self.timetuple()) + self.microsecond / 1e6 if self.tzinfo is None else super().timestamp()
+            return calendar.timegm(self.timetuple()) - clock.east + self.microsecond / 1e6 if self.tzinfo is None else super().timestamp()
 
         def astimezone(self, tz=None):
-            here = self if self.tzinfo is not None else self.replace(tzinfo=UTC)
+            here = self if self.tzinfo is not None else (self - dt.timedelta(seconds=clock.east)).replace(tzinfo=UTC)
             there = super(datetime, here).astimezone(tz or UTC)
             if not here.utcoffset() and there.utcoffset() and abs(here.timestamp() - clock.now) < 86400:    # the hour it is now, in a zone of the world
                 there -= dt.timedelta(seconds=clock.ahead(clock.now))
@@ -216,14 +217,15 @@ def install(clock: Clock) -> None:
     gmtime, strftime, asctime = time.gmtime, time.strftime, time.asctime
 
     def here(s=None):
-        return gmtime(clock.now if s is None else s)
+        return gmtime((clock.now if s is None else s) + clock.east)
 
     time.time = clock.ask
     time.time_ns = lambda: int(clock.now * 1e9)
     time.monotonic = time.perf_counter = lambda: clock.ask() - clock.start + 1000.0
     time.monotonic_ns = time.perf_counter_ns = lambda: int((clock.now - clock.start + 1000.0) * 1e9)
     time.sleep = clock.sleep
-    time.localtime = time.gmtime = here
+    time.localtime = here
+    time.gmtime = lambda s=None: gmtime(clock.now if s is None else s)
     time.strftime = lambda form, t=None: strftime(form, here() if t is None else t)
     time.asctime = lambda t=None: asctime(here() if t is None else t)
     time.ctime = lambda s=None: asctime(here(s))

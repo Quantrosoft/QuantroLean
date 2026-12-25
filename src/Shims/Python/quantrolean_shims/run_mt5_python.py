@@ -95,7 +95,7 @@ KNOWN = ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"login
          (r"symbols|pairs", "XAUUSD,EURUSD"), (r"symbol|pair|instrument|ticker", "XAUUSD"), (r"timeframe|interval_?tf|\btf\b", "M15"), (r"lot|volume", "0.1"),
          (r"magic", "20261"), (r"risk", "1.0"), (r"deviation|slippage", "20"),
          (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
-OWN_READER = re.compile(r"""\(\s*["']((?:MT5|MT|META\w*|TELEGRAM|TG|BROKER|ACCOUNT|TRAD\w*)_[A-Z][A-Z0-9_]*)["']""")      # cfg("MT5_LOGIN") reads the environment in a function of its own
+OWN_READER = re.compile(r"""\(\s*\[?\s*["']((?:MT5|MT|META\w*|TELEGRAM|TG|TQ|BROKER|ACCOUNT|TRAD\w*)_[A-Z][A-Z0-9_]*)["']""")      # cfg("MT5_LOGIN") reads the environment in a function of its own
 
 
 SWITCHES = re.compile(r"^(live(_.*)?|execute(_.*)?|confirm(_.*)?|trade|allow_(live|auto).*|place_orders|send_orders?|enable_(order|live|auto|trad).*|auto_(start|trade)|real|loop)$", re.I)
@@ -259,7 +259,8 @@ def find_start(space: dict, file: str):
 
 
 class Run:
-    """the program, its terminal and its clock, and what is written at the end"""
+    """the program, its terminal and its clock, and what is written at the end; run_tqsdk.py puts another platform in the terminal's place"""
+    own_packages, usual = OWN_PACKAGES, ("XAUUSD", "M15")
 
     def __init__(self):
         self.out = {"file": ARGS.file, "status": "error", "engine": "shim"}
@@ -276,6 +277,33 @@ class Run:
                 os._exit(0)
             return
         self.wrote = True
+        out = self.out
+        self.collect()
+        if self.errors:
+            out["loop_errors"] = self.errors
+        if windows.pressed:
+            out["pressed"] = windows.pressed
+        if webprogs.requests:
+            out["requests"] = webprogs.requests
+        if out.get("results"):
+            out["status"] = "ok"
+        elif "main_error" not in out:
+            out["status"] = "no_market" if self.ran else "no_strategy"
+        else:
+            out["error"], out["stage"] = out["main_error"], "run"
+        out["sandbox"] = sandbox.events()[:40]
+        out["placeholder_modules"], out["quiet_modules"] = self.finder.used, self.finder.quiet
+        out["seconds"] = round(simclock.REAL_TIME() - self.t0, 2)
+        sys.stdout.flush()
+        sandbox.suspend()
+        flush_equity(self.run_dir, out.get("results"))
+        with open(os.path.join(self.run_dir, "result.json"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(out, default=str))
+        if leave:
+            os._exit(0)
+
+    def collect(self) -> None:
+        """what the terminal knows at the end"""
         out, term, clock = self.out, self.term, self.clock
         utc = lambda s: float(s - terminal5.ahead(s - 9000))        # noqa: E731
         trades = [[utc(a), utc(b), v, p, q, round(g, 2), m, side, 0.0, n] for a, b, v, p, q, g, m, side, n, _ in term.trades]
@@ -292,28 +320,17 @@ class Run:
         if ARGS.equity and term.days:
             result["_equity"] = ([pd.Timestamp(a, unit="s", tz="UTC") for a, _ in term.days], [b for _, b in term.days])
         out.update(clock_steps=clock.steps, until=time.strftime("%Y-%m-%d %H:%M", gmtime(clock.now)), runs=self.runs, substituted=term.substituted, grain=clock.grain)
-        if self.errors:
-            out["loop_errors"] = self.errors
-        if windows.pressed:
-            out["pressed"] = windows.pressed
-        if webprogs.requests:
-            out["requests"] = webprogs.requests
         if term.markets:
-            out["status"], out["results"] = "ok", [result]
-        elif "main_error" not in out:
-            out["status"] = "no_market" if self.ran else "no_strategy"
-        else:
-            out["error"], out["stage"] = out["main_error"], "run"
-        out["sandbox"] = sandbox.events()[:40]
-        out["placeholder_modules"], out["quiet_modules"] = self.finder.used, self.finder.quiet
-        out["seconds"] = round(simclock.REAL_TIME() - self.t0, 2)
-        sys.stdout.flush()
-        sandbox.suspend()
-        flush_equity(self.run_dir, out.get("results"))
-        with open(os.path.join(self.run_dir, "result.json"), "w", encoding="utf-8") as f:
-            f.write(json.dumps(out, default=str))
-        if leave:
-            os._exit(0)
+            out["results"] = [result]
+
+    def connect(self, begin) -> dict:
+        """the terminal and its clock; the modules by which a program reaches them"""
+        self.term = term = terminal5.Terminal(ARGS.quotes)
+        self.clock = simclock.Clock(begin(ARGS.start) + 10 * 3600, begin(ARGS.end), term.forward, self.move, self.finish, terminal5.ahead)
+        term.now = self.clock.now
+        mt5 = terminal5.module(term, self.clock.ask)
+        client = linux_client(mt5)
+        return {"MetaTrader5": mt5, "mt5linux": client, "pymt5linux": client}
 
     def move(self, moment) -> None:
         self.term.advance(moment)
@@ -415,23 +432,21 @@ class Run:
         if "matplotlib" in text:
             import matplotlib
             matplotlib.use = lambda *a, **k: None
-        preload(text, OWN_PACKAGES)
+        preload(text, self.own_packages)
         modules = repo_modules(ARGS.modules, ARGS.file)
         sources = list(repo_sources(modules))
         for source in sources:
-            preload(source, OWN_PACKAGES)
+            preload(source, self.own_packages)
         webprogs.install(text + chr(10).join(sources))       # [WEB-PROGRAMS]
         self.lists = {name.upper() for t in [text] + sources for body in SETTINGS_CLASS.findall(t) for name in re.findall(r"^[ ]+(\w+)[ ]*:[ ]*(?:List|Sequence|Tuple|Set)\b", body, re.M | re.I)}
         settings = self.settings(given_file, modules) if ARGS.data else []
         given = [n for p, body, _ in settings if p.endswith(".env") for n in re.findall(r"^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*[^\s#]", body.decode("utf-8", "replace"), re.M)]
         self.out["environment"] = fill_environment([text] + sources, given)
         begin = lambda day: calendar.timegm(time.strptime(day, "%Y-%m-%d"))      # noqa: E731
-        self.term = term = terminal5.Terminal(ARGS.quotes)
-        self.clock = clock = simclock.Clock(begin(ARGS.start) + 10 * 3600, begin(ARGS.end), term.forward, self.move, self.finish, terminal5.ahead)
-        term.now = clock.now
+        platform = self.connect(begin)
+        term, clock = self.term, self.clock
         windows.CLOCK[0] = webprogs.CLOCK[0] = scheduled.CLOCK[0] = clock
         windows.ASKED[0] = webprogs.ASKED[0] = lambda name: next((v for rx, v in KNOWN + PROMPTS[3:] if re.search(rx, name, re.I)), None)
-        mt5 = terminal5.module(term, clock.ask)
         answer_messages()
         sandbox.install(self.run_dir)
         for _, body, places in settings:
@@ -442,10 +457,9 @@ class Run:
             self.out["settings"] = [p for p, _, _ in settings]
         self.finder = install_missing_finder(ARGS.file)
         self.out["repo_modules"] = add_repo_modules(modules, self.finder)
-        sys.modules["MetaTrader5"] = mt5
-        sys.modules["mt5linux"] = sys.modules["pymt5linux"] = linux_client(mt5)
+        sys.modules.update(platform)
         oneprocess.install()
-        oneprocess.fill_argparse(lambda name: next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None), "XAUUSD", "M15", SWITCHES)
+        oneprocess.fill_argparse(lambda name: next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None), *self.usual, SWITCHES)
         real_stdout = sys.stdout
         sys.stdout = Captured(Path(self.run_dir) / "stdout.txt", 1_000_000)
         sys.stdin = io.TextIOWrapper(io.BytesIO(b""))
