@@ -133,13 +133,13 @@ class Bars:
         self.df, self.asset, self.symbol = df, asset, getattr(asset, "symbol", asset)
 
     pandas_df = property(lambda self: self.df)
-    empty = property(lambda self: self.df.empty)
+    empty = property(lambda self: not len(self.df))
 
     def __len__(self):
         return len(self.df)
 
     def get_last_price(self):
-        return float(self.df["close"].iloc[-1])
+        return float(self.df["close"].to_numpy()[-1])
 
     def get_momentum(self, num_periods=1, start=None, end=None):
         c = self.df["close"]
@@ -191,6 +191,7 @@ class Order:
                  secondary_trail_percent=None, time_in_force="gtc", order_class=None, order_type=None, quote=None, tag="", **more):
         Order.count += 1
         kind = str(more.pop("type", None) or order_type or "")
+        kind = {"trail": "trailing_stop", "smart_limit": "market"}.get(kind, kind)      # a smart limit walks from the middle to the other side
         self.strategy, self.asset, self.quote, self.tag, self.identifier = strategy, as_asset(asset), quote, tag, f"order-{Order.count}"
         self.side, self.quantity = str(side).lower() if side else side, abs(float(quantity)) if quantity is not None else None
         if self.quantity is not None and self.quantity == int(self.quantity):
@@ -414,7 +415,7 @@ class Strategy:
             end -= 1
         if isinstance(timeshift, int):
             end -= timeshift
-        a = max(end - int(length), 0)
+        a = max(end - int(1000 if length is None else length), 0)      # no length: what the live data source sends unasked
         if end <= a:
             return None
         at = pd.to_datetime(s.t[a:end], unit="s", utc=True)
@@ -424,6 +425,9 @@ class Strategy:
         df.index.name = "datetime"
         df["price_change"] = df["return"] = df["close"].pct_change()
         df["dividend_yield"] = 0.0
+        if named.get("return_polars"):
+            import polars
+            df = polars.from_pandas(df.reset_index())
         return Bars(df, as_asset(asset))
 
     def get_historical_prices_for_assets(self, assets, length, timestep="minute", timeshift=None, chunk_size=100, max_workers=200, exchange=None, include_after_hours=True, **named):

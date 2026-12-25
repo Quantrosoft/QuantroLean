@@ -39,6 +39,7 @@ import types
 
 import pandas as pd
 
+from quantrolean_shims import quiet
 from quantrolean_shims.bars import COINS, BarSource, tf_seconds
 
 
@@ -194,6 +195,8 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
 
     m.download, m.Ticker = download, Ticker
     m.Tickers = lambda names, *a, **k: types.SimpleNamespace(tickers={t: Ticker(t) for t in ticker_list(names)})
+    m.__path__ = []
+    m.exceptions = sys.modules["yfinance.exceptions"] = quiet.module("yfinance.exceptions")     # its classes, to be named behind except
     return m
 
 

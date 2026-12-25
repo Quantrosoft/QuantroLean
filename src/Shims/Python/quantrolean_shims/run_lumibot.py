@@ -60,7 +60,7 @@ from quantrolean_shims import lumibot_names as names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.driver import known_value  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
-from quantrolean_shims.readable import use_readable  # noqa: E402
+from quantrolean_shims.readable import SETTINGS, use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, chart_of, flush_equity,  # noqa: E402
                                              install_missing_finder, own_package, preload, relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
@@ -186,6 +186,8 @@ def main():
     vars(names.MARKET).update(main=main_symbol, start=first, end=last, market_of=bars.symbol_of, bars=source(bars),
                               is_share=not (main_symbol[-3:] in ("USD", "JPY", "GBP", "EUR", "CHF", "CAD") or any(c.isdigit() for c in main_symbol)))
     names.MAX_RUNS[0] = ARGS.max_runs
+    import webbrowser  # noqa: F401
+    SETTINGS.update(("credentials", "creds", "secrets", "keys"))
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)

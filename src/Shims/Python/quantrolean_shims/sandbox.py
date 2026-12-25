@@ -159,6 +159,9 @@ def install(run_folder: str) -> None:
         sys._quantrolean_sandbox = True
     _state["on"] = True
     os.system = _system
+    browser = sys.modules.get("webbrowser")
+    if browser is not None:     # a chart shown at the end of a run: there is no window
+        browser.open = browser.open_new = browser.open_new_tab = lambda *args, **named: False
     owndisk.start(run_folder, lambda: _state["on"])
 
 
