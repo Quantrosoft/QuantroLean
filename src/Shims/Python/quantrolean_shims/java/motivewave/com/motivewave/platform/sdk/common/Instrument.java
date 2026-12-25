@@ -53,8 +53,8 @@ public interface Instrument {
     default float getQuantityInc() { return 1f; }
     default double getPointSize() { return getType() == Enums.InstrumentType.FOREX ? 10 * getTickSize() : 1.0; }
     default double getPointValue() { return 1.0; }
-    default double calcPnL(double move, float qty) { return move * qty; }
-    default double calcPnL(double move, int qty) { return move * qty; }
+    default double calcPnL(double move, float qty) { return move * qty * getPointValue(); }
+    default double calcPnL(double move, int qty) { return move * qty * getPointValue(); }
     default double calcCommission(float qty) { return 0; }
     default double calcCommission(int qty) { return 0; }
     default float getBidPrice() { return getLastPrice(); }

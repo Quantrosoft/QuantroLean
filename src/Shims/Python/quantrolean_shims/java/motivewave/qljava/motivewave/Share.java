@@ -40,12 +40,16 @@ final class Share implements Instrument {
     int passed;
     double last;
 
-    Share(Market m) { this.m = m; }
+    private final String symbol;
+    final double point;
+
+    Share(Market m, String symbol, double point) { this.m = m; this.symbol = symbol; this.point = point; }
 
     record Quote(float getPrice, float getVolumeAsFloat, long getTime, boolean isAskTick) implements Tick { }
     record Candle(BarSize getBarSize, long getStartTime, long getEndTime, boolean isComplete, float getOpen, float getHigh, float getLow, float getClose, float getVolumeAsFloat) implements Bar { }
 
-    @Override public String getSymbol() { return m.name; }
+    @Override public String getSymbol() { return symbol; }
+    @Override public double getPointValue() { return point; }
     @Override public Enums.InstrumentType getType() {
         return switch (m.kind) { case "fx" -> Enums.InstrumentType.FOREX; case "coin" -> Enums.InstrumentType.CRYPTO_CURRENCY; case "share" -> Enums.InstrumentType.STOCK; default -> Enums.InstrumentType.FUTURE; };
     }

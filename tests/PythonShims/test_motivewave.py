@@ -22,6 +22,7 @@
 against an independent reckoning in numpy, signals, the clock, the files of a repository, the walls. Needs a JDK 17 to 23; without one
 the test says so and passes."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,8 @@ SIGNAL = """    @Override protected void calculate(int i, DataContext ctx) {
         DataSeries s = ctx.getDataSeries(); Double a = s.sma(i, 5, Enums.BarInput.CLOSE), b = s.sma(i, 20, Enums.BarInput.CLOSE), c = i < 21 ? null : s.sma(i - 1, 5, Enums.BarInput.CLOSE), d = i < 21 ? null : s.sma(i - 1, 20, Enums.BarInput.CLOSE);
         if (d != null && a > b && c <= d && s.isBarComplete(i)) ctx.signal(i, "UP", "up", s.getClose(i)); }
     @Override public void onSignal(OrderContext ctx, Object key) { if ("UP".equals(key) && ctx.getPosition() < 40) ctx.buy(1); }"""
+NAME = """    private int n;
+    @Override public void onBarClose(OrderContext ctx) { if (n++ == 0) { info(ctx.getInstrument().getSymbol() + " " + ctx.getInstrument().getPointValue()); ctx.buy(3); } else if (n == 9) info(ctx.getUnrealizedPnL() / (ctx.getInstrument().getLastPrice() - ctx.getAvgEntryPrice()) + ""); }"""
 WALLS = """    private int n;
     interface Step { void go() throws Exception; }
     private void ask(String name, Step s) { try { s.go(); info(name + " open"); } catch (SecurityException e) { info(name + " closed"); } catch (Throwable e) { info(name + " " + e.getClass().getSimpleName()); } }
@@ -130,15 +133,18 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         J.lay(d / "bars", m)
+        for f in list((d / "bars").iterdir()):
+            shutil.copy(f, f.with_name(f.name.replace("TEST", "NAS100")))
         repo = d / "data" / "repo" / "src" / "helper"
         repo.mkdir(parents=True)
         (d / "data" / "bots").mkdir()
         (repo / "Tool.java").write_text("package helper; public class Tool { public static int twice(int n) { return 2 * n; } }", encoding="utf-8")
         (d / "data" / "bots" / "Walls.json").write_text(json.dumps({"path": "src/Walls.java", "root": "repo"}), encoding="utf-8")
         javarun.layer("motivewave")      # once, before four ask for it
-        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Signal": SIGNAL, "Walls": WALLS % (d / "bars" / "TEST_1h.csv.json").as_posix()}
-        with ThreadPoolExecutor(5) as ex:
-            got = dict(zip(bodies, ex.map(lambda k: run(d, k, program(k, bodies[k]), *(["--data", str(d / "data")] if k == "Walls" else [])), bodies)))
+        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Signal": SIGNAL, "Name": NAME, "Walls": WALLS % (d / "bars" / "TEST_1h.csv.json").as_posix()}
+        with ThreadPoolExecutor(6) as ex:
+            more = {"Walls": ["--data", str(d / "data")], "Name": ["--markets", "TEST,NAS100"], "Signal": ["--signals"]}
+            got = dict(zip(bodies, ex.map(lambda k: run(d, k, program(k, bodies[k]), *more.get(k, [])), bodies)))
         bad = run(d, "Broken", program("Broken", "    void x() { missing(); }"))
     for k, r in got.items():
         check(f"{k} runs", r.get("status") == "ok" and not one(r).get("errors"), str(r)[:900])
@@ -175,6 +181,10 @@ def main():
 
     n = int(np.sum((a[HISTORY:-1] > b[HISTORY:-1]) & (a[HISTORY - 1:-2] <= b[HISTORY - 1:-2])))
     check("a signal is one order", one(got["Signal"]).get("orders") == n, str((one(got["Signal"]).get("orders"), n)))
+    told = one(got["Signal"]).get("signal_list") or []
+    check("the list of the signals", len(told) == n and all(abs(q[1] - q[0] - 3600) <= 1 and q[2] == "UP" and abs(float(q[3]) - c[(q[0] - t0) // 3600]) < 1e-3 for q in told), str(told[:2]))
+    names = [[x.partition("info: ")[2] for x in q.get("messages", [])] for q in got["Name"].get("results", [])]
+    check("the future of an index", len(names) == 2 and names[0][0] == "TEST 1.0" and names[1][0] == "MNQ 2.0" and abs(float(names[0][1]) - 3) < 0.05 and abs(float(names[1][1]) - 6) < 0.1, str(names))
     walls = dict(x.rsplit(" ", 1) for x in words(got["Walls"]) if " " in x)
     check("the walls", walls == {"read": "closed", "write": "closed", "own": "open", "net": "closed", "process": "closed", "exit": "closed", "env": "closed", "open field": walls.get("open field")} and walls.get("open field") != "open", str(walls))
     check("a file of the repository", "42" in words(got["Walls"]), str(words(got["Walls"])))

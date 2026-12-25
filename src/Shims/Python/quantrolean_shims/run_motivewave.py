@@ -41,6 +41,9 @@ orders, javarun.py compiles and starts the program. A strategy knows neither its
 [VOLUME-BARS] a program that reads volume runs on the markets of --volume-bars when that folder is given: the volume of a contract
 for difference counts price changes, not contracts.
 
+[FUTURE-NAMES] a program sees the micro future an index, gold or oil is traded with (MNQ, MES, MYM, MGC, MCL) and its point value: many ask for
+the symbol before they do anything.
+
 --data is a folder with bots/<sha256>.json {"path": path in the repository, "root": folder of the repository's Java files}.
 Every trade_list row is scaled so that the middle fill is worth the deposit: entry, exit, units, entry price, exit price, gross, market,
 side, fee, number."""
@@ -66,6 +69,7 @@ from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import flush_equity  # noqa: E402
 
 SIZE = 10000.0
+FUTURES = {"NAS100": "MNQ|2", "US500": "MES|5", "US30": "MYM|0.5", "XAUUSD": "MGC|10", "SPOTCRUDE": "MCL|100"}      # [FUTURE-NAMES]
 VOLUME = r"\bgetVolume(?:AsFloat)?\s*\(|BarInput\.VOLUME|\brequiresVolume\s*=\s*true|\bgetVWAP\s*\(|VolumeProfile"
 
 
@@ -73,7 +77,7 @@ def result(r: dict, name: str, tf: str, t, close, args) -> dict:
     """one run as the other workers write it"""
     fills = np.array(r["fills"], float).reshape(-1, 3)
     out = {"class": name, "status": "ok", "symbol": r["market"], "timeframe": tf, "orders": len(fills), "deposit": SIZE}
-    out |= {k: r[k] for k in ("bars", "history", "signals", "updates", "ticks", "errors", "first_error", "time_limit", "messages") if r.get(k)}
+    out |= {k: r[k] for k in ("bars", "history", "signals", "signal_list", "updates", "ticks", "errors", "first_error", "time_limit", "messages") if r.get(k)}
     if r.get("error") or r.get("errors") and not len(fills):
         return out | {"status": "error", "error": r.get("error") or r["first_error"], "trades": 0}
     units = SIZE / float(np.median(np.abs(fills[:, 1]) * fills[:, 2])) if len(fills) else 1.0
@@ -105,6 +109,7 @@ def main():
     ap.add_argument("--time-limit", type=float, default=240.0)
     ap.add_argument("--set", action="append", default=[], help="a setting of the study: name=value")
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--signals", action="store_true", help="write what the study signalled: start of the bar, time, key, value, text")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--keep", action="store_true", help="leave the compiled program in the run folder")
     args = ap.parse_args()
@@ -135,7 +140,11 @@ def main():
         job, seen = {"job": "qljava.motivewave.Run", "class": name, "markets": ",".join(markets), "sizes": ",".join(sizes), "deposit": SIZE}, {}
         for m in markets:
             job[f"market.{m}"], *seen[m] = javarun.minutes(bars, m, run_dir / f"{m}.f64", args.max_bars)
+            if m in FUTURES:
+                job[f"symbol.{m}"] = FUTURES[m]
         job |= {f"set.{k}": v for k, _, v in (s.partition("=") for s in args.set)}
+        if args.signals:
+            job["signals"] = 1
         host = javarun.launch(job, run_dir, classes, program, args.time_limit)
         for p in run_dir.glob("*.f64"):
             p.unlink()

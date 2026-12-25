@@ -56,6 +56,7 @@ public final class Run extends Job implements DataContext, OrderContext {
     private final Deque<Runnable> events = new ArrayDeque<>();
     private final List<Execution> executions = new ArrayList<>();
     private final Map<String, Integer> signals = new LinkedHashMap<>();
+    private final List<Object> signalList = new ArrayList<>();
     private final List<String> messages = new ArrayList<>();
     private int minute;
     private boolean active;
@@ -70,7 +71,8 @@ public final class Run extends Job implements DataContext, OrderContext {
 
     @Override public Map<String, Object> run(Class<?> program, long size) throws Exception {
         BarSize bars = size > 0 ? BarSize.minute((int) (size / 60000)) : size == -7 ? BarSize.week(1) : BarSize.day(1);
-        share = new Share(market);
+        String[] called = settings.getProperty("symbol." + market.name, market.name + "|1").split("[|]");      // [FUTURE-NAMES]
+        share = new Share(market, called[0], Double.parseDouble(called[1]));
         book = new Book(this::filled);
         main = new Series(new Candles(market, size), bars, share);
         series.put(size, main);
@@ -146,6 +148,7 @@ public final class Run extends Job implements DataContext, OrderContext {
         r.put("until", minute == 0 ? 0 : market.t[minute - 1]);
         r.put("history", history);
         r.put("signals", signals);
+        if (!signalList.isEmpty()) r.put("signal_list", signalList);
         r.put("updates", updates);
         r.put("ticks", ticks);
         r.put("messages", messages);
@@ -214,6 +217,7 @@ public final class Run extends Job implements DataContext, OrderContext {
         main.setSignalTriggered(index, key, true);
         if (!active || index < main.size() - 2) return;
         signals.merge(String.valueOf(key), 1, Integer::sum);
+        if ("1".equals(settings.getProperty("signals")) && signalList.size() < 20000) signalList.add(java.util.Arrays.asList(main.getStartTime(index) / 1000, Clock.millis() / 1000, String.valueOf(key), String.valueOf(value), message));
         told(() -> study.onSignal(this, key));
     }
     @Override public void clearSignal(int index, Object key) { main.setSignalTriggered(index, key, false); }
@@ -221,9 +225,9 @@ public final class Run extends Job implements DataContext, OrderContext {
     // ---- OrderContext
     @Override public float getPositionAsFloat() { return (float) book.pos; }
     @Override public float getAvgEntryPrice() { return (float) book.avg; }
-    @Override public double getTotalRealizedPnL() { return book.realized; }
-    @Override public double getUnrealizedPnL() { return book.open(); }
-    @Override public double getCashBalance() { return Double.parseDouble(settings.getProperty("deposit")) + book.realized; }
+    @Override public double getTotalRealizedPnL() { return book.realized * share.point; }
+    @Override public double getUnrealizedPnL() { return book.open() * share.point; }
+    @Override public double getCashBalance() { return Double.parseDouble(settings.getProperty("deposit")) + book.realized * share.point; }
     @Override public List<Execution> getExecutions() { return executions; }
     @Override public List<Order> getActiveOrders() { List<Order> all = new ArrayList<>(); for (Book.Ord a : book.live) all.add((Ticket) a.tag); return all; }
     @Override public Order create(Object ref, Enums.OrderAction action, Enums.OrderType type, Enums.TIF tif, float qty, float price) {
