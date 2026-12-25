@@ -417,6 +417,18 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
 - `jsrun.py` starts Node.js for the three JavaScript platforms.
 Tests: `tests/PythonShims/test_gekko.py`, `test_zenbot.py`, `test_fmz.py`, `test_fmz_python.py`.
 
+Java strategies run in a Java process of their own, started by a Python worker; `quantrolean_shims/java` holds that side. It needs a
+JDK 17 to 23 (`javac` compiles the strategy; those versions still have the security policy that keeps it from files, network and
+other programs).
+- `javarun.py` lays the strategy and the files of its repository out by package, compiles them and starts them; calls that ask the
+  machine for the time ask the time of the bars [RUN-CLOCK].
+- `java/host` (package `qljava`): the minutes and calendar of a market, bars of any size, orders and fills, the result.
+- `java/motivewave` and `run_motivewave.py`: strategies for MotiveWave's study interface on every pair of `--markets` and
+  `--timeframes`. The first bars are history, then the strategy is activated; a market order gets the next quote, stops and limits
+  fill at their price or where the market jumps over them. A strategy that reads volume runs on the markets of `--volume-bars`
+  [VOLUME-BARS]. The look of a study (paths, markers, menus) is accepted and dropped; volume profiles and the order book are not there.
+Test: `tests/PythonShims/test_motivewave.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

@@ -241,6 +241,11 @@ RULES = {
         "not": [],
         "kinds": [("tool", rx(r"^\s*def\s+main\s*\("))],
     },
+    "motivewave": {     # a study that is told to trade
+        "bot": [rx(r"\bcom\.motivewave\.platform\.sdk\b"), rx(r"@StudyHeader\b"), rx(r"\.(buy|sell|submitOrders|closeAtMarket|createMarketOrder)\s*\(")],
+        "not": [],
+        "kinds": [("study", rx(r"@StudyHeader\b")), ("library", rx(r"\bcom\.motivewave\.platform\.sdk\b"))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
         "not": [],
