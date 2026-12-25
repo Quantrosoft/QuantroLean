@@ -328,6 +328,7 @@ public:
    SCInput& SetYesNo(unsigned int v) { return qs_set(3, v != 0); }
    unsigned int GetYesNo() const { return (unsigned int)(qs_get() != 0); }
    bool GetBoolean() const { return qs_get() != 0; }
+   #define BooleanValue GetBoolean()   // the field of the platform's own class, read only
    SCInput& SetInputDataIndex(unsigned int v) { return qs_set(4, v); }
    unsigned int GetInputDataIndex() const { return (unsigned int)qs_get(); }
    SCInput& SetMovAvgType(unsigned int v) { return qs_set(5, v); }
@@ -648,7 +649,7 @@ struct s_sc
 {
    s_PersistVars* PersistVars; s_PersistVars qs_pv; qs_flatten_all FlattenAndCancelAllOrders; qs_clear_all ClearAllPersistentData;
    int SetDefaults; int LastCallToFunction; int Index; int CurrentIndex; int UpdateStartIndex; int ArraySize; int OutArraySize; int AutoLoop; int IsFullRecalculation; int UpdateAlways;
-   int DataStartIndex; int CalculationPrecedence; int ChartNumber; int StudyGraphInstanceID; int ProtectStudy; int FreeDLL; int GraphRegion; int ValueFormat; int BaseGraphValueFormat;
+   int DataStartIndex; int CalculationPrecedence; int ChartNumber; int StudyGraphInstanceID; int ProtectStudy; int IsUserAllowedForSCDLLName; int FreeDLL; int GraphRegion; int ValueFormat; int BaseGraphValueFormat;
    int ScaleRangeType; int DrawZeros; int HideStudy; int IndexOfLastVisibleBar; int IndexOfFirstVisibleBar; int AlertOnlyOncePerBar; int DisplayStudyInputValues; int DisplayStudyName; int GraphUsesChartColors;
    int AllowMultipleEntriesInSameDirection; int AllowOnlyOneTradePerBar; int AllowOppositeEntryWithOpposingPositionOrOrders; int AllowEntryWithWorkingOrders; int SupportReversals;
    int SupportAttachedOrdersForTrading; int UseGUIAttachedOrderSetting; int CancelAllOrdersOnEntriesAndReversals; int CancelAllOrdersOnEntries; int CancelAllOrdersOnReversals;
@@ -666,7 +667,7 @@ struct s_sc
    SCFloatArray Open; SCFloatArray High; SCFloatArray Low; SCFloatArray Close; SCFloatArray Volume; SCFloatArray OpenInterest; SCFloatArray NumberOfTrades; SCFloatArray OHLCAvg; SCFloatArray HLCAvg;
    SCFloatArray HLAvg; SCFloatArray BidVolume; SCFloatArray AskVolume;
    c_VAPContainer* VolumeAtPriceForBars; c_VAPContainer qs_vaps; s_UseTool qs_tool;
-   s_sc() { PersistVars = &qs_pv; VolumeAtPriceForBars = &qs_vaps; }
+   s_sc() { PersistVars = &qs_pv; VolumeAtPriceForBars = &qs_vaps; IsUserAllowedForSCDLLName = 1; }
 
    // persistent variables
    int& GetPersistentInt(int k) { return qs_pint(k); }

@@ -155,7 +155,7 @@ RULES = {
                   ("addon", rx(r"namespace\s+NinjaTrader\.NinjaScript\.AddOns"))],
     },
     "nt7": {
-        "bot": [rx(r"namespace\s+NinjaTrader\.Strategy"), rx(r"class\s+\w+\s*:\s*\w*Strategy\b")],
+        "bot": [rx(r"namespace\s+NinjaTrader\.Strategy"), rx(r"class\s+\w+\s*:\s*(\w*Strategy|(?!Indicator|Strategy|MarketAnalyzer|NinjaScript|Column)\w+Base)\b")],
         "not": [],
         "kinds": [("indicator", rx(r"namespace\s+NinjaTrader\.Indicator"))],
     },
@@ -207,7 +207,9 @@ RULES = {
         "kinds": [],
     },
     "afl": {
-        "bot": [rx(r"^\s*Buy\s*=", re.M | re.I), rx(r"^\s*Sell\s*=", re.M | re.I)],
+        # an entry and an exit, also in one line or in one assignment (Buy = Cover = ...); all four set to one constant are none
+        "bot": [rx(r"(^|[=;{}])\s*(Buy|Short)\s*=(?!=)", re.M | re.I), rx(r"(^|[=;{}])\s*(Sell|Cover)\s*=(?!=)|\bApplyStop\s*\(", re.M | re.I),
+                rx(r"(^|[=;{}])\s*(Buy|Short)\s*=\s*(?!(\w+\s*=\s*)*([01]|True|False|Null)?\s*;)[^;]*;", re.M | re.I)],
         "not": [],
         "kinds": [],
     },
@@ -217,8 +219,8 @@ RULES = {
         "kinds": [],
     },
     "sierra": {
-        "bot": [rx(r"\bsc\.(BuyEntry|SellEntry)\s*\(")],
-        "not": [],
+        "bot": [rx(r"\bsc\.(BuyEntry|SellEntry|BuyOrder|SellOrder)\s*\(")],
+        "not": [rx(r"\bscsf_(TradingSpreadOrderEntry|TradingTriggeredLimitOrderEntry|BidAskQuantityTriggeredStopOrder)\b")],      # tools of the platform for orders by hand
         "kinds": [("header", rx(r"#pragma\s+once|#ifndef"))],
     },
     "gekko": {
@@ -247,7 +249,7 @@ RULES = {
         "kinds": [("study", rx(r"@StudyHeader\b")), ("library", rx(r"\bcom\.motivewave\.platform\.sdk\b"))],
     },
     "zorro": {
-        "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
+        "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],
         "kinds": [],
     },

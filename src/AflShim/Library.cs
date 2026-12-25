@@ -30,15 +30,21 @@ namespace QuantroLean.AflShim
 {
    /// <summary>The platform's functions by name. Drawing, printing and reports do nothing; what a backtest cannot do
    /// outside the platform is refused by name.</summary>
-   internal static class Library
+   internal static partial class Library
    {
       public static readonly Dictionary<string, Func<Interp, V[], V>> Functions = new Dictionary<string, Func<Interp, V[], V>>();
+
+      public static readonly HashSet<string> Refused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
       private static void Add(string name, Func<Interp, V[], V> f) => Functions.Add(name, f);
       private static void Silent(V result, params string[] names) { foreach (var name in names) Add(name, (x, a) => result); }
       private static void Refuse(string why, params string[] names)
       {
-         foreach (var name in names) Add(name, (x, a) => throw new AflException("refused", $"line {x.Line}: {name}() {why}"));
+         foreach (var name in names)
+         {
+            Refused.Add(name);
+            Add(name, (x, a) => throw new AflException("refused", $"line {x.Line}: {name}() {why}"));
+         }
       }
 
       private static V Opt(V[] a, int i, V preset) => a.Length > i ? a[i] : preset;
@@ -81,6 +87,7 @@ namespace QuantroLean.AflShim
       }
 
       internal static double DateNumber(DateTime t) => (t - new DateTime(1900, 1, 1)).TotalSeconds;
+      private static double DayNumber(DateTime t) => (t.Year - 1900) * 10000 + t.Month * 100 + t.Day;
 
       static Library()
       {
@@ -92,6 +99,7 @@ namespace QuantroLean.AflShim
          Backtest();
          Texts();
          Nothing();
+         More();
       }
 
       private static void Mathematics()
@@ -290,7 +298,7 @@ namespace QuantroLean.AflShim
          Add("minute", (x, a) => Times(x, t => t.Minute));
          Add("second", (x, a) => Times(x, t => t.Second));
          Add("timenum", (x, a) => Times(x, t => t.Hour * 10000 + t.Minute * 100 + t.Second));
-         Add("datenum", (x, a) => Times(x, t => (t.Year - 1900) * 10000 + t.Month * 100 + t.Day));
+         Add("datenum", (x, a) => Times(x, DayNumber));
          Add("datetime", (x, a) => Times(x, DateNumber));
          Add("_dt", (x, a) => DateTime.TryParse(Str(x, a[0]), CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? DateNumber(t) : double.NaN);
          Add("lookup", (x, a) =>
@@ -310,6 +318,7 @@ namespace QuantroLean.AflShim
          Add("name", (x, a) => x.World.Symbol);
          Add("fullname", (x, a) => x.World.Symbol);
          Add("getdatabasename", (x, a) => "data");
+         Add("version", (x, a) => 6.4);                          // the release whose functions this library has; a formula asks for a least one
          Add("status", (x, a) =>
          {
             var code = Str(x, a[0]).ToLowerInvariant();
@@ -333,9 +342,13 @@ namespace QuantroLean.AflShim
                   // the last bar of a test is known only when the test is over
                   x.World.Note($"[LAST-BAR] Status(\"{code}\") is never true while trading");
                   return new double[x.Count];
+               // the range runs from the first bar of the test to the last bar there is, as in a run made on that day
+               case "rangefromdate": return DayNumber(x.Bars.Start[Math.Clamp(x.World.TestStart, 0, x.Count - 1)]);
+               case "rangetodate": return DayNumber(x.Bars.Start[x.Count - 1]);
                case "barvisible": return Maths.Fill(x.Count, 1);
                case "firstvisiblebar": case "firstvisiblebarindex": return 0;
                case "lastvisiblebar": case "lastvisiblebarindex": return x.Count - 1;
+               case "redrawaction": return 0;
                case "buydelay": return x.Settings.BuyDelay;
                case "selldelay": return x.Settings.SellDelay;
                case "shortdelay": return x.Settings.ShortDelay;
@@ -482,11 +495,21 @@ namespace QuantroLean.AflShim
          {
             // [SIZE-CODE] the ranges of PositionSize: above 0 money, -100..0 percent of the equity, -2000..-1000 percent of
             // the position, below -2000 shares
-            var method = (int)Num(x, a, 1, "the method");
             var size = a[0];
+            if (a[1].IsArray || a[1].N == 0)
+            {
+               // one method per bar; 0 leaves the size of the bar as it is
+               double[] how = x.Array(a[1]), amount = x.Array(size), now = x.Array(x.Program.Globals.ContainsKey("positionsize") || !x.Settings.SizeSet ? x.Get("positionsize") : x.Settings.Size);
+               var r = New(x, i => (int)how[i] == 1 ? amount[i] : (int)how[i] == 2 ? -amount[i] : (int)how[i] == 3 ? -1000 - amount[i] : (int)how[i] == 4 ? -2000 - amount[i] : now[i]);
+               x.Settings.SizeSet = true;
+               x.Settings.Size = r;
+               x.Put("positionsize", r);
+               return (double[])r.Clone();
+            }
+            var method = (int)Num(x, a, 1, "the method");
             V coded = method == 1 ? size : method == 2 ? Maths.Binary(x, "-", 0, size, x.Line)
                : method == 3 ? Maths.Binary(x, "-", -1000, size, x.Line) : method == 4 ? Maths.Binary(x, "-", -2000, size, x.Line)
-               : method == 0 ? double.NaN : throw new AflException("runtime", $"line {x.Line}: SetPositionSize() with method {method}");
+               : throw new AflException("runtime", $"line {x.Line}: SetPositionSize() with method {method}");
             x.Settings.SizeSet = true;
             x.Settings.Size = coded;
             x.Put("positionsize", coded);
@@ -541,7 +564,7 @@ namespace QuantroLean.AflShim
          Add("strfind", (x, a) => Str(x, a[0]).IndexOf(Str(x, a[1]), StringComparison.Ordinal) + 1);
          Add("strextract", (x, a) =>
          {
-            var parts = Str(x, a[0]).Split(',');
+            var parts = Str(x, a[0]).Split(a.Length > 2 ? (char)(int)Num(x, a, 2, 44.0) : ',');
             var i = (int)Num(x, a, 1, "an item");
             if (i < 0) i += parts.Length;
             return i >= 0 && i < parts.Length ? parts[i] : "";
@@ -567,7 +590,7 @@ namespace QuantroLean.AflShim
                 "say", "_n", "_section_begin", "_section_end", "addcolumn", "addtextcolumn", "addsummaryrows", "addmultitextcolumn", "addrow",
                 "setchartoptions", "setchartbkcolor", "setchartbkgradientfill", "setbarfillcolor", "setsortcolumns", "setbarsrequired",
                 "setformulaname", "alertif", "playsound", "error", "requesttimedrefresh", "setcustombacktestproc", "optimizersetengine",
-                "optimizersetoption", "fclose", "fputs", "popupwindow", "showwindow", "staticvarset", "staticvarsettext", "enabletextoutput",
+                "optimizersetoption", "fclose", "fputs", "popupwindow", "showwindow", "enabletextoutput",
                 "gfxselectpen", "gfxselectfont", "gfxselectsolidbrush", "gfxsetbkmode", "gfxsetbkcolor", "gfxsettextcolor", "gfxsettextalign",
                 "gfxtextout", "gfxdrawtext", "gfxrectangle", "gfxroundrect", "gfxlineto", "gfxmoveto", "gfxgradientrect", "gfxfillsolidrect",
                 "gfxsetoverlaymode", "gfxsetzorder", "gfxsetcoordsmode", "gfxcircle", "gfxellipse", "gfxpolygon", "gfxpolyline");

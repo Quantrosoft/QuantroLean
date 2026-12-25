@@ -1193,9 +1193,12 @@ Pass: every file has a `result.json` with per class `ok` or an error with its st
 ## 21. AmiBroker formulas of a strategy corpus
 
 Needs a Lean data folder with minute quote bars of the markets to run and a corpus folder of formulas `<sha256>.afl`. No
-AmiBroker installation is needed: the language and the backtest rules are the shim's (`src/AflShim/README.md`).
+AmiBroker installation is needed: the language and the backtest rules are the shim's (`src/AflShim/README.md`). The function test
+needs no data: it compares the functions with the same thing written in elementary ones over made-up bars, and ends with
+`all passed`.
 
 ```
+dotnet run --project tests/AflFunctionTest -c Release
 dotnet build tools/AflCorpus -c Release
 python -I tools/BotCorpus/run_afl.py --file <formula.afl> --run-dir <empty folder> --markets SPY,XAUUSD --lean-data <folder> --trades
 python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform afl --corpus <folder>

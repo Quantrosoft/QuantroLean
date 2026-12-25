@@ -124,7 +124,7 @@ namespace QuantroLean.AflShim
       }
 
       /// <summary>f(from, to) over the window that ends on each bar.</summary>
-      private static double[] Rolling(double[] a, V periods, Func<int, int, double> f)
+      internal static double[] Rolling(double[] a, V periods, Func<int, int, double> f)
       {
          var r = new double[a.Length];
          for (var i = 0; i < r.Length; i++)
@@ -528,6 +528,33 @@ namespace QuantroLean.AflShim
          var r = new double[p.Count];
          for (var i = 0; i < r.Length; i++) r[i] = high[i] == low[i] ? 50 : 100 * (p.C[i] - low[i]) / (high[i] - low[i]);
          return Ma(r, slowing);
+      }
+
+      /// <summary>The corners of a zigzag of `change` percent through all bars there are: the first bar with a value, the turning
+      /// points confirmed so far, the extreme since the last of them and the last bar.</summary>
+      public static List<int> Turns(double[] a, double change)
+      {
+         var r = new List<int>();
+         int dir = 0, high = -1, low = -1;
+         for (var i = 0; i < a.Length; i++)
+         {
+            if (double.IsNaN(a[i])) continue;
+            if (r.Count == 0) r.Add(i);
+            if (high < 0 || a[i] > a[high]) high = i;
+            if (low < 0 || a[i] < a[low]) low = i;
+            if (dir >= 0 && a[i] <= a[high] * (1 - change / 100)) { Corner(r, high); dir = -1; low = i; }
+            else if (dir <= 0 && a[i] >= a[low] * (1 + change / 100)) { Corner(r, low); dir = 1; high = i; }
+         }
+         if (r.Count == 0) return r;
+         if (dir != 0) Corner(r, dir > 0 ? high : low);
+         for (var i = a.Length - 1; i >= 0; i--)
+            if (!double.IsNaN(a[i])) { Corner(r, i); break; }
+         return r;
+      }
+
+      private static void Corner(List<int> list, int at)
+      {
+         if (at > list[list.Count - 1]) list.Add(at);
       }
 
       /// <summary>[ZIG-CONFIRMED] The turning points of a zigzag of `change` percent, each known only on the bar that

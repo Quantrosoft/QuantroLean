@@ -67,6 +67,14 @@ namespace QuantroLean.ZorroShim
       public double MaxVal(Ptr<double> d, int n) => Z_Need(n) ? d[MaxIndex(d, n)] : 0;
       public double MinVal(Ptr<double> d, int n) => Z_Need(n) ? d[MinIndex(d, n)] : 0;
       public double MinMax(Ptr<double> d, int n) { rMin = MinVal(d, n); rMax = MaxVal(d, n); return rMin; }
+      /// <summary>highest less lowest of n values, smoothed over the last n bars with an exponential average so that the recent ones weigh more</summary>
+      public double Amplitude(Ptr<double> d, int n)
+      {
+         if (n < 1 || !Z_Need(2 * n)) return 0;
+         double e = 0;
+         for (var i = n - 1; i >= 0; i--) { var r = MaxVal(d + i, n) - MinVal(d + i, n); e = i == n - 1 ? r : e + 2.0 / (n + 1) * (r - e); }
+         return e;
+      }
       public double StdDev(Ptr<double> d, int n) => Math.Sqrt(Variance(d, n));
       public double Variance(Ptr<double> d, int n) { if (!Z_Need(n) || n < 1) return 0; double s = 0, q = 0; for (var i = 0; i < n; i++) s += d[i]; s /= n; for (var i = 0; i < n; i++) q += (d[i] - s) * (d[i] - s); return q / n; }
       public double Moment(Ptr<double> d, int n, int kind)

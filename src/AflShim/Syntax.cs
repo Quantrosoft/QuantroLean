@@ -60,6 +60,7 @@ namespace QuantroLean.AflShim
       private readonly List<Token> _out = new List<Token>();
       private readonly Func<string, string> _include;
       private readonly HashSet<string> _included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+      private int _depth;
 
       public Lexer(Func<string, string> include) { _include = include; }
 
@@ -98,6 +99,15 @@ namespace QuantroLean.AflShim
                while (j < n && (char.IsLetterOrDigit(s[j]) || s[j] == '_')) j++;
                _out.Add(new Token { Kind = Tok.Name, Text = s.Substring(i, j - i), Line = line });
                i = j;
+               continue;
+            }
+            if (c == '\'' && (i + 2 < n && s[i + 2] == '\'' && s[i + 1] != '\\' || i + 3 < n && s[i + 1] == '\\' && s[i + 3] == '\''))
+            {
+               // a character stands for its number
+               var plain = s[i + 1] != '\\';
+               var code = plain ? s[i + 1] : s[i + 2] == 'n' ? '\n' : s[i + 2] == 't' ? '\t' : s[i + 2] == 'r' ? '\r' : s[i + 2];
+               _out.Add(new Token { Kind = Tok.Number, Text = code.ToString(), Number = code, Line = line });
+               i += plain ? 3 : 4;
                continue;
             }
             var op = s_ops.FirstOrDefault(o => string.CompareOrdinal(s, i, o, 0, o.Length) == 0)
@@ -176,7 +186,11 @@ namespace QuantroLean.AflShim
          if (stop < 0 || stop > end) throw new AflException("syntax", $"line {line}: #include without a file name");
          name = s.Substring(at + 1, stop - at - 1).Trim();
          if (!once || _included.Add(name))
+         {
+            if (++_depth > 50) throw new AflException("include", $"line {line}: {name} includes itself");
             Scan(_include(name) ?? throw new AflException("include", $"line {line}: the formula includes {name}, which is not there"));
+            _depth--;
+         }
          return stop + 1;
       }
    }
@@ -191,13 +205,25 @@ namespace QuantroLean.AflShim
       public readonly HashSet<string> Assigned = new HashSet<string>();
       /// <summary>Variables the formula reads.</summary>
       public readonly HashSet<string> Read = new HashSet<string>();
+      /// <summary>[NOT-NEEDED] Functions that are not there and that no signal depends on: they give Null.</summary>
+      public readonly HashSet<string> NotNeeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+      /// <summary>[NOT-NEEDED] Variables nothing in the formula sets and no signal depends on, in a formula of a plug-in: they are Null.</summary>
+      public readonly HashSet<string> Unset = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
       /// <summary>Platform functions the formula calls (lower case).</summary>
       public readonly HashSet<string> Calls = new HashSet<string>();
 
       public static AflProgram Parse(string text, Func<string, string> include)
       {
          var program = new AflProgram();
-         new Parser(program, new Lexer(include).Run(text)).Run();
+         var tokens = new Lexer(include).Run(text);
+         new Parser(program, tokens).Run();
+         var missing = program.Calls.Where(c => !Knows(program, c) || Library.Refused.Contains(c) && !program.Functions.ContainsKey(c)).ToList();
+         if (missing.Count == 0) return program;
+         var needed = new Needed(tokens);
+         program.NotNeeded.UnionWith(missing.Where(c => !needed.Signal(c)));
+         // a plug-in also sets variables of the formula
+         if (program.NotNeeded.Count > 0)
+            program.Unset.UnionWith(program.Read.Where(v => !program.Assigned.Contains(v) && !Interp.IsReserved(v) && !Interp.IsConstant(v) && !needed.Signal(v)));
          return program;
       }
 
@@ -232,6 +258,8 @@ namespace QuantroLean.AflShim
       {
          ["open"] = "o", ["high"] = "h", ["low"] = "l", ["close"] = "c", ["volume"] = "v", ["openint"] = "oi", ["average"] = "avg",
       };
+
+      internal static string Short(string name) => s_alias.TryGetValue(name, out var s) ? s : name;
 
       private readonly AflProgram _p;
       private readonly List<Token> _t;

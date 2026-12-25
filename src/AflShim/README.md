@@ -10,6 +10,8 @@ public documentation of the language; AmiBroker itself and its data are not need
 | `Interpreter.cs` | evaluation over whole price arrays, variables, reserved names and constants, the settings a formula makes |
 | `Maths.cs` | array operators and the calculation functions: averages, oscillators, statistics, zigzag, regression |
 | `Library.cs` | every function by its name: options, stops, time, other symbols, time frames, text; what does nothing here and what is refused |
+| `MoreFunctions.cs` | the rest of the function reference: CCI, MFI, SAR, random walk, statistics, zigzag line, gaps, static and dynamic variables, dates, categories |
+| `Needed.cs` | whether a signal depends on a function that is not there `[NOT-NEEDED]` |
 | `Engine.cs` | bars, signals, entries, exits, stops, scaling (`AflEngine`) and the platform's own backtest over finished bars (`BarBacktest`) |
 | `../AflHost/AflAlgorithm.cs` | the Lean algorithm that feeds the engine Lean's minute quote bars and books each fill in Lean at the engine's price |
 | `../../tools/AflCorpus` | `read` parses a formula and names what it needs, `run` runs it as one Lean backtest (`tools/BotCorpus/run_afl.py` is its worker) |
@@ -21,6 +23,11 @@ public documentation of the language; AmiBroker itself and its data are not need
 - `[NULL]` An empty value takes part in no comparison; the calculation functions start at the first value that is there.
 - A variable read before it was set stops the run with its line, as on the platform. A function the shim does not have is an
   error that names it. Nothing is approximated silently: where a construct is read the way it is meant, the run has a note.
+- `[NOT-NEEDED]` A function of a plug-in, a database or a script gives Null when no signal, price, size, stop or option can
+  depend on it - a title, a drawing, an exploration column - and stops the run when one can. The same holds for a variable
+  only the plug-in sets.
+- `[STATIC-VARIABLES]` A number or a text in a static variable stays from one run of the formula to the next, an array only
+  within its run. `[RANDOM-BY-BAR]` A random number belongs to its bar: the bar keeps it when the formula runs again.
 - `Param()` and `Optimize()` return their default value unless the run sets the parameter.
 - `#include` takes the file from the folders given to the tool.
 
@@ -49,7 +56,8 @@ public documentation of the language; AmiBroker itself and its data are not need
 - **Size**: `[SIZE-CODE]` `PositionSize` as money, percent of the equity, percent of the position or a number of units.
   `[CONSTANT-SIZE]` Percent sizes refer to a constant equity. `[SCALE-CASH]` A position scales in as far as that equity
   carries it. `[ROUND-LOT]` `RoundLotSize` is not applied: a stock exchange's lot is no unit of an index or a currency pair.
-- `[ZIG-CONFIRMED]` `Zig`, `Peak`, `Trough` and their bars count from the bar that confirms the turning point.
+- `[ZIG-CONFIRMED]` `Peak`, `Trough` and their bars count from the bar that confirms the turning point. `[ZIG-REPAINTS]` `Zig` is
+  the line a chart shows on the bar the formula runs: through the turning points known by then, its last piece to the last bar.
 - `[COMPRESSED-RIGHT]`, `[EXPAND-LAST]` A longer time frame shows a bar once it is over.
 - `[COMPOSITE]` A composite over a watch list holds the one symbol of the run. `[COMPOSITE-SCAN]` A formula that reads a
   composite before it writes it runs as a scan first: that is how its user fills the composite.
@@ -70,5 +78,6 @@ public documentation of the language; AmiBroker itself and its data are not need
 
 - Portfolio features: rotational trading, `PositionScore` across symbols, `MaxOpenPositions`, a custom backtest procedure (the
   part under `Status("action") == actionPortfolio` is not run), categories and index membership.
-- Script blocks (`<% ... %>`), objects of the platform or of Windows, plug-ins and DLL functions: refused by name.
+- Script blocks (`<% ... %>`), objects of the platform or of Windows, plug-ins and DLL functions, databases: refused by name when a
+  signal depends on them. Fundamental data are Null; the symbol belongs to no sector, industry, group or watch list.
 - Tick data and bars shorter than one minute.

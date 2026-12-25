@@ -23,6 +23,7 @@ SOFTWARE.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace QuantroLean.AflShim
 {
@@ -85,6 +86,7 @@ namespace QuantroLean.AflShim
          if (!cell.Set)
          {
             if (!Local && x.Reserved(Name, out var value)) { cell.Set = true; cell.Value = value; }
+            else if (!Local && x.Program.Unset.Contains(Name)) { cell.Set = true; cell.Value = V.Null; }
             else throw new AflException("runtime", $"line {Line}: variable '{Name}' used without having been initialized");
          }
          cell.Owned = false;                    // the array is now also in the hands of whoever asked for it
@@ -229,6 +231,11 @@ namespace QuantroLean.AflShim
             var values = new V[Args.Length];
             for (var i = 0; i < values.Length; i++) values[i] = Args[i].Eval(x);
             return x.Call(user, values, Line);
+         }
+         if (x.Program.NotNeeded.Contains(Name))
+         {
+            x.World.Note($"[NOT-NEEDED] {Name}() is not there; no signal depends on it");
+            return V.Null;
          }
          if (_function == null && !Library.Functions.TryGetValue(Name, out _function))
             throw new AflException("unsupported", $"line {Line}: function {Name}()");
@@ -403,6 +410,24 @@ namespace QuantroLean.AflShim
          Globals = new Cell[program.Globals.Count];
       }
 
+      /// <summary>[STATIC-VARIABLES] What StaticVarSet() stored; numbers and texts stay from one run of the formula to the next.</summary>
+      internal readonly Dictionary<string, V> Statics = new Dictionary<string, V>(StringComparer.OrdinalIgnoreCase);
+      private readonly Dictionary<string, V> _dynamic = new Dictionary<string, V>(StringComparer.OrdinalIgnoreCase);
+
+      /// <summary>A global variable whose name a text gives.</summary>
+      internal void PutDynamic(string name, V value)
+      {
+         _dynamic[name] = value;
+         Put(name.ToLowerInvariant(), value);
+      }
+
+      internal V GetDynamic(string name)
+      {
+         var low = name.ToLowerInvariant();
+         if (Program.Globals.TryGetValue(low, out var slot) && Globals[slot].Set) return Get(low);
+         return _dynamic.TryGetValue(name, out var value) ? value : Reserved(low, out value) ? value : V.Null;
+      }
+
       /// <summary>The pass fills the composites only: one that is not there yet reads as empty.</summary>
       internal bool Scan { get; private set; }
       internal bool Scanned { get; private set; }
@@ -437,6 +462,8 @@ namespace QuantroLean.AflShim
          Count = bars.Count;
          Settings = new AflSettings();
          System.Array.Clear(Globals);
+         _dynamic.Clear();
+         foreach (var key in Statics.Where(e => e.Value.IsArray).Select(e => e.Key).ToList()) Statics.Remove(key);
          Locals = null;
          FrameSeconds = 0;
          _steps = 0;
@@ -521,7 +548,7 @@ namespace QuantroLean.AflShim
             case "c": value = Prices().C; return true;
             case "v": value = Prices().V; return true;
             case "oi": value = Prices().Oi; return true;
-            case "avg":
+            case "avg": case "average": case "a":           // the oldest formulas write A for the average
             {
                var p = Prices();
                var avg = new double[Count];
@@ -529,6 +556,10 @@ namespace QuantroLean.AflShim
                value = avg;
                return true;
             }
+            case "aux1": case "aux2":
+               World.Note($"[NO-AUX] the data have no field {name}");
+               value = new double[Count];
+               return true;
             case "buy": case "sell": case "short": case "cover": value = 0; return true;
             // trade prices as the platform presets them: its settings trade on the close
             case "buyprice": case "sellprice": case "shortprice": case "coverprice": value = Prices().C; return true;
@@ -584,6 +615,8 @@ namespace QuantroLean.AflShim
          ["compresslast"] = 0, ["compressopen"] = 1, ["compresshigh"] = 2, ["compresslow"] = 3, ["compressvolume"] = 4,
          ["actionindicator"] = 1, ["actioncommentary"] = 2, ["actionscan"] = 3, ["actionexplore"] = 4, ["actionbacktest"] = 5,
          ["actionportfolio"] = 6, ["formatdatetime"] = 1, ["formatchar"] = 2,
+         ["categorymarket"] = 0, ["categorygroup"] = 1, ["categorysector"] = 2, ["categoryindustry"] = 3, ["categorywatchlist"] = 4,
+         ["categoryfavorite"] = 5, ["categoryindex"] = 6, ["categorygics"] = 7, ["categoryicb"] = 8, ["sbrall"] = 1000000,
          ["atcflagresetvalues"] = 1, ["atcflagcompositegroup"] = 2, ["atcflagtimestamp"] = 4, ["atcflagenableinbacktest"] = 8,
          ["atcflagenableinexplore"] = 16, ["atcflagenableinindicator"] = 128, ["atcflagdeletevalues"] = 256, ["atcflagdefaults"] = 7,
       };
