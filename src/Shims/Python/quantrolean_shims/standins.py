@@ -185,7 +185,7 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
     class Ticker:
         def __init__(self, ticker, *args, **kwargs):
             self.ticker = ticker
-            self.info = {"symbol": ticker}
+            self.info = self.basic_info = self.fast_info = {"symbol": ticker}
 
         def history(self, period=None, interval="1d", start=None, end=None, *args, **kwargs):
             df = prices.frame(self.ticker, interval, start, period).tz_convert("America/New_York")
@@ -194,6 +194,7 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
             return df
 
     m.download, m.Ticker = download, Ticker
+    m.pdr_override = lambda: None
     m.Tickers = lambda names, *a, **k: types.SimpleNamespace(tickers={t: Ticker(t) for t in ticker_list(names)})
     m.__path__ = []
     m.exceptions = sys.modules["yfinance.exceptions"] = quiet.module("yfinance.exceptions")     # its classes, to be named behind except

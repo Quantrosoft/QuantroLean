@@ -237,7 +237,7 @@ def main():
     ffn.get_prices = tables(prices)
     sys.modules["yfinance"] = standins.yfinance_module(prices)
     sys.modules["ccxt"] = standins.ccxt_module(prices)
-    files = Tables(prices, ["US500"], RUN_DIR, text)
+    files = Tables(prices, ["US500"], RUN_DIR, chr(10).join([text, *repo_sources(modules)]))
     files.install()  # [PRICE-FILES]
     import matplotlib.pyplot as plt
     plt.show = lambda *a, **k: None
