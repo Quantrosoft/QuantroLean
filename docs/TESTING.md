@@ -642,6 +642,8 @@ with `from base import BaseAlgorithm`) [REPO-BASE] (test: `tests/PythonShims/tes
 `result.json`) and runs the test period (default 2025-12-01 to 2026-11-30). `--slim` [SLIM] (also in `run_nt8.py`,
 `run_mc.py`, `run_zorro.py`, `run_qt.py` and `run_afl.py`) deletes Lean's own result files of a class once its figures are in
 `result.json` and keeps the first and last 256 KB of a longer `lean.log` (`lean_log_ends.txt`); `--reparse` leaves such a class as it is.
+Every C# corpus tool runs its strategies in the en-US culture, whatever the machine's own is [US-CULTURE]:
+`DateTime.Parse("01/20/2015")` and `double.Parse("0.5")` give what their authors meant.
 
 Pass: every file has a `result.json` with per class `ok` (trades, orders, net, equity drawdown from Lean's statistics)
 or an error with where it lies: `lean` (Lean API or data QuantroLean does not provide - a gap; an undefined

@@ -20,6 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -64,6 +65,8 @@ namespace QuantroLean.Tools.LeanCorpus
 
         internal static int RunBacktest(string[] args)
         {
+            // [US-CULTURE] a strategy reads and writes its own texts ("01/20/2015", "0.5") as on an English platform, on any machine
+            CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
             if (OS.IsWindows)
                 Console.OutputEncoding = Encoding.UTF8;
             var corpusFile = Arg(args, "--corpus");
