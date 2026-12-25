@@ -60,7 +60,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- LeanCorpus's backtest, job queue, data provider and refusal rules -->
-    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusFundamentalProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs"
+    <Compile Include="..\LeanCorpus\Program.cs;..\LeanCorpus\CorpusCompiler.cs;..\LeanCorpus\CorpusDataProvider.cs;..\LeanCorpus\CorpusFundamentalProvider.cs;..\LeanCorpus\CorpusJobQueue.cs;..\LeanCorpus\OldLean.cs;..\LeanCorpus\SandboxIO.cs;..\LeanCorpus\SandboxNet.cs"
              Link="LeanCorpus\%(Filename)%(Extension)" />
     <!-- the shim and the Lean host as sources: compiled into each strategy's assembly -->
     <None Include="..\..\src\ZorroShim\**\*.cs" Exclude="..\..\src\ZorroShim\bin\**;..\..\src\ZorroShim\obj\**"

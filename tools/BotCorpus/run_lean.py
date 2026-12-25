@@ -338,6 +338,8 @@ def run_class(cls: str, lang: str, location: str, args, maps: dict, text: str) -
         "data-folder": str(Path(args.lean_data)) + os.sep, "results-destination-folder": str(out_dir),
         "object-store-root": str(rd / "storage"), "log-handler": "QuantConnect.Logging.ConsoleLogHandler",
         "corpus-period-start": args.period_start, "corpus-period-end": args.period_end,
+        # [LAUNCHER-SETTINGS] what an algorithm of a Lean fork reads from its launcher file: the period of this run and one share
+        "start-date": args.period_start.replace("-", ""), "end-date": args.period_end.replace("-", ""), "symbols": "SPY",
         "corpus-redirect-log": str(out_dir / "redirects.txt"), "show-missing-data-logs": False,
         "corpus-fundamental-log": str(out_dir / "company_figures.txt"),
         "debugging": False, "close-automatically": True,

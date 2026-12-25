@@ -21,6 +21,7 @@ SOFTWARE.
 */
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection.Metadata;
@@ -48,6 +49,7 @@ namespace QuantroLean.Tools.LeanCorpus
     /// (<c>deps</c>). Only the corpus file's own algorithm classes are listed.
     /// [TYPED-DATA] An algorithm may take its data in a method of its own per collection (<c>OnData(TradeBars data)</c>). Lean called
     /// these methods until April 2024 and calls only <c>OnData(Slice)</c> since: the class gets the calls Lean made (<c>adapted</c>).
+    /// [OLD-LEAN] What else an algorithm of an older Lean needs to compile: OldLean.cs.
     /// </summary>
     public static class CorpusCompiler
     {
@@ -187,60 +189,125 @@ namespace QuantroLean.Tools.LeanCorpus
                         StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
             string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
-            var depsDropped = new List<string>();
-            CSharpCompilation Compile(SyntaxTree t) => CSharpCompilation.Create(
-                Path.GetFileNameWithoutExtension(output),
-                deps.Values.Append(t),
-                references,
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
-                    optimizationLevel: OptimizationLevel.Release, allowUnsafe: false, concurrentBuild: false,
-                    nullableContextOptions: NullableContextOptions.Disable));
-            var compilation = Compile(tree);
-            // two copies of a type: the repository file goes, one per round (the last in order), never the corpus file
-            for (var round = 0; round < 6 && deps.Count > 0; round++)
+            var fit = Fit(tree, deps, false);
+            // [OLD-LEAN] a file that does not compile gets what an older Lean or a project's usual using directives gave its author;
+            // one that compiles is never touched
+            if (Errors(fit.Compilation) > 0)
             {
-                var clash = compilation.GetDiagnostics()
-                    .Where(d => d.Severity == DiagnosticSeverity.Error && s_duplicateIds.Contains(d.Id))
-                    .SelectMany(d => new[] { d.Location }.Concat(d.AdditionalLocations))
-                    .Select(l => l.SourceTree?.FilePath)
-                    .Where(p => p != null && deps.ContainsKey(p))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (clash.Count == 0)
-                    break;
-                var last = clash.OrderBy(p => p, StringComparer.Ordinal).Last();
-                deps.Remove(last);
-                depsDropped.Add(DepName(last) + " (duplicate type)");
-                compilation = Compile(tree);
+                var second = Fit(tree, deps, true);
+                if (Errors(second.Compilation) < Errors(fit.Compilation))
+                    fit = second;
             }
-            // a repository file that does not compile goes (the corpus file then shows what it misses)
-            for (var round = 0; round < 10 && deps.Count > 0; round++)
+            tree = fit.Tree;
+            deps = fit.Deps;
+            var compilation = fit.Compilation;
+            var depsDropped = fit.Dropped;
+            var adapted = fit.Said;
+
+            static int Errors(CSharpCompilation c) => c.GetDiagnostics().Count(d => d.Severity == DiagnosticSeverity.Error);
+
+            (SyntaxTree Tree, Dictionary<string, SyntaxTree> Deps, List<string> Dropped, List<string> Said, CSharpCompilation Compilation) Fit(
+                SyntaxTree main, Dictionary<string, SyntaxTree> given, bool old)
             {
-                var bad = compilation.GetDiagnostics()
-                    .Where(d => d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree?.FilePath != null &&
-                                deps.ContainsKey(d.Location.SourceTree.FilePath))
-                    .GroupBy(d => d.Location.SourceTree.FilePath, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (bad.Count == 0)
-                    break;
-                foreach (var group in bad)
+                var rest = new Dictionary<string, SyntaxTree>(given, StringComparer.OrdinalIgnoreCase);
+                var dropped = new List<string>();
+                var said = new List<string>();
+                var older = new SortedSet<string>(StringComparer.Ordinal);
+                CSharpCompilation Compile(SyntaxTree t) => CSharpCompilation.Create(
+                    Path.GetFileNameWithoutExtension(output),
+                    rest.Values.Append(t),
+                    references,
+                    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                        optimizationLevel: OptimizationLevel.Release, allowUnsafe: false, concurrentBuild: false,
+                        nullableContextOptions: NullableContextOptions.Disable));
+                if (old)
                 {
-                    deps.Remove(group.Key);
-                    var first = group.First();
-                    depsDropped.Add($"{DepName(group.Key)} ({first.Id} {first.GetMessage()})");
+                    var lean = CSharpCompilation.Create("lean", references: references);
+                    var fork = rest.Keys.Any(p => DepName(p).StartsWith("Algorithm.CSharp/", StringComparison.Ordinal) || DepName(p).StartsWith("Common/", StringComparison.Ordinal));
+                    foreach (var path in rest.Keys.ToList())
+                    {
+                        if (fork && OldLean.Engine(DepName(path)))
+                        {
+                            rest.Remove(path);
+                            dropped.Add(DepName(path) + " (part of a Lean fork no algorithm refers to)");
+                        }
+                        else
+                        {
+                            rest[path] = OldLean.WithLeansLog(OldLean.WithoutLeansOwn(rest[path], lean, DepName(path), older), lean, older);
+                        }
+                    }
+                    main = OldLean.WithLeansLog(main, lean, older);
                 }
-                compilation = Compile(tree);
-            }
-            var adapted = new List<string>();
-            // Lean's regression tests implement IRegressionAlgorithmDefinition, whose members change between Lean
-            // versions; it only describes the test's expected statistics. When the file's copy no longer matches
-            // QuantroLean's Lean, the interface is taken off the class list - the algorithm itself is unchanged.
-            if (compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error &&
-                                                      d.GetMessage().Contains("IRegressionAlgorithmDefinition", StringComparison.Ordinal)))
-            {
-                tree = tree.WithRootAndOptions(new RegressionInterfaceRemover().Visit(tree.GetRoot()), tree.Options);
-                compilation = Compile(tree);
-                adapted.Add("IRegressionAlgorithmDefinition taken off the class list (its members differ in this Lean version)");
+                var compilation = Compile(main);
+                // two copies of a type: the repository file goes, one per round (the last in order), never the corpus file
+                for (var round = 0; round < 6 && rest.Count > 0; round++)
+                {
+                    var clash = compilation.GetDiagnostics()
+                        .Where(d => d.Severity == DiagnosticSeverity.Error && s_duplicateIds.Contains(d.Id))
+                        .SelectMany(d => new[] { d.Location }.Concat(d.AdditionalLocations))
+                        .Select(l => l.SourceTree?.FilePath)
+                        .Where(p => p != null && rest.ContainsKey(p))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    if (clash.Count == 0)
+                        break;
+                    var last = clash.OrderBy(p => p, StringComparer.Ordinal).Last();
+                    rest.Remove(last);
+                    dropped.Add(DepName(last) + " (duplicate type)");
+                    compilation = Compile(main);
+                }
+                // a repository file that does not compile goes (the corpus file then shows what it misses)
+                for (var round = 0; round < (old ? 25 : 10); round++)
+                {
+                    for (var step = 0; old && step < 8; step++)
+                    {
+                        var changed = OldLean.Adapt(main, compilation, older);
+                        var moved = rest.Keys.Select(p => (Path: p, Tree: OldLean.Adapt(rest[p], compilation, older))).Where(x => x.Tree != rest[x.Path]).ToList();
+                        if (changed == main && moved.Count == 0)
+                            break;
+                        main = changed;
+                        foreach (var (path, now) in moved)
+                            rest[path] = now;
+                        compilation = Compile(main);
+                    }
+                    var bad = compilation.GetDiagnostics()
+                        .Where(d => d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree?.FilePath != null &&
+                                    rest.ContainsKey(d.Location.SourceTree.FilePath))
+                        .GroupBy(d => d.Location.SourceTree.FilePath, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    if (bad.Count == 0)
+                        break;
+                    // in the second attempt first the members that fail, then the files
+                    var stubs = old ? bad.Select(g => (Path: g.Key, Tree: OldLean.WithoutBrokenMembers(rest[g.Key], g.ToList(), DepName(g.Key), older)))
+                        .Where(x => x.Tree != null).ToList() : null;
+                    if (stubs != null && stubs.Count > 0)
+                    {
+                        foreach (var (path, now) in stubs)
+                            rest[path] = now;
+                    }
+                    else
+                    {
+                        foreach (var group in bad)
+                        {
+                            rest.Remove(group.Key);
+                            var first = group.First();
+                            dropped.Add($"{DepName(group.Key)} ({first.Id} {first.GetMessage(CultureInfo.InvariantCulture)})");
+                        }
+                    }
+                    compilation = Compile(main);
+                }
+                said.AddRange(older.Select(x => "[OLD-LEAN] " + x));
+                // Lean's regression tests implement IRegressionAlgorithmDefinition, whose members change between Lean
+                // versions; it only describes the test's expected statistics. When the file's copy no longer matches
+                // QuantroLean's Lean, the interface is taken off the class list - the algorithm itself is unchanged.
+                if (compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error &&
+                                                          d.GetMessage().Contains("IRegressionAlgorithmDefinition", StringComparison.Ordinal)))
+                {
+                    main = main.WithRootAndOptions(new RegressionInterfaceRemover().Visit(main.GetRoot()), main.Options);
+                    compilation = Compile(main);
+                    said.Add("IRegressionAlgorithmDefinition taken off the class list (its members differ in this Lean version)");
+                }
+                return (main, rest, dropped, said, compilation);
             }
             // [SANDBOX-IO] file access goes to the run's sandbox folder (the corpus file's and its repository files')
             foreach (var path in deps.Keys.ToList())
@@ -280,7 +347,7 @@ namespace QuantroLean.Tools.LeanCorpus
                 {
                     ["id"] = d.Id,
                     ["line"] = d.Location.GetLineSpan().StartLinePosition.Line + 1,
-                    ["message"] = d.GetMessage(),
+                    ["message"] = d.GetMessage(CultureInfo.InvariantCulture),
                 })
                 .ToList();
             var algorithms = Algorithms(compilation, tree);
@@ -293,7 +360,7 @@ namespace QuantroLean.Tools.LeanCorpus
                     emitted = result.Success;
                     if (!result.Success)
                         errors.AddRange(result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d =>
-                            new Dictionary<string, object> { ["id"] = d.Id, ["line"] = 0, ["message"] = d.GetMessage() }));
+                            new Dictionary<string, object> { ["id"] = d.Id, ["line"] = 0, ["message"] = d.GetMessage(CultureInfo.InvariantCulture) }));
                 }
                 if (!emitted)
                     File.Delete(output);
