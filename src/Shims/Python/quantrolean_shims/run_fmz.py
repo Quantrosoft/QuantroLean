@@ -73,9 +73,9 @@ def number(text: str):
     return int(v) if v.is_integer() and "e" not in text.lower() else v
 
 
-def page(text: str) -> tuple:
+def page(text: str, fence=FENCE) -> tuple:
     """(source, {argument: default}, {head of the backtest}) of a page"""
-    found = FENCE.findall(text)
+    found = fence.findall(text)
     code = "\n".join(found) if found else text
     args = {}
     at = text.find("> Strategy Arguments")
@@ -93,7 +93,7 @@ def page(text: str) -> tuple:
             elif value and value.strip() != about.strip() and value.isascii():      # else the table lost the default
                 args[name] = value.replace("\\_", "_")
     head = {}
-    m = re.search(r"/\*backtest(.*?)\*/", code, re.S)
+    m = re.search(r"(?:/\*|'''|\"\"\")backtest(.*?)(?:\*/|'''|\"\"\")", code, re.S)
     if m:
         for key, value in re.findall(r"^\s*(\w+)\s*:\s*(.+?)\s*$", m[1], re.M):
             head[key] = value
@@ -128,7 +128,7 @@ def exchanges(code: str, head: dict) -> list:
         first = "Futures_OKCoin" if re.search(r"quarter|this_week|next_week|XBTUSD", bare) else "Futures_Binance"
     else:
         first = "Binance"
-    n = max([int(x) + 1 for x in re.findall(r"exchanges\[(\d)\]", bare)] + [int(x) for x in re.findall(r"exchanges\.length\s*(?:!==?|<)\s*(\d)", bare)] + [1])
+    n = max([int(x) + 1 for x in re.findall(r"exchanges\[(\d)\]", bare)] + [int(x) for x in re.findall(r"(?:exchanges\.length|len\(exchanges\))\s*(?:!==?|<)\s*(\d)", bare)] + [1])
     return (named if len(named) >= n else [first] * n)[:4] or [first]
 
 
@@ -143,6 +143,29 @@ def account(fills: dict, end_ms, closes: dict) -> np.ndarray:
         px = close[np.clip(np.searchsorted(ends, end_ms, "right") - 1, 0, len(close) - 1)]
         out += np.where(k > 0, np.concatenate([[0.0], cash])[k] + np.concatenate([[0.0], u])[k] * px, 0.0)
     return out
+
+
+def entry(name: str, market: str, mode: str, orders: list, closes: dict, trades: bool, equity: bool) -> dict:
+    """the entry of a run in result.json: orders = [epoch ms, market, signed units, price]"""
+    fills, rows, left = {}, [], {}
+    for t, m, u, px in orders:
+        fills.setdefault(m, []).append((int(t // 1000), u, px, 0.0))
+    for m, f in fills.items():
+        some, rest = round_trips(m, f)
+        rows += some
+        if abs(rest) > 1e-9:
+            left[m] = round(rest, 8)
+    rows.sort(key=lambda q: q[1])
+    q = {"class": name, "status": "ok", "symbol": market, "mode": mode, "trades": len(rows), "orders": len(orders), "net": round(sum(x[5] for x in rows), 6), "deposit": MONEY, "open_at_end": left}
+    if fills:
+        end_ms = closes[market][0]
+        e = MONEY + account(fills, end_ms, closes)
+        q["equity_dd"] = round(float(np.max(np.maximum.accumulate(np.maximum(e, MONEY)) - e)), 6)
+        if equity:
+            q["_equity"] = (pd.to_datetime(end_ms, unit="ms"), e)
+    if trades:
+        q["trade_list"] = rows
+    return q
 
 
 def main():
@@ -200,31 +223,13 @@ def main():
         if r.get("error"):
             results.append({"class": out["strategy"], "status": "error", "symbol": market, "error": r["error"]})
             continue
-        fills = {}
-        for t, m, u, px in r["fills"]:
-            fills.setdefault(m, []).append((int(t // 1000), u, px, 0.0))
-        rows, left = [], {}
-        for m, f in fills.items():
-            some, rest = round_trips(m, f)
-            rows += some
-            if abs(rest) > 1e-9:
-                left[m] = round(rest, 8)
-        rows.sort(key=lambda q: q[1])
-        q = {"class": out["strategy"], "status": "ok", "symbol": market, "mode": mode, "trades": len(rows), "orders": len(r["fills"]), "net": round(sum(x[5] for x in rows), 6), "deposit": MONEY, "open_at_end": left,
-             "grain": grain, "steps": r["steps"], "ended": r["why"], "until": str(pd.Timestamp(int(r["until"]), unit="ms"))}
+        q = entry(out["strategy"], market, mode, r["fills"], closes, args.trades, args.equity)
+        q |= {"grain": grain, "steps": r["steps"], "ended": r["why"], "until": str(pd.Timestamp(int(r["until"]), unit="ms"))}
         q |= {k: r[k] for k in ("asked", "refused", "foreign", "lines") if r.get(k)}
         if r.get("failed"):
-            q["error" if not rows else "stopped_by"] = r["failed"]
-            if not rows:
+            q["error" if not q["trades"] else "stopped_by"] = r["failed"]
+            if not q["trades"]:
                 q["status"] = "error"
-        if fills:
-            end_ms = closes[market][0]
-            e = MONEY + account(fills, end_ms, closes)
-            q["equity_dd"] = round(float(np.max(np.maximum.accumulate(np.maximum(e, MONEY)) - e)), 6)
-            if args.equity:
-                q["_equity"] = (pd.to_datetime(end_ms, unit="ms"), e)
-        if args.trades:
-            q["trade_list"] = rows
         results.append(q)
     for f in [*run_dir.glob("*.f64"), local]:
         f.unlink(missing_ok=True)

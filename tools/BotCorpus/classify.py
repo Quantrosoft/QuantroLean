@@ -230,6 +230,11 @@ RULES = {
         "not": [],
         "kinds": [("template", rx(r"\$\.\w+\s*=\s*function")), ("tool", rx(r"\b(main|onTick)\s*(\(|=)"))],
     },
+    "fmz_python": {      # the same collection, the pages whose source is Python
+        "bot": [rx(r"``` ?python\b|^\s*def\s+main\s*\("), rx(r"^\s*def\s+(main|onTick)\s*\("), rx(r"\.(Buy|Sell|CreateOrder)\s*\(")],
+        "not": [],
+        "kinds": [("tool", rx(r"^\s*def\s+main\s*\("))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
         "not": [],

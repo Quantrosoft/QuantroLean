@@ -411,8 +411,11 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
   the last price, resting ones when a later minute trades beyond their price [RESTING-ORDERS]; futures exchanges know directions
   and contracts [CONTRACTS]. The page's table of arguments gives the program its settings [PAGE-ARGUMENTS]. A program too slow
   for `--time-limit` runs again with longer steps [COARSER], one that needs coins to sell gets a run with some [WITH-STOCK].
-- `jsrun.py` starts Node.js for all three.
-Tests: `tests/PythonShims/test_gekko.py`, `test_zenbot.py`, `test_fmz.py`.
+- `fmz_names.py` and `run_fmz_python.py`: the pages of the same collection whose source is Python, with the same exchanges, fills
+  and arguments, on the clock and in the host of the MetaTrader programs (`simclock.py`, `run_mt5_python.py`); a program too slow
+  for `--time-limit` takes longer steps from then on.
+- `jsrun.py` starts Node.js for the three JavaScript platforms.
+Tests: `tests/PythonShims/test_gekko.py`, `test_zenbot.py`, `test_fmz.py`, `test_fmz_python.py`.
 
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
