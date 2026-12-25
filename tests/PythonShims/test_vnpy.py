@@ -165,6 +165,24 @@ if __name__ == "__main__":
 '''
 
 
+TICKS = """
+from vnpy_ctastrategy import CtaTemplate, TickData
+class Tick(CtaTemplate):
+    minute = None
+    def on_init(self):
+        self.load_bar(3)
+    def on_tick(self, tick: TickData):
+        assert tick.bid_price_1 == tick.ask_price_1 == tick.last_price
+        minute, self.minute = self.minute, tick.datetime.minute
+        if minute == self.minute:
+            return
+        if self.minute == 0 and self.pos == 0:
+            self.buy(tick.last_price + 5, 1)
+        elif self.minute == 30 and self.pos:
+            self.sell(tick.last_price - 5, abs(self.pos))
+"""
+
+
 def check(name, have, want):
     if have != want:
         raise SystemExit(f"FAIL {name}: {have}, expected {want}")
@@ -251,4 +269,10 @@ if __name__ == "__main__":
         for x in w["trade_list"]:
             pnl += x[5]
         check("net", round(pnl, 4), round(w["net"], 4))
+        k = run(tmp, "ticks", TICKS)["results"][0]
+        check("run on ticks", (k["status"], k.get("mode")), ("ok", "four ticks a minute"))
+        second = np.where(c >= o, l, h)     # the tick behind a minute's open
+        i = [j for j in range(len(t)) if t[j] >= start and t[j] // 60 % 60 in (0, 30)]
+        i = i[int(t[i[0]] // 60 % 60 == 30):]
+        check("trades on ticks", [x[:5] for x in k["trade_list"]], [[int(t[a]), int(t[b]), 1, float(second[a]), float(second[b])] for a, b in zip(i[::2], i[1::2])])
     print("PASS")

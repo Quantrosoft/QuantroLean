@@ -30,6 +30,7 @@ stop and the target of a position, the stop counts."""
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import types
 import zoneinfo
 
@@ -64,7 +65,28 @@ def words(name, **values):
     return type(name, (_Words,), values)
 
 
-AssetType = words("AssetType", STOCK="stock", OPTION="option", FUTURE="future", CONT_FUTURE="cont_future", FOREX="forex", CRYPTO="crypto", INDEX="index", CRYPTO_FUTURE="crypto_future",
+class Indicators:
+    """strategy.indicators.rsi(asset, length=14, timestep="day"): pandas_ta's function of that name on the asset's bars, its last value"""
+
+    def __init__(self, strategy):
+        self.strategy = strategy
+
+    def __getattr__(self, name):
+        import pandas_ta
+        call = getattr(pandas_ta, name)     # an AttributeError names what is not there
+
+        def value(asset, length=14, timestep="day", **options):
+            bars = self.strategy.get_historical_prices(asset, 5 * int(length) + 50, timestep)
+            if bars is None or len(bars.df) < length:
+                return None
+            needs = inspect.signature(call).parameters
+            out = call(*(bars.df[k] for k in ("high", "low", "close", "volume") if k in needs), length=int(length), **options)
+            last = None if out is None else out.iloc[-1]
+            return last if last is None or isinstance(last, pd.Series) else float(last)
+        return value
+
+
+AssetType = words("AssetType", PREDICTION_CONTRACT="prediction_contract", STOCK="stock", OPTION="option", FUTURE="future", CONT_FUTURE="cont_future", FOREX="forex", CRYPTO="crypto", INDEX="index", CRYPTO_FUTURE="crypto_future",
                   MULTILEG="multileg")
 
 
@@ -119,8 +141,12 @@ class Bars:
     def get_last_price(self):
         return float(self.df["close"].iloc[-1])
 
-    def get_momentum(self, num_periods=1):
+    def get_momentum(self, num_periods=1, start=None, end=None):
         c = self.df["close"]
+        if start is not None or end is not None:        # the change between two moments
+            zone = lambda at: at if at is None or pd.Timestamp(at).tzinfo else pd.Timestamp(at).tz_localize(c.index.tz)     # noqa: E731
+            c = c.loc[zone(start):zone(end)]
+            return float(c.iloc[-1] / c.iloc[0] - 1) if len(c) else 0.0
         return float(c.iloc[-1] / c.iloc[-1 - num_periods] - 1)
 
     def get_last_dividend(self):
@@ -277,6 +303,7 @@ class Strategy:
         self.sleeptime, self.minutes_before_closing, self.minutes_before_opening, self.minutes_after_closing = sleeptime, minutes_before_closing, minutes_before_opening, minutes_after_closing
         self.quote_asset, self.is_backtesting, self.first_iteration, self.vars = quote_asset or Asset("USD", "forex"), True, True, types.SimpleNamespace()
         self.timezone, self.pytz, self.risk_free_rate, self.logger, self.force_start_immediately = "America/New_York", NY, 0.0, Quiet("logger"), False
+        self.indicators = Indicators(self)
         self.buy_trading_fees, self.sell_trading_fees = list(buy_trading_fees or ()), list(sell_trading_fees or ())
         self._cash, self._units, self._paid, self._open, self._all, self._now, self._series, self._step, self._hours = self.budget, {}, {}, [], [], MARKET.start, {}, 86400, None
         self._fills, self.stamps, self.values, self.worst, self.finished = [], [], [], [], False
@@ -374,6 +401,8 @@ class Strategy:
         return Quote(asset, self.get_last_price(asset, quote))
 
     def get_historical_prices(self, asset, length, timestep="", timeshift=None, quote=None, exchange=None, include_after_hours=True, **named):
+        if isinstance(length, str):     # an author's (asset, "day", 30)
+            length, timestep = timestep, length
         step = seconds_of(timestep) if timestep else (86400 if self._step >= 86400 else 60)
         name = self._market(asset, quote)
         s = self._bars(name, step)
@@ -676,7 +705,6 @@ class Strategy:
                 yield part.tolist()
 
     def _run(self):
-        import inspect
         given = {k: v for k, v in self.parameters.items() if k in inspect.signature(self.initialize).parameters}
         self.initialize(**given)
         self.before_starting_trading()

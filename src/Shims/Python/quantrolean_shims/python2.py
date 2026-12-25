@@ -73,7 +73,11 @@ def called(obj, name, *args):
     """obj.iteritems(), obj.has_key(k): of a dictionary, else the object's own"""
     if name == "has_key":
         return args[0] in obj
+    if name == "decode" and isinstance(obj, str):       # a text of Python 2 is bytes
+        return obj
     own = getattr(obj, name, None)
+    if name == "decode":
+        return own(*args)
     if name == "next":
         return own() if own is not None else next(obj)
     return listed(own(*args) if own is not None and not isinstance(obj, dict) else getattr(obj, OLD[name])(*args))
@@ -102,7 +106,7 @@ class _Tree(ast.NodeTransformer):
         if isinstance(f, ast.Attribute) and not node.keywords:
             if f.attr in ("keys", "values", "items") and not node.args:
                 return self._call(node, "_ql_listed", [node])
-            if (f.attr in OLD or f.attr == "next") and not node.args or f.attr == "has_key" and len(node.args) == 1:
+            if (f.attr in OLD or f.attr == "next") and not node.args or f.attr in ("has_key", "decode") and len(node.args) == 1:
                 return self._call(node, "_ql_called", [f.value, ast.copy_location(ast.Constant(f.attr), node), *node.args])
         return node
 
@@ -117,3 +121,9 @@ def tree(text: str, python2: bool = False) -> ast.Module:
         parsed = ast.parse(text)
     whole = (python2 or bool(MARKS.search(text))) and not FUTURE.search(text)
     return ast.fix_missing_locations(_Tree(whole).visit(parsed))
+
+
+def execute(spec, module, text: str, python2: bool = False) -> None:
+    """spec's file as module, through tree()"""
+    vars(module).update(names())
+    exec(compile(tree(text, python2), spec.origin, "exec"), vars(module))  # noqa: S102 - the corpus file, inside of the sandbox

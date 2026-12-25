@@ -724,6 +724,9 @@ class Order:
     def getInstrument(self):
         return self.instrument
 
+    def getInstrumentTraits(self):
+        return IntegerTraits()
+
     def getState(self):
         return self.state
 
@@ -857,6 +860,9 @@ class Broker:
         return self._cash + sum(q * self._price(i) for i, q in self._shares.items() if q < 0)
 
     getAvailableCash = getCash
+
+    def setUseAdjustedValues(self, *args):      # noqa: N802 - older versions; prices here are adjusted
+        pass
 
     def setCash(self, cash):
         self._cash = float(cash)
@@ -1332,7 +1338,7 @@ class _Technical(types.ModuleType):
     pass
 
 
-NAMES = dict(BacktestingStrategy=BacktestingStrategy, BaseStrategy=BacktestingStrategy, Strategy=BacktestingStrategy, LiveStrategy=BacktestingStrategy, Position=Position, LongPosition=Position,
+NAMES = dict(datetime_aligned=lambda *a, **k: datetime_aligned(*a, **k), BacktestingStrategy=BacktestingStrategy, BaseStrategy=BacktestingStrategy, Strategy=BacktestingStrategy, LiveStrategy=BacktestingStrategy, Position=Position, LongPosition=Position,
              ShortPosition=Position, Order=Order, OrderEvent=OrderEvent, Broker=Broker, BacktestingBroker=Broker, PaperTradingBroker=Broker, NoCommission=NoCommission, FixedPerTrade=FixedPerTrade,
              TradePercentage=TradePercentage, DefaultStrategy=DefaultStrategy, IntegerTraits=IntegerTraits, InstrumentTraits=IntegerTraits, Frequency=Frequency, Bar=Bar, BasicBar=Bar, Bars=Bars,
              Feed=Feed, BarFeed=Feed, BaseBarFeed=Feed, GenericBarFeed=Feed, build_feed=build_feed, SequenceDataSeries=DataSeries, DataSeries=DataSeries, BarDataSeries=BarDataSeries,
@@ -1353,6 +1359,22 @@ PATHS = """pyalgotrade pyalgotrade.strategy pyalgotrade.strategy.position pyalgo
  pyalgotrade.bitstamp.barfeed pyalgotrade.bitcoincharts pyalgotrade.bitcoincharts.barfeed pyalgotrade.barfeed.common pyalgotrade.barfeed.dbfeed pyalgotrade.barfeed.tusharefeed
  pyalgotrade.barfeed.pandasfeed pyalgotrade.technical.hurst pyalgotrade.technical.linebreak pyalgotrade.technical.stochastic pyalgotrade.talibext.indicator_ pyalgotrade.resamplebase
  pyalgotrade.dispatcher pyalgotrade.warninghelpers pyalgotrade.utils.collections pyalgotrade.utils.csvutils pyalgotrade.tools.googlefinance_""".split()
+
+
+def datetime_aligned(ds1, ds2, maxLen=None):        # noqa: N803
+    """two series with the values both have at the same moment"""
+    out = DataSeries(), DataSeries()
+
+    def new(series, at, value):
+        if len(ds1) and len(ds2) and ds1.getDateTimes()[-1] == ds2.getDateTimes()[-1]:
+            for a, b in zip(out, (ds1, ds2)):
+                a.appendWithDateTime(b.getDateTimes()[-1], b[-1])
+    ds1.getNewValueEvent().subscribe(new)
+    if ds2 is not ds1:
+        ds2.getNewValueEvent().subscribe(new)
+    return out
+
+
 NOT_THERE = {"pyalgotrade.utils.stats", "pyalgotrade.utils.dt", "pyalgotrade.logger", "pyalgotrade.marketsession", "pyalgotrade.utils", "pyalgotrade.const"}
 
 

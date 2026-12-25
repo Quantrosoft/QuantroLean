@@ -32,11 +32,15 @@ those [OWN-SETTINGS]. The file runs once as __main__ under the sandbox so that i
 [SESSION-TIME] The strategies were written for exchanges with a clock of their own: bar.datetime is the local time of the market
 without a zone - New York for American indices, metals, oil and currencies, Berlin, London and Tokyo for theirs, UTC for coins.
 
+[TICKS-OF-BARS] A class that sends no order from its bars runs once more as vn.py's backtest on ticks would, with four ticks a
+minute (open, low and high, close) made from the bars, bid and ask at the last price; its result says so in "mode".
+
 Result per class and market: trades (each sale closes the oldest purchase first), net in points of the market, the equity
 drawdown at the worst price of each minute. --trades: [entry UTC, exit UTC, units, entry, exit, gross, market, side, 0.0, orders]."""
 from __future__ import annotations
 
 import argparse
+import builtins
 import calendar
 import datetime as dt
 import importlib.util
@@ -60,7 +64,7 @@ os.environ["TQDM_DISABLE"] = "1"
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import sandbox, vnpy_names  # noqa: E402
+from quantrolean_shims import python2, sandbox, vnpy_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
@@ -124,12 +128,28 @@ def leaves(mod) -> list:
     return [c for c in own if not any(o is not c and issubclass(o, c) for o in own)] or own
 
 
-def run_class(cls, market: Market) -> dict:
+def on_ticks(cls) -> bool:
+    """the class has a tick handler of its own"""
+    return any(n in vars(k) for k in cls.__mro__ if k not in vnpy_names.OWN and k is not object for n in ("on_tick", "onTick"))
+
+
+def run_both(cls, market: Market) -> dict:
+    """[TICKS-OF-BARS] a class that sends no order from its bars gets its ticks"""
+    out = run_class(cls, market)
+    if out["status"] == "ok" and not out["orders"] and on_ticks(cls):
+        again = run_class(cls, market, ticks=True)
+        if again["status"] == "ok" and again["orders"]:
+            return dict(again, mode="four ticks a minute")
+        out["on_ticks"] = again.get("error") or "no order"
+    return out
+
+
+def run_class(cls, market: Market, ticks=False) -> dict:
     t0 = time.time()
     setting = vnpy_names.ASKED.get(cls.__name__, {})
     out = {"class": cls.__name__, "symbol": market.name, "period": "1m", "setting": setting}
     engine = vnpy_names.Engine(f"{market.name}.LOCAL", market.tick, *market.lists, market.begin)
-    engine.keeps_pos = not OWN_POS.search(TEXT[0])
+    engine.keeps_pos, engine.ticks = not OWN_POS.search(TEXT[0]), ticks
     try:
         seed_draws()    # [SEEDED-DRAWS]
         with warnings.catch_warnings():
@@ -163,6 +183,8 @@ def main():
     utf8_output()
     os.environ["TEMP"] = os.environ["TMP"] = run_dir
     text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
+    builtins.reload = lambda module: module      # Python 2: reload(sys); sys.setdefaultencoding("utf-8")
+    sys.setdefaultencoding = lambda name: None
     TEXT[0] = text
     os.chdir(run_dir)
     import talib  # noqa: F401 - before the sandbox
@@ -194,7 +216,7 @@ def main():
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            spec.loader.exec_module(mod)
+            python2.execute(spec, mod, Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), "python2" in (steps or ()))      # [PAGE-PYTHON2]
     except BaseException as e:  # noqa: BLE001 - what follows the classes may fail
         if isinstance(e, KeyboardInterrupt):
             raise
@@ -204,7 +226,7 @@ def main():
     classes = leaves(mod)
     out["classes_found"], out["placeholder_modules"] = [c.__name__ for c in classes], finder.used
     if classes:
-        out["results"] = [run_class(c, m) for c in classes[:ARGS.max_classes] for m in markets]
+        out["results"] = [run_both(c, m) for c in classes[:ARGS.max_classes] for m in markets]
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
     elif "main_error" in out:
         out["error"] = out["main_error"]

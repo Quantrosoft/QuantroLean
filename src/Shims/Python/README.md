@@ -367,7 +367,8 @@ import paths, written after the public documentation:
 - `quantrolean_shims/run_vnpy.py` (`vnpy_names.py`): vn.py CTA strategies of all versions (`vnpy_ctastrategy`,
   `vnpy.app.cta_strategy`, `vnpy.trader.app.ctaStrategy` with its camelCase names) and of copies of vn.py under other package
   names [FORKS], on the one-minute bars of `--markets`, with vn.py's rules for limit and stop orders on bars [VNPY-FILLS],
-  the exchange's local time [SESSION-TIME] and the settings the file's own backtest gives its class [OWN-SETTINGS].
+  the exchange's local time [SESSION-TIME] and the settings the file's own backtest gives its class [OWN-SETTINGS]. A class that
+  sends no order from its bars runs once more on four ticks a minute made from them [TICKS-OF-BARS].
 - `quantrolean_shims/run_pyalgotrade.py` (`pyalgotrade_names.py`): PyAlgoTrade strategies on the bars of the instruments their
   feeds name; day orders end with the next daily bar [ONE-DAY-ORDERS], a market above 500 is handed out divided by a power of
   ten [SHARE-PRICES], a text that compares a series' None as Python 2 did runs again in that order [NONE-FIRST].

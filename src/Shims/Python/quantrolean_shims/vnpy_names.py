@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import ast
 import bisect
+import collections
+import copy
 import datetime as dt
 import enum
 import os
@@ -46,13 +48,18 @@ import numpy as np
 from quantrolean_shims.quiet import Quiet, module
 
 
+class Word(str):
+    """an exchange, a constant only a copy of vn.py has"""
+    value = name = property(str)
+
+
 class _Open(enum.EnumMeta):
     """a constant only a copy of vn.py has is its own name"""
 
     def __getattr__(cls, name):
         if name.startswith("_") or not name.isupper():
             raise AttributeError(name)
-        return types.SimpleNamespace(value=name, name=name)
+        return Word(name)
 
 
 class Text(str, enum.Enum, metaclass=_Open):
@@ -78,10 +85,10 @@ class _Exchanges(type):
     def __getattr__(cls, name):
         if name.startswith("_"):
             raise AttributeError(name)
-        return types.SimpleNamespace(value=name, name=name)
+        return Word(name)
 
     def __call__(cls, name="LOCAL"):
-        return types.SimpleNamespace(value=str(name), name=str(name))
+        return Word(str(name))
 
 
 class Exchange(metaclass=_Exchanges):
@@ -94,7 +101,7 @@ def _both(slot: str) -> property:
 
 class Data:
     """a bar, a tick, an order, a trade: what was not set answers with nothing"""
-    symbol, exchange, gateway_name, interval = "", None, "BACKTESTING", None
+    symbol, exchange, gateway_name, interval = "", Word("LOCAL"), "BACKTESTING", None
     volume = turnover = open_interest = 0.0
 
     def __init__(self, **values):
@@ -146,7 +153,12 @@ class BarData(Data):
 
 
 class TickData(BarData):
-    pass
+    last_price = pre_close = limit_up = limit_down = last_volume = 0.0
+    lastPrice, preClosePrice, upperLimit, lowerLimit, lastVolume = _both("last_price"), _both("pre_close"), _both("limit_up"), _both("limit_down"), _both("last_volume")
+    openPrice, highPrice, lowPrice = _both("open_price"), _both("high_price"), _both("low_price")
+    bid_price_1 = ask_price_1 = bidPrice1 = askPrice1 = property(lambda self: self.last_price)
+    bid_volume_1 = ask_volume_1 = bidVolume1 = askVolume1 = 1.0
+    name = property(lambda self: self.symbol)
 
 
 class OrderData(Data):
@@ -175,6 +187,9 @@ class TradeData(Data):
 
 
 class StopOrder(Data):
+    def is_active(self):
+        return self.status == StopOrderStatus.WAITING
+
     price = 0.0
     direction = offset = datetime = None
     stop_orderid, strategy_name = "", ""
@@ -223,6 +238,13 @@ class BarGenerator:
         self.daily_end, self.interval_count = daily_end, 0
         self.on_day_bar = old.get("onDayBar") or old.get("on_day_bar") or old.get("on_daily_bar")     # beside the window's bars, where the date changes
         self.bar = self.window_bar = self.hour_bar = self.daily_bar = self.last_bar = self.last_tick = None
+        self.more = []
+
+    def updateWithMinuteBar(self, bar):     # noqa: N802
+        self.update_bar(bar)
+
+    def requireXMinBar(self, minutes, call):        # noqa: N802 - of a copy: any number of windows
+        self.more.append(BarGenerator(None, minutes, call))
 
     xmin, onBar, onXminBar, xminBar = _both("window"), _both("on_bar"), _both("on_window_bar"), _both("window_bar")
 
@@ -231,7 +253,10 @@ class BarGenerator:
             return
         at = tick.datetime.replace(second=0, microsecond=0)
         if self.bar is not None and self.bar.datetime != at:
-            self.on_bar(self.bar)
+            for g in self.more:
+                g.update_bar(self.bar)
+            if self.on_bar:
+                self.on_bar(self.bar)
             self.bar = None
         if self.bar is None:
             self.bar = BarData(symbol=tick.symbol, exchange=tick.exchange, datetime=at, open_price=tick.last_price, high_price=tick.last_price, low_price=tick.last_price,
@@ -239,9 +264,13 @@ class BarGenerator:
         else:
             self.bar.high_price, self.bar.low_price = max(self.bar.high_price, tick.last_price), min(self.bar.low_price, tick.last_price)
             self.bar.close_price = tick.last_price
+        if self.last_tick is not None:
+            self.bar.volume += max(tick.volume - self.last_tick.volume, 0)
         self.last_tick = tick
 
     def update_bar(self, bar):
+        for g in self.more:
+            g.update_bar(bar)
         i = self.interval
         if self.on_day_bar:
             self._day(bar, self.on_day_bar)
@@ -321,8 +350,11 @@ class ArrayManager:
         self.count, self.size, self.inited = 0, size, False
         for name in ("open", "high", "low", "close", "volume", "turnover", "open_interest"):
             setattr(self, name + "_array", np.zeros(size))
+        self.time_array = np.full(size, dt.datetime(1970, 1, 1), object)
 
     def update_bar(self, bar):
+        self.time_array[:-1] = self.time_array[1:]
+        self.time_array[-1] = bar.datetime
         self.count += 1
         if not self.inited and self.count >= self.size:
             self.inited = True
@@ -332,6 +364,13 @@ class ArrayManager:
             a[-1] = v
 
     updateBar = update_bar
+    date = property(lambda self: np.array([x.strftime("%Y%m%d") for x in self.time_array], object))
+
+    def get_dataframe(self):        # of a copy
+        import pandas as pd
+        n = min(self.count, self.size)
+        return pd.DataFrame({k: getattr(self, k + "_array")[-n:].copy() for k in ("open", "high", "low", "close", "volume")}, index=pd.DatetimeIndex(self.time_array[-n:], name="datetime"))
+
     open = openArray = property(lambda self: self.open_array)
     high = highArray = property(lambda self: self.high_array)
     low = lowArray = property(lambda self: self.low_array)
@@ -348,22 +387,46 @@ class ArrayManager:
         mid, atr = self.sma(n, array=array), self.atr(n, array=array)
         return mid + atr * dev, mid - atr * dev
 
+    def ma(self, n, array=False):       # of a copy, like kd
+        return self.sma(n, array=array)
+
+    def kd(self, n, k, d, array=False):
+        out = talib.STOCH(self.high_array, self.low_array, self.close_array, int(n), int(k), 0, int(d), 0)
+        return out if array else tuple(float(v[-1]) for v in out)
+
     def donchian(self, n, array=False):
         import talib
         up, down = talib.MAX(self.high_array, n), talib.MIN(self.low_array, n)
         return (up, down) if array else (up[-1], down[-1])
 
 
+class DailyArrayManager(ArrayManager):
+    """of a copy: the arrays hold days, the last one the day so far"""
+
+    def update_bar(self, bar):
+        if self.count and self.time_array[-1].date() == bar.datetime.date():
+            self.high_array[-1], self.low_array[-1] = max(self.high_array[-1], bar.high_price), min(self.low_array[-1], bar.low_price)
+            self.close_array[-1] = bar.close_price
+            self.volume_array[-1] += bar.volume
+        else:
+            super().update_bar(bar)
+
+    updateBar = update_bar
+
+
 def _indicator(name: str, inputs: tuple, options: tuple):
     """am.rsi(14), am.rsi(14, array=True), am.macd(12, 26, 9)"""
     def f(self, *args, array=False, **named):
         import talib
+        source = inputs
+        if args and isinstance(args[0], str):       # a copy names the series first: am.sma("c", 5)
+            source, args = tuple({"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"}.get(args[0][:1].lower(), i) for i in inputs[:1]) + inputs[1:], args[1:]
         if len(args) > len(options):
             args, array = args[:len(options)], args[len(options)]
         given = dict(zip(options, args))
         given.update({{"n": options[0] if options else "n"}.get(k, k): v for k, v in named.items()})
         given = {k: (float(v) if k.startswith("nbdev") or k in ("acceleration", "maximum") else v if k.endswith("matype") else int(v)) for k, v in given.items()}
-        out = getattr(talib, name.upper())(*(getattr(self, i + "_array") for i in inputs), **given)
+        out = getattr(talib, name.upper())(*(getattr(self, i + "_array") for i in source), **given)
         if array:
             return out
         return tuple(x[-1] for x in out) if isinstance(out, tuple) else out[-1]
@@ -391,7 +454,8 @@ class CtaTemplate:
     varList: list = []
     syncList: list = []
     className = "CtaTemplate"
-    productClass = currency = ""
+    productClass = currency = shortSymbol = ""
+    vol_Size: list = []         # of a copy: sizes by market
 
     def __init__(self, cta_engine=None, strategy_name="", vt_symbol="", setting=None):
         if isinstance(strategy_name, dict) or strategy_name is None:         # version 1: (ctaEngine, setting)
@@ -401,6 +465,9 @@ class CtaTemplate:
         self.cta_engine, self.strategy_name, self.vt_symbol = cta_engine, strategy_name, vt_symbol or getattr(cta_engine, "vt_symbol", "")
         self.inited = self.trading = False
         self.pos = 0
+        self.symbolList = [self.vt_symbol]      # [SYMBOL-LISTS] a copy whose strategies hold a list of markets: here always the one
+        self._bars = []
+        self.posDict, self.eveningDict, self.uncompletedOrders = (collections.defaultdict(int) for _ in range(3))
         self.variables = ["inited", "trading", "pos"] + list(self.variables)
         self.update_setting(setting or {})
 
@@ -420,8 +487,62 @@ class CtaTemplate:
 
     def update_setting(self, setting):
         for name in list(self.parameters) + list(self.paramList):
-            if name in setting:
+            if name in setting and name != "symbolList":
                 setattr(self, name, setting[name])
+
+    setParam = update_setting       # noqa: N815 - of a copy
+
+    def generateBarDict(self, on_bar, minutes=0, on_minutes=None, size=100, *more, **named):       # noqa: N802 - [SYMBOL-LISTS]
+        n = str(minutes or "")
+        setattr(self, f"bg{n}Dict", {s: BarGenerator(on_bar, minutes, on_minutes) for s in self.symbolList})
+        setattr(self, f"am{n}Dict", {s: ArrayManager(size) for s in self.symbolList})
+
+    def generateHFBar(self, *args, **named):       # noqa: N802 - bars of seconds
+        self.hfDict = {s: BarGenerator(self.on_bar) for s in self.symbolList}
+
+    def setArrayManagerSize(self, size):       # noqa: N802 - [FRAMES] "5m", "1h", "1d" and a method on5MinBar the engine calls by its name
+        self.array_size = int(size)
+
+    def registerOnBar(self, symbol, frame, call=None, *more):       # noqa: N802 - [FRAMES]
+        n = int(re.sub(r"[^0-9]", "", str(frame)) or 1) * {"m": 1, "h": 60, "d": 1440}.get(str(frame)[-1:].lower(), 1)
+        frames = self.__dict__.setdefault("frames", {})
+        if frame not in frames:
+            am, state = ArrayManager(getattr(self, "array_size", 100)), [None, None]
+            frames[frame] = am, state, n, [], str(frame)
+        if call is not None:
+            frames[frame][3].append(call)
+
+    def getArrayManager(self, symbol, frame):       # noqa: N802 - [FRAMES]
+        self.registerOnBar(symbol, frame)
+        return self.frames[frame][0]
+
+    def _frames(self, bar):
+        """[FRAMES] a bar of n minutes ends with the first minute of the next one"""
+        own = {n: getattr(self, f"on{n}MinBar") for n in (1, 5, 15, 30, 60) if hasattr(self, f"on{n}MinBar")}
+        for n in own:
+            if not any(f[2] == n for f in self.__dict__.setdefault("frames", {}).values()):
+                self.registerOnBar(self.vt_symbol, f"{n}m")
+        done = []
+        for am, state, n, calls, _ in self.frames.values():
+            at = int(bar.datetime.replace(tzinfo=None).timestamp() // (60 * n)) if n < 1440 else bar.datetime.date()
+            if state[0] == at:
+                b = state[1]
+                b.high_price, b.low_price, b.close_price = max(b.high_price, bar.high_price), min(b.low_price, bar.low_price), bar.close_price
+                b.volume += bar.volume
+                continue
+            if state[0] is not None:
+                am.update_bar(state[1])
+                done.append((n, state[1], calls))
+            state[:] = at, copy.copy(bar)
+        for n, b, calls in sorted(done, key=lambda x: -x[0]):
+            for call in calls or [own[n]] * (n in own):
+                call(b)
+
+    def initBacktesingData(self):       # noqa: N802 - the copy's spelling
+        self.load_bar(20)
+
+    def loadHistoryBar(self, *args, **named):       # noqa: N802 - from the exchange, live
+        return []
 
     @classmethod
     def get_class_parameters(cls):
@@ -456,15 +577,30 @@ class CtaTemplate:
         return self._send(Direction.LONG, Offset.CLOSE, *args, **named)
 
     def _send(self, direction, offset, *args, **named):
-        """(price, volume, stop=False, lock, net), in a dialect (pair, exchange, price, volume, stop) with a list of (number, order) for answer"""
-        dialect = len(args) > 1 and isinstance(args[0], str) and not args[0].replace(".", "", 1).isdigit()
-        given = dict(zip(("price", "volume", "stop", "lock", "net"), args[2:] if dialect else args))
+        """(price, volume, stop=False, lock, net), in one dialect with the market in front, in another (pair, exchange, price, volume, stop) with a list
+        of (number, order) for answer"""
+        lead = next((i for i, a in enumerate(args[:3]) if not isinstance(a, str) or a.replace(".", "", 1).isdigit()), 0)
+        dialect = lead == 2
+        given = dict(zip(("price", "volume", "stop", "lock", "net"), args[lead:]))
         given.update({k: v for k, v in named.items() if k in ("price", "volume", "stop", "lock", "net")})
         names = self.send_order(direction, offset, given["price"], given["volume"], bool(given.get("stop", False)), given.get("lock", False), given.get("net", False))
         engine = self.cta_engine
         return [(n, engine.limits.get(n) or engine.stops[n]) for n in names] if dialect else names
 
-    def send_order(self, direction, offset, price, volume, stop=False, lock=False, net=False):
+    def send_order(self, *args, stop=False, lock=False, net=False, **named):
+        """(direction, offset, price, volume, stop, lock, net); a copy puts (symbol, exchange) in front"""
+        names = "direction", "offset", "price", "volume", "stop", "lock", "net"
+        long = {str(Direction.LONG), "LONG", "long", "buy", "BUY"}
+        sides = long | {str(Direction.SHORT), "SHORT", "short", "sell", "SELL"}
+        lead = next((i for i, a in enumerate(args[:3]) if str(getattr(a, "value", a)) in sides), 0)
+        given = {"stop": stop, "lock": lock, "net": net, **named, **dict(zip(names, args[lead:]))}
+        direction = Direction.LONG if str(getattr(given["direction"], "value", given["direction"])) in long else Direction.SHORT
+        offset = given["offset"]
+        if not isinstance(offset, Offset):
+            offset = Offset.OPEN if str(getattr(offset, "value", offset)).upper() in ("OPEN", str(Offset.OPEN)) else Offset.CLOSE
+        return self._to_engine(direction, offset, given["price"], given["volume"], given["stop"])
+
+    def _to_engine(self, direction, offset, price, volume, stop):
         return self.cta_engine.send_order(self, direction, offset, price, volume, bool(stop)) if self.trading else []
 
     def sendOrder(self, kind, price, volume, stop=False):       # noqa: N802 - version 1
@@ -509,7 +645,7 @@ class CtaTemplate:
     def put_event(self, *args):
         pass
 
-    putEvent = put_timer_event = send_email = sync_data = saveSyncData = put_event
+    putEvent = put_timer_event = mail = send_email = sync_data = saveSyncData = put_event
 
 
 class CtaSignal:
@@ -592,6 +728,9 @@ class Settings(dict):
         super().__init__(given)
         self.symbol = symbol
 
+    def __bool__(self):     # "if setting:" - a strategy is added with its settings
+        return True
+
     def __missing__(self, name):
         if str(name).lower() in ("symbol", "vtsymbol", "vt_symbol", "symbol_pair"):
             return self.symbol
@@ -624,6 +763,7 @@ class Engine:
     """[VNPY-FILLS] one strategy on one market's minute bars; orders from bar number `begin` on, before it the days load_bar asks for"""
     capital, size, rate, slippage, mode = 1_000_000, 1, 0.0, 0.0, BacktestingMode.BAR
     keeps_pos = True        # False: the strategy adds up its position itself
+    ticks = False           # [TICKS-OF-BARS]
 
     def __init__(self, vt_symbol: str, pricetick: float, times, o, h, l, c, v, begin=0):
         self.main_engine = self.mainEngine = Main(self)
@@ -692,13 +832,15 @@ class Engine:
             strategy.pos += sign * order.volume
             if strategy.pos == int(strategy.pos):
                 strategy.pos = int(strategy.pos)
+        side = "_LONG" if (sign > 0) == (order.offset == Offset.OPEN) else "_SHORT"
+        strategy.posDict[self.vt_symbol + side] += order.volume if order.offset == Offset.OPEN else -order.volume
         self.fills.append((self.i, sign * order.volume, price))
         self.trades[trade.vt_tradeid] = trade
         self.told["trade"](trade)
 
-    def _cross(self, strategy):
+    def _cross(self, strategy, price=None):
         i = self.i
-        o, h, l = self.o[i], self.h[i], self.l[i]
+        o, h, l = (self.o[i], self.h[i], self.l[i]) if price is None else (price, price, price)
         for name, order in list(self.limits.items()):
             long = order.direction == Direction.LONG
             if name in self.limits and (order.price >= l if long else order.price <= h):
@@ -718,6 +860,33 @@ class Engine:
         return BarData(symbol=self.vt_symbol.split(".")[0], datetime=self.t[i], open_price=self.o[i], high_price=self.h[i], low_price=self.l[i], close_price=self.c[i], volume=self.v[i],
                        interval=Interval.MINUTE)
 
+    def _ticks(self, s, i, stop_at) -> int:
+        """[TICKS-OF-BARS] a minute as open, low, high, close (falling: open, high, low, close), bid and ask at that price; orders fill as vn.py's
+        backtest on ticks does, before the strategy sees the tick"""
+        symbol, step = self.vt_symbol.split(".")[0], dt.timedelta(seconds=19)
+        on_tick = next(getattr(s, n) for n in ("on_tick", "onTick") if any(n in vars(k) for k in type(s).__mro__ if k not in OWN and k is not object))
+        timer, day, high, low, volume = getattr(s, "on_timer", None), None, 0.0, 0.0, 0.0
+        first = before = self.o[i] if i < len(self.t) else 0.0
+        while i < len(self.t):
+            self.i, at, o, h, l, c = i, self.t[i], self.o[i], self.h[i], self.l[i], self.c[i]
+            if at.date() != day:
+                day, first, high, low, volume, before = at.date(), o, o, o, 0.0, self.c[i - 1] if i else o
+            high, low = max(high, h), min(low, l)
+            for price in (o, l, h, c) if c >= o else (o, h, l, c):
+                self.now = at
+                volume += self.v[i] / 4
+                if self.limits or self.stops:
+                    self._cross(s, price)
+                on_tick(TickData(symbol=symbol, datetime=at, last_price=price, volume=volume, last_volume=self.v[i] / 4, open_price=first, high_price=high, low_price=low, pre_close=before,
+                                 limit_up=before * 1.1, limit_down=before * 0.9))
+                if timer:
+                    timer()
+                at += step
+            i += 1
+            if not i % 50 and stop_at():
+                break
+        return i
+
     def run(self, cls, setting: dict, stop_at=lambda: False) -> None:
         import inspect
         base = next(b for b in cls.__mro__ if b in OWN)
@@ -728,12 +897,19 @@ class Engine:
         given = Settings(setting, self.vt_symbol)
         s = cls(self, given) if most <= 2 else cls(self, cls.__name__, given) if most == 3 else cls(self, cls.__name__, self.vt_symbol, given)
         for name in setting:
-            if hasattr(s, name):
+            if hasattr(s, name) and name != "symbolList":
                 setattr(s, name, setting[name])
         call = {n: getattr(s, camel if old(n, camel) else n) for n, camel in (("on_init", "onInit"), ("on_start", "onStart"), ("on_stop", "onStop"), ("on_bar", "onBar"), ("on_order", "onOrder"),
                                                                               ("on_trade", "onTrade"), ("on_stop_order", "onStopOrder"))}
         self.told = {"order": call["on_order"], "trade": call["on_trade"], "stop_order": call["on_stop_order"]}
         self.strategy = s
+        if hasattr(s, "prepare_data") or "registerOnBar" in "".join(n for k in cls.__mro__ if k not in OWN for f in vars(k).values() if hasattr(f, "__code__") for n in f.__code__.co_names):
+            plain = call["on_bar"]      # [FRAMES]
+
+            def call_both(bar):
+                plain(bar)
+                s._frames(bar)
+            call["on_bar"] = call_both
         call["on_init"]()
         feed, n = self.callback or call["on_bar"], len(self.t)
         i = bisect.bisect_left(self.t, self.t[min(self.begin, n - 1)] - dt.timedelta(days=self.days)) if self.days else self.begin
@@ -745,7 +921,9 @@ class Engine:
         call["on_start"]()
         s.trading = True
         on_bar = call["on_bar"]
-        while i < n:
+        if self.ticks:
+            i = self._ticks(s, i, stop_at)
+        while i < n and not self.ticks:
             self.i, self.now = i, self.t[i]
             if self.limits or self.stops:
                 self._cross(s)
@@ -764,14 +942,14 @@ class Names(list):
         return hash(tuple(self))
 
 
-CONSTANTS = {"EMPTY_STRING": "", "EMPTY_UNICODE": "", "EMPTY_INT": 0, "EMPTY_FLOAT": 0.0, "DIRECTION_LONG": Direction.LONG, "DIRECTION_SHORT": Direction.SHORT, "DIRECTION_NET": Direction.NET,
+CONSTANTS = {**{n: [] for n in ("NIGHT_MARKET_SQ1", "NIGHT_MARKET_SQ2", "NIGHT_MARKET_SQ3", "NIGHT_MARKET_ZZ", "NIGHT_MARKET_DL", "MARKET_DAY_ONLY")}, **{"PRICETYPE_" + n: n for n in ("LIMITPRICE", "MARKETPRICE", "FAK", "FOK")}, "STATUS_UNKNOWN": "unknown", "UNKNOWN_STAGE": 0, "EMPTY_STRING": "", "EMPTY_UNICODE": "", "EMPTY_INT": 0, "EMPTY_FLOAT": 0.0, "DIRECTION_LONG": Direction.LONG, "DIRECTION_SHORT": Direction.SHORT, "DIRECTION_NET": Direction.NET,
              "OFFSET_OPEN": Offset.OPEN, "OFFSET_CLOSE": Offset.CLOSE, "OFFSET_CLOSETODAY": Offset.CLOSETODAY, "OFFSET_CLOSEYESTERDAY": Offset.CLOSEYESTERDAY, "OFFSET_NONE": Offset.NONE,
              "STATUS_NOTTRADED": Status.NOTTRADED, "STATUS_PARTTRADED": Status.PARTTRADED, "STATUS_ALLTRADED": Status.ALLTRADED, "STATUS_CANCELLED": Status.CANCELLED,
              "STATUS_REJECTED": Status.REJECTED, "CTAORDER_BUY": "\u4e70\u5f00", "CTAORDER_SELL": "\u5356\u5e73", "CTAORDER_SHORT": "\u5356\u5f00", "CTAORDER_COVER": "\u4e70\u5e73",
              "STOPORDERPREFIX": "STOP", "STOPORDER_PREFIX": "STOP", "STOPORDER_WAITING": StopOrderStatus.WAITING, "STOPORDER_CANCELLED": StopOrderStatus.CANCELLED,
              "STOPORDER_TRIGGERED": StopOrderStatus.TRIGGERED, "ENGINETYPE_BACKTESTING": "backtesting", "ENGINETYPE_TRADING": "trading",
              "TICK_DB_NAME": "", "MINUTE_DB_NAME": "", "DAILY_DB_NAME": "", "INTERVAL_1M": "1m"}
-NAMES = dict(CONSTANTS, CtaTemplate=CtaTemplate, CtaSignal=CtaSignal, TargetPosTemplate=TargetPosTemplate, BarGenerator=BarGenerator, ArrayManager=ArrayManager, BarManager=BarGenerator,
+NAMES = dict(CONSTANTS, CtaTemplate=CtaTemplate, ArrayManager2=ArrayManager, DailyArrayManager=DailyArrayManager, CtaSignal=CtaSignal, TargetPosTemplate=TargetPosTemplate, BarGenerator=BarGenerator, ArrayManager=ArrayManager, BarManager=BarGenerator,
              StopOrder=StopOrder, TickData=TickData, BarData=BarData, TradeData=TradeData, OrderData=OrderData, VtBarData=BarData, VtTickData=TickData, VtOrderData=OrderData,
              VtTradeData=TradeData, ContractData=Data, VtContractData=Data, AccountData=Data, VtAccountData=Data, PositionData=Data, VtPositionData=Data, SubscribeRequest=Data,
              OrderRequest=Data, CancelRequest=Data, HistoryRequest=Data, VtOrderReq=Data, VtCancelOrderReq=Data, VtSubscribeReq=Data, CtaBarData=BarData, CtaTickData=TickData, Direction=Direction, Offset=Offset, Status=Status, OrderType=OrderType, Interval=Interval, Exchange=Exchange,
@@ -811,6 +989,11 @@ def forks(texts, folder, package="") -> list:
                 name = ".".join(own[:len(own) - n.level + 1] + ([name] if name else []))
             if name in PATHS or name in out or name.split(".")[0] in ("quantrolean_shims", "talib"):
                 continue
+            other = {a.name: a.name for a in n.names if a.name.endswith("CtaTemplate") and a.name not in NAMES and not _own_module(folder, name, package)}
+            if other:       # LKCtaTemplate: a copy's own name for the template
+                NAMES.update(dict.fromkeys(other, CtaTemplate))
+                out[name] = None
+                continue
             tail = "." in name and name.rpartition(".")[2] in ALONE or "." in name and any(("." + name).endswith("." + p.split(".", 1)[1]) or p.endswith("." + name) for p in PATHS if p.count(".") > 1)
             if tail or MARKS & {a.name for a in n.names} and not _own_module(folder, name, package):
                 out[name] = None
@@ -830,7 +1013,10 @@ def _own_module(folder, name, package) -> bool:
         path = os.path.join(folder, *parts) + end
         if os.path.isfile(path):
             with open(path, encoding="utf-8-sig", errors="replace") as f:
-                return not re.search(r"^(?:class|def)\s+(" + "|".join(sorted(MARKS)) + r")\b", f.read(), re.M)
+                text = f.read()
+            if end != ".py" and any(m in text for m in MARKS | {"CtaTemplate"}):      # it hands the framework's names on
+                return False
+            return not re.search(r"^(?:class|def)\s+(" + "|".join(sorted(MARKS)) + r")\b", text, re.M)
     return False
 
 

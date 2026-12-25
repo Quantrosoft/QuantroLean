@@ -42,6 +42,7 @@ import inspect
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -58,7 +59,7 @@ os.environ["TQDM_DISABLE"] = "1"
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import clients, oneprocess, sandbox  # noqa: E402
+from quantrolean_shims import clients, oneprocess, python2, sandbox  # noqa: E402
 from quantrolean_shims import pyalgotrade_names as names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.driver import known_value  # noqa: E402
@@ -102,6 +103,9 @@ def source(bars: BarSource, tf: str | None):
 MARKETS: dict = {}      # an instrument's name -> the market that stands for it
 
 
+FILL = re.compile("feed|instrument|symbol|ticker|money|cash", re.I)
+
+
 def first_value(name: str, main: str):
     """what a constructor's argument without a default gets, by its name"""
     low = name.lower()
@@ -120,8 +124,9 @@ def build(cls, main: str) -> tuple:
     """(the strategy, what was filled in)"""
     feed, given, filled = names.Feed(), {}, {}
     for p in list(inspect.signature(cls.__init__).parameters.values())[1:]:
-        if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) or p.default is not p.empty:
-            continue
+        if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) or p.default is not p.empty and not (
+                p.default is None and FILL.search(p.name) or type(p.default) in (str, int) and not p.default and (FILL.search(p.name) or "period" in p.name.lower())):
+            continue        # instrument="", shortPeriod=0 are no values to trade with
         given[p.name] = feed if "feed" in p.name.lower() else first_value(p.name, main)
         if given[p.name] is not feed:
             filled[p.name] = given[p.name]
@@ -239,7 +244,7 @@ def main():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
-            spec.loader.exec_module(mod)
+            python2.execute(spec, mod, Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), "python2" in (steps or ()))      # [PAGE-PYTHON2]
             if not names.RUNS and callable(getattr(mod, "main", None)):
                 mod.main()
         except BaseException as e:  # noqa: BLE001 - every failure is a result
