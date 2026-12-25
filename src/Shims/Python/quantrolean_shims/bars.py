@@ -51,6 +51,9 @@ MARKET_NAMES = {
     "UK100": "^FTSE FTSE", "JPN225": "^N225 N225 NIKKEI", "AUS200": "^AXJO AXJO",
     "XAUUSD": "GC GC=F MGC=F GOLD GLD IAU", "XAGUSD": "SI SI=F SILVER SLV", "SPOTCRUDE": "CL CL=F MCL=F WTI USOIL USO XTIUSD",
     "SPOTBRENT": "BZ=F BRENT UKOIL XBRUSD", "NATGAS": "NG NG=F XNGUSD UNG", "META": "FB"}
+# [FORMER-NAMES] a share under the ticker it had before: asked of a price source, not looked for in the name of a file
+FORMER_NAMES = dict(x.split("=") for x in ("AAXN=AXON BLL=BALL PCLN=BKNG BHGE=BKR CBG=CBRE ABC=COR FLT=CPAY DWDP=DD HCP=DOC PEAK=DOC RE=EG ANTM=ELV FI=FISV SYMC=GEN "
+                                           "NLOK=GEN TMK=GL ARNC=HWM GDI=IR JEC=J HRS=LHX CBS=PARA VIAC=PARA UTX=RTX PKI=RVTY BBT=TFC HCN=WELL WLTW=WTW SQ=XYZ").split())
 COINS = ("BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "LTCUSD", "DOGEUSD", "DOTUSD", "AVAXUSD", "BCHUSD", "BNBUSD", "ADAUSD", "LINKUSD")
 OTHER_NAMES = {name: sym for sym, names in MARKET_NAMES.items() for name in names.split()}
 
@@ -76,7 +79,7 @@ def market_name(name: str, available) -> str | None:
     up = name.strip().upper()
     if up.endswith("=X"):
         up = up[:-2] if len(up) > 5 else "USD" + up[:-2]
-    sym = OTHER_NAMES.get(up, up)
+    sym = OTHER_NAMES.get(up) or (up if up in available else FORMER_NAMES.get(up, up))
     return sym if sym in available else None
 
 

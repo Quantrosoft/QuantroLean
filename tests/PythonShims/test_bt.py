@@ -26,6 +26,7 @@ import math
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -212,18 +213,27 @@ def worker():
         for k in p:
             v = p[k].to_numpy()
             np.savez(t / "bars" / f"{k}_1d.npz", time=(p.index.astype("int64") // 10 ** 9).to_numpy(), o=v, h=v * 1.001, l=v * 0.999, c=v, v=v * 0 + 1000)
+        RUN = "s = bt.Strategy('m', [bt.algos.RunMonthly(), bt.algos.SelectAll(), bt.algos.WeighEqually(), bt.algos.Rebalance()])\nbt.run(bt.Backtest(s, data))\n"
         body = {"plain": "import bt\ndata = bt.get('spy,agg', start='2019-03-01')\ns = bt.Strategy('x', [bt.algos.RunMonthly(), bt.algos.SelectAll(), bt.algos.WeighEqually(), bt.algos.Rebalance()])\n"
                          "r = bt.run(bt.Backtest(s, data))\nr.display()\nr.plot()\nprint(r.get_security_weights().tail())\n",
                 "never": "import bt\ndef make(prices):\n    s = bt.Strategy('y', [bt.algos.RunWeekly(), bt.algos.SelectAll(), bt.algos.WeighInvVol(), bt.algos.Rebalance()])\n    return bt.Backtest(s, prices)\n",
                 "only": "import bt\ns = bt.Strategy('z', [bt.algos.RunOnce(), bt.algos.SelectAll(), bt.algos.WeighEqually(), bt.algos.Rebalance()])\n",
-                "none": "def f(x):\n    return x\n"}
-        got = {}
-        for n, text in body.items():
-            (t / f"{n}.py").write_text(text, encoding="utf-8")
+                "none": "def f(x):\n    return x\n",
+                "made": "import bt, numpy as np\ndata = bt.get('spy,agg', start='2019-03-01')\ndata['spy'] = 100 * np.exp(np.linspace(0, 1, len(data)))\n" + RUN,
+                "scaled": "import bt\ndata = bt.get('spy,agg', start='2019-03-01')\ndata = data / data.iloc[0] * 100\n" + RUN,
+                "candle": "import bt\nimport pandas as pd\ndata = pd.DataFrame({'Open': bt.get('spy').iloc[:, 0], 'Volume': 1000.0})\n" + RUN,
+                "table": "import bt\nimport pandas as pd\ndata = pd.read_csv('my_funds.csv', index_col=0, parse_dates=True)\nprint(['SPY', 'AGG'])\n" + RUN,
+                "query": "import bt\nimport pandas as pd\nfrom sqlalchemy import create_engine\ncon = create_engine('mysql+pymysql://u:p@host/db')\n"
+                         "data = pd.read_sql(\"select SPY,AGG,Date from adj_close where Date between '2019-03-01' and '2019-12-31'\", con).set_index('Date')\n" + RUN}
+        def run(n):
+            (t / f"{n}.py").write_text(body[n], encoding="utf-8")
             subprocess.run([sys.executable, "-B", str(ROOT / "quantrolean_shims/run_bt.py"), "--file", str(t / f"{n}.py"), "--run-dir", str(t / n), "--bars", str(t / "bars"), "--trades", "--equity"],
                            capture_output=True, stdin=subprocess.DEVNULL)
             f = t / n / "result.json"
-            got[n] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"status": "none"}
+            return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"status": "none"}
+
+        with ThreadPoolExecutor(5) as ex:
+            got = dict(zip(body, ex.map(run, body)))
         x = got["plain"]
         q = (x.get("results") or [{}])[0]
         tl = q.get("trade_list") or [[0] * 10]
@@ -236,6 +246,11 @@ def worker():
         check("worker: the fall of the equity", abs((np.maximum.accumulate(v) - v).max() - q.get("equity_dd", -1)) < 0.01 and abs(v[-1] - 1e6 - q.get("net", 0)) < 0.01)
         check("worker: a function that builds one is called", got["never"].get("status") == "ok" and got["never"]["results"][0]["trades"] > 100, str(got["never"])[:700])
         check("worker: a strategy nobody runs", got["only"].get("status") == "ok" and got["only"]["results"][0]["open_at_end"] >= 1, str(got["only"])[:700])
+        why = {n: (got[n]["status"], (got[n].get("results") or [{}])[0].get("refused")) for n in ("made", "scaled", "candle")}
+        check("worker: prices of no market", why["made"] == ("refused", "prices of its own: spy") and why["scaled"] == ("ok", None) and why["candle"][0] == "refused" and "candle" in why["candle"][1], str(why))
+        for n, end in (("table", str(p.index[-1])[:10]), ("query", "2019-12-31")):
+            q = (got[n].get("results") or [{}])[0]
+            check(f"worker: a table of closes, {n}", q.get("markets") == ["AGG", "SPY"] and q.get("trades", 0) > 5 and q["until"] <= end and abs(pd.Timestamp(q["until"]) - pd.Timestamp(end)).days < 5, str(got[n])[:900])
         check("worker: no strategy", got["none"]["status"] == "no_strategy", str(got["none"])[:300])
 
 

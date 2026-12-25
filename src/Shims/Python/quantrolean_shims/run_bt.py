@@ -29,7 +29,8 @@ price files are answered with corpus bars of the tickers it names [PRICE-FILES],
 [AUTHOR-DATES]. Every Backtest it runs is a result. A file that runs none is driven [FILE-RUNS]: its functions that build a Backtest are
 called; a strategy it only builds is run over eight funds [OWN-TABLE]. [PRICE-TABLE] A price file of a script that never names a close or
 an open, and a query `select A,B,Date from ...` of a database, are answered with the closes of the tickers the script names (of the eight
-funds, if it names fewer than two), one column each.
+funds, if it names fewer than two), one column each. [OWN-PRICES] A backtest on the columns of a candle (open, volume ...) as if they were
+holdings, or on prices a script makes up, is `refused`: its trades are at no price of a market.
 
 Orders fill at the close of the date. The trades are those of every holding, each sale against the oldest units bought; a trade: entry,
 exit (UTC seconds: 16:00 New York for shares and funds, 17:00 for the other markets, midnight UTC for coins), units, entry and exit price,
@@ -182,6 +183,25 @@ class Tables(PriceFiles):
         sqlalchemy.create_engine = lambda url, *a, **k: real("sqlite://") if re.match(r"(mysql|postgres|mssql|oracle|mariadb)", str(url)) else real(url, *a, **k)
 
 
+def no_market(s, days, marked, bars: BarSource) -> str | None:
+    """[OWN-PRICES] why the prices of the holdings are none of their markets'; a constant factor (another unit, rebased) is one"""
+    parts = [n for n in marked if n.lower().replace("_", " ") in ("open", "high", "low", "volume", "adj close")]
+    if parts:
+        return "columns of a candle as holdings: " + ", ".join(parts)
+    own = []
+    for m in s.securities:
+        if m._fills:
+            f = bars.frame(marked[str(m.name)], "1d")
+            close = pd.Series(f["close"].to_numpy(float), index=pd.DatetimeIndex(f["date"]).tz_localize(None).normalize())
+            mine = pd.Series(np.asarray(m.prices, float), index=pd.DatetimeIndex(days).normalize())
+            both = pd.concat([mine[~mine.index.duplicated()], close[~close.index.duplicated()]], axis=1, join="inner").dropna()
+            both = both[(both > 0).all(axis=1)]
+            r = np.log(both.iloc[:, 0] / both.iloc[:, 1]).to_numpy()
+            if len(r) < 20 or np.percentile(np.abs(r - np.median(r)), 90) > 0.1:
+                own.append(str(m.name))
+    return "prices of its own: " + ", ".join(own[:8]) if own else None
+
+
 def result_of(b, bars: BarSource) -> dict:
     s = b.strategy
     v = s.values
@@ -205,6 +225,9 @@ def result_of(b, bars: BarSource) -> dict:
            "begin": str(days[min(1, len(days) - 1)])[:10], "until": str(days[-1])[:10], "dates": len(days) - 1, "holdings": round(float((b.security_weights > 0).sum(axis=1).mean()), 2) if marked else 0}
     if s.bankrupt:
         out["bankrupt"] = True
+    why = no_market(s, days, marked, bars)
+    if why:
+        out["status"], out["refused"] = "refused", why
     if ARGS.trades:
         out["trade_list"] = trades
     if ARGS.equity:
@@ -292,6 +315,8 @@ def main():
         out["substituted"] = {str(k): v for k, v in list(bars.substituted.items())[:60]}
     if any(r["status"] == "ok" for r in out["results"]):
         out["status"] = "ok"
+    elif any(r["status"] == "refused" for r in out["results"]):
+        out["status"] = "refused"
     elif "main_error" in out:
         out["error"] = out["main_error"]
     else:
