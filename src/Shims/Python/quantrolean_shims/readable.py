@@ -276,6 +276,9 @@ def use_readable(file: str, run_dir: str, slips=None) -> tuple:
     return path, done
 
 
+SLIPS = [None]      # a function text -> (text, steps) every module of the repository goes through too, as use_readable's
+
+
 class _Loader(importlib.machinery.SourceFileLoader):
     """a module file that does not parse is compiled from its readable text; its numpy is the one the strategy file gets"""
 
@@ -285,6 +288,9 @@ class _Loader(importlib.machinery.SourceFileLoader):
         numpy1_view(module)
 
     def source_to_code(self, data, path, *, _optimize=-1):
+        if SLIPS[0] is not None:
+            fixed, done = SLIPS[0](bytes(data).decode("utf-8-sig", "replace"))
+            data = fixed.encode("utf-8") if done else data
         try:
             return super().source_to_code(data, path, _optimize=_optimize)
         except SyntaxError:

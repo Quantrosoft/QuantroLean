@@ -36,10 +36,14 @@ its moment; a real terminal, the network and the disk outside the run folder sta
               says so. A default the author gives stays.
 [COARSE]      a program too slow to reach --end in its time is asked less often: its waits get longer, up to the smallest time frame
               it reads ("grain" in the result, seconds); it then decides a few seconds into every such bar.
+[LIVE-SWITCH] a switch that keeps the program from sending orders stands as in a live run: --live, --execute, --confirm ... are given,
+              DRY_RUN = True, "paper_mode": True or LIVE_TRADING = False at the edge of the file or of a module ("source_steps").
 [TIME-LIMIT]  after --time-limit seconds of real time the run ends where it is ("until" in the result); a program that then does not
               come back to its clock is left ("hangs").
 The first moment is 10:00 of --start: a program that looks once finds the markets open.
-Stand-ins for windows and sounds (tkinter, winsound, keyboard ...) answer everything (quiet.py).
+[MESSAGES]    what a program sends to a phone or a chat (Telegram, Discord, Slack, LINE ...) through requests is taken with status 200;
+              any other address does not answer (requests' ConnectionError), as on a machine without a net.
+Stand-ins for windows, sounds and data stores (tkinter, PyQt5, winsound, redis ...) answer everything (quiet.py).
 
 result.json: status ok | error | no_market (it never asked for a price or bar) | no_strategy; results: one entry with trades, net, equity_dd (USD, on 10000), the
 trade list [entry, exit (epoch seconds, UTC), lots, entry price, exit price, profit USD, market, side, 0.0, ticket], open positions at
@@ -64,7 +68,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
-from quantrolean_shims import oneprocess, quiet, sandbox, simclock, terminal5
+from quantrolean_shims import oneprocess, quiet, readable, sandbox, simclock, terminal5
 from quantrolean_shims.readable import use_readable
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity, install_missing_finder,
                                              own_package, preload, relative_levels, repo_modules, repo_sources, utf8_output)
@@ -74,11 +78,27 @@ WINDOWS = ("tkinter", "tkinter.ttk", "tkinter.messagebox", "tkinter.scrolledtext
            "win32api", "win32gui", "win32con", "pyautogui", "pygetwindow", "playsound", "pyttsx3")
 PROMPTS = ((r"press|enter to|any key|hit", ""), (r"y/n|yes|confirm|sure|\(y", "y"), (r"choose|choice|option|select|menu|number of", "1"), (r"balance|capital|deposit", "10000"),
            (r"stop|sl\b|take|tp\b|pips|points", "200"))
+STORES = {"PyQt5", "PyQt6", "PySide2", "PySide6", "customtkinter", "firebase_admin", "gspread", "influxdb", "influxdb_client", "keyboard", "line_notify",
+          "notifypy", "plyer", "psycopg2", "pushbullet", "pushover", "pyfiglet", "pygame", "pymongo", "pymysql", "redis", "supabase", "telebot", "termcolor", "twilio",
+          "whatsapp_api_client_python", "win10toast", "win10toast_click", "winotify"}
+PHONES = re.compile(r"telegram\.org|discord(app)?\.com|slack\.com|line\.me|pushover\.net|pushbullet\.com|ntfy\.sh|twilio\.com|callmebot\.com|graph\.facebook\.com", re.I)
 START = re.compile(r"^(main|run|start|trade|bot|launch|execute|loop|begin|live)(_|$)|_(bot|main|loop|trading|strategy|trader|live)$", re.I)
 ENV = re.compile(r"""(?:getenv|environ\.get|environ|config|decouple\.config|env(?:\.str|\.int)?)\s*[\[(]\s*["']([A-Za-z_]\w*)["']\s*(,)?""")
 KNOWN = ((r"login|account|user", "12345678"), (r"pass|pwd", "demo"), (r"server", "MetaQuotes-Demo"), (r"path|terminal", "terminal64.exe"),
          (r"symbols|pairs", "XAUUSD,EURUSD"), (r"symbol|pair|instrument|ticker", "XAUUSD"), (r"timeframe|interval_?tf|\btf\b", "M15"), (r"lot|volume", "0.1"),
          (r"magic", "20261"), (r"risk", "1.0"), (r"token|key|chat|secret|url|hook", "0"))
+
+
+SWITCHES = re.compile(r"^(live(_.*)?|execute(_.*)?|confirm(_.*)?|trade|allow_(live|auto).*|place_orders|send_orders?|enable_(order|live|auto|trad).*|auto_(start|trade)|real|loop)$", re.I)
+KEPT = re.compile(r"""((?:^["' ]{0,5}|[{,] *["'])(?:dry_?run|paper_?(?:mode|trad\w*)|simulat(?:e|ion)(?:_?mode)?|(?:mt5_)?demo_?mode|signals?_?only)["']?\s*(?::\s*bool\s*)?[=:]\s*)True\b"""
+                  r"""|((?:^["' ]{0,5}|[{,] *["'])(?:live|live_?trad\w*|live_?mode|enable_?(?:live_?)?(?:auto_?)?trad\w*|enable_?orders?\w*|auto_?trad\w*|trad(?:ing|e)_?enabled|live_?trading_?enabled"""
+                  r"""|allow_?live\w*|send_?orders?|execute_?(?:live|trades|orders)|real_?trad\w*)["']?\s*(?::\s*bool\s*)?[=:]\s*)False\b""", re.I | re.M)
+
+
+def switch_on(text: str) -> tuple:
+    """[LIVE-SWITCH] (text, steps)"""
+    fixed, n = KEPT.subn(lambda m: m[1] + "False" if m[1] else m[2] + "True", text)
+    return fixed, ["live-switch"] if n else []
 
 
 def describe_exc(e: BaseException, file: str) -> dict:
@@ -94,11 +114,33 @@ def fill_environment(texts) -> list:
     filled = []
     for text in texts:
         for name, default in ENV.findall(text):
+            if KEPT.match(name + "=True") or KEPT.match(name + "=False"):      # [LIVE-SWITCH]
+                os.environ.setdefault(name, "false" if KEPT.match(name + "=True") else "true")
+                filled.append(name)
+                continue
             value = next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None)
             if value is not None and name not in os.environ and (not default or re.search(r"login|account|pass|pwd|server", name, re.I)):
                 os.environ[name] = value
                 filled.append(name)
     return sorted(set(filled))
+
+
+def answer_messages() -> None:
+    """[MESSAGES]"""
+    try:
+        import requests
+    except ImportError:
+        return
+
+    def request(self, method, url, *args, **kwargs):
+        if not PHONES.search(str(url)):
+            raise requests.exceptions.ConnectionError(f"no net here: {url}")
+        r = requests.Response()
+        r.status_code, r.url, r.reason, r.encoding = 200, str(url), "OK", "utf-8"
+        r._content = b'{"ok": true, "result": [], "status": 200}'
+        return r
+
+    requests.sessions.Session.request = request
 
 
 def linux_client(mt5: types.ModuleType) -> types.ModuleType:
@@ -255,7 +297,8 @@ class Run:
         self.finish()
 
     def go(self) -> None:
-        ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)    # [READABLE-SOURCE]
+        ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir, switch_on)    # [READABLE-SOURCE]
+        readable.SLIPS[0] = switch_on
         if steps:
             self.out["source_steps"] = steps
         self.run_dir = os.path.abspath(ARGS.run_dir)
@@ -269,6 +312,7 @@ class Run:
         add_libs(ARGS.libs)
         for name in WINDOWS:        # before preload: the installed tkinter would open windows
             sys.modules[name] = quiet.module(name)
+        quiet.MODULES = quiet.MODULES | STORES
         preload(text, OWN_PACKAGES)
         modules = repo_modules(ARGS.modules, ARGS.file)
         sources = list(repo_sources(modules))
@@ -280,13 +324,14 @@ class Run:
         self.clock = clock = simclock.Clock(begin(ARGS.start) + 10 * 3600, begin(ARGS.end), term.forward, self.move, self.finish, terminal5.ahead)
         term.now = clock.now
         mt5 = terminal5.module(term, clock.ask)
+        answer_messages()
         sandbox.install(self.run_dir)
         self.finder = install_missing_finder(ARGS.file)
         self.out["repo_modules"] = add_repo_modules(modules, self.finder)
         sys.modules["MetaTrader5"] = mt5
         sys.modules["mt5linux"] = sys.modules["pymt5linux"] = linux_client(mt5)
         oneprocess.install()
-        oneprocess.fill_argparse(lambda name: next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None), "XAUUSD", "M15")
+        oneprocess.fill_argparse(lambda name: next((v for rx, v in KNOWN if re.search(rx, name, re.I)), None), "XAUUSD", "M15", SWITCHES)
         real_stdout = sys.stdout
         sys.stdout = Captured(Path(self.run_dir) / "stdout.txt", 1_000_000)
         sys.stdin = io.TextIOWrapper(io.BytesIO(b""))

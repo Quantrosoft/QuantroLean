@@ -195,6 +195,25 @@ def work():
         time.sleep(6 * 3600)
 threading.Thread(target=work, daemon=True).start()
 """
+SWITCHED = HEAD + """
+import argparse
+import requests
+DRY_RUN = True
+CONFIG = {"live_trading": False}
+p = argparse.ArgumentParser()
+p.add_argument("--live", action="store_true")
+p.add_argument("--once", action="store_true")
+a = p.parse_args()
+mt5.copy_rates_from_pos("XAUUSD", mt5.TIMEFRAME_H4, 0, 2)
+sent = requests.post("https://api.telegram.org/bot0/sendMessage", json={"text": "up"}, timeout=5)
+try:
+    requests.get("https://example.com/news.json", timeout=5)
+    news = True
+except requests.RequestException:
+    news = False
+if a.live and not a.once and not DRY_RUN and CONFIG["live_trading"] and sent.json()["ok"] and not news:
+    buy()
+"""
 
 
 def programs(folder):
@@ -216,6 +235,8 @@ def programs(folder):
     check("[MAIN-CALL] a class that only is there", (r["called"], r["results"][0]["open_at_end"]), ("TradingBot.run", 39))
     r = run(folder, THREAD)
     check("a thread that outlives its program", r["results"][0]["open_at_end"], 7)
+    r = run(folder, SWITCHED)
+    check("[LIVE-SWITCH] [MESSAGES]", (r["source_steps"], r["results"][0]["open_at_end"]), (["live-switch"], 10))
     r = run(folder, HEAD)
     check("a file without a start", r["status"], "no_strategy")
 

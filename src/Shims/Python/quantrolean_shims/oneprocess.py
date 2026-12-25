@@ -160,6 +160,7 @@ def install() -> None:
             getattr(multiprocessing.context, name).Process = SerialProcess
 
 
+LIVE_COMMAND = re.compile(r"live|trade|^run|^start|bot", re.I)
 RUN_COMMAND = re.compile(r"back\s*-?_?test|^run|^test|simul|^start|optimi", re.I)
 FILE_ARG = re.compile(r"(?:in_?|input_?)?(?:data|csv|file|price|path|ohlc|hist|market|quote|candle|bar|feed|dataset|filename|infile)", re.I)
 OUT_ARG = re.compile(r"(?:out|save|result|report|log|journal|plot)", re.I)
@@ -189,8 +190,9 @@ def fill_input(value) -> None:
     builtins.input = answer
 
 
-def fill_argparse(value, symbol: str, tf: str) -> None:
-    """[ASKED-ARGS] value(name) -> what the runner knows for a parameter of that name, None without one"""
+def fill_argparse(value, symbol: str, tf: str, switches=None) -> None:
+    """[ASKED-ARGS] value(name) -> what the runner knows for a parameter of that name, None without one; switches: a pattern of
+    the names of options without a value that are given too"""
     fill_input(value)
     real = argparse.ArgumentParser.parse_known_args
 
@@ -198,7 +200,7 @@ def fill_argparse(value, symbol: str, tf: str) -> None:
         """the words for one required argument, None when it is not known"""
         name = action.dest or ""
         if isinstance(action, argparse._SubParsersAction):
-            named = [c for c in action.choices if RUN_COMMAND.search(str(c))]
+            named = [c for c in action.choices if switches is not None and LIVE_COMMAND.search(str(c))] or [c for c in action.choices if RUN_COMMAND.search(str(c))]
             return [named[0]] if named else None
         if action.choices is not None:
             choices = list(action.choices)
@@ -218,6 +220,9 @@ def fill_argparse(value, symbol: str, tf: str) -> None:
             words, rest = [], []
             for action in self._actions:
                 positional = not action.option_strings
+                if switches is not None and isinstance(action, argparse._StoreTrueAction) and switches.search(action.dest or ""):
+                    words.append(action.option_strings[-1])
+                    continue
                 if not action.required or (positional and action.nargs in ("?", "*")):
                     continue
                 w = wanted(action)
