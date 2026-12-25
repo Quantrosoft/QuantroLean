@@ -327,8 +327,11 @@ namespace PowerLanguage
       double BigPointValue { get; }
       double PointValue { get; }
       Resolution Resolution { get; }
-      string ASymbolInfo2 { get; }
-      DateTime TimeZone { get; }
+      MTPA_MCSymbolInfo2 ASymbolInfo2 { get; }
+      string SessionName { get; }
+      RequestTimeZone TimeZone { get; }
+      ESymbolCategory Category { get; }
+      BuildVolumeOn BVO { get; }
    }
 
    public struct Resolution
@@ -336,7 +339,35 @@ namespace PowerLanguage
       public Resolution(EResolution type, int size) { Type = type; Size = size; }
       public EResolution Type { get; set; }
       public int Size { get; set; }
-      public EResolution ChartType => Type;
+      public ChartType ChartType { get; set; }
+      /// <summary>None: no data series of a run is a cumulative delta chart.</summary>
+      public DeltaType DeltaType => DeltaType.None;
+      /// <summary>True for a resolution made with volume delta or footprint levels.</summary>
+      public bool HaveDelta { get; private set; }
+      public static Resolution CreateFootPrint(EResolution type, int size, CumulativeDeltaChartType delta, FootPrintChartType footPrint, bool percent) =>
+         new Resolution(type, size) { HaveDelta = true };
+
+      /// <summary>The time a bar covers; zero for a bar that no clock ends.</summary>
+      public TimeSpan Duration()
+      {
+         switch (Type)
+         {
+            case EResolution.Second: return TimeSpan.FromSeconds(Size);
+            case EResolution.Minute: return TimeSpan.FromMinutes(Size);
+            case EResolution.Hour: return TimeSpan.FromHours(Size);
+            case EResolution.Day: return TimeSpan.FromDays(Size);
+            case EResolution.Week: return TimeSpan.FromDays(7 * Size);
+            case EResolution.Month: return TimeSpan.FromDays(30 * Size);
+            case EResolution.Quarter: return TimeSpan.FromDays(91 * Size);
+            case EResolution.Year: return TimeSpan.FromDays(365 * Size);
+            default: return TimeSpan.Zero;
+         }
+      }
+
+      public static bool operator ==(Resolution a, Resolution b) => a.Type == b.Type && a.Size == b.Size && a.ChartType == b.ChartType;
+      public static bool operator !=(Resolution a, Resolution b) => !(a == b);
+      public override bool Equals(object other) => other is Resolution r && this == r;
+      public override int GetHashCode() => ((int)Type * 397) ^ Size;
    }
 
    public interface IInstrument
@@ -367,7 +398,9 @@ namespace PowerLanguage
       IInstrumentSettings Info { get; }
       DateTime BarUpdateTime { get; }
       long TickIDValue { get; }
-      int FullSymbolData { get; }
+      IInstrumentData FullSymbolData { get; }
+      IROList<SessionObject> Sessions { get; }
+      InstrumentDataRequest Request { get; }
       double OpenNextBar();
       DateTime TimeNextBar();
    }
@@ -393,6 +426,7 @@ namespace PowerLanguage
       bool IsOpen { get; }
       bool IsLong { get; }
       double Commission { get; }
+      double CommissionValue { get; }
    }
 
    public interface IMarketPosition

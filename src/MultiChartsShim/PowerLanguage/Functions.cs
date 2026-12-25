@@ -109,6 +109,14 @@ namespace PowerLanguage
       }
 
       public static double Average(this ISeries<double> s, int length) => length <= 0 ? 0 : s.Summation(length) / length;
+      /// <summary>The average of `length` values, the latest of them `offset` bars back.</summary>
+      public static double Average(this ISeries<double> s, int length, int offset)
+      {
+         var sum = 0.0;
+         for (var i = 0; i < length; i++)
+            sum += s[offset + i];
+         return length <= 0 ? 0 : sum / length;
+      }
 
       public static double Momentum(this ISeries<double> s, int length) => s[0] - s[length];
 

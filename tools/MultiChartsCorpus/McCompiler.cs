@@ -71,6 +71,7 @@ namespace QuantroLean.Tools.MultiChartsCorpus
                 : new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
             string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
             var depsDropped = new List<string>();
+            var depsErrors = new List<string>();
             CSharpCompilation Build() => Compile(output, shim.Concat(deps.Values).Append(tree), references);
             var compilation = Build();
             // a repository file that declares a type again (the shim's, the file's or another's) or does not compile
@@ -86,6 +87,8 @@ namespace QuantroLean.Tools.MultiChartsCorpus
                     .ToList();
                 if (bad.Count == 0)
                     break;
+                if (round == 0)      // what the shim or the repository lacks, before one file takes the next along
+                    depsErrors.AddRange(bad.SelectMany(g => g).Select(x => $"{DepName(x.Path)}:{x.Diagnostic.Location.GetLineSpan().StartLinePosition.Line + 1} {x.Diagnostic.Id} {x.Diagnostic.GetMessage()}").Distinct().Take(200));
                 foreach (var group in bad)
                 {
                     deps.Remove(group.Key);
@@ -165,6 +168,7 @@ namespace QuantroLean.Tools.MultiChartsCorpus
                 ["refused"] = refused,
                 ["deps"] = deps.Keys.Select(DepName).ToList(),
                 ["deps_dropped"] = depsDropped,
+                ["deps_errors"] = depsErrors,
                 ["sandbox_io"] = sandboxed,
                 ["framework_casts"] = casts,
                 ["strategies"] = strategies,

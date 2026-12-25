@@ -9,6 +9,8 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 | `PowerLanguage/Api.cs` | attributes (`Input`, `IOGMode`, `CalcAtOpenNextBar` ...), enums, series (`VariableSeries<T>`, `VariableObject<T>`, `ISeries<T>`), order types (`SOrderParameters`, `Contracts`, `OrderExit`, market / priced / stop-limit orders), instrument, positions, trades, environment, drawings |
 | `PowerLanguage/Studies.cs` | `CStudyControl`, `SignalObject`, `IndicatorObject`, `FunctionSeries<T>`, `FunctionSimple<T>` and the objects a study reads (`Bars`, `StrategyInfo`, `CurrentPosition`, `Positions`, `ExecInfo`, `Environment`, `Output`) |
 | `PowerLanguage/Functions.cs` | the standard functions the corpus strategies use (`AverageFC`, `XAverage`, `RSI`, `MACD`, `Stochastic`, `ParabolicSAR`, `SwingHigh` / `SwingLow`, `LinearRegValue`, `StandardDeviation`, `ADX`, `Dema`, ...) and the extension methods (`Highest`, `Lowest`, `Average`, `CrossesOver` / `CrossesUnder`, `AverageTrueRange`, `EntryPrice`, `BarsSinceEntry`, `MarketPosition`, `PublicFunctions` ...) |
+| `PowerLanguage/Platform.cs` | the parts of the platform around a study: the symbol's description (`ASymbolInfo2`), the bars of the whole chart (`FullSymbolData`), sessions, `PortfolioData`, data requests, and the names of trade manager and broker accounts, which hold nothing |
+| `PowerLanguage/VolumeProfile.cs` | the chart's volume profile (`VolumeProfile`, `IProfile`, `ILevel`): one per session |
 | `Engine/McEngine.cs` | builds the bars from ticks, calculates the study, holds its orders, positions and trades, fills orders on the price path and hands each fill to a router (the Lean host) |
 | `../MultiChartsHost/MultiChartsAlgorithm.cs` | the Lean algorithm that feeds the engine Lean's ticks and books each fill in Lean at the engine's price |
 | `PowerLanguage/Namespaces.cs` | the namespaces corpus files name in a `using` without using a type of them (`ATCenterProxy.interop`, `PowerLanguage.Strategy`, `PowerLanguage.Indicator`) |
@@ -32,6 +34,15 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 - **`Create`** runs when the study object is made, **`StartCalc`** when the first bar to calculate is complete, directly
   before its `CalcBar`: bars read in `StartCalc` (a text placed at `Bars.Time[0]`) are that bar and the bars before it.
 - `LinearRegValue`'s target bar counts back from the current bar, negative is ahead (TradeStation's TgtBar).
+- **Further data series** (`BarsOfData(2)` and higher, `streams 2=Minute,5;3=Day,1`) are bars of the same symbol. At a bar of
+  data 1 the current bar of a further series is the last one that has ended by then: `Status` is `Close` when it ends
+  with the bar of data 1, else `None`; a bar in the making is not shown. A study starts when each series has as many
+  bars as it asks for; the maximum bars back is detected per series.
+- **Volume profile**: one profile per session of data 1, from the volume at each price of the ticks; it holds the bars up
+  to the current one, as in real time, never a later one. The value area is 70 % of the volume, grown from the price with
+  the most by two prices at a time. Volume above the price of the trade before counts as traded at the ask, below it as
+  traded at the bid. `EChanged` is raised when a session's profile is new.
+- **Portfolio signals** (`PortfolioSignalObject`) run as one strategy on one chart: the portfolio holds nothing else.
 - **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
   limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses
   it, at the tick price when the bar opens beyond it. An order sent again in the same calculation replaces its earlier
@@ -49,7 +60,10 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 - 1 contract per order that names no size of its own (`Contracts.Default`).
 - No second entry in the direction of a held position.
 - Special orders per position (`CurSpecOrdersMode` of the strategy overrides it).
-- The bars' times in the exchange's time zone.
+- The bars' times in the exchange's time zone (`bar-time-zone`: another one, as Chicago for CME futures).
+- A future is one dated contract in its whole session, 18:00 to 17:00 New York; its category, root, expiry and sessions
+  are those of the contract.
+- Dates and numbers in a strategy's own texts are read as on an English platform (`11/29/2023`).
 - `Bars.LastBarOnChart` is true on the last bar of the run's last session.
 - `IsRealTimeCalc` and `IsAutoTradingMode` are false (a backtest), the broker position is the strategy position.
 - `EResolution.IsDayBased()` is true for Day, Week, Month, Quarter and Year bars.
@@ -59,13 +73,12 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 
 ## Not supported
 
-- Strategies on several data series (`BarsOfData(2)` and higher, a function made on data stream 2) stop with a
-  named error.
+- A further data series of another symbol, a cumulative delta or footprint chart, a volume profile of a further series.
+- Bars loaded by the study itself (`DataLoader.BeginLoadData`) stop the run with a named error.
 - The broker functions of real-time auto trading (`GenerateATMarketOrder`, `ChangeMarketPosition`): the corpus
   calls them only when `IsRealTimeCalc` and `IsAutoTradingMode`; reached in a backtest they stop the run with a
-  named error. Trade managers and account routing (`TradeManager`, `MCSymbolInfo`, multi-account routing) are not
-  part of the shim.
-- Portfolio strategies (`PortfolioSignalObject`), Windows Forms windows and drawings (drawings are kept but not shown).
+  named error. `TradeManager` answers with no accounts, orders or positions.
+- A portfolio of several strategies or symbols; Windows Forms windows and drawings (drawings are kept but not shown).
 
 ## EasyLanguage
 

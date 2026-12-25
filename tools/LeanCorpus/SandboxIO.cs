@@ -254,6 +254,27 @@ namespace QuantroLean.Sandbox.IO
          : base(Open(path, mode), mode, access, share, bufferSize, options) { }
    }
 
+   /// <summary>[NO-PROGRAMS] The process of the run as a strategy sees it: a number and a name of its own. There are no other
+   /// processes, and a program to start is not found.</summary>
+   public class Process : IDisposable
+   {
+      private readonly DateTime _start = DateTime.Now;
+      public static Process GetCurrentProcess() => new Process();
+      public static Process[] GetProcesses() => new[] { new Process() };
+      public static Process[] GetProcessesByName(string name) => Array.Empty<Process>();
+      public static Process Start(string fileName) => throw new System.ComponentModel.Win32Exception(2);
+      public static Process Start(string fileName, string arguments) => throw new System.ComponentModel.Win32Exception(2);
+      public int Id => 1;
+      public string ProcessName => "strategy";
+      public DateTime StartTime => _start;
+      public bool HasExited => false;
+      public long WorkingSet64 => 0;
+      public long PrivateMemorySize64 => 0;
+      public TimeSpan TotalProcessorTime => TimeSpan.Zero;
+      public void Refresh() { }
+      public void Dispose() { }
+   }
+
    /// <summary>Watches a folder of the sandbox: nothing outside the run writes there, so it raises no events.</summary>
    public class FileSystemWatcher : IDisposable
    {

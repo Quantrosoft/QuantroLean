@@ -72,6 +72,8 @@ namespace QuantroLean.Tools.LeanCorpus
             ["System.IO.DirectoryInfo"] = "IO.DirectoryInfo", ["System.IO.StreamWriter"] = "IO.StreamWriter",
             ["System.IO.StreamReader"] = "IO.StreamReader", ["System.IO.FileStream"] = "IO.FileStream",
             ["System.IO.FileSystemWatcher"] = "IO.FileSystemWatcher",
+            // [NO-PROGRAMS] a strategy may ask for its own process (its id in a file name); it finds no other and starts none
+            ["System.Diagnostics.Process"] = "IO.Process",
             // [OFFLINE-NET] tools/LeanCorpus/SandboxNet.cs: the network classes of a computer without a network
             ["System.Net.Http.HttpClient"] = "Net.HttpClient", ["System.Net.WebClient"] = "Net.WebClient",
             ["System.Net.WebRequest"] = "Net.WebRequest", ["System.Net.HttpWebRequest"] = "Net.HttpWebRequest",

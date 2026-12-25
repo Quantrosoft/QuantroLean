@@ -63,16 +63,20 @@ RULES = {
     },
     "freqtrade": {
         "bot": [rx(r"^class\s+\w+\s*\((?!\s*\))[^)]*\)\s*:"),
-                rx(r"def\s+(populate_entry_trend|populate_buy_trend|populate_exit_trend|populate_sell_trend)\s*\(")],
+                rx(r"def\s+(populate_entry_trend|populate_buy_trend|populate_exit_trend|populate_sell_trend)\s*\("
+                   r"|^class\s+\w+\s*\((?!\s*\)|[^)]*\b(IStrategy|ABC|object|Enum|NamedTuple)\b)[^)]*\)\s*:[\s\S]*def\s+(populate_indicators|custom_stake_amount|leverage|confirm_trade_entry)\s*\(")],
         "not": [rx(r"^class\s+IStrategy\s*\(")],
         "kinds": [("framework", rx(r"^class\s+IStrategy\s*\(")), ("hyperopt", rx(r"IHyperOptLoss|IHyperOpt\b")),
                   ("freqai-model", rx(r"IFreqaiModel|BaseRegressionModel|BaseClassifierModel")),
                   ("init", rx(r"\A\s*(from|import)[^\n]*\n(\s*(from|import)[^\n]*\n|\s*\n)*\Z"))],
     },
     "backtrader": {
-        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)"), rx(r"def\s+next\s*\(")],
-        "not": [],
-        "kinds": [("indicator", rx(r"^class\s+\w+\s*\(\s*[\w.]*Indicator\s*\)")),
+        # a bt.Strategy; or a class over a base of its repository (itself a bt.Strategy) that sends orders
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)|^class\s+\w+\s*\(\s*(?!Base(Model|Exception|Settings)\b)\w*([Ss]trat|Base|Template|Skeleton)\w*\s*\)"),
+                rx(r"def\s+next\s*\("),
+                rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)|\bself\.(buy|sell|close|order_target\w*)\s*\("), rx(r"\bbacktrader\b|\bbt\.|^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)")],
+        "not": [rx(r"^class\s+(MetaStrategy|BackBroker)\b")],
+        "kinds": [("framework", rx(r"^class\s+(MetaStrategy|BackBroker)\b")), ("indicator", rx(r"^class\s+\w+\s*\(\s*[\w.]*Indicator\s*\)")),
                   ("analyzer", rx(r"^class\s+\w+\s*\(\s*[\w.]*Analyzer\s*\)")),
                   ("feed", rx(r"^class\s+\w+\s*\(\s*[\w.]*(DataBase|PandasData|GenericCSVData)\s*\)"))],
     },
@@ -122,7 +126,7 @@ RULES = {
                   ("options", rx(r"\bget_chains\s*\(|asset_type\s*=\s*[\"']option|AssetType\.OPTION|OptionsHelper|get_greeks"))],
     },
     "lean_py": {
-        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*QCAlgorithm\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\(")],
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Algorithm\w*\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\("), rx(r"\bQCAlgorithm\b|\bAlgorithmImports\b")],
         "not": [],
         "kinds": [("alpha-model", rx(r"\(\s*AlphaModel\s*\)")), ("framework-model",
                   rx(r"\(\s*(PortfolioConstructionModel|RiskManagementModel|ExecutionModel|UniverseSelectionModel)"))],
@@ -145,7 +149,7 @@ RULES = {
                   ("script", rx(r"#property\s+show_inputs|\bvoid\s+OnStart\s*\("))],
     },
     "nt8": {
-        "bot": [rx(r"namespace\s+NinjaTrader\.NinjaScript\.Strategies"), rx(r"class\s+\w+\s*:\s*\w*Strategy\b")],
+        "bot": [rx(r"namespace\s+NinjaTrader\.NinjaScript\.Strategies"), rx(r"class\s+\w+\s*:\s*(\w*Strategy\b|(?!MarketAnalyzer|Indicator|NinjaScript)\w*([Ss]trat|Algo|Base)\w*)")],
         "not": [],
         "kinds": [("indicator", rx(r"namespace\s+NinjaTrader\.NinjaScript\.Indicators")),
                   ("addon", rx(r"namespace\s+NinjaTrader\.NinjaScript\.AddOns"))],
@@ -186,7 +190,9 @@ RULES = {
         "kinds": [],
     },
     "multicharts": {
-        "bot": [rx(r":\s*SignalObject\b")],
+        # a signal; or a class over a base of its repository (itself a signal) that sends orders
+        "bot": [rx(r":\s*(Portfolio)?SignalObject\b|namespace\s+PowerLanguage\.Strategy\b"), rx(r":\s*(Portfolio)?SignalObject\b|\bOrderCreator\s*\."),
+                rx(r":\s*(Portfolio)?SignalObject\b|class\s+\w+\s*:\s*_\w+")],
         "not": [],
         "kinds": [("indicator", rx(r":\s*IndicatorObject\b")), ("function", rx(r":\s*FunctionSeries|FunctionSimple"))],
     },

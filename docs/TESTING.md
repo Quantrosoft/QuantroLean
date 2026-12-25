@@ -1266,6 +1266,27 @@ out apart from the shim.
 Pass: every file has a `result.json` with per program and market `ok`, `config_required` with the variables in `missing`, or an
 error with its stage and where it lies, as in step 19; `no_strategy` for a file without a trading program.
 
+## 24. MultiCharts .NET strategies of a strategy corpus
+
+Needs a Lean data folder with ticks of SPY and QQQ or of futures contracts (`tools/BotCorpus/lean_ticks.py`) and a corpus folder of
+strategies `<sha256>.cs`. No MultiCharts installation is needed (`src/MultiChartsShim/README.md`).
+
+```
+dotnet run --project tests/MultiChartsEngineTest
+dotnet build tools/MultiChartsCorpus -c Debug
+python -I tools/BotCorpus/run_mc.py --file <strategy.cs> --run-dir <empty folder> --lean-data <folder> --trades
+python -I tools/BotCorpus/run_mc.py --file <strategy.cs> --run-dir <empty folder> --lean-data <folder> --future es --streams "2=Minute,5;3=Day,1" --deps <folder> --trades
+python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform multicharts --corpus <folder>
+       --worker tools/BotCorpus/run_mc.py --out <out> --workers 4 --timeout 86400 -- --lean-data <folder> --plan <plan.csv> --deps <folder> --trades --equity
+```
+
+`--plan` names per file the market, the bars, the further data series and the inputs (`stem;market;bars;streams;params`).
+
+Checks: `MultiChartsEngineTest` ends with `OK: 6 checks`; it feeds the engine three short sessions and compares what a study reads of
+a 5-minute and a daily series and of the volume profile, and its fills, with values worked out by hand.
+
+Pass: every file has a `result.json` with per strategy class `ok` or an error with its stage and where it lies, as in step 19.
+
 ## Reporting
 
 Report each step as pass/fail with the actual numbers (orders, end equity, order-list hash, tick count), and for a

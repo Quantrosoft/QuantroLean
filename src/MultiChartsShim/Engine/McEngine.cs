@@ -54,22 +54,87 @@ namespace QuantroLean.MultiChartsShim
       public Action<string> Output { get; set; }
       /// <summary>The close (UTC) of the last bar of the run: Bars.LastBarOnChart on that bar.</summary>
       public DateTime? LastBarEndUtc { get; set; }
+      public string Exchange { get; set; } = "";
+      /// <summary>The root of a futures symbol, empty for another one, and the expiry of its contract.</summary>
+      public string SymbolRoot { get; set; } = "";
+      public DateTime Expiry { get; set; }
+      /// <summary>The zone of the bars' times: the exchange's or this PC's.</summary>
+      public RequestTimeZone TimeZone { get; set; } = RequestTimeZone.Exchange;
+      public ESymbolCategory Category { get; set; } = ESymbolCategory.Stock;
+      public BuildVolumeOn BuildVolumeOn { get; set; } = BuildVolumeOn.Volume;
+      public System.Collections.Generic.List<SessionObject> Sessions { get; set; } = new System.Collections.Generic.List<SessionObject>();
+      public DateTime FirstDay { get; set; }
+      public DateTime LastDay { get; set; }
+      /// <summary>[STREAMS] The chart's further data series (data 2, 3 ...), each the same symbol in another resolution.</summary>
+      public System.Collections.Generic.List<McStream> Streams { get; set; } = new System.Collections.Generic.List<McStream>();
+   }
+
+   /// <summary>[STREAMS] A further data series of the chart. At a bar of data 1 its current bar is the last one that has ended by
+   /// then: Status Close when it ends with the bar of data 1, else None. A bar still forming is not shown.</summary>
+   public sealed class McStream
+   {
+      private readonly List<McBar> _bars = new List<McBar>();
+      private double _last = double.NaN;
+      private int _at = -1;
+
+      public McStream(int number, EResolution type, int size, int barsBack)
+      {
+         if (number < 2)
+            throw new ArgumentException("[MCSHIM] a further data series has a number from 2 on, not " + number + ".");
+         Number = number; Type = type; Size = size; BarsBack = barsBack;
+      }
+
+      public int Number { get; }
+      public EResolution Type { get; }
+      public int Size { get; }
+      /// <summary>The most bars back of it the study asked for: the study starts when so many have ended before the current one.</summary>
+      public int BarsBack { get; internal set; }
+      internal McBar this[int index] => _bars[index];
+
+      internal void Tick(double price, double volume, DateTime barTime, DateTime barEndUtc, bool lastInSession)
+      {
+         var bar = _bars.Count > 0 ? _bars[_bars.Count - 1] : null;
+         if (bar == null || bar.EndUtc != barEndUtc)
+            _bars.Add(bar = new McBar { Time = barTime, EndUtc = barEndUtc, LastInSession = lastInSession, Open = price, High = price, Low = price });
+         bar.High = Math.Max(bar.High, price);
+         bar.Low = Math.Min(bar.Low, price);
+         bar.Close = price;
+         bar.Volume += volume;
+         bar.Ticks += 1;
+         if (price > _last) bar.UpTicks += 1;
+         else if (price < _last) bar.DownTicks += 1;
+         _last = price;
+      }
+
+      /// <summary>The index of the last bar that has ended by `utc`, -1 when none has.</summary>
+      internal int EndedBy(DateTime utc)
+      {
+         if (_at >= _bars.Count || _at >= 0 && _bars[_at].EndUtc > utc)
+            _at = -1;      // the study started again
+         while (_at + 1 < _bars.Count && _bars[_at + 1].EndUtc <= utc)
+            _at++;
+         return _at;
+      }
    }
 
    /// <summary>[MBB-RESTART] The strategy referenced more bars back than the current maximum: with auto-detect the
    /// run starts again from the first bar with the larger maximum, as the platform recalculates a study.</summary>
    public sealed class MaxBarsBackException : Exception
    {
-      public MaxBarsBackException(int needed) : base("[MCSHIM] max bars back " + needed.ToString(CultureInfo.InvariantCulture)) { Needed = needed; }
+      public MaxBarsBackException(int needed, McStream stream = null) : base("[MCSHIM] max bars back " + needed.ToString(CultureInfo.InvariantCulture)
+                                                                             + (stream == null ? "" : " data " + stream.Number))
+      { Needed = needed; Stream = stream; }
       public int Needed { get; }
+      /// <summary>The further data series the bars are of; null = data 1.</summary>
+      public McStream Stream { get; }
    }
 
    /// <summary>Raised when a restart would have to undo fills already booked: the host stops and the run is made again
    /// with the maximum bars back given from the start.</summary>
    public sealed class MaxBarsBackRerunException : Exception
    {
-      public MaxBarsBackRerunException(int needed)
-         : base("[MCHOST][MBB-RERUN] max bars back " + needed.ToString(CultureInfo.InvariantCulture) + " found after fills were booked")
+      public MaxBarsBackRerunException(int needed, McStream stream = null)
+         : base("[MCHOST][MBB-RERUN] max bars back " + needed.ToString(CultureInfo.InvariantCulture) + (stream == null ? "" : " data " + stream.Number) + " found after fills were booked")
       { Needed = needed; }
       public int Needed { get; }
    }
@@ -163,6 +228,7 @@ namespace QuantroLean.MultiChartsShim
       public bool IsOpen { get; set; }
       public bool IsLong { get; set; }
       public double Commission => 0;
+      public double CommissionValue => 0;
    }
 
    /// <summary>A position from its first entry to the moment it is flat again.</summary>
@@ -230,6 +296,7 @@ namespace QuantroLean.MultiChartsShim
       private readonly List<McBar> _bars = new List<McBar>();
       private McBar _forming;
       private double _lastPrice = double.NaN;
+      private readonly SortedDictionary<int, McStream> _streams = new SortedDictionary<int, McStream>();
 
       // the study's run
       private CStudyControl _study;
@@ -264,6 +331,8 @@ namespace QuantroLean.MultiChartsShim
          Settings = settings ?? new McSettings();
          _router = router;
          _mbb = Math.Max(0, Settings.MaxBarsBack);
+         foreach (var s in Settings.Streams)
+            _streams.Add(s.Number, s);
          StartStudy();
       }
 
@@ -275,6 +344,42 @@ namespace QuantroLean.MultiChartsShim
       internal IReadOnlyList<McBar> Bars => _bars;
       internal int BarIndex => _barIndex;
       internal bool IsRealTime => false;
+
+      /// <summary>[STREAMS] Data series `number`: null for data 1; a number the chart does not have stops the run.</summary>
+      internal McStream Stream(int number) => number <= 1 ? null : _streams.TryGetValue(number, out var s) ? s
+         : throw new NotSupportedException("[MCSHIM] data stream " + number.ToString(CultureInfo.InvariantCulture)
+                                           + ": the run's chart has no such data series (host parameter streams).");
+      internal bool HasStream(int number) => number == 1 || _streams.ContainsKey(number);
+      internal int MaxStream => _streams.Count == 0 ? 1 : _streams.Keys.Max();
+      /// <summary>The bar of data 1 the study is at: in StartCalc the first one it will calculate.</summary>
+      internal int CurrentIndex => _barIndex >= 0 ? _barIndex : StartCalcBar;
+      internal int StreamIndex(McStream s) => CurrentIndex < 0 ? -1 : s.EndedBy(_bars[CurrentIndex].EndUtc);
+
+      /// <summary>The chart's volume profile: made when a study asks for it, from the first bar on.</summary>
+      private PowerLanguage.VolumeProfile.McProfiles _profiles;
+      internal PowerLanguage.VolumeProfile.IProfilesCollection Profiles
+      {
+         get
+         {
+            if (_profiles == null)
+            {
+               _profiles = new PowerLanguage.VolumeProfile.McProfiles(Settings.MinMove / Settings.PriceScale);
+               for (var i = 0; i < _bars.Count; i++)
+                  AddToProfiles(i);
+            }
+            return _profiles;
+         }
+      }
+
+      private void AddToProfiles(int index)
+      {
+         var bar = _bars[index];
+         _profiles.Add(index, Enumerable.Range(bar.FirstTick, bar.TickCount).Select(t => (_tickPrice[t], _tickVolume[t])), bar.LastInSession);
+      }
+
+      /// <summary>One tick of the host for data series `number`, given before the tick of data 1; the bar as in OnTick.</summary>
+      public void OnStreamTick(int number, double price, double volume, DateTime barTime, DateTime barEndUtc, bool lastBarInSession) =>
+         _streams[number].Tick(price, volume, barTime, barEndUtc, lastBarInSession);
 
       // ------------------------------------------------------------------------------------------ study lifecycle
 
@@ -303,6 +408,7 @@ namespace QuantroLean.MultiChartsShim
       private void StartStudy()
       {
          _functions.Clear();
+         _profiles = null;
          SpecMode = Settings.SpecOrdersMode;
          _barIndex = -1;
          _study = (CStudyControl)Activator.CreateInstance(_studyType, new object[] { this });
@@ -404,17 +510,20 @@ namespace QuantroLean.MultiChartsShim
       private const int MaxRestarts = 1000;
 
       /// <summary>[MBB-AUTO] start again with the larger maximum and replay the stored ticks.</summary>
-      private void Restart(int needed)
+      private void Restart(int needed, McStream stream)
       {
          if (!Settings.AutoMaxBarsBack)
             throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
-               "[MCSHIM] the strategy references {0} bars back, the maximum bars back is {1}.", needed, _mbb));
+               "[MCSHIM] the strategy references {0} bars back, the maximum bars back is {1}.", needed, stream == null ? _mbb : stream.BarsBack));
          if (_routedAny)
-            throw new MaxBarsBackRerunException(needed);
+            throw new MaxBarsBackRerunException(needed, stream);
          Restarts++;
          if (Restarts > MaxRestarts)
             throw new InvalidOperationException($"[MCSHIM] max bars back still rises after {MaxRestarts} restarts. No fallback.");
-         _mbb = needed;
+         if (stream == null)
+            _mbb = needed;
+         else
+            stream.BarsBack = needed;
          var ticks = _tickPrice.Count;
          var bars = _bars.ToList();
          var forming = _forming;
@@ -447,7 +556,7 @@ namespace QuantroLean.MultiChartsShim
             _replaying = false;
          }
          if (_routedAny)   // the replay made fills in the past: they cannot be booked any more
-            throw new MaxBarsBackRerunException(_mbb);
+            throw new MaxBarsBackRerunException(needed, stream);
       }
 
       private void ResetPosition()
@@ -462,10 +571,10 @@ namespace QuantroLean.MultiChartsShim
          _favorable = double.NaN;
       }
 
-      internal void CheckBarsBack(int barsAgo)
+      internal void CheckBarsBack(int barsAgo, McStream stream = null)
       {
-         if (barsAgo > _mbb)
-            throw new MaxBarsBackException(barsAgo);
+         if (barsAgo > (stream == null ? _mbb : stream.BarsBack))
+            throw new MaxBarsBackException(barsAgo, stream);
       }
 
       // ------------------------------------------------------------------------------------------ data in
@@ -493,7 +602,7 @@ namespace QuantroLean.MultiChartsShim
       /// (the replay includes the step), as often as the maximum keeps rising.</summary>
       private void RunGuarded(Action action)
       {
-         int needed;
+         MaxBarsBackException needed;
          try
          {
             action();
@@ -501,18 +610,18 @@ namespace QuantroLean.MultiChartsShim
          }
          catch (MaxBarsBackException e)
          {
-            needed = e.Needed;
+            needed = e;
          }
          while (true)
          {
             try
             {
-               Restart(needed);
+               Restart(needed.Needed, needed.Stream);
                return;
             }
             catch (MaxBarsBackException e)
             {
-               needed = e.Needed;
+               needed = e;
             }
          }
       }
@@ -565,9 +674,11 @@ namespace QuantroLean.MultiChartsShim
          _forming = null;
          _bars.Add(bar);
          var index = _bars.Count - 1;
+         if (_profiles != null)
+            AddToProfiles(index);
          _active = new List<SentOrder>();
          _specActive = new SpecialOrders();
-         if (index < _mbb)
+         if (index < _mbb || _streams.Values.Any(s => s.EndedBy(bar.EndUtc) < s.BarsBack))
             return;
          if (_calcAtOpenNextBar)
             _pendingCalcBar = index;

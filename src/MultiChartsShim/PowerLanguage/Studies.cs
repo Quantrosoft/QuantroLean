@@ -53,7 +53,11 @@ namespace PowerLanguage
       private readonly McInstrument _bars;
       private readonly Drawings _drawings = new Drawings();
 
-      protected CStudyControl(object ctx)
+      protected CStudyControl(object ctx) : this(ctx, 1) { }
+
+      /// <summary>[STREAMS] A function on data series `dataStream` of its owner: its Bars, its bar index and its values are that
+      /// series'; 0 or 1 = the owner's own.</summary>
+      protected CStudyControl(object ctx, int dataStream)
       {
          if (ctx is McEngine engine)
             _engine = engine;
@@ -65,15 +69,17 @@ namespace PowerLanguage
          }
          else
             throw new ArgumentException("[MCSHIM] a study is made by the engine, a function with its owner study.");
-         _bars = new McInstrument(this);
+         McStream = dataStream > 1 ? _engine?.Stream(dataStream) : McOwner?.McStream;
+         _bars = new McInstrument(this, McStream);
          Output = new McOutput(this);
          ExpertCommentary = Output;
       }
 
       internal McEngine McEngine => _engine;
       internal CStudyControl McOwner { get; }
-      internal int McBarIndex => _engine?.BarIndex ?? -1;
-      internal void McCheckBarsBack(int barsAgo) => _engine?.CheckBarsBack(barsAgo);
+      internal McStream McStream { get; }
+      internal int McBarIndex => _engine == null ? -1 : McStream == null ? _engine.BarIndex : _engine.StreamIndex(McStream);
+      internal void McCheckBarsBack(int barsAgo) => _engine?.CheckBarsBack(barsAgo, McStream);
 
       // ------------------------------------------------------------------------------------------ life cycle
 
@@ -98,20 +104,22 @@ namespace PowerLanguage
       public IInstrument Bars => _bars;
       public IInstrument BarsOfData(int dataStream)
       {
-         McRequireDataStream(dataStream);
-         return _bars;
+         return dataStream <= 1 ? (McStream == null ? _bars : new McInstrument(this, null)) : new McInstrument(this, _engine.Stream(dataStream));
       }
 
-      /// <summary>Data stream 1 is the study's own bars; a further one stops the run with a named error.</summary>
-      internal static void McRequireDataStream(int dataStream)
-      {
-         if (dataStream <= 1)
-            return;
-         throw new NotSupportedException(string.Format(CultureInfo.InvariantCulture,
-            "[MCSHIM] data stream {0}: the chart's further data series are not part of the strategy's source; the run has data 1 only.",
-            dataStream));
-      }
-
+      /// <summary>True for a data series the chart has.</summary>
+      public bool IsExist(int dataStream) => _engine.HasStream(dataStream);
+      public int MaxDataStream => _engine.MaxStream;
+      public IDataLoader DataLoader => McDataLoader.One;
+      /// <summary>The volume profile of data 1, one per session; a further data series shows none.</summary>
+      public PowerLanguage.VolumeProfile.IProfilesCollection VolumeProfile => _engine.Profiles;
+      public PowerLanguage.VolumeProfile.IProfilesCollection VolumeProfileByDataStream(int dataStream) =>
+         dataStream <= 1 ? _engine.Profiles : new PowerLanguage.VolumeProfile.McNoProfiles();
+      /// <summary>[NO-BROKER] The broker's accounts, orders and positions: empty in a backtest.</summary>
+      public PowerLanguage.TradeManager.ITradeManager TradeManager { get; } = new PowerLanguage.TradeManager.McTradeManager();
+      /// <summary>The broker account and profile the chart trades on: none.</summary>
+      public string Account => "";
+      public string Profile => "";
       public IExecInfo ExecInfo => new McExecInfo(_engine);
       public IEnvironment Environment { get; } = new McEnvironment();
       public IOutput Output { get; }
@@ -173,6 +181,11 @@ namespace PowerLanguage
       public double InitialCapital => McEngine.Settings.InitialCapital;
       /// <summary>Closed profit of the strategy so far.</summary>
       public double NetProfit => StrategyInfo.NetProfit;
+      /// <summary>Closed trades of the strategy so far.</summary>
+      public int TotalTrades => StrategyInfo.TotalTrades;
+      /// <summary>The costs of the strategy's properties, per contract and side: none, the results are before costs.</summary>
+      public double Commission => 0;
+      public double Slippage => 0;
 
       /// <summary>[BROKER-SYNC] An order to the broker outside the strategy's orders, for auto trading in real time (the
       /// corpus calls it only when IsRealTimeCalc and IsAutoTradingMode, both false in a backtest). Reached in a
@@ -187,6 +200,47 @@ namespace PowerLanguage
 
       protected virtual void CalcBar() { }
       internal override void McCalcBar() => CalcBar();
+   }
+
+   /// <summary>[PORTFOLIO] A signal that may ask for the portfolio it is part of. Here it runs on one chart: the portfolio
+   /// is this one strategy.</summary>
+   public abstract class PortfolioSignalObject : SignalObject
+   {
+      private readonly McPortfolio _portfolio;
+      protected PortfolioSignalObject(object ctx) : base(ctx) { _portfolio = new McPortfolio(this); }
+
+      public IPortfolioPerformance Portfolio => _portfolio;
+      /// <summary>The values this strategy leaves for the portfolio's others.</summary>
+      public IPortfolioData MyPortfolioData { get; } = new McPortfolioData();
+      /// <summary>The values the portfolio's money management leaves for all: none on one chart.</summary>
+      public IPortfolioData CommonPortfolioData { get; } = new McPortfolioData();
+      /// <summary>The largest loss of a position in the eyes of the portfolio's money management (kept).</summary>
+      public double PotentialMaxLoss { get; set; }
+      public double PortfolioEntriesPriority { get; set; }
+   }
+
+   public interface IPortfolioPerformance
+   {
+      double NetProfit { get; }
+      double GrossProfit { get; }
+      double GrossLoss { get; }
+      double MaxRiskEquityPerPosPercent { get; }
+      double TotalMaxRiskEquityPercent { get; }
+      double InvestedCapital { get; }
+      double MaxIDDrawDown { get; }
+   }
+
+   internal sealed class McPortfolio : IPortfolioPerformance
+   {
+      private readonly CStudyControl _s;
+      public McPortfolio(CStudyControl s) { _s = s; }
+      public double NetProfit => _s.StrategyInfo.NetProfit;
+      public double GrossProfit => _s.StrategyInfo.GrossProfit;
+      public double GrossLoss => _s.StrategyInfo.GrossLoss;
+      public double MaxRiskEquityPerPosPercent => 100.0;
+      public double TotalMaxRiskEquityPercent => 100.0;
+      public double InvestedCapital => 0.0;
+      public double MaxIDDrawDown => _s.StrategyInfo.MaxDrawDown;
    }
 
    /// <summary>An indicator: its plots are kept, they do not trade.</summary>
@@ -212,7 +266,7 @@ namespace PowerLanguage
       protected FunctionSeries(CStudyControl ctx) : base(ctx) { }
       /// <summary>A function on data stream `dataStream` of its owner (the corpus' own functions are written
       /// `: base(master, ds)`); data stream 1 is the owner's bars.</summary>
-      protected FunctionSeries(CStudyControl ctx, int dataStream) : base(ctx) { McRequireDataStream(dataStream); }
+      protected FunctionSeries(CStudyControl ctx, int dataStream) : base(ctx, dataStream) { }
 
       protected abstract T CalcBar();
 
@@ -271,7 +325,7 @@ namespace PowerLanguage
    {
       protected FunctionSimple(CStudyControl ctx) : base(ctx) { }
       /// <summary>A function on data stream `dataStream` of its owner; data stream 1 is the owner's bars.</summary>
-      protected FunctionSimple(CStudyControl ctx, int dataStream) : base(ctx) { McRequireDataStream(dataStream); }
+      protected FunctionSimple(CStudyControl ctx, int dataStream) : base(ctx, dataStream) { }
 
       protected abstract T CalcBar();
 
@@ -387,28 +441,58 @@ namespace PowerLanguage
    internal sealed class McInstrumentSettings : IInstrumentSettings
    {
       private readonly McSettings _s;
-      public McInstrumentSettings(McSettings settings) { _s = settings; }
+      private readonly McStream _stream;
+      public McInstrumentSettings(McSettings settings, McStream stream) { _s = settings; _stream = stream; }
       public string Name => _s.SymbolName;
       public string Description => _s.SymbolName;
       public string DataFeed => "QuantroLean";
-      public string Exchange => "";
+      public string Exchange => _s.Exchange;
       public double MinMove => _s.MinMove;
       public double PriceScale => _s.PriceScale;
       public double BigPointValue => _s.BigPointValue;
       public double PointValue => _s.BigPointValue * _s.MinMove / _s.PriceScale;
-      public Resolution Resolution => new Resolution(_s.ResolutionType, _s.ResolutionSize);
-      public string ASymbolInfo2 => _s.SymbolName;
-      public DateTime TimeZone => DateTime.MinValue;
+      public Resolution Resolution => _stream == null ? new Resolution(_s.ResolutionType, _s.ResolutionSize) : new Resolution(_stream.Type, _stream.Size);
+      public MTPA_MCSymbolInfo2 ASymbolInfo2 => new MTPA_MCSymbolInfo2
+      {
+         SymbolName = _s.SymbolName, SymbolRoot = _s.SymbolRoot, SymbolExchange = _s.Exchange, SymbolCurrency = MTPA_MCSymbolCurrency.eMTPA_MCSC_USD,
+         UnsupportedFields = _s.SymbolRoot == "" ? MTPA_SymbolFields.eMTPA_SF_Root : MTPA_SymbolFields.eMTPA_SF_None,
+         PriceScale = 1 / _s.PriceScale, MinMove = _s.MinMove, BigPointValue = _s.BigPointValue, SymbolExpiry = _s.Expiry,   // the scale here is a price step, in Info a divisor
+      };
+      public string SessionName => "";
+      public RequestTimeZone TimeZone => _s.TimeZone;
+      public ESymbolCategory Category => _s.Category;
+      public BuildVolumeOn BVO => _s.BuildVolumeOn;
    }
 
-   /// <summary>The bars of data 1, as the study sees them at its current bar.</summary>
+   /// <summary>The bars so far as the chart's data: Current and Count are the current bar's number.</summary>
+   internal sealed class McInstrumentData : IInstrumentData
+   {
+      private readonly McInstrument _b;
+      public McInstrumentData(McInstrument bars) { _b = bars; }
+      public ISeries<double> Open => _b.Open;
+      public ISeries<double> High => _b.High;
+      public ISeries<double> Low => _b.Low;
+      public ISeries<double> Close => _b.Close;
+      public ISeries<DateTime> Time => _b.Time;
+      public ISeries<double> Volume => _b.Volume;
+      public ISeries<double> Ticks => _b.Ticks;
+      public ISeries<double> UpTicks => _b.UpTicks;
+      public ISeries<double> DownTicks => _b.DownTicks;
+      public ISeries<double> OpenInt => _b.OpenInt;
+      public int Count => _b.Index + 1;
+      public int Current => _b.Index + 1;
+   }
+
+   /// <summary>The bars of data 1 or of a further data series, as the study sees them at its current bar.</summary>
    internal sealed class McInstrument : IInstrument
    {
       private readonly CStudyControl _owner;
+      private readonly McStream _stream;
 
-      public McInstrument(CStudyControl owner)
+      public McInstrument(CStudyControl owner, McStream stream)
       {
          _owner = owner;
+         _stream = stream;
          Open = new SeriesExpression<double>(i => Bar(i).Open);
          High = new SeriesExpression<double>(i => Bar(i).High);
          Low = new SeriesExpression<double>(i => Bar(i).Low);
@@ -428,16 +512,19 @@ namespace PowerLanguage
          if (barsAgo < 0)
             throw new ArgumentOutOfRangeException(nameof(barsAgo), "[MCSHIM] the bars have no future values.");
          var e = E;
-         var index = e.BarIndex >= 0 ? e.BarIndex : e.StartCalcBar;   // [START-CALC-AT-FIRST-BAR]
+         var index = Index;
          if (index < 0)
             throw new InvalidOperationException("[MCSHIM] the bars were read before the first bar.");
-         e.CheckBarsBack(barsAgo);
+         e.CheckBarsBack(barsAgo, _stream);
          var i = index - barsAgo;
          if (i < 0)
             throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
                "[MCSHIM] bar {0} back does not exist (bar {1}).", barsAgo, index));
-         return e.Bars[i];
+         return _stream == null ? e.Bars[i] : _stream[i];
       }
+
+      /// <summary>The number of the current bar from 0 on: [START-CALC-AT-FIRST-BAR] in StartCalc the first one to calculate.</summary>
+      internal int Index => _stream == null ? E.CurrentIndex : E.StreamIndex(_stream);
 
       public ISeries<double> Open { get; }
       public ISeries<double> High { get; }
@@ -456,16 +543,23 @@ namespace PowerLanguage
       public DateTime TimeValue => Bar(0).Time;
       public double VolumeValue => Bar(0).Volume;
       public double TicksValue => Bar(0).Ticks;
-      public int CurrentBar => E.BarIndex - E.MaxBarsBack + 1;
-      public int CurrentBarAbsolute() => E.BarIndex;
-      public EBarState Status => EBarState.Close;
+      public int CurrentBar => (_stream == null ? E.BarIndex : Index) - (_stream == null ? E.MaxBarsBack : _stream.BarsBack) + 1;
+      public int CurrentBarAbsolute() => _stream == null ? E.BarIndex : Index;
+      public EBarState Status => _stream == null || Bar(0).EndUtc == E.Bars[E.CurrentIndex].EndUtc ? EBarState.Close : EBarState.None;
       public bool LastBarOnChart => E.IsLastBar(E.BarIndex);
       public bool LastBarInSession => Bar(0).LastInSession;
       public double Point => E.Settings.MinMove / E.Settings.PriceScale;
-      public IInstrumentSettings Info => new McInstrumentSettings(E.Settings);
+      public IInstrumentSettings Info => new McInstrumentSettings(E.Settings, _stream);
       public DateTime BarUpdateTime => Bar(0).Time;
       public long TickIDValue => (long)Bar(0).Ticks;
-      public int FullSymbolData => E.BarsProcessed;
+      public IInstrumentData FullSymbolData => new McInstrumentData(this);
+      public IROList<SessionObject> Sessions => new ROList<SessionObject>(E.Settings.Sessions);
+      public InstrumentDataRequest Request => new InstrumentDataRequest
+      {
+         Name = Info.Name, DataFeed = Info.DataFeed, Exchange = Info.Exchange, Category = Info.Category, TimeZone = Info.TimeZone,
+         Resolution = Info.Resolution, SessionName = "", QuoteField = RequestQuoteField.Trade,
+         Range = DataRequest.CreateFromTo(E.Settings.FirstDay, E.Settings.LastDay), From = E.Settings.FirstDay, To = E.Settings.LastDay,
+      };
 
       /// <summary>[CALC-AT-OPEN-NEXT-BAR] the open of the bar after the current one, known when the strategy is
       /// calculated at that open.</summary>

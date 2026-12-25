@@ -37,6 +37,18 @@ then runs as one backtest of MultiChartsAlgorithm on ticks over the corpus test 
 or of QQQ when the file speaks of the Nasdaq (nq, mnq, nasdaq, ndx, qqq), as tools/BotCorpus/lean_ticks.py writes them
 (four ticks per minute bar). The strategy runs with its own default inputs on the --bars series.
 
+[STREAMS] --streams "2=Minute,5;3=Day,1" gives the chart further data series (BarsOfData(2) ...), the same symbol in
+other resolutions. At a bar of data 1 their current bar is the last one that has ended by then.
+
+[FUTURE] --future es (or nq, mes, mnq, gc ...: lean_ticks.FUTURES) runs it on a dated futures contract instead, with the
+night session, the contract's tick size and point value and the bars' times in Chicago's zone; `auto` takes nq for a
+file that speaks of the Nasdaq and es for another. The contract is the first quarterly one after --contract-end
+(default: --period-end), the one lean_ticks.py wrote the folder's ticks for.
+
+[RUN-PLAN] --plan <csv with stem;market;bars;streams;params>, one line per corpus file (stem = its name without .cs): the
+futures root (empty: SPY or QQQ), --bars, --streams and --param values of that file, `|` between streams and between
+values. A file without a line stops the run.
+
 The conventions of a run where MultiCharts leaves a choice to the user's settings: 1 contract per order without a
 size of its own, no second entry in the direction of a held position, special orders per position, the bars' times
 in the exchange's time zone, the maximum bars back found automatically. [MBB-RERUN] A strategy that references more
@@ -52,6 +64,8 @@ repository the corpus does not hold, shim, lean, data)."""
 from __future__ import annotations
 
 import argparse
+import csv
+import datetime
 import json
 import os
 import re
@@ -64,6 +78,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
 import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
+import lean_ticks  # noqa: E402  [FUTURE] the futures contracts it writes
 from run_nt8 import compile_error, NASDAQ  # noqa: E402  (the same classification of a failed compilation)
 
 REPO = HERE.parent.parent
@@ -71,8 +86,7 @@ DEFAULT_TOOL = REPO / "tools" / "MultiChartsCorpus" / "bin" / "Debug" / "MultiCh
 IDLE = run_lean.IDLE
 END_LINE = re.compile(r"\[MCHOST\]\[END\] bars (\d+), max bars back (\d+), restarts (\d+), orders routed (\d+), "
                       r".*?strategy trades (\d+)")
-RERUN = re.compile(r"\[MCHOST\]\[MBB-RERUN\] max bars back (\d+)")
-PORTFOLIO = re.compile(r":\s*PortfolioSignalObject\b")
+RERUN = re.compile(r"\[MCHOST\]\[MBB-RERUN\] max bars back (\d+)(?: data (\d+))?")
 MAX_RERUNS = 3
 
 
@@ -121,22 +135,27 @@ def compile_once(file: Path, rd: Path, args, deps: Path | None) -> dict:
 
 def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
     rd = Path(args.run_dir)
-    mbb = 0
+    mbb, back = 0, {}
     for attempt in range(MAX_RERUNS + 1):
-        res = run_once(cls, location, symbol, args, text, mbb)
+        res = run_once(cls, location, symbol, args, text, mbb, back)
         log_path = rd / f"out_{cls}" / "lean.log"
         log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
         m = RERUN.search(log)
         if res.get("status") == "ok" or not m:
             break
-        mbb = int(m.group(1))
-        res["mbb_rerun"] = mbb
+        if m.group(2):
+            back[int(m.group(2))] = int(m.group(1))
+        else:
+            mbb = int(m.group(1))
+        res["mbb_rerun"] = int(m.group(1))
     if mbb:
         res["max_bars_back_start"] = mbb
+    if back:
+        res["stream_bars_back_start"] = back
     return res
 
 
-def run_once(cls: str, location: str, symbol: str, args, text: str, mbb: int) -> dict:
+def run_once(cls: str, location: str, symbol: str, args, text: str, mbb: int, back: dict) -> dict:
     rd = Path(args.run_dir)
     out_dir = rd / f"out_{cls}"
     if out_dir.is_dir():
@@ -148,6 +167,17 @@ def run_once(cls: str, location: str, symbol: str, args, text: str, mbb: int) ->
                   "start": args.period_start, "end": args.period_end, "cash": "100000", "bars": args.bars,
                   "default-lots": "1", "max-entries": "1", "max-bars-back": str(mbb),
                   "no-buying-power-check": "true"}
+    if args.streams:   # [STREAMS]
+        parameters["streams"] = args.streams
+        parameters["stream-bars-back"] = ";".join(f"{k}={v}" for k, v in back.items())
+    contract = None
+    if args.future:   # [FUTURE]
+        root = args.future
+        market, corpus_symbol = lean_ticks.FUTURES[root]
+        expiry = lean_ticks.contract_expiry(datetime.date.fromisoformat(args.contract_end or args.period_end)).isoformat()
+        parameters |= {"symbol": root.upper(), "security-type": "Future", "market": market, "contract-expiry": expiry, "bar-time-zone": "America/Chicago"}
+        contract = {"root": root, "market": market, "corpus": corpus_symbol, "expiry": expiry,
+                    "multiplier": lean_ticks.contract_spec(Path(args.lean_data), root)[1]}
     for item in args.param or []:
         name, sep, value = item.partition("=")
         if not sep or not name.strip():
@@ -168,6 +198,8 @@ def run_once(cls: str, location: str, symbol: str, args, text: str, mbb: int) ->
     cmd = [str(tool), "run", "--config", str(tool.parent / "config.json"), "--corpus", str(rd / f"corpus_{cls}.json")]
     t0 = time.time()
     res = {"class": cls, "status": "error", "symbol": symbol}
+    if contract:
+        res["contract"] = contract
     env = dict(os.environ)
     sandbox = run_lean.sandbox_env(env, out_dir)   # [SANDBOX-IO]
     try:
@@ -205,6 +237,10 @@ def arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--period-start", default="2025-12-01")
     ap.add_argument("--period-end", default="2026-11-30")
     ap.add_argument("--bars", default="Minute,1")
+    ap.add_argument("--plan", help="csv stem;market;bars;streams;params: the chart and the inputs per file")
+    ap.add_argument("--streams", help="the chart's further data series, the symbol in other resolutions: 2=Minute,5;3=Day,1")
+    ap.add_argument("--future", choices=["auto", *lean_ticks.FUTURES], help="run on this futures root (auto: nq or es, by the file's words)")
+    ap.add_argument("--contract-end", help="the day whose next quarterly expiry names the contract of the tick files (default: --period-end)")
     ap.add_argument("--max-classes", type=int, default=2)
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
@@ -240,7 +276,18 @@ def run_file(file: Path, rd: Path, args, text: str, out: dict) -> None:
     """compile `file` and run its strategy classes; `text` (the source the symbol is chosen by) and the results go
     into `out`"""
     symbol = "QQQ" if NASDAQ.search(text) else "SPY"
-    out.update(symbol=symbol, bars=args.bars, period=[args.period_start, args.period_end])
+    if args.plan:   # [RUN-PLAN]
+        with open(args.plan, encoding="utf-8-sig", newline="") as f:
+            line = [r for r in csv.DictReader(f, delimiter=";") if r["stem"] == file.stem]
+        if len(line) != 1:
+            raise SystemExit(f"{args.plan}: {len(line)} lines for {file.stem}, expected one")
+        args.future, args.bars, args.streams = line[0]["market"], line[0]["bars"], line[0]["streams"].replace("|", ";")
+        args.param = (args.param or []) + [p for p in line[0]["params"].split("|") if p]
+    if args.future == "auto":
+        args.future = {"QQQ": "nq", "SPY": "es"}[symbol]
+    if args.future:
+        symbol = args.future.upper()
+    out.update(symbol=symbol, bars=args.bars, streams=args.streams or "", period=[args.period_start, args.period_end])
     t0 = time.time()
     comp = compile_file(file, rd, args)
     out["compile"] = {k: comp.get(k) for k in ("compiled", "error_count", "errors", "refused", "deps", "deps_dropped",
@@ -254,10 +301,6 @@ def run_file(file: Path, rd: Path, args, text: str, out: dict) -> None:
         out["iog_as_bar_close"] = iog
     if comp.get("refused"):
         out.update(status="refused", stage="refused", error={"msg": "; ".join(comp["refused"][:5]), "where": "refused"})
-    elif not comp.get("compiled") and PORTFOLIO.search(text):
-        # [PORTFOLIO] a PortfolioSignalObject runs in MultiCharts' Portfolio Trader over several instruments at once
-        out.update(stage="compile", error={"msg": "[MCSHIM] portfolio strategy (PortfolioSignalObject): MultiCharts' "
-                                                  "Portfolio Trader is not part of the shim", "where": "shim"})
     elif not comp.get("compiled"):
         out.update(stage="compile", error=compile_error(comp))
     elif not classes:
@@ -283,6 +326,8 @@ def reparse(rd: Path, args, text: str) -> None:
             continue
         res = {"class": cls, "status": "error", "symbol": old.get("symbol"), "exit": old.get("exit"),
                "seconds": old.get("seconds")}
+        if old.get("contract"):
+            res["contract"] = old["contract"]
         if old.get("stage") == "timeout" or (old.get("error") or {}).get("type") == "Timeout":
             res["stage"] = "timeout"
         results.append(evaluate(res, cls, out_dir, args, text))
