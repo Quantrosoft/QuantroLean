@@ -205,6 +205,11 @@ RULES = {
         "not": [],
         "kinds": [("header", rx(r"#pragma\s+once|#ifndef"))],
     },
+    "gekko": {
+        "bot": [rx(r"\badvice\s*\(\s*[^)\s]"), rx(r"\bmodule\.exports\b|^export\s+default\b"), rx(r"\b(check|update|init)\b\s*(=|:|\()")],
+        "not": [rx(r"\bmodule\.exports\s*=\s*(Base|Actor|TradingAdvisor)\b")],
+        "kinds": [("framework", rx(r"\bmodule\.exports\s*=\s*(Base|Actor|TradingAdvisor)\b")), ("template", rx(r"\badvice\s*\(")), ("indicator", rx(r"prototype\.update\s*="))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
         "not": [],

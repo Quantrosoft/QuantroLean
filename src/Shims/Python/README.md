@@ -377,6 +377,17 @@ import paths, written after the public documentation:
   and trailing stops walk the bars that follow. Strategies that read news with a language model or trade options have no
   data here (`classify.py`: kinds `news-model`, `options`).
 Tests: `tests/PythonShims/test_vnpy.py`, `test_pyalgotrade.py`, `test_lumibot.py`.
+
+JavaScript strategies run in Node.js (20 or later), started by a Python worker; `quantrolean_shims/js` holds that side:
+- `host.js` gives the file a context of its own without process, disk or network (Node's permission model behind it), the
+  time of the bars and repeating random numbers; `small.js` has the part of lodash, moment and mathjs that strategies use.
+- `ta.js` computes indicators as whole columns under the option and result names of TA-Lib and of Tulip Indicators.
+- `gekko.js` and `run_gekko.py`: trading methods for Gekko on every pair of `--markets` and `--timeframes`. An advice trades at
+  the close of its candle; each run is told as "spot" ('short' = flat) and with the sale as well [BOTH-SIDES]. Settings come
+  from the method's `.toml`, its section of the repository's `sample-config.js`, Gekko's sample values or the name of the
+  setting [OWN-SETTINGS]; a method that gives no advice with its repository's indicators runs again with the platform's
+  [PLATFORM-INDICATORS].
+Test: `tests/PythonShims/test_gekko.py`.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

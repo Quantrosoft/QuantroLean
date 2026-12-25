@@ -555,7 +555,8 @@ original platform stops there as well, or a module of the bot's repository is mi
 `--platform mt5_python --worker .../run_mt5_python.py --timeout 1100 -- --quotes <folder> --trades --time-limit 900` (bid and ask minutes as
 in `src/Shims/Python/README.md`). vn.py, PyAlgoTrade and Lumibot:
 `--platform vnpy --worker .../run_vnpy.py -- --bars <folder> --markets XAUUSD,NAS100 --trades`, `--platform pyalgotrade --worker
-.../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`.
+.../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`. Gekko (needs Node.js): `--platform gekko --worker
+.../run_gekko.py -- --bars <folder> --data <folder of the repositories' files> --markets BTCUSD,XAUUSD --timeframes 1h,4h --trades`.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process
