@@ -201,6 +201,8 @@ def methods(folder):
         check(f"wall {name}", r["status"] == "error", str(r)[:300])
     r, m = run(folder, "absent", "var helper = require('../helper.js'); module.exports = { init() { this.requiredHistory = 5; }, check(c) { this.advice(c.close > c.open ? 'long' : 'short'); } };")
     check("a missing file nobody uses", r["status"] == "ok" and r["results"][0]["trades"] > 0, str(r)[:300])
+    r, m = run(folder, "bare", "var helper = require('../lib/turn'); module.exports = { init() { this.requiredHistory = 5; }, check(c) { this.advice(helper(c) ? 'long' : 'short'); } };", {"lib/turn": "module.exports = c => c.close > c.open;"})
+    check("a module named without extension", r["status"] == "ok" and r["results"][0]["trades"] > 0, str(r)[:300])
     r, m = run(folder, "absent2", "var helper = require('../helper.js'); module.exports = { init() { helper.start(); }, check() { this.advice('long'); } };")
     check("a missing file in use", r["status"] == "error" and r["error"]["type"] == "MissingModule", str(r)[:300])
     # [OLD-NAMES], [PLATFORM-INDICATORS]: the method expects rsi.rsi; the CCI beside it wants its period in an object and gives nothing for a number
