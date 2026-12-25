@@ -120,6 +120,9 @@ class DataPortal:
         self._cal_sessions = cal.sessions
         self._cal_open_ns = cal.opens.values.astype("datetime64[ns]").astype(np.int64)
         self._cal_close_ns = cal.closes.values.astype("datetime64[ns]").astype(np.int64)
+        self._at = (None, None)         # [WINDOW-CACHE] (minute, its session)
+        self._heads = (None, {})        # (session, what stays the same during it)
+        self._columns = {}              # the assets of a window -> its column index
 
     # ---------------------------------------------------------------- caches
     def _d(self, asset):
@@ -244,51 +247,61 @@ class DataPortal:
         b = find_in_sorted_index(self._sessions, days[-1])
         return a, b, self._sessions[a:b + 1]
 
-    def _minute_aggregate(self, asset, session, dt):
-        """open/high/low/close/volume/price of the minutes of session up to dt"""
-        m = self._m(asset)
-        i = int(self._cal_sessions.searchsorted(session))
-        open_ns = self._cal_open_ns[i]
-        end_ns = _utc(dt).value
-        a = int(np.searchsorted(m.ns, open_ns, side="right"))
+    def _session_at(self, end_dt):
+        ns = _utc(end_dt).value
+        if ns != self._at[0]:
+            self._at = (ns, self.trading_calendar.minute_to_session(_utc(end_dt), "previous"))
+        if self._heads[0] is not self._at[1] and self._heads[0] != self._at[1]:
+            self._heads = (self._at[1], {})
+        return self._at[1], ns
+
+    def _day_so_far(self, asset, session, field, end_ns):
+        """open/high/low/close/volume of the minutes of session up to end_ns"""
+        m, heads = self._m(asset), self._heads[1]
+        a = heads.get(int(asset))
+        if a is None:
+            open_ns = self._cal_open_ns[int(self._cal_sessions.searchsorted(session))]
+            a = heads[int(asset)] = int(np.searchsorted(m.ns, open_ns, side="right"))
         b = int(np.searchsorted(m.ns, end_ns, side="right"))
-        out = {}
         if b <= a:
-            for f in ("open", "high", "low", "close"):
-                out[f] = np.nan
-            out["volume"] = 0.0
-        else:
-            o, h, lo, c = (m.f[f][a:b] for f in ("open", "high", "low", "close"))
-            ok = o[~np.isnan(o)]
-            out["open"] = ok[0] if len(ok) else np.nan
-            out["high"] = np.nanmax(h) if (~np.isnan(h)).any() else np.nan
-            out["low"] = np.nanmin(lo) if (~np.isnan(lo)).any() else np.nan
-            ck = c[~np.isnan(c)]
-            out["close"] = ck[-1] if len(ck) else np.nan
-            out["volume"] = float(m.f["volume"][a:b].sum())
-        return out
+            return 0.0 if field == "volume" else np.nan
+        if field == "close":
+            p = m.last_close_pos[b - 1]
+            return m.f["close"][p] if p >= a else np.nan
+        v = m.f[field][a:b]
+        if field == "volume":
+            return float(v.sum())
+        v = v[~np.isnan(v)]
+        if not len(v):
+            return np.nan
+        return v[0] if field == "open" else v.max() if field == "high" else v.min()
+
+    def _finished_sessions(self, asset, session, bar_count, field):
+        """[WINDOW-CACHE] (index of the whole window, values of the sessions before this one, position of the last of them)"""
+        heads, key = self._heads[1], (int(asset), bar_count, field)
+        got = heads.get(key)
+        if got is None:
+            d = self._d(asset)
+            if bar_count > 1:
+                prev = self.trading_calendar.sessions[int(self.trading_calendar.sessions.searchsorted(session)) - 1]
+                a, b, days = self._daily_window_positions(prev, bar_count - 1)
+                vals = d.f[field][a:b + 1]
+            else:
+                days, vals = pd.DatetimeIndex([]), np.array([], dtype=np.float64)
+                b = int(self._sessions.searchsorted(session)) - 1
+            idx = days.append(pd.DatetimeIndex([session])) if len(days) else pd.DatetimeIndex([session])
+            got = heads[key] = (idx, vals, b)
+        return got
 
     def _daily_history(self, asset, end_dt, bar_count, field, data_frequency):
         d = self._d(asset)
         if data_frequency == "minute":
-            session = self.trading_calendar.minute_to_session(_utc(end_dt), "previous")
-            if bar_count > 1:
-                prev = self.trading_calendar.sessions[int(self.trading_calendar.sessions.searchsorted(session)) - 1]
-                a, b, days = self._daily_window_positions(prev, bar_count - 1)
-                vals = d.f[field][a:b + 1].copy() if field != "price" else d.f["price"][a:b + 1].copy()
-            else:
-                days, vals = pd.DatetimeIndex([]), np.array([], dtype=np.float64)
-                b = int(self._sessions.searchsorted(session)) - 1
-            agg = self._minute_aggregate(asset, session, end_dt)
-            if field == "price":
-                cur = agg["close"]
-                if cur != cur:
-                    cur = vals[-1] if len(vals) else (d.f["price"][b] if 0 <= b < len(d.f["price"]) else np.nan)
-            else:
-                cur = agg[field]
-            vals = np.append(vals, cur)
-            idx = days.append(pd.DatetimeIndex([session])) if len(days) else pd.DatetimeIndex([session])
-            return idx, vals
+            session, end_ns = self._session_at(end_dt)
+            idx, vals, b = self._finished_sessions(asset, session, bar_count, field)
+            cur = self._day_so_far(asset, session, "close" if field == "price" else field, end_ns)
+            if field == "price" and cur != cur:
+                cur = vals[-1] if len(vals) else (d.f["price"][b] if 0 <= b < len(d.f["price"]) else np.nan)
+            return idx.view(), np.append(vals, cur)
         session = _naive_day(end_dt)
         a, b, days = self._daily_window_positions(session, bar_count)
         vals = d.f[field][a:b + 1].copy()
@@ -341,4 +354,7 @@ class DataPortal:
             else:
                 index = self.trading_calendar.minutes_window(_utc(end_dt), -bar_count)
         data = np.column_stack(cols) if cols else np.empty((len(index), 0))
-        return pd.DataFrame(data, index=index, columns=list(assets))
+        key = tuple(int(a) for a in assets)
+        if key not in self._columns:
+            self._columns[key] = pd.DataFrame(columns=list(assets)).columns
+        return pd.DataFrame(data, index=index, columns=self._columns[key].view())

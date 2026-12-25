@@ -23,7 +23,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `run_mt5_python.py`, `run_vnpy.py`, `run_pyalgotrade.py`, `run_lumibot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -215,19 +215,41 @@ the Cerebro it runs, replacing its data sources, or runs each Strategy class of 
 (details in its docstring; `yfinance` and `ccxt` are answered with corpus bars, the same on both engines; each data
 gets the next corpus symbol, but a data built from the same source as an earlier one - the same path or ticker, the
 same frame - gets that one's symbol and names it in its result's `same_source_as`, [SAME-SOURCE]; its `p.fromdate` and `p.todate`
-are the days of the bars it got, [FEED-DATES]; `--safediv` gives RSI and Stochastic backtrader's own `safediv=True`
+are the days of the bars it got, [FEED-DATES]; a data source of the file's own Cerebro that names its market or its
+time frame - `XAUUSD_5m_5Yea.csv`, `BTC-USD`, `SOL_USDT_5m.csv` [QUOTE-WORD] - gets the bars it names, a named market
+undivided, [NAMED-FEED]; a share's ticker of two letters or one that is a word as well (KO, NOW) counts in a file name only
+in capitals, [SHARE-TICKERS]; `--charts <csv>`
+(`stem;symbol;timeframe`, also of the `backtesting.py` and `vectorbt` workers) names the market and the time frame a file
+is meant for: a class that runs alone and a price file whose name states nothing get those bars instead of 1-hour or
+daily ones, while a download without an interval stays daily as at its source, [OWN-CHART]; `--safediv` gives RSI and
+Stochastic backtrader's own `safediv=True`
 for files that stop with ZeroDivisionError on a bar without a down move or a range, [SAFE-DIVISION]; with datas of
 several time frames a bar of a longer one shows with the last shorter bar inside it, [CLOSED-FRAMES]);
 `quantrolean_shims/run_backtestingpy.py` does the same with the Backtest a file runs, and `quantrolean_shims/run_vectorbt.py` with every Portfolio a vectorbt script builds (its data downloads -
 `vbt.YFData` / `BinanceData` / `CCXTData` / `AlpacaData`, `yfinance`, `ccxt` - answered with corpus bars; the
 `yfinance` / `ccxt` stand-ins are `quantrolean_shims/standins.py`, shared with the other three workers). A download gets the time frame
 it names (`interval="1h"`, `timeframe="15m"`) [ASKED-FRAME] and, where it asks for more history than `--max-bars` bars
-(`start`, `since`, `period="2y"`, "1 year ago"), as much of it as the corpus has, at most 50000 bars [ASKED-RANGE]. ccxt
+(`start`, `since`, `period="2y"`, "1 year ago"), as much of it as the corpus has, at most 50000 bars [ASKED-RANGE]. It
+gets the market it names when the bars folder holds it - by its own name or by the one of the price source (`EURUSD=X`,
+`^GSPC`, `CL=F`, `SLV`; `quantrolean_shims/bars.py`, [MARKET-NAMES]) -, else the run's main market. ccxt
 has its exception classes, `ccxt.base.errors`, `ccxt.async_support` and `ccxt.pro`, and its exchanges list the corpus'
 crypto pairs. Test: `tests/PythonShims/test_standins.py`, which also covers the captured stdout
 (`runner_common.Captured`) and the names newer Python, pandas and scikit-learn versions dropped (`compat.py`).
 
-These three workers also run what a script does with data it does not have here:
+`quantrolean_shims/run_mt5_python.py` runs live programs that trade through the `MetaTrader5` package (also behind `mt5linux`), from
+`--start` to `--end`: on a simulated terminal (`terminal5.py`: bid and ask minutes, bars built up to the moment, market and
+pending orders, stop loss and take profit, margin, account and history) and a simulated clock (`simclock.py`: time, datetime,
+sleeps, threads, queues, asyncio), so that a loop with `time.sleep(60)` passes a year in minutes. The terminal's day ends at
+17:00 New York. The program never sees a price before its moment; no real terminal, account or network is reached.
+`--quotes <folder>` holds `<MARKET>_t.npy`, `_x.npy` and `_v.npy` (minute starts UTC; bid and ask open high low close; ticks); the net has the
+spread, commission and swaps are not in it. A program that looks once and ends runs again for every bar of its smallest time
+frame [RUN-AGAIN], one that only defines its start is started [MAIN-CALL], one too slow for the period is asked less often
+[COARSE] or cut [TIME-LIMIT]; its switches stand as in a live run (`--live` given, `DRY_RUN = True` off) [LIVE-SWITCH] and what it sends
+to a phone is taken [MESSAGES]; one with a tkinter or customtkinter window runs without a screen, its start button pressed
+(`windows.py`, Qt in `qt.py`) [WINDOW-PROGRAMS]; a FastAPI or Flask program opens no port, its own requests that start the bot are made (`webprogs.py`) [WEB-PROGRAMS]; APScheduler's jobs run on the clock (`scheduled.py`) [SCHEDULED-JOBS]; the settings files of its repository come with `--data` [SETTINGS-FILES]; a volume too large for 10000 USD gets an account of ten million [BIG-ACCOUNT] (`deposit` in the
+result). Test: `tests/PythonShims/test_mt5_python.py`.
+
+These three workers (backtrader, backtesting.py, vectorbt) also run what a script does with data it does not have here:
 
 - [PRICE-FILES] a price file or download link the file names (`pd.read_csv("XAUUSD_M15.csv")`) that is not there is
   answered with corpus bars of the symbol and time frame of its name, in the columns and the date format the script
@@ -239,14 +261,51 @@ These three workers also run what a script does with data it does not have here:
   `main()` the author starts by hand - has its functions called that reach a Cerebro, a Backtest or a Portfolio,
   callers first, with their required parameters filled by name (`quantrolean_shims/driver.py`; the result's `driven`
   lists the calls). When none of them closes a trade, backtrader and backtesting.py files run each Strategy class
-  alone, as before.
+  alone, as before. A parameter named after a decision (`entries`, `signals`, `positions`) never gets prices, whatever its
+  annotation says.
+- [LIVE-FEED] backtrader files written for a live feed wait for its notice "LIVE" (`notify_data`) or ask its state before they trade.
+  With `--live` the corpus bars send that notice once at the start and have such a feed's fields; the broker of a live library gives
+  way to the engine's own. Test: `tests/PythonShims/test_live_feed.py`.
+- [SIGNAL-COUNT] a freqtrade class' result counts the candles with an entry signal (`signals`): 0 = its conditions never met on this pair,
+  more without a trade = refused, or an exit signal on the same candle.
+- [NAMED-STRATEGIES] a freqtrade strategy that loads others by name (`StrategyResolver.load_strategy`) gets them from its own file and
+  from the module folder of its repository (`--modules`). Test: `tests/PythonShims/test_left_out.py`.
+- [OTHER-FUTURE] `--other-future <epoch seconds>` (backtrader, vectorbt, backtesting.py) gives every bar that ends after that moment
+  another price, mirrored at the open of the first of them; the bars that ended and the open of the running one stay. Set it to the
+  moment of one of a strategy's own entries: whoever decides on what was known enters all the same, a strategy that reads the next
+  bar does not.
+- [LEFT-OUT] a normal run takes the first four strategy classes nobody derives from, or the strategies of the file's own run.
+  `--rest` (freqtrade, backtrader, backtesting.py, nautilus) runs what stays behind instead: the classes after the fourth, those the
+  file's own run does not use, and whole strategies another class derives from (`quantrolean_shims/leftout.py`; test:
+  `tests/PythonShims/test_left_out.py`).
+- [CLASS-RUNS] in a vectorbt file the methods of its own classes that reach a Portfolio come after those functions
+  (`quantrolean_shims/plans.py`): the object is made with the same values, a configuration class or dataclass of the author's with
+  its defaults [OWN-CONFIG], `params` / `config` from the one dictionary of settings the file defines [OWN-PARAMS], `entries`
+  and `exits` from the file's own signal functions, the first four that give them [OWN-SIGNALS], or else from the strategy
+  modules of its repository [REPO-SIGNALS]; settings that are only read with a default (`params.get("fast", 20)`) are an
+  empty dictionary [OWN-DEFAULTS]; a function that takes the name of a strategy runs with each name the file knows
+  [EACH-CHOICE], one that takes a signal function with each of the file's [OWN-FUNCTIONS]; an engine that takes a
+  strategy object runs with each strategy class of its repository that needs no other value, at most forty, and each result
+  names the call that made it (`made_by`) [OWN-STRATEGY]; the bars have
+  lower-case columns where the file writes them so [COLUMN-CASE]. What needs any other value is skipped and listed with the names
+  it lacks: no strategy value is invented.
+- [PRICE-CLIENTS] the price calls of python-binance, MetaTrader5, openalgo (with its `ta` helpers), alpaca, akshare, tushare,
+  yahoo_fin, openbb, polygon, tvDatafeed and alpha_vantage answer with corpus bars in the shape of the client's documentation
+  (`quantrolean_shims/clients.py`; the result's `price_clients`); their orders and accounts stay placeholders.
+- [QUIET-MODULES] missing packages that only show, log or repeat something (streamlit, plotly, structlog, seaborn, tenacity,
+  retrying, IPython ...) answer every use; a streamlit page runs with the values its widgets start with and with the button pressed
+  that starts the run (`quantrolean_shims/quiet.py`; the result's `quiet_modules`).
+- [ONE-PROCESS] pools of processes run in the worker's own process, and [ASKED-ARGS] command line arguments a script demands are
+  filled by name (symbol, dates, time frame, cash, a price file, an output folder; `quantrolean_shims/oneprocess.py`).
+  Test of these five: `tests/PythonShims/test_class_runs.py`.
 - [AUTHOR-DATES] the dates by which a script cuts its data - a start and an end, a train and a test part - move onto
   the bars it gets, in proportion (`quantrolean_shims/dates.py`; the result's `dates_moved`; test:
   `tests/PythonShims/test_dates.py`).
 
 `backtrader` also has a few names of a widely copied fork that scripts import and backtrader itself lacks
 ([FORK-NAMES]: `ComminfoFuturesPercent`, `backtrader.utils.load_data`), written from how those scripts use them. Test
-of all of this: `tests/PythonShims/test_price_files.py`.
+of all of this: `tests/PythonShims/test_price_files.py`; of the named feeds and `--charts`:
+`tests/PythonShims/test_charts.py`.
 
 `--trades` adds the trade
 list to each result (one row per trade with its direction and size: backtrader open, close, data, average entry
@@ -280,6 +339,16 @@ that a file's own call runs on that bundle, and takes trades and equity from the
 `QL_ZIP_REFERENCE` set to the site folder of an original zipline-reloaded install it runs the original instead, and
 with `QL_ZIP_SITE` the shim runs on that site's other packages, so the two runs differ in zipline only (details in
 its docstring: [ZIP-ASSETS], [ZIP-BARS], [ZIP-RUNS], [ZIP-FILLS]).
+On QuantroLean's engine (not with `QL_ZIP_REFERENCE`) it also runs what was never a Python module of today's zipline:
+pages of quantopian.com, where the platform's names stand without an import (`old_zipline.py` [SCRIPT-NAMES], [OLD-API]),
+with the page's own imports, share universes and estimated company sizes (`quantopian_names.py` [SHARE-UNIVERSE],
+[COMPANY-FIGURES]: the corpus has no balance sheets, any other figure stops the run with its name), sources written for
+Python 2 (`python2.py` [PAGE-PYTHON2]), and algorithms of Blueshift, pylivetrader, RustyBT and pipeline_live, whose API is
+zipline's under another package name (`zipline_relatives.py` [RELATIVES], bars of other frequencies [MORE-FREQUENCIES]).
+The corpus has no chains of futures contracts: a future is the market that stands for its root, with a multiplier of 1
+([CFD-FUTURES]).
+What a file took from these layers is listed in its result (`old_api`). `--prepare-daily <npz>` writes the session bars
+of all shares once, `--daily <npz>` reads them; `--libs <folder>` holds packages a file imports.
 `quantrolean_shims/run_jesse.py` (same arguments, plus `--timeframe`, default 4h, and `--days`) runs each jesse
 Strategy subclass of a file through `jesse.research.backtest` on one route (Binance Perpetual Futures, the file's
 crypto symbol as `<BASE>-USDT`, starting balance 10000, leverage 1) with the corpus 1-minute bars as candles and data
@@ -293,6 +362,32 @@ connector of its markets, the corpus 1-minute bars as a 15 s clock along each ba
 the same bars, one event loop on the backtest clock, and `time.time()` returning the clock's time while the script
 runs (details in its docstring: [HB-SCRIPT], [HB-PAPER], [HB-PRICES], [HB-CANDLES], [HB-LOOP], [HB-DATA-TIME]);
 with `QL_HB_REFERENCE` set to the folder of an original hummingbot build it runs the original instead.
+Three more libraries whose strategies need no package of their own here - the workers put stand-ins under the libraries'
+import paths, written after the public documentation:
+- `quantrolean_shims/run_vnpy.py` (`vnpy_names.py`): vn.py CTA strategies of all versions (`vnpy_ctastrategy`,
+  `vnpy.app.cta_strategy`, `vnpy.trader.app.ctaStrategy` with its camelCase names) and of copies of vn.py under other package
+  names [FORKS], on the one-minute bars of `--markets`, with vn.py's rules for limit and stop orders on bars [VNPY-FILLS],
+  the exchange's local time [SESSION-TIME] and the settings the file's own backtest gives its class [OWN-SETTINGS]. A class that
+  sends no order from its bars runs once more on four ticks a minute made from them [TICKS-OF-BARS].
+- `quantrolean_shims/run_pyalgotrade.py` (`pyalgotrade_names.py`): PyAlgoTrade strategies on the bars of the instruments their
+  feeds name; day orders end with the next daily bar [ONE-DAY-ORDERS], a market above 500 is handed out divided by a power of
+  ten [SHARE-PRICES], a text that compares a series' None as Python 2 did runs again in that order [NONE-FIRST].
+- `quantrolean_shims/run_lumibot.py` (`lumibot_names.py`): Lumibot strategies, whether the file starts a backtest or a live
+  trader; an iteration sees the bars that ended before it and trades at the open of the bar that begins [AT-THE-OPEN], brackets
+  and trailing stops walk the bars that follow. Strategies that read news with a language model or trade options have no
+  data here (`classify.py`: kinds `news-model`, `options`).
+Tests: `tests/PythonShims/test_vnpy.py`, `test_pyalgotrade.py`, `test_lumibot.py`.
+
+JavaScript strategies run in Node.js (20 or later), started by a Python worker; `quantrolean_shims/js` holds that side:
+- `host.js` gives the file a context of its own without process, disk or network (Node's permission model behind it), the
+  time of the bars and repeating random numbers; `small.js` has the part of lodash, moment and mathjs that strategies use.
+- `ta.js` computes indicators as whole columns under the option and result names of TA-Lib and of Tulip Indicators.
+- `gekko.js` and `run_gekko.py`: trading methods for Gekko on every pair of `--markets` and `--timeframes`. An advice trades at
+  the close of its candle; each run is told as "spot" ('short' = flat) and with the sale as well [BOTH-SIDES]. Settings come
+  from the method's `.toml`, its section of the repository's `sample-config.js`, Gekko's sample values or the name of the
+  setting [OWN-SETTINGS]; a method that gives no advice with its repository's indicators runs again with the platform's
+  [PLATFORM-INDICATORS].
+Test: `tests/PythonShims/test_gekko.py`.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
@@ -317,7 +412,8 @@ of the bot's own repository, other packages) becomes a placeholder, so the class
 reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
 Clients of live trading terminals, brokers and exchange accounts (`LIVE_CLIENTS` there: MetaTrader5, ib_insync,
 ibapi, alpaca, ctrader_open_api ...) are placeholders even where the package is installed and are never preloaded, so
-no corpus file reaches a real terminal or account; a library importing one sees it as not installed. With
+no corpus file reaches a real terminal or account; a library importing one sees it as not installed (what they answer:
+[PRICE-CLIENTS] above). With
 `--libs <folder>` a folder of extra library packages (pure Python, such as the plotting package the original
 library's own environment has) goes on the search path before preload, so both sides of a comparison have it.
 With `--modules <folder>`, `<folder>/<stem of the file>` holds the modules the file imports from its own repository

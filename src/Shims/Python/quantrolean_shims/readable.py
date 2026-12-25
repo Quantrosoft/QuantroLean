@@ -27,7 +27,12 @@ only when the result does, and nothing that would invent or change a rule:
   parses, after the steps below if need be
 - "shell": lines a terminal wrote into the file (the kubectl / cat command it was printed with, "cat: x: No such file or
   directory" behind the last line) and notebook lines (%matplotlib inline, !pip install, pip install) go
+- "spaces": invisible characters a web page left between the words (no-break spaces, byte order marks) and the blanks in
+  front of the first statement go
 - "zeros": numbers with leading zeros, SetStartDate(2013, 01, 07), which Python 3 refuses
+- "excepts": `except ValueError, TypeError:`, which Python 3.14 reads as both types; Python 2 called the exception by the
+  second name, so only where every name is one of an exception (its last part starts with a capital letter and is no single one)
+- "quote": a closing quote written twice in a line of settings, "API_KEY": "text"",
 - "python2": print statements, `except X, e`, `raise X, text`, <>; xrange, unicode, basestring, long, raw_input and
   reduce exist again while the file runs
 - "digit": a class whose name starts with a digit (class 05_Bands(IStrategy)) gets an S in front
@@ -59,6 +64,8 @@ SHELL = re.compile(r"^\s*(?:kubectl\s|pip3?\s+install\b|conda\s+install\b|[%!]\s
 CAT = re.compile(r"cat: [^\n]*: No such file or directory")
 ZEROS = re.compile(r"(?<![\w.])0+(?=[1-9]\d*(?![\w.]))|(?<![\w.])0+(?=0(?![\w.]))")
 PRINT = re.compile(r"^(\s*|.*?[:;]\s+)print(?=[ \t'\"])[ \t]*(?![(>])(.*)$")
+EXCEPTS = re.compile(r"^(\s*except)\s+((?:\w+\.)*[A-Z]\w{2,}(?:\s*,\s*(?:\w+\.)*[A-Z]\w{2,})+)\s*:", re.M)
+QUOTE = re.compile(r"""^(\s*(?:(["'])[^"']*\2\s*:|\w+\s*=)\s*(["'])[^"'\\]*\3)\3(\s*,?\s*(?:\#.*)?)$""")
 EXCEPT = re.compile(r"^(\s*except\s+(?:\([^)]*\)|[\w.]+))\s*,\s*(\w+)\s*:")
 NOT_EQUAL = re.compile(r"""('[^']*'|"[^"]*"|#.*)|<>""")
 CODE = re.compile(r"^\s*(?:class|def|import|from)\s|^[A-Za-z_]\w*\s*=", re.M)
@@ -90,6 +97,17 @@ def _shell(text: str) -> str:
     return "\n".join(out)
 
 
+def _spaces(text: str) -> str:
+    text = text.replace(chr(0xA0), " ")
+    for c in (0xFEFF, 0x200B, 0x200C, 0x200D, 0x200E, 0x2060):
+        text = text.replace(chr(c), "")
+    e, lines = _fault(text), text.split("\n")
+    first = next((i for i, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), None)
+    if e is not None and "unexpected indent" in (e.msg or "") and first is not None and e.lineno == first + 1:
+        lines[first] = lines[first].lstrip()
+    return "\n".join(lines)
+
+
 def _zeros(text: str) -> str:
     lines = text.split("\n")
     for _ in range(200):
@@ -97,6 +115,23 @@ def _zeros(text: str) -> str:
         if e is None or "leading zeros" not in (e.msg or "") or not e.lineno:
             break
         new = ZEROS.sub("", lines[e.lineno - 1])
+        if new == lines[e.lineno - 1]:
+            break
+        lines[e.lineno - 1] = new
+    return "\n".join(lines)
+
+
+def _excepts(text: str) -> str:
+    return EXCEPTS.sub(r"\1 (\2):", text)
+
+
+def _quote(text: str) -> str:
+    lines = text.split("\n")
+    for _ in range(20):
+        e = _fault("\n".join(lines))
+        if e is None or "unterminated string" not in (e.msg or "") or not e.lineno:
+            break
+        new = QUOTE.sub(r"\1\4", lines[e.lineno - 1])
         if new == lines[e.lineno - 1]:
             break
         lines[e.lineno - 1] = new
@@ -157,7 +192,7 @@ def _end(text: str) -> str:
     return text
 
 
-STEPS = (("shell", _shell), ("zeros", _zeros), ("python2", _python2), ("zeros", _zeros), ("digit", _digit), ("end", _end))
+STEPS = (("shell", _shell), ("spaces", _spaces), ("zeros", _zeros), ("excepts", _excepts), ("quote", _quote), ("python2", _python2), ("zeros", _zeros), ("digit", _digit), ("end", _end))
 
 
 def _steps(text: str) -> tuple:
@@ -263,10 +298,30 @@ def use_readable(file: str, run_dir: str, slips=None) -> tuple:
     return path, done
 
 
+SETTINGS = set()    # names of settings modules (credentials) whose missing names answer everything: a file the author keeps to himself
+SLIPS = [None]      # a function text -> (text, steps) every module of the repository goes through too, as use_readable's
+
+
 class _Loader(importlib.machinery.SourceFileLoader):
-    """a module file that does not parse is compiled from its readable text"""
+    """a module file that does not parse is compiled from its readable text; its numpy is the one the strategy file gets"""
+
+    def exec_module(self, module):
+        super().exec_module(module)
+        from quantrolean_shims.compat import numpy1_view
+        numpy1_view(module)
+        if module.__name__.split(".")[-1].lower() in SETTINGS and not hasattr(module, "__getattr__"):
+            from quantrolean_shims.quiet import Quiet
+
+            def missing(name):
+                if name.startswith("__"):
+                    raise AttributeError(name)
+                return Quiet(name)
+            module.__getattr__ = missing
 
     def source_to_code(self, data, path, *, _optimize=-1):
+        if SLIPS[0] is not None:
+            fixed, done = SLIPS[0](bytes(data).decode("utf-8-sig", "replace"))
+            data = fixed.encode("utf-8") if done else data
         try:
             return super().source_to_code(data, path, _optimize=_optimize)
         except SyntaxError:

@@ -24,6 +24,7 @@ data folder (tools/BotCorpus/lean_bars.py [EQUITY-DAYS]) and the datas of one ba
 
     python -I tests/PythonShims/test_bar_stamps.py"""
 import json
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -35,6 +36,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import lean_bars  # noqa: E402
+import run_lean  # noqa: E402
 from quantrolean_shims.run_backtrader import closed_stamps  # noqa: E402
 
 HOURS = [{"start": "04:00:00", "end": "09:30:00", "state": "premarket"}, {"start": "09:30:00", "end": "16:00:00", "state": "market"},
@@ -92,6 +94,51 @@ def main():
         assert [x[0] for x in got] == [f"{d:%Y%m%d %H:%M}" for d in days["date"]]
         assert np.allclose([float(x[4]) for x in got], days["close"], rtol=1e-9)
         assert [p.name for p in (out / "forex/oanda").iterdir()] == ["daily"]
+        # [ADD-MARKETS] a share of another bars folder, at its own price and under both of its names
+        more = out / "more"
+        more.mkdir()
+        for tf in ("1m", "1h", "1d"):
+            x = bars.frame("", tf)
+            np.savez(more / f"NEW_{tf}.npz", time=((x["date"] - pd.Timestamp(0, tz="UTC")) // pd.Timedelta(seconds=1)).to_numpy(),
+                     **{k[0]: x[k].to_numpy() + (2000 if k != "volume" else 0) for k in ("open", "high", "low", "close", "volume")})
+        (more / "NEW_1m.csv.json").write_text(json.dumps({"symbol": "NEW", "lean": "equity/usa/new,equity/usa/old"}), encoding="utf-8")
+        (out / "corpus_manifest.json").write_text(json.dumps([{"type": "equity", "market": "usa", "ticker": "spy", "from": "US500"}]), encoding="utf-8")
+        lean_bars.add_markets(out, more, 1)
+        for name in ("new", "old"):
+            got = rows(out / f"equity/usa/daily/{name}.zip")
+            assert [x[0] for x in got] == [x[0] for x in daily] and int(got[0][1]) == int(daily[0][1]) + 2000 * 10000, got
+        assert run_lean.corpus_names(str(out), {"old", "spy", "ibm"}) == {"old": "NEW", "spy": "US500"}
+        # [EARLIER-DAYS] the later days first and the earlier ones put in front: the same files as from all days at once
+        cut = int(pd.Timestamp("2024-07-05", tz="America/New_York").timestamp())
+        for name, keep in (("late", lambda t: t >= cut), ("early", lambda t: t < cut)):
+            (out / name).mkdir()
+            for tf in ("1m", "1h", "1d"):
+                with np.load(more / f"NEW_{tf}.npz") as x:
+                    np.savez(out / name / f"NEW_{tf}.npz", **{k: x[k][keep(x["time"])] for k in x.files})
+            (out / name / "NEW_1m.csv.json").write_text((more / "NEW_1m.csv.json").read_text(encoding="utf-8"), encoding="utf-8")
+        two = out / "two"
+        shutil.copytree(out / "market-hours", two / "market-hours")
+        (two / "corpus_manifest.json").write_text("[]", encoding="utf-8")
+        lean_bars.add_markets(two, out / "late", 1)
+        lean_bars.earlier_days(two, out / "early", "2024-07-01", 1)
+        both = [{p.relative_to(o / "equity/usa").as_posix(): rows(p) for p in (o / "equity/usa").rglob("*.zip") if "new" in p.as_posix()[len(o.as_posix()):]}
+                for o in (out, two)]
+        assert both[0] == both[1] and len(both[0]) == 10, [sorted(x) for x in both]
+        assert json.loads((two / "corpus_manifest.json").read_text())[0]["minute_days"] == 8
+        # [SHARE-LIST] one line a day and company, the index ticker with its real dollar volume (a day without one: the day before)
+        (out / "dollars.csv").write_text("ticker;date;dollars\nspy;2024-07-02;1000000\nspy;2024-07-05;3000000\n", encoding="ascii")
+        lean_bars.share_list(out, str(out / "dollars.csv"))
+        folder = out / "equity/usa/fundamental/coarse"
+        assert sorted(p.name for p in folder.iterdir()) == [f"{x[0][:8]}.csv" for x in daily]
+        for x, money in zip(daily, (1000000, 1000000, 3000000, 3000000)):
+            listed = (folder / f"{x[0][:8]}.csv").read_text().splitlines()
+            new, spy = ([y for y in listed if y.startswith(t)] for t in ("NEW 2T,NEW,", "SPY 2T,SPY,"))
+            assert len(new) == len(spy) == 1 and len(listed) == 2, listed
+            f = spy[0].split(",")
+            assert float(f[2]) == int(x[4]) / 10000 and int(f[4]) == money and int(f[3]) == round(money / float(f[2])) and f[5] == "False", f
+            f = new[0].split(",")
+            assert abs(float(f[2]) - int(x[4]) / 10000 - 2000) < 1e-6 and abs(int(f[4]) - float(f[2]) * int(f[3])) <= float(f[2]), f
+            assert f[5:] == ["True", "1", "1"], f
 
     low = np.array([100 + k / 48 for k in range(96)])       # the half hours of two days
     assert np.allclose(closed_stamps(np.array([100.0, 101.0]), low, "1d", "30m"), [100 + 47 / 48, 101 + 47 / 48])

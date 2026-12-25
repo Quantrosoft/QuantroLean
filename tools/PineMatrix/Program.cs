@@ -59,7 +59,7 @@ namespace QuantroLean.Tools.PineMatrix
             public string Out = "", Part = "part";
             public int Threads = 1, Cuts, Limit = int.MaxValue;
             public double TimeLimit = 60;
-            public bool AnyLibraryVersion, Magnify, NeutralAccount, OncePerBar, Assume;
+            public bool AnyLibraryVersion, Magnify, Finest, TrailClosed, NeutralAccount, OncePerBar, Assume;
             public readonly List<string> OwnSymbols = new List<string>();
         }
 
@@ -81,6 +81,8 @@ namespace QuantroLean.Tools.PineMatrix
                     case "--time-limit": o.TimeLimit = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
                     case "--cuts": o.Cuts = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
                     case "--magnify": o.Magnify = true; break;
+                    case "--magnify-finest": o.Magnify = o.Finest = true; break;
+                    case "--trail-closed": o.TrailClosed = true; break;
                     case "--neutral-account": o.NeutralAccount = true; break;
                     case "--once-per-bar": o.OncePerBar = true; break;
                     case "--assume": o.Assume = true; break;
@@ -91,14 +93,14 @@ namespace QuantroLean.Tools.PineMatrix
             }
             if (o.Bars.Count == 0 || o.Scripts.Count == 0 || o.Out.Length == 0)
             {
-                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify] [--neutral-account] [--once-per-bar] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
+                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify | --magnify-finest] [--trail-closed] [--neutral-account] [--once-per-bar] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
                 return 2;
             }
             Directory.CreateDirectory(o.Out);
             PineFeeds? feeds = null;
             foreach (var path in o.Feeds.SelectMany(f => Directory.Exists(f) ? Directory.EnumerateFiles(f, "*.csv").OrderBy(x => x, StringComparer.Ordinal) : Enumerable.Repeat(f, 1)))
                 PineBarsFile.AddFeed(feeds ??= new PineFeeds(), path);
-            var charts = o.Bars.Select(b => LoadChart(b, feeds, o.Magnify)).OrderBy(c => c.Bars.Count).ToList();
+            var charts = o.Bars.Select(b => LoadChart(b, feeds, o.Magnify, o.Finest)).OrderBy(c => c.Bars.Count).ToList();
             var libraries = o.Libraries.Count > 0 ? new PineLibraryFolder(o.Libraries, o.AnyLibraryVersion) : null;
             var files = o.Scripts.SelectMany(Files).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f, StringComparer.Ordinal).Take(o.Limit).ToList();
 
@@ -140,14 +142,14 @@ namespace QuantroLean.Tools.PineMatrix
             return path.EndsWith(".pine", StringComparison.OrdinalIgnoreCase) ? new[] { path } : File.ReadAllLines(path).Where(l => l.Length > 0);
         }
 
-        private static Chart LoadChart(string csv, PineFeeds? feeds, bool magnify)
+        private static Chart LoadChart(string csv, PineFeeds? feeds, bool magnify, bool finest)
         {
             var meta = PineBarsFile.TryLoadSidecar(csv) ?? throw new FileNotFoundException($"{csv}: a chart needs its symbol in {csv}.json");
             var bars = PineBars.LoadCsv(csv);
             string name = Path.GetFileNameWithoutExtension(csv);
             try
             {
-                return new Chart(name, bars, meta.Symbol, magnify ? Magnifier(bars, meta.Symbol, feeds) : null);
+                return new Chart(name, bars, meta.Symbol, magnify ? Magnifier(bars, meta.Symbol, feeds, finest) : null);
             }
             catch (PineNotSupportedException e)
             {
@@ -157,11 +159,11 @@ namespace QuantroLean.Tools.PineMatrix
         }
 
         /// <summary>The lower-timeframe bars inside each bar of the chart, built once and shared by every script's run.</summary>
-        private static PineBarMagnifier Magnifier(PineBars bars, PineSymbol symbol, PineFeeds? feeds)
+        private static PineBarMagnifier Magnifier(PineBars bars, PineSymbol symbol, PineFeeds? feeds, bool finest)
         {
             var c = new PineContext(PineContext.FindZone(symbol.Timezone)) { Bars = bars, Timeframe = PineTimeframe.Infer(bars), Symbol = symbol, Feeds = feeds };
             PineCalendar.FillTimeClose(c);
-            return PineBarMagnifier.Build(c, coarse: true);
+            return PineBarMagnifier.Build(c, coarse: true, finest: finest);
         }
 
         /// <summary>What <c>--magnify</c> and <c>--neutral-account</c> change on a strategy right after its declaration: fills
@@ -179,6 +181,7 @@ namespace QuantroLean.Tools.PineMatrix
                 s.Magnifier = magnifier;
             if (o.OncePerBar)
                 s.Settings.CalcOnOrderFills = false;
+            s.Settings.TrailOnClosedBars = o.TrailClosed;
             if (!o.NeutralAccount)
                 return;
             var set = s.Settings;
@@ -355,7 +358,7 @@ namespace QuantroLean.Tools.PineMatrix
                     var bars = Moved(chart.Bars, from, factor);
                     var around = movesFeeds ? Moved(feeds!, from, factor) : feeds;
                     var c = PineRunner.Run(compiled.Factory!, bars, chart.Symbol, version: compiled.Version, recordPlots: false, timeLimit: limit, feeds: around,
-                        declared: Attach(o, line.Magnified ? Magnifier(bars, chart.Symbol, around) : null));
+                        declared: Attach(o, line.Magnified ? Magnifier(bars, chart.Symbol, around, o.Finest) : null));
                     var part = c.Strategy!.ClosedTrades.Concat(c.Strategy.OpenTrades).ToList();
                     run++;
                     if (!Entries(all, n - 1).SetEquals(Entries(part, n - 1)) || !Exits(all, n - 1).SetEquals(Exits(part, n - 1)))

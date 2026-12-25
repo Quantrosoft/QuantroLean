@@ -128,6 +128,8 @@ def _hook(event, args):
         paths = [a for a in args if isinstance(a, (str, bytes, os.PathLike))]
         if event in COPIES:
             paths = paths[1:2]
+        if event == "os.remove" and paths and not os.path.lexists(paths[0]):
+            return      # nothing is there: the disk says so (Path.unlink(missing_ok=True))
         if not paths or not all(_inside(p) for p in paths):
             _state["events"].append(f"{event} {paths[:1]}")
             raise SandboxViolation(f"sandbox: {event} outside the run folder is not allowed")
@@ -146,6 +148,8 @@ _shell = os.system
 def install(run_folder: str) -> None:
     """refuse the actions above from now on; writes stay possible inside run_folder"""
     _state["root"] = os.path.abspath(run_folder)
+    if "numba" in sys.modules:      # @njit(cache=True) in a module of the strategy: its folder is not writable, numba then refuses
+        sys.modules["numba"].config.CACHE_DIR = os.path.join(_state["root"], "numba")
     ct = sys.modules.get("ctypes")
     _state["ctypes_dir"] = os.path.normcase(os.path.dirname(os.path.abspath(ct.__file__))) + os.sep if ct else ""
     _state["native_dirs"] = tuple(os.path.normcase(os.path.dirname(os.path.abspath(m.__file__))) + os.sep
@@ -155,6 +159,9 @@ def install(run_folder: str) -> None:
         sys._quantrolean_sandbox = True
     _state["on"] = True
     os.system = _system
+    browser = sys.modules.get("webbrowser")
+    if browser is not None:     # a chart shown at the end of a run: there is no window
+        browser.open = browser.open_new = browser.open_new_tab = lambda *args, **named: False
     owndisk.start(run_folder, lambda: _state["on"])
 
 

@@ -98,6 +98,9 @@ def main() -> int:
     ap.add_argument("--out", default=None)
     ap.add_argument("specs", nargs="*")
     a = ap.parse_args()
+    a.ref, a.shim = os.path.abspath(a.ref), os.path.abspath(a.shim)     # the probes run in another folder
+    if not os.path.isfile(os.path.join(a.shim, "zipline", "__init__.py")):
+        raise SystemExit(f"no zipline package in {a.shim}: with --same-python the original would run twice")
     out_dir = a.out or tempfile.mkdtemp(prefix="zipline_probes_")
     os.makedirs(out_dir, exist_ok=True)
     probes = sorted(glob.glob(os.path.join(HERE, "spec[0-9][0-9].py")))

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import re
 import types
 
 import pandas as pd
@@ -35,7 +36,7 @@ SERIES_ARGS = {"close": "Close", "closes": "Close", "close_price": "Close", "clo
                "prices": "Close", "price_series": "Close", "series": "Close", "src": "Close", "source": "Close",
                "open": "Open", "open_price": "Open", "high": "High", "low": "Low", "volume": "Volume",
                "vol": "Volume", "kapanis": "Close", "acilis": "Open", "yuksek": "High", "dusuk": "Low",
-               "hacim": "Volume"}
+               "hacim": "Volume", "kapanis_fiyatlari": "Close", "close_data": "Close", "benchmark": "Close", "bench": "Close"}
 FRAME_ARGS = {"df", "data", "ohlcv", "ohlc", "bars", "candles", "dataframe", "frame", "df_ohlcv", "ohlcv_df",
               "price_data", "prices_df", "market_data", "data_df", "stock_data", "hist", "history", "klines",
               "df_price", "price_df", "dfs", "raw", "raw_data", "candle_data", "ohlcv_data", "df_data", "df_prices",
@@ -50,8 +51,10 @@ TF_ARGS = {"interval", "timeframe", "tf", "freq", "granularity"}
 TITLE_ARGS = {"title", "label", "name", "baslik", "tag"}
 CASH_ARGS = {"init_cash", "initial_cash", "cash", "capital", "initial_capital", "starting_cash", "start_cash",
              "startcash", "initial_balance"}
-COST_ARGS = {"fees", "fee", "fee_rate", "commission", "slippage", "slippage_fraction", "fixed_fees", "comm"}
+COST_ARGS = {"fees", "fee", "fee_rate", "commission", "slippage", "slippage_fraction", "fixed_fees", "comm", "fee_bps",
+             "slippage_bps", "fees_bps", "commission_bps", "commission_rate", "fee_pct", "slippage_pct", "commission_pct"}
 STRATEGY_ARGS = {"strategy", "strategy_class", "strategy_cls", "strat", "strat_class", "strategyclass", "cls"}
+DECIDED = re.compile(r"(?:^|_)(?:entry|entries|exits?|signals?|sig|buys?|sells?|positions?|weights?|orders?|trades?)(?:_|$)")
 MISSING = object()
 
 
@@ -78,6 +81,12 @@ class AnyCaseFrame(pd.DataFrame):
                 if isinstance(c, str) and c.lower() == name.lower():
                     return pd.DataFrame.__getitem__(self, c)
         return pd.DataFrame.__getattr__(self, name)
+
+
+def handed(frame: pd.DataFrame) -> AnyCaseFrame:
+    """the frame a function gets; [COLUMN-CASE] with lower-case columns where the file writes them so (a copy of the frame is
+    a plain one and finds only the names it has)"""
+    return AnyCaseFrame(frame.rename(columns=str.lower) if frame.attrs.get("lower_columns") else frame)
 
 
 def _code_names(code) -> set:
@@ -122,14 +131,14 @@ def arg_value(param, frame: pd.DataFrame, symbol: str, tf: str, classes: list | 
     ann = param.annotation
     ann_name = getattr(ann, "__name__", str(ann)) if ann is not inspect.Parameter.empty else ""
     if classes is not None and name in FRAME_FIRST:
-        return AnyCaseFrame(frame)
+        return handed(frame)
     if name in SERIES_ARGS:
         return frame[SERIES_ARGS[name]].rename(SERIES_ARGS[name])
     if name in ("returns", "rets", "ret"):
         return frame["Close"].pct_change().rename("Close")
-    if name in FRAME_ARGS or ann_name == "DataFrame":
-        return AnyCaseFrame(frame)
-    if ann_name == "Series":
+    if name in FRAME_ARGS or (ann_name == "DataFrame" and not DECIDED.search(name)):
+        return handed(frame)
+    if ann_name == "Series" and not DECIDED.search(name):       # entries: pd.Series is a decision, not a price
         return frame["Close"]
     if name in SYMBOL_ARGS:
         return symbol
@@ -150,6 +159,22 @@ def arg_value(param, frame: pd.DataFrame, symbol: str, tf: str, classes: list | 
     if classes and name in STRATEGY_ARGS and len(classes) == 1:
         return classes[0]
     return MISSING
+
+
+def known_value(prices, symbol: str, tf: str):
+    """name -> what the runner knows for a command line argument of that name [ASKED-ARGS], None without one"""
+    def value(name: str):
+        low = name.lower()
+        if low in SYMBOL_ARGS | SYMBOLS_ARGS:
+            return symbol
+        if low in START_ARGS:
+            return prices.window(symbol)[0].date()
+        if low in END_ARGS:
+            return prices.window(symbol)[1].date()
+        if low in TF_ARGS:
+            return tf
+        return 10000 if low in CASH_ARGS else 0 if low in COST_ARGS else None
+    return value
 
 
 def share_frame(prices, symbol: str) -> tuple:
@@ -183,8 +208,9 @@ def parametrized(fn) -> dict:
     return out
 
 
-def arguments(fn, frame: pd.DataFrame, symbol: str, tf: str, classes: list | None = None) -> tuple:
-    """(keyword arguments for the function's required parameters, names of those without a value)"""
+def arguments(fn, frame: pd.DataFrame, symbol: str, tf: str, classes: list | None = None, more=None) -> tuple:
+    """(keyword arguments for the function's required parameters, names of those without a value); more: asked for a parameter
+    arg_value has nothing for (plans.Filler)"""
     given = parametrized(fn)
     kwargs, missing = {}, []
     for prm in inspect.signature(fn).parameters.values():
@@ -196,6 +222,8 @@ def arguments(fn, frame: pd.DataFrame, symbol: str, tf: str, classes: list | Non
         if prm.default is not prm.empty:
             continue
         v = arg_value(prm, frame, symbol, tf, classes)
+        if v is MISSING and more is not None:
+            v = more(prm)
         if v is MISSING:
             missing.append(prm.name)
         else:

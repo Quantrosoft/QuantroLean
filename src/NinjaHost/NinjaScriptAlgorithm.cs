@@ -62,7 +62,8 @@ namespace QuantroLean.NinjaHost
    ///                      before it run as State.Historical, the history the platform loads and processes before it
    ///                      plays back, so the strategy reaches State.Realtime with bars [REPLAY-HISTORY]
    ///   forming-bar        true/false, default false: NinjaTrader's view for a Calculate.OnEachTick strategy - [0] is the
-   ///                      bar that is forming, the strategy and its hosted indicators are driven on every tick of it
+   ///                      bar that is forming, the strategy and its hosted indicators are driven on every tick of it, for
+   ///                      Calculate.OnPriceChange on every tick at another price than the tick before [ON-PRICE-CHANGE]
    ///   nt8-second-grid    true/false, default false: NinjaTrader Market Replay's order timing - orders become marketable at
    ///                      the next whole second and fill on the next event of their side
    ///   nt8-second-grid-entry-at-grid-book true/false, default false (needs nt8-second-grid): a market entry fills at the
@@ -120,6 +121,9 @@ namespace QuantroLean.NinjaHost
    ///                      does - counted from the session begin, the last one ending with the session, a day being
    ///                      one session - and SessionIterator.ActualSessionBegin is the session's begin. Off: slices of
    ///                      the UTC clock. Not with verify-bars [SESSION-BARS]
+   ///   protection-at-fill true/false, default false: a position takes the stop and target its signal name has when
+   ///                      the entry fills, as on the platform, also when the strategy sets them after the entry call
+   ///                      [PROTECTION-AT-FILL]
    ///   p_&lt;Property&gt;    value for a public property of the strategy, set after State.SetDefaults
    /// </summary>
    public class NinjaScriptAlgorithm : QCAlgorithm
@@ -226,7 +230,8 @@ namespace QuantroLean.NinjaHost
             _sessionHours,                          // [PAUSE-QUOTES]
             Flag("unmanaged-net", false),           // [UNMANAGED-NET]
             Flag("managed-order-rules", false),     // [MANAGED-ORDER-RULES]
-            Flag("session-bars", false));           // [SESSION-BARS]
+            Flag("session-bars", false),            // [SESSION-BARS]
+            Flag("protection-at-fill", false));     // [PROTECTION-AT-FILL]
       }
 
       public override void OnData(Slice slice)

@@ -47,6 +47,8 @@ namespace QuantroLean.Pine.Runtime
     /// its last minute traded, and that minute's 2-minute bar ends in the next one) keeps its assumed path. Until
     /// 24.12.2026 one such bar in eight years took the magnifier from the whole run: 2,288 of 2,336 runs of one
     /// collection on five of seven 15-minute charts.</para>
+    /// <para>With <c>finest</c> (PineMatrix <c>--magnify-finest</c>) the coarse magnifier walks the finest bars of the
+    /// feed on every chart, not those of the table: for orders closer than one of the table's bars is wide.</para>
     /// </summary>
     public sealed class PineBarMagnifier
     {
@@ -95,14 +97,14 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>The magnifier of the chart's bars (the script's own context; a requested context runs its strategy
         /// without one), built from the run's feed of the chart's symbol; refused when no feed builds the lower
-        /// timeframe. <paramref name="coarse"/>: see the class, [COARSE]; refused when no feed is finer than the
-        /// chart.</summary>
-        public static PineBarMagnifier Build(PineContext C, bool coarse = false)
+        /// timeframe. <paramref name="coarse"/> and <paramref name="finest"/> (with coarse only): see the class,
+        /// [COARSE]; refused when no feed is finer than the chart.</summary>
+        public static PineBarMagnifier Build(PineContext C, bool coarse = false, bool finest = false)
         {
             var chart = C;
             var tf = IntrabarTimeframe(chart.Timeframe);
             PineFeeds.Feed? best = null;
-            if (C.Feeds is { } feeds)
+            if (!(coarse && finest) && C.Feeds is { } feeds)
                 foreach (var f in feeds.All)
                     if (f.Symbol.TickerId == chart.Symbol.TickerId
                         && (PineFeeds.Same(f.Timeframe, tf) || PineFeeds.Builds(f.Timeframe, tf))

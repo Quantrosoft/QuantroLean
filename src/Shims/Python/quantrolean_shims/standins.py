@@ -39,7 +39,8 @@ import types
 
 import pandas as pd
 
-from quantrolean_shims.bars import BarSource, tf_seconds
+from quantrolean_shims import quiet
+from quantrolean_shims.bars import COINS, BarSource, tf_seconds
 
 
 TF_WORDS = ((r"""(?:interval|timeframe|tf|freq|period|granularity)\s*[=:]\s*['"](\d+)\s*(m|min|h|d|wk|w)['"]""", None),
@@ -194,6 +195,8 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
 
     m.download, m.Ticker = download, Ticker
     m.Tickers = lambda names, *a, **k: types.SimpleNamespace(tickers={t: Ticker(t) for t in ticker_list(names)})
+    m.__path__ = []
+    m.exceptions = sys.modules["yfinance.exceptions"] = quiet.module("yfinance.exceptions")     # its classes, to be named behind except
     return m
 
 
@@ -239,9 +242,9 @@ def ccxt_module(prices: Prices) -> types.ModuleType:
                                               "1w", "1M")}
             self.markets = {}
             for sym in sorted(prices.bars.available):
-                if sym in ("BTCUSD", "ETHUSD"):
-                    pair = sym[:3] + "/USDT"
-                    self.markets[pair] = {"id": sym[:3] + "USDT", "symbol": pair, "base": sym[:3], "quote": "USDT",
+                if sym in COINS:
+                    pair = sym[:-3] + "/USDT"
+                    self.markets[pair] = {"id": sym[:-3] + "USDT", "symbol": pair, "base": sym[:-3], "quote": "USDT",
                                           "active": True, "type": "spot", "spot": True, "swap": False, "future": False,
                                           "precision": {"amount": 1e-05, "price": 0.01},
                                           "limits": {"amount": {"min": 1e-05, "max": None}, "cost": {"min": 5.0, "max": None}}}
@@ -283,6 +286,11 @@ def ccxt_module(prices: Prices) -> types.ModuleType:
 
         def close(self):
             pass
+
+        @staticmethod
+        def parse_timeframe(timeframe):
+            """seconds of a time frame, as ccxt gives them"""
+            return int(timeframe[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000, "y": 31536000}[timeframe[-1]]
 
         @staticmethod
         def parse8601(s):

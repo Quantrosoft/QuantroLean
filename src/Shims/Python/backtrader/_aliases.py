@@ -49,6 +49,7 @@ PATHS = {
     "backtrader.strategies": "sma_crossover",
     "backtrader": "commissions",
 }
+HOLDS = {"backtrader.commissions": "backtrader.comminfo"}   # a path whose names come from another module than its package
 
 
 class _PathModule(types.ModuleType):
@@ -79,7 +80,7 @@ def install():
             if full in sys.modules:
                 continue
             mod = _PathModule(full)
-            mod._ql_target = target
+            mod._ql_target = HOLDS.get(full, target)
             mod.__path__ = []           # a package, so deeper paths (contrib.vortex) import too
             mod.__package__ = full
             sys.modules[full] = mod

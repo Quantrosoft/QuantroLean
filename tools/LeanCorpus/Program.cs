@@ -27,6 +27,7 @@ using System.Text.Json;
 using System.Threading;
 using QuantConnect;
 using QuantConnect.Configuration;
+using QuantConnect.Data.UniverseSelection;
 using QuantConnect.Interfaces;
 using QuantConnect.Lean.Engine;
 using QuantConnect.Logging;
@@ -92,6 +93,9 @@ namespace QuantroLean.Tools.LeanCorpus
             var dataProvider = new CorpusDataProvider();
             Composer.Instance.AddPart<IDataProvider>(dataProvider);
             Composer.Instance.AddPart<IJobQueueHandler>(new CorpusJobQueue());
+            Config.Set("fundamental-data-provider", typeof(CorpusFundamentalProvider).FullName);   // [SHARE-LIST]
+            var fundamentals = new CorpusFundamentalProvider();
+            Composer.Instance.AddPart<IFundamentalDataProvider>(fundamentals);
 
             Thread.CurrentThread.Name = "Algorithm Analysis Thread";
             Initializer.Start();
@@ -120,10 +124,11 @@ namespace QuantroLean.Tools.LeanCorpus
                 try
                 {
                     dataProvider.WriteLog();
+                    fundamentals.WriteLog();
                 }
                 catch (Exception e)
                 {
-                    Log.Error(e, "LeanCorpus: the redirect log could not be written");
+                    Log.Error(e, "LeanCorpus: the logs of the data providers could not be written");
                 }
                 if (job != null)
                     system.JobQueue.AcknowledgeJob(job);

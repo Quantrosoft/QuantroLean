@@ -89,6 +89,12 @@ def main():
                    "just a text about trading, it's not code\n"):
         assert readable(broken) == (None, []), broken
 
+    two = "import json\ndef f():\n    try:\n        return 1\n    except json.JSONDecodeError, TypeError:  # both\n        return 2\n"
+    assert readable(two) == (two.replace("json.JSONDecodeError, TypeError", "(json.JSONDecodeError, TypeError)"), ["excepts"])
+    assert readable(two.replace("TypeError", "e"))[1] == readable(two.replace("TypeError", "E"))[1] == ["python2"]
+    keys = 'A = {\n    "KEY": "abc"",   # mine\n    "OTHER": "d",\n}\nB = "x""\n'
+    assert readable(keys) == (keys.replace('""', '"'), ["quote"])
+
     with tempfile.TemporaryDirectory() as tmp:
         a = Path(tmp) / "abc.txt"
         a.write_text(CODE, encoding="utf-8")

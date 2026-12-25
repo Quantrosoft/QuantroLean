@@ -580,9 +580,7 @@ class IndicatorFactory:
             outs = [np.empty_like(ins[inputs[0]]) for _ in outputs]
             for j in range(cols):
                 data = {n: ins[n][:, j] for n in inputs}
-                g = ta.Function(func_name.upper())
-                g.set_parameters(ps)
-                r = g(_TalibInputs(data))
+                r = ta.Function(func_name.upper())(data, **ps)
                 r = r if isinstance(r, (list, tuple)) else [r]
                 for k, a in enumerate(r):
                     outs[k][:, j] = np.asarray(a, dtype=float)
@@ -612,10 +610,6 @@ class IndicatorFactory:
     @staticmethod
     def get_ta_indicators(*a, **k):
         return set()
-
-
-class _TalibInputs(dict):
-    pass
 
 
 def _talib_inputs(f):

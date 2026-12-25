@@ -25,6 +25,8 @@ n is the n rows ending there, rows before the first bar are nan. The assets of t
 (start_date < D <= end_date), filtered by the screen; an empty output has an object index and object columns
 (probe 11). Each term computes one value per asset for one day; a windowed input that is itself a term is the
 term's values over the last n days."""
+import re
+
 import numpy as np
 
 NotSpecified = type("NotSpecifiedType", (), {"__repr__": lambda self: "NotSpecified"})()
@@ -350,10 +352,29 @@ class Classifier(ComputableTerm):
         return _Binary(self, other, np.equal, bool)
 
     def isnull(self):
-        return _Unary(self, lambda x: x == -1, bool)
+        return _Unary(self, lambda x: np.array([v is None or v == -1 for v in x], dtype=bool), bool)
 
     def notnull(self):
-        return _Unary(self, lambda x: x != -1, bool)
+        return _Unary(self, lambda x: np.array([v is not None and v != -1 for v in x], dtype=bool), bool)
+
+    def _each(self, test):
+        return _Unary(self, lambda x: np.array([v is not None and bool(test(v)) for v in x], dtype=bool), bool)
+
+    def element_of(self, choices):
+        choices = frozenset(choices)
+        return self._each(lambda v: v in choices)
+
+    def startswith(self, prefix):
+        return self._each(lambda v: v.startswith(prefix))
+
+    def endswith(self, suffix):
+        return self._each(lambda v: v.endswith(suffix))
+
+    def has_substring(self, substring):
+        return self._each(lambda v: substring in v)
+
+    def matches(self, pattern):
+        return self._each(re.compile(pattern).match)
 
 
 def _value(engine, x, day, assets):

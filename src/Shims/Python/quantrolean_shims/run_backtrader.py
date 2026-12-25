@@ -22,7 +22,8 @@
 
   python -I -B run_backtrader.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                  [--bars <folder>] [--max-classes 4] [--max-bars 20000] [--max-opt 4] [--safediv] [--trades]
-                                 [--equity] [--max-driven 8]
+                                 [--equity] [--max-driven 8] [--charts <csv>] [--rest]
+                                 [--live]
                                  [--modules <folder>]
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
@@ -52,6 +53,19 @@ when the first run fails for want of a second data; the file's global name `cere
 set in its main block) is then that Cerebro. The datas get the file's own feed class - when it defines several (one
 per data), a class with the lines of all of them.
 
+--live: the data act like a live feed [LIVE-FEED]. A strategy written for a broker's or an exchange's feed waits for its
+notice "LIVE" (notify_data) or asks the feed for its state before it trades, and a backtest feed gives neither. With --live every
+data sends LIVE once, after the strategies' start(), and has the fields such feeds have (_state 0 = live, contractdetails None); a
+broker class of a live library gives way to the engine's own broker. For files that wait so; others need no --live.
+
+--rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, those the
+file's own run does not use, and classes another one derives from that are whole strategies themselves
+(quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
+
+--charts <csv>: stem;symbol;timeframe - the market and the time frame a file is meant for, as its repository, its code
+or its comments state them [OWN-CHART]. The symbol then leads the file's symbols, and the classes that run alone get
+bars of that time frame instead of 1 hour; what the file's own feeds say stays.
+
 Corpus bars (the bars folder, quantrolean_shims/bars.py): the symbol comes from the words of the file (crypto, forex,
 gold, Nasdaq, S&P words; default US500), the next datas get the next symbols, those of the first one's family (index,
 forex, crypto) first; the time frame from the feed's own timeframe / compression (backtrader's default is Days; ticks
@@ -60,6 +74,10 @@ engines), built from the folder's base time frames, the last --max-bars bars. Da
 frame keep only the time stamps they all have; in a run with datas of several time frames a bar of a longer one shows
 with the last shorter bar inside it, not at its opening [CLOSED-FRAMES].
 Prices above 500 are divided by a power of ten into 50 - 500 (share-price range; the factor is in the result).
+A feed of the file's own Cerebro whose data source names its market or its time frame (XAUUSD_5m_5Yea.csv, BTC-USD)
+gets the bars it names, and a named market its true prices: the file's thresholds, sizes and cash were written for them
+[NAMED-FEED]. The time frame of the name goes before the feed's parameters - the rows are the file's, and a feed that
+does not say what they are is a daily one to backtrader. The result's data says "stated".
 Volumes are the folder's (tick counts of CFD quotes): they exercise the code, they are no basis for a volume signal.
 yfinance and ccxt are answered with corpus bars of the time frame the file names (quantrolean_shims/standins.py): a
 script that sizes its cash from a download gets the same prices on both engines and never reaches the network.
@@ -131,14 +149,16 @@ _EMPTY_CSV = "_feed_empty.csv"   # the dataname of the file's CSV feed classes i
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder, tf_seconds  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
-from quantrolean_shims.driver import arguments, driven_functions, share_frame  # noqa: E402
-from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
+from quantrolean_shims.driver import arguments, driven_functions, known_value, share_frame  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles, origin, stated  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
+from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             flush_equity, install_missing_finder, own_package, preload,
+                                             chart_of, flush_equity, install_missing_finder, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
+from quantrolean_shims import clients, oneprocess  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS]
 
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims", "yfinance", "ccxt")
@@ -319,6 +339,13 @@ def bars_tf(timeframe, compression) -> tuple:
     return f"{c}d", TF.Days, c
 
 
+def feed_tf(tf: str) -> tuple:
+    """(feed timeframe, feed compression) of a bars folder time frame"""
+    n, unit = int(tf[:-1]), tf[-1]
+    TF = bt.TimeFrame
+    return {"m": (TF.Minutes, n), "h": (TF.Minutes, 60 * n), "d": (TF.Days, n), "w": (TF.Weeks, n)}[unit]
+
+
 def source_key(src):
     """[SAME-SOURCE] what a data source was built from, as a key: datas of one key are one market. A path or ticker
     (normalised), a frame or another object by identity; None for nothing and for the runner's own placeholders
@@ -380,16 +407,17 @@ class Feeder:
         self._done = set()
         self._pending = []
         self._fresh = 0          # datas that got a symbol of their own
+        self._named = set()      # symbols that data sources named [NAMED-FEED]
         self._by_source = {}     # source_key -> (symbol, name of the first data built from it)
 
-    def _arrays(self, sym: str, tf: str) -> tuple:
+    def _arrays(self, sym: str, tf: str, true_prices: bool = False) -> tuple:
         """the bars and the factor their prices were divided by: a power of ten that brings a first close above
         500 into 50 - 500, the range of the share prices the scripts are written for (a fixed order size of a few
-        units is otherwise refused for margin on index or crypto prices); never scaled up"""
+        units is otherwise refused for margin on index or crypto prices); never scaled up; true_prices: 1 [NAMED-FEED]"""
         df = self.bars.frame(sym, tf).tail(self.max_bars)
         first = float(df["close"].iloc[0]) if len(df) else 0.0
         scale = 1.0
-        while first / scale >= 500.0:
+        while first / scale >= 500.0 and not true_prices:
             scale *= 10.0
         out = {"datetime": dates_to_num(df["date"])}
         for n in FIELDS:
@@ -416,10 +444,17 @@ class Feeder:
             self.used.append({"name": d._name, "feed": type(d).__name__, "nan_lines": [], "own_frame": True, **own})
             return
         key = source_key(getattr(d.p, "dataname", None))
+        market, frame = stated(d.p.dataname, self.bars.available) if key is not None and key[0] == "name" else (None, None)
         sym, first = self._by_source.get(key, (None, None)) if key is not None else (None, None)
         if sym is None:
-            sym = self.symbols[self._fresh % len(self.symbols)]
-            self._fresh += 1
+            sym = market
+            if market is not None:
+                self._named.add(market)
+            for _ in self.symbols if sym is None else ():
+                sym = self.symbols[self._fresh % len(self.symbols)]
+                self._fresh += 1
+                if sym not in self._named:
+                    break
             if key is not None:
                 self._by_source[key] = (sym, d._name)
         # the original resamples / replays inside the data itself: its filter has already set the data's time frame
@@ -429,15 +464,20 @@ class Feeder:
             tf, tfe, comp = bars_tf(d.p.timeframe, d.p.compression)
         else:
             tf, tfe, comp = bars_tf(d._timeframe, d._compression)
+        if frame is not None:        # [NAMED-FEED]
+            tf, (tfe, comp) = frame, feed_tf(frame)
+        if not own:
             d._timeframe, d._compression = tfe, comp
         d.p.timeframe, d.p.compression = tfe, comp
         d.p.fromdate = d.p.todate = None
         d._started = False
-        arrays, scale = self._arrays(sym, tf)
+        arrays, scale = self._arrays(sym, tf, market is not None)
         names = list(d.lines.getlinealiases()) if REFERENCE else list(getattr(d, "_ql_lines", ()))
         extra = [n for n in names if n not in FIELDS and n not in ("datetime", "openinterest")]
         entry = {"name": d._name, "feed": type(d).__name__, "symbol": sym, "tf": tf,
                  "bars": int(len(arrays["datetime"])), "price_scale": scale, "nan_lines": extra}
+        if market or frame:
+            entry["stated"] = " ".join(x for x in (market, frame) if x)
         if first is not None:
             entry["same_source_as"] = first
         self.used.append(entry)
@@ -589,6 +629,10 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
             feeder.fill(d)
         feeder.apply()
         cerebro.addanalyzer(_Stats, _name="_ql_stats")
+        if ARGS.live:
+            cerebro.addanalyzer(_LiveNotice, _name="_ql_live")
+            if not isinstance(cerebro.broker, bt.brokers.BackBroker):
+                cerebro.broker = bt.brokers.BackBroker()
         stage = "run"
         seed_draws()  # strategies that draw random numbers run the same draws on every engine and in every run [SEEDED-DRAWS]
         if not REFERENCE:
@@ -614,6 +658,43 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         r["datas"] = feeder.used
         r["seconds"] = round(time.time() - t0, 2)
     return results
+
+
+# [LEFT-OUT] the calls by which a strategy enters the market
+ENTERS = frozenset(("buy", "sell", "buy_bracket", "sell_bracket", "order_target_size", "order_target_value", "order_target_percent",
+                    "signal_add"))
+
+
+class _LiveStore:
+    """what strategies ask the store of a live broker: the name of a time frame"""
+
+    @staticmethod
+    def get_interval(timeframe, compression=1):
+        unit = {bt.TimeFrame.Minutes: "m", bt.TimeFrame.Days: "d", bt.TimeFrame.Weeks: "w", bt.TimeFrame.Months: "M"}.get(timeframe)
+        return (f"{compression // 60}h" if unit == "m" and compression % 60 == 0 else f"{compression}{unit}") if unit else None
+
+
+class _LiveNotice(bt.Analyzer):
+    """[LIVE-FEED] every data of the strategy says LIVE once, after the strategy's own start()"""
+
+    def start(self):
+        strat = self.strategy
+        own = strat.start
+
+        def start():
+            own()
+            for d in strat.datas:
+                d._laststatus = d.LIVE
+                strat.notify_data(d, d.LIVE)
+
+        strat.start = start
+
+
+def live_feeds():
+    """[LIVE-FEED] the fields a live feed and its broker have"""
+    AbstractDataBase._state = 0
+    AbstractDataBase.contractdetails = AbstractDataBase.contract = AbstractDataBase.tradecontract = None
+    bt.brokers.BackBroker._store = _LiveStore
 
 
 def leaf_classes(mod) -> list:
@@ -655,14 +736,15 @@ def _empty_csv() -> str:
     return path
 
 
-def new_feed(cls):
+def new_feed(cls, tf: str | None = None):
     # the original's PandasData reads its frame's columns when built; the bars come from the Feeder
     src = _empty_csv() if issubclass(cls, bt.feed.CSVDataBase) else _EMPTY
+    timeframe, compression = feed_tf(tf or "1h")       # [OWN-CHART]
     try:
-        return cls(dataname=src, timeframe=bt.TimeFrame.Minutes, compression=60)
+        return cls(dataname=src, timeframe=timeframe, compression=compression)
     except Exception:  # noqa: BLE001 - a feed class of the file that will not build: the engine's own PandasData,
         # which takes a frame (the empty CSV path is only for the file's CSV feed classes)
-        return bt.feeds.PandasData(dataname=_EMPTY, timeframe=bt.TimeFrame.Minutes, compression=60)
+        return bt.feeds.PandasData(dataname=_EMPTY, timeframe=timeframe, compression=compression)
 
 
 def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> list:
@@ -694,17 +776,17 @@ def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> li
     return report
 
 
-def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bool, mod=None) -> list:
+def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bool, mod=None, tf=None) -> list:
     results = []
     script_globals = vars(mod) if mod is not None else {}
     keep_global = isinstance(script_globals.get("cerebro"), bt.Cerebro)
-    for cls in classes[:ARGS.max_classes]:
+    for cls in classes:
         for n in (1, 3):
             cerebro = bt.Cerebro()
             if not keep_global:       # strategies that read the script's global `cerebro` (set in its main block)
                 script_globals["cerebro"] = cerebro
             for k in range(n):
-                cerebro.adddata(new_feed(feedcls), name=symbols[k % len(symbols)])
+                cerebro.adddata(new_feed(feedcls, tf), name=symbols[k % len(symbols)])
             cerebro.addstrategy(cls)
             res = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars), cls.__name__, {}, want_trades)
             if n == 1 and len(res) == 1 and res[0]["status"] == "error" and wants_more_datas(res[0]):
@@ -732,6 +814,10 @@ def main():
             raise SystemExit("--safediv is for the shim's indicators")
         safe_division()
         out["safediv"] = True
+    if ARGS.live:
+        live_feeds()
+        out["live"] = True
+    market, chart_tf = chart_of(ARGS.charts, ARGS.file)  # [OWN-CHART]
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -741,6 +827,11 @@ def main():
     os.environ["TEMP"] = os.environ["TMP"] = run_dir
     text = Path(ARGS.file).read_text(encoding="utf-8", errors="replace")
     symbols = symbols_for(text)
+    if market:
+        symbols = [market] + [s for s in symbols if s != market]
+    if market or chart_tf:
+        out["chart"] = [market, chart_tf]
+    BarSource.other_future = ARGS.other_future
     bars = _Bars(Path(ARGS.bars), symbols[0])
     os.chdir(run_dir)
     from quantrolean_shims import lean
@@ -762,6 +853,9 @@ def main():
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
+    oneprocess.install()
+    oneprocess.fill_argparse(known_value(prices, symbols[0], chart_tf or prices.tf), symbols[0], chart_tf or prices.tf)
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
@@ -823,19 +917,24 @@ def main():
         sys.argv = argv
         sys.modules["__main__"] = worker_main
     out["classes_found"] = [c.__name__ for c in classes]
-    out["placeholder_modules"] = finder.used
+    out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     out["symbols"] = symbols[:3]
-    if captured:
+    if ARGS.rest:   # [LEFT-OUT]
+        used = [entry[0] for combo in captured[0][0].strats for entry in combo] if captured else None
+        left = left_out(mod, bt.Strategy, ARGS.max_classes, calls=ENTERS, used=used)
+        out["mode"] = "rest"
+        out["results"] = own_runs(left, feed_class(mod), bars, symbols, ARGS.trades, mod, chart_tf)
+    elif captured:
         cerebro, kwargs = captured[0]
         out["mode"] = "captured"
         if not cerebro.datas:   # the script found none of its data files (a folder it globs is not here)
-            cerebro.adddata(new_feed(feed_class(mod)), name=symbols[0])
+            cerebro.adddata(new_feed(feed_class(mod), chart_tf), name=symbols[0])
             out["datas_added"] = 1
         out["results"] = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars, prices.handed), "captured", kwargs,
                                      ARGS.trades)
     failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
-    if classes and (not captured or failed):
-        alone = own_runs(classes, feed_class(mod), bars, symbols, ARGS.trades, mod)
+    if classes and (not captured or failed) and not ARGS.rest:
+        alone = own_runs(classes[:ARGS.max_classes], feed_class(mod), bars, symbols, ARGS.trades, mod, chart_tf)
         if not captured or any(r.get("trades") for r in alone):   # a driven run without a trade gives way to one with
             if captured:
                 out["driven_results"] = [{k: v for k, v in r.items() if not k.startswith("_") and k not in (
@@ -846,6 +945,8 @@ def main():
         out["price_files"] = files.answered
     if out.get("results"):
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
+    elif ARGS.rest and classes:
+        out["status"] = "nothing_left"
     elif "main_error" in out:
         out["stage"] = "import"
         out["error"] = out["main_error"]
@@ -866,6 +967,8 @@ if __name__ == "__main__":
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-classes", type=int, default=4)
+    ap.add_argument("--live", action="store_true")  # [LIVE-FEED] the data say they are live
+    ap.add_argument("--rest", action="store_true")  # [LEFT-OUT] only what a normal run leaves out
     ap.add_argument("--max-bars", type=int, default=20000)
     ap.add_argument("--max-opt", type=int, default=4)
     ap.add_argument("--max-driven", type=int, default=8)
@@ -873,6 +976,8 @@ if __name__ == "__main__":
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+    ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
+    ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)
     ARGS = ap.parse_args()
     main()

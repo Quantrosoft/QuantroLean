@@ -297,12 +297,14 @@ The broker emulator's big-money sizing gate is checked against the sizing events
 (BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program). The same program
 checks the trading days of sessions that run over midnight against the user manual (Concepts / Time, `time_tradingday`):
 the Monday bar of EURUSD opens on Sunday at 17:00 New York, days, weeks, months and 4-hour bars are cut there, and
-sessions within one calendar day are cut as before:
+sessions within one calendar day are cut as before. Last it checks the trailing stop of PineMatrix `--trail-closed`
+on an hour whose minutes are known: a minute that marks 104 and falls to 99.5 is sold at 103.8 on the assumed path, and
+at the next minute's open 99.6 when the stop follows closed minutes only:
 
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 24.12.2026 (exit code 0): 26 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 25.12.2026 (exit code 0): 36 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,
@@ -548,7 +550,12 @@ Pass: every bot has a `result.json`; `gaps.md` lists the failures grouped by exc
 where = `shim` are gaps of the shims; `strategy`, `library` and `missing-module` failures are the bot's own (the
 original platform stops there as well, or a module of the bot's repository is missing). The same with
 `--platform freqtrade --worker .../run_freqtrade.py`, `--platform backtestingpy --worker
-.../run_backtestingpy.py` and `--platform vectorbt --worker .../run_vectorbt.py`.
+.../run_backtestingpy.py` and `--platform vectorbt --worker .../run_vectorbt.py`. Live programs of the `MetaTrader5` package:
+`--platform mt5_python --worker .../run_mt5_python.py --timeout 1100 -- --quotes <folder> --trades --time-limit 900` (bid and ask minutes as
+in `src/Shims/Python/README.md`). vn.py, PyAlgoTrade and Lumibot:
+`--platform vnpy --worker .../run_vnpy.py -- --bars <folder> --markets XAUUSD,NAS100 --trades`, `--platform pyalgotrade --worker
+.../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`. Gekko (needs Node.js): `--platform gekko --worker
+.../run_gekko.py -- --bars <folder> --data <folder of the repositories' files> --markets BTCUSD,XAUUSD --timeframes 1h,4h --trades`.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process
@@ -586,7 +593,20 @@ carry its date [EQUITY-DAYS]; a folder written before 24.12.2026 has them one da
 data then read the close of the running day) and gets new ones with `lean_bars.py --out <folder> --equity-days`.
 The daily bars of forex and CFD follow the trading day of the market, which changes at 17:00 New York (gold and the indices
 18:00) [NY-DAYS]; `lean_bars.py --out <folder> --fx-days` writes them anew when the corpus' daily bars changed
-(test: `python -I tests/PythonShims/test_bar_stamps.py`). A C# file is compiled by `LeanCorpus compile`; its file access
+(test: `python -I tests/PythonShims/test_bar_stamps.py`). `lean_bars.py --out <folder> --add <bars folder>` [ADD-MARKETS]
+writes further markets into it: every symbol of a bars folder whose `<symbol>_1m.csv.json` names its place in Lean
+(`"lean": "equity/usa/aapl"`). An algorithm that asks for a ticker the folder lacks gets the bars of the type's corpus ticker,
+as the run's `substituted` says; a ticker with minutes of its own is never mixed with them on the days it lacks [OWN-DATA], and
+a pair, CFD or coin of another market (`binance btcusdt`) reads the folder's own file of it [SAME-MARKET]
+(`tools/LeanCorpus/CorpusDataProvider.cs`). `--earlier <bars folder> --from <day>` [EARLIER-DAYS] puts older days
+in front of the ones a folder has. `lean_bars.py --out <folder> --share-list` [SHARE-LIST] writes the daily list of all
+shares that an algorithm chooses its universe from (`AddUniverse(coarse => ...)`): close, volume and dollar volume of the folder's
+shares, and whether the ticker is a company (`--funds <file>` names the exchange-traded funds, which are none);
+`tools/LeanCorpus/CorpusFundamentalProvider.cs` reads it, because Lean's own reader
+of these files answers "no" to `HasFundamentalData` for every share. Company figures (price/earnings, sector ...) stay empty; the
+result names the ones an algorithm asked for (`company_figures`). An older C# algorithm that takes its data in `OnData(TradeBars data)`
+or another method per collection gets the calls Lean made until April 2024 [TYPED-DATA]; today's Lean calls only `OnData(Slice)`,
+and such an algorithm runs to the end without one bar (194 files of one collection). A C# file is compiled by `LeanCorpus compile`; its file access
 (`File`, `Directory`, `FileInfo`, `DirectoryInfo`, `StreamWriter`, `StreamReader`, `FileStream`, `FileSystemWatcher`)
 is rewritten to the sandbox types of `tools/LeanCorpus/SandboxIO.cs` [SANDBOX-IO]: every path, absolute or with `..`,
 lands below `out_<class>/sandbox_fs` of the run, which starts empty (the result keeps the count and size of the files,
@@ -664,6 +684,16 @@ flat) `[MANAGED-ORDER-RULES]`: the second one closes the position the first one 
 always reverses. Before, the shim opened both, each with its own stop and target - a long and a short at once. Of 448
 corpus files that traded, 9 had such trades, and a NinjaTrader 7 scalper half of its 41822. The check reads the
 strategy's own trade list for a long and a short that overlap in time.
+
+A stop or target set after the entry call protects that entry (`protection-at-fill`, set by run_nt8.py)
+`[PROTECTION-AT-FILL]`: the platform's documentation says the orders of `SetStopLoss` are submitted "upon receiving an
+execution from an entry order", so the values that count are those of the fill. The shim took those of the entry call: a
+strategy that calls `EnterLong` and then `SetStopLoss` with a price in one `OnBarUpdate` got the price of the trade
+before and left its position on the first tick. 165 of the 1,614 corpus strategies set a stop or target after the entry;
+a market replay hides the fault, as its entries fill inside the call (`fill-entries-in-call`). One of them, on the same
+1-minute bars once as a replay and once as history (04/2024 to 03/2026): of the trades entered in the same minute 0 of
+267 left at the replay's price without the switch, 278 of 286 with it. Without the switch, as for other hosts, the
+values of the entry call are used.
 
 Time series are cut at the session (`session-bars`, set by run_nt8.py) `[SESSION-BARS]`: minute and second bars count
 from the session begin and the last one ends with the session, a `Day` series has one bar per session, and
@@ -919,7 +949,12 @@ without it), and a market entry in real time fills inside its `EnterLong` / `Ent
 `Position` already updated and all its events inside the call; without it an `EnterLong` followed by an `ExitLong` in
 one `OnBarUpdate` left the shim long, as the exit found no position yet); the first `--replay-history-days` (7) of the period run as `State.Historical` before it
 (`market-replay-start`, `[REPLAY-HISTORY]`: the history the platform processes before it plays back; without it the
-strategy reached Realtime without a bar, and one reading `Time[0]` in its Realtime branch threw). The stock
+strategy reached Realtime without a bar, and one reading `Time[0]` in its Realtime branch threw). In that run a
+`Calculate.OnPriceChange` strategy sees the forming bar as an `OnEachTick` one does and runs at every trade at another
+price than the trade before it and at the first trade of a bar (`[ON-PRICE-CHANGE]`; it ran on bar closes before), and
+`Bars.IsFirstBarOfSession` at the first tick of a bar is the flag of that bar (`[FIRST-BAR-FLAG]`; it was the flag of the
+bar the tick closed, so a strategy that starts its day at `IsFirstTickOfBar && Bars.IsFirstBarOfSession` started it one
+bar late). Check of both: `tests/BarStreamFormingTest`. The stock
 indicators Pivots, CamarillaPivots and FibonacciPivots compile (`[PERIOD-END-TIMES]`: `GetEndOfWeekTime` and
 `GetEndOfMonthTime` as measured on the platform, the Friday of the week and the last day of the month at 00:00;
 `[PROPERTY-DESCRIPTOR-EXTENDED]`; `Point.ToVector2`; the chart panel bounds are `int` as on the platform), and so do

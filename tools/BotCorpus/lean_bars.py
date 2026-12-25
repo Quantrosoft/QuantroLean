@@ -21,7 +21,8 @@
 """Write the corpus bars as a Lean data folder, for tools/LeanCorpus (the Lean algorithms of the bot corpus).
 
     python -I lean_bars.py --out <lean data folder> [--bars <corpus bars folder>] [--lean-data <repo data folder>]
-                           [--equity-days] [--fx-days]
+                           [--equity-days] [--fx-days] [--add <folder> [--procs 4]] [--share-list [--dollars <csv>] [--funds <file>]]
+                           [--earlier <folder> --from <YYYY-MM-DD> [--procs 4]]
 
 run_lean.py reads the Lean data folder from %LOCALAPPDATA%/Quantrosoft/BotCorpus/lean_data unless told otherwise.
 
@@ -48,6 +49,23 @@ carries 00:00 UTC of its trading day. Lean hands it over at 00:00 UTC of the nex
 Until 24.12.2026 the corpus cut them at 00:00 UTC (six a week, one of them two hours of a Sunday). --fx-days rewrites only
 these files in a folder that exists.
 
+[ADD-MARKETS] --add writes further markets into a folder that exists: every symbol of another bars folder (the same npz files)
+whose <symbol>_1m.csv.json names its place in Lean ("lean": "equity/usa/aapl", "forex/oanda/usdjpy", "crypto/coinbase/solusd",
+"cfd/oanda/wticousd", several places with commas), at its own prices. A ticker that is there already is left alone.
+corpus_manifest.json names all of them; run_lean.py puts the names of the traded ones into its result ("corpus").
+
+[EARLIER-DAYS] --earlier puts the days from --from on that lie before a ticker's first one in front of it, from a bars folder with the
+same symbols and older bars on the same price basis: minute files of these days, and their rows ahead of the ones in the hour and
+daily files. A run that starts where the folder began then finds a history (an average of 200 days, a year of returns).
+
+[SHARE-LIST] --share-list writes the list of all shares of a day that an algorithm chooses its universe from (Lean's
+equity/usa/fundamental/coarse/<YYYYMMDD>.csv: identifier, ticker, close, volume, dollar volume, company or not, price and split
+factor 1) from the daily files of the folder; Lean hands the list of a day over at the next midnight in New York. A company that
+is in the folder under an old ticker too (META: fb) is listed once, under today's. spy and qqq are made from an index and carry its
+tick count as volume: --dollars (ticker;date;dollars, date YYYY-MM-DD) names their real dollar volume, and the shares follow from it.
+--funds names the exchange-traded funds of the folder (tickers, one a line): they stand in the list without company figures, as in Lean's.
+The list knows the shares of the folder only - some 490 large companies of today, not the 8000 listed ones - and no company figures.
+
 The market-hours and symbol-properties databases are copied from the repository's `data` folder (put there by
 tools/SampleData). A Lean algorithm that adds another ticker of these types gets the bars of the type's corpus ticker
 (LeanCorpus' data provider), so every algorithm of the corpus has prices; the run reports the substitution."""
@@ -59,6 +77,7 @@ import os
 import shutil
 import sys
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +95,7 @@ TICKERS = (("equity", "usa", "spy", "US500", "trade"), ("equity", "usa", "qqq", 
            ("crypto", "coinbase", "btcusd", "BTCUSD", "both"), ("crypto", "coinbase", "ethusd", "ETHUSD", "both"),
            ("cfd", "oanda", "xauusd", "XAUUSD", "quote"), ("cfd", "oanda", "spx500usd", "US500", "quote"),
            ("cfd", "oanda", "nas100usd", "NAS100", "quote"))
+KINDS = {"equity": "trade", "forex": "quote", "crypto": "both", "cfd": "quote"}
 ZONE = {"equity": "America/New_York", "forex": "UTC", "crypto": "UTC", "cfd": "UTC"}
 
 
@@ -146,16 +166,20 @@ def regular_session(minute: pd.DataFrame, out: Path) -> pd.DataFrame:
 
 
 def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str, sym: str, kind: str,
-                 only: str = "") -> dict:
+                 only: str = "", scale: float = 0.0, span: tuple = ()) -> dict:
     zone = ZONE[typ]
     first = float(bars.frame(sym, "1d")["close"].iloc[0])
-    scale = equity_scale(first) if typ == "equity" else 1.0
+    scale = scale or (equity_scale(first) if typ == "equity" else 1.0)
     kinds = ("trade", "quote") if kind == "both" else (kind,)
     if only == "fx-days":       # [NY-DAYS]
         rows = lines(local_frame(bars, sym, "1d", zone, scale), typ, "quote", lambda t: f"{t:%Y%m%d %H:%M}")
         write_zip(out / typ / market / "daily" / f"{ticker}.zip", f"{ticker}.csv", rows)
         return {"ticker": ticker, "days": len(rows)}
     minute = local_frame(bars, sym, "1m", zone, scale)
+    if span:                    # [EARLIER-DAYS] from the first day to the one before the second
+        minute = minute[(minute.index >= span[0]) & (minute.index < span[1])]
+        if minute.empty:
+            return {}
     days = 0
     for day, frame in minute.groupby(minute.index.normalize()) if only != "equity-days" else ():
         ms = lambda t, d=day: str(int((t - d).total_seconds() * 1000))  # noqa: E731
@@ -172,10 +196,105 @@ def write_ticker(out: Path, bars: BarSource, typ: str, market: str, ticker: str,
             frame = local_frame(bars, sym, tf, zone, scale)
         stamp = lambda t: f"{t:%Y%m%d %H:%M}"  # noqa: E731
         for k in kinds:
-            name = f"{ticker}_{k}.zip" if typ == "crypto" else f"{ticker}.zip"
-            write_zip(out / typ / market / res / name, f"{ticker}.csv", lines(frame, typ, k, stamp))
+            path = out / typ / market / res / (f"{ticker}_{k}.zip" if typ == "crypto" else f"{ticker}.zip")
+            old = []
+            if span:            # [EARLIER-DAYS] the rows that are there stay behind the new ones
+                with zipfile.ZipFile(path) as z:
+                    old = z.read(z.namelist()[0]).decode("ascii").splitlines()
+                stamps = np.array([stamp(t) for t in frame.index])
+                frame = frame[(frame.index >= span[0]) & (stamps < old[0].split(",")[0])]
+            write_zip(path, f"{ticker}.csv", lines(frame, typ, k, stamp) + old)
     return {"type": typ, "market": market, "ticker": ticker, "from": sym, "scale": scale, "minute_days": days,
             "first": str(minute.index[0]), "last": str(minute.index[-1]), "zone": zone}
+
+
+def add_one(job: tuple) -> dict:
+    out, folder, sym, place = job
+    typ, market, ticker = place.split("/")
+    return write_ticker(Path(out), BarSource(Path(folder), sym), typ, market, ticker, sym, KINDS[typ], scale=1.0)
+
+
+def earlier_one(job: tuple) -> dict:
+    out, folder, start, m = job
+    return write_ticker(Path(out), BarSource(Path(folder), m["from"]), m["type"], m["market"], m["ticker"], m["from"], KINDS[m["type"]],
+                        scale=m["scale"], span=(pd.Timestamp(start), pd.Timestamp(m["first"]).normalize()))
+
+
+def earlier_days(out: Path, folder: Path, start: str, procs: int) -> None:
+    """[EARLIER-DAYS]"""
+    listed = out / "corpus_manifest.json"
+    manifest = json.loads(listed.read_text(encoding="utf-8"))
+    todo = [m for m in manifest if m["first"][:10] > start and (folder / f"{m['from']}_1m.npz").exists()]
+    done = 0
+    with ProcessPoolExecutor(procs) as pool:
+        for m, new in zip(todo, pool.map(earlier_one, [(str(out), str(folder), start, m) for m in todo])):
+            if not new:
+                continue
+            print(f"{m['type']}/{m['market']}/{m['ticker']}: {new['minute_days']} earlier days, {new['first']} .. {new['last']}", flush=True)
+            m["minute_days"] += new["minute_days"]
+            m["first"] = new["first"]
+            done += 1
+            tmp = listed.with_suffix(".tmp")
+            tmp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            os.replace(tmp, listed)
+    print(f"{done} of {len(manifest)} markets got earlier days")
+
+
+def add_markets(out: Path, folder: Path, procs: int) -> None:
+    """[ADD-MARKETS]"""
+    listed = out / "corpus_manifest.json"
+    manifest = json.loads(listed.read_text(encoding="utf-8"))
+    have = {(m["type"], m["market"], m["ticker"]) for m in manifest}
+    jobs = []
+    for p in sorted(folder.glob("*_1m.csv.json")):
+        side = json.loads(p.read_text(encoding="utf-8"))
+        for place in (side.get("lean") or "").split(","):
+            if place and tuple(place.split("/")) not in have:
+                jobs.append((str(out), str(folder), side["symbol"], place))
+    with ProcessPoolExecutor(procs) as pool:
+        for m in pool.map(add_one, jobs):
+            manifest.append(m)
+            print(f"{m['type']}/{m['market']}/{m['ticker']} from {m['from']}: {m['minute_days']} days", flush=True)
+            tmp = listed.with_suffix(".tmp")
+            tmp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            os.replace(tmp, listed)
+    print(f"{len(jobs)} markets added, the folder holds {len(manifest)}")
+
+
+def share_list(out: Path, dollars: str | None, funds: str | None = None) -> None:
+    """[SHARE-LIST]"""
+    real = {}
+    no_company = {"US500", "NAS100"} | (set(Path(funds).read_text(encoding="utf-8").split()) if funds else set())
+    if dollars:
+        with open(dollars, encoding="utf-8") as f:
+            next(f)
+            for row in f:
+                ticker, day, value = row.rstrip("\n").split(";")
+                real[ticker, day.replace("-", "")] = float(value)
+    index = {t for t, _ in real}
+    listed = [m for m in json.loads((out / "corpus_manifest.json").read_text(encoding="utf-8")) if m["type"] == "equity"]
+    names = {m["ticker"] for m in listed}
+    days = {}
+    for m in sorted(listed, key=lambda m: m["ticker"]):
+        ticker, own = m["ticker"], m["from"].lower()
+        if ticker != own and own in names:      # an old ticker beside today's
+            continue
+        company = m["from"] not in no_company
+        with zipfile.ZipFile(out / "equity" / "usa" / "daily" / f"{ticker}.zip") as z:
+            rows = z.read(z.namelist()[0]).decode("ascii").splitlines()
+        money = 0.0
+        for row in rows:
+            stamp, _, _, _, close, volume = row.split(",")
+            day, price, shares = stamp[:8], int(close) / 10000, float(volume)
+            money = real.get((ticker, day), money if ticker in index else price * shares)    # a day the csv lacks: the day before
+            days.setdefault(day, []).append(f"{ticker.upper()} 2T,{ticker.upper()},{num(price)},{round(money / price)},{round(money)},{company},1,1")
+    folder = out / "equity" / "usa" / "fundamental" / "coarse"
+    folder.mkdir(parents=True, exist_ok=True)
+    for day, rows in days.items():
+        tmp = folder / f"{day}.csv.tmp"
+        tmp.write_text("\n".join(rows) + "\n", encoding="ascii")
+        os.replace(tmp, folder / f"{day}.csv")
+    print(f"share list: {len(days)} days {min(days)} - {max(days)}, {min(map(len, days.values()))} to {max(map(len, days.values()))} shares a day")
 
 
 def main() -> None:
@@ -185,8 +304,26 @@ def main() -> None:
     ap.add_argument("--lean-data", default=str(REPO / "data"))
     ap.add_argument("--equity-days", action="store_true", help="only the hour and daily files of the equities [EQUITY-DAYS]")
     ap.add_argument("--fx-days", action="store_true", help="only the daily files of forex and cfd [NY-DAYS]")
+    ap.add_argument("--add", help="a bars folder whose markets are written into the existing folder [ADD-MARKETS]")
+    ap.add_argument("--earlier", help="a bars folder whose older days go in front of the existing ones [EARLIER-DAYS]")
+    ap.add_argument("--from", dest="start", help="first day of --earlier (YYYY-MM-DD)")
+    ap.add_argument("--procs", type=int, default=4)
+    ap.add_argument("--share-list", action="store_true", help="the daily list of all shares from the daily files [SHARE-LIST]")
+    ap.add_argument("--dollars", help="real dollar volumes of the index tickers for --share-list (ticker;date;dollars)")
+    ap.add_argument("--funds", help="tickers of the exchange-traded funds for --share-list, one a line")
     args = ap.parse_args()
     out = Path(args.out)
+    if args.add:
+        add_markets(out, Path(args.add), args.procs)
+        return
+    if args.earlier:
+        if not args.start:
+            sys.exit("--earlier needs --from <YYYY-MM-DD>")
+        earlier_days(out, Path(args.earlier), args.start, args.procs)
+        return
+    if args.share_list:
+        share_list(out, args.dollars, args.funds)
+        return
     if args.equity_days or args.fx_days:
         bars = BarSource(Path(args.bars), "US500")
         for t in TICKERS:

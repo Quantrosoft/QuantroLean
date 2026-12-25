@@ -46,6 +46,8 @@ namespace QuantroLean.Tools.LeanCorpus
     /// (helper classes, enums, signal types) are compiled into the same assembly; one that clashes with another copy of a
     /// type or does not compile stays out (<c>deps_dropped</c>), the others pass the same sandbox and refusal rules
     /// (<c>deps</c>). Only the corpus file's own algorithm classes are listed.
+    /// [TYPED-DATA] An algorithm may take its data in a method of its own per collection (<c>OnData(TradeBars data)</c>). Lean called
+    /// these methods until April 2024 and calls only <c>OnData(Slice)</c> since: the class gets the calls Lean made (<c>adapted</c>).
     /// </summary>
     public static class CorpusCompiler
     {
@@ -79,6 +81,14 @@ namespace QuantroLean.Tools.LeanCorpus
             ["System.Net.WebSockets.ClientWebSocket"] = "Net.ClientWebSocket", ["System.Net.Mail.SmtpClient"] = "Net.SmtpClient",
         };
         private const string SandboxNamespace = "QuantroLean.Sandbox";
+        /// <summary>[TYPED-DATA] The collections Lean had a method for, in the order it called them, and the slice's property.</summary>
+        private static readonly (string Type, string Property)[] s_typedData =
+        {
+            ("QuantConnect.Data.Market.SymbolChangedEvents", "SymbolChangedEvents"), ("QuantConnect.Data.Market.Dividends", "Dividends"),
+            ("QuantConnect.Data.Market.Splits", "Splits"), ("QuantConnect.Data.Market.Delistings", "Delistings"),
+            ("QuantConnect.Data.Market.TradeBars", "Bars"), ("QuantConnect.Data.Market.QuoteBars", "QuoteBars"),
+            ("QuantConnect.Data.Market.OptionChains", "OptionChains"), ("QuantConnect.Data.Market.Ticks", "Ticks"),
+        };
         /// <summary>[OFFLINE-NET] What of System.Net a strategy may name: addresses, messages, headers, states and errors, which
         /// reach nothing by themselves. Every other type of it that the sandbox does not stand in for is refused.</summary>
         private static readonly HashSet<string> s_netData = new HashSet<string>(StringComparer.Ordinal)
@@ -247,6 +257,16 @@ namespace QuantroLean.Tools.LeanCorpus
                 tree = sandboxed;
                 adapted.Add("file and network access redirected to the sandbox");
             }
+            // [TYPED-DATA] in the corpus file and in a base class among its repository files
+            foreach (var path in deps.Keys.ToList())
+            {
+                var typed = TypedData(deps[path], compilation.GetSemanticModel(deps[path]), adapted);
+                compilation = compilation.ReplaceSyntaxTree(deps[path], typed);
+                deps[path] = typed;
+            }
+            var called = TypedData(tree, compilation.GetSemanticModel(tree), adapted);
+            compilation = compilation.ReplaceSyntaxTree(tree, called);
+            tree = called;
             var model = compilation.GetSemanticModel(tree);
             var refused = Refused(tree, model);
             // the repository files run in the same algorithm: the same refusal rules
@@ -290,6 +310,62 @@ namespace QuantroLean.Tools.LeanCorpus
             };
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report));
             return emitted ? 0 : 1;
+        }
+
+        /// <summary>[TYPED-DATA] The tree with every algorithm class that has public OnData methods for collections calling them from
+        /// OnData(Slice), before what that method does itself - the same tree when it has none. The bars of currency pairs are quote
+        /// bars, which Lean also handed to OnData(TradeBars) as trade bars while it had that method for them (until November 2020).
+        /// </summary>
+        internal static SyntaxTree TypedData(SyntaxTree tree, SemanticModel model, List<string> adapted)
+        {
+            var algorithm = model.Compilation.GetTypeByMetadataName("QuantConnect.Algorithm.QCAlgorithm");
+            var slice = model.Compilation.GetTypeByMetadataName("QuantConnect.Data.Slice");
+            if (algorithm == null || slice == null)
+                return tree;
+            bool IsSlice(IMethodSymbol m) => m.Name == "OnData" && m.Parameters.Length == 1 && m.TypeParameters.Length == 0
+                                             && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, slice);
+            var changed = new Dictionary<SyntaxNode, Func<SyntaxNode, SyntaxNode>>();
+            foreach (var node in tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                if (!(model.GetDeclaredSymbol(node) is INamedTypeSymbol type))
+                    continue;
+                var bases = new List<INamedTypeSymbol>();
+                for (var t = type.BaseType; t != null && !SymbolEqualityComparer.Default.Equals(t, algorithm); t = t.BaseType)
+                    bases.Add(t);
+                if ((bases.Count == 0 ? type.BaseType : bases[bases.Count - 1].BaseType) == null)
+                    continue;       // no algorithm
+                // an override is called through the base class's method
+                var own = type.GetMembers("OnData").OfType<IMethodSymbol>()
+                    .Where(m => m.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public && !m.IsStatic && !m.IsOverride && m.Parameters.Length == 1).ToList();
+                var typed = s_typedData.Where(d => own.Any(m => m.Parameters[0].Type.ToDisplayString() == d.Type)).ToList();
+                if (typed.Count == 0)
+                    continue;
+                var method = type.GetMembers("OnData").OfType<IMethodSymbol>().FirstOrDefault(IsSlice)?.DeclaringSyntaxReferences
+                    .Select(r => r.GetSyntax()).OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                // the parts of a partial class: the one that has the OnData(Slice), else the first
+                if (method != null ? method.Parent != node : type.DeclaringSyntaxReferences[0].GetSyntax() != node)
+                    continue;
+                var name = method?.ParameterList.Parameters[0].Identifier.ValueText ?? "slice";
+                var calls = string.Concat(typed.Select(d => (d.Property != "Bars" ? "" :
+                        $"foreach (var __q in {name}.QuoteBars) if (__q.Key.SecurityType == global::QuantConnect.SecurityType.Forex && !{name}.Bars.ContainsKey(__q.Key)) {name}.Bars[__q.Key] = __q.Value.Collapse(); ")
+                    + $"if ({name}.{d.Property}.Count > 0) OnData({name}.{d.Property}); "));
+                adapted.Add($"{type.Name}: OnData({string.Join(", ", typed.Select(d => d.Type.Substring(d.Type.LastIndexOf('.') + 1)))}) called from OnData(Slice)");
+                if (method == null)
+                {
+                    // QCAlgorithm's own OnData(Slice) looks for this very method and would call it again: only a base class's is called
+                    var above = bases.Any(b => b.GetMembers("OnData").OfType<IMethodSymbol>().Any(IsSlice)) ? "base.OnData(slice); " : "";
+                    var added = SyntaxFactory.ParseMemberDeclaration(
+                        $" public override void OnData(global::QuantConnect.Data.Slice slice) {{ {calls}{above}}} ");
+                    changed[node] = n => ((ClassDeclarationSyntax)n).AddMembers(added);
+                    continue;
+                }
+                var first = SyntaxFactory.ParseStatement($"{{ {calls}}} ");
+                var body = method.Body ?? SyntaxFactory.Block(SyntaxFactory.ExpressionStatement(method.ExpressionBody.Expression));
+                changed[method] = n => ((MethodDeclarationSyntax)n).WithBody(body.WithStatements(body.Statements.Insert(0, first)))
+                    .WithExpressionBody(null).WithSemicolonToken(default);
+            }
+            return changed.Count == 0 ? tree
+                : tree.WithRootAndOptions(tree.GetRoot().ReplaceNodes(changed.Keys, (original, inner) => changed[original](inner)), tree.Options);
         }
 
         /// <summary>Removes IRegressionAlgorithmDefinition from every class's base list.</summary>

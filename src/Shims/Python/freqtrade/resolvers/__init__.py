@@ -18,15 +18,54 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""Strategy loading by name: the shim runs one strategy file at a time and cannot resolve other strategies by name."""
+"""Strategy loading by name [NAMED-STRATEGIES]: a strategy that combines others gets them from the file that runs and from the
+module folder of its repository (FOLDER, set by the worker): the file named like the strategy, else the first one that defines it."""
+import importlib.util
+import os
+import re
+import sys
+
 from freqtrade.exceptions import OperationalException
+
+FOLDER = None
+_classes = {}
+
+
+def _find(name: str):
+    own = getattr(sys.modules.get("ql_strategy"), name, None)
+    if isinstance(own, type):
+        return own
+    named, others = [], []
+    for base, _dirs, files in os.walk(FOLDER) if FOLDER else ():
+        for f in sorted(files):
+            if f.endswith(".py"):
+                (named if f == name + ".py" else others).append(os.path.join(base, f))
+    for path in named + others:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            if not re.search(rf"^class {re.escape(name)}\b", f.read(), re.M):
+                continue
+        from quantrolean_shims.readable import _Loader as Loader
+        spec = importlib.util.spec_from_file_location(f"ql_named_{name}", path, loader=Loader(f"ql_named_{name}", path))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return getattr(mod, name)
+    return None
 
 
 class StrategyResolver:
     @staticmethod
     def load_strategy(config=None):
-        name = (config or {}).get("strategy", "?")
-        raise OperationalException(f"Impossible to load Strategy '{name}': loading another strategy by name is not part of the QuantroLean freqtrade shim")
+        config = config or {}
+        name = str(config.get("strategy", "?"))
+        if name not in _classes:
+            _classes[name] = _find(name)
+        if _classes[name] is None:
+            raise OperationalException(f"Impossible to load Strategy '{name}': no file of the strategy's repository here defines it")
+        strategy = _classes[name](config)
+        if config.get("timeframe"):     # the configuration's value goes before the strategy's own, as in freqtrade
+            strategy.timeframe = config["timeframe"]
+        return strategy
 
 
 class IResolver:

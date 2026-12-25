@@ -81,6 +81,36 @@ RULES = {
         "not": [],
         "kinds": [],
     },
+    "mt5_python": {     # a live program: it logs in, asks for prices, sends orders and has a start of its own
+        "bot": [rx(r"^\s*(import|from)\s+(MetaTrader5|mt5linux|pymt5linux)\b"), rx(r"\border_send\s*\("),
+                rx(r"\bcopy_(rates|ticks)_\w+\s*\(|\bsymbol_info_tick\s*\("),
+                rx(r"^if\s+__name__\s*==|^while\b|^(asyncio\.)?\w*(main|run|start|loop|bot|trade)\w*(\.\w+)*\s*\(|^(if\s+not\s+)?mt5\.initialize"
+                   r"|^\s*(async\s+)?def\s+(main|run|start|trade|bot|launch|execute|loop|begin|live)(_\w*)?\s*\(")],
+        "not": [rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\("),
+                rx(r"^\s*(import|from)\s+(telethon|pyrogram)\b"), rx(r"^\s*(import|from)\s+(unittest|pytest)\b")],
+        "kinds": [("signal-copier", rx(r"^\s*(import|from)\s+(telethon|pyrogram)\b")), ("test", rx(r"^\s*(import|from)\s+(unittest|pytest)\b")),
+                  ("service", rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(")),
+                  ("library", rx(r"^(class|def)\s+\w+"))],
+    },
+    "vnpy": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*(CtaTemplate|TargetPosTemplate)\s*\)"), rx(r"\.(buy|short|sell|cover|sendOrder|send_order|set_target_pos|setTargetPos)\s*\(")],
+        "not": [rx(r"^class\s+(CtaTemplate|BacktestingEngine|CtaEngine)\b")],
+        "kinds": [("framework", rx(r"^class\s+(CtaTemplate|BacktestingEngine|CtaEngine)\b")), ("portfolio-strategy", rx(r"\(\s*(StrategyTemplate|SpreadStrategyTemplate)\s*\)")),
+                  ("signal", rx(r"\(\s*CtaSignal\s*\)"))],
+    },
+    "pyalgotrade": {
+        "bot": [rx(r"^class\s+\w+\s*\([^)]*(BacktestingStrategy|BaseStrategy|strategy\.Strategy|LiveStrategy)[^)]*\)"), rx(r"def\s+onBars\s*\(")],
+        "not": [rx(r"^class\s+(BacktestingStrategy|BaseStrategy)\b|\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b")],
+        "kinds": [("framework", rx(r"^class\s+(BacktestingStrategy|BaseStrategy)\b")), ("test", rx(r"\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b"))],
+    },
+    "lumibot": {        # news read by a language model and options have no data here
+        "bot": [rx(r"^class\s+\w+\s*\([^)]*Strategy[^)]*\)"), rx(r"def\s+on_trading_iteration\s*\("), rx(r"\bcreate_order\s*\(|\bsell_all\s*\(|\bOrder\s*\(")],
+        "not": [rx(r"finbert|estimate_sentiment|\bopenai\b|\banthropic\b|create_agent|self\.agents\b"), rx(r"\bget_chains\s*\(|asset_type\s*=\s*[\"']option|AssetType\.OPTION|OptionsHelper|get_greeks"),
+                rx(r"^\s*(import|from)\s+(unittest|pytest)\b"), rx(r"^class\s+Strategy\b")],
+        "kinds": [("test", rx(r"^\s*(import|from)\s+(unittest|pytest)\b")), ("framework", rx(r"^class\s+Strategy\b")),
+                  ("news-model", rx(r"finbert|estimate_sentiment|\bopenai\b|\banthropic\b|create_agent|self\.agents\b")),
+                  ("options", rx(r"\bget_chains\s*\(|asset_type\s*=\s*[\"']option|AssetType\.OPTION|OptionsHelper|get_greeks"))],
+    },
     "lean_py": {
         "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*QCAlgorithm\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\(")],
         "not": [],
@@ -175,6 +205,11 @@ RULES = {
         "not": [],
         "kinds": [("header", rx(r"#pragma\s+once|#ifndef"))],
     },
+    "gekko": {
+        "bot": [rx(r"\badvice\s*\(\s*[^)\s]"), rx(r"\bmodule\.exports\b|^export\s+default\b"), rx(r"\b(check|update|init)\b\s*(=|:|\()")],
+        "not": [rx(r"\bmodule\.exports\s*=\s*(Base|Actor|TradingAdvisor)\b")],
+        "kinds": [("framework", rx(r"\bmodule\.exports\s*=\s*(Base|Actor|TradingAdvisor)\b")), ("template", rx(r"\badvice\s*\(")), ("indicator", rx(r"prototype\.update\s*="))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
         "not": [],
@@ -187,7 +222,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py"}
+      "ctrader_py", "mt5_python", "vnpy", "pyalgotrade", "lumibot"}
 
 
 def read_text(path):

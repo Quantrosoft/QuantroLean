@@ -61,10 +61,29 @@ zipline.utils.calendar_utils.get_calendar), so both engines get the same data th
   sessions held, direction, largest size, average exit price, commission, units in. Equity = portfolio_value at each
   session's close; net = its last value - capital_base.
 
-Modules the file imports that this environment lacks become placeholders (runner_common), as in the other runners."""
+Modules the file imports that this environment lacks become placeholders (runner_common), as in the other runners; its price
+files and price clients are answered with corpus bars ([PRICE-FILES], [PRICE-CLIENTS]).
+
+[OLD-API] The names from before zipline 1.0 and those of Quantopian's page are there on QuantroLean's engine (old_zipline.py).
+[BY-STATEMENT] A file whose own start fails (a price server, a chart package, another platform's module) before anything ran
+is executed again one top-level statement at a time; what fails is left out and listed (`left_out_statements`), and its
+initialize / handle_data run as if the start had worked.
+[NAMED-SHARES] Every ticker the file or a module of its repository writes in quotes is an asset of the run when the corpus holds
+it. [ASKED-SHARES] One it builds in another way is added when the algorithm asks for it, and the run starts again.
+[CLASS-RUNS] A file without functions of its own whose class has initialize and handle_data runs that class.
+[SHARE-UNIVERSE] An algorithm that picks from the whole market (a pipeline without named assets, Q500US, get_fundamentals ...) runs
+on the corpus shares with the most dollar volume in the first 60 sessions, SHARE_UNIVERSE of them, funds left out (funds.txt
+in the bar folder), on daily bars.
+[DAILY-FILE] --prepare-daily <npz> writes the session bars of every market once, --daily <npz> reads them (17 s less a file).
+[QUANTOPIAN-MINUTES] Quantopian called an algorithm every minute: a file without a run of its own that imports quantopian, imports
+nothing of zipline or asks for minute history runs on minutes, up to MINUTE_ASSETS assets.
+[PAGE-PYTHON2] The file runs with the lists and, where it was written for them, the whole-number divisions of Python 2 (python2.py).
+[START-LATER] An algorithm that asks for more past sessions than the corpus holds before the first one starts as many sessions
+later (`start_moved`), as its author would have to; one with a pipeline after the longest window of it."""
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import inspect
 import io
@@ -96,8 +115,9 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import sandbox  # noqa: E402
+from quantrolean_shims import clients, old_zipline, oneprocess, python2, quantopian_names, sandbox, zipline_relatives  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, add_libs, add_repo_modules, flush_equity,  # noqa: E402
                                              install_missing_finder, own_package, preload, relative_levels,
@@ -105,14 +125,18 @@ from quantrolean_shims.runner_common import (Captured, add_libs, add_repo_module
                                              utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
-OWN_PACKAGES = ("zipline", "quantrolean_shims", "yfinance", "ccxt")
+OWN_PACKAGES = ("zipline", "quantrolean_shims", "yfinance", "ccxt", *zipline_relatives.TOPS, zipline_relatives.LIBRARY)
 CAPITAL = 100_000
 BUNDLE = "quantrolean"
 CALENDAR = "XNYS"
 LEAD_DAYS = 1100   # [ZIP-LEAD] the bundle's calendar starts this many days before its first bar
-MAX_ASSETS = 16
+MAX_ASSETS = 120
+MAX_TRIES = 40      # starts of one run: [START-LATER], [ASKED-SHARES], [OLD-PANEL]
+PANEL_RX = re.compile(r"Too many indexers|has no attribute '(?:minor_xs|major_xs|minor_axis|major_axis|to_frame)'")
 FIRST_SID = 100_000
-KNOWN_SIDS = {"SPY": 8554, "AAPL": 24}
+KNOWN_SIDS = {t: n for n, t in quantopian_names.SIDS.items()}
+MINUTE_ASSETS = 40
+SHARE_UNIVERSE = 400
 INDEX_ROOTS = {"US500": {"ES", "MES", "SPY", "SPX", "SPXUSD", "US500", "SP500", "VOO", "IVV", "SPXM", "^GSPC", "GSPC"},
                "NAS100": {"NQ", "MNQ", "QQQ", "NDX", "NAS100", "US100", "USTEC", "TQQQ", "^NDX"}}
 OTHER_ROOTS = {"XAUUSD": {"GLD", "IAU", "GC", "MGC", "XAU", "XAUUSD", "GOLD"},
@@ -150,7 +174,7 @@ def describe_exc(e: BaseException) -> dict:
 
 def corpus_of(ticker: str, main: str, available: set) -> tuple:
     """(corpus symbol, substituted?) of a ticker"""
-    t = ticker.upper().replace("-", "").replace("/", "").replace("_", "")
+    t = ticker.upper().rpartition(":")[2].replace("-", "").replace("/", "").replace("_", "")
     for sym, roots in list(INDEX_ROOTS.items()) + list(OTHER_ROOTS.items()):
         if t in roots or ticker.upper() in roots:
             if sym in available:
@@ -160,7 +184,7 @@ def corpus_of(ticker: str, main: str, available: set) -> tuple:
     return main, True
 
 
-def file_assets(text: str, main: str, available: set) -> tuple:
+def file_assets(text: str, main: str, available: set, more: str = "") -> tuple:
     """(assets: {sid: (symbol, corpus symbol)}, substituted: {name: corpus symbol}, ticker sids: {ticker: sid})"""
     tickers = []
 
@@ -178,6 +202,12 @@ def file_assets(text: str, main: str, available: set) -> tuple:
         for t in QUOTED_RX.findall(body):
             if t.upper() == t and t not in STOP_WORDS:
                 add(t)
+    named = [t for t in QUOTED_RX.findall(text + "\n" + more) if t.upper() == t and t not in STOP_WORDS and
+             (t in available or not corpus_of(t, main, available)[1])]      # [NAMED-SHARES]
+    letters = len({t for t in named if len(t) > 1}) > 4      # 'D', 'M', 'W' alone are pandas frequencies
+    for t in named:
+        if letters or len(t) > 1:
+            add(t)
     sids = sorted({int(n) for n in SID_CALL_RX.findall(text)})
     if not tickers and not sids:
         tickers = ["SPY"]
@@ -205,6 +235,25 @@ def file_assets(text: str, main: str, available: set) -> tuple:
         if sub:
             subst[name] = sym
     return assets, subst, by_ticker
+
+
+UNIVERSE_RX = re.compile(r"\b(?:attach_pipeline\s*\(|get_fundamentals|DollarVolumeUniverse|Q500US|Q1500US|Q3000US|QTradableStocksUS)(?:\b|(?<=\())")
+OWN_UNIVERSE_RX = re.compile(r"\bStatic(?:Assets|Sids)\b")
+
+
+def shares_of(folder: Path, available: set) -> list:
+    """[SHARE-UNIVERSE] the corpus shares by dollar volume of their first 60 sessions"""
+    funds = folder / "funds.txt"
+    out = funds.read_text(encoding="utf-8").split() if funds.exists() else []
+    got = []
+    for sym in sorted(available - set(out)):
+        side = folder / f"{sym}_1d.csv.json"
+        if not side.exists() or not str(json.loads(side.read_text(encoding="utf-8")).get("lean", "")).startswith("equity/usa/"):
+            continue
+        z = np.load(folder / f"{sym}_1d.npz")
+        got.append((float(np.median(z["c"][:60] * z["v"][:60])), int(z["time"][0]), sym))
+    first = min((t for _, t, _ in got), default=0) + 40 * 86400
+    return [s for _, t, s in sorted(got, reverse=True) if t <= first][:SHARE_UNIVERSE]
 
 
 # ---------------------------------------------------------------- bars [ZIP-BARS]
@@ -246,9 +295,11 @@ def window(cal, minutes: CorpusMinutes, main: str) -> list:
     return bounds[i0:]
 
 
-def bars_of(minutes: CorpusMinutes, sym: str, bounds: list, minute_from: int) -> tuple:
+def bars_of(minutes: CorpusMinutes, sym: str, bounds: list, minute_from: int, forget: bool = False) -> tuple:
     """(daily frame indexed by session, minute frame indexed by UTC minute end) of one corpus symbol"""
     t, o, h, lo, c, v = minutes.arrays(sym)
+    if forget:
+        minutes._cache.pop(sym)
     rows, idx, parts = [], [], []
     prev = None
     for k, (s, so, sc) in enumerate(bounds):
@@ -271,28 +322,92 @@ def bars_of(minutes: CorpusMinutes, sym: str, bounds: list, minute_from: int) ->
     return daily, minute
 
 
+def prepare_daily(bars_folder: Path, out: str) -> None:
+    """[DAILY-FILE] the session bars bars_of() makes from the minutes of every corpus market, one npz for --daily"""
+    from zipline.utils.calendar_utils import get_calendar
+    cal, minutes = get_calendar(CALENDAR), CorpusMinutes(bars_folder)
+    bounds = window(cal, minutes, "US500")
+    got = {"_sessions": np.array([b[0].value for b in bounds])}
+    for p in sorted(bars_folder.glob("*_1m.npz")):
+        sym = p.stem.rsplit("_", 1)[0]
+        got[sym] = bars_of(minutes, sym, bounds, len(bounds), True)[0].to_numpy()
+    with open(out + ".part", "wb") as f:
+        np.savez_compressed(f, **got)
+    os.replace(out + ".part", out)
+    print(f"{len(got) - 1} markets, {len(bounds)} sessions -> {out}")
+
+
 class Frame:
     """the run frame: calendar, window, bundle"""
 
-    def __init__(self, text: str, main: str, bars_folder: Path):
+    def __init__(self, text: str, main: str, bars_folder: Path, more: str = ""):
         from zipline.utils.calendar_utils import get_calendar
         self.cal = get_calendar(CALENDAR)
         self.minutes = CorpusMinutes(bars_folder)
-        available = {p.stem.rsplit("_", 1)[0] for p in bars_folder.glob("*_1m.npz")}
+        self.available = available = {p.stem.rsplit("_", 1)[0] for p in bars_folder.glob("*_1m.npz")}
         self.main = main if main in available else "US500"
-        self.assets, self.substituted, self.by_ticker = file_assets(text, self.main, available)
+        self.assets, self.substituted, self.by_ticker = file_assets(text, self.main, available, more)
         self.bounds = window(self.cal, self.minutes, self.main)
         self.minute_from = max(0, len(self.bounds) - ARGS.minute_sessions)
-        self.ingested = False
+        self.ingested, self.shares, self.daily = False, [], None
+        if ARGS.daily:      # [DAILY-FILE]
+            self.daily = np.load(ARGS.daily)
+            if self.daily["_sessions"].tolist() != [b[0].value for b in self.bounds]:
+                self.daily = None      # another main market, another window
+        if not REFERENCE and UNIVERSE_RX.search(text) and not OWN_UNIVERSE_RX.search(text):
+            sids = {t: n for n, t in quantopian_names.SIDS.items()}
+            by_name = {v[1]: k for k, v in self.assets.items() if v[0] == v[1]}
+            for sym in shares_of(bars_folder, available):
+                sid = by_name.get(sym) or sids.get(sym)
+                if sid is None or (sid in self.assets and sym not in by_name):
+                    sid = max([FIRST_SID, *self.assets]) + 1
+                self.assets[sid], self.by_ticker[sym] = (sym, sym), sid
+                self.shares.append(sid)
 
-    def first(self, minute: bool):
-        return self.bounds[self.minute_from if minute else 0][0]
+    def first(self, minute: bool, later: int = 0):
+        return self.bounds[max(self.minute_from if minute else 0, later)][0]
+
+    def missing(self, e: BaseException) -> int:
+        """[START-LATER] sessions the corpus lacks in front of its first one for the history an algorithm asked for"""
+        m = re.match(r"(\d{4}-\d\d-\d\d) 00:00:00 is not in DatetimeIndex", str(e))
+        if hasattr(e, "sessions"):
+            return e.sessions
+        first = self.bounds[0][0]
+        if not m or pd.Timestamp(m[1]) >= first:
+            return 0
+        return len(self.cal.sessions_in_range(pd.Timestamp(m[1]), first)) - 1
 
     def last(self):
         return self.bounds[-1][0]
 
-    def ingest(self):
-        if self.ingested:
+    def find(self, x):
+        """[PAGE-ASSETS] the asset of a ticker or number before any run"""
+        from zipline.data import bundles
+        from zipline.errors import SidsNotFound, SymbolNotFound
+        name = f"SID{x}" if isinstance(x, int) else str(x)
+        if not (x in self.assets if isinstance(x, int) else name in self.by_ticker):
+            self.ask(SidsNotFound(sids=[x]) if isinstance(x, int) else SymbolNotFound(symbol=name))
+        self.ingest(False)
+        return bundles.load(BUNDLE).asset_finder.retrieve_asset(x if isinstance(x, int) else self.by_ticker[name])
+
+    def ask(self, e: BaseException) -> bool:
+        """[ASKED-SHARES] an asset the algorithm asked for and the run lacks: added, substituted where the corpus lacks it too"""
+        asked = getattr(e, "kwargs", {})
+        names = [str(asked["symbol"])] if "symbol" in asked else [f"SID{int(n)}" for n in asked.get("sids", ())]
+        new = [n for n in names if n not in self.by_ticker]
+        if not new or len(self.assets) + len(new) > MAX_ASSETS:
+            return False
+        for n in new:
+            sid = int(n[3:]) if "sids" in asked else max([FIRST_SID, *self.assets]) + 1
+            sym, sub = corpus_of(n, self.main, self.available)
+            self.assets[sid], self.by_ticker[n] = (n, sym), sid
+            if sub:
+                self.substituted[n] = sym
+        self.ingested = False
+        return True
+
+    def ingest(self, minutes: bool = True):
+        if self.ingested and (self.ingested == "minute" or not minutes):
             return
         from zipline.data import bundles
         frame = self
@@ -303,7 +418,13 @@ class Frame:
             daily, minute = {}, {}
             for sid, (_, sym) in frame.assets.items():
                 if sym not in daily:
-                    daily[sym], minute[sym] = bars_of(frame.minutes, sym, frame.bounds, frame.minute_from)
+                    if not minutes and frame.daily is not None and sym in frame.daily.files:
+                        daily[sym] = pd.DataFrame(frame.daily[sym], columns=["open", "high", "low", "close", "volume"],
+                                                  index=pd.DatetimeIndex(sessions))
+                        minute[sym] = pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+                        continue
+                    daily[sym], minute[sym] = bars_of(frame.minutes, sym, frame.bounds,
+                                                      frame.minute_from if minutes else len(frame.bounds), len(frame.assets) > 60)
             sids = sorted(frame.assets)
             eq = pd.DataFrame({"symbol": [frame.assets[s][0] for s in sids],
                                "asset_name": [frame.assets[s][0] for s in sids],
@@ -321,7 +442,7 @@ class Frame:
         bundles.register(BUNDLE, ingest, calendar_name=CALENDAR, start_session=lead[0],
                          end_session=sessions[-1], minutes_per_day=390)
         bundles.ingest(BUNDLE, show_progress=False)
-        self.ingested = True
+        self.ingested = "minute" if minutes else "daily"
 
 
 # ---------------------------------------------------------------- trades and equity [ZIP-FILLS]
@@ -429,15 +550,40 @@ class Runner:
             res["file_call"] = call
         self.results.append(res)
         stage = "ingest"
+        import zipline._protocol as protocol
+        from zipline.errors import SidsNotFound, SymbolNotFound
         try:
-            self.frame.ingest()
-            stage = "run"
             minute = freq == "minute"
+            self.frame.ingest(minute)
+            old_zipline.assets_are(sorted(self.frame.assets), self.frame.shares)
+            stage = "run"
             seed_draws()
-            perf = self.real(start=self.frame.first(minute), end=self.frame.last(), initialize=initialize,
-                             capital_base=CAPITAL, handle_data=handle_data, before_trading_start=before_trading_start,
-                             analyze=None, data_frequency=freq, bundle=BUNDLE, trading_calendar=self.frame.cal,
-                             default_extension=False, extensions=())
+            later = self.frame.minute_from if minute else 0
+            if not REFERENCE:
+                before_trading_start, initialize = old_zipline.with_data(before_trading_start), old_zipline.with_context(initialize)
+            for tries in range(MAX_TRIES):
+                try:
+                    with old_zipline.engine():
+                        perf = self.real(start=self.frame.first(minute, later), end=self.frame.last(), initialize=initialize,
+                                         capital_base=CAPITAL, handle_data=handle_data,
+                                         before_trading_start=before_trading_start, analyze=None, data_frequency=freq,
+                                         bundle=BUNDLE, trading_calendar=self.frame.cal, default_extension=False, extensions=())
+                    break
+                except LookupError as e:
+                    short = self.frame.missing(e)
+                    if not short or tries == MAX_TRIES - 1 or later + short > len(self.frame.bounds) - 20:
+                        raise
+                    later += short
+                    res["start_moved"] = later
+                except (SymbolNotFound, SidsNotFound) as e:
+                    if REFERENCE or tries == MAX_TRIES - 1 or not self.frame.ask(e):
+                        raise
+                    self.frame.ingest(minute)
+                    old_zipline.assets_are(sorted(self.frame.assets), self.frame.shares)
+                except (pd.errors.IndexingError, AttributeError, KeyError) as e:
+                    if REFERENCE or "Panel" in old_zipline.USED or not PANEL_RX.search(f"{type(e).__name__}: {e}"):
+                        raise
+                    old_zipline.old_panel(protocol.BarData)
             stage = "collect"
             collect(perf, res)
             return perf
@@ -467,6 +613,41 @@ class Runner:
         return run_algorithm
 
 
+def page_frequency(text: str, frame: Frame) -> str:
+    """the calls of an algorithm nothing in the file runs"""
+    if "safe_history(" in text and "def safe_history" not in text:
+        return "daily"      # old_zipline.py [HARNESS]
+    if MINUTE_RX.search(text):
+        return "minute"
+    page = "quantopian" in text or not re.search(r"^\s*(?:from|import)\s+zipline", text, re.M) or re.search(r"""['"]1m['"]""", text)
+    return "minute" if page and not REFERENCE and len(frame.assets) <= MINUTE_ASSETS else "daily"
+
+
+def by_statement(mod, names: dict, tree) -> list:
+    """[BY-STATEMENT] the file again, one top-level statement at a time; [line, error] of each that failed"""
+    space, lost = mod.__dict__, []
+    space.update(names)
+
+    def do(node):
+        exec(compile(ast.Module([node], []), ARGS.file, "exec"), space)   # noqa: S102 - the file's own statement
+    for node in tree.body:
+        try:
+            do(node)
+        except BaseException as e:  # noqa: BLE001 - listed, the rest goes on
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            lost.append([node.lineno, f"{type(e).__name__}: {str(e)[:120]}"])
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and len(node.names) > 1:   # the names that are there
+                for a in node.names:
+                    one = ast.Import([a]) if isinstance(node, ast.Import) else ast.ImportFrom(node.module, [a], node.level)
+                    try:
+                        do(ast.copy_location(one, node))
+                    except BaseException as e2:  # noqa: BLE001
+                        if isinstance(e2, KeyboardInterrupt):
+                            raise
+    return lost
+
+
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
@@ -477,7 +658,7 @@ def main():
     utf8_output()
     os.environ["TEMP"] = os.environ["TMP"] = run_dir
     os.environ["ZIPLINE_ROOT"] = os.path.join(run_dir, "zipline_root")
-    text = Path(ARGS.file).read_text(encoding="utf-8", errors="replace")
+    text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
     main_sym = symbols_for(text)[0]
     bars_folder = Path(ARGS.bars)
     os.chdir(run_dir)
@@ -490,7 +671,7 @@ def main():
         preload(source, OWN_PACKAGES)
     import zipline
     out["zipline"] = getattr(zipline, "__version__", "")
-    frame = Frame(text, main_sym, bars_folder)
+    frame = Frame(text, main_sym, bars_folder, "\n".join(zipline_relatives.sources(modules)))
     out["assets"] = {str(k): v[0] for k, v in sorted(frame.assets.items())}
     out["corpus"] = {v[0]: v[1] for v in frame.assets.values()}
     out["window"] = [str(frame.first(False)), str(frame.last()), len(frame.bounds), str(frame.first(True))]
@@ -502,12 +683,24 @@ def main():
         run_algo.run_algorithm = wrapped
     except ImportError:
         pass
-    prices = Prices(BarSource(bars_folder, frame.main), timeframe_for(text), 20000)
+    prices = Prices(BarSource(bars_folder, frame.main), timeframe_for(text), 20000, share_prices=not REFERENCE)
     sys.modules["yfinance"] = yfinance_module(prices)
     sys.modules["ccxt"] = ccxt_module(prices)
+    names = {}
+    if not REFERENCE:
+        old_zipline.install(lambda init, each, before, freq, call: wrapped(
+            initialize=init, handle_data=each, before_trading_start=before, data_frequency=freq, algorithm=call["class"]), frame.find)
+        names = {**old_zipline.script_names(), **python2.names()}
+        zipline_relatives.install()
+        PriceFiles(prices, [frame.main], run_dir, text).install()  # [PRICE-FILES]
     sandbox.install(run_dir)
     finder = install_missing_finder(ARGS.file, None)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    if ARGS.libs and not REFERENCE:      # a platform's library beside the algorithm imports like one of its own modules
+        finder.roots.append(os.path.normcase(os.path.abspath(ARGS.libs)) + os.sep)
+    if not REFERENCE:
+        out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
+        oneprocess.install()
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
     sys.stdin = io.StringIO("")
@@ -515,29 +708,54 @@ def main():
     spec = source_spec("__main__", ARGS.file)
     mod = importlib.util.module_from_spec(spec)
     mod.__package__ = own_package(modules, relative_levels(text))
+    mod.__dict__.update(names)  # [SCRIPT-NAMES]
     argv, worker_main = sys.argv, sys.modules["__main__"]
     sys.argv = [ARGS.file]
     sys.modules["__main__"] = mod
     try:
         seed_draws()
-        spec.loader.exec_module(mod)
+        if REFERENCE:
+            spec.loader.exec_module(mod)
+        else:
+            exec(compile(python2.tree(text, "python2" in steps), ARGS.file, "exec"), mod.__dict__)   # noqa: S102 [PAGE-PYTHON2]
     except BaseException as e:  # noqa: BLE001 - the file's own main may fail; its algorithm may still run
         if isinstance(e, KeyboardInterrupt):
             raise
         out["main_error"] = describe_exc(e)
+        if not REFERENCE and not runner.results and not isinstance(e, SyntaxError):
+            mod = importlib.util.module_from_spec(spec)
+            mod.__package__ = own_package(modules, relative_levels(text))
+            sys.modules["__main__"] = mod
+            out["left_out_statements"] = by_statement(mod, names, python2.tree(text, "python2" in steps))
     finally:
         sys.argv = argv
         sys.modules["__main__"] = worker_main
+    if not REFERENCE:
+        old_zipline.loaded(mod.__dict__)
     init = getattr(mod, "initialize", None)
     if not runner.results and callable(init) and not isinstance(init, type):
-        freq = "minute" if MINUTE_RX.search(text) else "daily"
+        freq = page_frequency(text, frame)
         try:
             runner.run("own", init, getattr(mod, "handle_data", None), getattr(mod, "before_trading_start", None),
                        freq)
         except BaseException as e:  # noqa: BLE001 - recorded on its result
             if isinstance(e, KeyboardInterrupt):
                 raise
-    out["placeholder_modules"] = finder.used
+    if not REFERENCE and not runner.results:      # [CLASS-RUNS]
+        for cls in [c for c in vars(mod).values() if inspect.isclass(c) and c.__module__ == "__main__" and
+                    callable(getattr(c, "initialize", None)) and callable(getattr(c, "handle_data", None))][:ARGS.max_runs]:
+            try:
+                own = cls()
+                before = getattr(own, "before_trading_start", None)
+                runner.run("class", own.initialize, own.handle_data, before if callable(before) else None,
+                           page_frequency(text, frame), {"class": cls.__name__})
+            except BaseException as e:  # noqa: BLE001 - recorded on its result, or as the reason nothing ran
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                out.setdefault("class_errors", {})[cls.__name__] = describe_exc(e)
+    out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
+    if old_zipline.USED:
+        out["old_api"] = old_zipline.USED
     out["symbol"] = frame.main
     if runner.results:
         out["mode"] = runner.results[0]["mode"]
@@ -563,8 +781,8 @@ def main():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--file", required=True)
-    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--file")
+    ap.add_argument("--run-dir")
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--max-runs", type=int, default=4)
     ap.add_argument("--minute-sessions", type=int, default=63)
@@ -572,5 +790,10 @@ if __name__ == "__main__":
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)
     ap.add_argument("--libs", default=None)
+    ap.add_argument("--daily", default=None, help="[DAILY-FILE] session bars made once by --prepare-daily")
+    ap.add_argument("--prepare-daily", default=None)
     ARGS = ap.parse_args()
-    main()
+    if ARGS.prepare_daily:
+        prepare_daily(Path(ARGS.bars), ARGS.prepare_daily)
+    else:
+        main()
