@@ -553,7 +553,9 @@ original platform stops there as well, or a module of the bot's repository is mi
 `--platform freqtrade --worker .../run_freqtrade.py`, `--platform backtestingpy --worker
 .../run_backtestingpy.py` and `--platform vectorbt --worker .../run_vectorbt.py`. Live programs of the `MetaTrader5` package:
 `--platform mt5_python --worker .../run_mt5_python.py --timeout 1100 -- --quotes <folder> --trades --time-limit 900` (bid and ask minutes as
-in `src/Shims/Python/README.md`).
+in `src/Shims/Python/README.md`). vn.py, PyAlgoTrade and Lumibot:
+`--platform vnpy --worker .../run_vnpy.py -- --bars <folder> --markets XAUUSD,NAS100 --trades`, `--platform pyalgotrade --worker
+.../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process

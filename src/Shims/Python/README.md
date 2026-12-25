@@ -23,7 +23,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `run_mt5_python.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `run_mt5_python.py`, `run_vnpy.py`, `run_pyalgotrade.py`, `run_lumibot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -362,6 +362,20 @@ connector of its markets, the corpus 1-minute bars as a 15 s clock along each ba
 the same bars, one event loop on the backtest clock, and `time.time()` returning the clock's time while the script
 runs (details in its docstring: [HB-SCRIPT], [HB-PAPER], [HB-PRICES], [HB-CANDLES], [HB-LOOP], [HB-DATA-TIME]);
 with `QL_HB_REFERENCE` set to the folder of an original hummingbot build it runs the original instead.
+Three more libraries whose strategies need no package of their own here - the workers put stand-ins under the libraries'
+import paths, written after the public documentation:
+- `quantrolean_shims/run_vnpy.py` (`vnpy_names.py`): vn.py CTA strategies of all versions (`vnpy_ctastrategy`,
+  `vnpy.app.cta_strategy`, `vnpy.trader.app.ctaStrategy` with its camelCase names) and of copies of vn.py under other package
+  names [FORKS], on the one-minute bars of `--markets`, with vn.py's rules for limit and stop orders on bars [VNPY-FILLS],
+  the exchange's local time [SESSION-TIME] and the settings the file's own backtest gives its class [OWN-SETTINGS].
+- `quantrolean_shims/run_pyalgotrade.py` (`pyalgotrade_names.py`): PyAlgoTrade strategies on the bars of the instruments their
+  feeds name; day orders end with the next daily bar [ONE-DAY-ORDERS], a market above 500 is handed out divided by a power of
+  ten [SHARE-PRICES], a text that compares a series' None as Python 2 did runs again in that order [NONE-FIRST].
+- `quantrolean_shims/run_lumibot.py` (`lumibot_names.py`): Lumibot strategies, whether the file starts a backtest or a live
+  trader; an iteration sees the bars that ended before it and trades at the open of the bar that begins [AT-THE-OPEN], brackets
+  and trailing stops walk the bars that follow. Strategies that read news with a language model or trade options have no
+  data here (`classify.py`: kinds `news-model`, `options`).
+Tests: `tests/PythonShims/test_vnpy.py`, `test_pyalgotrade.py`, `test_lumibot.py`.
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

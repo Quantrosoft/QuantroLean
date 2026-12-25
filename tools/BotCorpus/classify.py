@@ -92,6 +92,25 @@ RULES = {
                   ("service", rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(")),
                   ("library", rx(r"^(class|def)\s+\w+"))],
     },
+    "vnpy": {
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*(CtaTemplate|TargetPosTemplate)\s*\)"), rx(r"\.(buy|short|sell|cover|sendOrder|send_order|set_target_pos|setTargetPos)\s*\(")],
+        "not": [rx(r"^class\s+(CtaTemplate|BacktestingEngine|CtaEngine)\b")],
+        "kinds": [("framework", rx(r"^class\s+(CtaTemplate|BacktestingEngine|CtaEngine)\b")), ("portfolio-strategy", rx(r"\(\s*(StrategyTemplate|SpreadStrategyTemplate)\s*\)")),
+                  ("signal", rx(r"\(\s*CtaSignal\s*\)"))],
+    },
+    "pyalgotrade": {
+        "bot": [rx(r"^class\s+\w+\s*\([^)]*(BacktestingStrategy|BaseStrategy|strategy\.Strategy|LiveStrategy)[^)]*\)"), rx(r"def\s+onBars\s*\(")],
+        "not": [rx(r"^class\s+(BacktestingStrategy|BaseStrategy)\b|\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b")],
+        "kinds": [("framework", rx(r"^class\s+(BacktestingStrategy|BaseStrategy)\b")), ("test", rx(r"\bTestCase\b|^\s*(import|from)\s+(unittest|pytest)\b"))],
+    },
+    "lumibot": {        # news read by a language model and options have no data here
+        "bot": [rx(r"^class\s+\w+\s*\([^)]*Strategy[^)]*\)"), rx(r"def\s+on_trading_iteration\s*\("), rx(r"\bcreate_order\s*\(|\bsell_all\s*\(|\bOrder\s*\(")],
+        "not": [rx(r"finbert|estimate_sentiment|\bopenai\b|\banthropic\b|create_agent|self\.agents\b"), rx(r"\bget_chains\s*\(|asset_type\s*=\s*[\"']option|AssetType\.OPTION|OptionsHelper|get_greeks"),
+                rx(r"^\s*(import|from)\s+(unittest|pytest)\b"), rx(r"^class\s+Strategy\b")],
+        "kinds": [("test", rx(r"^\s*(import|from)\s+(unittest|pytest)\b")), ("framework", rx(r"^class\s+Strategy\b")),
+                  ("news-model", rx(r"finbert|estimate_sentiment|\bopenai\b|\banthropic\b|create_agent|self\.agents\b")),
+                  ("options", rx(r"\bget_chains\s*\(|asset_type\s*=\s*[\"']option|AssetType\.OPTION|OptionsHelper|get_greeks"))],
+    },
     "lean_py": {
         "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*QCAlgorithm\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\(")],
         "not": [],
@@ -198,7 +217,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py", "mt5_python"}
+      "ctrader_py", "mt5_python", "vnpy", "pyalgotrade", "lumibot"}
 
 
 def read_text(path):
