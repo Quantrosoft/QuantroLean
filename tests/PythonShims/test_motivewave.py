@@ -118,8 +118,10 @@ def words(r):
 
 
 def main():
-    if javarun.tool("javac") is None:
-        print("no JDK 17 to 23 is installed: nothing tested")
+    try:
+        javarun.tool("javac")
+    except SystemExit as e:
+        print(f"{e}: nothing tested")
         return
     m = J.market()
     h = wider(m, "1h")
