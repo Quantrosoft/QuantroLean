@@ -128,7 +128,19 @@ class Host {
   indicator(type) { return platform.indicatorFile ? platform.indicatorFile(this, type) : undefined; }
 }
 
+// [HOST-FUNCTION] everything the host lends a program has the host's own Function behind it (x.constructor.constructor), and that
+// one would see `process`: it builds nothing here. No socket opens either.
+const no = function () { throw new Error('not available'); };
+for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) Object.defineProperty(Object.getPrototypeOf(f), 'constructor', { value: no });
+require('net').Socket.prototype.connect = no;
+
 const host = new Host(), out = { results: [] };
+host.charts = job.charts.map(c => () => chartOf(c));
+host.finish = r => {      // from within a program that never ends by itself
+  out.results.push(Object.assign({ market: job.charts[0].market }, r));
+  fs.writeFileSync(job.out, JSON.stringify(out));
+  process.exit(0);
+};
 if (job.configFile) {      // the author's configuration is a program of its own
   try { host.fresh(); host.author = host.run(job.configFile, 'config.js'); } catch (e) { out.configError = error(e); }
   if (host.author && host.author.tradingAdvisor) Object.assign(host.config.tradingAdvisor, host.author.tradingAdvisor);
@@ -139,10 +151,10 @@ if (platform.settings) {
   Object.assign(out, { settings: s.settings, settingsFrom: s.from, section: s.section, asked: s.asked, tradingAdvisor: host.config.tradingAdvisor });
 }
 const deadline = Date.now() + job.seconds * 1000;
-for (const c of job.charts) {
+for (const c of platform.whole ? job.charts.slice(0, 1) : job.charts) {
   const r = { market: c.market, step: c.step };
   try {
-    const x = platform.run(host, chartOf(c), deadline);
+    const x = platform.run(host, platform.whole ? null : chartOf(c), deadline);
     if (x === null) { out.status = 'no_strategy'; break; }
     Object.assign(r, x);
   } catch (e) { r.error = error(e); if (e instanceof MissingModule) r.error.missing = true; }

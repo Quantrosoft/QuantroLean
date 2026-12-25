@@ -49,9 +49,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import shutil
-import subprocess
 import sys
 import time
 import tomllib
@@ -63,20 +62,10 @@ import pandas as pd
 SHIM_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(SHIM_ROOT.parent))
 from quantrolean_shims.bars import BarSource, default_folder, tf_seconds  # noqa: E402
+from quantrolean_shims.jsrun import call, columns, epoch_ms  # noqa: E402
 from quantrolean_shims.runner_common import flush_equity  # noqa: E402
 
 SIZE = 10000.0      # a run trades the units this money bought at the first bar, always the same number
-
-
-def node() -> list:
-    """the command with the rights it leaves: reading the shims and the run folder, writing the run folder"""
-    exe = shutil.which("node")
-    if exe is None:
-        raise SystemExit("Node.js is not installed")
-    v = tuple(int(x) for x in subprocess.run([exe, "--version"], capture_output=True, text=True).stdout.strip().lstrip("v").split(".")[:2])
-    if v < (20, 0):
-        raise SystemExit(f"Node.js {v} is too old: its permission model came with 20")
-    return [exe, "--permission" if v >= (23, 5) or (22, 13) <= v < (23, 0) else "--experimental-permission", "--no-warnings", "--max-old-space-size=3000"]
 
 
 def repository(data, sha: str) -> dict:
@@ -86,16 +75,6 @@ def repository(data, sha: str) -> dict:
         return {"path": "", "files": {}}
     d = json.loads(p.read_text(encoding="utf-8"))
     return {"path": d["path"], "files": {k: str((Path(data) / "blobs" / b[:2] / b).resolve()) for k, b in d["files"].items()}}
-
-
-def epoch_ms(frame) -> np.ndarray:
-    return frame["date"].dt.tz_localize(None).dt.as_unit("s").astype("int64").to_numpy(dtype=float) * 1000
-
-
-def columns(frame, path: str) -> dict:
-    """time o h l c v one behind the other, as host.js reads them"""
-    np.concatenate([epoch_ms(frame), *(frame[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume"))]).tofile(path)
-    return {"file": path, "n": len(frame)}
 
 
 def rows_of(steps, units: float, market: str) -> tuple:
@@ -138,14 +117,29 @@ def result(r: dict, name: str, tf: str, mode: str, steps, end_ms, close, args) -
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+def own_period(text: str, default: str = "1h") -> str:
+    """the candle a Zenbot strategy asks for: this.option('period_length', ..., '30m'); whole minutes, one at least"""
+    m = re.search(r"option\(\s*['\"]period(?:_?[lL]ength)?['\"]\s*,\s*['\"][^'\"]*['\"]\s*,\s*String\s*,\s*['\"](\d+)(ms|s|m|h|d)['\"]", text)
+    if not m:
+        return default
+    n = max(1, round(int(m[1]) * {'ms': 1 / 60000, 's': 1 / 60, 'm': 1, 'h': 60, 'd': 1440}[m[2]]))
+    return f"{n // 1440}d" if n % 1440 == 0 else f"{n // 60}h" if n % 60 == 0 else f"{n}m"
+
+
+def wider(minutes: pd.DataFrame, step: int) -> pd.DataFrame:
+    """candles of `step` minutes out of those of one minute"""
+    k = minutes["date"].dt.floor(f"{step}min")
+    return minutes.groupby(k.values).agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"), volume=("volume", "sum")).rename_axis("date").reset_index()
+
+
+def main(platform: str = "gekko", about: str = "", timeframes: str = "15m,1h,4h,1d"):
+    ap = argparse.ArgumentParser(description=about or __doc__.split("\n")[0])
     ap.add_argument("--file", required=True)
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--bars", default=str(default_folder()))
     ap.add_argument("--data", default=None)
     ap.add_argument("--markets", default="BTCUSD,ETHUSD,XAUUSD,NAS100,US500,EURUSD")
-    ap.add_argument("--timeframes", default="15m,1h,4h,1d")
+    ap.add_argument("--timeframes", default=timeframes)
     ap.add_argument("--max-bars", type=int, default=250000)
     ap.add_argument("--time-limit", type=float, default=120.0)
     ap.add_argument("--trades", action="store_true")
@@ -158,6 +152,8 @@ def main():
     repo = repository(args.data, file.stem)
     path = repo["path"] or f"strategies/{file.name}"
     name = Path(path).stem
+    if name in ("strategy", "index"):
+        name = Path(path).parent.name
     out = {"file": str(file), "status": "error", "strategy": name, "repo_modules": sorted(repo["files"])}
     toml = None
     for k in sorted((k for k in repo["files"] if k.lower().endswith(f"/{name.lower()}.toml") or k.lower() == f"{name.lower()}.toml"), key=len):
@@ -175,44 +171,32 @@ def main():
         if "trail" in text:
             minutes = columns(bars.frame(market, "1m"), str(run_dir / f"{market}_1m.f64")) | {"market": market, "step": 60000}
         for tf in args.timeframes.split(","):
-            f = bars.frame(market, tf).tail(args.max_bars)
-            if len(f) < 100:
+            if tf == "own":
+                tf = own_period(text)
+                f, step = bars.frame(market, "1m"), int(tf[:-1]) * {"m": 1, "h": 60, "d": 1440}[tf[-1]] * 60000
+                f = f if tf == "1m" else wider(f, step // 60000)
+                f = f.assign(date=pd.to_datetime(f["date"], utc=True)).tail(args.max_bars)
+            else:
+                f, step = bars.frame(market, tf).tail(args.max_bars), tf_seconds(tf) * 1000
+            if len(f) < 100 or (market, step) in frames:
                 continue
-            step = tf_seconds(tf) * 1000
             charts.append(columns(f, str(run_dir / f"{market}_{tf}.f64")) | {"market": market, "step": step, "minutes": minutes, "tf": tf})
             frames[market, step] = epoch_ms(f) + step, f["close"].to_numpy(dtype=float)
     # the file itself may lie anywhere: Node reads the run folder and the shims only
     local, modules = run_dir / "strategy.js", {}
     shutil.copyfile(file, local)
     for i, (k, p) in enumerate(sorted(repo["files"].items())):
-        if k.endswith((".js", ".json")) and k != path:
+        if not k.endswith(".toml") and k != path:      # a key without extension is a name as require() asks for it
             modules[k] = str(run_dir / f"module_{i}.js")
             shutil.copyfile(p, modules[k])
-    job = {"platform": "gekko", "file": str(local), "path": path, "name": name, "modules": modules, "toml": toml, "configFile": modules.pop(config) if config in modules else None, "charts": charts,
-           "seconds": args.time_limit, "out": str(run_dir / "host.json"), "config": {"tradingAdvisor": {"enabled": True, "method": name, "candleSize": 60, "historySize": 10}, "debug": True, "watch": {"asset": "BTC", "currency": "USD", "exchange": "simulated"}, "backtest": {}, "paperTrader": {}}}
-    (run_dir / "job.json").write_text(json.dumps(job), encoding="utf-8")
-    command = [*node(), f"--allow-fs-read={SHIM_ROOT / 'js'}{os.sep}*", f"--allow-fs-read={run_dir}{os.sep}*", f"--allow-fs-write={run_dir}{os.sep}*", str(SHIM_ROOT / "js" / "host.js"), str(run_dir / "job.json")]
-    env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "HOME")}
-
-    def start() -> dict:
-        try:
-            for again in (1, 2):
-                p = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=args.time_limit + 60, cwd=run_dir, env=env, check=False)
-                if "ERR_ACCESS_DENIED" not in p.stderr or "job.json" not in p.stderr:
-                    break
-                out["node_refused"] = again      # seen once in 600 starts: the rights were given, the same command then ran
-            return json.loads(Path(job["out"]).read_text(encoding="utf-8")) if Path(job["out"]).exists() else {"error": {"type": "NodeError", "msg": p.stderr[-500:]}}
-        except subprocess.TimeoutExpired:
-            return {"error": {"type": "hangs", "msg": f"no end after {args.time_limit + 60:.0f} s"}}
-
-    host = start()
+    job = {"platform": platform, "file": str(local), "path": path, "name": name, "modules": modules, "toml": toml, "configFile": modules.pop(config) if config in modules else None, "charts": charts,
+           "seconds": args.time_limit, "config": {"tradingAdvisor": {"enabled": True, "method": name, "candleSize": 60, "historySize": 10}, "debug": True, "watch": {"asset": "BTC", "currency": "USD", "exchange": "simulated"}, "backtest": {}, "paperTrader": {}}}
+    host = call(job, run_dir, args.time_limit + 60, out)
     if any("indicator" in k.lower() for k in modules) and not any(r.get("advices") for r in host.get("results") or []):      # [PLATFORM-INDICATORS]
-        (run_dir / "job.json").write_text(json.dumps(job | {"standard": True}), encoding="utf-8")
-        Path(job["out"]).unlink(missing_ok=True)
-        other = start()
+        other = call(job | {"standard": True}, run_dir, args.time_limit + 60, out)
         if any(r.get("advices") for r in other.get("results") or []):
             host, out["indicators"] = other, "platform"
-    for f in [*run_dir.glob("*.f64"), *run_dir.glob("module_*.js"), local, run_dir / "job.json", run_dir / "host.json"]:
+    for f in [*run_dir.glob("*.f64"), *run_dir.glob("module_*.js"), local]:
         f.unlink(missing_ok=True)
     out.update({k: host[k] for k in ("settings", "settingsFrom", "section", "asked", "tradingAdvisor", "configError") if host.get(k)})
     results, names = [], {c["step"]: c["tf"] for c in charts}

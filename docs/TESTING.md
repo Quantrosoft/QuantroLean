@@ -557,7 +557,9 @@ original platform stops there as well, or a module of the bot's repository is mi
 in `src/Shims/Python/README.md`). vn.py, PyAlgoTrade and Lumibot:
 `--platform vnpy --worker .../run_vnpy.py -- --bars <folder> --markets XAUUSD,NAS100 --trades`, `--platform pyalgotrade --worker
 .../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`. Gekko (needs Node.js): `--platform gekko --worker
-.../run_gekko.py -- --bars <folder> --data <folder of the repositories' files> --markets BTCUSD,XAUUSD --timeframes 1h,4h --trades`.
+.../run_gekko.py -- --bars <folder> --data <folder of the repositories' files> --markets BTCUSD,XAUUSD --timeframes 1h,4h --trades`;
+Zenbot the same with `--platform zenbot --worker .../run_zenbot.py` and `--timeframes own,1h,4h`; FMZ `--platform fmz --worker
+.../run_fmz.py -- --bars <folder> --markets BTCUSD,ETHUSD,XAUUSD --trades` (minute bars).
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process

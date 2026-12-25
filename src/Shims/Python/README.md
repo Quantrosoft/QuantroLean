@@ -387,7 +387,17 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
   from the method's `.toml`, its section of the repository's `sample-config.js`, Gekko's sample values or the name of the
   setting [OWN-SETTINGS]; a method that gives no advice with its repository's indicators runs again with the platform's
   [PLATFORM-INDICATORS].
-Test: `tests/PythonShims/test_gekko.py`.
+- `zenbot.js` and `run_zenbot.py`: Zenbot strategies, with the same worker: the period their `getOptions()` names (`own`) beside
+  `--timeframes`, the options' defaults, `s.signal` traded at the close of its candle, the library functions of the repository
+  or, without one, those of `zenbot.js` [OWN-LIBRARY].
+- `fmz.js` and `run_fmz.py`: programs for the FMZ platform (formerly BotVS), pages of its public collection or bare files. The
+  program is an endless loop; the time that passes in `Sleep()` is that of the minute bars [SLEEP-A-BAR]. Market orders fill at
+  the last price, resting ones when a later minute trades beyond their price [RESTING-ORDERS]; futures exchanges know directions
+  and contracts [CONTRACTS]. The page's table of arguments gives the program its settings [PAGE-ARGUMENTS]. A program too slow
+  for `--time-limit` runs again with longer steps [COARSER], one that needs coins to sell gets a run with some [WITH-STOCK].
+- `jsrun.py` starts Node.js for all three.
+Tests: `tests/PythonShims/test_gekko.py`, `test_zenbot.py`, `test_fmz.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

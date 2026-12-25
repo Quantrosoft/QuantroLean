@@ -210,6 +210,16 @@ RULES = {
         "not": [rx(r"\bmodule\.exports\s*=\s*(Base|Actor|TradingAdvisor)\b")],
         "kinds": [("framework", rx(r"\bmodule\.exports\s*=\s*(Base|Actor|TradingAdvisor)\b")), ("template", rx(r"\badvice\s*\(")), ("indicator", rx(r"prototype\.update\s*="))],
     },
+    "zenbot": {
+        "bot": [rx(r"\bonPeriod\s*(:|\(|=)"), rx(r"\bgetOptions\b"), rx(r"\bmodule\.exports\b|^export\s+default\b"), rx(r"\bsignal\s*=[^=]")],
+        "not": [],
+        "kinds": [("framework", rx(r"\bonPeriod\b"))],
+    },
+    "fmz": {      # a page of the platform's strategy collection, or the source alone
+        "bot": [rx(r"``` ?(javascript|js)\b|^\s*function\s+main\s*\("), rx(r"\b(main|onTick)\s*(\(|=)"), rx(r"\.(Buy|Sell|CreateOrder)\b|\$\.(Buy|Sell|CTA|OpenLong|OpenShort)\b")],
+        "not": [],
+        "kinds": [("template", rx(r"\$\.\w+\s*=\s*function")), ("tool", rx(r"\b(main|onTick)\s*(\(|=)"))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\benter(Long|Short)\s*\(")],
         "not": [],
