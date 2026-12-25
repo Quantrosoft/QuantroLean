@@ -47,6 +47,11 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>strategy(calc_on_order_fills=true): the script runs again after the fills inside a bar
         /// (<see cref="StrategyEngine.ProcessPass"/>).</summary>
         public bool CalcOnOrderFills;
+        /// <summary>[CLOSED-TRAIL] A trailing stop with an offset follows the price at the end of each bar the walk
+        /// passes (a chart bar, a lower-timeframe bar under the magnifier), never inside one: on an assumed path it
+        /// trails the bar's best price to the tick and fills there, a price no order can count on when the offset is
+        /// smaller than the bar. Off unless a run asks for it (PineMatrix <c>--trail-closed</c>).</summary>
+        public bool TrailOnClosedBars;
     }
 
     public sealed class StrategyTrade
@@ -120,6 +125,8 @@ namespace QuantroLean.Pine.Runtime
         public int Seq;
         /// <summary>Trailing state per entry id: activated, best price.</summary>
         public readonly Dictionary<string, (bool Active, double Best)> Trail = new Dictionary<string, (bool, double)>();
+        /// <summary>[CLOSED-TRAIL] What the bar on the way has reached, taken over at its end.</summary>
+        public readonly Dictionary<string, (int Dir, double Activation, double Best)> TrailNext = new Dictionary<string, (int, double, double)>();
         /// <summary>The positions (<see cref="StrategyTrade.Position"/>) this exit already closed: an exit fires once
         /// per position.</summary>
         public readonly HashSet<int> Done = new HashSet<int>();
@@ -1066,6 +1073,7 @@ namespace QuantroLean.Pine.Runtime
                 if (!e.Issued.Add(group.First().Position) && !changed)
                     continue;
                 e.Trail.Remove(group.Key);
+                e.TrailNext.Remove(group.Key);
                 double size = group.Sum(t => t.Size);
                 if (size == 0 || !IsTrailing(e))
                     continue;
@@ -1116,6 +1124,7 @@ namespace QuantroLean.Pine.Runtime
             _passMark = double.NaN;
             _walkNode = _pathNode = 0;
             int fills = _fillCount;
+            SettleTrails();
             RollDay();
             FillMarketOrders(o, onClose: false);
             // The margin checkpoints (PyneCore lib/strategy _process_at_bar_open, _process_limit_stop_orders): at the
@@ -1188,6 +1197,7 @@ namespace QuantroLean.Pine.Runtime
                     if (WalkPath(so, sh, sl, sc))
                         throw new PineNotSupportedException("a margin call deferred on a lower-timeframe bar of the bar magnifier (not measured)");
                     SamplePath(2, sc);
+                    SettleTrails();
                     high = Math.Max(high, sh);
                     low = Math.Min(low, sl);
                 }
@@ -2071,6 +2081,11 @@ namespace QuantroLean.Pine.Runtime
             double carried = state.Active ? TrailLevel(e, state.Best, dir) : double.NaN;
             double activation = TrailActivation(e, dir, avg);
             double extreme = dir > 0 ? Math.Max(a, b) : Math.Min(a, b);
+            if (Settings.TrailOnClosedBars && e.TrailOffset > 0)
+            {
+                e.TrailNext[entry] = (dir, activation, !e.TrailNext.TryGetValue(entry, out var next) || (dir > 0 ? extreme > next.Best : extreme < next.Best) ? extreme : next.Best);
+                return (carried, carried);
+            }
             if (!state.Active)
             {
                 if (dir > 0 ? extreme >= activation : extreme <= activation)
@@ -2080,6 +2095,31 @@ namespace QuantroLean.Pine.Runtime
                 state.Best = extreme;
             e.Trail[entry] = state;
             return (carried, state.Active ? TrailLevel(e, state.Best, dir) : double.NaN);
+        }
+
+        /// <summary>[CLOSED-TRAIL] A bar of the walk has ended: the trailing stops take over what it reached.</summary>
+        private void SettleTrails()
+        {
+            if (!Settings.TrailOnClosedBars)
+                return;
+            foreach (var e in _exits.Values)
+            {
+                if (e.TrailNext.Count == 0)
+                    continue;
+                foreach (var (entry, next) in e.TrailNext)
+                {
+                    e.Trail.TryGetValue(entry, out var state);
+                    if (!state.Active)
+                    {
+                        if (next.Dir > 0 ? next.Best >= next.Activation : next.Best <= next.Activation)
+                            state = (true, next.Best);
+                    }
+                    else if (next.Dir > 0 ? next.Best > state.Best : next.Best < state.Best)
+                        state.Best = next.Best;
+                    e.Trail[entry] = state;
+                }
+                e.TrailNext.Clear();
+            }
         }
 
         private double TrailLevel(ExitOrder e, double best, int dir) =>
@@ -2102,6 +2142,7 @@ namespace QuantroLean.Pine.Runtime
             double qty = Math.Min(e.Reserved[position].Qty, total);
             e.Done.Add(position);
             e.Trail.Remove(entryId);
+            e.TrailNext.Remove(entryId);
             CloseQuantity(trades, qty, price, e.Id, comment);
         }
 
@@ -2562,7 +2603,10 @@ namespace QuantroLean.Pine.Runtime
                         e.Reserved.Remove(position);
                 }
                 foreach (var e in _exits.Values)
+                {
                     e.Trail.Remove(entry);
+                    e.TrailNext.Remove(entry);
+                }
             }
         }
 

@@ -83,6 +83,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             }
 
             OvernightDays.Run(Check);
+            ClosedTrail.Run(Check);
 
             Console.WriteLine(_failed == 0 ? "[GATETEST][END] all cases as measured" : $"[GATETEST][END] {_failed} case(s) FAILED");
             return _failed == 0 ? 0 : 1;
