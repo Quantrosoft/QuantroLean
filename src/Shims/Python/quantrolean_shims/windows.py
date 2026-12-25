@@ -33,6 +33,7 @@ install(clock) puts the modules in place; `pressed` lists the labels that were p
 from __future__ import annotations
 
 import heapq
+import importlib.machinery
 import re
 import sys
 import types
@@ -301,6 +302,7 @@ class Widget:
         STATE["quit"] = True
 
     def mainloop(self, *args):
+        STATE["shown"] = True
         press()
         clock = CLOCK[0]
         STATE["quit"] = False
@@ -381,6 +383,7 @@ for _name in ("CTkComboBox", "CTkOptionMenu", "CTkSegmentedButton"):       # the
 def _module(name: str, **names) -> types.ModuleType:
     m = types.ModuleType(name)
     m.__path__ = []
+    m.__spec__ = importlib.machinery.ModuleSpec(name, None, is_package=True)
     m.__dict__.update(CLASSES, TclError=TclError, Variable=Variable, StringVar=StringVar, IntVar=IntVar, DoubleVar=DoubleVar, BooleanVar=BooleanVar, TkVersion=8.6)
     m.__dict__.update(names)
 

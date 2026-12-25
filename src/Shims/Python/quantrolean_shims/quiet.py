@@ -55,6 +55,10 @@ class Quiet:
     def __setattr__(self, name, value):
         pass
 
+    def __mro_entries__(self, bases):
+        """class Panel(FigureCanvas): the class derived from such a name"""
+        return (Own,) if next(b for b in bases if isinstance(b, Quiet)) is self else ()
+
     def __await__(self):
         return self
         yield       # a coroutine that is done at once
@@ -93,6 +97,18 @@ class Quiet:
 
     def __contains__(self, item):
         return False
+
+
+class Own(Quiet):
+    """the base of a class of the program's own; it keeps what the program sets"""
+    _ql_name = "quiet"
+    __setattr__ = object.__setattr__
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __init_subclass__(cls, **kwargs):
+        pass
 
 
 class State(dict):

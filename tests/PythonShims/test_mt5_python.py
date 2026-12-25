@@ -257,6 +257,138 @@ if __name__ == "__main__":
     App(root)
     root.mainloop()
 """
+WEB = HEAD + """
+import asyncio
+import threading
+from contextlib import asynccontextmanager
+from typing import Optional
+import uvicorn
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel
+async def beat():
+    while True:
+        mt5.copy_rates_from_pos("XAUUSD", mt5.TIMEFRAME_H1, 0, 3)
+        await asyncio.sleep(3600)
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(beat())
+    yield
+    task.cancel()
+app = FastAPI(lifespan=lifespan)
+class Start(BaseModel):
+    symbol: str
+    lots: float
+    note: Optional[str] = None
+def verify_token(authorization: str = Header(None)):
+    if authorization != "Bearer mine":
+        raise HTTPException(401)
+@app.post("/api/bot/start", response_model=Start)
+def start(s: Start, user=Depends(verify_token)):
+    def loop():
+        for _ in range(4):
+            buy()
+            time.sleep(7200)
+    assert s.symbol == "XAUUSD" and s.lots == 0.1 and s.note is None
+    threading.Thread(target=loop, daemon=True).start()
+    return s
+@app.post("/api/bot/stop")
+@app.post("/api/backtest/run")
+def other():
+    raise RuntimeError("nobody asked for this")
+if __name__ == "__main__":
+    uvicorn.run("bot:app", host="0.0.0.0", port=8000)
+"""
+FLASK = HEAD + """
+from flask import Flask, jsonify, request
+app = Flask(__name__)
+@app.route("/connect", methods=["POST"])
+def connect():
+    assert request.json["login"] == "12345678"
+    return jsonify(ok=mt5.initialize())
+@app.route("/start_bot")
+def start_bot():
+    buy()
+    return "ok"
+@app.route("/stop_bot")
+def stop_bot():
+    raise RuntimeError("nobody asked for this")
+"""
+QT = HEAD + """
+import sys
+from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtWidgets import *
+class Worker(QThread):
+    bought = pyqtSignal(int, str)
+    def __init__(self, symbol, lots):
+        super().__init__()
+        self.symbol, self.lots = symbol, lots
+    def run(self):
+        for n in range(3):
+            mt5.copy_rates_from_pos(self.symbol, mt5.TIMEFRAME_H1, 0, 2)
+            self.bought.emit(buy().retcode, str(self.lots))
+            self.msleep(3_600_000)
+class Main(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        form = QFormLayout()
+        self.login = QLineEdit()
+        form.addRow("Login:", self.login)
+        self.symbol = QComboBox()
+        self.symbol.addItems(["XAUUSD", "EURUSD"])
+        self.lots = QDoubleSpinBox()
+        self.lots.setRange(0.01, 5.0)
+        self.lots.setValue(0.2)
+        self.auto = QCheckBox("Enable auto trading")
+        self.go, self.stop = QPushButton("Start Bot"), QPushButton("Stop Bot")
+        self.go.clicked.connect(self.start)
+        self.stop.clicked.connect(lambda: 1 / 0)
+        self.table = QTableWidget(0, 2)
+        self.label = QLabel("idle", alignment=Qt.AlignCenter)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(1000 * 1800)
+        self.n = 0
+    def tick(self):
+        self.n += 1
+    def start(self):
+        if QMessageBox.question(self, "Start", "Sure?", QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes and self.auto.isChecked() and self.login.text():
+            self.worker = Worker(self.symbol.currentText(), self.lots.value())
+            self.worker.bought.connect(self.row)
+            self.worker.finished.connect(self.done)
+            self.worker.start()
+    def row(self, code, lots):
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        self.table.setItem(r, 1, QTableWidgetItem(lots))
+    def done(self):
+        if self.table.rowCount() == 3 and self.table.item(2, 1).text() == "0.2" and self.n == 5:
+            buy()
+        self.timer.stop()
+app = QApplication(sys.argv)
+w = Main()
+w.show()
+sys.exit(app.exec_())
+"""
+JOBS = HEAD + """
+from datetime import datetime
+import pytz
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+s, b, seen = BlockingScheduler(timezone=pytz.timezone("America/New_York")), BackgroundScheduler(), []
+def job(name):
+    seen.append(name + datetime.utcnow().strftime(" %H:%M"))
+    if len(seen) == 7:
+        assert seen == ["six 11:05", "ninety 11:30", "six 11:35", "ninety 13:00", "ninety 14:30", "open 14:30", "ninety 16:00"], seen
+        buy()
+        s.shutdown()
+        b.shutdown()
+b.add_job(job, "interval", minutes=90, args=["ninety"])
+b.start()
+s.add_job(job, CronTrigger(day_of_week="mon-fri", hour=9, minute=30), args=["open"])
+s.add_job(job, "cron", hour="*/6", minute="5,35", args=["six"], id="six")
+s.start()
+"""
 SETTINGS = HEAD + """
 import json
 import os
@@ -312,6 +444,14 @@ def programs(folder):
           (None, ["config/settings.json", ".env"], 3, ["XAUUSD H1"]))
     r = run(folder, WINDOW)
     check("[WINDOW-PROGRAMS]", (r["pressed"], r["results"][0]["open_at_end"], list(r["results"][0]["asked"])), (["Enable auto trading", "Start bot"], 9, ["XAUUSD H1"]))
+    r = run(folder, QT)
+    check("[WINDOW-PROGRAMS] Qt", (r["pressed"], r.get("main_error"), r["results"][0]["open_at_end"], list(r["results"][0]["asked"])), (["Enable auto trading", "Start Bot"], None, 4, ["XAUUSD H1"]))
+    r = run(folder, WEB)
+    check("[WEB-PROGRAMS] FastAPI", (r["requests"], r["results"][0]["open_at_end"], list(r["results"][0]["asked"])), ([["POST", "/api/bot/start", 200]], 4, ["XAUUSD H1"]))
+    r = run(folder, FLASK)
+    check("[WEB-PROGRAMS] Flask", (r["requests"], r["results"][0]["open_at_end"]), ([["POST", "/connect", 200], ["GET", "/start_bot", 200]], 1))
+    r = run(folder, JOBS)
+    check("[SCHEDULED-JOBS]", (r.get("main_error"), r["results"][0]["open_at_end"]), (None, 1))
     r = run(folder, HEAD)
     check("a file without a start", r["status"], "no_strategy")
 
