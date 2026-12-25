@@ -126,7 +126,7 @@ RULES = {
                   ("options", rx(r"\bget_chains\s*\(|asset_type\s*=\s*[\"']option|AssetType\.OPTION|OptionsHelper|get_greeks"))],
     },
     "lean_py": {
-        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Algorithm\w*\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\("), rx(r"\bQCAlgorithm\b|\bAlgorithmImports\b")],
+        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Algorithm\w*\s*\)"), rx(r"def\s+(Initialize|initialize)\s*\("), rx(r"\bQCAlgorithm(Framework(Bridge)?)?\b|\bAlgorithmImports\b")],
         "not": [],
         "kinds": [("alpha-model", rx(r"\(\s*AlphaModel\s*\)")), ("framework-model",
                   rx(r"\(\s*(PortfolioConstructionModel|RiskManagementModel|ExecutionModel|UniverseSelectionModel)"))],

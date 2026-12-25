@@ -107,23 +107,38 @@ def corpus_map(text: str) -> dict:
     return out
 
 
-def python_classes(tree: ast.Module) -> list:
-    """QCAlgorithm subclasses defined in the file, leaves first (bases by name, also through the file's own classes)"""
-    bases = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef):
-            names = []
-            for b in node.bases:
-                names.append(b.attr if isinstance(b, ast.Attribute) else getattr(b, "id", ""))
-            bases[node.name] = names
+def class_bases(tree: ast.Module) -> dict:
+    """class name -> the names of its bases, for every class of one Python text"""
+    return {node.name: [b.attr if isinstance(b, ast.Attribute) else getattr(b, "id", "") for b in node.bases]
+            for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+
+
+def python_classes(tree: ast.Module, modules: Path | None = None, readable=None) -> list:
+    """QCAlgorithm subclasses defined in the file, leaves first (bases by name, also through the file's own classes and
+    [REPO-BASE] through the classes of the file's repository modules: `from base_algorithm import BaseAlgorithm`)"""
+    bases = class_bases(tree)
     algo_roots = {"QCAlgorithm", "QCAlgorithmFramework", "QCAlgorithmFrameworkBridge"}
+    known = algo_roots | set(bases)
+    if modules is not None and any(b and b not in known for names in bases.values() for b in names):
+        theirs = {}
+        for p in sorted(modules.rglob("*.py")):
+            try:
+                mod = p.read_text(encoding="utf-8-sig", errors="replace")
+                for name, names in class_bases(ast.parse(readable(mod)[0] or mod if readable else mod)).items():
+                    theirs.setdefault(name, []).extend(names)
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+        own = set(bases)
+        bases = {**theirs, **bases}
+    else:
+        own = set(bases)
 
     def is_algo(name, seen=()):
         if name in seen:
             return False
         return any(b in algo_roots or (b in bases and is_algo(b, seen + (name,))) for b in bases.get(name, ()))
 
-    algos = [n for n in bases if is_algo(n)]
+    algos = [n for n in bases if n in own and is_algo(n)]
     derived = {b for n in algos for b in bases[n]}
     return sorted(algos, key=lambda n: n in derived)  # leaves (no algorithm derives from them) first
 
@@ -543,7 +558,7 @@ def main():
         except SyntaxError as e:
             tree = None
             out.update(stage="import", error={"msg": f"SyntaxError line {e.lineno}: {e.msg}", "where": "strategy"})
-        classes = python_classes(tree) if tree is not None else []
+        classes = python_classes(tree, modules, load_readable(args.shim_root).readable) if tree is not None else []
         refused = python_refused(tree) if tree is not None else []
         if modules is not None and not refused:
             # [DROP-REFUSED-MODULES] the file's repository modules run in the same Lean: one the refusal rules stop

@@ -636,7 +636,8 @@ option price model names of older Lean versions (`OptionPriceModels.CrankNicolso
 [ORDER-TAG-POSITION]: the run takes a subclass of the algorithm class whose order methods move a string in an
 `asynchronous` position to `tag` (not `Liquidate`, which has a virtual overload). With `--modules`, a repository module
 that the refusal rules stop stays out of the run (`modules_dropped` in `result.json`) [DROP-REFUSED-MODULES]; a file
-is refused only for its own text. `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
+is refused only for its own text. An algorithm class may derive from a class of such a module (`class Bot(BaseAlgorithm)`
+with `from base import BaseAlgorithm`) [REPO-BASE] (test: `tests/PythonShims/test_lean_classes.py`). `LeanCorpus run` maps a ticker without data to the corpus symbol of the same asset class (`substituted` in
 `result.json`) and runs the test period (default 2025-12-01 to 2026-11-30). `--slim` [SLIM] (also in `run_nt8.py`,
 `run_mc.py`, `run_zorro.py`, `run_qt.py` and `run_afl.py`) deletes Lean's own result files of a class once its figures are in
 `result.json` and keeps the first and last 256 KB of a longer `lean.log` (`lean_log_ends.txt`); `--reparse` leaves such a class as it is.

@@ -449,7 +449,9 @@ With `--modules <folder>`, `<folder>/<stem of the file>` holds the modules the f
 (laid out as one entry of the module search path); every worker, `tools/BotCorpus/run_lean.py` included, puts it last
 on the search path once the sandbox is on, preloads the installed packages those modules import, and answers what
 they import but this environment lacks with placeholders as for the file itself; run_lean.py applies its refusal
-rules to them as well. A file that imports relative to its own folder [RELATIVE-IMPORTS] finds `from .x` in that folder,
+rules to them as well. Folder names of any project (`lib`, `scripts`, `tests` ...) come from that folder first
+[GENERIC-NAMES]: installed packages leave stray folders of these names on the search path (test:
+`tests/PythonShims/test_generic_names.py`). A file that imports relative to its own folder [RELATIVE-IMPORTS] finds `from .x` in that folder,
 `from ..x` in its subfolder `_ql_up1`, `from ...x` in `_ql_up2` and so on (`runner_common.own_package`; test:
 `tests/PythonShims/test_relative_imports.py`). A Python file that does not parse although its
 strategy is whole - code inside a chat answer, a terminal's lines around it, dates with leading zeros, Python 2 print

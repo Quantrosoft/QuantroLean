@@ -34,7 +34,8 @@
   file reaches a real terminal or account; the strategy gets a placeholder, a library sees ImportError.
 - repository modules (--modules <root> of the workers): <root>/<stem of the corpus file> holds the modules the file
   imports from its own repository; it goes last on sys.path after the sandbox is on, and the imports its modules make
-  are answered like the file's own.
+  are answered like the file's own. [GENERIC-NAMES] a folder name of any project (lib, scripts, tests ...) is looked for
+  in the repository first: installed packages leave stray folders of these names on the search path.
 - installed_imports / preload: the installed libraries a file imports are imported before the sandbox, because some
   load native parts (DLL calls) when imported, which the sandbox refuses for a strategy.
 - utf8_output: print() of any character (emoji in log lines) never fails on a Windows code page.
@@ -248,12 +249,30 @@ def repo_sources(folder: str | None, limit: int = 400) -> list:
     return texts
 
 
+GENERIC_NAMES = frozenset(("lib", "libs", "scripts", "Scripts", "include", "docs", "tests", "server", "build"))
+
+
+class GenericNames(importlib.abc.MetaPathFinder):
+    """[GENERIC-NAMES] lib, scripts, tests ... from the repository module folder before every other place: pywin32 puts
+    its win32 folder with lib and scripts on sys.path, other packages leave a tests folder in site-packages"""
+
+    def __init__(self, folder: str):
+        self.folder = folder
+
+    def find_spec(self, name, path=None, target=None):
+        if path is None and name in GENERIC_NAMES:
+            return importlib.machinery.PathFinder.find_spec(name, [self.folder])
+        return None
+
+
 def add_repo_modules(folder: str | None, finder: MissingFinder) -> bool:
-    """after the sandbox: the folder goes last on sys.path (an installed package of the same name still wins) and the
-    imports its modules make count as the strategy's own (placeholders for what this environment does not have)"""
+    """after the sandbox: the folder goes last on sys.path (an installed package of the same name still wins, but for the
+    GENERIC_NAMES) and the imports its modules make count as the strategy's own (placeholders for what this environment
+    does not have)"""
     if not folder:
         return False
     sys.path.append(folder)
+    sys.meta_path.insert(0, GenericNames(folder))
     readable_modules(folder)        # [READABLE-SOURCE]
     finder.roots.append(os.path.normcase(os.path.abspath(folder)) + os.sep)
     return True
@@ -301,7 +320,7 @@ def installed_imports(text: str, own_packages) -> list:
             names.append(node.module)
     out = []
     for name in dict.fromkeys(names):
-        if name.split(".")[0] in own_packages or is_live_client(name):
+        if name.split(".")[0] in own_packages or name.split(".")[0] in GENERIC_NAMES or is_live_client(name):
             continue
         try:
             if importlib.util.find_spec(name.split(".")[0]) is None:
