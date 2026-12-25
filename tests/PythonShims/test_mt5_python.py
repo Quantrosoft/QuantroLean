@@ -214,6 +214,48 @@ except requests.RequestException:
 if a.live and not a.once and not DRY_RUN and CONFIG["live_trading"] and sent.json()["ok"] and not news:
     buy()
 """
+WINDOW = HEAD + """
+import threading
+import tkinter as tk
+from tkinter import messagebox, ttk
+class App:
+    def __init__(self, root):
+        self.root, self.running = root, False
+        tk.Label(root, text="Symbol").grid(row=0, column=0)
+        self.symbol = tk.Entry(root)
+        self.symbol.insert(0, "XAUUSD")
+        tk.Label(root, text="Password:").pack()
+        self.password = tk.Entry(root, show="*")
+        self.frame = tk.StringVar(value="H1")
+        ttk.Combobox(root, textvariable=self.frame, values=["M5", "H1"]).pack()
+        self.auto = tk.BooleanVar(value=False)
+        tk.Checkbutton(root, text="Enable auto trading", variable=self.auto).pack()
+        self.log = tk.Text(root)
+        tk.Button(root, text="Stop bot", command=self.stop).pack()
+        tk.Button(root, text="Start bot", command=self.start).pack()
+        self.beats = 0
+        root.after(1000, self.beat)
+    def beat(self):
+        self.beats += 1
+        self.root.after(3600 * 1000, self.beat)
+    def stop(self):
+        self.running = False
+    def start(self):
+        if messagebox.askyesno("Start", "Trade?") and self.password.get() and self.auto.get():
+            self.running = True
+            threading.Thread(target=self.work, daemon=True).start()
+    def work(self):
+        while self.running:
+            mt5.copy_rates_from_pos(self.symbol.get(), getattr(mt5, "TIMEFRAME_" + self.frame.get()), 0, 2)
+            if self.beats:
+                buy()
+                self.log.insert(tk.END, "bought")
+            time.sleep(4 * 3600)
+if __name__ == "__main__":
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+"""
 
 
 def programs(folder):
@@ -237,6 +279,8 @@ def programs(folder):
     check("a thread that outlives its program", r["results"][0]["open_at_end"], 7)
     r = run(folder, SWITCHED)
     check("[LIVE-SWITCH] [MESSAGES]", (r["source_steps"], r["results"][0]["open_at_end"]), (["live-switch"], 10))
+    r = run(folder, WINDOW)
+    check("[WINDOW-PROGRAMS]", (r["pressed"], r["results"][0]["open_at_end"], list(r["results"][0]["asked"])), (["Enable auto trading", "Start bot"], 9, ["XAUUSD H1"]))
     r = run(folder, HEAD)
     check("a file without a start", r["status"], "no_strategy")
 

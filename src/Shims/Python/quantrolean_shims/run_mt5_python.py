@@ -43,7 +43,8 @@ its moment; a real terminal, the network and the disk outside the run folder sta
 The first moment is 10:00 of --start: a program that looks once finds the markets open.
 [MESSAGES]    what a program sends to a phone or a chat (Telegram, Discord, Slack, LINE ...) through requests is taken with status 200;
               any other address does not answer (requests' ConnectionError), as on a machine without a net.
-Stand-ins for windows, sounds and data stores (tkinter, PyQt5, winsound, redis ...) answer everything (quiet.py).
+[WINDOW-PROGRAMS] tkinter and customtkinter work without a screen; the button that starts the trading is pressed ("pressed", windows.py).
+Stand-ins for other windows, sounds and data stores (PyQt5, winsound, redis ...) answer everything (quiet.py).
 
 result.json: status ok | error | no_market (it never asked for a price or bar) | no_strategy; results: one entry with trades, net, equity_dd (USD, on 10000), the
 trade list [entry, exit (epoch seconds, UTC), lots, entry price, exit price, profit USD, market, side, 0.0, ticket], open positions at
@@ -68,17 +69,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
-from quantrolean_shims import oneprocess, quiet, readable, sandbox, simclock, terminal5
+from quantrolean_shims import oneprocess, quiet, readable, sandbox, simclock, terminal5, windows
 from quantrolean_shims.readable import use_readable
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity, install_missing_finder,
                                              own_package, preload, relative_levels, repo_modules, repo_sources, utf8_output)
 
 OWN_PACKAGES = {"MetaTrader5", "mt5linux", "pymt5linux", "pandas_ta", "ta", "talib", "finta", "technical", "LeanSeries", "quantrolean_shims"}
-WINDOWS = ("tkinter", "tkinter.ttk", "tkinter.messagebox", "tkinter.scrolledtext", "tkinter.filedialog", "tkinter.simpledialog", "tkinter.font", "winsound", "msvcrt",
-           "win32api", "win32gui", "win32con", "pyautogui", "pygetwindow", "playsound", "pyttsx3")
+DEVICES = ("matplotlib.backends.backend_tkagg", "winsound", "msvcrt", "win32api", "win32gui", "win32con", "pyautogui", "pygetwindow", "playsound", "pyttsx3")
 PROMPTS = ((r"press|enter to|any key|hit", ""), (r"y/n|yes|confirm|sure|\(y", "y"), (r"choose|choice|option|select|menu|number of", "1"), (r"balance|capital|deposit", "10000"),
            (r"stop|sl\b|take|tp\b|pips|points", "200"))
-STORES = {"PyQt5", "PyQt6", "PySide2", "PySide6", "customtkinter", "firebase_admin", "gspread", "influxdb", "influxdb_client", "keyboard", "line_notify",
+STORES = {"PyQt5", "PyQt6", "PySide2", "PySide6", "firebase_admin", "gspread", "influxdb", "influxdb_client", "keyboard", "line_notify",
           "notifypy", "plyer", "psycopg2", "pushbullet", "pushover", "pyfiglet", "pygame", "pymongo", "pymysql", "redis", "supabase", "telebot", "termcolor", "twilio",
           "whatsapp_api_client_python", "win10toast", "win10toast_click", "winotify"}
 PHONES = re.compile(r"telegram\.org|discord(app)?\.com|slack\.com|line\.me|pushover\.net|pushbullet\.com|ntfy\.sh|twilio\.com|callmebot\.com|graph\.facebook\.com", re.I)
@@ -86,7 +86,7 @@ START = re.compile(r"^(main|run|start|trade|bot|launch|execute|loop|begin|live)(
 ENV = re.compile(r"""(?:getenv|environ\.get|environ|config|decouple\.config|env(?:\.str|\.int)?)\s*[\[(]\s*["']([A-Za-z_]\w*)["']\s*(,)?""")
 KNOWN = ((r"login|account|user", "12345678"), (r"pass|pwd", "demo"), (r"server", "MetaQuotes-Demo"), (r"path|terminal", "terminal64.exe"),
          (r"symbols|pairs", "XAUUSD,EURUSD"), (r"symbol|pair|instrument|ticker", "XAUUSD"), (r"timeframe|interval_?tf|\btf\b", "M15"), (r"lot|volume", "0.1"),
-         (r"magic", "20261"), (r"risk", "1.0"), (r"token|key|chat|secret|url|hook", "0"))
+         (r"magic", "20261"), (r"risk", "1.0"), (r"deviation|slippage", "20"), (r"token|key|chat|secret|url|hook", "0"))
 
 
 SWITCHES = re.compile(r"^(live(_.*)?|execute(_.*)?|confirm(_.*)?|trade|allow_(live|auto).*|place_orders|send_orders?|enable_(order|live|auto|trad).*|auto_(start|trade)|real|loop)$", re.I)
@@ -235,6 +235,8 @@ class Run:
         out.update(clock_steps=clock.steps, until=time.strftime("%Y-%m-%d %H:%M", gmtime(clock.now)), runs=self.runs, substituted=term.substituted, grain=clock.grain)
         if self.errors:
             out["loop_errors"] = self.errors
+        if windows.pressed:
+            out["pressed"] = windows.pressed
         if term.markets:
             out["status"], out["results"] = "ok", [result]
         elif "main_error" not in out:
@@ -310,9 +312,14 @@ class Run:
         from quantrolean_shims import compat
         compat.install(text)
         add_libs(ARGS.libs)
-        for name in WINDOWS:        # before preload: the installed tkinter would open windows
+        windows.install()           # [WINDOW-PROGRAMS] before preload: the installed tkinter would open windows
+        for name in DEVICES:
             sys.modules[name] = quiet.module(name)
         quiet.MODULES = quiet.MODULES | STORES
+        os.environ["MPLBACKEND"] = "Agg"
+        if "matplotlib" in text:
+            import matplotlib
+            matplotlib.use = lambda *a, **k: None
         preload(text, OWN_PACKAGES)
         modules = repo_modules(ARGS.modules, ARGS.file)
         sources = list(repo_sources(modules))
@@ -323,6 +330,8 @@ class Run:
         self.term = term = terminal5.Terminal(ARGS.quotes)
         self.clock = clock = simclock.Clock(begin(ARGS.start) + 10 * 3600, begin(ARGS.end), term.forward, self.move, self.finish, terminal5.ahead)
         term.now = clock.now
+        windows.CLOCK[0] = clock
+        windows.ASKED[0] = lambda name: next((v for rx, v in KNOWN + PROMPTS[3:] if re.search(rx, name, re.I)), None)
         mt5 = terminal5.module(term, clock.ask)
         answer_messages()
         sandbox.install(self.run_dir)
