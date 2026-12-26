@@ -25,7 +25,11 @@ record), and a controller with a list of order levels (side, amount, spread fact
 An executor handler asks the controller about every level once a second: a level without an executor gets one when the
 controller answers with a position; an order that waits longer than the refresh time is taken back, a position the
 controller wants closed is closed, and a level whose executor ended waits for its cooldown. All old module names lead here;
-controllers the platform shipped (smart_components.controllers.*) are looked for next to the bot."""
+controllers the platform shipped (smart_components.controllers.*) are looked for next to the bot.
+
+[MOVED-COMPONENTS] The last versions before 2.0 kept today's controllers and executors in this package: those module names lead to
+strategy_v2."""
+import importlib
 import os
 import sys
 import types
@@ -65,7 +69,7 @@ class _Record(BaseModel, metaclass=ClientModelMeta):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
-class TrailingStop(_Record):
+class TrailingStop(_Record, NewTrailingStop):         # a TripleBarrierConfig of the later versions takes it too
     activation_price_delta: Optional[Decimal] = None
     activation_price: Optional[Decimal] = None                   # its later name
     trailing_delta: Decimal
@@ -447,3 +451,27 @@ _controllers = types.ModuleType(__name__ + ".controllers", "controllers shipped 
 _controllers.__path__ = [p for p in (os.path.join(x or ".", "hummingbot", "smart_components", "controllers") for x in sys.path)
                          if os.path.isdir(p)]
 sys.modules[_controllers.__name__] = controllers = _controllers
+
+
+def _moved(name: str) -> None:
+    """[MOVED-COMPONENTS]; strategy_v2's module is imported when a name of it is asked for"""
+    full, new = f"{__name__}.{name}", f"hummingbot.strategy_v2.{name}"
+    module = sys.modules.get(full) or types.ModuleType(full, f"an old module name of hummingbot, see {new}")
+    module.__dict__.setdefault("__path__", [])
+
+    def ask(attr):
+        if attr.startswith("__"):
+            raise AttributeError(attr)
+        return getattr(importlib.import_module(new), attr)
+    module.__getattr__ = ask
+    sys.modules[full] = module
+    parent, _, last = full.rpartition(".")
+    setattr(sys.modules[parent], last, module)
+
+
+for _name in ("controllers.controller_base", "controllers.directional_trading_controller_base", "controllers.market_making_controller_base",
+              "models.base", "models.executor_actions", "models.executors", "models.executors_info", "utils.common",
+              "executors.data_types", "executors.executor_base", "executors.executor_orchestrator",
+              *(f"executors.{x}_executor{y}" for x in ("dca", "arbitrage", "twap", "xemm") for y in ("", ".data_types", f".{x}_executor")),
+              "executors.position_executor.data_types", "executors.position_executor.position_executor"):
+    _moved(_name)

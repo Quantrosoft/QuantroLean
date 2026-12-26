@@ -36,7 +36,9 @@ What a run is - the same for both engines, everything below goes through the eng
   the module that is a subclass of ScriptStrategyBase other than ScriptStrategyBase, DirectionalStrategyBase and
   StrategyV2Base. A config class (a subclass of BaseClientModel other than BaseClientModel and StrategyV2ConfigBase)
   is built with its defaults and handed to the script's init_markets and constructor, as a config file made with
-  hummingbot's defaults would be; without one the script gets its connectors only.
+  hummingbot's defaults would be; a setting without a default is answered as for a controller (markets: the exchange and
+  pair its other settings name, else binance_perpetual, BTC-USDT) and named in `asked` [ASKED]. Without a config class
+  the script gets its connectors only.
 - Controller [CONTROLLER]: a file without a script class that holds a controller (a subclass of ControllerBase other
   than the framework's three bases) runs under a StrategyV2Base that adds nothing of its own, with the controller as
   its only one - what hummingbot's script for controllers does. Its config class is built with its defaults; a
@@ -209,6 +211,9 @@ class App:
     def notify(self, msg):
         self.notified += 1
 
+    def add_application_warning(self, app_warning):
+        self.notified += 1
+
 
 def load_minutes(folder: Path, sym: str) -> dict:
     z = np.load(folder / f"{sym}_1m.npz")
@@ -364,6 +369,41 @@ ASKED = {"connector": "binance_perpetual", "connector_name": "binance_perpetual"
          "max_records": 500}
 
 
+def checked_defaults(config_class, values: dict) -> dict:
+    """hummingbot writes every setting to the config file and reads it back: the checks of a setting see its default too"""
+    rules, out = config_class.__pydantic_decorators__, dict(values)
+    checked = {f for d in [*rules.field_validators.values(), *rules.validators.values()] for f in d.info.fields}
+    for name, field in config_class.model_fields.items():
+        if name in checked and name not in out and not field.is_required():
+            out[name] = field.get_default(call_default_factory=True)
+    return out
+
+
+def asked_config(cfg_cls, res: dict):
+    """[ASKED] the config of a script with its defaults; the settings hummingbot asks its user for are answered as those of a controller"""
+    fields, values = getattr(cfg_cls, "model_fields", None) or {}, {}
+
+    def own(*names):
+        return next((fields[n].default for n in names if n in fields and isinstance(fields[n].default, str) and fields[n].default), None)
+    for name, field in fields.items():
+        if not field.is_required():
+            continue
+        if name == "markets":
+            values[name] = {own("connector", "connector_name", "exchange") or ASKED["exchange"]: {own("trading_pair") or ASKED["trading_pair"]}}
+        elif name in ("candles_config", "controllers_config"):
+            values[name] = []
+        elif name in ASKED:
+            values[name] = ASKED[name]
+    if values:
+        res["asked"] = {k: str(v) for k, v in values.items()}
+    if fields:
+        try:
+            return cfg_cls(**checked_defaults(cfg_cls, values))
+        except ValueError:          # a check that takes only what the prompt gives
+            pass
+    return cfg_cls(**values)
+
+
 def controller_script(mod, stem: str, out: dict):
     """[CONTROLLER] (script class, function that makes its config) for a module that holds a controller, else (None, None)"""
     from hummingbot.strategy.strategy_v2_base import StrategyV2Base, StrategyV2ConfigBase
@@ -381,13 +421,7 @@ def controller_script(mod, stem: str, out: dict):
                 raise ValueError(f"the controller's setting {name} has no default")
             values[name] = ASKED[name]
     out["asked"] = {k: v for k, v in values.items() if k in ASKED}
-    # hummingbot writes every setting to the config file and reads it back: the checks of a setting see its default too
-    rules = config_class.__pydantic_decorators__
-    checked = {f for d in [*rules.field_validators.values(), *rules.validators.values()] for f in d.info.fields}
-    for name, field in config_class.model_fields.items():
-        if name in checked and name not in values:
-            values[name] = field.get_default(call_default_factory=True)
-    settings = config_class(**values)
+    settings = config_class(**checked_defaults(config_class, values))
 
     class Config(StrategyV2ConfigBase):
         def load_controller_configs(self):
@@ -563,7 +597,7 @@ async def run_script(env: dict, cls, cfg_cls, out: dict) -> dict:
     try:
         config = None
         if cfg_cls is not None:
-            config = cfg_cls()
+            config = asked_config(cfg_cls, res)
             cls.init_markets(config)
         stage = "markets"
         markets = {str(k): sorted(str(p) for p in v) for k, v in dict(cls.markets).items()}

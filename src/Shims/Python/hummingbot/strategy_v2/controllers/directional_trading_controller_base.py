@@ -162,7 +162,9 @@ class DirectionalTradingControllerBase(ControllerBase):
         return actions
 
     async def update_processed_data(self):
-        self.processed_data = {"signal": 0, "features": pd.DataFrame()}
+        # a controller of the versions before 2.0 answers get_signal() and leaves the rest to its base
+        signal = self.get_signal() if hasattr(self, "get_signal") else 0
+        self.processed_data = {"signal": signal, "features": pd.DataFrame()}
 
     def create_actions_proposal(self) -> List[ExecutorAction]:
         actions = []
