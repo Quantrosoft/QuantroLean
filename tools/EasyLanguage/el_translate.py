@@ -835,6 +835,8 @@ class Gen:
         self.n_tmp += 1
         q = f"__q{self.n_tmp}"
         args.append(q)
+        if verb not in ("sell", "buytocover"):      # [SIZE-ZERO] the engine counts an entry with no contract
+            return [f"{{ var {q} = Math.Max(0, El.I({self.tx_num(qty, '0')})); {f}.Send({', '.join(args)}); }}"]
         return [f"{{ var {q} = El.I({self.tx_num(qty, '0')}); if ({q} > 0) {f}.Send({', '.join(args)}); }}"]
 
     # ------------------------------------------------------------------------------------------ class text
