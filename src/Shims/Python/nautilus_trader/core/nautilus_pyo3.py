@@ -46,7 +46,16 @@ class _Pyo3Enum:
     """one member of a binding enum"""
     __slots__ = ("name", "value")
 
-    def __init__(self, name: str, value: int):
+    def __new__(cls, name, value=None):      # BookType("L1_MBP"): the member of that name
+        if value is None:
+            if not isinstance(name, str):
+                raise TypeError(f"'{type(name).__name__}' object is not an instance of 'str'")
+            return cls.from_str(name)
+        return object.__new__(cls)
+
+    def __init__(self, name: str, value: int | None = None):
+        if value is None:
+            return
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "value", value)
 

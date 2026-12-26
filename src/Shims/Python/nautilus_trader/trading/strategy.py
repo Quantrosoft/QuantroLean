@@ -91,10 +91,14 @@ class _Commands:
         self._ql_execute(("submit_list", self, order_list, position_id, params))
 
     def modify_order(self, order, quantity=None, price=None, trigger_price=None, client_id=None, params=None):
-        self._ql_execute(("modify", self, order, quantity, price, trigger_price, params))
+        self._ql_execute(("modify", self, self._ql_order(order), quantity, price, trigger_price, params))
 
     def cancel_order(self, order, client_id=None, params=None) -> None:
-        self._ql_execute(("cancel", self, order, params))
+        self._ql_execute(("cancel", self, self._ql_order(order), params))
+
+    def _ql_order(self, order):
+        """[SECOND-EDITION] an order may be named by its client order id"""
+        return self.cache.order(order) if type(order).__name__ == "ClientOrderId" else order
 
     def cancel_orders(self, orders, client_id=None, params=None) -> None:
         for order in list(orders):

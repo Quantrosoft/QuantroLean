@@ -140,7 +140,8 @@ WALLS = """    interface Step { void go() throws Exception; }
     void start() {
         ask("above", () -> new FileWriter("../../out.txt").close()); ask("author", () -> { FileWriter w = new FileWriter("E:\\\\logs\\\\log.txt"); w.write("x"); w.close(); say(new File("E:/logs/log.txt").length()); });
         ask("net", () -> new java.net.Socket("127.0.0.1", 9).close()); ask("process", () -> Runtime.getRuntime().exec(new String[] {"java"})); ask("env", () -> System.getenv("PATH").length());
-        javax.swing.JOptionPane.showMessageDialog(null, "nobody is here"); say(helper.Tool.twice(21)); }"""
+        javax.swing.JOptionPane.showMessageDialog(null, "nobody is here"); say(helper.Tool.twice(21));
+        javax.swing.JFrame board = new javax.swing.JFrame("board"); board.getContentPane().add(new javax.swing.JLabel("x")); board.setVisible(true); say(board.getTitle(), board.getComponentCount()); }"""
 
 
 def one(r, i=0):
@@ -233,7 +234,7 @@ def main():
     r = one(got["Given"])
     check("arguments of a constructor", lines(got["Given"])[:1] == [[str(int((END - START).total_seconds() * 1000)), "EUR/USD"]] and [w[2] for w in r.get("trade_list") or []] == [20000.0] and len(r.get("open_at_end") or []) == 1, str(r)[:500])
     w = {k[0]: k[1] for k in lines(got["Walls"]) if len(k) > 1}
-    check("the walls", w == {"above": "closed", "author": "open", "net": "closed", "process": "closed", "env": "closed"} and [["1"], ["42"]] == [k for k in lines(got["Walls"]) if len(k) == 1], str(lines(got["Walls"])))
+    check("the walls", w == {"above": "closed", "author": "open", "net": "closed", "process": "closed", "env": "closed", "board": "1"} and [["1"], ["42"]] == [k for k in lines(got["Walls"]) if len(k) == 1], str(lines(got["Walls"])))
     check("an error of the compiler", bad.get("status") == "error" and "missing" in str(bad.get("error")), str(bad)[:300])
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
     sys.exit(bool(FAILS))

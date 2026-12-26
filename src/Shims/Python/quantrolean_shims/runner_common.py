@@ -76,15 +76,26 @@ class _PlaceholderMeta(type):
     def __call__(cls, *args, **kwargs):
         raise MissingModuleError(f"{cls._ql_name}: module {cls._ql_module} is not available")
 
-    def __getitem__(cls, key):
-        raise MissingModuleError(f"{cls._ql_name}[...]: module {cls._ql_module} is not available")
+    def __getitem__(cls, key):      # Cursor[Row] in an annotation
+        return cls
 
     def __iter__(cls):
         raise MissingModuleError(f"{cls._ql_name}: module {cls._ql_module} is not available")
 
 
+def _any_schema(cls, source, handler):
+    """a pydantic model may have a field of a type that is not there"""
+    from pydantic_core import core_schema
+    return core_schema.any_schema()
+
+
 def placeholder(name: str):
-    return _PlaceholderMeta(name.rsplit(".", 1)[-1], (), {"_ql_name": name, "_ql_module": name.split(".")[0]})
+    """[TYPE-ONLY] a class to be named: in an annotation, a pydantic field, a base, an except clause (a name that says Error is one).
+    Making one, or using what it should hold, raises MissingModuleError"""
+    last = name.rsplit(".", 1)[-1]
+    if last.endswith(("Error", "Exception", "Warning", "Timeout")):
+        return type(last, (Exception,), {})
+    return _PlaceholderMeta(last, (), {"_ql_name": name, "_ql_module": name.split(".")[0], "__get_pydantic_core_schema__": classmethod(_any_schema)})
 
 
 class _PlaceholderModule(types.ModuleType):
@@ -101,6 +112,25 @@ class _PlaceholderModule(types.ModuleType):
         if allowed is not None and name not in allowed:   # [REAL-NAMES] only the original module's names
             raise AttributeError(f"module '{self.__name__}' has no attribute '{name}'")
         return placeholder(f"{self.__name__}.{name}")
+
+    # `from package import Class` of a package that is there but has no such class ends at a module: it is used as the class [TYPE-ONLY]
+    def __mro_entries__(self, bases):
+        return (placeholder(self.__name__),)
+
+    def __or__(self, other):
+        return placeholder(self.__name__) | other
+
+    def __ror__(self, other):
+        return other | placeholder(self.__name__)
+
+    def __getitem__(self, key):
+        return self
+
+    def __call__(self, *args, **kwargs):
+        raise MissingModuleError(f"{self.__name__}: module {self.__name__.split('.')[0]} is not available")
+
+    def __get_pydantic_core_schema__(self, source, handler):
+        return _any_schema(self, source, handler)
 
 
 class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -283,8 +313,22 @@ def add_repo_modules(folder: str | None, finder: MissingFinder) -> bool:
     sys.path.append(folder)
     sys.meta_path.insert(0, GenericNames(folder))
     readable_modules(folder)        # [READABLE-SOURCE]
+    above_root(folder)
     finder.roots.append(os.path.normcase(os.path.abspath(folder)) + os.sep)
     return True
+
+
+def above_root(folder: str) -> None:
+    """[ABOVE-ROOT] a module of the repository that loads a file of the folder above it by its path (`BASE_DIR.parent / "config.py"`): the
+    repository's folder has none above it here, such files lie in <folder>/_ql_above"""
+    top, plain = os.path.normcase(os.path.dirname(os.path.abspath(folder))), importlib.util.spec_from_file_location
+
+    def located(name, location=None, **more):
+        if location is not None and not os.path.exists(location) and os.path.normcase(os.path.dirname(os.path.abspath(location))) == top:
+            there = os.path.join(folder, "_ql_above", os.path.basename(location))
+            location = there if os.path.exists(there) else location
+        return plain(name, location, **more)
+    importlib.util.spec_from_file_location = located
 
 
 def relative_levels(text: str) -> int:

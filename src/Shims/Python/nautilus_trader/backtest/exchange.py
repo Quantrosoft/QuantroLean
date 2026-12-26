@@ -150,6 +150,9 @@ class _Book:
 
 
 class SimulatedExchange:
+    any_precision = False      # a runner of programs of all releases: sizes of any precision
+    last_from_bid = False      # [LAST-OF-BARS] a runner that feeds quotes made of bars: the bars' last price is the bid
+
     def __init__(self, venue, oms_type, account_type, starting_balances, base_currency=None, default_leverage=None,
                  leverages=None, margin_model=None, modules=None, fill_model=None, fee_model=None, latency_model=None,
                  book_type=BookType.L1_MBP, routing=False, reject_stop_orders=True, support_gtd_orders=True,
@@ -870,6 +873,8 @@ class SimulatedExchange:
         book.bid_size, book.ask_size = tick.bid_size, tick.ask_size
         book.core_bid, book.core_ask = book.bid, book.ask
         book.q_bid, book.q_ask = book.bid, book.ask
+        if self.last_from_bid:
+            book.last = book.bid
         if book.orders:
             self._iterate(book, tick.ts_init)
 
@@ -1176,7 +1181,7 @@ class SimulatedExchange:
                 return
             self._quote_to_base(book, order, px, ts)
         prec = book.inst.size_precision
-        if order.leaves_qty.precision != prec:   # [SIZE-PRECISION] measured (spec41): the run stops
+        if order.leaves_qty.precision != prec and not self.any_precision:   # [SIZE-PRECISION] measured (spec41): the run stops
             raise RuntimeError(f"Invalid size precision for order leaves quantity {order.leaves_qty.precision} when "
                                f"instrument size precision is {prec}. Check order quantity precision matches the "
                                f"{order.instrument_id} instrument")

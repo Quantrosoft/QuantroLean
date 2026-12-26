@@ -28,6 +28,9 @@ from nautilus_trader.core._cyname import CyNamed
 class Data(CyNamed):
     """the base of everything the engine streams in time order"""
 
+    def __new__(cls, *args, **kwargs):      # measured: a class without an __init__ of its own takes any arguments and keeps none
+        return CyNamed.__new__(cls)
+
     @property
     def ts_event(self) -> int:
         raise NotImplementedError("abstract property must be implemented")

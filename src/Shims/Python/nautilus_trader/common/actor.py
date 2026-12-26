@@ -126,7 +126,7 @@ class Actor(Component):
 
     @read_only
     def log(self):
-        return self._ql_log
+        return self.__dict__.get("_ql_log") or Logger(type(self).__name__)      # a program may write before super().__init__()
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self._ql_component_id})"

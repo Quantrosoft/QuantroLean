@@ -147,9 +147,9 @@ class OrderInitialized(OrderEvent):
         self.reduce_only = bool(reduce_only)
         self.quote_quantity = bool(quote_quantity)
         self.options = options
-        self.emulation_trigger = TriggerType(int(emulation_trigger))
+        self.emulation_trigger = TriggerType(int(emulation_trigger or 0))
         self.trigger_instrument_id = trigger_instrument_id
-        self.contingency_type = ContingencyType(int(contingency_type))
+        self.contingency_type = ContingencyType(int(contingency_type or 0))      # None: a program of the second edition
         self.order_list_id = order_list_id
         self.linked_order_ids = linked_order_ids
         self.parent_order_id = parent_order_id

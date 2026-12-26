@@ -49,9 +49,10 @@ defines runs in a BacktestEngine of its own ("own" mode):
   account's base currency), no bar execution (the ticks below drive the matching).
 - Config: the class the strategy's __init__ annotates (an __init__ inherited from the platform's Strategy takes an
   unannotated config on either engine [INHERITED-INIT]), else <Strategy>Config, else the file's StrategyConfig subclass
-  whose fields cover most of the config.<name> reads of the strategy, else StrategyConfig [CONFIG-BY-USE]. Every
+  whose fields cover most of the config.<name> reads of the strategy, else StrategyConfig [CONFIG-BY-USE]; a dataclass or model of the
+  program's own that the __init__ annotates counts as well [PLAIN-CONFIG]. Every
   field keeps its default, except: a field named *instrument_id* keeps a default that is one of the run's
-  instruments, else gets the main instrument (a list field a one-item list); a field named *bar_type* keeps a default
+  instruments, else gets the main instrument (a list or tuple field one of one item); a field named *bar_type* keeps a default
   on one of the run's instruments, else gets its specification on the main instrument; a bar_type field without a
   default gets the first bar specification the file writes out [TEXT-BAR-TYPE]; any other field the constant value
   the file's own first call of the config class gives it (Cfg(fast=10, trade_size=Decimal("1"))) [FILE-CONFIG]. A
@@ -75,7 +76,14 @@ defines runs in a BacktestEngine of its own ("own" mode):
   Subscriptions on other instruments are listed (foreign_subscriptions): they get no data.
 
 When orders are refused (DENIED: too small or too large for the instrument, or for the account), a second run has 10 million and no
-such limits; if that trades more it is the result, and the first run's figures stay in own_money [ENOUGH-MARGIN].
+such limits; if that trades more it is the result, and the first run's figures stay in own_money [ENOUGH-MARGIN]. The same second run, on
+instruments traded in millionths of a unit, for a strategy that stops because its size rounds to nothing [FINER-SIZES].
+
+A program that fails only in its on_stop keeps its trades; stop_error says what failed [STOP-ERROR].
+
+The package behaves as the measured release does; for programs of other releases the runner opens a few doors [OLDER-CALLS]: requests
+without a start, a config set by hand, sizes of any precision, sums beyond nine billion. The bars' last price is the bid
+[LAST-OF-BARS].
 
 Trades and equity [NAUT-FILLS] come from the order fills (OrderFilled events), the same way for every engine: per
 strategy and instrument a signed position; a trade opens when it leaves 0 and closes when it returns to 0 (a fill
@@ -88,13 +96,14 @@ balances at the end are reported beside it (account_end) as a check.
 Modules the file imports that this environment lacks become placeholders (runner_common), as in the other runners.
 
 Differential test: with QL_NAUT_REFERENCE set to the site folder of an original nautilus_trader install, that
-package is imported (the result names the engine "reference"); without it QuantroLean's own package (not written
-yet, see the README)."""
+package is imported (the result names the engine "reference"); without it QuantroLean's own package."""
 from __future__ import annotations
 
 import argparse
 import ast
 import builtins
+import dataclasses
+import functools
 import importlib.util
 import importlib.metadata
 import inspect
@@ -455,6 +464,16 @@ def struct_fields(cfg_cls):
         for name, a, d in cfg_cls.fields():
             yield name, a if isinstance(a, str) else getattr(a, "__name__", "") + " " + str(a), REQUIRED if d is OPEN else d
         return
+    if dataclasses.is_dataclass(cfg_cls) and not hasattr(cfg_cls, "__struct_fields__"):
+        for f in dataclasses.fields(cfg_cls):
+            if f.init:
+                yield f.name, f.type if isinstance(f.type, str) else getattr(f.type, "__name__", "") + " " + str(f.type), \
+                    f.default if f.default is not dataclasses.MISSING else f.default_factory() if f.default_factory is not dataclasses.MISSING else REQUIRED
+        return
+    if hasattr(cfg_cls, "model_fields"):
+        for name, f in cfg_cls.model_fields.items():
+            yield name, str(f.annotation), REQUIRED if f.is_required() else f.get_default(call_default_factory=True)
+        return
     names, defaults = cfg_cls.__struct_fields__, cfg_cls.__struct_defaults__
     ann = {}
     for k in reversed(cfg_cls.__mro__):
@@ -508,16 +527,21 @@ def config_class(cls, mod, tree):
     if not params:
         return None
     ann = params[0].annotation
-    if isinstance(ann, str):
-        ann = vars(mod).get(ann.split("|")[0].strip().strip("'\""), ann)
-    if inspect.isclass(ann) and issubclass(ann, CONFIGS):
-        return ann
+    parts = [vars(mod).get(w) or vars(cls).get(w) for w in re.findall(r"\w+", ann)] if isinstance(ann, str) else [ann, *getattr(ann, "__args__", ())]      # X | None, Optional[X]
+    asked = [c for c in parts if inspect.isclass(c) and issubclass(c, CONFIGS)]
+    if asked and asked[0] not in CONFIGS:
+        return asked[0]
+    own = [c for c in parts if inspect.isclass(c) and not issubclass(c, CONFIGS) and (dataclasses.is_dataclass(c) or hasattr(c, "model_fields"))]
+    if not asked and own:      # [PLAIN-CONFIG] a dataclass or a model of the program's own
+        return own[0]
+    if asked:
+        ann = inspect.Parameter.empty      # the platform's own config class: the file may have one that holds what the strategy reads
     if ann is not inspect.Parameter.empty and params[0].name not in CONFIG_NAMES:
         return None   # the first parameter is something else (an instrument id ...)
     named = vars(mod).get(cls.__name__ + "Config")
     if inspect.isclass(named) and issubclass(named, CONFIGS):
         return named
-    own = [c for c in vars(mod).values() if inspect.isclass(c) and issubclass(c, CONFIGS)
+    own = [c for c in [*vars(cls).values(), *vars(mod).values()] if inspect.isclass(c) and issubclass(c, CONFIGS)
            and c not in CONFIGS and c.__module__ == mod.__name__]
     reads = config_reads(tree, cls)
     scored = sorted(((len(reads & {f[0] for f in struct_fields(c)}), i, c) for i, c in enumerate(own)),
@@ -539,10 +563,15 @@ def is_bar_type_field(low: str, ftype_low: str) -> bool:
     return "bar_type" in low or "bartype" in low or "bartype" in ftype_low.replace("_", "")
 
 
+WHOLE = re.compile(r"\b(instrument|currencypair|cryptoperpetual|cryptofuture|futurescontract|equity|cfd)\b")
+
+
 def instrument_value(default, ftype_low: str, many: bool, uni: Universe):
     first = (default or [None])[0] if many else default
     if first is not None and uni.has(first):
         return default
+    if first is None and WHOLE.search(ftype_low):      # the instrument itself, not its id
+        return [uni.main] if many else uni.main
     text_type = isinstance(first, str) or first is None and "str" in ftype_low and "instrumentid" not in ftype_low
     one = uni.main_id if text_type else uni.main.id
     return [one] if many else one
@@ -570,6 +599,19 @@ def other_calls(name: str, env: dict) -> dict:
     return out
 
 
+MINUTES = re.compile(r"^(?:tf|time_?frame|bar|interval|candle|period)s?_?(?:min|mins|minutes)$")
+
+
+def frame_minutes(name: str, text: str):
+    """a field that asks the bar size as a number of minutes"""
+    if not MINUTES.match(name.lower()):
+        return None
+    m = SPEC_RX.search(text)
+    if m and (m.group(1) or "").isdigit():
+        return max(int(m.group(1)) * AGG_S[m.group(2)] // 60, 1)
+    return next((s for s, tf in CORPUS_TF.items() if tf == frame_for(text)), 86400) // 60
+
+
 def plain_size(name: str, ftype_low: str, uni: Universe):
     """[PLAIN-SIZE] the size of an order nobody wrote down: 10000 worth of the main instrument, for a sum of money 10000; None for a
     name that is neither"""
@@ -592,16 +634,16 @@ def plain_size(name: str, ftype_low: str, uni: Universe):
     return str(v) if "str" in ftype_low else float(v) if "float" in ftype_low else max(int(v), 1)
 
 
-def fill(missing: list, kwargs: dict, taken: list, name: str, env: dict, uni: Universe) -> list:
+def fill(missing: list, kwargs: dict, taken: list, name: str, env: dict, uni: Universe, text: str = "") -> list:
     """what stays missing of [(field, annotation)] once calls in other files and plain sizes are used"""
     other, left = other_calls(name, env), []
     for field, ftype_low in missing:
-        v = other[field] if field in other else plain_size(field, ftype_low, uni)
+        v = other[field] if field in other else frame_minutes(field, text) or plain_size(field, ftype_low, uni)
         if v is None:
             left.append(field)
         else:
             kwargs[field] = v
-            taken.append(field + (" [OTHER-CALLS]" if field in other else " [PLAIN-SIZE]"))
+            taken.append(field + (" [OTHER-CALLS]" if field in other else " [PLAIN-SIZE]" if not MINUTES.match(field.lower()) else ""))
     return left
 
 
@@ -613,23 +655,46 @@ def make_config(cfg_cls, uni: Universe, text: str, tree, env: dict):
         low, ftype_low = name.lower(), ftype.lower()
         has_default = d is not REQUIRED
         default = d if has_default else None
-        many = isinstance(default, (list, tuple)) or "list" in ftype_low or "sequence" in ftype_low or \
+        many = isinstance(default, (list, tuple)) or "list" in ftype_low or "sequence" in ftype_low or "tuple" in ftype_low or \
             low in ("instruments", "instrument_ids")
-        if is_instrument_field(low, ftype_low):
-            kwargs[name] = instrument_value(default, ftype_low, many, uni)
+        shape = tuple if "tuple" in ftype_low and "list" not in ftype_low else list      # tuple[BarType, ...]
+        keyed = re.search(r"\bdict\b|tuple\[([\w.]+), \1\]", ftype_low)      # a dict, or one of each of a pair: not to be guessed
+        if keyed and not has_default and name not in from_file:
+            missing.append((name, ftype_low))
+        elif keyed:
+            kwargs.update({name: from_file[name]} if name in from_file else {})
+        elif is_instrument_field(low, ftype_low) or low == "instrument" and not has_default:
+            v = instrument_value(default, ftype_low, many, uni)
+            kwargs[name] = shape(v) if many and v is not default else v
         elif is_bar_type_field(low, ftype_low):
-            v = bar_type_value(default, has_default and not (default is None and low == "bar_type"), ftype_low, many, uni, text)
+            unset = default is None and low == "bar_type" or many and not default and low == "bar_types"
+            v = bar_type_value(default, has_default and not unset, ftype_low, many, uni, text)
             if v is not None or not has_default:
-                kwargs[name] = v
+                kwargs[name] = shape(v) if many and v is not None else v
         elif name in from_file:
             kwargs[name] = from_file[name]
             taken.append(name)
         elif not has_default:
             missing.append((name, ftype_low))
-    left = fill(missing, kwargs, taken, cfg_cls.__name__, env, uni)
+    left = fill(missing, kwargs, taken, cfg_cls.__name__, env, uni, text)
     if left:
         return None, left, []
-    return cfg_cls(**kwargs), None, taken
+    return built(cfg_cls, kwargs), None, taken
+
+
+UNEXPECTED = re.compile(r"unexpected keyword argument '([a-z_]+)'", re.I)
+
+
+def built(cfg_cls, kwargs: dict):
+    """the config; a field its __init__ does not take (a @dataclass over the platform's config has only its own) stays out"""
+    while True:
+        try:
+            return cfg_cls(**kwargs)
+        except TypeError as e:
+            m = UNEXPECTED.search(str(e))
+            if not m or m.group(1) not in kwargs:
+                raise
+            kwargs = {k: v for k, v in kwargs.items() if k != m.group(1)}
 
 
 def new_strategy(cls, mod, uni: Universe, text: str, tree):
@@ -793,6 +858,8 @@ def new_engine(uni: Universe):
                          starting_balances=[Money(START_BALANCE, cur)], base_currency=cur, bar_execution=False)
     for inst, _ in uni.items.values():
         engine.add_instrument(inst)
+    for ex in engine._venues.values():
+        ex.last_from_bid = True      # [LAST-OF-BARS] on the platform the bars themselves set the last price
     return engine
 
 
@@ -890,29 +957,53 @@ def equity_curve(fills: list, steps_ns, marks: dict, mults: dict) -> np.ndarray:
 
 # ---------------------------------------------------------------- one strategy class
 
-def unlimited(inst):
-    """the instrument without the smallest and largest order an exchange takes"""
-    return type(inst).from_dict({**type(inst).to_dict(inst), **dict.fromkeys(("min_quantity", "max_quantity", "min_notional", "max_notional"))})
+def unlimited(inst, finer: bool = False):
+    """the instrument without the smallest and largest order an exchange takes; finer: traded in millionths of a unit - a share, which
+    has no parts, as a pair of the same id"""
+    if finer and type(inst).to_dict(inst).get("size_increment") is None:
+        inst = _with_id(TestInstrumentProvider.default_fx_ccy("EUR/USD"), str(inst.id))
+    d = {**type(inst).to_dict(inst), **dict.fromkeys(("min_quantity", "max_quantity", "min_notional", "max_notional"))}
+    if finer:
+        d.update(size_precision=6, size_increment="0.000001", **({"lot_size": None} if "lot_size" in d else {}))
+    return type(inst).from_dict(d)
+
+
+NO_SIZE = re.compile(r"rounded to zero|not a positive real, was 0|Invalid size precision", re.I)
 
 
 def run_paid(cls, *args) -> dict:
     """run_one; [ENOUGH-MARGIN] a class whose orders are refused - 100 shares on a pair traded in lots of 1000, more than the account
     pays - runs again on 10 million without the instruments' limits, and that run counts when it trades more; own_money holds the
-    figures of the first"""
+    figures of the first. So does one that stops because its size, a hundredth of a coin, is no whole unit of the instrument
+    [FINER-SIZES]"""
     global START_BALANCE
     res = run_one(cls, *args)
-    if (res.get("orders") or {}).get("DENIED"):
+    finer = bool(NO_SIZE.search(str((res.get("error") or {}).get("msg", ""))))
+    if finer or (res.get("orders") or {}).get("DENIED"):
         uni, START_BALANCE = args[1], ENOUGH
-        held, uni.items = uni.items, {k: (unlimited(inst), sym) for k, (inst, sym) in uni.items.items()}
+        held, uni.items = uni.items, {k: (unlimited(inst, finer), sym) for k, (inst, sym) in uni.items.items()}
         uni.main = uni.items[uni.main_id][0]
         try:
             more = run_one(cls, *args)
         finally:
             uni.items, uni.main, START_BALANCE = held, held[uni.main_id][0], OWN_BALANCE
-        if more["status"] == "ok" and more["fills"] > res["fills"]:
-            more["own_money"] = {k: res[k] for k in ("start_value", "trades", "net", "equity_dd", "orders")}
+        if more["status"] == "ok" and more["fills"] > res.get("fills", 0):
+            more["own_money"] = {k: res[k] for k in ("start_value", "trades", "net", "equity_dd", "orders", "error") if k in res}
             return more
+        if more.get("error"):
+            res["again"] = more["error"]
     return res
+
+
+def run_to_end(engine, res: dict) -> None:
+    """the engine's run; [STOP-ERROR] what fails only in the program's on_stop - it ends a timer it never set - comes after its last trade:
+    the run counts, stop_error says what it was"""
+    try:
+        engine.run()
+    except Exception as e:  # noqa: BLE001 - any other failure goes on to the caller
+        if not any(f.f_code.co_name == "on_stop" for f, _ in traceback.walk_tb(e.__traceback__)):
+            raise
+        res["stop_error"] = describe_exc(e)
 
 
 def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: bool) -> dict:
@@ -937,7 +1028,7 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
         engine.add_data(q)
         engine.add_strategy(strat)
         seed_draws()
-        engine.run()
+        run_to_end(engine, {})
         engine.dispose()
         res["subscriptions"] = {"bar_types": sorted({str(b) for b in subs.bar_types}),
                                 "quote_ticks": sorted(subs.quotes), "trade_ticks": sorted(subs.trades)}
@@ -964,7 +1055,7 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
             engine.add_data(d)
         engine.add_strategy(strat)
         seed_draws()
-        engine.run()
+        run_to_end(engine, res)
         stage = "collect"
         mults = {iid: float(inst.multiplier) for iid, (inst, _) in uni.items.items()}
         cur = account_currency([uni.main])
@@ -1020,6 +1111,38 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
 
 
 # ---------------------------------------------------------------- the file
+
+class OwnConfig(property):
+    """Actor.config that a program may set: older releases have no such field, so programs written for them keep their own"""
+
+    def __set__(self, actor, value):
+        actor._ql_config = value
+
+
+def whole_steps(plain, cls, value):
+    """the bar type of a text, with 60-MINUTE read as 1-HOUR and 24-HOUR as 1-DAY"""
+    if isinstance(value, str):
+        for unit, size, larger in (("SECOND", 60, "MINUTE"), ("MINUTE", 60, "HOUR"), ("HOUR", 24, "DAY")):
+            value = re.sub(rf"-(\d+)-{unit}-", lambda m: m[0] if int(m[1]) % size or not int(m[1]) else f"-{int(m[1]) // size}-{larger}-", value, flags=re.I)
+    return plain(value)
+
+
+def older_calls() -> None:
+    """[OLDER-CALLS] what other releases let a program do and the measured one refuses: ask for bars, quotes or trades without naming a
+    start, set self.config, order a size with fewer decimals than the instrument has, sums and prices beyond nine billion (the limits
+    of the high-precision build), bars of 60 minutes by that name"""
+    from nautilus_trader.backtest.exchange import SimulatedExchange
+    from nautilus_trader.common.actor import Actor
+    from nautilus_trader.model import objects
+    from nautilus_trader.model.data import BarType
+    Actor._ql_required = staticmethod(lambda method, name, value: None)
+    Actor.config = OwnConfig(Actor.config.fget)
+    SimulatedExchange.any_precision = True
+    objects.PRICE_MAX = objects.MONEY_MAX = 17_014_118_346_046.0
+    objects.PRICE_MIN = objects.MONEY_MIN = -17_014_118_346_046.0
+    objects.QUANTITY_MAX = 34_028_236_692_093.0
+    BarType.from_str = classmethod(functools.partial(whole_steps, BarType.from_str))
+
 
 def other_places() -> None:
     """[OTHER-PLACES] a name a program asks a module of the platform for that has it elsewhere in this layer (releases moved classes
@@ -1098,6 +1221,7 @@ def main():
     preload(text, OWN_PACKAGES)
     if not REFERENCE:
         other_places()
+        older_calls()
     modules = repo_modules(ARGS.modules, ARGS.file)
     for source in repo_sources(modules):
         preload(source, OWN_PACKAGES)

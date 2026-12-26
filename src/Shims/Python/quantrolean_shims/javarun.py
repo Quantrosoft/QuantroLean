@@ -135,6 +135,10 @@ def stage(file: Path, path: str, repository, dest: Path, own: str) -> tuple:
             text = re.sub(r"(?<![\w.])" + asks, "qljava.Clock." + says, text)
         for asks, says in SLIPS:
             text = re.sub(r"(?<![\w.])" + asks, lambda m, says=says: "qljava.Slips." + (says(m) if callable(says) else m.expand(says)), text)
+        if "JFrame" in text:      # [NO-WINDOWS]
+            text = re.sub(r"(?m)^([ ]*import[ ]+javax[.]swing[.])JFrame[ ]*;", "", text)
+            text = re.sub(r"(?:javax[.]swing[.])?(?<![A-Za-z0-9_])JFrame(?![A-Za-z0-9_])", "qljava.Frame", text)
+            text = re.sub(r"[A-Za-z_.]+(?:[(][)])?[.]getScreenSize[(][)]", "new java.awt.Dimension(1920, 1080)", text)
         for whole, outer, inner in set(re.findall(r"^\s*import\s+([\w.]*?(\w+))\$(\w+)\s*;", text, re.M)):      # an inner class by its file's name
             text = re.sub(rf"(import\s+{re.escape(whole)})\${inner}\s*;", r"\1;", text)
             text = re.sub(rf"\b{outer}\${inner}\b", f"{outer}.{inner}", text)

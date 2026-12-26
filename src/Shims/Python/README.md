@@ -339,10 +339,13 @@ keeps its defaults and takes the constant values of the file's own calls of the 
 data are four quote ticks per corpus bar at the smallest bar step the strategy subscribes to, plus trade ticks and the
 external bars it subscribes to, and trades and equity come from the order fills; details in its docstring
 ([FILE-INSTRUMENTS], [CONFIG-BY-USE], [FILE-CONFIG], [TEXT-BAR-TYPE], [NAUT-DATA], [NAUT-FILLS],
-[RELATIVE-IMPORTS]). A program that takes a class from a module where another release has it finds it [OTHER-PLACES]; a config field
+[RELATIVE-IMPORTS]). A program that takes a class from a module where another release has it finds it [OTHER-PLACES], a method or
+constant under the name of another release too [OTHER-NAMES], and may call what older releases let it call [OLDER-CALLS]; its config
+may be a dataclass of its own [PLAIN-CONFIG]; one that fails only in its `on_stop` keeps its trades [STOP-ERROR]; a config field
 nobody gives a value gets the one another collected file writes (`--calls`, a list made by `tools/BotCorpus/config_calls.py`)
 [OTHER-CALLS] or, for the size of an order, 10000 worth of the instrument [PLAIN-SIZE]; a strategy that reads quotes and no bars has
-minutes [QUOTES-ONLY]; one whose orders are refused runs again without the instrument's and the account's limits [ENOUGH-MARGIN]. With
+minutes [QUOTES-ONLY]; one whose orders are refused runs again without the instrument's and the account's limits [ENOUGH-MARGIN], one whose size rounds to
+nothing with an instrument that trades in millionths [FINER-SIZES]. With
 `QL_NAUT_REFERENCE` set to the site folder of an original nautilus_trader install it runs
 the original instead.
 `quantrolean_shims/run_zipline.py` (same arguments) writes one bundle "quantrolean" from the corpus 1-minute bars
@@ -455,7 +458,8 @@ other programs).
 - `java/libraries`: small stand-ins for the libraries such programs name (logging, joda.time, spreadsheets, XML, mail that goes
   nowhere), written from their public use. A platform takes them by `LIBRARIES` in `javarun.py`.
 - `qljava.Slips`: calls that would open a window, change the machine or write to the author's own folders. A dialog is answered at
-  once, a file of the author's disk lies in the folder of the run [OWN-DISK]. An import nobody uses is left out [UNUSED-IMPORTS].
+  once, a file of the author's disk lies in the folder of the run [OWN-DISK], a window is one nobody sees [NO-WINDOWS]. An import nobody uses is left out
+  [UNUSED-IMPORTS].
 Tests: `tests/PythonShims/test_motivewave.py`, `test_jforex.py`.
 
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
@@ -479,7 +483,8 @@ on the same bars, for a differential test (the original vectorbt compiles with n
 llvmlite load their native code, nothing else). Both use the bars in `%LOCALAPPDATA%\Quantrosoft\BotCorpus\bars` (see
 `quantrolean_shims/bars.py`) and write `result.json`. A module the file imports that is not installed (helper files
 of the bot's own repository, other packages) becomes a placeholder, so the classes still get defined; using it is
-reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`).
+reported as `missing-module`, an environment gap rather than a shim gap (`quantrolean_shims/runner_common.py`). Its classes may be
+named - in an annotation, as a base, as the type of a pydantic field, in an except clause [TYPE-ONLY].
 Clients of live trading terminals, brokers and exchange accounts (`LIVE_CLIENTS` there: MetaTrader5, ib_insync,
 ibapi, alpaca, ctrader_open_api ...) are placeholders even where the package is installed and are never preloaded, so
 no corpus file reaches a real terminal or account; a library importing one sees it as not installed (what they answer:
@@ -492,7 +497,8 @@ on the search path once the sandbox is on, preloads the installed packages those
 they import but this environment lacks with placeholders as for the file itself; run_lean.py applies its refusal
 rules to them as well. Folder names of any project (`lib`, `scripts`, `tests` ...) come from that folder first
 [GENERIC-NAMES]: installed packages leave stray folders of these names on the search path (test:
-`tests/PythonShims/test_generic_names.py`). A file that imports relative to its own folder [RELATIVE-IMPORTS] finds `from .x` in that folder,
+`tests/PythonShims/test_generic_names.py`). A file its modules load by path from the folder above the repository's is looked for in
+`_ql_above` [ABOVE-ROOT]. A file that imports relative to its own folder [RELATIVE-IMPORTS] finds `from .x` in that folder,
 `from ..x` in its subfolder `_ql_up1`, `from ...x` in `_ql_up2` and so on (`runner_common.own_package`; test:
 `tests/PythonShims/test_relative_imports.py`). A Python file that does not parse although its
 strategy is whole - code inside a chat answer, a terminal's lines around it, dates with leading zeros, Python 2 print
