@@ -227,6 +227,7 @@ namespace PowerLanguage.TradeManager
 
    public struct Account
    {
+      public string ID { get; set; }
       public string Name { get; set; }
       public string Profile { get; set; }
       public string Currency { get; set; }
@@ -234,6 +235,7 @@ namespace PowerLanguage.TradeManager
       public double? Equity { get; set; }
       public double? OpenPL { get; set; }
       public double? MarginReserved { get; set; }
+      public double? AvailableToTrade { get; set; }
    }
 
    public struct Order

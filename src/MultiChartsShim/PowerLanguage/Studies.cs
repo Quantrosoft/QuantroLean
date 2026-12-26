@@ -129,6 +129,10 @@ namespace PowerLanguage
       public ITextContainer DrwText => _drawings;
       public IArrowContainer DrwArrow => _drawings;
       public IRectangleContainer DrwRectangle => _drawings;
+      public IChartCustomDrawRegistrator ChartCustomDraw => McNoChart.One;
+      public IChartToolBar ChartToolBar => McNoChart.One;
+      /// <summary>The class's IOGMode attribute; the run calculates once per bar either way.</summary>
+      public IOGMode GetIOGMode() => ((IOGModeAttribute)Attribute.GetCustomAttribute(GetType(), typeof(IOGModeAttribute)))?.Mode ?? IOGMode.Disabled;
       public string Name => GetType().Name;
       public int MaxBarsBack => _engine.MaxBarsBack;
 
@@ -554,6 +558,7 @@ namespace PowerLanguage
       public long TickIDValue => (long)Bar(0).Ticks;
       public IInstrumentData FullSymbolData => new McInstrumentData(this);
       public IROList<SessionObject> Sessions => new ROList<SessionObject>(E.Settings.Sessions);
+      public IStatusLine StatusLine => McNoChart.One;
       public InstrumentDataRequest Request => new InstrumentDataRequest
       {
          Name = Info.Name, DataFeed = Info.DataFeed, Exchange = Info.Exchange, Category = Info.Category, TimeZone = Info.TimeZone,

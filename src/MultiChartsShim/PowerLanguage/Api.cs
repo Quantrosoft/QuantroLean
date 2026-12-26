@@ -401,6 +401,7 @@ namespace PowerLanguage
       IInstrumentData FullSymbolData { get; }
       IROList<SessionObject> Sessions { get; }
       InstrumentDataRequest Request { get; }
+      IStatusLine StatusLine { get; }
       double OpenNextBar();
       DateTime TimeNextBar();
    }

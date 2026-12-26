@@ -13,6 +13,7 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 | `PowerLanguage/VolumeProfile.cs` | the chart's volume profile (`VolumeProfile`, `IProfile`, `ILevel`): one per session |
 | `Engine/McEngine.cs` | builds the bars from ticks, calculates the study, holds its orders, positions and trades, fills orders on the price path and hands each fill to a router (the Lean host) |
 | `../MultiChartsHost/MultiChartsAlgorithm.cs` | the Lean algorithm that feeds the engine Lean's ticks and books each fill in Lean at the engine's price |
+| `PowerLanguage/ChartDrawing.cs` | the types of custom drawing, the chart's tool bar and the status line, without effect |
 | `PowerLanguage/Namespaces.cs` | the namespaces corpus files name in a `using` without using a type of them (`ATCenterProxy.interop`, `PowerLanguage.Strategy`, `PowerLanguage.Indicator`) |
 | `EasyLanguage/ElRuntime.cs` | what translated EasyLanguage calls: the math and history functions (`El.Average`, `El.Highest`, `El.StandardDev`, `El.CrossesOver` ...) and the array type `ElArray<T>` |
 | `../../tools/MultiChartsCorpus` | compiles one strategy file with the shim and the host into one Lean algorithm assembly and runs it (`tools/BotCorpus/run_mc.py` is its worker) |
@@ -78,7 +79,9 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 - The broker functions of real-time auto trading (`GenerateATMarketOrder`, `ChangeMarketPosition`): the corpus
   calls them only when `IsRealTimeCalc` and `IsAutoTradingMode`; reached in a backtest they stop the run with a
   named error. `TradeManager` answers with no accounts, orders or positions.
-- A portfolio of several strategies or symbols; Windows Forms windows and drawings (drawings are kept but not shown).
+- A portfolio of several strategies or symbols; Windows Forms windows and drawings (drawings are kept but not shown);
+  a custom drawer (`IChartCustomDrawer`) is accepted and never called, the chart's tool bar never opens.
+- Real-time quotes: `Bars.StatusLine` reads 0.
 
 ## EasyLanguage
 
