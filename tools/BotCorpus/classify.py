@@ -258,6 +258,11 @@ RULES = {
         "not": [],
         "kinds": [("signal", rx(r"\bstrategy\s*(:|\.parameters)")), ("indicator", rx(r"\bindicator\s*(:|\.parameters)"))],
     },
+    "catalyst": {       # an algorithm of Catalyst (Enigma): zipline for coins
+        "bot": [rx(r"^\s*(from|import)\s+catalyst\b"), rx(r"\bdef\s+initialize\s*\(")],
+        "not": [rx(r"catalyst\.testing|unittest|\bTestCase\b")],
+        "kinds": [("indicator", rx(r"^\s*(from|import)\s+catalyst\b"))],
+    },
     "thinkscript": {    # a strategy of thinkorswim: it adds orders
         "bot": [rx(r"(?i)\bAddOrder\s*\("), rx(r"(?i)^\s*(def|input|plot|rec)\s+[\"\w]")],
         "not": [rx(r"(?i)<!DOCTYPE|<html"), rx(r"^\s*(import|from)\s+\w+|^\s*(export|const|let|describe|class)\b"), rx(r"^diff --git|^@@ ")],

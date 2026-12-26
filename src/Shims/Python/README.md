@@ -377,7 +377,9 @@ connector of its markets, the corpus 1-minute bars as a 15 s clock along each ba
 the same bars, one event loop on the backtest clock, and `time.time()` returning the clock's time while the script
 runs (details in its docstring: [HB-SCRIPT], [HB-PAPER], [HB-PRICES], [HB-CANDLES], [HB-LOOP], [HB-DATA-TIME]);
 with `QL_HB_REFERENCE` set to the folder of an original hummingbot build it runs the original instead. A file that holds
-a controller and no script runs under a script that starts it with its defaults ([CONTROLLER], [OLD-COMPONENTS]). The
+a controller and no script runs under a script that starts it with its defaults ([CONTROLLER], [OLD-COMPONENTS]; the names of the last versions
+before 2.0 lead to today's modules [MOVED-COMPONENTS]). A setting that hummingbot asks its user for is answered (binance_perpetual, BTC-USDT ...) and
+named in `asked` [ASKED]. The
 barriers of the executors are tested against a calculation of their own over the same prices:
 `tests/PythonShims/test_hummingbot.py`.
 Three more libraries whose strategies need no package of their own here - the workers put stand-ins under the libraries'
@@ -488,6 +490,10 @@ other programs).
   [UNUSED-IMPORTS].
 Tests: `tests/PythonShims/test_motivewave.py`, `test_jforex.py`, `test_ta4j.py` (the last one runs its programs when
 `QUANTROLEAN_TA4J` names the folder of the library's versions).
+
+Catalyst (Enigma's zipline for coins) has a small engine of its own, `catalyst_names.py`, run by `run_catalyst.py`: minutes around the clock, UTC
+days, an order at the next bar's close, `data.history` on the clock with the bar so far, one asset or several. A pair of two coins is played as the dollar
+market of the first and listed as substituted. Pipelines and an exchange's own data are not there. Test: `tests/PythonShims/test_catalyst.py`.
 
 thinkScript, the language of thinkorswim's charts, is read by `thinkscript.py` and run by `run_thinkscript.py`. A strategy is worked out at the
 end of every bar: whole rows at once where it can be, one bar at a time for values that refer to themselves or hang on the position. The studies

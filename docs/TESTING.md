@@ -570,7 +570,8 @@ version> --bars <folder> --data <folder of the repositories' Java files> --marke
 bars); its test `tests/PythonShims/test_ta4j.py` runs one crossing of averages in every way a program holds a strategy, with every family of the
 library's versions, against a reckoning in numpy (`QUANTROLEAN_TA4J` names the same folder). Lua strategies of the Indicore platform (need Node.js): `--platform indicore_lua --worker
 .../run_indicore.py -- --quotes <folder with bid and ask minutes> --indicators <folder with Lua indicators> --markets EURUSD,XAUUSD
---timeframes own,H1 --trades`. thinkScript (thinkorswim): `--platform thinkscript --worker .../run_thinkscript.py -- --bars <folder>
+--timeframes own,H1 --trades`. Catalyst (coins): `--platform catalyst --worker .../run_catalyst.py -- --bars <folder>,<folder>
+--start 2025-01-01 --end 2026-12-01 --time-limit 300 --trades`. thinkScript (thinkorswim): `--platform thinkscript --worker .../run_thinkscript.py -- --bars <folder>
 --volume-bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,4h,1d --trades`; its test `tests/PythonShims/test_thinkscript.py` reckons every
 function, study and order rule again in plain Python.
 

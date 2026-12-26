@@ -35,6 +35,7 @@ from __future__ import annotations
 import builtins
 import importlib
 import re
+import sys
 import time
 import types
 import warnings
@@ -237,6 +238,13 @@ def _index_sets(name: str, how: str):
     setattr(pd.Index, name, call)
 
 
+def _by_axis(real):
+    def call(self, *args, **kwargs):
+        return real(self, axis=args[0], **kwargs) if args else real(self, **kwargs)
+    call._ql = True
+    return call
+
+
 def old_pandas(text: str) -> list:
     """[OLD-PANDAS] what pandas dropped between 0.17 and 1.0, only the names the source calls: a column may bear the same name"""
     added = []
@@ -259,6 +267,10 @@ def old_pandas(text: str) -> list:
     add(pd, "TimeSeries", pd.Series, r"\bTimeSeries\b")
     add(pd.DataFrame, "from_items", classmethod(lambda cls, items, columns=None, orient="columns": cls(
         dict(items), columns=columns) if orient == "columns" else cls.from_dict(dict(items), orient, columns=columns)), r"\.from_items\(")
+    for name in ("any", "all"):                                          # table.any(1)
+        if re.search(rf"\.{name}\(\s*[01]\s*[,)]", text) and not hasattr(getattr(pd.DataFrame, name), "_ql"):
+            setattr(pd.DataFrame, name, _by_axis(getattr(pd.DataFrame, name)))
+            added.append(f"DataFrame.{name}(axis)")
     if ".index" in text and re.search(r"[)a-z] [|&] [(a-z]", text):      # longs.index | shorts.index was the union of both
         for name, how in (("__or__", "union"), ("__and__", "intersection")):
             _index_sets(name, how)
@@ -269,6 +281,14 @@ def old_pandas(text: str) -> list:
     for name, how in (("ewma", "mean"), ("ewmstd", "std"), ("ewmvar", "var"), ("ewmvol", "std")):
         add(pd, name, _ewm(how), r"\b" + name)
     return added
+
+
+_set_printoptions = np.set_printoptions
+
+
+def _print_options(precision=None, threshold=None, *args, **kwargs):
+    """numpy.set_printoptions(threshold=nan) once meant: print every number"""
+    return _set_printoptions(precision, sys.maxsize if threshold is not None and threshold != threshold else threshold, *args, **kwargs)
 
 
 def install(text: str = "") -> list:
@@ -285,6 +305,7 @@ def install(text: str = "") -> list:
     if not hasattr(time, "clock"):
         time.clock = time.perf_counter
         added.append("time.clock")
+    np.set_printoptions = _print_options
     for old, names in MOVED_NAMES.items():
         if not old.startswith("pandas.") and old not in text:
             continue
