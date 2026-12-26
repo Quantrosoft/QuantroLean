@@ -565,7 +565,9 @@ Zenbot the same with `--platform zenbot --worker .../run_zenbot.py` and `--timef
 --worker .../run_fmz_python.py`. MotiveWave (needs a JDK 17 to 23): `--platform motivewave --worker .../run_motivewave.py --
 --bars <folder> --data <folder of the repositories' Java files> --markets NAS100,XAUUSD --timeframes 15m,1h --trades` (minute bars). JForex (the
 same JDK): `--platform jforex --worker .../run_jforex.py -- --quotes <folder with bid and ask minutes> --data <folder of the repositories' Java
-files> --markets OWN --trades`.
+files> --markets OWN --trades`. Lua strategies of the Indicore platform (need Node.js): `--platform indicore_lua --worker
+.../run_indicore.py -- --quotes <folder with bid and ask minutes> --indicators <folder with Lua indicators> --markets EURUSD,XAUUSD
+--timeframes own,H1 --trades`.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process

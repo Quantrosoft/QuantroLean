@@ -432,8 +432,23 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
 - `fmz_names.py` and `run_fmz_python.py`: the pages of the same collection whose source is Python, with the same exchanges, fills
   and arguments, on the clock and in the host of the MetaTrader programs (`simclock.py`, `run_mt5_python.py`); a program too slow
   for `--time-limit` takes longer steps from then on.
-- `jsrun.py` starts Node.js for the three JavaScript platforms.
+- `jsrun.py` starts Node.js for the JavaScript platforms and the Lua one.
 Tests: `tests/PythonShims/test_gekko.py`, `test_zenbot.py`, `test_fmz.py`, `test_fmz_python.py`.
+
+Lua strategies of the Indicore platform (FXCM Trading Station, Marketscope) run in the same Node.js, without a Lua of their own:
+- `lua.js` translates Lua 5.1 to JavaScript and holds its libraries. Every value nil can be is `undefined`, several results are a `Ret`,
+  objects of the platform derive from `Host`; an error names the line of the Lua file. `goto` is known for a label at the end of a block.
+- `indicore_streams.js`: dates (days since 30 December 1899 on the clock of New York, a trading day from 17:00), candles of any size,
+  streams and `mathex`. A stream answers 0 where nothing was written, an index below zero counts from the end (`NOW` is -1).
+- `indicore_indicators.js`: indicators written in Lua, with streams, candles or bars of their own, and those that came with the platform,
+  written here from their usual definitions. A stream tells the indicators that read it from where on it has changed.
+- `indicore_account.js`: markets, trades, orders and the trading tables. An order is carried out when the call that sent it has returned.
+- `indicore.js`: `core`, `core.host`, `terminal`, `helper.lua` and the run on bid and ask minutes.
+- `run_indicore.py` is the worker: `--indicators` names a folder with the Lua indicators the strategies ask for by name (of several with one
+  name the one is taken that fits the call), `--timeframes own,H1` the periods, `--markets` the instruments. The account, the leave to
+  trade and the instrument are filled in as a user would; everything else keeps the author's value. Drawings, mails and requests to the
+  net are accepted and dropped.
+Tests: `tests/PythonShims/test_indicore.py`.
 
 Java strategies run in a Java process of their own, started by a Python worker; `quantrolean_shims/java` holds that side. It needs a
 JDK 17 to 23 (`javac` compiles the strategy; those versions still have the security policy that keeps it from files, network and

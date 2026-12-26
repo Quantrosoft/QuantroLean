@@ -253,6 +253,11 @@ RULES = {
         "not": [rx(r"\babstract\s+class\s+\w+[^{]*\bIStrategy\b")],
         "kinds": [("framework", rx(r"\bIStrategy\b")), ("indicator", rx(r"\bimplements\s+[^{]*\bIIndicator\b")), ("library", rx(r"\bcom\.dukascopy\.api\b"))],
     },
+    "indicore_lua": {   # a strategy of the platform that sends orders; without them it only signals
+        "bot": [rx(r"^[ \t]*(local\s+)?function\s+(Prepare|Init)\s*\("), rx(r"\bstrategy\s*(:|\.parameters)"), rx(r"\bterminal\s*:\s*execute\s*\(")],
+        "not": [],
+        "kinds": [("signal", rx(r"\bstrategy\s*(:|\.parameters)")), ("indicator", rx(r"\bindicator\s*(:|\.parameters)"))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],

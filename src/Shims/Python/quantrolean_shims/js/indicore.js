@@ -1,0 +1,386 @@
+// MIT License
+//
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+'use strict';
+// node --experimental-permission --allow-fs-read=... --allow-fs-write=<run folder> indicore.js <job.json>
+//
+// Runs one Lua strategy of the Indicore platform (FXCM Trading Station / Marketscope) on the charts of the job and writes what it did
+// to job.out. The platform is written from its public documentation. The program has no network and no disk: requests are never
+// answered, mails and sounds go nowhere, alerts are counted.
+//
+// A minute is four prices, each with bid and ask: its open, the nearer extreme, the other one, its close. With each one the orders the
+// market passes are filled, the bars grow, due timers call, Update() runs, and what it ordered is carried out. An error in a call of the
+// program is counted and the run goes on ("errors"); the platform would have stopped the strategy.
+
+const fs = require('fs');
+const lua = require('./lua.js');
+const S = require('./indicore_streams.js');
+const I = require('./indicore_indicators.js');
+const { Account, open } = require('./indicore_account.js');
+
+const { Host, LuaError, Ret, Table, tostr } = lua;
+const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const none = () => {};
+const est = t => S.ole(t + S.newYork(t));
+
+class Quiet extends Host { constructor(name) { super(); this.kind = 'table'; this.name = name; } get(k) { return () => undefined; } set() {} }
+class Request extends Host { constructor() { super(); this.kind = 'http_request'; } }
+Request.prototype.L = { __proto__: null, setRequestHeader: none, setAgent: none, start: none, load: none, cancel: none, loading: () => false, success: () => false, successful: () => false, httpStatus: () => 0, response: () => '', responseHeader: () => undefined, responseHeaders: () => '' };
+class ValueMap extends Host { constructor() { super(); this.kind = 'valuemap'; this.map = new Map(); this.children = []; } get(k) { return this.map.get(k); } set(k, v) { if (v === undefined) this.map.delete(k); else this.map.set(k, v); } }
+ValueMap.prototype.L = { __proto__: null, append: (s, m) => { s.children.push(m); } };
+class Plain extends Host { constructor(kind, fields) { super(); this.kind = kind; this.fields = fields; } get(k) { return Object.hasOwn(this.fields, k) ? this.fields[k] : undefined; } }
+class Colors extends Host { get() { return 0; } }
+
+const text = b => { const s = b.toString('utf8'); return (s.includes('\ufffd') ? b.toString('latin1') : s).replace(/^\ufeff/, ''); };
+const chunks = new Map();
+function chunk(file, name) { let c = chunks.get(file); if (c === undefined) { const t = text(fs.readFileSync(file)); chunks.set(file, c = lua.compile(t, name)); c.text = t; } return c; }
+
+// ------------------------------------------------------------------------------------------------ core
+const FLAGS = ['PERIODS', 'ALLOW_TRADE', 'ACCOUNT', 'SOUND', 'EMAIL', 'INSTRUMENTS', 'INDICATOR', 'BIDASK', 'BARPERIODS', 'TRADE', 'ORDER', 'PRICE', 'DATE', 'DATETIME', 'DATE_OR_NULL', 'DATETIME_OR_NULL', 'LEVEL_STYLE', 'LINE_STYLE', 'ONLYINDICATORS', 'ONLYOSCILLATORS', 'STRATEGY', 'PERIODS_EDIT', 'BARPERIODS_EDIT'];
+const FLAG = Object.fromEntries(FLAGS.map((k, i) => ['FLAG_' + k, 1 << i]));
+const other = (s, i) => { if (typeof s === 'number') return s; if (!(s instanceof S.Stream)) throw new LuaError(`a stream is expected, not ${tostr(s)}`); return s.get(i); };
+const crossing = f => (a, b, p, q) => { if (q === undefined) q = p; return f(other(a, p - 1), other(b, q - 1), other(a, p), other(b, q)); };
+const over = (x, y, a, b) => x <= y && a > b, under = (x, y, a, b) => x >= y && a < b, overTouch = (x, y, a, b) => x < y && a >= b, underTouch = (x, y, a, b) => x > y && a <= b;
+let known = NaN, calendar = null;
+function dated(d) {
+  const t = S.local(d), day = Math.floor(t / 86400), r = t - day * 86400;
+  if (day !== known) { const w = new Date(t * 1000); known = day; calendar = [w.getUTCFullYear(), w.getUTCMonth() + 1, w.getUTCDate(), w.getUTCDay() + 1]; }
+  return { __proto__: null, year: calendar[0], month: calendar[1], day: calendar[2], hour: Math.floor(r / 3600), min: Math.floor(r % 3600 / 60), sec: r % 60, wday: calendar[3] };
+}
+class Moment extends Table {      // a date as a table; programs make one for every bar they look back over
+  constructor(f) { super(null); this.f = f; }
+  whole() { if (this.f !== null) { const f = this.f; this.f = null; for (const k in f) super.set(k, f[k]); } return this; }
+  get(k) { return this.f !== null ? this.f[k] : super.get(k); }
+  set(k, v) { this.whole(); super.set(k, v); }
+  keys() { this.whole(); return super.keys(); }
+}
+const two = x => String(x).padStart(2, '0');
+function findDate(s, d, precise) {
+  let a = 0, b = s.n;
+  while (a < b) { const m = (a + b) >> 1; if (s.date(m) <= d + 1e-9) a = m + 1; else b = m; }
+  return a === 0 ? -1 : precise && Math.abs(s.date(a - 1) - d) > 1e-6 ? -1 : a - 1;
+}
+const span = (a, b) => new Table(null, ['from', a, 'to', b]);
+const CORE = {
+  __proto__: null, ...FLAG, Indicator: 1, Oscillator: 2, View: 3, Tick: 1, Bar: 2, Line: 1, Dot: 3, Signal: 1, Strategy: 2, Both: 3, UpdateNew: I.UPDATE.New, UpdateLast: I.UPDATE.Last, UpdateAll: I.UPDATE.All, ASYNC_REDRAW: 1,
+  LINE_NONE: 0, LINE_SOLID: 1, LINE_DASH: 2, LINE_DOT: 3, LINE_DASHDOT: 4, H_Left: 0, H_Center: 1, H_Right: 2, V_Top: 0, V_Center: 1, V_Bottom: 2, CR_LEFT: 0, CR_RIGHT: 1, CR_TOP: 0, CR_BOTTOM: 1, CR_CENTER: 2, CR_CHART: 3,
+  COLOR_BACKGROUND: 0, COLOR_CUSTOMLEVEL: 0, COLOR_DOWNCANDLE: 255, COLOR_UPCANDLE: 65280, COLOR_LABEL: 0, COLOR_LINE: 0, TZ_EST: 1, TZ_UTC: 2, TZ_GMT: 2, TZ_LOCAL: 3, TZ_TS: 4, TZ_SERVER: 5, TZ_FINANCIAL: 6, OWNER_UNKNOWN: 0, OWNER_MAIN_AREA: 1, OWNER_ADDITIONAL_AREA: 2, OWNER_INTERNAL: 3,
+  rgb: (r, g, b) => r + 256 * g + 65536 * b, colors: () => new Colors(), valuemap: () => new ValueMap(), app_path: () => 'C:', version: () => '3.4', requires: () => true,
+  crosses: crossing((x, y, a, b) => over(x, y, a, b) || under(x, y, a, b)), crossesOver: crossing(over), crossesUnder: crossing(under), touches: crossing((x, y, a, b) => overTouch(x, y, a, b) || underTouch(x, y, a, b)), crossesOverOrTouch: crossing(overTouch), crossesUnderOrTouch: crossing(underTouch),
+  dateToTable: d => new Moment(dated(d)), tableToDate: t => { const g = k => t.get(k) || 0; return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('min'), g('sec')) / 86400000 + 25569; },
+  formatDate: d => { const x = dated(d); return `${two(x.day)}/${two(x.month)}/${x.year} ${two(x.hour)}:${two(x.min)}:${two(x.sec)}`; }, date: (y, m, d) => Date.UTC(y, m - 1, d) / 86400000 + 25569, datetime: (y, m, d, h, n, s) => Date.UTC(y, m - 1, d, h, n, s) / 86400000 + 25569,
+  getcandle(tf, d, day = -7, week = 0) { const x = S.candle(tf, S.local(d), day, week); return new Ret([S.ole(x[0]), S.ole(x[1])]); }, findDate, range: span, rangeTo: (p, n) => span(p - n + 1, p), rangeFrom: (p, n) => span(p, p + n - 1),
+  isnontrading(d, day = -7) { const at = S.local(d); if (!S.closed(at - (day + 7) * 3600)) return new Ret([false, undefined]); let x = at; while (S.closed(x - 3600)) x -= 3600; return new Ret([true, S.ole(x)]); },
+  parseCsv(s, sep = ',') { const p = tostr(s).split(sep), t = new Table(); p.forEach((x, i) => t.set(i, x)); return new Ret([t, p.length]); }, makeHttpLoader: () => new Request(), drawLine: none, eraseStream: none, makeArray: n => { const t = new Table(); for (let i = 0; i <= (n || 0); i++) t.set(i, 0); return t; },
+  max: S.MATHEX.max, min: S.MATHEX.min, minmax: S.MATHEX.minmax, avg: S.MATHEX.avg, sum: S.MATHEX.sum, stdev: S.MATHEX.stdev, lwma: S.MATHEX.lwma, lreg: S.MATHEX.lreg, devsq: S.MATHEX.devsq, meandev: S.MATHEX.meandev,
+};
+
+const ZONES = { 1: 0, 3: 0, 4: 0, 5: 0, 6: 7 * 3600 };
+function converted(from, to, d) {
+  if (typeof d !== 'number') throw new LuaError('a date is expected');
+  if (from === to) return d;
+  const t = from === 2 ? Math.round((d - 25569) * 86400) : S.utcOf(S.local(d) - (ZONES[from] || 0));
+  return to === 2 ? t / 86400 + 25569 : S.ole(t + S.newYork(t) + (ZONES[to] || 0));
+}
+
+class Core extends Host { constructor(world, owner, source) { super(); this.kind = 'table'; this.fields = new Map([['host', new Platform(world, owner)], ['indicators', new Shelf(world, source)], ['strategys', new Quiet('strategys')], ['strategies', new Quiet('strategies')]]); } get(k) { const v = this.fields.get(k); return v !== undefined ? v : CORE[k]; } set(k, v) { this.fields.set(k, v); } }
+
+class Shelf extends Host { constructor(world, source) { super(); this.kind = 'indicators'; this.world = world; this.source = source; } }      // core.indicators, as the program with this source sees it
+Shelf.prototype.L = {
+  __proto__: null, findIndicator: (s, id) => s.world.profiles(id, s.source, [])[0],
+  create: (s, id, source, ...v) => {
+    const list = s.world.profiles(id, s.source, v);
+    let first = null;
+    if (!list.length) throw new LuaError(`indicator ${tostr(id)} is not installed`);
+    for (const f of list) {
+      let p = v[0];
+      if (!(p instanceof I.Params)) { p = f.first.copy(); v.forEach((x, i) => { const q = p.items[i]; if (x !== undefined && q !== undefined) q.value = numeric(q, x) ? +x : x; }); }
+      try { return f.make(source, p); } catch (e) { if (!(e instanceof LuaError)) throw e; first ||= e; }      // another version of it may do
+    }
+    throw first;
+  },
+};
+
+const numeric = (q, x) => typeof x === 'string' && (q.type === 'integer' || q.type === 'double') && x.trim() !== '' && Number.isFinite(+x);
+const KIND = { integer: 'number', double: 'number', color: 'number', date: 'number', boolean: 'boolean', string: 'string' };
+
+class Platform extends Host {      // core.host, as one program sees it
+  constructor(world, owner) { super(); this.kind = 'host'; this.world = world; this.owner = owner; }
+  get(k) { return k === 'Trading' ? this.trading ||= new Trading(this) : k === 'Window' ? new Plain('window', { CurrentPane: new Plain('pane', { Data: new Quiet('data') }) }) : k === 'ReferencePoints' ? new Quiet(k) : undefined; }
+}
+Platform.prototype.L = {
+  __proto__: null, findTable: (s, name) => open(name, s.world.book), version: () => 'Marketscope 3.4', trace: none,
+  execute: (s, what, ...a) => { const f = COMMANDS[tostr(what)]; if (f === undefined) { s.world.unknown[tostr(what)] = (s.world.unknown[tostr(what)] || 0) + 1; return undefined; } return f(s, ...a); },
+};
+class Trading extends Host { constructor(host) { super(); this.kind = 'trading'; this.host = host; } }
+Trading.prototype.L = { __proto__: null, getTradingProperty: (s, ...a) => COMMANDS.getTradingProperty(s.host, ...a) };
+
+function property(book, name, instrument) {
+  const m = instrument === undefined ? null : book.known(instrument);
+  if (name === 'baseUnitSize') return m === null ? 1000 : m.lot;
+  if (/^can/.test(name) || name === 'marketStatus') return true;
+  if (/^(MMR|EMR|LMR)$/.test(name)) return book.margin(m.load());
+  if (/^conditionalDistance/.test(name)) return 0;
+  return { maxQuantity: 5000, minQuantity: 1, UserName: 'user', SessionID: '1', isSimulation: true, ReportURL: '' }[name];
+}
+const later = (s, cookie, ...a) => { if (cookie !== undefined) s.world.answers.push([s.owner, cookie, true, ...a]); };
+const COMMANDS = {
+  __proto__: null,
+  getTradingProperty: (s, name, instrument) => property(s.world.book, tostr(name), instrument), getServerTime: s => est(s.world.book.time), convertTime: (s, a, b, d) => converted(a, b, d), isTableFilled: () => true, isReadyForTrade: () => true, getTradingDayOffset: () => -7, getTradingWeekOffset: () => 0,
+  setTimer: (s, cookie, seconds) => s.world.timer(s.owner, cookie, seconds), killTimer: (s, id) => { s.world.timers = s.world.timers.filter(t => t.id !== id); }, subscribeTradeEvents: (s, cookie, table) => { s.world.listeners.push([s.owner, cookie, tostr(table)]); s.world.offers ||= tostr(table) === 'offers'; }, unsubscribeTradeEvents: (s, cookie) => { s.world.listeners = s.world.listeners.filter(x => x[1] !== cookie || x[0] !== s.owner); },
+  getHistory(s, cookie, instrument, tf, since, until, bid) { const m = s.world.book.known(instrument); later(s, cookie); return m.series(tostr(tf), bid !== false, 300, since || 0); },
+  getHistory1(s, cookie, instrument, tf, count, until, bid) { const m = s.world.book.known(instrument); later(s, cookie); return m.series(tostr(tf), bid !== false, Math.max(1, count || 300)); },
+  getSyncHistory(s, instrument, tf, bid, more, done, started) { const m = s.world.book.known(instrument); if (typeof done === 'number') later(s, done); return m.series(tostr(tf), bid !== false, 300 + (more || 0)); },
+  getBidPrice: s => s.world.main.live[0], getAskPrice: s => s.world.main.live[1], stop: s => { s.world.ended = true; }, prompt: none, getProperty: () => undefined, calculateDate: (s, stream, i) => stream.date(i), calculatePositionOfDate: (s, d) => findDate(s.world.main.live[0], d, false), getIndicatorOwner: () => 1, extendHistory: none,
+};
+for (const k of ['addCommand', 'setStatus', 'drawLine', 'drawLabel', 'drawLabel1', 'removeLine', 'removeLabel', 'removeAll', 'createFont', 'deleteFont', 'attachOuputToChart', 'attachTextToChart', 'addCommandChart']) COMMANDS[k] = none;
+
+class Terminal extends Host { constructor(world, owner) { super(); this.kind = 'terminal'; this.world = world; this.owner = owner; } }
+const told = (s, message) => { const w = s.world; w.alerts++; if (w.said.length < 5) w.said.push(tostr(message).slice(0, 120)); };
+Terminal.prototype.L = { __proto__: null, alertMessage: (s, instrument, price, message) => told(s, message), alertSound: none, alertEmail: none, execute: (s, cookie, map) => map instanceof ValueMap ? s.world.book.send(cookie, map, s.owner) : new Ret([false, 'a valuemap is expected']) };
+
+const LIBRARIES = {      // require(name) leaves a table of that name
+  http_lua: () => new Plain('table', { createRequest: () => new Request(), toBase64: x => x, fromBase64: x => x, md2: x => x, toHex: x => x }),
+  storagedb: world => new Plain('table', { get_db: name => { const k = tostr(name), d = world.stores[k] ||= new Map(), p = new Plain('db', {}); p.L = { __proto__: null, get: (q, n, first) => d.has(tostr(n)) ? d.get(tostr(n)) : first, put: (q, n, v) => { d.set(tostr(n), tostr(v)); } }; return p; } }),
+};
+const WIN32 = new Plain('table', {
+  formatNumber: (n, group, digits) => { const s = Number(n).toFixed(Math.max(0, digits || 0)); return group === true ? s.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : s; }, tickCount: () => 0, hfTickCount: () => 0, fileAttributes: () => undefined, files: () => () => undefined,
+  formatDate: d => CORE.formatDate(d), tempFolder: () => 'C:', getRegistry: () => undefined, currentTimeUTC: () => 25569, currentTimeLocal: () => 25569, getCurrentTimeZone: () => 'EST',
+});
+const MATH2D = new Plain('table', {
+  lineEquation: (x1, y1, x2, y2) => { const a = (y2 - y1) / (x2 - x1); return new Ret([a, y1 - a * x1]); },
+});
+const MATHEX = lua.library(S.MATHEX);
+
+// ------------------------------------------------------------------------------------------------ one run
+class World {
+  constructor(chart) {
+    this.book = new Account({ ...job, ...chart }, job.markets);
+    this.chart = chart;
+    Object.assign(this, { quotes: 0, offers: false, timers: [], timerIds: 0, listeners: [], answers: [], alerts: 0, said: [], unknown: {}, stores: {}, ended: false, errors: 0, first: null, missing: new Set(), used: new Set(), helpers: new Set(), byFile: new Map() });
+    this.main = this.book.market(chart.market).load();
+  }
+  environment(owner, source) {
+    const env = new lua.Env();
+    const core = new Core(this, owner, source);
+    core.set('now', () => est(this.book.time));
+    for (const [k, v] of [['core', core], ['mathex', MATHEX], ['NOW', -1], ['win32', WIN32], ['math2d', MATH2D], ['terminal', new Terminal(this, owner)], ['resources', RESOURCES], ['interop', INTEROP], ['os', this.system()], ['io', this.disk()], ['debug', new Quiet('debug')], ['package', new Plain('table', { path: '', cpath: '', loaded: new Table() })]]) env.set(k, v);
+    env.set('require', name => { const k = tostr(name); if (!Object.hasOwn(LIBRARIES, k)) { this.missing.add(k); throw new LuaError(`module '${k}' not found`); } const t = LIBRARIES[k](this); env.set(k, t); return t; });
+    env.set('dofile', path => this.dofile(tostr(path), env, owner));
+    env.set('loadstring', source => { try { const c = lua.compile(tostr(source), 'string'); return () => c(env); } catch (e) { return new Ret([undefined, lua.caught(e)]); } });
+    return env;
+  }
+  system() {
+    const now = () => est(this.book.time);
+    return lua.library({ time: t => t instanceof Table ? Math.round((CORE.tableToDate(t) - 25569) * 86400) : Math.round((now() - 25569) * 86400), clock: () => this.quotes / 1000, getenv: () => undefined, execute: () => undefined, remove: none, rename: none, tmpname: () => 'tmp', difftime: (a, b) => a - b,
+      date: (f, t) => { const x = dated(t === undefined ? now() : t / 86400 + 25569); if (/^!?\*t/.test(f || '')) return new Moment(x); return (f || '%c').replace(/%(.)/g, (q, k) => ({ Y: x.year, m: two(x.month), d: two(x.day), H: two(x.hour), M: two(x.min), S: two(x.sec), c: CORE.formatDate(t === undefined ? now() : t / 86400 + 25569), '%': '%' })[k] ?? ''); } });
+  }
+  disk() {      // no file is there; what is written is forgotten
+    const file = new Quiet('file');
+    file.kind = 'file';
+    file.L = { __proto__: null, write: f => f, close: () => true, read: () => undefined, lines: () => () => undefined, flush: none, seek: () => 0, setvbuf: none };
+    return lua.library({ open: (name, mode) => /[wa]/.test(mode || 'r') ? file : new Ret([undefined, `${tostr(name)}: No such file or directory`]), close: none, write: none, read: () => undefined, lines: name => { throw new LuaError(`${tostr(name)}: No such file or directory`); }, output: () => file, stdout: file, stderr: file });
+  }
+  dofile(path, env, owner) {
+    const name = path.split(/[\\/]/).pop();
+    if (/^helper(alert)?\.lua$/i.test(name)) { helper(this, env, owner); return undefined; }
+    const f = Object.hasOwn(job.modules, name.toLowerCase()) ? job.modules[name.toLowerCase()] : undefined;
+    if (f === undefined) { this.missing.add(name); throw new LuaError(`cannot open ${path}`); }
+    return chunk(f, name)(env);
+  }
+  /** the indicators of that name, the one first that fits best what the program with this source wants of it */
+  profiles(name, source, args) {
+    const id = tostr(name).toUpperCase(), files = Object.hasOwn(job.indicators, id) ? job.indicators[id] : [];
+    if (!files.length) {
+      if (I.OWN[id] === undefined) { this.missing.add(id); return []; }
+      if (!this.byFile.has(id)) this.byFile.set(id, new I.Profile(this, id));
+      return [this.byFile.get(id)];
+    }
+    this.used.add(id);
+    const list = [];
+    let first = null;
+    for (const file of files) {
+      if (!this.byFile.has(file)) try { this.byFile.set(file, new I.Profile(this, id, chunk(file, id))); } catch (e) { if (!(e instanceof LuaError)) throw e; first ||= e; continue; }
+      list.push(this.byFile.get(file));
+    }
+    if (!list.length) throw first;
+    if (list.length === 1) return list;
+    const has = w => new RegExp(`\\b${w}\\b`).test(source || ''), rank = new Map();
+    for (const f of list) {
+      const wrong = args[0] instanceof I.Params ? args[0].items.filter(p => !f.first.by.has(p.id)).length : args.filter((x, i) => { const q = f.first.items[i]; return x !== undefined && (q === undefined || typeof x !== KIND[q.type] && !numeric(q, x)); }).length;
+      const outs = [...new Set([...f.chunk.text.matchAll(/addStream\s*\(\s*"(\w+)"/g)].map(m => m[1]))], ids = f.first.items.filter(p => p.type !== 'color' && !/width|style/i.test(p.id) && /^\w+$/.test(p.id));
+      rank.set(f, [wrong, -outs.filter(k => new RegExp(`\\.${k}\\b`).test(source || '')).length, -ids.filter(p => has(p.id)).length / Math.max(1, ids.length)]);
+    }
+    return list.sort((a, b) => { const p = rank.get(a), q = rank.get(b); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+  }
+  timer(owner, cookie, seconds) { const id = ++this.timerIds, every = Math.max(1, seconds || 1); this.timers.push({ id, owner, cookie, every, next: this.book.time + every }); return id; }
+  fail(e) {
+    if (e && e.stops) throw e;
+    const m = e instanceof LuaError ? lua.where(e) + tostr(e.value) : e instanceof RangeError ? lua.caught(e) : String(e && e.stack || e).split('\n').slice(0, 3).join(' | ');
+    this.errors++;
+    if (this.first === null) this.first = { msg: m.slice(0, 400), at: new Date(this.book.time * 1000).toISOString().slice(0, 16), layer: !(e instanceof LuaError) };
+  }
+  call(f, ...a) { try { f(...a); } catch (e) { this.fail(e); } }
+  hear(owner, ...a) {      // the answer to one program, or an event for all that listen: [table, ids...]
+    if (owner !== null) { if (owner === this.strategy) this.answer(...a); else this.call(() => owner.told(...a)); return; }
+    for (const [who, cookie, table] of [...this.listeners]) if (table === a[0]) { if (who === this.strategy) this.answer(cookie, true, ...a.slice(1)); else this.call(() => who.told(cookie, true, ...a.slice(1))); }
+  }
+  answer(...a) { const f = this.env.get('AsyncOperationFinished'); if (typeof f === 'function') this.call(f, ...a); }
+  settle() {
+    while (this.answers.length) { const [owner, ...a] = this.answers.shift(); this.hear(owner, ...a); }
+    if (this.book.queue.length || this.book.events.length) this.book.work((...a) => this.hear(...a));
+  }
+}
+const RESOURCES = new Plain('resources', {}), INTEROP = new Plain('interop', {});
+RESOURCES.L = { __proto__: null, get: (s, k) => tostr(k) };
+INTEROP.L = { __proto__: null, instance: () => undefined, isalive: () => false, size: () => 0 };
+
+/** what helper.lua of the platform does, as the documentation tells: histories by number, ExtUpdate() for each bar that closed */
+function helper(world, env, owner) {
+  const subs = [], fn = k => { const f = env.get(k); return typeof f === 'function' ? f : null; };
+  let title = '', show = true;
+  const subscribe = (id, instrument, tf, count, bid, kind) => {
+    const m = instrument === undefined || instrument === '' ? world.main : world.book.known(instrument), t = tostr(tf).toLowerCase() === 't1' ? 't1' : tostr(tf);
+    if (t === 't1') { m.load(); const s = m.live[bid === false ? 1 : 0]; subs.push({ id, s, bars: null }); return s; }
+    const s = m.series(t, bid !== false, count), k = tostr(kind === undefined ? 'bar' : kind);
+    const out = k === 'bar' || k === 'tick' ? s : s.get(k);
+    if (out === undefined) throw new LuaError(`unknown kind of prices '${k}'`);
+    subs.push({ id, s: out, bars: s.bars, n: s.n });
+    return out;
+  };
+  env.set('ExtSubscribe', (id, instrument, tf, bid, kind) => subscribe(id, instrument, tf, 300, bid, kind));
+  env.set('ExtSubscribe1', (id, instrument, tf, count, bid, kind) => subscribe(id, instrument, tf, Math.max(1, count || 300), bid, kind));
+  env.set('Update', () => {
+    const f = fn('ExtUpdate');
+    if (f === null) return;
+    for (const q of subs) {
+      if (q.bars === null) { if (q.s.n > 0) f(q.id, q.s, q.s.n - 1); } else if (q.bars.n !== q.n) { q.n = q.bars.n; if (q.n > 1) f(q.id, q.s, q.n - 2); }
+    }
+  });
+  env.set('AsyncOperationFinished', (...a) => { const f = fn('ExtAsyncOperationFinished'); return f === null ? undefined : f(...a); });
+  env.set('ExtSetupSignal', (t, on) => { title = tostr(t === undefined ? '' : t); show = on !== false; });
+  env.set('ExtSetupSignalMail', none);
+  env.set('ExtSignal', (s, p, message) => { if (show) told({ world }, `${title}${tostr(message)}`); });
+  env.set('ExtTrace', none);
+}
+
+class Me extends Host {      // `instance` of a strategy
+  constructor(world, params) { super(); this.kind = 'instance'; this.world = world; this.params = params; this.own = new Map(); this.title = ''; }
+  get(k) { return k === 'bid' ? this.world.main.live[0] : k === 'ask' ? this.world.main.live[1] : k === 'parameters' ? this.params : this.own.get(k); }
+  set(k, v) { this.own.set(k, v); }
+}
+Me.prototype.L = { __proto__: null, name: (s, t) => { if (t !== undefined) s.title = tostr(t); return s.title; } };
+class Mine extends Host { constructor(name) { super(); this.kind = 'profile'; this.title = name; this.first = new I.Params(); this.needs = 'tick'; } get(k) { return k === 'parameters' ? this.first : undefined; } }
+Mine.prototype.L = { __proto__: null, id: s => job.name.toUpperCase(), name: s => s.title, description: s => s.title, parameters: s => s.first.copy() };
+
+const SWITCH = /^(allow_?trad(e|ing)|can_?trade|(is)?(need)?auto_?trad(e|ing)|isneedautotrading|enable_?trad(e|ing)|trading_?(enabled|allowed)|use_?trading|do_?trad(e|ing))$/i;
+/** the values a user has to give before a strategy runs: the account, leave to trade, the market; then the periods and values of the job */
+function choose(params, chart, book) {
+  const settings = {}, frames = [];
+  for (const p of params.items) {
+    if (p.flag & FLAG.FLAG_ACCOUNT) p.value = book.name;
+    else if (p.type === 'boolean' && (p.flag & FLAG.FLAG_ALLOW_TRADE || SWITCH.test(p.id))) { if (p.value !== true) settings[p.id] = true; p.value = true; } else if (p.flag & FLAG.FLAG_INSTRUMENTS) { const m = book.market(p.value); p.value = m === undefined ? book.market(chart.market).instrument : m.instrument; } else if (p.flag & (FLAG.FLAG_PERIODS | FLAG.FLAG_BARPERIODS | FLAG.FLAG_PERIODS_EDIT | FLAG.FLAG_BARPERIODS_EDIT)) frames.push(p);
+    if (p.type === 'string' && p.value === undefined) p.value = '';
+  }
+  const own = frames.map(p => p.value);
+  if (chart.timeframe && frames.length) {      // the smallest of its periods becomes the one asked for, the others keep their distance
+    const steps = ['m1', 'm5', 'm15', 'm30', 'H1', 'H4', 'D1', 'W1'], size = tf => { try { return S.frameSeconds(tostr(tf)); } catch (e) { return NaN; } }, least = Math.min(...own.map(size).filter(x => x > 1));
+    for (const p of frames) { const x = size(p.value); if (!(x > 1)) continue; const want = S.frameSeconds(chart.timeframe) * x / least; p.value = steps.reduce((a, b) => Math.abs(Math.log(size(b) / want)) < Math.abs(Math.log(size(a) / want)) ? b : a); }
+  }
+  for (const [k, v] of Object.entries(job.set || {})) { const p = params.by.get(k); if (p !== undefined) p.value = p.type === 'boolean' ? /^(true|yes|1)$/i.test(v) : p.type === 'string' ? v : Number(v); }
+  return { settings, periods: Object.fromEntries(frames.map(p => [p.id, p.value])), own: frames.map(p => p.first) };
+}
+
+function run(chart, deadline) {
+  const world = new World(chart), book = world.book, file = chunk(job.file, job.name), out = { market: chart.market };
+  const describe = world.environment(null), mine = new Mine(job.name), about = new I.Description(mine);
+  describe.set('strategy', about);
+  describe.set('indicator', about);
+  describe.set('profile', mine);
+  file(describe);
+  const init = describe.get('Init');
+  if (typeof init !== 'function') return { ...out, no_strategy: true, error: { type: 'no Init()' } };
+  init();
+  out.title = mine.title;
+  const params = mine.first.copy(), chosen = choose(params, chart, book);
+  Object.assign(out, chosen);
+  params.custom = id => { const p = world.profiles(id, file.text, [])[0]; return p === undefined ? undefined : p.first.copy(); };
+  const owner = world.strategy = { told: none }, env = world.env = world.environment(owner, file.text), me = new Me(world, params);
+  env.set('instance', me);
+  env.set('profile', mine);
+  file(env);
+  try {
+    const prepare = env.get('Prepare');
+    if (typeof prepare !== 'function') return { ...out, no_strategy: true, error: { type: 'no Prepare()' } };
+    prepare(false);
+  } catch (e) {
+    if (e && e.stops) throw e;
+    world.fail(e);
+    return { ...out, error: { type: world.missing.size ? 'missing' : 'Prepare', msg: world.first.msg, layer: world.first.layer }, missing: [...world.missing] };
+  }
+  const update = env.get('Update'), main = world.main, n = main.t.length, markets = [...book.markets.values()];
+  if (typeof update !== 'function') return { ...out, no_strategy: true, error: { type: 'no Update()' } };
+  world.settle();
+  const from = main.i;
+  let bad = 0;
+  for (; main.i < n && !world.ended; main.i++) {
+    const t = main.t[main.i];
+    for (const m of markets) if (m !== main && m.t !== null) while (m.i < m.t.length && m.t[m.i] < t) { for (let k = 0; k < 4; k++) m.quote(k, false); m.i++; }
+    for (let k = 0; k < 4; k++) {
+      world.quotes++;
+      for (const m of markets) if (m !== main && m.t !== null && m.i < m.t.length && m.t[m.i] === t) { m.quote(k, false); if (k === 3) m.i++; }
+      main.quote(k, true);
+      book.time = main.when;
+      if (book.trades.length || book.rows.length) book.watch();
+      if (book.events.length || world.answers.length) world.settle();
+      if (world.offers) for (const m of markets) if (m.t !== null && m.when === main.when) world.hear(null, 'offers', m.id);
+      if (world.timers.length) for (const q of [...world.timers]) if (book.time >= q.next && world.timers.includes(q)) { q.next = book.time + q.every; world.hear(q.owner, q.cookie, true); }
+      const errors = world.errors;
+      world.call(update);
+      bad = world.errors > errors ? bad + 1 : 0;
+      if (book.queue.length || book.events.length || world.answers.length) world.settle();
+    }
+    if (bad > 20000) { out.stopped_by_errors = true; break; }
+    if ((main.i & 1023) === 0 && Date.now() > deadline) { out.time_limit = true; break; }
+  }
+  out.minutes = main.i - from;
+  out.open_at_end = book.trades.length;
+  for (const t of [...book.trades]) book.close(t, t.lot, book.exit(t), 'end');
+  if (book.rows.length) book.watch();
+  const release = env.get('ReleaseInstance');
+  if (typeof release === 'function') world.call(release);
+  Object.assign(out, { trades: book.rows, net: Math.round((book.balance - book.deposit) * 1e4) / 1e4, equity_dd: Math.round(book.worst * 1e4) / 1e4, times: book.days, worth: book.worth, orders: book.sent, refused: book.refused, margin_cuts: book.cuts, alerts: world.alerts, said: world.said, errors: world.errors, first_error: world.first, indicators: [...world.used], missing: [...world.missing], unknown: world.unknown, stopped_itself: world.ended });
+  return out;
+}
+
+const noFunction = function () { throw new Error('not available'); };      // nothing the program holds leads to JavaScript's own Function
+for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) Object.defineProperty(Object.getPrototypeOf(f), 'constructor', { value: noFunction });
+
+const answer = { results: [] }, last = Date.now() + job.seconds * 1000;
+job.charts.forEach((chart, i) => {
+  let r;
+  try { r = run(chart, Date.now() + (last - Date.now()) / (job.charts.length - i)); } catch (e) {
+    r = { market: chart.market, error: { type: e instanceof LuaError ? e.syntax ? 'syntax' : 'LuaError' : e && e.stops ? 'limit' : 'layer', msg: (e instanceof LuaError ? tostr(e.syntax ? e.message : lua.caught(e)) : String(e && e.stack || e)).slice(0, 600) } };
+  }
+  r.timeframe = chart.timeframe || 'own';
+  answer.results.push(r);
+});
+fs.writeFileSync(job.out, JSON.stringify(answer));

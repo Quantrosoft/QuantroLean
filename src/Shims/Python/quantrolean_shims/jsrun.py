@@ -54,12 +54,12 @@ def columns(frame, path: str) -> dict:
     return {"file": path, "n": len(frame)}
 
 
-def call(job: dict, run_dir: Path, seconds: float, notes: dict) -> dict:
-    """what js/host.js wrote for the job, or {"error": ...}; a start that Node refused by mistake is noted and tried again"""
+def call(job: dict, run_dir: Path, seconds: float, notes: dict, host: str = "host.js", folders=()) -> dict:
+    """what js/<host> wrote for the job (it may read `folders` too), or {"error": ...}; a start that Node refused by mistake is noted and tried again"""
     out, written = run_dir / "host.json", run_dir / "job.json"
     out.unlink(missing_ok=True)
     written.write_text(json.dumps(job | {"out": str(out)}), encoding="utf-8")
-    command = [*node(), f"--allow-fs-read={JS}{os.sep}*", f"--allow-fs-read={run_dir}{os.sep}*", f"--allow-fs-write={run_dir}{os.sep}*", str(JS / "host.js"), str(written)]
+    command = [*node(), f"--allow-fs-read={JS}{os.sep}*", f"--allow-fs-read={run_dir}{os.sep}*", *(f"--allow-fs-read={f}{os.sep}*" for f in folders), f"--allow-fs-write={run_dir}{os.sep}*", str(JS / host), str(written)]
     env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "HOME")}
     try:
         for again in range(1, 7):
