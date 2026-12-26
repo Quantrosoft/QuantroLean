@@ -66,6 +66,27 @@ namespace NinjaTrader.Gui
       public CategoryOrderAttribute(Type resourceType, string category, int order) : this(category, order) { }
    }
 
+   [AttributeUsage(AttributeTargets.Class)]
+   public class CategoryDefaultExpandedAttribute : Attribute
+   {
+      public CategoryDefaultExpandedAttribute(bool expanded) { Expanded = expanded; }
+      public bool Expanded { get; }
+   }
+
+   public abstract class NotifyPropertyChangedBase : System.ComponentModel.INotifyPropertyChanged
+   {
+      public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+      protected virtual void OnPropertyChanged(string propertyName) =>
+         PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+      protected bool SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+      {
+         if (System.Collections.Generic.EqualityComparer<T>.Default.Equals(field, value)) return false;
+         field = value;
+         OnPropertyChanged(propertyName);
+         return true;
+      }
+   }
+
    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, AllowMultiple = true)]
    public class CategoryExpandedAttribute : Attribute
    {

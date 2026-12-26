@@ -37,14 +37,28 @@ namespace NinjaTrader.NinjaScript
          => Plots.Add(new NinjaTrader.NinjaScript.Indicators.Plot
             { Name = name ?? "", Brush = brush });
 
-      protected void AddPlot(NinjaTrader.Gui.Stroke stroke, PlotStyle style, string name)
+      protected void AddPlot(NinjaTrader.Gui.Stroke stroke, PlotStyle plotStyle, string name)
          => Plots.Add(new NinjaTrader.NinjaScript.Indicators.Plot
-            { Name = name ?? "", Brush = stroke?.Brush, PlotStyle = style,
+            { Name = name ?? "", Brush = stroke?.Brush, PlotStyle = plotStyle,
               Width = stroke != null ? (int)stroke.Width : 1 });
    }
 
    public abstract class StrategyBase : NinjaScriptBase
    {
+      /// <summary>The number of bars of the series in progress.</summary>
+      public int Count => BarsArray != null && BarsInProgress >= 0 && BarsInProgress < BarsArray.Length ? BarsArray[BarsInProgress].Count : 0;
+
+      /// <summary>The executions the strategy has been told of in this run.</summary>
+      public System.Collections.ObjectModel.Collection<NinjaTrader.Cbi.Execution> Executions { get; } = new System.Collections.ObjectModel.Collection<NinjaTrader.Cbi.Execution>();
+
+      public long Id { get; internal set; } = 1;
+
+      /// <summary>The days of history a chart would load for the strategy; a run has the period it is given.</summary>
+      public int DaysToLoad { get; set; } = 5;
+
+      /// <summary>The platform's trace of a strategy's orders (TraceOrders) goes here; this one writes none.</summary>
+      protected virtual void OnOrderTrace(System.DateTime timestamp, string message) { }
+
       // Account is on StrategyBase (not Strategy) so a strategy subclass can call
       // `base.Account` — the C# `base` keyword steps ONE level up the
       // inheritance chain (Strategy → StrategyRenderBase → StrategyBase).
@@ -69,10 +83,10 @@ namespace NinjaTrader.NinjaScript
          PlotSeries();
       }
 
-      protected void AddPlot(NinjaTrader.Gui.Stroke stroke, PlotStyle style, string name)
+      protected void AddPlot(NinjaTrader.Gui.Stroke stroke, PlotStyle plotStyle, string name)
       {
          Plots.Add(new NinjaTrader.NinjaScript.Indicators.Plot
-            { Name = name ?? "", Brush = stroke?.Brush, PlotStyle = style, Width = stroke != null ? (int)stroke.Width : 1 });
+            { Name = name ?? "", Brush = stroke?.Brush, PlotStyle = plotStyle, Width = stroke != null ? (int)stroke.Width : 1 });
          PlotSeries();
       }
 
@@ -143,6 +157,7 @@ namespace NinjaTrader.NinjaScript
             if (execution?.IsEntry == true) book.EntryExecution();
             book.ExecutionSeen(Account, execution);
          }
+         Executions.Add(execution);
          OnExecutionUpdate(execution, executionId, price, quantity, marketPosition, orderId, time);
          QuantroLean.NinjaShim.Hosting.ShimUiThread.Drain();   // [SCRIPT-DISPATCHER]
          if (book != null && this is Strategies.Strategy strategy)

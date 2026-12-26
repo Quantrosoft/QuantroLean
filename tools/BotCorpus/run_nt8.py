@@ -179,6 +179,10 @@ def run_class(cls: str, location: str, symbol: str, args, text: str) -> dict:
                        # bar's open jumps across fills at the open, not at its level
                        "bar-path-ticks": "true"},
     }
+    if args.volumetric:
+        # [ORDER-FLOW] a strategy (or a file it uses) that reads the bars type of the chart as volumetric is written for such a
+        # chart; one that adds a volumetric series of its own is not
+        corpus["parameters"]["volumetric-bars"] = "true"
     if args.real_ticks or args.all_quotes:
         # the ticks are recorded ones (real_lean_ticks.py), not bar paths: a tick at a whole minute is no bar open
         corpus["parameters"]["bar-path-ticks"] = "false"
@@ -335,6 +339,8 @@ def main():
     args.run_dir = str(rd)
     file = Path(args.file).resolve()
     text = file.read_text(encoding="utf-8-sig", errors="replace")
+    used = [text] + [p.read_text(encoding="utf-8-sig", errors="replace") for p in (sorted((Path(args.deps) / file.stem).rglob("*.cs")) if args.deps else [])]
+    args.volumetric = any("VolumetricBarsType" in x for x in used) and not any("AddVolumetric(" in x for x in used)
     symbol = "QQQ" if NASDAQ.search(text) else "SPY"
     args.contract = None
     if args.plan:   # [RUN-PLAN]

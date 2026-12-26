@@ -141,7 +141,7 @@ namespace QuantroLean.NinjaHost
                            bool limitQueue = false, bool quoteRowEvents = false,
                            SecurityExchangeHours sessionHours = null, bool unmanagedNet = false,
                            bool managedOrderRules = false, bool sessionBars = false,
-                           bool protectionAtFill = false)
+                           bool protectionAtFill = false, bool volumetricBars = false)
       {
          _algorithm = algorithm ?? throw new ArgumentNullException(nameof(algorithm));
          _security = security ?? throw new ArgumentNullException(nameof(security));
@@ -280,6 +280,7 @@ namespace QuantroLean.NinjaHost
          };
          if (bars.IsHosted) _runtime.AttachPrimaryHostedBars(_bars, bars.Type, bars.Value, _resetOnNewTradingDay);
          else _runtime.AttachPrimaryBars(_bars, bars.Span);
+         if (volumetricBars) _bars.MakeVolumetric(NinjaTrader.Data.VolumetricDeltaType.BidAsk, 1, 0);   // [ORDER-FLOW]
 
          _router = new LeanShimOrderRouter(algorithm, security.Symbol, _runtime, mirrorStrategyFills);
          if (mirrorStrategyFills)   // [MIRROR-FILLS]
@@ -318,7 +319,8 @@ namespace QuantroLean.NinjaHost
             + "market entries fill in the call in real time {25}, series with a period added before {26}, "
             + "Lean books the strategy's fill prices {27}, ticks are bar paths {28}, tick replay event order {29}, limit queue {30}, quote row events {31}, "
             + "pause rows to OnMarketData {32}, unmanaged orders net into one position {33}, "
-            + "managed order handling rules {34}, time bars of the session {35}, stop and target as set when the entry fills {36}",
+            + "managed order handling rules {34}, time bars of the session {35}, stop and target as set when the entry fills {36}, "
+            + "bars with their volume by price {37}",
             _strategy.GetType().Name, security.Symbol.Value, security.Type, spec.TickSize, spec.PointValue, bars,
             sessionEndMinute / 60, sessionEndMinute % 60, spec.SessionEndTimeZoneId,
             _strategy.IsUnmanaged ? "unmanaged" : "managed", fillAtNextTick, localBarTimes, verifyBars,
@@ -329,7 +331,7 @@ namespace QuantroLean.NinjaHost
             roundOrderPrices, fillEntriesInCall, duplicateSeries, mirrorStrategyFills, barPathTicks, tickReplayOrder, limitQueue, quoteRowEvents,
             _runtime.PauseQuotes, unmanagedNet, managedOrderRules,
             _runtime.SessionBeginMinuteOfDay is int first
-               ? string.Format(CultureInfo.InvariantCulture, "from {0:D2}:{1:D2}", first / 60, first % 60) : "False", protectionAtFill));
+               ? string.Format(CultureInfo.InvariantCulture, "from {0:D2}:{1:D2}", first / 60, first % 60) : "False", protectionAtFill, volumetricBars));
       }
 
       /// <summary>One Lean tick, with its time in UTC.</summary>

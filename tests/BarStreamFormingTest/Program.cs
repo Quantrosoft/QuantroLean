@@ -24,7 +24,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using NinjaTrader.Data;
+using NinjaTrader.Gui.Tools;
 using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.BarsTypes;
+using NinjaTrader.NinjaScript.Indicators;
 using NinjaTrader.NinjaScript.Strategies;
 using QuantroLean.NinjaShim;
 
@@ -202,6 +205,88 @@ internal static class Program
         }
     }
 
+    // [ORDER-FLOW] Notes the deltas of each closed bar, and at the end the volumes by price of its volumetric series.
+    private sealed class Flow : Strategy
+    {
+        internal readonly List<(double[] Session, double[] Bar, double UpDown, double Big)> Seen = new();
+        internal readonly bool Second;
+        internal VolumetricBarsType Volumetric;
+        private NinjaTrader.NinjaScript.Indicators.OrderFlowCumulativeDelta _session, _bar, _ticks, _big;
+        internal Flow(bool second) { Second = second; }
+        protected override void OnStateChange()
+        {
+            if (State == State.Configure && Second)
+                AddVolumetric(null, BarsPeriodType.Minute, 5, VolumetricDeltaType.BidAsk, 2);
+            if (State != State.DataLoaded) return;
+            _session = OrderFlowCumulativeDelta(CumulativeDeltaType.BidAsk, CumulativeDeltaPeriod.Session, 0);
+            _bar = OrderFlowCumulativeDelta(BarsArray[0], CumulativeDeltaType.BidAsk, CumulativeDeltaPeriod.Bar, 0);
+            _ticks = OrderFlowCumulativeDelta(CumulativeDeltaType.UpDownTick, CumulativeDeltaPeriod.Bar, 0);
+            _big = OrderFlowCumulativeDelta(CumulativeDeltaType.BidAsk, CumulativeDeltaPeriod.Bar, 5);
+        }
+        protected override void OnBarUpdate()
+        {
+            if (Second) Volumetric = BarsArray[1].BarsType as VolumetricBarsType;
+            if (BarsInProgress != 0 || State == State.Historical && IsFirstTickOfBar && Calculate != Calculate.OnBarClose) return;
+            _session.Update(BarsArray[0].Count - 1, 0);
+            Seen.Add((new[] { _session.DeltaOpen[0], _session.DeltaHigh[0], _session.DeltaLow[0], _session.DeltaClose[0] },
+                      new[] { _bar.DeltaOpen[0], _bar.DeltaHigh[0], _bar.DeltaLow[0], _bar.DeltaClose[0] }, _ticks.DeltaClose[0], _big.DeltaClose[0]));
+        }
+    }
+
+    private static void OrderFlowCases()
+    {
+        // bid 100, ask 100.25: bars of five minutes; the last one stands in the next session
+        var trades = new (DateTime At, double Px, int Lots)[]
+        {
+            (Ny(9, 10, 1), 100.25, 3), (Ny(9, 10, 2), 100.25, 4), (Ny(9, 10, 3), 100.00, 9), (Ny(9, 10, 4), 100.125, 50),
+            (Ny(9, 10, 6), 100.00, 2), (Ny(9, 10, 7), 100.50, 6), (Ny(9, 10, 8), 99.50, 1),
+            (Ny(9, 18, 1), 100.25, 5), (Ny(9, 18, 6), 100.25, 1),
+        };
+        foreach (var second in new[] { false, true })
+        {
+            var run = new ShimRuntime { SessionEndTimeZone = NewYork, SessionEndMinuteOfDay = 17 * 60, WriteLine = _ => { } };
+            var bot = new Flow(second);
+            run.Host(bot);
+            run.DriveLifecycle(bot, State.SetDefaults);
+            bot.BarsRequiredToTrade = 0;
+            var bars = Series(BarsPeriodType.Minute, 5, 18 * 60, 17 * 60);
+            bars.Instrument = new NinjaTrader.Cbi.Instrument { MasterInstrument = new NinjaTrader.Cbi.MasterInstrument { TickSize = 0.25 } };
+            run.AttachPrimaryBars(bars, TimeSpan.FromMinutes(5));
+            foreach (var s in new[] { State.Configure, State.DataLoaded, State.Historical, State.Transition, State.Realtime })
+                run.DriveLifecycle(bot, s);
+            foreach (var (at, px, lots) in trades)
+                run.PumpTick(new ShimTick { Ts = at, Price = px, Bid = 100, Ask = 100.25, Volume = lots });
+            var with = second ? " beside a volumetric series" : "";
+            bool Same(double[] a, params double[] b) => a.SequenceEqual(b);
+            Check("cumulative delta: three closed bars" + with, bot.Seen.Count == 3);
+            if (bot.Seen.Count != 3) return;
+            Check("cumulative delta of the bar: bought at the ask, sold at the bid, neither between" + with,
+                  Same(bot.Seen[0].Bar, 0, 7, -2, -2) && Same(bot.Seen[1].Bar, 0, 4, -2, 3) && Same(bot.Seen[2].Bar, 0, 5, 0, 5));
+            Check("cumulative delta of the session: goes on over the bars, new at 18:00" + with,
+                  Same(bot.Seen[0].Session, 0, 7, -2, -2) && Same(bot.Seen[1].Session, -2, 2, -4, 1) && Same(bot.Seen[2].Session, 0, 5, 0, 5));
+            Check("cumulative delta by up and down ticks: a trade at the price before goes with it" + with,
+                  bot.Seen[0].UpDown == -9 + 50 && bot.Seen[1].UpDown == -2 + 6 - 1 && bot.Seen[2].UpDown == 5);
+            Check("cumulative delta: smaller trades than the size filter do not count" + with, bot.Seen[0].Big == -9 && bot.Seen[1].Big == 6);
+            if (!second) continue;
+            Check("volumetric series: its bars type and period", bot.Volumetric != null && bot.BarsArray[1].BarsPeriod.BarsPeriodType == BarsPeriodType.Volumetric
+                  && bot.BarsArray[1].BarsPeriod.BaseBarsPeriodValue == 5 && bot.BarsArray[1].Count == 3);
+            var v = bot.Volumetric.Volumes;
+            Check("volumetric bar: volumes by price, two ticks to a level", v[0].GetAskVolumeForPrice(100.25) == 7 && v[0].GetAskVolumeForPrice(100) == 7
+                  && v[0].GetBidVolumeForPrice(100) == 9 && v[0].GetBidVolumeForPrice(99.5) == 0 && v[0].GetDeltaForPrice(100.25) == -2 && v[0].TotalVolume == 16
+                  && v[1].GetAskVolumeForPrice(100.5) == 6 && v[1].GetBidVolumeForPrice(99.5) == 1 && v[1].GetTotalVolumeForPrice(100) == 2);
+            Check("volumetric bar: delta, its extremes and the session's sum", v[0].BarDelta == -2 && v[0].MaxSeenDelta == 7 && v[0].MinSeenDelta == -2
+                  && v[1].BarDelta == 3 && v[1].CumulativeDelta == 1 && v[2].CumulativeDelta == 5 && v[0].GetDeltaPercent() == -12.5);
+            long most = v[1].GetMaximumVolume(null, out double at1), sold = v[1].GetMaximumVolume(false, out double at2);
+            Check("volumetric bar: the level of the largest volume", most == 6 && at1 == 100.5 && sold == 2 && at2 == 100
+                  && v[1].GetMaximumPositiveDelta() == 6 && v[1].GetMaximumNegativeDelta() == -2 && v[1].High == 100.5 && v[1].Low == 99.5);
+        }
+        var grid = new NinjaTrader.Cbi.MasterInstrument { TickSize = 0.1 };
+        Check("the tick at or below a price", grid.RoundDownToTickSize(100.19) == 100.1 && grid.RoundDownToTickSize(0.3) == 0.3 && grid.RoundDownToTickSize(100.1 + 0.2) == 100.3);
+        Check("a week from Monday to Sunday", new DateTime(2026, 12, 23, 9, 30, 0).StartOfWeek(DayOfWeek.Monday) == new DateTime(2026, 12, 21)
+              && new DateTime(2026, 12, 23, 9, 30, 0).EndOfWeek(DayOfWeek.Sunday) == new DateTime(2026, 12, 27)
+              && new DateTime(2026, 12, 27).StartOfWeek(DayOfWeek.Monday) == new DateTime(2026, 12, 21));
+    }
+
     private static void MoreSurfaceCases()
     {
         // two sessions, 18:00 to 17:00 New York, with bars before, in and after the regular hours of the stock market
@@ -324,6 +409,7 @@ internal static class Program
         SessionBarCases();
         TickCalculationCases();
         MoreSurfaceCases();
+        OrderFlowCases();
 
         Console.WriteLine(_fail == 0 ? "SUMMARY: all forming-bar checks passed" : "SUMMARY: " + _fail + " check(s) FAILED");
         return _fail == 0 ? 0 : 1;

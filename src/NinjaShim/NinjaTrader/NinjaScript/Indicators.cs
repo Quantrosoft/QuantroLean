@@ -70,6 +70,9 @@ namespace NinjaTrader.NinjaScript.Indicators
 
       // NT8 indicators do `Update()` to force a recomputation on the current bar.
       public void Update() => EnsureUpdated();
+      /// <summary>The platform's form that brings one series of the indicator up to a bar (scripts call it with the tick
+      /// series before they read a cumulative delta); here every series is up to date with the update.</summary>
+      public void Update(int idx, int bip) => EnsureUpdated();
 
       public override bool IsValidDataPoint(int barsAgo) { EnsureUpdated(); return base.IsValidDataPoint(barsAgo); }
       public override bool IsValidDataPointAt(int barIndex) { EnsureUpdated(); return base.IsValidDataPointAt(barIndex); }
@@ -560,6 +563,9 @@ namespace NinjaTrader.NinjaScript
    {
       [System.ThreadStatic] internal static int Current;
    }
+
+   /// <summary>The type the platform gives a strategy's Volume.</summary>
+   public class VolumeSeries : Series<double> { }
 
    public class Series<T> : ISeries<T>, IAdvanceableSeries, IAnchorableSeries
    {

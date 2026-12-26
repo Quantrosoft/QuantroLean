@@ -37,12 +37,29 @@ namespace NinjaTrader.NinjaScript
       public bool IsVisible { get; set; } = true;
       /// <summary>A line of the platform's log tab, from code without a script of its own: nobody reads it here.</summary>
       public static void Log(string message, NinjaTrader.Cbi.LogLevel logLevel) { }
+      /// <summary>The platform copies a script's settings with it when its dialogs open and close; a run has no dialogs and never calls it.</summary>
+      public virtual void CopyTo(NinjaScript ninjaScript) { }
+   }
+
+   /// <summary>The mark of a setting that CopyTo leaves out.</summary>
+   [AttributeUsage(AttributeTargets.All)]
+   public sealed class SkipOnCopyToAttribute : Attribute
+   {
+      public SkipOnCopyToAttribute(bool skipOnClone) { SkipOnCopyTo = skipOnClone; }
+      public bool SkipOnCopyTo { get; }
    }
 
    public partial class NinjaScriptBase
    {
       public System.Windows.Media.Brush CandleOutlineBrush { get; set; }
       public bool AreLinesConfigurable { get; set; } = true;
+
+      /// <summary>The median of the last values of a series.</summary>
+      public static double GetMedian(ISeries<double> series, int lookBackPeriod)
+      {
+         var last = Enumerable.Range(0, lookBackPeriod).Select(i => series[i]).OrderBy(v => v).ToArray();
+         return last.Length % 2 == 1 ? last[last.Length / 2] : (last[last.Length / 2 - 1] + last[last.Length / 2]) / 2;
+      }
    }
 
    /// <summary>The list of the accounts' names for a parameter of the property grid.</summary>
@@ -74,6 +91,25 @@ namespace NinjaTrader.NinjaScript.ChartStyles
 
 namespace NinjaTrader.Cbi
 {
+   /// <summary>The platform's connections, for code outside a strategy (inside one the strategy's own member has the name).</summary>
+   public static class Connection
+   {
+      public static NinjaTrader.Data.PlaybackConnectionInfo PlaybackConnection => Instrument.HostConnection;
+   }
+
+   public partial class Position
+   {
+      public System.Threading.Tasks.Task Close(string signalName = "") =>
+         throw new NotSupportedException("[SHIM] Position.Close: the exits of a strategy are ExitLong and ExitShort (managed) or its own orders. No fallback.");
+   }
+
+   public partial class Account
+   {
+      public const string BackTestAccountName = "Backtest", PlaybackAccountName = "Playback101", SimulationAccountName = "Sim101";
+      /// <summary>The clearing firm of a broker's account; the account of a run has none.</summary>
+      public string Fcm => "";
+   }
+
    public partial class Instrument
    {
       /// <summary>[DATA-CONNECTION] The connection the instrument's prices come from. The host publishes the playback
@@ -89,6 +125,14 @@ namespace NinjaTrader.Cbi
 
 namespace NinjaTrader.Gui.Tools
 {
+   /// <summary>The platform's extensions of a date (the class name is spelled as it is there): the last day of this name up to the
+   /// date, the next one from it on.</summary>
+   public static class DateTimeExtenstions
+   {
+      public static DateTime StartOfWeek(this DateTime dateTime, DayOfWeek startOfWeek) => dateTime.Date.AddDays(-((7 + (dateTime.DayOfWeek - startOfWeek)) % 7));
+      public static DateTime EndOfWeek(this DateTime dateTime, DayOfWeek endOfWeek) => dateTime.Date.AddDays((7 + (endOfWeek - dateTime.DayOfWeek)) % 7);
+   }
+
    /// <summary>The order quantity box of a chart panel. Nobody turns it: it keeps the value the script gives and tells
    /// the script's handler of a change, as the control does.</summary>
    public class QuantityUpDown : System.Windows.Controls.UserControl

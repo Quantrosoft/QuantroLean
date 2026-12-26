@@ -94,6 +94,8 @@ namespace QuantroLean.NinjaHost
    ///                      EnterShort call, as on the platform [FILL-IN-CALL]
    ///   duplicate-series   true/false, default false: AddDataSeries with a period added before (also the primary's) is a
    ///                      series of its own, as on the platform [DUPLICATE-SERIES]
+   ///   volumetric-bars    true/false, default false: the primary series also keeps the volume of its bars by price, as a
+   ///                      chart set to the platform's Volumetric bars does; as fine as the ticks of the run [ORDER-FLOW]
    ///   bar-path-ticks     true/false, default false: the ticks are the paths of 1-minute bars (tools/BotCorpus/
    ///                      lean_ticks.py: each bar's open at the minute's first millisecond); an order the open jumps
    ///                      across fills at the open [BAR-OPEN-FILL]
@@ -231,7 +233,8 @@ namespace QuantroLean.NinjaHost
             Flag("unmanaged-net", false),           // [UNMANAGED-NET]
             Flag("managed-order-rules", false),     // [MANAGED-ORDER-RULES]
             Flag("session-bars", false),            // [SESSION-BARS]
-            Flag("protection-at-fill", false));     // [PROTECTION-AT-FILL]
+            Flag("protection-at-fill", false),      // [PROTECTION-AT-FILL]
+            Flag("volumetric-bars", false));        // [ORDER-FLOW]
       }
 
       public override void OnData(Slice slice)

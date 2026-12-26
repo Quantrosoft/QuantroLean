@@ -77,12 +77,14 @@ namespace NinjaTrader.Data
       public int Count { get; internal set; }
       public int CurrentBar => Count - 1;
 
+      public string ToChartString() => (Instrument?.FullName ?? "") + " (" + BarsPeriod + ")";
+
       // OHLCV + Time series. The runtime appends to these on each closed bar.
       public Series<double> Open   { get; } = new Series<double>();
       public Series<double> High   { get; } = new Series<double>();
       public Series<double> Low    { get; } = new Series<double>();
       public Series<double> Close  { get; } = new Series<double>();
-      public Series<double> Volume { get; } = new Series<double>();
+      public VolumeSeries Volume { get; } = new VolumeSeries();
       public Series<DateTime> Time { get; } = new Series<DateTime>();
 
       internal bool FormingSlotMirrored;

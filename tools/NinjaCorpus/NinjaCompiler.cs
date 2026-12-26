@@ -51,7 +51,8 @@ namespace QuantroLean.Tools.NinjaCorpus
     /// <c>--deps</c>: a folder of .cs files from the corpus file's own repository (its indicators, enums, helper classes)
     /// that compile into the same assembly; one that does not compile, or declares a type twice, is left out (listed in
     /// <c>deps_dropped</c>), and they pass the same file sandbox and refusal rules as the corpus file: a refused one is left out
-    /// too when everything else compiles without it, else the corpus file is refused with it. The Draw methods of NinjaTrader's
+    /// too when everything else compiles without it, else the corpus file is refused with it. <c>deps_errors</c> lists the errors of the
+    /// files before the first of them is left out: what the later ones follow from. The Draw methods of NinjaTrader's
     /// stock drawing tools come in as generated stubs (see <c>DrawStubs</c>).
     ///
     /// [LOST-USING] A using directive of a namespace no file declares (an indicator package its author has installed) goes
@@ -130,6 +131,7 @@ namespace QuantroLean.Tools.NinjaCorpus
             string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
             var dropped = new List<string>();
             var depsDropped = new List<string>();
+            var depsErrors = new List<string>();
             CSharpCompilation Build() =>
                 ResourceLiterals(Compile(output, shim.Concat(stock.Values).Concat(deps.Values).Append(tree), references));
             var compilation = Build();
@@ -199,6 +201,9 @@ namespace QuantroLean.Tools.NinjaCorpus
                         .ToList();
                     if (bad.Count == 0)
                         break;
+                    if (round == 0 && depsErrors.Count == 0)
+                        depsErrors = bad.SelectMany(group => group.DistinctBy(d => d.Id + d.GetMessage()).Take(12).Select(d =>
+                            $"{DepName(group.Key)}:{d.Location.GetLineSpan().StartLinePosition.Line + 1} {d.Id} {d.GetMessage()}")).ToList();
                     foreach (var group in bad)
                     {
                         deps.Remove(group.Key);
@@ -306,6 +311,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                 ["stock_files"] = stock.Count,
                 ["deps"] = deps.Keys.Select(DepName).ToList(),
                 ["deps_dropped"] = depsDropped,
+                ["deps_errors"] = depsErrors,
                 ["usings_dropped"] = usingsDropped,
                 ["clashes"] = clashLog,
                 ["sandbox_io"] = sandboxed,

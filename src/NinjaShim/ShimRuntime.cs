@@ -2755,7 +2755,25 @@ namespace QuantroLean.NinjaShim
       internal void NotifyBarUpdateCalled(NinjaScriptBase ns) => BarUpdateCallCount++;
 
       // ---- Data subscriptions --------------------------------------------
-      public void AddDataSeries(string instrument, BarsPeriodType type, int value, MarketDataType mdt)
+      internal void CheckTradingHours(string name)
+      {
+         if (!string.IsNullOrEmpty(name) && name != TradingHoursName)
+            throw new NotSupportedException($"[SHIM] a series with the trading hours '{name}': every series of this run has those of the "
+               + $"chart, '{TradingHoursName}'. No fallback.");
+      }
+
+      /// <summary>[ORDER-FLOW] A volumetric series: a series of its base period, always one of its own, that keeps the volume of
+      /// its bars by price.</summary>
+      public void AddVolumetric(string instrument, BarsPeriodType type, int value, NinjaTrader.Data.VolumetricDeltaType deltaType,
+                                int ticksPerLevel, int sizeFilter, string tradingHoursName)
+      {
+         CheckTradingHours(tradingHoursName);
+         int before = _secondaries.Count;
+         AddDataSeries(instrument, type, value, MarketDataType.Last, true);
+         if (_secondaries.Count > before) _secondaries[_secondaries.Count - 1].bars.MakeVolumetric(deltaType, ticksPerLevel, sizeFilter);
+      }
+
+      public void AddDataSeries(string instrument, BarsPeriodType type, int value, MarketDataType mdt, bool ofItsOwn = false)
       {
          if (value <= 0) return;
          // [SERIES-MARKET-DATA-TYPE] every series is built from the trade (Last) data; before, a Bid or Ask series got
@@ -2834,7 +2852,7 @@ namespace QuantroLean.NinjaShim
 
          // [DUPLICATE-SERIES] a period added before is a series of its own only when the strategy adds it; an indicator
          // in its State.Configure that adds a period the run has uses that series [HOSTED-INDICATOR-SERIES]
-         if (!DuplicateSeries || _indiInConfigure != null)
+         if (!ofItsOwn && (!DuplicateSeries || _indiInConfigure != null))
          {
             if (_bars?.BarsPeriod != null &&
                 _bars.BarsPeriod.BarsPeriodType == type && _bars.BarsPeriod.Value == value)

@@ -37,7 +37,7 @@ namespace QuantroLean.NinjaShim
       private DateTime _sessionBegin, _sessionEnd;
       private DateTime _lastTickTs;
       private double   _o, _h, _l, _c;
-      private long     _vol, _askVol, _bidVol;
+      private long     _vol;
       private bool     _hasOpenBar;
 
       public bool EmulateFormingBar { get; set; }
@@ -179,6 +179,8 @@ namespace QuantroLean.NinjaShim
             _hostedType.DispatchDataPoint(_shadow, price, price, price, price,
                                           ts, volume, false, bid, ask);
             _hostedTickCount = _shadow.Count != before ? 1 : _hostedTickCount + 1;
+            _bars.FlowMoveTo(_shadow.Count - 1);   // [ORDER-FLOW] a trade that opens a bar belongs to it
+            _bars.FlowTrade(ts, price, bid, ask, volume);
 
             var se = _hostedType.SessionIterator?.ActualSessionEnd ?? default;
             if (se != _lastSessionEnd)
@@ -244,7 +246,7 @@ namespace QuantroLean.NinjaShim
             if (_l <= 0 || price < _l) _l = price;
             _c = price;
             _vol += volume;
-            Classify(price, bid, ask, volume);
+            _bars.FlowTrade(ts, price, bid, ask, volume);   // [ORDER-FLOW]
             if (++_ticksInBar >= _ticksPerBar)
             {
                CloseBarAndAppend();
@@ -294,7 +296,7 @@ namespace QuantroLean.NinjaShim
             _c = price;
          }
          _vol += volume;
-         Classify(price, bid, ask, volume);
+         _bars.FlowTrade(ts, price, bid, ask, volume);   // [ORDER-FLOW]
          if (_formingSlotOpen) MirrorIntoFormingSlot();
       }
 
@@ -321,6 +323,7 @@ namespace QuantroLean.NinjaShim
          ((Series<DateTime>)_bars.Time)[0] = closeTs;
          _formingSlotOpen = false;
          _bars.FormingSlotMirrored = false;   // [FORMING-BLIND] the slot is now a finished bar
+         _bars.FlowClose();   // [ORDER-FLOW]
       }
 
       /// <summary>Mirror the running state of the open bar into slot 0.</summary>
@@ -333,15 +336,6 @@ namespace QuantroLean.NinjaShim
          ((Series<double>)_bars.Volume)[0] = _vol;
       }
 
-      private void Classify(double price, double bid, double ask, long volume)
-      {
-         if (ask > bid)
-         {
-            if (price >= ask)      _askVol += volume;
-            else if (price <= bid) _bidVol += volume;
-         }
-      }
-
       private double _openBid, _openAsk;   // [BAR-OPEN-QUOTE] the quote of the bar's opening tick
 
       private void StartBar(DateTime barTs, double seedPrice, double bid, double ask)
@@ -350,13 +344,14 @@ namespace QuantroLean.NinjaShim
          _o = _h = _l = _c = seedPrice;
          _openBid = bid > 0 ? bid : seedPrice;
          _openAsk = ask > 0 ? ask : seedPrice;
-         _vol = _askVol = _bidVol = 0;
+         _vol = 0;
       }
 
       private void CloseBarAndAppend()
       {
          DateTime closeTs = _period > TimeSpan.Zero ? _currentBarEnd : _lastTickTs;
          AppendBar(_o, _h, _l, _c, _vol, closeTs, _openBid, _openAsk);
+         _bars.FlowClose();   // [ORDER-FLOW]
       }
 
       // Append one fully-specified closed bar to every series.

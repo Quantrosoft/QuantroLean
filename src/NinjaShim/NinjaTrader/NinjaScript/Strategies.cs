@@ -168,16 +168,16 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order EnterLong(int quantity, string signalName) =>
          _runtime?.EnterLong(this, 0, ShimEntryQuantity(quantity), signalName);
       // 3-arg version: barsInProgress + quantity + signal
-      public Order EnterLong(int barsInProgress, int quantity, string signalName) =>
-         _runtime?.EnterLong(this, barsInProgress, ShimEntryQuantity(quantity), signalName);
+      public Order EnterLong(int barsInProgressIndex, int quantity, string signalName) =>
+         _runtime?.EnterLong(this, barsInProgressIndex, ShimEntryQuantity(quantity), signalName);
 
       public Order EnterShort() => EnterShort(0, "");
       public Order EnterShort(int quantity) => EnterShort(quantity, "");
       public Order EnterShort(string signalName) => EnterShort(0, signalName);
       public Order EnterShort(int quantity, string signalName) =>
          _runtime?.EnterShort(this, 0, ShimEntryQuantity(quantity), signalName);
-      public Order EnterShort(int barsInProgress, int quantity, string signalName) =>
-         _runtime?.EnterShort(this, barsInProgress, ShimEntryQuantity(quantity), signalName);
+      public Order EnterShort(int barsInProgressIndex, int quantity, string signalName) =>
+         _runtime?.EnterShort(this, barsInProgressIndex, ShimEntryQuantity(quantity), signalName);
 
       public Order ExitLong() => ExitLong((int)DefaultQuantity, "", "");
       public Order ExitLong(int quantity) => ExitLong(quantity, "", "");
@@ -191,8 +191,8 @@ namespace NinjaTrader.NinjaScript.Strategies
       public Order ExitLong(int quantity, string signalName, string fromEntrySignal) =>
          quantity < 0 ? null : _runtime?.ExitLong(this, 0, quantity, signalName, fromEntrySignal);
       // 4-arg version: barsInProgress + qty + signal + fromEntrySignal
-      public Order ExitLong(int barsInProgress, int quantity, string signalName, string fromEntrySignal) =>
-         quantity < 0 ? null : _runtime?.ExitLong(this, barsInProgress, quantity, signalName, fromEntrySignal);
+      public Order ExitLong(int barsInProgressIndex, int quantity, string signalName, string fromEntrySignal) =>
+         quantity < 0 ? null : _runtime?.ExitLong(this, barsInProgressIndex, quantity, signalName, fromEntrySignal);
 
       public Order ExitShort() => ExitShort((int)DefaultQuantity, "", "");
       public Order ExitShort(int quantity) => ExitShort(quantity, "", "");
@@ -201,8 +201,8 @@ namespace NinjaTrader.NinjaScript.Strategies
          ExitShort(_runtime?.OpenQuantityOf(fromEntrySignal) ?? 0, signalName, fromEntrySignal);
       public Order ExitShort(int quantity, string signalName, string fromEntrySignal) =>
          quantity < 0 ? null : _runtime?.ExitShort(this, 0, quantity, signalName, fromEntrySignal);
-      public Order ExitShort(int barsInProgress, int quantity, string signalName, string fromEntrySignal) =>
-         quantity < 0 ? null : _runtime?.ExitShort(this, barsInProgress, quantity, signalName, fromEntrySignal);
+      public Order ExitShort(int barsInProgressIndex, int quantity, string signalName, string fromEntrySignal) =>
+         quantity < 0 ? null : _runtime?.ExitShort(this, barsInProgressIndex, quantity, signalName, fromEntrySignal);
 
       /// <summary>[MANAGED-ORDER-EVENTS] every order the strategy submitted, in submission order (none is removed;
       /// filled and cancelled orders keep their final state) - filled by ShimRuntime (ShimManagedOrders.cs).</summary>
@@ -258,26 +258,26 @@ namespace NinjaTrader.NinjaScript.Strategies
          _runtime?.ChangeOrder(this, order, quantity, limitPrice, stopPrice);
 
       // ---- Unmanaged approach ----------------------------------------------
-      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+      public Order SubmitOrderUnmanaged(int selectedBarsInProgress, OrderAction orderAction, OrderType orderType,
                                         int quantity, double limitPrice, double stopPrice,
-                                        string ocoId, string signalName) =>
-         _runtime?.SubmitOrderUnmanaged(this, barsInProgress, orderAction, orderType,
-                                       quantity, limitPrice, stopPrice, ocoId, signalName);
+                                        string oco, string signalName) =>
+         _runtime?.SubmitOrderUnmanaged(this, selectedBarsInProgress, orderAction, orderType,
+                                       quantity, limitPrice, stopPrice, oco, signalName);
 
-      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+      public Order SubmitOrderUnmanaged(int selectedBarsInProgress, OrderAction orderAction, OrderType orderType,
                                         int quantity) =>
-         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, 0, 0, "", "");
+         SubmitOrderUnmanaged(selectedBarsInProgress, orderAction, orderType, quantity, 0, 0, "", "");
       // the platform's 5-, 6- and 7-parameter overloads (reflection: limitPrice, stopPrice, oco); what is left out
       // is passed as in the 4-parameter one
-      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+      public Order SubmitOrderUnmanaged(int selectedBarsInProgress, OrderAction orderAction, OrderType orderType,
                                         int quantity, double limitPrice) =>
-         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, limitPrice, 0, "", "");
-      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+         SubmitOrderUnmanaged(selectedBarsInProgress, orderAction, orderType, quantity, limitPrice, 0, "", "");
+      public Order SubmitOrderUnmanaged(int selectedBarsInProgress, OrderAction orderAction, OrderType orderType,
                                         int quantity, double limitPrice, double stopPrice) =>
-         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, limitPrice, stopPrice, "", "");
-      public Order SubmitOrderUnmanaged(int barsInProgress, OrderAction orderAction, OrderType orderType,
+         SubmitOrderUnmanaged(selectedBarsInProgress, orderAction, orderType, quantity, limitPrice, stopPrice, "", "");
+      public Order SubmitOrderUnmanaged(int selectedBarsInProgress, OrderAction orderAction, OrderType orderType,
                                         int quantity, double limitPrice, double stopPrice, string oco) =>
-         SubmitOrderUnmanaged(barsInProgress, orderAction, orderType, quantity, limitPrice, stopPrice, oco, "");
+         SubmitOrderUnmanaged(selectedBarsInProgress, orderAction, orderType, quantity, limitPrice, stopPrice, oco, "");
 
    }
 

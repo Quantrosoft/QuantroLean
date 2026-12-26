@@ -178,7 +178,7 @@ namespace NinjaTrader.NinjaScript
       public ISeries<double>   Open  => BarsArray.Length > 0 ? BarsArray[Bip].Open  : null;
       public ISeries<double>   High  => BarsArray.Length > 0 ? BarsArray[Bip].High  : null;
       public ISeries<double>   Low   => BarsArray.Length > 0 ? BarsArray[Bip].Low   : null;
-      public ISeries<double>   Volume => BarsArray.Length > 0 ? BarsArray[Bip].Volume : null;
+      public VolumeSeries      Volume => BarsArray.Length > 0 ? BarsArray[Bip].Volume : null;
       public ISeries<DateTime> Time  => BarsArray.Length > 0 ? StrategyTimes(BarsArray[Bip]) : null;
 
       /// <summary>The platform's instruments of the script's series (reflection: Instrument[] on NinjaScriptBase), one per
@@ -202,9 +202,9 @@ namespace NinjaTrader.NinjaScript
       /// <summary>[PRINT-PLAIN] The platform has this one overload (read from its metadata). With a second one
       /// (string format, params object[] args) every Print of a string went through string.Format: a text with a
       /// brace threw and the strategy was disabled (corpus file 2c1c12da498e, 0 trades).</summary>
-      public void Print(object msg) => _runtime?.Print(this, msg?.ToString() ?? "");
-      public new void Log(string msg, NinjaTrader.Cbi.LogLevel level = NinjaTrader.Cbi.LogLevel.Information) =>
-         _runtime?.Log(this, msg, level);
+      public void Print(object value) => _runtime?.Print(this, value?.ToString() ?? "");
+      public new void Log(string message, NinjaTrader.Cbi.LogLevel logLevel = NinjaTrader.Cbi.LogLevel.Information) =>
+         _runtime?.Log(this, message, logLevel);
       public void ClearOutputWindow() { /* no-op */ }
       /// <summary>The platform's signature (reflection: to, subject, text). A backtest here sends no mail.</summary>
       public void SendMail(string to, string subject, string text) { }
@@ -222,35 +222,47 @@ namespace NinjaTrader.NinjaScript
          = new System.Collections.ObjectModel.Collection<System.Windows.UIElement>();
 
       // ---- Data subscriptions (called during State.Configure) -------------
-      public void AddDataSeries(BarsPeriodType periodType, int value) =>
-         _runtime?.AddDataSeries(null, periodType, value, MarketDataType.Last);
+      public void AddDataSeries(BarsPeriodType periodType, int period) =>
+         _runtime?.AddDataSeries(null, periodType, period, MarketDataType.Last);
 
-      public void AddDataSeries(string instrumentName, BarsPeriodType periodType, int value) =>
-         _runtime?.AddDataSeries(instrumentName, periodType, value, MarketDataType.Last);
+      public void AddDataSeries(string instrumentName, BarsPeriodType periodType, int period) =>
+         _runtime?.AddDataSeries(instrumentName, periodType, period, MarketDataType.Last);
 
-      public void AddDataSeries(string instrumentName, BarsPeriodType periodType, int value,
+      public void AddDataSeries(string instrumentName, BarsPeriodType periodType, int period,
                                 MarketDataType marketDataType) =>
-         _runtime?.AddDataSeries(instrumentName, periodType, value, marketDataType);
+         _runtime?.AddDataSeries(instrumentName, periodType, period, marketDataType);
 
-      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod, int barsToLoad,
-                                MarketDataType marketDataType, string tradingHoursName) =>
-         _runtime?.AddDataSeries(instrumentName, barsPeriod.BarsPeriodType, barsPeriod.Value, marketDataType);
+      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod, int barsToLoad, string tradingHoursName, bool? isResetOnNewTradingDay)
+      {
+         _runtime?.CheckTradingHours(tradingHoursName);
+         AddDataSeries(instrumentName, barsPeriod);
+      }
+      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod, string tradingHoursName) =>
+         AddDataSeries(instrumentName, barsPeriod, 0, tradingHoursName, null);
+      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod, string tradingHoursName, bool? isResetOnNewTradingDay) =>
+         AddDataSeries(instrumentName, barsPeriod, 0, tradingHoursName, isResetOnNewTradingDay);
 
       public void AddRenko(string instrumentName, int brickSize, MarketDataType marketDataType) =>
          _runtime?.AddDataSeries(instrumentName, BarsPeriodType.Renko, brickSize, marketDataType);
 
-      public void AddHeikenAshi(string instrumentName, BarsPeriodType basePeriodType,
-                                int value, MarketDataType marketDataType) =>
-         _runtime?.AddDataSeries(instrumentName, BarsPeriodType.HeikenAshi, value, marketDataType);
+      public void AddHeikenAshi(string instrumentName, BarsPeriodType baseBarsPeriodType,
+                                int baseBarsPeriodTypeValue, MarketDataType marketDataType) =>
+         _runtime?.AddDataSeries(instrumentName, BarsPeriodType.HeikenAshi, baseBarsPeriodTypeValue, marketDataType);
 
       public void AddDataSeries(BarsPeriod barsPeriod) =>
-         _runtime?.AddDataSeries(null, barsPeriod.BarsPeriodType, barsPeriod.Value, MarketDataType.Last);
+         AddDataSeries(null, barsPeriod);
 
       /// <summary>[PLATFORM-MEMBERS] The platform's overload with an instrument name and a BarsPeriod (read from the
-      /// assembly's metadata). The overloads with a trading hours template are not built: a series on another
+      /// assembly's metadata). Those with a trading hours template take the run's own only: a series on another
       /// template has other session bounds, which the shim does not serve.</summary>
-      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod) =>
-         _runtime?.AddDataSeries(instrumentName, barsPeriod.BarsPeriodType, barsPeriod.Value, barsPeriod.MarketDataType);
+      public void AddDataSeries(string instrumentName, BarsPeriod barsPeriod)
+      {
+         if (barsPeriod.BarsPeriodType == BarsPeriodType.Volumetric)   // [ORDER-FLOW]
+            _runtime?.AddVolumetric(instrumentName, barsPeriod.BaseBarsPeriodType, Math.Max(1, barsPeriod.BaseBarsPeriodValue),
+                                    VolumetricDeltaType.BidAsk, 1, 0, null);
+         else
+            _runtime?.AddDataSeries(instrumentName, barsPeriod.BarsPeriodType, barsPeriod.Value, barsPeriod.MarketDataType);
+      }
 
       /// <summary>[SCRIPT-LINES] Every script has its lines (strategies too, as on the platform); each
       /// AddLine appends one with its value, so `Lines[0].Value` reads what the script gave. Nothing is drawn.</summary>

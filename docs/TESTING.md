@@ -565,7 +565,10 @@ Zenbot the same with `--platform zenbot --worker .../run_zenbot.py` and `--timef
 --worker .../run_fmz_python.py`. MotiveWave (needs a JDK 17 to 23): `--platform motivewave --worker .../run_motivewave.py --
 --bars <folder> --data <folder of the repositories' Java files> --markets NAS100,XAUUSD --timeframes 15m,1h --trades` (minute bars). JForex (the
 same JDK): `--platform jforex --worker .../run_jforex.py -- --quotes <folder with bid and ask minutes> --data <folder of the repositories' Java
-files> --markets OWN --trades`. Lua strategies of the Indicore platform (need Node.js): `--platform indicore_lua --worker
+files> --markets OWN --trades`. ta4j (the same JDK): `--platform ta4j --worker .../run_ta4j.py -- --libs <folder with the library's sources by
+version> --bars <folder> --data <folder of the repositories' Java files> --markets NAS100,XAUUSD --timeframes 15m,1h,4h,1d --trades` (minute
+bars); its test `tests/PythonShims/test_ta4j.py` runs one crossing of averages in every way a program holds a strategy, with every family of the
+library's versions, against a reckoning in numpy (`QUANTROLEAN_TA4J` names the same folder). Lua strategies of the Indicore platform (need Node.js): `--platform indicore_lua --worker
 .../run_indicore.py -- --quotes <folder with bid and ask minutes> --indicators <folder with Lua indicators> --markets EURUSD,XAUUSD
 --timeframes own,H1 --trades`.
 
@@ -750,7 +753,8 @@ the NinjaShim, the NinjaHost and the stock files into one assembly (NinjaScript 
 NinjaTrader's Strategy); a stock file that does not compile against the shim is left out (the stock cache lists which
 and why, `left_out_errors`: up to 60 different compiler errors per file), the Draw methods of the stock drawing tools come in as generated stubs, and the same file sandbox and
 refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/<sha256>`) adds .cs files of the strategy's own repository
-(its indicators, enums, helpers); one of them that does not compile is left out (`deps_dropped`). A repository file
+(its indicators, enums, helpers); one of them that does not compile is left out (`deps_dropped`; `deps_errors` lists what the
+compiler said about them first). A repository file
 with a type or member that is already there (in the shim, a stock file or another repository file - a repository's
 stub of the platform's types, for example) is left out before any stock file; a stock file goes only when the corpus
 file itself has its own copy of its type [STOCK-BEFORE-DEPS]. `clashes` in the compile report lists the first
@@ -761,8 +765,14 @@ is no longer in is read as the one type of that name the files declare [MOVED-TY
 Of the XML classes only the members that open an address count for that, not `LoadXml` or `Parse` of a text [XML-TEXT].
 Test: `python tests/NinjaCompile/test_ninja_compile.py`. The shim's own files `MoreSurface.cs` (members of the platform that
 one indicator in a repository needs to compile, [MORE-SURFACE]) and `OrderFlowVwap.cs` (the session VWAP with its bands,
-written from its definition, not measured against the platform, [ORDER-FLOW-VWAP]) are checked by hand calculation in
-`tests/BarStreamFormingTest`. When `NinjaCorpus compile` ends without writing its report, run_nt8.py keeps the tool's exit
+written from its definition, not measured against the platform, [ORDER-FLOW-VWAP]) and `OrderFlow.cs` [ORDER-FLOW] are checked by hand
+calculation in `tests/BarStreamFormingTest`. `OrderFlow.cs` has volumetric bars (`VolumetricBarsType`, `AddVolumetric`) and
+`OrderFlowCumulativeDelta`, also written from their public description, not measured against the platform: a trade at the ask or above is
+bought, one at the bid or below is sold, one between the two counts for neither. It is as fine as the ticks of the run: on ticks made from
+minute bars (four for each minute) a delta is coarse; recorded ticks (`--real-ticks`) give the real one. A series keeps volumes by price only
+when a script asks for them. run_nt8.py makes the primary series volumetric (`volumetric-bars`) for a strategy that reads
+`VolumetricBarsType` and adds no such series itself: it was written for a chart of these bars. `NLog.cs` has the names of the logging library
+some repositories use; it writes nothing. When `NinjaCorpus compile` ends without writing its report, run_nt8.py keeps the tool's exit
 code and the end of its output in the error message [COMPILE-NO-REPORT] (in one corpus run two files failed this way
 once and compiled on a rerun with the same build; the run had kept no cause). run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
 SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]), `exit-on-session-close` (a strategy with

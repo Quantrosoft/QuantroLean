@@ -148,6 +148,9 @@ namespace NinjaTrader.Data
       /// stamped exactly at a boundary is the last bar of the session that ends there.</summary>
       internal DateTime SessionEndOfBarUtc(DateTime barTimeUtc) => NextBoundaryUtc(barTimeUtc.AddTicks(-1));
 
+      /// <summary>The end of the session a time belongs to, also of hours that name no begin.</summary>
+      internal DateTime SessionEndUtc(DateTime timeUtc) => NextBoundaryUtc(timeUtc);
+
       /// <summary>[SESSION-BARS] Begin and end (UTC) of the session a tick belongs to; a tick between two sessions
       /// belongs to the next one. Needs the trading hours' session begin.</summary>
       internal (DateTime begin, DateTime end) SessionOfUtc(DateTime timeUtc)
@@ -230,6 +233,7 @@ namespace NinjaTrader.Data
       public TimeZoneInfo SessionEndTimeZone   { get; set; }
       /// <summary>NT8: the zone of the trading hours - here the exchange zone the session end is given in.</summary>
       public TimeZoneInfo TimeZoneInfo => SessionEndTimeZone;
+      public string TimeZone => SessionEndTimeZone?.Id ?? "";
       public int          SessionEndMinuteOfDay { get; set; }
       /// <summary>[SESSION-BARS] The minute of day (exchange time) the session begins at, set with the switch only:
       /// the bars of a time series then run from it and ActualSessionBegin is it. Null: ActualSessionBegin is the end

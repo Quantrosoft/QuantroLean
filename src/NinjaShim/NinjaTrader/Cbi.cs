@@ -35,7 +35,7 @@ namespace NinjaTrader.Cbi
 
    public enum OrderAction { Buy, Sell, SellShort, BuyToCover }
 
-   public enum OrderType { Market, Limit, MIT, Stop, StopLimit, StopMarket }
+   public enum OrderType { Market, Limit, MIT, Stop, StopLimit, StopMarket, Unknown }
 
    public enum MarketPosition { Flat, Long, Short }
 
@@ -440,6 +440,8 @@ namespace NinjaTrader.Cbi
       public RolloverCollection RolloverCollection { get; } = new RolloverCollection();
 
       public double RoundToTickSize(double price) => RoundToTick(price, TickSize);
+      /// <summary>The tick at or below a price; a price that is a tick but for the last bits of its number is that tick.</summary>
+      public double RoundDownToTickSize(double price) => RoundToTick(Math.Floor(price / TickSize + 1e-6) * TickSize, TickSize);
 
       /// <summary>[ROUND-TO-TICK] The platform's rule, measured on a market replay (RoundProbe: 6 instruments, tick sizes
       /// 0.25, 0.01, 0.00005 and 0.1, every price on the grid, 0.3 and 0.5 tick either side): the quotient price / tick in
@@ -493,6 +495,12 @@ namespace NinjaTrader.Cbi
       public ConnectionStatus Status { get; set; }
       public ConnectionStatus PriceStatus { get; set; }
       public ConnectionStatus OrderStatus { get; set; }
+      // [MORE-SURFACE] a backtest raises no such event; the names are the platform's
+      public ConnectionStatus PreviousStatus { get; set; }
+      public ConnectionStatus PreviousPriceStatus { get; set; }
+      public NinjaTrader.Data.PlaybackConnectionInfo Connection { get; set; }
+      public ErrorCode Error { get; set; }
+      public string NativeError { get; set; } = "";
    }
 }
 
