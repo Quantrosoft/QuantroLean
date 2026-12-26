@@ -40,7 +40,7 @@ function newYork(t) {      // seconds to add to UTC: summer time runs from the s
   if (t < a) { from = sunday(y - 1, 10, 1) + 6 * 3600; to = a; shift = -18000; } else if (t < b) { from = a; to = b; shift = -14400; } else { from = b; to = sunday(y + 1, 2, 2) + 7 * 3600; shift = -18000; }
   return shift;
 }
-const ole = local => local / DAY + ZERO;                       // seconds of New York's clock -> date
+const ole = local => (local + ZERO * DAY) / DAY;               // seconds of New York's clock -> date, one rounding: programs ask whether a candle is longer than 1 / 24
 const local = date => Math.round((date - ZERO) * DAY);         // and back
 function utcOf(local) { const t = local + 18000, s = newYork(t); return s === -18000 ? t : local + 14400; }
 
@@ -123,10 +123,11 @@ class Stream extends Host {      // numbers beside the bars of `bars`
   title() { return `${this.bars.market.instrument}${this.id && this.id !== 'bar' ? '.' + this.id : ''}`; }
 }
 function beyond() { throw new LuaError('Specified index is out of range'); }
-const index = i => { if (typeof i !== 'number') throw new LuaError(`bad argument (index expected, got ${tostr(i)})`); return i; };
+/** an index as the platform's C functions take it: a whole number, the fraction cut off */
+const index = i => { if (typeof i !== 'number') throw new LuaError(`bad argument (index expected, got ${tostr(i)})`); return Math.trunc(i); };
 Stream.prototype.L = {
   __proto__: null,
-  size: s => s.n, first: s => s.f, tick: (s, i) => s.get(i), date: (s, i) => s.date(index(i)), hasData: (s, i) => s.has(index(i) < 0 ? s.n + i : i),
+  size: s => s.n, first: s => s.f, tick: (s, i) => s.get(i), date: (s, i) => s.date(index(i)), hasData: (s, i) => { i = index(i); return s.has(i < 0 ? s.n + i : i); },
   serial: (s, i) => { const d = s.date(index(i)); return d === undefined ? undefined : s.bars.tick ? i + 1 : Math.round(d * 1440); }, barSize: s => s.bars.tf, instrument: s => s.bars.market.instrument, name: s => s.title(), isBar: s => s instanceof BarStream, isBid: s => s.bars.bid, isAlive: () => true,
   pipSize: s => s.bars.market.pip, getPrecision: s => s.bars.market.digits, getDisplayPrecision: s => s.bars.market.digits, supportsVolume: () => true, isBarStream: s => s instanceof BarStream,
 };
@@ -137,7 +138,7 @@ class BarStream extends Stream {      // read as numbers it is its closes
   get(k) { return typeof k === 'string' && PARTS.has(k) ? this.bars.of(k) : super.get(k); }
   part(k) { return this.bars.of(k); }
 }
-BarStream.prototype.L = { __proto__: null, ...Stream.prototype.L, getAll: (s, i) => new Ret([s.bars.o[i], s.bars.h[i], s.bars.l[i], s.bars.c[i]]) };
+BarStream.prototype.L = { __proto__: null, ...Stream.prototype.L, getAll: (s, i) => { i = index(i); return new Ret([s.bars.o[i], s.bars.h[i], s.bars.l[i], s.bars.c[i]]); } };
 
 const RING = 4096;
 class Ticks extends Stream {      // the live prices of a market: the last ones, or all of them once an indicator reads them
@@ -156,7 +157,7 @@ class Ticks extends Stream {      // the live prices of a market: the last ones,
   spot(i) { if (i < 0) i += this.count; return i < 0 || i >= this.count || i < this.count - RING ? -1 : i % RING; }      // NOW is -1
   at(i) { if (this.whole && i >= 0) return super.at(i); const k = this.spot(i); return k < 0 ? NaN : this.p[k]; }
   has(i) { return this.whole && i >= 0 ? super.has(i) : this.spot(i) >= 0; }
-  get(k) { if (typeof k !== 'number') return PARTS.has(k) ? this : undefined; const x = this.at(k); return x === x ? x : beyond(); }
+  get(k) { if (typeof k !== 'number') return PARTS.has(k) ? this : undefined; const x = this.at(Math.trunc(k)); return x === x ? x : beyond(); }
   part() { return this; }
   date(i) { if (this.whole && i >= 0) return this.bars.t[i]; const k = this.spot(i); return k < 0 ? undefined : this.d[k]; }
 }
@@ -168,7 +169,7 @@ class Out extends Stream {      // what an indicator writes
   written() { return [this]; }
   fit(n) { const v = this.v; n += this.extent; while (v.length < n) v.push(NaN); }
   put(i, x) {
-    if (typeof i !== 'number') index(i);
+    i = index(i);
     if (i < 0) i += this.n;
     if (!(i >= 0 && i < this.v.length)) return;
     if (typeof x !== 'number') x = x === undefined ? NaN : number(x);
@@ -182,23 +183,23 @@ class Out extends Stream {      // what an indicator writes
   title() { return this.id; }
 }
 /** the color of a bar of the line, or the line's own: strategies read a signal from it */
-const hue = (s, i) => { const c = s.colors === null || i === undefined ? undefined : s.colors[i < 0 ? s.n + i : i]; return c === undefined ? s.base : c; };
+const hue = (s, i) => { if (s.colors === null || i === undefined) return s.base; i = index(i); const c = s.colors[i < 0 ? s.n + i : i]; return c === undefined ? s.base : c; };
 function number(x) { const n = Number(x); if (typeof x !== 'string' || n !== n) throw new LuaError(`a stream holds numbers, not ${tostr(x)}`); return n; }
 const none = () => {};
 Out.prototype.L = {
   __proto__: null, ...Stream.prototype.L,
-  set: (s, i, x, y, color) => { s.put(i, x); }, setNoData: (s, i) => { s.put(i, undefined); }, setColor: (s, i, c) => { (s.colors ||= [])[i < 0 ? s.n + i : i] = c; }, colorI: hue, getColor: hue, color: hue,
+  set: (s, i, x, y, color) => { s.put(i, x); }, setNoData: (s, i) => { s.put(i, undefined); }, setColor: (s, i, c) => { i = index(i); (s.colors ||= [])[i < 0 ? s.n + i : i] = c; }, colorI: hue, getColor: hue, color: hue,
   setBookmark: (s, k, i) => { (s.marks ||= new Map()).set(k, i); }, getBookmark: (s, k) => s.marks !== null && s.marks.has(k) ? s.marks.get(k) : -1, id: s => s.id, label: s => s.id,
   setWidth: none, setStyle: none, setPrecision: none, addLevel: none, setVisible: none, setBreak: none, isBreak: () => false, isVisible: () => true, lineWidth: () => 1, lineStyle: () => 1, type: () => 1, levelsCount: () => 0,
 };
 
 class Texts extends Out {      // labels at prices: the level is the number of the stream, get() tells the label too
   constructor(source, id, extent) { super(source, id, 0, extent); this.kind = 'text_output'; this.labels = new Map(); }
-  label(i) { if (i < 0) i += this.n; return this.has(i) ? new Ret([this.v[i], ...(this.labels.get(i) || [])]) : new Ret([]); }
+  label(i) { if (i < 0) i += this.n; return this.has(i) ? new Ret([this.v[i], ...(this.labels.get(i) || [])]) : new Ret([0, '', '', 0]); }      // without one its values are empty, not nil
 }
 Texts.prototype.L = {
   __proto__: null, ...Out.prototype.L, get: (s, i) => s.label(index(i)),
-  set: (s, i, level, label, tip, color) => { s.put(i, level); s.labels.set(i < 0 ? s.n + i : i, [label, tip === undefined ? '' : tip, color === undefined ? s.base : color]); },
+  set: (s, i, level, label, tip, color) => { i = index(i); s.put(i, level); s.labels.set(i < 0 ? s.n + i : i, [label, tip === undefined ? '' : tip, color === undefined ? s.base : color]); },
 };
 
 class Candles extends BarStream {      // four or five outputs that make up candles
@@ -221,11 +222,12 @@ function span(f) {      // (stream, from, to) or (stream, {from =, to =})
     if (!(s instanceof Stream)) throw new LuaError(`bad argument #1 (stream expected, got ${tostr(s)})`);
     if (a === undefined) return f(s, s.f, s.n - 1);
     if (typeof a !== 'number') { b = a.get('to'); a = a.get('from'); } else if (b === undefined) b = s.n - 1;
+    a = index(a);
+    b = index(b);
     if (b < 0) { b += s.n; if (a < 0) a += s.n; }
     return a >= 0 && b < s.n ? f(s, a, b) : beyond();
   };
 }
-const value = x => x === x ? x : undefined;
 const side = (s, k) => s instanceof BarStream ? s.part(k) : s;
 function sum(s, a, b) { let x = 0; for (let i = a; i <= b; i++) x += s.at(i); return x; }
 const mean = (s, a, b) => sum(s, a, b) / (b - a + 1);
@@ -240,17 +242,17 @@ function line(s, a, b) {      // y = p x + q through the values, x = 1 at a
 function extreme(s, a, b, up) { let at = -1, best = NaN; for (let i = a; i <= b; i++) { const x = s.at(i); if (x === x && (at < 0 || (up ? x >= best : x <= best))) { best = x; at = i; } } return [best, at]; }
 const deviation = (s, a, b) => Math.sqrt(squares(s, a, b) / (b - a + 1));
 const MATHEX = {
-  sum: span((s, a, b) => value(sum(s, a, b))), avg: span((s, a, b) => value(mean(s, a, b))), stdev: span((s, a, b) => value(deviation(s, a, b))), devsq: span((s, a, b) => value(squares(s, a, b))),
-  meandev: span((s, a, b) => { const m = mean(s, a, b); let x = 0; for (let i = a; i <= b; i++) x += Math.abs(s.at(i) - m); return value(x / (b - a + 1)); }),
-  lwma: span((s, a, b) => { let x = 0, w = 0; for (let i = a, k = 1; i <= b; i++, k++) { x += s.at(i) * k; w += k; } return value(x / w); }),
-  geomean: span((s, a, b) => { let x = 0; for (let i = a; i <= b; i++) x += Math.log(s.at(i)); return value(Math.exp(x / (b - a + 1))); }),
-  max: span((s, a, b) => { const r = extreme(side(s, 'high'), a, b, true); return new Ret([value(r[0]), r[1]]); }), min: span((s, a, b) => { const r = extreme(side(s, 'low'), a, b, false); return new Ret([value(r[0]), r[1]]); }),
-  minmax: span((s, a, b) => { const l = extreme(side(s, 'low'), a, b, false), h = extreme(side(s, 'high'), a, b, true); return new Ret([value(l[0]), value(h[0]), l[1], h[1]]); }),
-  lreg: span((s, a, b) => { const [p, q] = line(s, a, b); return value(p * (b - a + 1) + q); }), lregSlope: span((s, a, b) => value(line(s, a, b)[0])),
-  regChannel: span((s, a, b) => { const [p, q] = line(s, a, b); let x = 0, raff = 0; for (let i = a; i <= b; i++) { const d = s.at(i) - p * (i - a + 1) - q; x += d * d; raff = Math.max(raff, Math.abs(d)); } return new Ret([value(p), value(q), value(Math.sqrt(x / (b - a + 1))), raff]); }),
-  median_s: span((s, a, b) => { const x = []; for (let i = a; i <= b; i++) x.push(s.at(i)); x.sort((p, q) => p - q); const m = x.length >> 1; return value(x.length % 2 ? x[m] : (x[m - 1] + x[m]) / 2); }),
-  correl(x, y, a, b, c, d) { if (c === undefined) c = a; if (d === undefined) d = c + b - a; const mx = mean(x, a, b), my = mean(y, c, d); let p = 0, q = 0, r = 0; for (let i = a, j = c; i <= b; i++, j++) { const u = x.at(i) - mx, w = y.at(j) - my; p += u * w; q += u * u; r += w * w; } return value(p / Math.sqrt(q * r)); },
-  covar(x, y, a, b, c, d) { if (c === undefined) c = a; if (d === undefined) d = c + b - a; const mx = mean(x, a, b), my = mean(y, c, d); let p = 0; for (let i = a, j = c; i <= b; i++, j++) p += (x.at(i) - mx) * (y.at(j) - my); return value(p / (b - a + 1)); },
+  sum: span((s, a, b) => sum(s, a, b)), avg: span((s, a, b) => mean(s, a, b)), stdev: span((s, a, b) => deviation(s, a, b)), devsq: span((s, a, b) => squares(s, a, b)),
+  meandev: span((s, a, b) => { const m = mean(s, a, b); let x = 0; for (let i = a; i <= b; i++) x += Math.abs(s.at(i) - m); return x / (b - a + 1); }),
+  lwma: span((s, a, b) => { let x = 0, w = 0; for (let i = a, k = 1; i <= b; i++, k++) { x += s.at(i) * k; w += k; } return x / w; }),
+  geomean: span((s, a, b) => { let x = 0; for (let i = a; i <= b; i++) x += Math.log(s.at(i)); return Math.exp(x / (b - a + 1)); }),
+  max: span((s, a, b) => { const r = extreme(side(s, 'high'), a, b, true); return new Ret([r[0], r[1]]); }), min: span((s, a, b) => { const r = extreme(side(s, 'low'), a, b, false); return new Ret([r[0], r[1]]); }),
+  minmax: span((s, a, b) => { const l = extreme(side(s, 'low'), a, b, false), h = extreme(side(s, 'high'), a, b, true); return new Ret([l[0], h[0], l[1], h[1]]); }),
+  lreg: span((s, a, b) => { const [p, q] = line(s, a, b); return p * (b - a + 1) + q; }), lregSlope: span((s, a, b) => line(s, a, b)[0]),
+  regChannel: span((s, a, b) => { const [p, q] = line(s, a, b); let x = 0, raff = 0; for (let i = a; i <= b; i++) { const d = s.at(i) - p * (i - a + 1) - q; x += d * d; raff = Math.max(raff, Math.abs(d)); } return new Ret([p, q, Math.sqrt(x / (b - a + 1)), raff]); }),
+  median_s: span((s, a, b) => { const x = []; for (let i = a; i <= b; i++) x.push(s.at(i)); x.sort((p, q) => p - q); const m = x.length >> 1; return x.length % 2 ? x[m] : (x[m - 1] + x[m]) / 2; }),
+  correl(x, y, a, b, c, d) { a = index(a); b = index(b); if (c === undefined) c = a; if (d === undefined) d = c + b - a; const mx = mean(x, a, b), my = mean(y, c, d); let p = 0, q = 0, r = 0; for (let i = a, j = c; i <= b; i++, j++) { const u = x.at(i) - mx, w = y.at(j) - my; p += u * w; q += u * u; r += w * w; } return p / Math.sqrt(q * r); },
+  covar(x, y, a, b, c, d) { a = index(a); b = index(b); if (c === undefined) c = a; if (d === undefined) d = c + b - a; const mx = mean(x, a, b), my = mean(y, c, d); let p = 0; for (let i = a, j = c; i <= b; i++, j++) p += (x.at(i) - mx) * (y.at(j) - my); return p / (b - a + 1); },
 };
 MATHEX.max2 = MATHEX.max;
 MATHEX.min2 = MATHEX.min;

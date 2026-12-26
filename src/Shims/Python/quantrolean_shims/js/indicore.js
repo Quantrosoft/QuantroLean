@@ -99,9 +99,9 @@ function findDate(s, d, precise) {
 /** a line through two points, as values of the stream: what a zigzag is made of. The points themselves keep their price to the last digit */
 function drawLine(s, r, a, i, b, k, color) {
   const at = q => q === k ? b : q === i ? a : a + (b - a) * (q - i) / (k - i);
-  for (let q = r.get('from'); q <= r.get('to'); q++) { s.put(q, at(q)); if (color !== undefined) (s.colors ||= [])[q] = color; }
+  for (let q = Math.trunc(r.get('from')); q <= r.get('to'); q++) { s.put(q, at(q)); if (color !== undefined) (s.colors ||= [])[q] = color; }
 }
-function eraseStream(s, r) { for (let q = r.get('from'); q <= r.get('to'); q++) s.put(q, undefined); }
+function eraseStream(s, r) { for (let q = Math.trunc(r.get('from')); q <= r.get('to'); q++) s.put(q, undefined); }
 const span = (a, b) => new Table(null, ['from', a, 'to', b]);
 const CORE = {
   __proto__: null, ...FLAG, Indicator: 1, Oscillator: 2, View: 3, Tick: 1, Bar: 2, Line: 1, Dot: 3, Signal: 1, Strategy: 2, Both: 3, UpdateNew: I.UPDATE.New, UpdateLast: I.UPDATE.Last, UpdateAll: I.UPDATE.All, ASYNC_REDRAW: 1,
@@ -109,8 +109,8 @@ const CORE = {
   COLOR_BACKGROUND: 0, COLOR_CUSTOMLEVEL: 0, COLOR_DOWNCANDLE: 255, COLOR_UPCANDLE: 65280, COLOR_LABEL: 0, COLOR_LINE: 0, TZ_EST: 1, TZ_UTC: 2, TZ_GMT: 2, TZ_LOCAL: 3, TZ_TS: 4, TZ_SERVER: 5, TZ_FINANCIAL: 6, OWNER_UNKNOWN: 0, OWNER_MAIN_AREA: 1, OWNER_ADDITIONAL_AREA: 2, OWNER_INTERNAL: 3,
   rgb: (r, g, b) => r + 256 * g + 65536 * b, colors: () => new Colors(), valuemap: () => new ValueMap(), app_path: () => 'C:', version: () => '3.4', requires: () => true,
   crosses: crossing((x, y, a, b) => over(x, y, a, b) || under(x, y, a, b)), crossesOver: crossing(over), crossesUnder: crossing(under), touches: crossing((x, y, a, b) => overTouch(x, y, a, b) || underTouch(x, y, a, b)), crossesOverOrTouch: crossing(overTouch), crossesUnderOrTouch: crossing(underTouch),
-  dateToTable: d => new Moment(dated(d)), tableToDate: t => { const g = k => t.get(k) || 0; return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('min'), g('sec')) / 86400000 + 25569; },
-  formatDate: d => { const x = dated(d); return `${two(x.day)}/${two(x.month)}/${x.year} ${two(x.hour)}:${two(x.min)}:${two(x.sec)}`; }, date: (y, m, d) => Date.UTC(y, m - 1, d) / 86400000 + 25569, datetime: (y, m, d, h, n, s) => Date.UTC(y, m - 1, d, h, n, s) / 86400000 + 25569,
+  dateToTable: d => new Moment(dated(d)), tableToDate: t => { const g = k => t.get(k) || 0; return S.ole(Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('min'), g('sec')) / 1000); },
+  formatDate: d => { const x = dated(d); return `${two(x.day)}/${two(x.month)}/${x.year} ${two(x.hour)}:${two(x.min)}:${two(x.sec)}`; }, date: (y, m, d) => S.ole(Date.UTC(y, m - 1, d) / 1000), datetime: (y, m, d, h, n, s) => S.ole(Date.UTC(y, m - 1, d, h, n, s) / 1000),
   getcandle(tf, d, day = -7, week = 0) { const x = S.candle(tf, S.local(d), day, week); return new Ret([S.ole(x[0]), S.ole(x[1])]); }, findDate, range: span, rangeTo: (p, n) => span(p - n + 1, p), rangeFrom: (p, n) => span(p, p + n - 1),
   isnontrading(d, day = -7) { const at = S.local(d); if (!S.closed(at - (day + 7) * 3600)) return new Ret([false, undefined]); let x = at; while (S.closed(x - 3600)) x -= 3600; return new Ret([true, S.ole(x)]); },
   parseCsv(s, sep = ',') { const p = tostr(s).split(sep), t = new Table(); p.forEach((x, i) => t.set(i, x)); return new Ret([t, p.length]); }, makeHttpLoader: () => new Request(), drawLine, eraseStream, makeArray: n => { const t = new Table(); for (let i = 0; i <= (n || 0); i++) t.set(i, 0); return t; },
@@ -122,7 +122,7 @@ function converted(from, to, d) {
   if (typeof d !== 'number') throw new LuaError('a date is expected');
   if (from === to) return d;
   const t = from === 2 ? Math.round((d - 25569) * 86400) : S.utcOf(S.local(d) - (ZONES[from] || 0));
-  return to === 2 ? t / 86400 + 25569 : S.ole(t + S.newYork(t) + (ZONES[to] || 0));
+  return to === 2 ? S.ole(t) : S.ole(t + S.newYork(t) + (ZONES[to] || 0));
 }
 
 class Core extends Host { constructor(world, owner, source) { super(); this.kind = 'table'; this.fields = new Map([['host', new Platform(world, owner)], ['indicators', new Shelf(world, source)], ['strategys', new Quiet('strategys')], ['strategies', new Quiet('strategies')]]); } get(k) { const v = this.fields.get(k); return v !== undefined ? v : CORE[k]; } set(k, v) { this.fields.set(k, v); } }
@@ -232,9 +232,9 @@ class World {
   }
   /** the indicators of that name, the one first that fits best what the program with this source wants of it */
   profiles(name, source, args) {
-    const id = tostr(name).toUpperCase(), files = Object.hasOwn(job.indicators, id) ? job.indicators[id] : [];
-    if (!files.length) {
-      if (I.OWN[id] === undefined) { this.missing.add(id); return []; }
+    const id = tostr(name).toUpperCase(), files = Object.hasOwn(job.indicators, id) ? job.indicators[id] : [], own = I.OWN[id];
+    if (!files.length || own !== undefined && own.labels && /getTextOutput/.test(source || '')) {      // who asks for labels means the platform's own
+      if (own === undefined) { this.missing.add(id); return []; }
       if (!this.byFile.has(id)) this.byFile.set(id, new I.Profile(this, id));
       return [this.byFile.get(id)];
     }

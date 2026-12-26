@@ -85,7 +85,7 @@ class Instance extends Host {
 }
 Instance.prototype.L = {
   __proto__: null, update: s => { s.update(); }, getStream: (s, i) => s.stream(i), getStreamCount: s => s.outs.length, getCandleOutput: (s, i) => s.candles[i], getCandleOutputsCount: s => s.candles.length,
-  getTextOutput: (s, i) => s.texts[i], getTextOutputCount: s => s.texts.length, name: s => s.title, profile: s => s.profile,
+  getTextOutput: (s, i) => s.texts[i], getTextOutputCount: s => s.texts.length, name: s => s.title, profile: s => s.profile, setPrecision: none,
 };
 const UPDATE = { New: 1, Last: 0, All: 2 };
 
@@ -133,6 +133,7 @@ class Own extends Instance {      // an indicator of the platform
     this.step = OWN[profile.id].make(this, source, params.items.map(p => p.value));
   }
   out(id, first, extent) { return this.register(new S.Out(this.source, id, first, extent), false); }
+  text(id) { const t = this.register(new S.Texts(this.source, id, 0), true); this.byId.set(id, t); this.texts.push(t); return t; }
 }
 
 class Profile extends Host {
@@ -151,7 +152,7 @@ class Profile extends Host {
     init();
   }
   make(source, params) {
-    if (source === undefined && this.view) source = new S.Bars({ instrument: '', pip: 1, digits: 5, weekend: false }, 'm1', true).stream;      // it lays its own bars
+    if (this.view) source = new S.Bars({ instrument: '', pip: 1, digits: 5, weekend: false }, 'm1', true).stream;      // it lays its own bars, whatever it is given
     if (source instanceof Instance) source = source.get('DATA');
     if (!(source instanceof S.Stream)) throw new LuaError(`indicator ${this.id}: the source must be a stream, not ${tostr(source)}`);
     if (source instanceof S.Ticks) source.keep();
@@ -330,6 +331,17 @@ const OWN = {
         const u = up[p - 1], x = u ? Math.max(o.v[p - 1], a) : Math.min(o.v[p - 1], b);
         up[p] = u ? (close ? c : l).at(p) >= x : (close ? c : h).at(p) > x;
         o.v[p] = up[p] === u ? x : up[p] ? a : b;
+      };
+    },
+  },
+  FRACTAL: {      // a label at a high above the two on either side of it, and at a low below them
+    labels: true, bar: true, params: [], make(self, s) {
+      const [, h, l] = parts(s), up = self.text('Up'), dn = self.text('Dn'), L = up.L, sides = [-2, -1, 1, 2];
+      return p => {
+        const q = p - 2;
+        if (q < s.f + 2) return;
+        if (sides.every(k => h.at(q) > h.at(q + k))) L.set(up, q, h.at(q), 'up'); else L.setNoData(up, q);
+        if (sides.every(k => l.at(q) < l.at(q + k))) L.set(dn, q, l.at(q), 'down'); else L.setNoData(dn, q);
       };
     },
   },

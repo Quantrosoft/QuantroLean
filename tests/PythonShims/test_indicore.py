@@ -210,6 +210,33 @@ function Update() mean:update(core.UpdateLast) end
 function ReleaseInstance() said(view.close:size(), string.format("%.5f %.5f %.7f", view.open[NOW], view.close[NOW], mean.DATA[NOW])) end
 """
 
+WHOLE = HEAD % ("Whole numbers", 1) + r"""      -- indexes with a fraction, labels that are not there, an indicator with bars of its own that is given a source
+local bars, view, F
+function Prepare(nameOnly)
+    bars = core.host:execute("getHistory", 1, instance.bid:instrument(), "H1", 0, 0, true)
+    view = core.indicators:create("BRICKS", bars, instance.bid:instrument(), 10)
+    F = core.indicators:create("FRACTAL", bars)
+end
+function Update() F:update(core.UpdateLast) end
+function ReleaseInstance()
+    local up, dn, h, l, c, n = F:getTextOutput(0), F:getTextOutput(1), bars.high, bars.low, bars.close, bars:size() - 3
+    local ups, wrong, back = 0, 0, 0
+    for i = 2, n do
+        local a = h[i] > h[i - 2] and h[i] > h[i - 1] and h[i] > h[i + 1] and h[i] > h[i + 2]
+        local b = l[i] < l[i - 2] and l[i] < l[i - 1] and l[i] < l[i + 1] and l[i] < l[i + 2]
+        if a then ups = ups + 1 end
+        if up:hasData(i) ~= a or dn:hasData(i) ~= b or a and up:get(i) ~= h[i] then wrong = wrong + 1 end
+        if bars:date(i) <= bars:date(i - 1) then back = back + 1 end
+    end
+    said(ups > 3, wrong, back, c[NOW] == instance.bid[NOW], view.close:size() > 1)
+    local top, at = core.max(h, core.range(n - 4.6, n - 0.4))
+    local level, label, tip, color = up:get(0)
+    local s, e = core.getcandle("H1", 0, 0)
+    said(mathex.avg(c, n - 4.6, n - 0.4) == mathex.avg(c, n - 5, n - 1), top == mathex.max(h, n - 5, n - 1), at == math.floor(at), c[n - 0.5] == c[n - 1], c:hasData(n - 0.5), level, #label, #tip, color, e - s <= 1 / 24)
+end
+function said(...) local x = {}; for i = 1, select("#", ...) do x[i] = tostring((select(i, ...))) end; terminal:alertMessage("", 0, table.concat(x, " "), 0) end
+"""
+
 VALUES = HEAD % ("Values", 1) + r"""
 local list, bars, day, other, ticks, live = {}
 local function make(name, source, ...) local i = core.indicators:create(name, source, ...); list[#list + 1] = {i, name}; return i end
@@ -241,7 +268,7 @@ function ReleaseInstance()
     local nest, words = list[#list - 2][1].NEST, list[#list - 2][1]:getTextOutput(0)
     local even = p - p % 2
     local level, label, tip, color = words:get(even)
-    local spoken = level == bars.close[even] and label == 'up' and tip == 'tip' and color == 77 and words:hasData(even) and not words:hasData(even - 1) and words:get(even - 1) == nil and 1 or 0
+    local spoken = level == bars.close[even] and label == 'up' and tip == 'tip' and color == 77 and words:hasData(even) and not words:hasData(even - 1) and words:get(even - 1) == 0 and 1 or 0
     local found = core.findDate(instance.bid, instance.bid:date(NOW), false) - instance.bid:size()
     for _, x in ipairs({a, b, c - p, d - p, mathex.stdev(bars.close, p - 9, p), day.close[day:size() - 2], other:size(), other.close[other:size() - 1], live, bars.median[p], bars.close[NOW - 1], mathex.max(bars.high, NOW - 5, NOW), nest:colorI(NOW) + nest:colorI(NOW - 1) == core.colors().Red + core.rgb(0, 255, 0) and 1 or 0, spoken, found, core.host:findTable("offers"):find("Instrument", "USD/JPY").Ask}) do text[#text + 1] = string.format("%.7f", x) end
     for i = 1, #text, 8 do error_list = (error_list or "") .. table.concat(text, " ", i, math.min(#text, i + 7)) .. " " end
@@ -429,10 +456,10 @@ def main():
             (folder / "shelf" / "files" / str(number)).mkdir(parents=True)
             (folder / "shelf" / "files" / str(number) / "double.lua").write_text(DOUBLE % extra, encoding="utf-8")
         for number, name, text in ((1, "nest", NEST), (1, "bricks", VIEW), (7, "twice", TWICE % ('indicator.parameters:addString("Mode", "Mode", "", "no")', "A", "instance.source[period] * 3")), (8, "twice", TWICE % ('indicator.parameters:addColor("Mode", "Mode", "", 0)', "A", "0")),
-                                   (7, "other", TWICE % ("", "SLOW", "instance.source[period] * 5")), (8, "other", TWICE % ("", "FAST", "0"))):
+                                   (7, "fractal", TWICE % ("", "Up", "0")), (7, "other", TWICE % ("", "SLOW", "instance.source[period] * 5")), (8, "other", TWICE % ("", "FAST", "0"))):
             (folder / "shelf" / "files" / str(number)).mkdir(exist_ok=True)
             (folder / "shelf" / "files" / str(number) / f"{name}.lua").write_text(text, encoding="utf-8")
-        jobs = {"Language": (LANGUAGE,), "Cross": (CROSS, "--markets", "EURUSD,USDJPY", "--timeframes", "own,m30", "--equity"), "Values": (VALUES,), "Rest": (REST, "--timeframes", "own,H1,H4"), "Bricks": (BRICKS,), "Trail": (TRAIL,), "Pair": (PAIR,), "Rich": (RICH,), "Errors": (ERRORS,),
+        jobs = {"Language": (LANGUAGE,), "Cross": (CROSS, "--markets", "EURUSD,USDJPY", "--timeframes", "own,m30", "--equity"), "Values": (VALUES,), "Rest": (REST, "--timeframes", "own,H1,H4"), "Bricks": (BRICKS,), "Whole": (WHOLE,), "Trail": (TRAIL,), "Pair": (PAIR,), "Rich": (RICH,), "Errors": (ERRORS,),
                 "Walls": (WALLS,), "Plain": (PLAIN,), "Choice": (CHOICE, "--markets", "EURUSD,USDJPY", "--timeframes", "own,H1"), "Broken": ("function Init( strategy:name('x') end",)}
         with ThreadPoolExecutor(5) as pool:
             got = dict(zip(jobs, pool.map(lambda k: run(folder, k, *jobs[k]), jobs)))
@@ -544,6 +571,9 @@ def main():
         if abs(B[i] - B[starts[-1]]) >= 10 * PIP:
             starts.append(i)
     ends = B[np.array(starts[1:] + [len(B)]) - 1]
+    said = one(got["Whole"]).get("said") or []
+    check("the platform's own fractals, and the prices of a strategy that gives them to an indicator with bars of its own", said[:1] == ["true 0 0 true true"], str(got["Whole"])[:600])
+    check("whole indexes, no label and an hour", said[1:] == ["true true true true true 0 0 0 0 true"], str(said))
     said = (one(got["Bricks"]).get("said") or [""])[0].split()
     check("an indicator that lays its own bars", len(said) == 4 and int(said[0]) == len(starts) and near(float(said[1]), B[starts[-1]]) and near(float(said[2]), B[-1]) and near(float(said[3]), ends[-5:].mean()), f"{str(got['Bricks'])[:500]} {len(starts)} {B[starts[-1]]} {B[-1]} {ends[-5:].mean()}")
 
