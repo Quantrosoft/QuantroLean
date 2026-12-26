@@ -28,12 +28,13 @@ import org.ta4j.core.BaseBarSeriesBuilder;
 import org.ta4j.core.BaseTradingRecord;
 import org.ta4j.core.Strategy;
 import org.ta4j.core.TradingRecord;
+import org.ta4j.core.num.DoubleNumFactory;
 
 /** ta4j from 0.18 on: bars come from a builder, times are instants. */
 final class Made implements Library {
     private BarSeries made;
 
-    public Object series(String name) { return made = new BaseBarSeriesBuilder().withName(name).build(); }
+    public Object series(String name, boolean doubles) { return made = (doubles ? new BaseBarSeriesBuilder().withNumFactory(DoubleNumFactory.getInstance()) : new BaseBarSeriesBuilder()).withName(name).build(); }
 
     public void add(Object series, Duration length, long endMs, double open, double high, double low, double close, double volume) {
         BarSeries s = (BarSeries) series;

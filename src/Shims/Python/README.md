@@ -478,11 +478,11 @@ other programs).
   [LIBRARY-VERSION], gives a method the numbers its own repository calls it with [MAKERS] and lets the series grow bar by bar: a
   strategy never sees a bar that has not ended, what it asks for at a bar's end is filled at the open of the next minute
   [GROWING-SERIES]. Most of these files lie in services that lean on frameworks nobody has here. `javaplain.py` writes the members
-  Lombok would write, reads message definitions (.proto), and takes out, statement by statement, what does not compile
+  Lombok would write, fills the fields a framework would fill [GIVEN], reads message definitions (.proto), and takes out, statement by statement, what does not compile
   [WITHOUT-ITS-SURROUNDINGS]; `left_out` of the result names it. A strategy buys unless its name or its record says that it sells
   short.
 - `java/libraries`: small stand-ins for the libraries such programs name (logging, joda.time, spreadsheets, XML, mail that goes
-  nowhere), written from their public use. A platform takes them by `LIBRARIES` in `javarun.py`.
+  nowhere, repositories of Spring Data that a run answers from memory), written from their public use. A platform takes them by `LIBRARIES` in `javarun.py`.
 - `qljava.Slips`: calls that would open a window, change the machine or write to the author's own folders. A dialog is answered at
   once, a file of the author's disk lies in the folder of the run [OWN-DISK], a window is one nobody sees [NO-WINDOWS]. An import nobody uses is left out
   [UNUSED-IMPORTS].

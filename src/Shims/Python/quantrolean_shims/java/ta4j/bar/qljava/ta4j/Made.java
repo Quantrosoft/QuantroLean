@@ -24,16 +24,18 @@ package qljava.ta4j;
 import java.time.Duration;
 import java.time.Instant;
 import org.ta4j.core.BaseBarSeries;
+import org.ta4j.core.BaseBarSeriesBuilder;
 import org.ta4j.core.BaseTradingRecord;
 import org.ta4j.core.Strategy;
 import org.ta4j.core.BarSeries;
 import org.ta4j.core.TradingRecord;
+import org.ta4j.core.num.DoubleNum;
 
 /** ta4j 0.13 to 0.17: a bar series. */
 final class Made implements Library {
     private BarSeries made;
 
-    public Object series(String name) { return made = new BaseBarSeries(name); }
+    public Object series(String name, boolean doubles) { return made = doubles ? new BaseBarSeriesBuilder().withName(name).withNumTypeOf(DoubleNum.class).build() : new BaseBarSeries(name); }
 
     public void add(Object series, Duration length, long endMs, double open, double high, double low, double close, double volume) {
         BarSeries s = (BarSeries) series;

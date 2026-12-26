@@ -71,14 +71,14 @@ def tool(name: str) -> str:
     return _tools[name]
 
 
-def javac(sources, out: Path, folders=(), path=(), seconds: float = 180, most: int = 60) -> str:
+def javac(sources, out: Path, folders=(), path=(), seconds: float = 180, most: int = 60, flags=()) -> str:
     """compiles into `out`; what the compiler said of errors, empty when there is none"""
     out.mkdir(parents=True, exist_ok=True)
     args = out.parent / f"{out.name}.args"
 
     def quoted(items) -> str:
         return '"' + os.pathsep.join(Path(p).as_posix() for p in items) + '"'
-    lines = ["-nowarn", "-proc:none", "-encoding UTF-8", f"-Xmaxerrs {most}", f"-d {quoted([out])}"]
+    lines = [*flags, "-nowarn", "-proc:none", "-encoding UTF-8", f"-Xmaxerrs {most}", f"-d {quoted([out])}"]
     lines += [f"-cp {quoted(path)}"] if path else []
     lines += [f"-sourcepath {quoted(folders)}"] if folders else []
     args.write_text("\n".join(lines + [quoted([p]) for p in sources]), encoding="utf-8")
@@ -210,6 +210,13 @@ grant {{
 """
 
 
+def escaped(value) -> str:
+    """the text as a properties file keeps letters outside ASCII"""
+    raw = str(value).encode("utf-16-be")
+    units = [raw[i] * 256 + raw[i + 1] for i in range(0, len(raw), 2)]
+    return "".join(chr(u) if u < 128 else f"\\u{u:04x}" for u in units)
+
+
 def launch(job: dict, run_dir: Path, classes: Path, program: Path, seconds: float, flags=(), zone: str = "America/New_York", files=()) -> dict:
     """what qljava.Host wrote for the job, or {"error": ...}; `flags`: more settings of the virtual machine,
     `zone`: the time zone a program takes for the machine's own, `files`: laid into the folder it starts in"""
@@ -220,7 +227,7 @@ def launch(job: dict, run_dir: Path, classes: Path, program: Path, seconds: floa
         shutil.copy(f, disk)
     out.unlink(missing_ok=True)
     lines = job | {"out": out.as_posix(), "program": program.as_posix(), "seconds": seconds}
-    asked.write_text("\n".join(f"{k}={v}" for k, v in lines.items()), encoding="ascii")
+    asked.write_text("\n".join(f"{k}={escaped(v)}" for k, v in lines.items()), encoding="ascii")
     policy.write_text(POLICY.format(classes=classes.as_posix().lstrip("/"), disk=disk.as_posix()), encoding="utf-8")
     command = [tool("java"), *flags, "-Xmx3g", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=1", "-Djava.awt.headless=true", "-Djava.security.manager", f"-Djava.security.policy=={policy.as_uri()}", f"-Duser.home={disk}",
                f"-Duser.timezone={zone}", "-Duser.language=en", "-Duser.country=US", "-Dfile.encoding=UTF-8", "-cp", str(classes), "qljava.Host", str(asked)]

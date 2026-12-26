@@ -28,12 +28,13 @@ import org.ta4j.core.BaseTradingRecord;
 import org.ta4j.core.Strategy;
 import org.ta4j.core.TimeSeries;
 import org.ta4j.core.TradingRecord;
+import org.ta4j.core.num.DoubleNum;
 
 /** ta4j 0.12: a time series of bars. */
 final class Made implements Library {
     private TimeSeries made;
 
-    public Object series(String name) { return made = new BaseTimeSeries(name); }
+    public Object series(String name, boolean doubles) { return made = doubles ? new BaseTimeSeries(name, DoubleNum::valueOf) : new BaseTimeSeries(name); }
 
     public void add(Object series, Duration length, long endMs, double open, double high, double low, double close, double volume) {
         TimeSeries s = (TimeSeries) series;

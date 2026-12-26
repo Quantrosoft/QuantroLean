@@ -31,9 +31,15 @@ are one - and does the rest itself. java/host has the market, the bars and the o
   A program is compiled with the versions its source looks like first and then with the others; the first that takes it runs it. A
   repository that holds a library of its own (a fork with classes added) is compiled with that one: `own`.
 - [MAKERS] every method of the file that returns a Strategy is one strategy, and every class that extends one. It is called with the
-  series; a number or text it asks for is what the program's own repository calls it with (a call with literals or constants); an object
-  of the repository is what its method without arguments gives (its defaults) or a new one; a service of the program's surroundings
-  hands out the run's series. What else it asks for is named and the strategy does not run.
+  series; a number or text it asks for is what the program's own repository calls it with (a call with literals, constants, or variables
+  whose first value stands in the method, also that of a loop over a list); a text named after a market is the run's market, one named
+  after a name the class's; a switch `isBackTest` is on. An object of the repository is what its method without arguments gives (its
+  defaults) or a new one; a service of the program's surroundings hands out the run's series. What else it asks for is named and the
+  strategy does not run.
+- [GIVEN] a field a framework fills (@Autowired, @Inject, @Resource) gets one object of its class, made and told to begin (its methods
+  `init...`); a repository of Spring Data keeps in memory what is saved to it.
+- [CASTS] an argument declared as an interface, cast to a class by the method, is made of that class.
+- [NUMBERS] a program that names DoubleNum alone gets a series of those, as does one that fails for mixing the two kinds.
 - [CAUGHT] a strategy made inside a method that keeps it to itself (a `main` that prints a backtest, a service that returns the profit)
   is caught when it is made: the method is called like a maker, else one of the file that calls it. A maker `Quickstart.main#2` is
   the second one made there.
@@ -41,8 +47,9 @@ are one - and does the rest itself. java/host has the market, the bars and the o
 - [GROWING-SERIES] the series grows as the market does: the strategy is made after --history bars and asked at the end of every bar; it
   never sees a bar that has not ended. What it asks for is a market order, filled at the open of the next minute; the library's
   own backtest takes the same or the next bar's prices, by its version.
-- [WITHOUT-ITS-SURROUNDINGS] what does not compile because it leans on a library nobody has here is taken out, method by method
-  (javaplain.repair); `left_out` of the result names it, first what is in the program's own file.
+- [WITHOUT-ITS-SURROUNDINGS] what does not compile because it leans on a library nobody has here is taken out, statement by statement
+  (javaplain.repair), a method up to the statement where it needs it; `left_out` of the result names it, first what is in the program's
+  own file.
 - A strategy of the library knows no direction: it buys, unless its method or class is named after selling short.
 - One position of one unit. Bid, ask and last are one price; costs are not part of the result (fee 0).
 
@@ -71,6 +78,7 @@ JDK = tuple(f"javax.{x}." for x in ("accessibility", "crypto", "imageio", "lang"
 LIBRARY = ("org.ta4j.core", "ta4jexamples")
 FORMER = ("eu.verdelhan.ta4j", "org.ta4j.core"), ("BigDecimalNum", "PrecisionNum")      # the package up to version 0.9; a class before 0.12 came out
 SHORT = re.compile(r"(?i)short(?!er|term|_?(?:term|sma|ema|ma|period|bar|time|window))|sell|bear")
+NUMBERS = re.compile(r"num\.(Double|Decimal|Precision)Num cannot be cast to class org\.ta4j\.core\.num\.(Double|Decimal|Precision)Num")
 CALL = r"\s*\(((?:[^()\"]|\"(?:\\.|[^\"\\])*\"|\([^()]*\))*)\)"
 
 
@@ -181,8 +189,25 @@ def calls(sources: list) -> dict:
         for m in re.finditer(r"\b([A-Z][A-Z0-9_]*)\s*=\s*(-?\d[\d_.]*[dDfFlL]?|\"[^\"\n]*\"|true|false)\s*[;,]", text):
             constants.setdefault(m[1], m[2])
 
-    def literal(a: str):
+    def local(name: str, code: str, at: int):
+        """the first value a variable of the method around a place has: its own one or that of the list a loop goes through"""
+        for m in reversed(list(re.finditer(rf"\b{name}\s*(?:=\s*([^;{{}}()]+);|:\s*(\w+)\s*\))", code[max(0, at - 6000):at]))):
+            depth, low = 0, 0
+            for c in code[max(0, at - 6000) + m.start():at]:
+                depth += (c == "{") - (c == "}")
+                low = min(low, depth)
+            if low < 0:
+                continue      # of a block that has ended
+            if m[1]:
+                return m[1].strip()
+            of = re.search(rf"\b{m[2]}\s*=\s*(?:(?:Arrays\.asList|List\.of|Set\.of|Stream\.of)\s*\(|(?:new\s+\w+\s*\[\s*\]\s*)?\{{)\s*([^,(){{}}]+)", code)
+            return of[1].strip() if of else None
+        return None
+
+    def literal(a: str, code: str = "", at: int = 0):
         a = a.strip()
+        if code and re.fullmatch(r"[a-z]\w*", a) and a not in ("true", "false", "null"):
+            a = local(a, code, at) or a
         a = constants.get(a.split(".")[-1], a) if re.fullmatch(r"[\w.]*[A-Z][A-Z0-9_]*", a) else a
         boxed = re.fullmatch(r"(?:\w+\.valueOf|new BigDecimal)\(([^()]*)\)", a)
         a = boxed[1].strip() if boxed else a
@@ -197,7 +222,7 @@ def calls(sources: list) -> dict:
             args = split(m[4])
             if not args:
                 continue
-            given = [literal(a) for a in args]
+            given = [literal(a, code, m.start()) for a in args]
             if all(x is None for x in given):
                 continue
             name = f"{m[1] or (m[2] + '.' if m[2] else '.') + m[3]}/{len(args)}"
@@ -323,7 +348,7 @@ def main():
 
         def built(version: str) -> str:
             shutil.rmtree(program, ignore_errors=True)
-            return javarun.javac([copy], program, [source, *([examples] if examples.is_dir() else [])], [library(libs, version, own)], most=2000)
+            return javarun.javac([copy], program, [source, *([examples] if examples.is_dir() else [])], [library(libs, version, own)], most=2000, flags=["-parameters"])
 
         def lay(version: str) -> None:      # a program that leans on the library's own examples gets those of the version
             shutil.rmtree(examples, ignore_errors=True)
@@ -374,6 +399,7 @@ def main():
             for m in markets:
                 job[f"market.{m}"], *seen[m] = javarun.minutes(bars, m, run_dir / f"{m}.f64", args.max_bars)
             given = calls([text, *texts])
+            job["num"] = "double" if "DoubleNum" in text and not re.search(r"DecimalNum|PrecisionNum", text) else ""      # [NUMBERS]
             results = []
             for maker in [args.maker] if args.maker else makers[:args.max_classes]:
                 owner, _, method = maker.split("/")[0].partition(".")
@@ -386,6 +412,9 @@ def main():
                 if maker in inside:
                     asks["ways"] = ";".join(inside[maker][0])
                 host = javarun.launch(job | asks | {"maker": maker, "sells": str(sells).lower()}, run_dir, classes, program, args.time_limit)
+                other = NUMBERS.search(json.dumps(host, default=str))
+                if other and other[1] != other[2]:
+                    host = javarun.launch(job | asks | {"maker": maker, "sells": str(sells).lower(), "num": "double" if other[1] == "Double" else ""}, run_dir, classes, program, args.time_limit)
                 rows = [run_motivewave.result(r, maker, sizes[str(r["size"])], *seen[r["market"]], args) for r in host.get("results") or []]
                 results += rows or [{"class": maker, "status": "error", "error": host.get("error") or "no result", "trades": 0}]
             for p in run_dir.glob("*.f64"):

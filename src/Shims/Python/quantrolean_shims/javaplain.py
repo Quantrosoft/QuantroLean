@@ -187,6 +187,9 @@ GONE = 'if (true) throw new UnsupportedOperationException("left out: it leans on
 NOTHING = {"boolean": "false", "char": "' '", "byte": "0", "short": "0", "int": "0", "long": "0", "float": "0", "double": "0"}
 
 
+GIVEN = "qljava.ta4j.Given"      # what a framework would put into a field
+
+
 def bodies(m: str) -> list:
     """(kind, name, place of the word, place after its brace, place of the closing brace) of the types a masked source declares"""
     return [(c[1], c[2], c.start(), c.end(), closing(m, c.end() - 1)) for c in re.finditer(r"\b(class|interface|enum|record)\s+([A-Za-z_]\w*)[^{};]*\{", m)]
@@ -213,7 +216,7 @@ def pieces(m: str, start: int, end: int):
 
 def statement(m: str, start: int, pos: int) -> tuple:
     """the place where the statement that holds pos begins, and the place after it"""
-    a = max(m.rfind(x, start, pos) for x in ";{}") + 1
+    a = max(start - 1, *(m.rfind(x, start, pos) for x in ";{}")) + 1
     i = pos
     while i < len(m) and m[i] != ";":
         i = closing(m, i) + 1 if m[i] in "({[" else i + 1
@@ -326,6 +329,11 @@ def repair(text: str, faults: list) -> tuple:
                 if word and word.start(1) == pos and stop <= b and re.fullmatch(r"\s*[\w.]+\s*\(.*\)\s*;", m[s:stop], re.S) and closing(m, m.index("(", s)) >= 0:
                     edits[word.start(1), stop] = ";" + re.sub(r"[^\n]", " ", text[word.start(1) + 1:stop])
                     told.append(f"{name}.{method[1] if method else ''}: without {' '.join(text[word.start(1):stop].split())[:70]}")
+                elif stop <= b and re.match(r"(?!(?:for|if|while|try|switch|catch|finally|else|do|case|default|return|this|super)\b)[A-Za-z_(+-]", line_of) and line_of.endswith(";") and m.rfind("->", brace, s) < 0:
+                    # what stands before it is done, the method ends here
+                    at = s + len(m[s:stop]) - len(m[s:stop].lstrip())
+                    edits[at, stop] = GONE + re.sub(r"[^\n]", "", text[at:stop])
+                    told.append(f"{name}.{method[1] if method else 'a block'}: throws at {line_of[:40]} ({message[:60]}{' ' + about if about else ''})")
                 else:
                     rows = re.sub(r"[^\n]", "", text[brace:b])
                     above = re.compile(r"\{\s*(?:super|this)\s*\(").match(m, brace)      # a constructor calls the one above it first
@@ -484,6 +492,11 @@ def plain(text: str, there, settings: dict | None = None) -> str:
             if said:
                 adds.append((end, " " + said + " ") if c[1] == "class" else (end, ""))
         for f in fields:
+            if {"Autowired", "Inject", "Resource"} & set(f["marks"]) and f["init"] is None and re.fullmatch(r"[A-Z]\w*", f["type"]) and not (f["type"] in imports and outside(f["type"])) \
+                    and not imports.get(f["type"], "").startswith("java"):      # [GIVEN]
+                spot = re.compile(rf"\b{re.escape(f['name'])}\s*;").search(m, start, end)
+                if spot:
+                    puts.append((spot.end() - 1, f" = {GIVEN}.of({f['type']}.class)"))
             if "Value" in f["marks"] and f["init"] is None and f["marks"]["Value"].strip() != "@Value":
                 v = first_value(f["marks"]["Value"], f["type"], settings)
                 spot = re.compile(rf"\b{re.escape(f['name'])}\s*;").search(m, start, end)

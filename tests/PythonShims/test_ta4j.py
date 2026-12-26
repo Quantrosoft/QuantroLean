@@ -20,7 +20,7 @@
 # SOFTWARE.
 """run_ta4j.py: strategies written with the Java library ta4j. The same crossing of two averages in every way a program holds one (a method, one
 that asks for numbers, a class, a `main` that keeps it to itself, one between libraries nobody has here, one whose numbers are a message or a
-bean) must give the trades an independent reckoning in numpy gives, with every family of the library's versions. Needs a JDK 17 to 23 and the
+bean, one that asks for the market's name, one that asks a service of a framework, one that fails after its strategy is made) must give the trades an independent reckoning in numpy gives, with every family of the library's versions. Needs a JDK 17 to 23 and the
 library's sources, one folder for each version, named by the environment variable QUANTROLEAN_TA4J; without them the test says so and passes."""
 import json
 import os
@@ -44,7 +44,8 @@ FAILS = J.FAILS
 check, wider = J.check, J.wider
 HISTORY = 200
 
-NEW = """import org.ta4j.core.*;
+NEW = """import java.util.*;
+import org.ta4j.core.*;
 import org.ta4j.core.indicators.SMAIndicator;
 import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
 import org.ta4j.core.rules.*;
@@ -61,6 +62,26 @@ PROGRAMS = {
     "Short": NEW + "public class Short {\n    public static Strategy shortStrategy(BarSeries series) {\n        " + CROSS + "\n    }\n}\n",
     "Numbers": NEW + "public class Numbers {\n    static final int CALM = 20;\n    Strategy make(BarSeries series, int quick, int calm) {\n        " + ASKED
                + "\n    }\n    void show(BarSeries s) { System.out.println(make(s, 5, CALM)); }\n}\n",
+    "Named": NEW + """public class Named {
+    Named(String symbol, String strategyName) { if (!symbol.equals("TEST") || strategyName.isEmpty()) throw new IllegalStateException(symbol); }
+    Strategy make(BarSeries series, String line) {
+        if (line.length() != 2 || line.charAt(0) != 0x5feb) throw new IllegalStateException(line);
+        """ + CROSS + "\n    }\n    void show(BarSeries s) { System.out.println(make(s, \"" + chr(0x5FEB) + chr(0x7EBF) + "\")); }\n}\n",
+    "Looped": NEW + "public class Looped {\n    Strategy make(BarSeries series, int quick, int calm) {\n        " + ASKED
+              + "\n    }\n    void show(BarSeries s) {\n        List<Integer> many = Arrays.asList(5, 8);\n        for (Integer quick : many) {\n            for (int calm = 20; calm < 90; calm += 10) make(s, quick, calm);\n        }\n    }\n}\n",
+    "Later": NEW + "public class Later {\n    static BarSeries load() { throw new IllegalStateException(\"no file here\"); }\n    public static void main(String[] args) {\n        BarSeries series = load();\n        "
+             + CROSS.replace("return new", "Strategy kept = new") + "\n        com.nowhere.Chart chart = com.nowhere.Chart.of(kept);\n        chart.show();\n    }\n}\n",
+    "Kept": "package shop;\n" + NEW + """import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+@Component
+public class Kept {
+    @Autowired private Accounts accounts;
+    public Strategy build(BarSeries series) {
+        int quick = accounts.active().getQuick(), calm = accounts.active().getCalm();
+        """ + ASKED + "\n    }\n}\n",
+    "Cast": NEW + "public class Cast {\n    interface Asked { }\n    static class Pair implements Asked { final int quick, calm; Pair(int quick, int calm) { this.quick = quick; this.calm = calm; } }\n"
+            + "    Strategy build(BaseBarSeries series, Asked asked) {\n        Pair pair = (Pair) asked;\n        int quick = pair.quick, calm = pair.calm;\n        " + ASKED
+            + "\n    }\n    static Pair usual() { return new Pair(5, 20); }\n}\n",
     "Unknown": NEW + "public class Unknown {\n    Strategy make(BarSeries series, int quick, int calm) {\n        " + ASKED + "\n    }\n}\n",
     "Whole": NEW + "public class Whole extends BaseStrategy {\n    public Whole(BarSeries series) { super(up(series), down(series)); }\n"
              + "".join(f"    static Rule {n}(BarSeries series) {{ {RULES % (5, 20)} return new Crossed{k}IndicatorRule(fast, slow); }}\n" for n, k in (("up", "Up"), ("down", "Down"))) + "}\n",
@@ -95,6 +116,32 @@ option java_package = "shop";
 option java_multiple_files = true;
 message Pair { int32 quick = 1; int32 calm = 2; }
 """
+ACCOUNTS = {"Accounts": """package shop;
+import org.springframework.beans.factory.annotation.*;
+import org.springframework.stereotype.Service;
+@Service
+public class Accounts {
+    @Value("${calm:20}") private int calm;
+    @Autowired AccountRepository repository;
+    private Account active;
+    public void initAccounts() {
+        repository.deleteAll();
+        repository.save(new Account("SMALL", 5, calm));
+        repository.save(new Account("LARGE", 9, 40));
+        active = repository.findByKindAndCalm("SMALL", calm);
+    }
+    public Account active() { return active; }
+}
+""", "Account": """package shop;
+import lombok.*;
+@Data @AllArgsConstructor
+public class Account { private String kind; private int quick; private int calm; }
+""", "AccountRepository": """package shop;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+@Repository
+public interface AccountRepository extends JpaRepository<Account, Long> { Account findByKindAndCalm(String kind, int calm); }
+"""}
 WORDS = {"tick": ("TimeSeries", OLD), "candle": ("TimeSeries", OLD), "time": ("TimeSeries", OLD), "bar": ("BarSeries", None), "build": ("BarSeries", NEW)}
 
 
@@ -120,6 +167,9 @@ def words():
     text = "class A { BarSeries load(String file) { return read(file); } BarSeries cut(BarSeries s) { return s; } }"
     got = run_ta4j.their_series(text)
     check("a method that loads a series", "read(file)" not in got and "Caught.series" in got and "{ return s; }" in got, got)
+    text = "class A { void a() { List<Double> xs = Arrays.asList(0.5, 1.0); for (Double x : xs) b(s, x); int n = 7; { int k = 2; } c(s, n); d(s, k); } void e(int n) { f(s, n); } }"
+    found = run_ta4j.calls([text])
+    check("values of a loop and of a method's own variables", found.get(".b/2") == ["", "0.5"] and found.get(".c/2") == ["", "7"] and ".d/2" not in found and ".f/2" not in found, str(found))
     names = ["0.10", "0.11", "0.12", "0.13", "0.15", "0.22"]
     first = [run_ta4j.order(t, names)[0] for t in ("Tick x; TimeSeries s; import org.ta4j.core.trading.rules.A;", "TimeSeries s; Decimal.valueOf(3); import org.ta4j.core.trading.rules.A;",
                                                   "TimeSeries s; import org.ta4j.core.trading.rules.A;", "BarSeries s; import org.ta4j.core.trading.rules.A;", "BarSeries s; import org.ta4j.core.rules.A;",
@@ -152,7 +202,9 @@ def main():
         shop = d / "data" / "repo" / "src" / "shop"
         shop.mkdir(parents=True)
         (shop / "pair.proto").write_text(PROTO, encoding="utf-8")
-        for name in ("Service", "Message"):
+        for name, text in ACCOUNTS.items():
+            (shop / f"{name}.java").write_text(text, encoding="utf-8")
+        for name in ("Service", "Message", "Kept"):
             (shop / f"{name}.java").write_text(PROGRAMS[name], encoding="utf-8")
             (d / "data" / "bots" / f"{name}.json").write_text(json.dumps({"path": f"src/shop/{name}.java", "root": "repo"}), encoding="utf-8")
         for kind, p in families.items():      # each family alone, so that no other version takes the program
@@ -163,6 +215,10 @@ def main():
             head = head or (OLD if run_ta4j.number(p.name) < (0, 14) else NEW)
             if not (p / "org" / "ta4j" / "core" / "indicators" / "SMAIndicator.java").exists():
                 head = head.replace("indicators.SMA", "indicators.averages.SMA")
+            if kind in ("time", "bar", "build"):      # the versions that know two kinds of numbers
+                jobs[f"Double_{kind}"] = (PROGRAMS["Method"].replace(NEW, head + "import org.ta4j.core.num.DoubleNum;\n").replace("BarSeries", series).replace("class Method", f"class Double_{kind}")
+                                          .replace("        ClosePrice", "        if (!(series.getClass().getName().contains(\"Series\") && close(series) instanceof DoubleNum)) throw new IllegalStateException(\"numbers\");\n        ClosePrice", 1)
+                                          .replace("    public static", f"    static Object close({series} s) {{ return s.getLastBar().getClosePrice(); }}\n    public static", 1), d / "libs" / kind, [])
             jobs[f"With_{kind}"] = PROGRAMS["Method"].replace(NEW, head).replace("BarSeries", series).replace("class Method", f"class With_{kind}"), d / "libs" / kind, []
         middle = d / "libs" / "bar"
         for name, text in PROGRAMS.items():

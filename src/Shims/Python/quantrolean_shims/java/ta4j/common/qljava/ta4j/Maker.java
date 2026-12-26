@@ -48,6 +48,7 @@ final class Maker {
     private final Object series;
     private final Properties settings;
     private Object maker;      // the object whose method makes the strategy
+    private final List<Class<?>> casts = new ArrayList<>();
 
     Maker(Library library, Object series, Properties settings) { this.library = library; this.series = series; this.settings = settings; }
 
@@ -125,19 +126,27 @@ final class Maker {
         Object self = Modifier.isStatic(m.getModifiers()) ? null : make(m.getDeclaringClass(), 0);
         if (self != null) fill(self);
         maker = self;
-        return m.invoke(self, arguments(m, m.getDeclaringClass().getSimpleName() + "." + m.getName(), 0));
+        while (true) {
+            try {
+                return m.invoke(self, arguments(m, m.getDeclaringClass().getSimpleName() + "." + m.getName(), 0));
+            } catch (InvocationTargetException e) {      // [CASTS] the method wants a class of what its argument is declared as
+                var said = java.util.regex.Pattern.compile("Proxy\\d+ cannot be cast to class ([\\w.$]+)").matcher(String.valueOf(cause(e).getMessage()));
+                if (!(cause(e) instanceof ClassCastException) || !said.find() || casts.size() > 3) throw e;
+                casts.add(Class.forName(said.group(1), true, program.getClassLoader()));
+            }
+        }
     }
 
     /** a series the object waits for: a setter of one, a field of one that is empty */
     private void fill(Object self) throws ReflectiveOperationException {
         for (Class<?> c = self.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods())
-                if (m.getParameterCount() == 1 && m.getParameterTypes()[0] == library.seriesType() && m.getName().startsWith("set") && !Modifier.isAbstract(m.getModifiers())) {
+                if (m.getParameterCount() == 1 && m.getParameterTypes()[0] != Object.class && serial(m.getParameterTypes()[0]) && m.getName().startsWith("set") && !Modifier.isAbstract(m.getModifiers())) {
                     m.setAccessible(true);
                     m.invoke(self, series);
                 }
             for (Field f : c.getDeclaredFields())
-                if (f.getType() == library.seriesType() && !Modifier.isStatic(f.getModifiers())) {
+                if (serial(f.getType()) && !Modifier.isStatic(f.getModifiers())) {
                     f.setAccessible(true);
                     if (f.get(self) == null) f.set(self, series);
                 }
@@ -145,11 +154,12 @@ final class Maker {
     }
 
     private Object make(Class<?> type, int depth) throws ReflectiveOperationException {
-        if (type.isInterface()) return stand(type);
+        for (Class<?> c : casts) if (c != type && type.isAssignableFrom(c)) return make(c, depth);
+        if (type.isInterface()) return Given.repository(type) ? Given.of(type) : stand(type);
         if (Modifier.isAbstract(type.getModifiers())) throw new Missing(type.getSimpleName() + " is abstract");
         List<Constructor<?>> all = new ArrayList<>(Arrays.asList(type.getDeclaredConstructors()));
         // the one that takes the series, then the one that asks for least
-        all.sort(Comparator.<Constructor<?>>comparingInt(c -> Arrays.asList(c.getParameterTypes()).contains(library.seriesType()) ? 0 : 1).thenComparingInt(Constructor::getParameterCount));
+        all.sort(Comparator.<Constructor<?>>comparingInt(c -> Arrays.stream(c.getParameterTypes()).anyMatch(this::serial) ? 0 : 1).thenComparingInt(Constructor::getParameterCount));
         RuntimeException first = null;
         for (Constructor<?> c : all) {
             try {
@@ -162,6 +172,9 @@ final class Maker {
         throw first == null ? new Missing(type.getSimpleName() + " has no constructor") : first;
     }
 
+    /** a series: the interface, or the class of it a program names */
+    private boolean serial(Class<?> t) { return t != Object.class && (t.isAssignableFrom(library.seriesType()) || library.seriesType().isAssignableFrom(t) && t.isInstance(series)); }
+
     private Object[] arguments(Executable e, String name, int depth) throws ReflectiveOperationException {
         Class<?>[] types = e.getParameterTypes();
         Object[] a = new Object[types.length];
@@ -169,10 +182,12 @@ final class Maker {
         String[] given = said == null ? null : said.split("\u001f", -1);
         for (int i = 0; i < types.length; i++) {
             Class<?> t = types[i];
-            if (t != Object.class && t.isAssignableFrom(library.seriesType())) a[i] = series;
+            if (serial(t)) a[i] = series;
             else if (given != null && i < given.length && plain(t)) a[i] = value(t, given[i], name);
             else if (t.isEnum()) a[i] = side(t);
             else if (t.isArray()) a[i] = java.lang.reflect.Array.newInstance(t.getComponentType(), 0);
+            else if (t == String.class && word(e.getParameters()[i].getName(), e.getDeclaringClass()) != null) a[i] = word(e.getParameters()[i].getName(), e.getDeclaringClass());
+            else if ((t == boolean.class || t == Boolean.class) && e.getParameters()[i].getName().matches("(?i)(is_?)?(back_?test(ing|ed)?|mock|simulat\\w*|paper|dry_?run)")) a[i] = true;
             else if (plain(t)) throw new Missing(name + " asks for " + t.getSimpleName() + " " + e.getParameters()[i].getName());
             else if (Map.class.isAssignableFrom(t)) a[i] = new java.util.HashMap<>();
             else if (t.getName().startsWith("org.ta4j.") && indicator(t) != null) a[i] = indicator(t);
@@ -180,6 +195,13 @@ final class Maker {
             else a[i] = settled(t, depth);
         }
         return a;
+    }
+
+    /** a text a program is not seen to give itself: the market's name, or a name for what is made; null for any other */
+    private String word(String parameter, Class<?> owner) {
+        String p = parameter.toLowerCase(java.util.Locale.ROOT);
+        if (p.matches("symbol|symbolname|ticker|instrument|pair|currencypair|market|asset|coin|stockcode|stock")) return settings.getProperty("market");
+        return p.matches("name|(strategy|bot|rule|display|series)(name|id|code)|label|title|alias|desc|description|comment|id") ? owner.getSimpleName() : null;
     }
 
     private Object side(Class<?> t) {

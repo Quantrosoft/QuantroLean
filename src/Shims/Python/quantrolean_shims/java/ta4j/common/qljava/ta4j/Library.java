@@ -26,8 +26,8 @@ import java.time.Duration;
 
 /** What the run asks of the ta4j library; one implementation for each stretch of its versions that names these things alike. */
 interface Library {
-    /** a series without a bar */
-    Object series(String name);
+    /** a series without a bar; `doubles`: its numbers are the machine's own, where a version knows more than one kind */
+    Object series(String name, boolean doubles);
 
     void add(Object series, Duration length, long endMs, double open, double high, double low, double close, double volume);
 

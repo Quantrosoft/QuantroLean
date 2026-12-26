@@ -33,7 +33,7 @@ import org.ta4j.core.TradingRecord;
 
 /** ta4j 0.11: bars and decimals. */
 final class Made implements Library {
-    public Object series(String name) { return new BaseTimeSeries(name); }
+    public Object series(String name, boolean doubles) { return new BaseTimeSeries(name); }
 
     public void add(Object series, Duration length, long endMs, double open, double high, double low, double close, double volume) {
         ((TimeSeries) series).addBar(new BaseBar(length, Instant.ofEpochMilli(endMs).atZone(Run.ZONE), Decimal.valueOf(open), Decimal.valueOf(high), Decimal.valueOf(low), Decimal.valueOf(close), Decimal.valueOf(volume)));

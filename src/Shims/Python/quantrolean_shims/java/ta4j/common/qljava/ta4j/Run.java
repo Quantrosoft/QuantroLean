@@ -51,8 +51,10 @@ public final class Run extends Job {
         }
         int history = Integer.parseInt(settings.getProperty("history")), errorsInARow = 0;
         boolean sells = Boolean.parseBoolean(settings.getProperty("sells"));
-        Object series = library.series(market.name), strategy = null, record = library.record(sells);
+        settings.setProperty("market", market.name);
+        Object series = library.series(market.name, "double".equals(settings.getProperty("num"))), strategy = null, record = library.record(sells);
         Caught.series = series;
+        Given.clear();
         Candles bars = new Candles(market, size);
         int waits = -1;     // the bar whose order the next quote fills
         long until = 0;
