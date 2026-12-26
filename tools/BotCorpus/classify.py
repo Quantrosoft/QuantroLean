@@ -258,6 +258,11 @@ RULES = {
         "not": [],
         "kinds": [("signal", rx(r"\bstrategy\s*(:|\.parameters)")), ("indicator", rx(r"\bindicator\s*(:|\.parameters)"))],
     },
+    "thinkscript": {    # a strategy of thinkorswim: it adds orders
+        "bot": [rx(r"(?i)\bAddOrder\s*\("), rx(r"(?i)^\s*(def|input|plot|rec)\s+[\"\w]")],
+        "not": [rx(r"(?i)<!DOCTYPE|<html"), rx(r"^\s*(import|from)\s+\w+|^\s*(export|const|let|describe|class)\b"), rx(r"^diff --git|^@@ ")],
+        "kinds": [("study", rx(r"(?i)^\s*plot\s+\w"))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],

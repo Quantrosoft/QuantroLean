@@ -570,7 +570,9 @@ version> --bars <folder> --data <folder of the repositories' Java files> --marke
 bars); its test `tests/PythonShims/test_ta4j.py` runs one crossing of averages in every way a program holds a strategy, with every family of the
 library's versions, against a reckoning in numpy (`QUANTROLEAN_TA4J` names the same folder). Lua strategies of the Indicore platform (need Node.js): `--platform indicore_lua --worker
 .../run_indicore.py -- --quotes <folder with bid and ask minutes> --indicators <folder with Lua indicators> --markets EURUSD,XAUUSD
---timeframes own,H1 --trades`.
+--timeframes own,H1 --trades`. thinkScript (thinkorswim): `--platform thinkscript --worker .../run_thinkscript.py -- --bars <folder>
+--volume-bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,4h,1d --trades`; its test `tests/PythonShims/test_thinkscript.py` reckons every
+function, study and order rule again in plain Python.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process

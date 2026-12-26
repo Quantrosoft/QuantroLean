@@ -1,0 +1,207 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+# The studies a strategy may name, with the inputs and plots of the platform's public list, in formulas of our own.
+# The first plot is the study's value where a strategy names none.
+
+script SimpleMovingAvg { input price = close; input length = 9; input displace = 0; input showBreakoutSignals = no;
+    plot SMA = Average(price, length)[-displace]; }
+script MovAvgExponential { input price = close; input length = 9; input displace = 0; input showBreakoutSignals = no;
+    plot AvgExp = ExpAverage(price, length)[-displace]; }
+script MovAvgWeighted { input price = close; input length = 9; input displace = 0; input showBreakoutSignals = no;
+    plot AvgWtd = WMA(price, length)[-displace]; }
+script WildersSmoothing { input price = close; input length = 9; input displace = 0; plot WS = WildersAverage(price, length)[-displace]; }
+script HullMovingAvg { input price = close; input length = 20; input displace = 0; plot HMA = MovingAverage(AverageType.HULL, price, length)[-displace]; }
+script ExpAvgPrice { input price = close; input length = 9; plot Avg = ExpAverage(price, length); }
+script MovingAvgCrossover { input price = close; input length1 = 15; input length2 = 30; input averageType1 = AverageType.SIMPLE; input averageType2 = AverageType.SIMPLE;
+    input crossingType = {default above, below};
+    def quick = MovingAverage(averageType1, price, length1); def calm = MovingAverage(averageType2, price, length2);
+    plot signal = if crossingType == crossingType.above then quick crosses above calm else quick crosses below calm; }
+script MovAvgAdaptive { input price = close; input fastLength = 2; input slowLength = 30; input effRatioLength = 10; input mode = {default KAMA, AMA};
+    def way = AbsValue(price - price[effRatioLength]); def path = Sum(AbsValue(price - price[1]), effRatioLength);
+    def share = if path == 0 then 0 else way / path; def part = Sqr(share * (2 / (fastLength + 1) - 2 / (slowLength + 1)) + 2 / (slowLength + 1));
+    def line = CompoundValue(1, line[1] + part * (price - line[1]), price);
+    plot MA = line; }
+script TripleExpMovingAvg { input price = close; input length = 10;
+    def one = ExpAverage(price, length); def two = ExpAverage(one, length); def three = ExpAverage(two, length); plot TEMA = 3 * one - 3 * two + three; }
+script DEMA { input price = close; input length = 10; def one = ExpAverage(price, length); plot DEMA = 2 * one - ExpAverage(one, length); }
+
+script RSI { input length = 14; input over_bought = 70; input over_sold = 30; input price = close; input averageType = AverageType.WILDERS; input showBreakoutSignals = no;
+    def move = price - price[1];
+    def gain = MovingAverage(averageType, Max(move, 0), length); def loss = MovingAverage(averageType, Max(-move, 0), length);
+    plot RSI = if gain + loss == 0 then 50 else 100 * gain / (gain + loss); plot OverSold = over_sold; plot OverBought = over_bought; }
+script RSIWilder { input length = 14; input over_bought = 70; input over_sold = 30; input price = close; plot RSI = RSI(length = length, price = price).RSI;
+    plot OverSold = over_sold; plot OverBought = over_bought; }
+script RSI_EMA { input length = 14; input over_bought = 70; input over_sold = 30; input price = close; plot RSI = RSI(length = length, price = price, averageType = AverageType.EXPONENTIAL).RSI; }
+script StochRSI { input RSI_length = 14; input over_bought = 80; input over_sold = 20; input RSI_average_type = AverageType.WILDERS; input RSI_price = close;
+    input KPeriod = 14; input DPeriod = 3; input slowing_period = 1; input averageType = AverageType.SIMPLE;
+    def r = RSI(price = RSI_price, length = RSI_length, averageType = RSI_average_type).RSI; def low_r = Lowest(r, KPeriod); def span = Highest(r, KPeriod) - low_r;
+    plot FullK = MovingAverage(averageType, if span == 0 then 0 else 100 * (r - low_r) / span, slowing_period); plot FullD = MovingAverage(averageType, FullK, DPeriod); }
+script MACD { input fastLength = 12; input slowLength = 26; input MACDLength = 9; input averageType = AverageType.EXPONENTIAL; input showBreakoutSignals = no;
+    plot Value = MovingAverage(averageType, close, fastLength) - MovingAverage(averageType, close, slowLength);
+    plot Avg = MovingAverage(averageType, Value, MACDLength); plot Diff = Value - Avg; plot ZeroLine = 0; }
+script MACDHistogram { input fastLength = 12; input slowLength = 26; input MACDLength = 9; input averageType = AverageType.EXPONENTIAL;
+    plot Diff = MACD(fastLength, slowLength, MACDLength, averageType).Diff; }
+script PriceOsc { input fastLength = 9; input slowLength = 18; input price = close; input displace = 0; plot PriceOsc = Average(price, fastLength) - Average(price, slowLength); }
+
+script BollingerBands { input price = close; input displace = 0; input length = 20; input Num_Dev_Dn = -2.0; input Num_Dev_up = 2.0; input averageType = AverageType.SIMPLE;
+    def dev = StDev(price, length);
+    plot LowerBand = (MovingAverage(averageType, price, length) + Num_Dev_Dn * dev)[-displace]; plot MidLine = MovingAverage(averageType, price, length)[-displace];
+    plot UpperBand = (MovingAverage(averageType, price, length) + Num_Dev_up * dev)[-displace]; }
+script BollingerBandsSMA { input price = close; input displace = 0; input length = 20; input Num_Dev_Dn = -2.0; input Num_Dev_up = 2.0;
+    plot LowerBand = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_up).LowerBand; plot MidLine = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_up).MidLine;
+    plot UpperBand = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_up).UpperBand; }
+script BollingerBandsEMA { input price = close; input displace = 0; input length = 20; input Num_Dev_Dn = -2.0; input Num_Dev_up = 2.0;
+    plot LowerBand = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_up, AverageType.EXPONENTIAL).LowerBand;
+    plot MidLine = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_up, AverageType.EXPONENTIAL).MidLine;
+    plot UpperBand = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_up, AverageType.EXPONENTIAL).UpperBand; }
+script BollingerPercentB { input averageType = AverageType.SIMPLE; input price = close; input displace = 0; input length = 20; input Num_Dev_Dn = -2.0; input Num_Dev_Up = 2.0;
+    def under = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_Up, averageType).LowerBand; def over = BollingerBands(price, displace, length, Num_Dev_Dn, Num_Dev_Up, averageType).UpperBand;
+    plot PercentB = 100 * (price - under) / (over - under); plot ZeroLine = 0; plot HalfLine = 50; plot UnitLine = 100; }
+script BollingerBandwidth { input averageType = AverageType.SIMPLE; input price = close; input displace = 0; input length = 20; input Num_Dev_Dn = -2.0; input Num_Dev_Up = 2.0;
+    input BulgeLength = 150; input SqueezeLength = 150;
+    plot Bandwidth = 100 * (Num_Dev_Up - Num_Dev_Dn) * StDev(price, length) / MovingAverage(averageType, price, length);
+    plot Bulge = Highest(Bandwidth, BulgeLength); plot Squeeze = Lowest(Bandwidth, SqueezeLength); }
+script KeltnerChannels { input displace = 0; input factor = 1.5; input length = 20; input price = close; input averageType = AverageType.SIMPLE; input trueRangeAverageType = AverageType.SIMPLE;
+    def wide = factor * MovingAverage(trueRangeAverageType, TrueRange(high, close, low), length);
+    plot Avg = MovingAverage(averageType, price, length)[-displace]; plot Upper_Band = (MovingAverage(averageType, price, length) + wide)[-displace];
+    plot Lower_Band = (MovingAverage(averageType, price, length) - wide)[-displace]; }
+script DonchianChannel { input length = 20; plot UpperBand = Highest(high, length)[1]; plot LowerBand = Lowest(low, length)[1]; }
+script PriceChannel { input length = 20; input displace = 1; plot UpperBand = Highest(high, length)[displace]; plot LowerBand = Lowest(low, length)[displace]; plot MidLine = (UpperBand + LowerBand) / 2; }
+script MovAvgEnvelope { input price = close; input displace = 0; input percentAbove = 8.0; input percentBelow = 8.0; input length = 9; input averageType = AverageType.SIMPLE;
+    plot MidLine = MovingAverage(averageType, price, length); plot UpperBand = MidLine * (1 + percentAbove / 100); plot LowerBand = MidLine * (1 - percentBelow / 100); }
+
+script StochasticFull { input over_bought = 80; input over_sold = 20; input KPeriod = 10; input DPeriod = 10; input priceH = high; input priceL = low; input priceC = close;
+    input slowing_period = 3; input averageType = AverageType.SIMPLE; input showBreakoutSignals = no;
+    def under = Lowest(priceL, KPeriod); def span = Highest(priceH, KPeriod) - under;
+    plot FullK = MovingAverage(averageType, if span == 0 then 0 else 100 * (priceC - under) / span, slowing_period); plot FullD = MovingAverage(averageType, FullK, DPeriod);
+    plot OverBought = over_bought; plot OverSold = over_sold; }
+script StochasticSlow { input over_bought = 80; input over_sold = 20; input KPeriod = 10; input DPeriod = 10; input priceH = high; input priceL = low; input priceC = close;
+    input averageType = AverageType.SIMPLE; input showBreakoutSignals = no;
+    plot SlowK = StochasticFull(over_bought, over_sold, KPeriod, DPeriod, priceH, priceL, priceC, 3, averageType).FullK;
+    plot SlowD = StochasticFull(over_bought, over_sold, KPeriod, DPeriod, priceH, priceL, priceC, 3, averageType).FullD; plot OverBought = over_bought; plot OverSold = over_sold; }
+script StochasticFast { input over_bought = 80; input over_sold = 20; input KPeriod = 10; input DPeriod = 10; input priceH = high; input priceL = low; input priceC = close;
+    input averageType = AverageType.SIMPLE; input showBreakoutSignals = no;
+    plot FastK = StochasticFull(over_bought, over_sold, KPeriod, DPeriod, priceH, priceL, priceC, 1, averageType).FullK;
+    plot FastD = StochasticFull(over_bought, over_sold, KPeriod, DPeriod, priceH, priceL, priceC, 1, averageType).FullD; plot OverBought = over_bought; plot OverSold = over_sold; }
+script WilliamsPercentR { input length = 10; input overBought = -20; input overSold = -80; def top = Highest(high, length); def span = top - Lowest(low, length);
+    plot WR = if span == 0 then -100 else -100 * (top - close) / span; plot Over_Sold = overSold; plot Over_Bought = overBought; }
+script WilliamsPercentRExp { input length = 10; plot WR = WilliamsPercentR(length).WR; }
+script CCI { input length = 14; input over_sold = -100; input over_bought = 100; input showBreakoutSignals = no; def p = hlc3; def dev = LinDev(p, length);
+    plot CCI = if dev == 0 then 0 else (p - Average(p, length)) / (0.015 * dev); plot OverBought = over_bought; plot ZeroLine = 0; plot OverSold = over_sold; }
+script CCIAverage { input cciLength = 14; input over_sold = -100; input over_bought = 100; input avgLength = 9; plot CCI = CCI(cciLength).CCI; plot CCIAvg = Average(CCI, avgLength); }
+script MoneyFlowIndex { input over_Sold = 20; input over_Bought = 80; input length = 14; input movingAvgLength = 1; def p = hlc3; def flow = p * volume;
+    def inward = Sum(if p > p[1] then flow else 0, length); def outward = Sum(if p < p[1] then flow else 0, length);
+    plot MoneyFlowIndex = Average(if inward + outward == 0 then 50 else 100 * inward / (inward + outward), movingAvgLength); plot OverSold = over_Sold; plot OverBought = over_Bought; }
+
+script ATR { input length = 14; input averageType = AverageType.WILDERS; plot ATR = MovingAverage(averageType, TrueRange(high, close, low), length); }
+script ATRWilder { input length = 14; plot ATR = WildersAverage(TrueRange(high, close, low), length); }
+script AvgTrueRange { input high = high; input close = close; input low = low; input length = 14; plot ATR = Average(TrueRange(high, close, low), length); }
+script DMI { input length = 14; input averageType = AverageType.WILDERS; def up = high - high[1]; def down = low[1] - low;
+    def range = MovingAverage(averageType, TrueRange(high, close, low), length);
+    def rising = 100 * MovingAverage(averageType, if up > down and up > 0 then up else 0, length) / range;
+    def falling = 100 * MovingAverage(averageType, if down > up and down > 0 then down else 0, length) / range;
+    plot "DI+" = rising; plot "DI-" = falling;
+    plot ADX = MovingAverage(averageType, if rising + falling == 0 then 0 else 100 * AbsValue(rising - falling) / (rising + falling), length); }
+script ADX { input length = 14; input averageType = AverageType.WILDERS; plot ADX = DMI(length, averageType).ADX; }
+script DIPlus { input length = 14; input averageType = AverageType.WILDERS; plot "DI+" = DMI(length, averageType)."DI+"; }
+script DIMinus { input length = 14; input averageType = AverageType.WILDERS; plot "DI-" = DMI(length, averageType)."DI-"; }
+script DMI_Oscillator { input length = 10; input paintBars = yes; input averageType = AverageType.WILDERS; plot Osc = DMI(length, averageType)."DI+" - DMI(length, averageType)."DI-"; plot ZeroLine = 0; }
+
+script RateOfChange { input length = 14; input colorNormLength = 14; input price = close; plot ROC = if price[length] != 0 then 100 * (price / price[length] - 1) else 0; plot ZeroLine = 0; }
+script Momentum { input length = 12; input price = close; plot Momentum = price - price[length]; plot ZeroLine = 0; }
+script MomentumPercent { input length = 10; input price = close; plot MomentumPercent = 100 * price / price[length]; plot HundredLine = 100; }
+script MomentumPercentDiff { input length = 10; input price = close; plot MomentumPercentDiff = 100 * (price / price[length] - 1); plot ZeroLine = 0; }
+script DetrendedPriceOsc { input price = close; input length = 14; plot DetrendedPriceOsc = price - Average(price, length)[Floor(length / 2) + 1]; plot ZeroLine = 0; }
+script TrueStrengthIndex { input longLength = 25; input shortLength = 13; input signalLength = 8; input averageType = AverageType.EXPONENTIAL; def move = close - close[1];
+    def way = MovingAverage(averageType, MovingAverage(averageType, move, longLength), shortLength);
+    def path = MovingAverage(averageType, MovingAverage(averageType, AbsValue(move), longLength), shortLength);
+    plot TSI = if path == 0 then 0 else 100 * way / path; plot Signal = MovingAverage(averageType, TSI, signalLength); plot ZeroLine = 0; }
+script UltimateOscillator { input length1 = 7; input length2 = 14; input length3 = 28; input over_sold = 30; input over_bought = 70;
+    def press = close - Min(low, close[1]); def range = TrueRange(high, close, low);
+    plot UltOsc = 100 * (4 * Sum(press, length1) / Sum(range, length1) + 2 * Sum(press, length2) / Sum(range, length2) + Sum(press, length3) / Sum(range, length3)) / 7; }
+script AwesomeOscillator { plot AO = Average(hl2, 5) - Average(hl2, 34); plot Zero = 0; }
+script AccelerationDecelerationOsc { def ao = Average(hl2, 5) - Average(hl2, 34); plot AC = ao - Average(ao, 5); }
+script BalanceOfMarketPower { input length = 14; input averageType = AverageType.SIMPLE;
+    plot BMP = MovingAverage(averageType, if high == low then 0 else (close - open) / (high - low), length); plot ZeroLine = 0; }
+script EaseOfMovement { input length = 14; input volumeDivisor = 10000; def way = hl2 - hl2[1]; def box = if high == low then Double.NaN else volume / volumeDivisor / (high - low);
+    plot EOM = Average(if high == low or volume == 0 then 0 else way / box, length); plot ZeroLine = 0; }
+script AccumulationDistribution { def share = if high == low then 0 else (close - open) / (high - low); plot AccDist = TotalSum(share * volume); }
+script OnBalanceVolume { plot OBV = TotalSum(Sign(close - close[1]) * volume); }
+script ChaikinMoneyFlow { input length = 21; plot CMF = Sum(if high == low then 0 else volume * (2 * close - high - low) / (high - low), length) / Sum(volume, length); }
+script ChaikinOsc { input fastLength = 3; input slowLength = 10; def ad = TotalSum(if high == low then 0 else volume * (2 * close - high - low) / (high - low));
+    plot ChaikinOsc = ExpAverage(ad, fastLength) - ExpAverage(ad, slowLength); }
+script VolumeAvg { input length = 50; plot Vol = volume; plot VolAvg = Average(volume, length); }
+script VolumeOsc { input fastLength = 12; input slowLength = 26; input diffType = {default percent, points}; def slow = Average(volume, slowLength); def d = Average(volume, fastLength) - slow;
+    plot VolumeOsc = if diffType == diffType.percent then 100 * d / slow else d; }
+
+script LinearRegCurve { input displace = 0; input length = 9; input price = close; plot LinReg = Inertia(price, length)[-displace]; }
+script LinearRegressionCurve { input displace = 0; input length = 9; input price = close; plot LinReg = Inertia(price, length)[-displace]; }
+script LinearRegressionSlope { input price = close; input length = 10; plot LRS = 6 * (WMA(price, length) - Average(price, length)) / (length - 1); }
+script LinearRegressionMA { input displace = 0; input length = 9; input price = close; plot LinReg = Inertia(price, length)[-displace]; }
+script StandardDeviation { input price = close; input length = 14; input deviations = 1; plot StandardDeviation = deviations * StDev(price, length); }
+script ParabolicSAR { input accelerationFactor = 0.02; input accelerationLimit = 0.2;
+    def begin = 1;
+    def side = CompoundValue(begin, if side[1] > 0 then (if low < sar[1] then -1 else 1) else (if high > sar[1] then 1 else -1), 1);
+    def turned = side != side[1];
+    def extreme = CompoundValue(begin, if turned then (if side > 0 then high else low) else if side > 0 then Max(extreme[1], high) else Min(extreme[1], low), high);
+    def step = CompoundValue(begin, if turned then accelerationFactor else if extreme != extreme[1] then Min(step[1] + accelerationFactor, accelerationLimit) else step[1], accelerationFactor);
+    def sar = CompoundValue(begin, if turned then extreme[1] else if side > 0 then Min(sar[1] + step[1] * (extreme[1] - sar[1]), Min(low, low[1])) else Max(sar[1] + step[1] * (extreme[1] - sar[1]), Max(high, high[1])), low);
+    plot parSAR = sar; }
+script ATRTrailingStop { input trailType = {default modified, unmodified}; input ATRPeriod = 5; input ATRFactor = 3.5; input firstTrade = {default long, short}; input averageType = AverageType.WILDERS;
+    def wide = ATRFactor * MovingAverage(averageType, TrueRange(high, close, low), ATRPeriod);
+    def first = if firstTrade == firstTrade.long then 1 else -1;
+    def side = CompoundValue(1, if side[1] > 0 then (if close < trail[1] then -1 else 1) else (if close > trail[1] then 1 else -1), first);
+    def trail = CompoundValue(1, if side > 0 then (if side[1] > 0 then Max(trail[1], close - wide) else close - wide) else (if side[1] < 0 then Min(trail[1], close + wide) else close + wide),
+        if first > 0 then close - wide else close + wide);
+    plot TrailingStop = trail; }
+script AccumulationSwingIndex { input limitMove = 3.0; def h = AbsValue(high - close[1]); def l = AbsValue(low - close[1]); def gap = AbsValue(close[1] - open[1]);
+    def range = if h > l and h > high - low then h - l / 2 + gap / 4 else if l > high - low then l - h / 2 + gap / 4 else high - low + gap / 4;
+    plot ASI = TotalSum(if range == 0 then 0 else 50 * (close - close[1] + (close - open) / 2 + (close[1] - open[1]) / 4) / range * Max(h, l) / limitMove); plot ZeroLine = 0; }
+script VWAP { input numDevDn = -2.0; input numDevUp = 2.0; input timeFrame = {default DAY, WEEK, MONTH}; input price = hlc3;
+    def d = GetYYYYMMDD(); def key = if timeFrame == timeFrame.DAY then d else if timeFrame == timeFrame.WEEK then GetWeek() else GetMonth(); def fresh = key != key[1];
+    def v = CompoundValue(1, if fresh then volume else v[1] + volume, volume); def pv = CompoundValue(1, if fresh then volume * price else pv[1] + volume * price, volume * price);
+    def pp = CompoundValue(1, if fresh then volume * Sqr(price) else pp[1] + volume * Sqr(price), volume * Sqr(price));
+    plot VWAP = if v == 0 then price else pv / v; def dev = Sqrt(Max(if v == 0 then 0 else pp / v - Sqr(VWAP), 0));
+    plot UpperBand = VWAP + numDevUp * dev; plot LowerBand = VWAP + numDevDn * dev; }
+script Ichimoku { input tenkan_period = 9; input kijun_period = 26; plot Tenkan = (Highest(high, tenkan_period) + Lowest(low, tenkan_period)) / 2;
+    plot Kijun = (Highest(high, kijun_period) + Lowest(low, kijun_period)) / 2; plot "Span A" = (Tenkan[kijun_period] + Kijun[kijun_period]) / 2;
+    plot "Span B" = (Highest(high[kijun_period], 2 * kijun_period) + Lowest(low[kijun_period], 2 * kijun_period)) / 2; }
+script DynamicMomentumIndex { input rsiLength = 14; input stDevLength = 5; input averageLength = 10; input price = close;
+    def calm = StDev(price, stDevLength) / Average(StDev(price, stDevLength), averageLength); def size = Min(30, Max(5, Floor(rsiLength / calm))); def move = price - price[1];
+    def gain = CompoundValue(1, gain[1] + (Max(move, 0) - gain[1]) / size, 0); def loss = CompoundValue(1, loss[1] + (Max(-move, 0) - loss[1]) / size, 0);
+    plot DYMOI = if gain + loss == 0 then 50 else 100 * gain / (gain + loss); }
+script ProjectionBands { input length = 14;
+    def rise_h = 6 * (WMA(high, length) - Average(high, length)) / (length - 1); def rise_l = 6 * (WMA(low, length) - Average(low, length)) / (length - 1);
+    plot MaxBound = fold i = 0 to length with m = high do Max(m, GetValue(high, i) + i * rise_h); plot MinBound = fold k = 0 to length with n = low do Min(n, GetValue(low, k) + k * rise_l); }
+script AroonIndicator { input length = 25; plot Up = 100 * (length - GetMaxValueOffset(high, length + 1)) / length; plot Down = 100 * (length - GetMinValueOffset(low, length + 1)) / length; }
+script AroonOscillator { input length = 25; plot AroonOsc = 100 * (GetMinValueOffset(low, length + 1) - GetMaxValueOffset(high, length + 1)) / length; }
+script TTM_Squeeze { input price = close; input length = 20; input nK = 1.5; input nBB = 2.0; input alertLine = 0.0;
+    def mid = (Highest(high, length) + Lowest(low, length)) / 2; plot Histogram = Inertia(price - (mid + Average(price, length)) / 2, length); plot VolComp = nBB * StDev(price, length) < nK * Average(TrueRange(high, close, low), length);
+    plot SqueezeAlert = if VolComp then 0 else 1; }
+
+script Doji { input length = 20; input bodyFactor = 0.05; plot Doji = AbsValue(open - close) <= bodyFactor * Average(AbsValue(open - close), length); }
+script Engulfing { input length = 20; input trendSetup = 3; def body = AbsValue(open - close); def big = body > body[1] and body[1] > 0;
+    plot Bullish = close[1] < open[1] and close > open and open <= close[1] and close >= open[1] and big and close[1] < close[1 + trendSetup];
+    plot Bearish = close[1] > open[1] and close < open and open >= close[1] and close <= open[1] and big and close[1] > close[1 + trendSetup]; }
+script Harami { input length = 20; input trendSetup = 3; input bodyFactor = 0.5; def body = AbsValue(open - close);
+    plot Bullish = close[1] < open[1] and close > open and open >= close[1] and close <= open[1] and body < body[1] and close[1] < close[1 + trendSetup];
+    plot Bearish = close[1] > open[1] and close < open and open <= close[1] and close >= open[1] and body < body[1] and close[1] > close[1 + trendSetup]; }
+script Hammer { input length = 20; input trendSetup = 3; def body = AbsValue(open - close); plot Hammer = Min(open, close) - low >= 2 * body and high - Max(open, close) <= body and body > 0 and close[1] < close[1 + trendSetup]; }

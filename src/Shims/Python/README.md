@@ -489,6 +489,15 @@ other programs).
 Tests: `tests/PythonShims/test_motivewave.py`, `test_jforex.py`, `test_ta4j.py` (the last one runs its programs when
 `QUANTROLEAN_TA4J` names the folder of the library's versions).
 
+thinkScript, the language of thinkorswim's charts, is read by `thinkscript.py` and run by `run_thinkscript.py`. A strategy is worked out at the
+end of every bar: whole rows at once where it can be, one bar at a time for values that refer to themselves or hang on the position. The studies
+it names (RSI, MACD, Ichimoku ... ) are in `thinkscript_studies.txt`, written in the same language in formulas of our own. The platform's own
+report books an order at the price the script asks for, even one that has passed, shows a day's close to the hours of that day, and lets a
+condition read the next bar; here an order gets the next bar's open [NEXT-OPEN], a larger period is the day so far [CLOSED-BARS], and what a bar
+ahead tells is known a bar later [KNOWN-LATER]; `asked_bp` of a result tells how much better the asked prices were. What is not there (implied
+volatility, earnings dates, company figures, zigzags that change afterwards) is refused by name where the strategy comes to ask for it.
+Test: `tests/PythonShims/test_thinkscript.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
