@@ -263,7 +263,8 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   alone, as before. A parameter named after a decision (`entries`, `signals`, `positions`) never gets prices, whatever its
   annotation says.
 - [AUTHOR-SLIPS] a backtesting.py file that reads a name its library does not have, where only one thing can be meant
-  (`self.data.Volume.rolling(20)`, `self.position.entry_price`, `talib.VORTEX`, `from backtesting.lib import crossunder`), gets
+  (`self.data.Volume.rolling(20)`, `self.position.entry_price`, `self.broker.equity`, `talib.VORTEX`, `from backtesting.lib
+  import crossunder`), gets
   the meant value instead of the original's AttributeError; an order with a fractional size of more than one unit is rounded,
   one with a stop on the wrong side is not placed. A column of a `pandas_ta` result is also found with its settings written
   differently or left out (`BBU_20_2`) and the vortex lines under their usual other names (`VIp_14`); price columns that `init`

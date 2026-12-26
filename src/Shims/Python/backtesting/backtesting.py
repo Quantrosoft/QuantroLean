@@ -132,6 +132,14 @@ class Strategy(metaclass=ABCMeta):
 
     _FULL_EQUITY = __FULL_EQUITY(1 - sys.float_info.epsilon)
 
+    def __getattr__(self, name):
+        """[AUTHOR-SLIPS] self.broker.equity, self.cash: the account the library keeps to itself"""
+        if name in ("broker", "cash"):
+            from quantrolean_shims import slips
+            if slips.asked(f"self.{name}"):
+                return self._broker if name == "broker" else self._broker._cash
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'", name=name, obj=self)
+
     @staticmethod
     def _units(size):
         """[AUTHOR-SLIPS] 1.37 units are 1, no units (0, nan) no order; the original ends the run with an error"""
@@ -487,6 +495,10 @@ class Trade:
             setattr(self, attr, order)
 
 
+_ACCOUNT = {**dict.fromkeys(("starting_cash", "startingcash", "initial_cash", "start_cash"), "ql_start"),
+            **dict.fromkeys(("cash", "get_cash", "getcash"), "_cash"), **dict.fromkeys(("get_value", "getvalue", "get_equity"), "equity")}
+
+
 class _Broker:
     def __init__(self, *, data, cash, spread, commission, margin, trade_on_close, hedging, exclusive_orders, index):
         assert cash > 0, f"cash should be > 0, is {cash}"
@@ -516,6 +528,16 @@ class _Broker:
         self.position = Position(self)
         self.closed_trades: list = []
         self.ql_unpaid = 0      # orders of a flat account that it could not pay [ENOUGH-MARGIN]
+        self.ql_start = cash
+
+    def __getattr__(self, name):
+        """[AUTHOR-SLIPS] the account under the names other libraries give it"""
+        meant = _ACCOUNT.get(name)
+        if meant:
+            from quantrolean_shims import slips
+            if slips.asked(f"broker.{name}"):
+                return (lambda *_: getattr(self, meant)) if name.startswith("get") else getattr(self, meant)
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'", name=name, obj=self)
 
     def __repr__(self):
         return f"<Broker: {self._cash:.0f}{self.position.pl:+.1f} ({len(self.trades)} trades)>"

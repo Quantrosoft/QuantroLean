@@ -114,6 +114,15 @@ check("pandas_ta.percentrank counts the values before", same(run.r[200], (C[170:
 check("data.close is Close", same(run.e, pd.Series(C).rolling(10).mean()))
 
 
+class Account(Strategy):
+    def init(self):
+        pass
+
+    def next(self):
+        seen["account"] = (self.broker.equity == self.equity == self.broker.get_value(), self.cash == self._broker._cash == self.broker.getcash(),
+                           self._broker.starting_cash, hasattr(self, "broker"), hasattr(self._broker, "cash"))
+
+
 class Orders(Strategy):
     def init(self):
         pass
@@ -136,7 +145,9 @@ class Orders(Strategy):
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     orders = Backtest(FRAME, Orders).run()
+    Backtest(FRAME, Account).run()
 check("2.6 units are 3, no units no order, a stop on the wrong side no order", orders["_trades"].Size.tolist() == [3])
+check("the account under other names", seen["account"] == (True, True, 10_000, False, False))
 check("orders the flat account cannot pay are counted", orders["_strategy"]._broker.ql_unpaid == 2)
 vortex = ta.vortex(FRAME.High, FRAME.Low, FRAME.Close, length=14)
 bands, ha = ta.bbands(FRAME.Close, length=20, std=2), ta.heikin_ashi(FRAME.Open, FRAME.High, FRAME.Low, FRAME.Close)
