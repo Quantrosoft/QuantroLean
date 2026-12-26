@@ -37,6 +37,8 @@ then runs as one backtest of MultiChartsAlgorithm on ticks over the corpus test 
 or of QQQ when the file speaks of the Nasdaq (nq, mnq, nasdaq, ndx, qqq), as tools/BotCorpus/lean_ticks.py writes them
 (four ticks per minute bar). The strategy runs with its own default inputs on the --bars series.
 
+[DAY-BARS] --bars Minute,N, Day,1 (a bar per session; a future's runs from 18:00 to 17:00 New York) or Week,1.
+
 [STREAMS] --streams "2=Minute,5;3=Day,1" gives the chart further data series (BarsOfData(2) ...), the same symbol in
 other resolutions. At a bar of data 1 their current bar is the last one that has ended by then.
 

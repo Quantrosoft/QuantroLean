@@ -22,6 +22,7 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 ## What the engine does
 
 - **Bars** are built from the ticks: N-minute bars from the session's open, the last one ending at the session's close.
+  `Day,1` is a bar per session (a future's from 18:00 to 17:00 New York), `Week,1` the sessions of a week.
   A bar's time is its close, in the exchange's time zone (`local-bar-times true`: this PC's zone).
 - **Calculation** once per bar at its close; with `[CalcAtOpenNextBar(true)]` at the open of the next bar, where
   `Bars.OpenNextBar()` / `Bars.TimeNextBar()` are known. Strategies with intra-bar order generation (`IOGMode.Enabled`)
@@ -35,7 +36,7 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 - **`Create`** runs when the study object is made, **`StartCalc`** when the first bar to calculate is complete, directly
   before its `CalcBar`: bars read in `StartCalc` (a text placed at `Bars.Time[0]`) are that bar and the bars before it.
 - `LinearRegValue`'s target bar counts back from the current bar, negative is ahead (TradeStation's TgtBar).
-- **Further data series** (`BarsOfData(2)` and higher, `streams 2=Minute,5;3=Day,1`) are bars of the same symbol. At a bar of
+- **Further data series** (`BarsOfData(2)` and higher, `streams 2=Minute,5;3=Day,1`, also `Week,1`) are bars of the same symbol. At a bar of
   data 1 the current bar of a further series is the last one that has ended by then: `Status` is `Close` when it ends
   with the bar of data 1, else `None`; a bar in the making is not shown. A study starts when each series has as many
   bars as it asks for; the maximum bars back is detected per series.
@@ -108,6 +109,7 @@ Where EasyLanguage leaves a detail to the platform, the translation fixes it (`E
 - `20 points` is twenty steps of the price scale; `Buy this bar 2 contracts at close` is read like `Buy 2 contracts this bar
   on close`; `all contracts` is the position. `Print(Close:8:2)` prints the number without the format, `Print(File(..), ..)`
   to the log.
+- `BarType` is 1 for minute bars, 2 for day and 3 for week bars, `BarInterval` the minutes of a minute bar, 0 of a day bar.
 - `BarStatus` is 2 at a bar's close and -1 for a series the chart does not have; `GetAppInfo` is 0.
 - An array element read bars back (`A[i][1]`) takes its index at the current bar: element i one bar ago.
 - `Round` rounds half away from zero; `Sine`, `Cosine`, `Tangent` and `ArcTangent` work in degrees.

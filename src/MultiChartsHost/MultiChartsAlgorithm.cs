@@ -46,7 +46,8 @@ namespace QuantroLean.MultiChartsHost
    ///   symbol, security-type (Equity, Forex, Cfd, Future), market, start, end (yyyy-MM-dd), cash
    ///   contract-expiry (yyyy-MM-dd), Future only: one dated contract, traded in its whole session, the night included
    ///   bar-time-zone   the zone of the bars' times (IANA name); default the zone of Lean's market hours
-   ///   bars            Minute,N: N-minute bars from the session's open (the last one ends at the session close)
+   ///   bars            Minute,N: N-minute bars from the session's open (the last one ends at the session close);
+   ///                   [DAY-BARS] Day,1: a bar per session (a future's: 18:00 to 17:00 New York); Week,1: the week's sessions
    ///   streams         [STREAMS] the chart's further data series, `2=Minute,5;3=Day,1`: the symbol in other resolutions
    ///   stream-bars-back the maximum bars back of them to start with, `3=20` (default 0 each)
    ///   local-bar-times true/false, default false: the bars' times in this PC's time zone; false = the exchange's
@@ -62,7 +63,9 @@ namespace QuantroLean.MultiChartsHost
       private Security _security;
       private McEngine _engine;
       private int _barMinutes;
-      private readonly List<(int Number, int Minutes)> _streams = new List<(int, int)>();   // minutes 0 = the whole session
+      private const int WholeSession = 0, WholeWeek = -1;      // sizes of a bar beside its minutes
+      private readonly List<(int Number, int Minutes)> _streams = new List<(int, int)>();
+      private (DateTime Open, DateTime Close) _week;
       private bool _localTimes;
       private NodaTime.DateTimeZone _barZone;
       private (DateTime Open, DateTime Close) _session;
@@ -117,22 +120,31 @@ namespace QuantroLean.MultiChartsHost
          }
          _security.SetFillModel(new MirrorFillModel(this));
 
+         // the minutes of a bar, WholeSession or WholeWeek; null for another kind
+         static (EResolution Kind, int Size, int Minutes)? Bar(string kind, string count) =>
+            !int.TryParse(count, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) || n <= 0 ? null
+               : kind.Trim().ToUpperInvariant() switch
+               {
+                  "MINUTE" => (EResolution.Minute, n, n),
+                  "DAY" when n == 1 => (EResolution.Day, 1, WholeSession),
+                  "WEEK" when n == 1 => (EResolution.Week, 1, WholeWeek),
+                  _ => null,
+               };
          var bars = Required("bars").Split(',');
-         if (bars.Length != 2 || !bars[0].Trim().Equals("Minute", StringComparison.OrdinalIgnoreCase)
-             || !int.TryParse(bars[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _barMinutes) || _barMinutes <= 0)
-            throw new ArgumentException($"[MCHOST] bars '{Required("bars")}' is not Minute,N.");
+         var chart = (bars.Length == 2 ? Bar(bars[0], bars[1]) : null)
+            ?? throw new ArgumentException($"[MCHOST] bars '{Required("bars")}' is not Minute,N, Day,1 or Week,1.");
+         _barMinutes = chart.Minutes;
          var back = Optional("stream-bars-back", "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('='))
             .ToDictionary(x => int.Parse(x[0], CultureInfo.InvariantCulture), x => int.Parse(x[1], CultureInfo.InvariantCulture));
          var streams = new List<McStream>();
          foreach (var item in Optional("streams", "").Split(';', StringSplitOptions.RemoveEmptyEntries))
          {
             var x = item.Split('=', ',');
-            if (x.Length != 3 || !Enum.TryParse<EResolution>(x[1].Trim(), true, out var kind) || kind != EResolution.Minute && kind != EResolution.Day
-                || !int.TryParse(x[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var size) || size <= 0 || kind == EResolution.Day && size != 1)
-               throw new ArgumentException($"[MCHOST] streams '{item}' is not <number>=Minute,N or <number>=Day,1.");
+            var further = (x.Length == 3 ? Bar(x[1], x[2]) : null)
+               ?? throw new ArgumentException($"[MCHOST] streams '{item}' is not <number>=Minute,N, <number>=Day,1 or <number>=Week,1.");
             var number = int.Parse(x[0], CultureInfo.InvariantCulture);
-            _streams.Add((number, kind == EResolution.Day ? 0 : size));
-            streams.Add(new McStream(number, kind, size, back.TryGetValue(number, out var b) ? b : 0));
+            _streams.Add((number, further.Minutes));
+            streams.Add(new McStream(number, further.Kind, further.Size, back.TryGetValue(number, out var b) ? b : 0));
          }
          _localTimes = Flag("local-bar-times", false);
          var exchangeZone = _security.Exchange.TimeZone;
@@ -176,16 +188,16 @@ namespace QuantroLean.MultiChartsHost
             MinMove = 1,
             PriceScale = scale,
             BigPointValue = (double)props.ContractMultiplier,
-            ResolutionType = EResolution.Minute,
-            ResolutionSize = _barMinutes,
+            ResolutionType = chart.Kind,
+            ResolutionSize = chart.Size,
             LastBarEndUtc = lastClose.ConvertToUtc(_security.Exchange.TimeZone),
             Output = Print,
          };
          var inputs = parameters.Where(kv => kv.Key.StartsWith("p_", StringComparison.Ordinal))
             .ToDictionary(kv => kv.Key.Substring(2), kv => kv.Value);
          _engine = new McEngine(type[0], inputs, settings, this);
-         Log(string.Format(CultureInfo.InvariantCulture, "[MCHOST] strategy {0}, bars {1} minute(s), {2} time, inputs {3}",
-            type[0].FullName, _barMinutes, _localTimes ? "local" : "exchange", inputs.Count));
+         Log(string.Format(CultureInfo.InvariantCulture, "[MCHOST] strategy {0}, bars {1} {2}, {3} time, inputs {4}",
+            type[0].FullName, chart.Size, chart.Kind.ToString().ToLowerInvariant(), _localTimes ? "local" : "exchange", inputs.Count));
       }
 
       private void Print(string text)
@@ -241,6 +253,19 @@ namespace QuantroLean.MultiChartsHost
          return _session = found;
       }
 
+      /// <summary>[DAY-BARS] The end of the last session of the week a session belongs to (the week of its close; before a
+      /// Friday without a session the one before it).</summary>
+      private DateTime WeekEnd((DateTime Open, DateTime Close) session)
+      {
+         if (session.Open >= _week.Open && session.Close <= _week.Close)
+            return _week.Close;
+         var friday = session.Close.Date.AddDays(((int)DayOfWeek.Friday - (int)session.Close.DayOfWeek + 7) % 7);
+         var last = SessionAt(friday.AddHours(12));
+         _session = session;
+         _week = (session.Open, last.Close > session.Close ? last.Close : session.Close);
+         return _week.Close;
+      }
+
       private void OnTrade(Tick tick)
       {
          var tz = _security.Exchange.TimeZone;
@@ -250,7 +275,9 @@ namespace QuantroLean.MultiChartsHost
          var minutes = (int)Math.Floor((local - open).TotalMinutes);
          DateTime EndOf(int size)
          {
-            var last = size == 0 ? close : open.AddMinutes(minutes - minutes % size + size);
+            if (size == WholeWeek)
+               return WeekEnd((open, close));
+            var last = size == WholeSession ? close : open.AddMinutes(minutes - minutes % size + size);
             return last > close ? close : last;
          }
          DateTime ShownTime(DateTime at, DateTime atUtc) => _localTimes ? atUtc.ToLocalTime() : _barZone == tz ? at : at.ConvertTo(tz, _barZone);
