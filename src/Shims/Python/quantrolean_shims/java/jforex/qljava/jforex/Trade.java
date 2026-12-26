@@ -48,7 +48,7 @@ final class Trade implements IEngine {
     @Override public IOrder submitOrder(String label, Instrument i, OrderCommand c, double amount, double price, double slip, double stop, double target, long until, String comment) throws JFException {
         if (c == null) throw new JFException(Error.COMMAND_IS_NULL, "no command");
         name(label);
-        if (!(amount > 0)) throw new JFException(Error.INVALID_AMOUNT, "amount " + amount);
+        if (!(amount > 0 && amount <= Order.MOST)) throw new JFException(Error.INVALID_AMOUNT, "amount " + amount);
         if (i != null && amount * 1e6 < i.getMinTradeAmount() * (1 - 1e-9)) throw new JFException(Error.INVALID_AMOUNT, "amount " + amount + " is less than the market's smallest");
         if (c.isConditional() && !(price > 0)) throw new JFException(Error.ZERO_PRICE_NOT_ALLOWED, "price " + price);
         Quotes q = w.market(i);

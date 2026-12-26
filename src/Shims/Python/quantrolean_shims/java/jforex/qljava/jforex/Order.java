@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 
 /** One order and the position it became. What a program asks for happens when its call has ended or when it waits for the order. */
 final class Order implements IOrder {
+    static final double MOST = 1e5;      // millions; a program that raises its amount after every order gets here
     final World w;
     final Quotes q;
     final String id;
@@ -149,7 +150,7 @@ final class Order implements IOrder {
     @Override public void close(double lots, double p) throws JFException { close(lots); }
     @Override public void close() throws JFException { close(0); }
     @Override public void close(double lots) throws JFException {
-        if (lots < 0) throw new JFException(JFException.Error.INVALID_AMOUNT, "amount " + lots);
+        if (!(lots >= 0 && lots <= MOST)) throw new JFException(JFException.Error.INVALID_AMOUNT, "amount " + lots);
         ask(() -> { if (state == State.FILLED) w.close(this, lots <= 0 ? amount : lots, exit()); else w.cancel(this, null); });
     }
     @Override public void groupToOco(IOrder second) throws JFException { partner = second; ((Order) second).partner = this; }

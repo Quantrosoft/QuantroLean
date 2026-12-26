@@ -129,6 +129,12 @@ REST = """    private IOrder order;
     public void onMessage(IMessage m) throws JFException { say(m.getType(), m.getOrder().getState(), m.getOrder().getOpenPrice(), m.getOrder().getClosePrice(), m.getReasons()); }"""
 MONEY = """    public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException {
         if (i == instrument && p == period && n++ % 24 == 0) { for (IOrder o : engine.getOrders(i)) o.close(); engine.submitOrder("big" + n, i, n % 48 == 1 ? OrderCommand.SELL : OrderCommand.BUY, 2.0); } }"""
+GROW = """    double size = 0.01; int refused;
+    public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException {
+        if (i != instrument || p != period) return;
+        for (IOrder o : engine.getOrders(i)) o.close();
+        try { engine.submitOrder("grow" + ++n, i, OrderCommand.BUY, size); } catch (JFException e) { if (refused++ == 0) say(e.getMessage().contains("amount"), n); }
+        size *= 10; }"""
 LEAVE = """    public void onTick(Instrument i, ITick t) throws JFException {
         if (context.getAccount().getBaseEquity() < 100000) System.exit(0);
         if (n++ == 0) engine.submitOrder("one", instrument, OrderCommand.BUY, 0.01); }"""
@@ -172,7 +178,7 @@ def main():
         (repo / "Tool.java").write_text("package helper; public class Tool { public static int twice(int n) { return 2 * n; } }", encoding="utf-8")
         (d / "data" / "bots" / "Walls.json").write_text(json.dumps({"path": "src/Walls.java", "root": "repo"}), encoding="utf-8")
         javarun.layer("jforex")      # once, before the runs ask for it
-        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Money": MONEY, "Leave": LEAVE, "Given": GIVEN, "Walls": WALLS}
+        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Money": MONEY, "Grow": GROW, "Leave": LEAVE, "Given": GIVEN, "Walls": WALLS}
         more = {"Walls": ["--data", str(d / "data")], "Cross": ["--markets", "OWN,GBPUSD", "--equity"]}
         with ThreadPoolExecutor(7) as ex:
             got = dict(zip(bodies, ex.map(lambda k: run(d, k, program(k, bodies[k]), *more.get(k, [])), bodies)))
@@ -229,6 +235,8 @@ def main():
 
     r = one(got["Money"])
     check("a hundred times the money", r.get("deposit") == 1000000.0 and {w[7] for w in r.get("trade_list") or [[0] * 8]} == {"long", "short"} and not r.get("refused"), str(r)[:400])
+    r = one(got["Grow"])
+    check("an amount without bounds is refused", lines(got["Grow"]) == [["true", "9"]] and r.get("trades") == 8 and abs(r.get("net")) < 1e12, str(r)[:500])
     r = one(got["Leave"])
     check("a program that ends the process", r.get("deposit") == 1000000.0 and r.get("orders") == 1 and not r.get("exited"), str(r)[:400])
     r = one(got["Given"])

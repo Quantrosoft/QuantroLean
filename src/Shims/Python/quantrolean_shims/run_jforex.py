@@ -82,6 +82,8 @@ def result(r: dict, name: str, args) -> dict:
     out |= {k: r[k] for k in ("minutes", "orders", "deposit", "own_money", "refused", "no_quotes", "margin_cuts", "coarser", "stopped_itself", "exited", "start_error", "lines", "text", "errors", "first_error", "time_limit", "open_at_end", "skipped")
             if r.get(k)}
     rows = r.get("trades") or []
+    if rows and (r.get("net") is None or r.get("equity_dd") is None):
+        return out | {"status": "error", "error": {"type": "account", "msg": "the account is not a number any more: amounts without bounds"}, "trades": 0}
     if r.get("skipped"):
         return out | {"status": "skipped", "trades": 0}
     if r.get("no_strategy") or r.get("error") or r.get("errors") and not rows:
