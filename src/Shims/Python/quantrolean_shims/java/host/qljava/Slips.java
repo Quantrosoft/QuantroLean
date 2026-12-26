@@ -65,6 +65,8 @@ public final class Slips {
     public static File newFile(String folder, String s) { return new File(own(folder), s); }
     public static File newFile(File folder, String s) { return new File(folder, s); }
     public static File newFile(java.net.URI u) { return new File(u); }
+    /** whether a file could be started: nothing is, so the answer costs no permission */
+    public static boolean startable(File f) { return f.exists(); }
     public static Path path(String s, String... more) { return Path.of(own(s), more); }
     public static FileWriter newFileWriter(String s) throws IOException { return new FileWriter(ready(s)); }
     public static FileWriter newFileWriter(String s, boolean add) throws IOException { return new FileWriter(ready(s), add); }

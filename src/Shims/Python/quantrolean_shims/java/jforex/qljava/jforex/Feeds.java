@@ -50,11 +50,20 @@ public final class Feeds {
         };
     }
 
+    /** Heikin-Ashi bars: one array of four prices for each bar in place of four lines */
+    public static double[][] turned(double[][] v) {
+        double[][] r = new double[v.length == 0 ? 0 : v[0].length][v.length];
+        for (int k = 0; k < v.length; k++) for (int i = 0; i < r.length; i++) r[i][k] = v[k][i];
+        return r;
+    }
+
+    private static double[][] shaped(String name, double[][] v) { return name.equals("heikinAshi") ? turned(v) : v; }
+
     public static IIndicatorCalculator<double[], double[][]> all(IIndicators f, String name, IFeedDescriptor feed, OfferSide side, AppliedPrice price, Object... options) {
         return new IIndicatorCalculator<>() {
             @Override public double[] calculate(int shift) throws JFException { return f.at(name, feed, side, price, shift, options); }
-            @Override public double[][] calculate(long from, long to) throws JFException { return f.over(name, feed, side, price, from, to, options); }
-            @Override public double[][] calculate(int before, long time, int after) throws JFException { return f.around(name, feed, side, price, before, time, after, options); }
+            @Override public double[][] calculate(long from, long to) throws JFException { return shaped(name, f.over(name, feed, side, price, from, to, options)); }
+            @Override public double[][] calculate(int before, long time, int after) throws JFException { return shaped(name, f.around(name, feed, side, price, before, time, after, options)); }
         };
     }
 }

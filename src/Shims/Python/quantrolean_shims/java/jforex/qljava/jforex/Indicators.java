@@ -111,12 +111,14 @@ final class Indicators implements IIndicators {
         Line l = line(b, name, s == null || s.length == 0 ? OfferSide.BID : s[0], p == null ? new AppliedPrice[0] : p, o == null ? new Object[0] : o);
         if (l instanceof Own w && b.n - 1 - shift >= 0) return w.values(b.n - 1 - shift);
         double[] v = row(b, l, shift);
+        if (candles(name)) return new Object[] {v};
         Object[] r = new Object[v.length];
         for (int c = 0; c < r.length; c++) if (Functions.name(name).startsWith("CDL")) r[c] = (int) v[c]; else r[c] = v[c];
         return r;
     }
 
-    private Object[] arrays(String name, double[][] v) { Object[] r = new Object[v.length]; for (int c = 0; c < r.length; c++) r[c] = Functions.name(name).startsWith("CDL") ? Feeds.wholes(v[c]) : v[c]; return r; }
+    private static boolean candles(String name) { return Functions.name(name).equals("HEIKINASHI"); }
+    private Object[] arrays(String name, double[][] v) { if (candles(name)) return new Object[] {Arrays.copyOf(Feeds.turned(v), v[0].length, Object[].class)}; Object[] r = new Object[v.length]; for (int c = 0; c < r.length; c++) r[c] = Functions.name(name).startsWith("CDL") ? Feeds.wholes(v[c]) : v[c]; return r; }
     private Object[] arrays(String name, Bars b, OfferSide[] s, AppliedPrice[] p, Object[] o, long from, long to) throws JFException {
         Line l = line(b, name, s == null || s.length == 0 ? OfferSide.BID : s[0], p == null ? new AppliedPrice[0] : p, o == null ? new Object[0] : o);
         int a = first(b, from), z = b.find(to);

@@ -54,6 +54,7 @@ CLOCK = [(r"System\s*\.\s*currentTimeMillis\s*\(\s*\)", "millis()"), (r"System\s
          (r"(?:java\.time\.)?LocalDateTime\.now\(", "dateTime("), (r"(?:java\.time\.)?LocalDate\.now\(", "day("), (r"(?:java\.time\.)?LocalTime\.now\(", "time("), (r"new\s+(?:java\.util\.)?Date\(\s*\)", "date()"),
          (r"(?:java\.util\.)?Calendar\.getInstance\(", "calendar(")]
 SLIPS = [(r"(?:javax\.swing\.)?JOptionPane\.showMessageDialog\(", "show("), (r"(?:java\.security\.)?Security\.addProvider\(", "show("), (r"(\w+)\.getCause\(\)(?=\s*\.)", r"cause(\1)"),
+         (r"(\w+)\.canExecute\(\)", r"startable(\1)"),
          (r"new\s+(?:java\.io\.)?(File|FileWriter|FileReader|FileOutputStream|FileInputStream|PrintWriter)\s*\(", lambda m: f"new{m[1]}("), (r"(?:java\.nio\.file\.)?Paths\.get\(", "path(")]      # a box nobody closes, a provider for mails; the cause of an error that has none; [OWN-DISK] files
 TYPE = r"\bpublic\s+(?:final\s+|abstract\s+|strictfp\s+)*(?:class|interface|enum|record)\s+(\w+)"
 _tools: dict = {}

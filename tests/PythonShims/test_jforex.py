@@ -112,7 +112,9 @@ READ = """    public void onBar(Instrument i, Period p, IBar ask, IBar bid) thro
         say(ind.sma(i, p, b, c, 20, 1), ind.ema(i, p, b, c, 20, 1), ind.rsi(i, p, b, c, 14, 1), macd[0], macd[1], macd[2], ind.atr(i, p, b, 14, 1), ind.adx(i, p, b, 14, 1), stoch[0], stoch[1], bands[0], bands[1], bands[2],
             ind.cci(i, p, b, 14, 1), ind.willr(i, p, b, 14, 1), ind.sar(i, p, b, 0.02, 0.2, 1), ind.wma(i, p, b, c, 20, 1), ind.max(i, p, b, AppliedPrice.HIGH, 10, 1), ind.min(i, p, b, AppliedPrice.LOW, 10, 1));
         double[] row = ind.rsi(i, p, b, c, 14, Filter.WEEKENDS, 3, t, 0); say(row.length, row[2], row[0]);
-        List<IBar> bars = history.getBars(i, p, b, Filter.WEEKENDS, 5, t, 0); say(bars.size(), bars.get(4).getClose(), bars.get(0).getOpen(), history.getBar(i, p, b, 1).getTime(), history.getBar(i, p, b, 0).getTime()); say(context.getUtils().convertPipToCurrency(Instrument.USDJPY, context.getAccount().getCurrency()), history.getLastTick((com.dukascopy.api.instrument.IFinancialInstrument) i).getBid()); }"""
+        List<IBar> bars = history.getBars(i, p, b, Filter.WEEKENDS, 5, t, 0); say(bars.size(), bars.get(4).getClose(), bars.get(0).getOpen(), history.getBar(i, p, b, 1).getTime(), history.getBar(i, p, b, 0).getTime()); say(context.getUtils().convertPipToCurrency(Instrument.USDJPY, context.getAccount().getCurrency()), history.getLastTick((com.dukascopy.api.instrument.IFinancialInstrument) i).getBid());
+        double[] one = ind.heikinAshi(i, p, b, 1); double[][] some = ind.heikinAshi(i, p, b, Filter.WEEKENDS, 3, t, 0); double[] same = (double[]) ((Object[]) ind.calculateIndicator(i, p, new OfferSide[] {b}, "HeikinAshi", new AppliedPrice[0], new Object[0], Filter.WEEKENDS, 3, t, 0)[0])[2];
+        say(some.length, some[0].length, Arrays.equals(one, some[2]), Arrays.equals(one, same), one[1], one[2], one[3]); }"""
 CROSS = """    private IOrder order;
     public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException {
         if (i != instrument || p != period) return;
@@ -199,6 +201,8 @@ def main():
 
     a = int(np.searchsorted(t, h.index[k + 1]))
     check("calls with the wider types", len(said) > 4 and said[4][0] == "NaN" and near(said[4][1], x[a, 0]), str((said[4:5], x[a, 0])))
+
+    check("Heikin-Ashi candles", len(said) > 5 and said[5][:4] == ["3", "4", "true", "true"] and near(said[5][4], row.mean()) and float(said[5][5]) >= row["high"] - 1e-9 and float(said[5][6]) <= row["low"] + 1e-9, str(said[5:6]))
 
     last = int(np.searchsorted(h.index, END.timestamp()))
     for i, (sym, q) in enumerate((("EURUSD", x), ("GBPUSD", y))):
