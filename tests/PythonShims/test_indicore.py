@@ -138,21 +138,23 @@ function Init()
     indicator:name("Nested"); indicator:requiredSource(core.Tick); indicator:type(core.Indicator)
     indicator.parameters:addInteger("N", "Number", "", 5); indicator.parameters:addColor("clr", "Color", "", 0)
 end
-local A, E, F, out, seen
+local A, E, F, out, seen, text
 function Prepare(nameOnly)
     instance:name(profile:id())
     if nameOnly then return end
     E = core.indicators:create("EMA", instance.source, instance.parameters.N)
     A = instance:addInternalStream(0, 0)
     F = core.indicators:create("EMA", A, instance.parameters.N)
-    out = instance:addStream("NEST", core.Line, "NEST", "NEST", 0, 0)
+    out = instance:addStream("NEST", core.Line, "NEST", "NEST", core.colors().Lime, 0)
     seen = instance:addStream("COUNT", core.Line, "COUNT", "COUNT", 0, 0)
+    text = instance:createTextOutput("Up", "UP", "Wingdings", 10, core.H_Center, core.V_Top, 77, 0)
 end
 function Update(period, mode)
     E:update(mode)
     A[period] = 2 * instance.source[period]
     F:update(mode)
     out[period] = F.DATA[NOW] * 0 + F.DATA[period]
+    if period % 2 == 0 then out:setColor(period, core.rgb(255, 0, 0)); text:set(period, instance.source[period], 'up', 'tip') end
     if period > 0 then seen[period] = seen[period - 1] + (seen:hasData(period - 1) and 1 or 0) end
     if mode ~= core.UpdateAll and mode ~= core.UpdateLast then error("mode") end
 end
@@ -210,7 +212,7 @@ function Prepare(nameOnly)
     make("EMA", bars.close, 7); make("LWMA", bars.close, 9); make("REGRESSION", bars.close, 9); make("TMA", bars.close, 7); make("KAMA", bars.close, 10); make("RSI", bars.close, 14); make("ROC", bars.close, 12)
     make("MACD", bars.close, 12, 26, 9); make("BB", bars.close, 20, 2); make("ATR", bars, 14); make("CCI", bars, 14); make("RLW", bars, 14); make("STOCHASTIC", bars, 5, 3, 3); make("ADX", bars, 14); make("DMI", bars, 14)
     make("AROON", bars, 25); make("SAR", bars, 0.02, 0.2); make("ICH", bars, 9, 26, 52); make("PIVOT", bars, "D1", "Pivot", "HIST"); make("SFK", bars, 5, 3); make("TSI", bars.close, 25, 13)
-    make("NEST", bars.close, 7); make("TWICE", bars.close, 5, "yes"); make("OTHER", bars.close, 5)
+    make("NEST", bars.close, math.sqrt(60)); make("TWICE", bars.close, 5, "yes"); make("OTHER", bars.close, 5)
     if list[#list][1].SLOW == nil then error("the other OTHER") end
     core.host:execute("setTimer", 7, 3600)
 end
@@ -227,7 +229,12 @@ function ReleaseInstance()
         end
     end
     local a, b, c, d = mathex.minmax(bars, p - 9, p)
-    for _, x in ipairs({a, b, c - p, d - p, mathex.stdev(bars.close, p - 9, p), day.close[day:size() - 2], other:size(), other.close[other:size() - 1], live, bars.median[p], bars.close[NOW - 1], mathex.max(bars.high, NOW - 5, NOW), core.host:findTable("offers"):find("Instrument", "USD/JPY").Ask}) do text[#text + 1] = string.format("%.7f", x) end
+    local nest, words = list[#list - 2][1].NEST, list[#list - 2][1]:getTextOutput(0)
+    local even = p - p % 2
+    local level, label, tip, color = words:get(even)
+    local spoken = level == bars.close[even] and label == 'up' and tip == 'tip' and color == 77 and words:hasData(even) and not words:hasData(even - 1) and words:get(even - 1) == nil and 1 or 0
+    local found = core.findDate(instance.bid, instance.bid:date(NOW), false) - instance.bid:size()
+    for _, x in ipairs({a, b, c - p, d - p, mathex.stdev(bars.close, p - 9, p), day.close[day:size() - 2], other:size(), other.close[other:size() - 1], live, bars.median[p], bars.close[NOW - 1], mathex.max(bars.high, NOW - 5, NOW), nest:colorI(NOW) + nest:colorI(NOW - 1) == core.colors().Red + core.rgb(0, 255, 0) and 1 or 0, spoken, found, core.host:findTable("offers"):find("Instrument", "USD/JPY").Ask}) do text[#text + 1] = string.format("%.7f", x) end
     for i = 1, #text, 8 do error_list = (error_list or "") .. table.concat(text, " ", i, math.min(#text, i + 7)) .. " " end
     instance.parameters.Account = error_list
     local db = {}
@@ -394,7 +401,7 @@ def main():
                                    (7, "other", TWICE % ("", "SLOW", "instance.source[period] * 5")), (8, "other", TWICE % ("", "FAST", "0"))):
             (folder / "shelf" / "files" / str(number)).mkdir(exist_ok=True)
             (folder / "shelf" / "files" / str(number) / f"{name}.lua").write_text(text, encoding="utf-8")
-        jobs = {"Language": (LANGUAGE,), "Cross": (CROSS, "--markets", "EURUSD,USDJPY", "--timeframes", "own,m30", "--equity"), "Values": (VALUES,), "Rest": (REST,), "Bricks": (BRICKS,), "Trail": (TRAIL,), "Pair": (PAIR,), "Rich": (RICH,), "Errors": (ERRORS,),
+        jobs = {"Language": (LANGUAGE,), "Cross": (CROSS, "--markets", "EURUSD,USDJPY", "--timeframes", "own,m30", "--equity"), "Values": (VALUES,), "Rest": (REST, "--timeframes", "own,H1,H4"), "Bricks": (BRICKS,), "Trail": (TRAIL,), "Pair": (PAIR,), "Rich": (RICH,), "Errors": (ERRORS,),
                 "Walls": (WALLS,), "Plain": (PLAIN,), "Broken": ("function Init( strategy:name('x') end",)}
         with ThreadPoolExecutor(5) as pool:
             got = dict(zip(jobs, pool.map(lambda k: run(folder, k, *jobs[k]), jobs)))
@@ -432,7 +439,7 @@ def main():
             near(q[0], e[0]) and q[2] == 2000 and near(q[3], e[2]) and (q[7] == "long") == (e[1] > 0) and (j == len(mine) - 1 or near(q[1], e[3]) and near(q[4], e[4]) and near(q[5], gain(e, sym), 0.01 + 0.01 * abs(gain(e, sym))))
             for j, (q, e) in enumerate(zip(rows, mine))), f"{len(rows)} {len(mine)} {rows[:2]} {mine[:2]} {str(r)[:300]}")
     r = one(got["Cross"], 1)
-    check("the switch, the account and the period of the job", r.get("settings") == {"AllowTrade": True} and r.get("periods") == {"TF": "m30"} and r.get("indicators") == ["DOUBLE"] and not r.get("errors"), str(r)[:500])
+    check("the switch, the account and the period of the job", r.get("settings") == {"AllowTrade": True} and r.get("periods") == {"TF": "m30"} and r.get("own") == {"TF": "H1"} and r.get("indicators") == ["DOUBLE"] and not r.get("errors"), str(r)[:500])
     check("the equity is written", len(equity) >= 1, str(equity))
 
     r = one(got["Values"])
@@ -479,7 +486,7 @@ def main():
     last10 = c[z - 9:z + 1]
     quarter = np.unique(tj[:e_j][tj[:e_j] >= START.timestamp()] // 900)
     ones += [("the lowest low", low[z - 9:z + 1].min()), ("the highest high", h[z - 9:z + 1].max()), ("its bar", int(np.flatnonzero(low[z - 9:z + 1] == low[z - 9:z + 1].min())[-1]) - 9), ("the other's bar", int(np.flatnonzero(h[z - 9:z + 1] == h[z - 9:z + 1].max())[-1]) - 9),
-             ("the deviation", last10.std(ddof=0)), ("the day before", d["c"].iloc[-2]), ("the bars of another market", 100 + len(quarter)), ("its last price", xj[e_j - 1, 7]), ("the calls of a timer", None), ("the median", (h[z] + low[z]) / 2), ("the last but one", c[z]), ("the highest of the last", h[-6:].max()), ("the offer of the other", xj[e_j - 1, 7])]
+             ("the deviation", last10.std(ddof=0)), ("the day before", d["c"].iloc[-2]), ("the bars of another market", 100 + len(quarter)), ("its last price", xj[e_j - 1, 7]), ("the calls of a timer", None), ("the median", (h[z] + low[z]) / 2), ("the last but one", c[z]), ("the highest of the last", h[-6:].max()), ("the colors of a line", 1), ("the labels of an indicator", 1), ("the newest of the live prices", -1), ("the offer of the other", xj[e_j - 1, 7])]
     check("as many values as asked for", len(have) == len(ones), f"{len(have)} {len(ones)} {str(r)[:600]}")
     for (name, w), g in zip(ones, have):
         if w is not None:
@@ -494,6 +501,7 @@ def main():
     i = 1 + int(np.argmax(A[1:] <= limit))
     j = i + 1 + int(np.argmax((B[i + 1:] <= stop) | (B[i + 1:] >= goal)))
     r = one(got["Rest"])
+    check("the same periods are not run twice", [q.get("timeframe") for q in got["Rest"].get("results") or []] == ["own", "H4"], str(got["Rest"])[:300])
     q = (r.get("trade_list") or [[0] * 8])[0]
     paid = lambda n, level: B[n] if n % 4 == 0 else level  # noqa: E731
     check("a resting order, its stop and its limit", near(q[3], A[i] if i % 4 == 0 else limit) and 0 <= q[0] - t[a + i // 4] < 60 and 0 <= q[1] - t[a + j // 4] < 60 and near(q[4], paid(j, stop if B[j] <= stop else goal)), str((q, limit, stop, goal, i, j)))

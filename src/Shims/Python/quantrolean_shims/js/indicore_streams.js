@@ -152,6 +152,7 @@ class Ticks extends Stream {      // the live prices of a market: the last ones,
   get version() { return this.count; }
   keep() { if (this.whole) return; this.whole = true; for (let i = 0; i < this.count; i++) { this.v.push(this.p[i % RING]); this.bars.t.push(this.d[i % RING]); } }
   push(date, price) { if (this.whole) { this.v.push(price); this.bars.t.push(date); } const i = this.count++ % RING; this.p[i] = price; this.d[i] = date; }
+  get from() { return this.whole ? 0 : Math.max(0, this.count - RING); }      // the first price still held
   spot(i) { if (i < 0) i += this.count; return i < 0 || i >= this.count || i < this.count - RING ? -1 : i % RING; }      // NOW is -1
   at(i) { if (this.whole && i >= 0) return super.at(i); const k = this.spot(i); return k < 0 ? NaN : this.p[k]; }
   has(i) { return this.whole && i >= 0 ? super.has(i) : this.spot(i) >= 0; }
@@ -162,7 +163,7 @@ class Ticks extends Stream {      // the live prices of a market: the last ones,
 Ticks.prototype.L = { __proto__: null, ...Stream.prototype.L, first: s => s.whole ? 0 : Math.max(0, s.count - RING), serial: (s, i) => i < 0 ? s.count + i + 1 : i + 1 };
 
 class Out extends Stream {      // what an indicator writes
-  constructor(source, id, first, extent) { super(source.bars, [], id); this.kind = 'output_stream'; this.source = source; this.f = first === undefined ? source.f : Math.max(0, first); this.extent = extent || 0; this.marks = null; this.colors = null; this.owner = null; this.writes = 0; this.readers = []; }
+  constructor(source, id, first, extent) { super(source.bars, [], id); this.kind = 'output_stream'; this.source = source; this.f = first === undefined ? source.f : Math.max(0, Math.trunc(first)); this.extent = Math.trunc(extent) || 0; this.marks = null; this.colors = null; this.base = 0; this.owner = null; this.writes = 0; this.readers = []; }
   get version() { return this.writes + (this.owner === null ? this.source.version : this.owner.version); }
   written() { return [this]; }
   fit(n) { const v = this.v; n += this.extent; while (v.length < n) v.push(NaN); }
@@ -180,13 +181,24 @@ class Out extends Stream {      // what an indicator writes
   get(k) { return typeof k === 'number' ? super.get(k) : k === 'DATA' ? this : undefined; }
   title() { return this.id; }
 }
+/** the color of a bar of the line, or the line's own: strategies read a signal from it */
+const hue = (s, i) => { const c = s.colors === null || i === undefined ? undefined : s.colors[i < 0 ? s.n + i : i]; return c === undefined ? s.base : c; };
 function number(x) { const n = Number(x); if (typeof x !== 'string' || n !== n) throw new LuaError(`a stream holds numbers, not ${tostr(x)}`); return n; }
 const none = () => {};
 Out.prototype.L = {
   __proto__: null, ...Stream.prototype.L,
-  set: (s, i, x, y, color) => { s.put(i, x); }, setNoData: (s, i) => { s.put(i, undefined); }, setColor: (s, i, c) => { (s.colors ||= [])[i] = c; }, colorI: (s, i) => s.colors === null ? undefined : s.colors[i], getColor: (s, i) => s.colors === null ? undefined : s.colors[i], color: (s, i) => s.colors === null ? undefined : s.colors[i],
+  set: (s, i, x, y, color) => { s.put(i, x); }, setNoData: (s, i) => { s.put(i, undefined); }, setColor: (s, i, c) => { (s.colors ||= [])[i < 0 ? s.n + i : i] = c; }, colorI: hue, getColor: hue, color: hue,
   setBookmark: (s, k, i) => { (s.marks ||= new Map()).set(k, i); }, getBookmark: (s, k) => s.marks !== null && s.marks.has(k) ? s.marks.get(k) : -1, id: s => s.id, label: s => s.id,
   setWidth: none, setStyle: none, setPrecision: none, addLevel: none, setVisible: none, setBreak: none, isBreak: () => false, isVisible: () => true, lineWidth: () => 1, lineStyle: () => 1, type: () => 1, levelsCount: () => 0,
+};
+
+class Texts extends Out {      // labels at prices: the level is the number of the stream, get() tells the label too
+  constructor(source, id, extent) { super(source, id, 0, extent); this.kind = 'text_output'; this.labels = new Map(); }
+  label(i) { if (i < 0) i += this.n; return this.has(i) ? new Ret([this.v[i], ...(this.labels.get(i) || [])]) : new Ret([]); }
+}
+Texts.prototype.L = {
+  __proto__: null, ...Out.prototype.L, get: (s, i) => s.label(index(i)),
+  set: (s, i, level, label, tip, color) => { s.put(i, level); s.labels.set(i < 0 ? s.n + i : i, [label, tip === undefined ? '' : tip, color === undefined ? s.base : color]); },
 };
 
 class Candles extends BarStream {      // four or five outputs that make up candles
@@ -243,4 +255,4 @@ const MATHEX = {
 MATHEX.max2 = MATHEX.max;
 MATHEX.min2 = MATHEX.min;
 
-module.exports = { closed, newYork, ole, local, utcOf, frame, frameSeconds, candle, Bars, Stream, BarStream, Ticks, Out, Candles, MATHEX, sum, mean, extreme, deviation, line, side };
+module.exports = { Texts, closed, newYork, ole, local, utcOf, frame, frameSeconds, candle, Bars, Stream, BarStream, Ticks, Out, Candles, MATHEX, sum, mean, extreme, deviation, line, side };

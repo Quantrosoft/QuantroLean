@@ -28,11 +28,17 @@ const S = require('./indicore_streams.js');
 
 const none = () => {};
 
+/** a value as a parameter holds it: a number for one written as text, whole where the parameter is (Hull's average asks for sqrt(20) bars) */
+function fitting(p, v) {
+  if (p.type !== 'integer' && p.type !== 'double') return v;
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v)) v = +v;
+  return p.type === 'integer' && typeof v === 'number' ? Math.trunc(v) : v;
+}
 class Params extends Host {
   constructor() { super(); this.kind = 'parameters'; this.items = []; this.by = new Map(); }
   add(id, type, name, value, min, max) { const p = { id, type, name, value, first: value, min, max, choices: [], flag: 0 }; this.items.push(p); this.by.set(id, p); }
   get(k) { const p = this.by.get(k); return p === undefined ? undefined : p.value; }
-  set(k, v) { const p = this.by.get(k); if (p === undefined) this.add(k, typeof v, k, v); else p.value = v; }
+  set(k, v) { const p = this.by.get(k); if (p === undefined) this.add(k, typeof v, k, v); else p.value = fitting(p, v); }
   copy() { const q = new Params(); for (const p of this.items) { const c = { ...p, choices: p.choices }; q.items.push(c); q.by.set(c.id, c); } q.custom = this.custom; return q; }
 }
 const adder = (type, basis) => (s, id, name, about, value, min, max) => { s.add(id, type, name, value === undefined ? basis : value, min, max); };
@@ -91,10 +97,10 @@ class Inside extends Host {
 }
 Inside.prototype.L = {
   __proto__: null, name: (s, t) => { if (t !== undefined) s.owner.title = tostr(t); return s.owner.title; },
-  addStream: (s, id, type, name, label, color, first, extent) => s.owner.register(new S.Out(s.owner.source, id, first, extent), false),
+  addStream: (s, id, type, name, label, color, first, extent) => { const o = s.owner.register(new S.Out(s.owner.source, id, first, extent), false); if (color !== undefined) o.base = color; return o; },
   addInternalStream: (s, first, extent) => s.owner.register(new S.Out(s.owner.source, '', first, extent), true),
   addCopyStream: (s, id, type, name, label, color, from) => { s.owner.outs.push(from); s.owner.byId.set(id, from); return from; },
-  createTextOutput: (s, label, id) => { const t = s.owner.register(new S.Out(s.owner.source, id, 0, 0), true); s.owner.texts.push(t); return t; },
+  createTextOutput: (s, label, id, font, size, h, v, color, extent) => { const t = s.owner.register(new S.Texts(s.owner.source, id, extent), true); if (color !== undefined) t.base = color; s.owner.texts.push(t); return t; },
   createCandleGroup: (s, label, id, o, h, l, c, v) => { const g = new S.Candles(id, o, h, l, c, v); s.owner.candles.push(g); if (!s.owner.byId.has(id)) s.owner.byId.set(id, g); return g; },
   updateFrom: (s, p) => { const i = s.owner; if (i.busy) i.again = Math.max(0, p); else { i.done = Math.min(i.done, Math.max(0, p) + 1); i.seen = -1; } },
   createChannelGroup: none, createFromToBarGroup: none, setLabelColor: none, ownerDrawn: none,
@@ -134,7 +140,7 @@ class Profile extends Host {
     super();
     Object.assign(this, { kind: 'profile', world, id, title: id, needs: 'tick', first: new Params() });
     const own = OWN[id];
-    if (text === undefined) { this.needs = own.bar ? 'bar' : 'tick'; for (const [k, v] of own.params) this.first.add(k, typeof v === 'string' ? 'string' : 'integer', k, v); return; }
+    if (text === undefined) { this.needs = own.bar ? 'bar' : 'tick'; for (const [k, v, type] of own.params) this.first.add(k, type || (typeof v === 'string' ? 'string' : 'integer'), k, v); return; }
     this.chunk = text;
     const env = world.environment(null), me = new Description(this);
     env.set('indicator', me);
@@ -250,7 +256,7 @@ const OWN = {
       return p => { const m = smooth(x, p, s.at(p), 2 / (a + 1)) - smooth(y, p, s.at(p), 2 / (b + 1)); put(M, p, m); if (p >= G.f) { G.v[p] = over(M.v, p, c); H.v[p] = m - G.v[p]; } };
     },
   },
-  BB: { params: [['N', 20], ['Dev', 2]], make(self, s, [n, d]) { const T = self.out('TL', s.f + n - 1), B = self.out('BL', T.f), A = self.out('AL', T.f); return p => { if (p < T.f) return; const m = avg(s, p, n), w = d * S.deviation(s, p - n + 1, p); T.v[p] = m + w; B.v[p] = m - w; A.v[p] = m; }; } },
+  BB: { params: [['N', 20], ['Dev', 2, 'double']], make(self, s, [n, d]) { const T = self.out('TL', s.f + n - 1), B = self.out('BL', T.f), A = self.out('AL', T.f); return p => { if (p < T.f) return; const m = avg(s, p, n), w = d * S.deviation(s, p - n + 1, p); T.v[p] = m + w; B.v[p] = m - w; A.v[p] = m; }; } },
   ATR: { bar: true, params: [['N', 14]], make(self, s, [n]) { const [, h, l, c] = parts(s), o = self.out('ATR', s.f + n), t = []; return p => { if (p < s.f + 1) return; t[p] = range(h, l, c, p); if (p >= o.f) o.v[p] = over(t, p, n); }; } },
   CCI: {
     bar: true, params: [['N', 14]], make(self, s, [n]) {
@@ -276,7 +282,7 @@ const OWN = {
     },
   },
   SAR: {      // UP holds the points above the prices (the way is down), DN the ones below
-    bar: true, params: [['Step', 0.02], ['Max', 0.2]], make(self, s, [step, max]) {
+    bar: true, params: [['Step', 0.02, 'double'], ['Max', 0.2, 'double']], make(self, s, [step, max]) {
       const [, h, l] = parts(s), U = self.out('UP', s.f + 1), D = self.out('DN', U.f), up = [], sar = [], best = [], k = [];
       return p => {
         if (p <= s.f) return;
@@ -344,4 +350,4 @@ const OWN = {
   },
 };
 
-module.exports = { Params, Instance, Profile, Description, OWN, UPDATE, Ret };
+module.exports = { Params, fitting, Instance, Profile, Description, OWN, UPDATE, Ret };

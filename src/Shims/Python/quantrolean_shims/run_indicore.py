@@ -34,7 +34,7 @@ runs it with leave to read the files of the job and to write the run folder, not
 - A strategy keeps the values its author set. What a user has to fill in is filled in: the account, the switch that lets it trade
   ("settings" of the result), the instrument.
 - The time frame "own" is the author's; another one takes the place of the smallest of the strategy's periods, the larger ones keep
-  their distance ("periods").
+  their distance ("periods", "own"). A strategy whose own periods are the ones asked for, or that has none, runs once.
 - --indicators is a folder with the indicators strategies name: <NAME>.lua anywhere below it. Where several have a name, the one is taken
   that fits the call: the kinds of its parameters, the outputs and parameters the strategy speaks of, the newest (the number of the
   folder it lies in). The ones that came with the platform are part of js/indicore_indicators.js; "missing" lists
@@ -66,7 +66,7 @@ from quantrolean_shims import jsrun  # noqa: E402
 from quantrolean_shims.runner_common import flush_equity  # noqa: E402
 
 POOR = "not enough usable margin"
-KEEP = ("title", "settings", "periods", "minutes", "orders", "deposit", "own_money", "refused", "margin_cuts", "alerts", "said", "indicators", "missing", "unknown", "stopped_itself", "stopped_by_errors", "errors", "first_error", "time_limit",
+KEEP = ("title", "settings", "periods", "own", "minutes", "orders", "deposit", "own_money", "refused", "margin_cuts", "alerts", "said", "indicators", "missing", "unknown", "stopped_itself", "stopped_by_errors", "errors", "first_error", "time_limit",
         "open_at_end")
 
 
@@ -151,7 +151,7 @@ def main():
             first = runs[i]
             runs[i] = r | {"deposit": args.deposit * 100, "own_money": {"trades": len(first.get("trades") or [])} | {k: first[k] for k in ("net", "refused", "margin_cuts") if first.get(k)}}
     if runs:
-        out["results"] = [result(r, name, args) for r in runs]
+        out["results"] = [result(r, name, args) for r in runs if not r.get("same")]
         out["status"] = next(s for s in ("ok", "error", "no_strategy") if any(r["status"] == s for r in out["results"]))
         if out["status"] != "ok":
             out["error"] = next(r["error"] for r in out["results"] if r.get("error"))

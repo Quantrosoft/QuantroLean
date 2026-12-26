@@ -45,9 +45,26 @@ class Quiet extends Host { constructor(name) { super(); this.kind = 'table'; thi
 class Request extends Host { constructor() { super(); this.kind = 'http_request'; } }
 Request.prototype.L = { __proto__: null, setRequestHeader: none, setAgent: none, start: none, load: none, cancel: none, loading: () => false, success: () => false, successful: () => false, httpStatus: () => 0, response: () => '', responseHeader: () => undefined, responseHeaders: () => '' };
 class ValueMap extends Host { constructor() { super(); this.kind = 'valuemap'; this.map = new Map(); this.children = []; } get(k) { return this.map.get(k); } set(k, v) { if (v === undefined) this.map.delete(k); else this.map.set(k, v); } }
-ValueMap.prototype.L = { __proto__: null, append: (s, m) => { s.children.push(m); } };
+ValueMap.prototype.L = { __proto__: null, append: (s, m) => { if (m instanceof ValueMap) s.children.push(m); } };
 class Plain extends Host { constructor(kind, fields) { super(); this.kind = kind; this.fields = fields; } get(k) { return Object.hasOwn(this.fields, k) ? this.fields[k] : undefined; } }
-class Colors extends Host { get() { return 0; } }
+class Colors extends Host { get(k) { return COLORS[k]; } }
+// name:rrggbb, the names of the web
+const COLORS = Object.assign(Object.create(null), Object.fromEntries(('AliceBlue:f0f8ff AntiqueWhite:faebd7 Aqua:00ffff Aquamarine:7fffd4 Azure:f0ffff Beige:f5f5dc Bisque:ffe4c4 Black:000000 BlanchedAlmond:ffebcd Blue:0000ff ' +
+  'BlueViolet:8a2be2 Brown:a52a2a BurlyWood:deb887 CadetBlue:5f9ea0 Chartreuse:7fff00 Chocolate:d2691e Coral:ff7f50 CornflowerBlue:6495ed Cornsilk:fff8dc ' +
+  'Crimson:dc143c Cyan:00ffff DarkBlue:00008b DarkCyan:008b8b DarkGoldenrod:b8860b DarkGray:a9a9a9 DarkGreen:006400 DarkKhaki:bdb76b DarkMagenta:8b008b ' +
+  'DarkOliveGreen:556b2f DarkOrange:ff8c00 DarkOrchid:9932cc DarkRed:8b0000 DarkSalmon:e9967a DarkSeaGreen:8fbc8f DarkSlateBlue:483d8b DarkSlateGray:2f4f4f ' +
+  'DarkTurquoise:00ced1 DarkViolet:9400d3 DeepPink:ff1493 DeepSkyBlue:00bfff DimGray:696969 DodgerBlue:1e90ff FireBrick:b22222 FloralWhite:fffaf0 ' +
+  'ForestGreen:228b22 Fuchsia:ff00ff Gainsboro:dcdcdc GhostWhite:f8f8ff Gold:ffd700 Goldenrod:daa520 Gray:808080 Green:008000 GreenYellow:adff2f Honeydew:f0fff0 ' +
+  'HotPink:ff69b4 IndianRed:cd5c5c Indigo:4b0082 Ivory:fffff0 Khaki:f0e68c Lavender:e6e6fa LavenderBlush:fff0f5 LawnGreen:7cfc00 LemonChiffon:fffacd ' +
+  'LightBlue:add8e6 LightCoral:f08080 LightCyan:e0ffff LightGoldenrodYellow:fafad2 LightGreen:90ee90 LightGrey:d3d3d3 LightPink:ffb6c1 LightSalmon:ffa07a ' +
+  'LightSeaGreen:20b2aa LightSkyBlue:87cefa LightSlateGray:778899 LightSteelBlue:b0c4de LightYellow:ffffe0 Lime:00ff00 LimeGreen:32cd32 Linen:faf0e6 ' +
+  'Magenta:ff00ff Maroon:800000 MediumAquamarine:66cdaa MediumBlue:0000cd MediumOrchid:ba55d3 MediumPurple:9370db MediumSeaGreen:3cb371 MediumSlateBlue:7b68ee ' +
+  'MediumSpringGreen:00fa9a MediumTurquoise:48d1cc MediumVioletRed:c71585 MidnightBlue:191970 MintCream:f5fffa MistyRose:ffe4e1 Moccasin:ffe4b5 NavajoWhite:ffdead ' +
+  'Navy:000080 OldLace:fdf5e6 Olive:808000 OliveDrab:6b8e23 Orange:ffa500 OrangeRed:ff4500 Orchid:da70d6 PaleGoldenrod:eee8aa PaleGreen:98fb98 ' +
+  'PaleTurquoise:afeeee PaleVioletRed:db7093 PapayaWhip:ffefd5 PeachPuff:ffdab9 Peru:cd853f Pink:ffc0cb Plum:dda0dd PowderBlue:b0e0e6 Purple:800080 Red:ff0000 ' +
+  'RosyBrown:bc8f8f RoyalBlue:4169e1 SaddleBrown:8b4513 Salmon:fa8072 SandyBrown:f4a460 SeaGreen:2e8b57 Seashell:fff5ee Sienna:a0522d Silver:c0c0c0 SkyBlue:87ceeb ' +
+  'SlateBlue:6a5acd SlateGray:708090 Snow:fffafa SpringGreen:00ff7f SteelBlue:4682b4 Tan:d2b48c Teal:008080 Thistle:d8bfd8 Tomato:ff6347 Turquoise:40e0d0 ' +
+  'Violet:ee82ee Wheat:f5deb3 White:ffffff WhiteSmoke:f5f5f5 Yellow:ffff00 YellowGreen:9acd32').split(' ').map(x => { const [n, h] = x.split(':'), v = parseInt(h, 16); return [n, (v >> 16) + (v & 0xff00) + ((v & 0xff) << 16)]; })));
 
 const text = b => { const s = b.toString('utf8'); return (s.includes('\ufffd') ? b.toString('latin1') : s).replace(/^\ufeff/, ''); };
 const chunks = new Map();
@@ -74,9 +91,10 @@ class Moment extends Table {      // a date as a table; programs make one for ev
 }
 const two = x => String(x).padStart(2, '0');
 function findDate(s, d, precise) {
-  let a = 0, b = s.n;
+  const from = s.from || 0;      // of the live prices only the last ones are held
+  let a = from, b = s.n;
   while (a < b) { const m = (a + b) >> 1; if (s.date(m) <= d + 1e-9) a = m + 1; else b = m; }
-  return a === 0 ? -1 : precise && Math.abs(s.date(a - 1) - d) > 1e-6 ? -1 : a - 1;
+  return a === from ? -1 : precise && Math.abs(s.date(a - 1) - d) > 1e-6 ? -1 : a - 1;
 }
 const span = (a, b) => new Table(null, ['from', a, 'to', b]);
 const CORE = {
@@ -112,7 +130,7 @@ Shelf.prototype.L = {
     if (!list.length) throw new LuaError(`indicator ${tostr(id)} is not installed`);
     for (const f of list) {
       let p = v[0];
-      if (!(p instanceof I.Params)) { p = f.first.copy(); v.forEach((x, i) => { const q = p.items[i]; if (x !== undefined && q !== undefined) q.value = numeric(q, x) ? +x : x; }); }
+      if (!(p instanceof I.Params)) { p = f.first.copy(); v.forEach((x, i) => { const q = p.items[i]; if (x !== undefined && q !== undefined) q.value = I.fitting(q, x); }); }
       try { return f.make(source, p); } catch (e) { if (!(e instanceof LuaError)) throw e; first ||= e; }      // another version of it may do
     }
     throw first;
@@ -127,7 +145,7 @@ class Platform extends Host {      // core.host, as one program sees it
   get(k) { return k === 'Trading' ? this.trading ||= new Trading(this) : k === 'Window' ? new Plain('window', { CurrentPane: new Plain('pane', { Data: new Quiet('data') }) }) : k === 'ReferencePoints' ? new Quiet(k) : undefined; }
 }
 Platform.prototype.L = {
-  __proto__: null, findTable: (s, name) => open(name, s.world.book), version: () => 'Marketscope 3.4', trace: none,
+  __proto__: null, findTable: (s, name) => open(name, s.world.book), getTradingProperty: (s, ...a) => COMMANDS.getTradingProperty(s, ...a), version: () => 'Marketscope 3.4', trace: none,
   execute: (s, what, ...a) => { const f = COMMANDS[tostr(what)]; if (f === undefined) { s.world.unknown[tostr(what)] = (s.world.unknown[tostr(what)] || 0) + 1; return undefined; } return f(s, ...a); },
 };
 class Trading extends Host { constructor(host) { super(); this.kind = 'trading'; this.host = host; } }
@@ -306,7 +324,7 @@ function choose(params, chart, book) {
     for (const p of frames) { const x = size(p.value); if (!(x > 1)) continue; const want = S.frameSeconds(chart.timeframe) * x / least; p.value = steps.reduce((a, b) => Math.abs(Math.log(size(b) / want)) < Math.abs(Math.log(size(a) / want)) ? b : a); }
   }
   for (const [k, v] of Object.entries(job.set || {})) { const p = params.by.get(k); if (p !== undefined) p.value = p.type === 'boolean' ? /^(true|yes|1)$/i.test(v) : p.type === 'string' ? v : Number(v); }
-  return { settings, periods: Object.fromEntries(frames.map(p => [p.id, p.value])), own: frames.map(p => p.first) };
+  return { settings, periods: Object.fromEntries(frames.map(p => [p.id, p.value])), own: Object.fromEntries(frames.map(p => [p.id, p.first])) };
 }
 
 function run(chart, deadline) {
@@ -322,6 +340,7 @@ function run(chart, deadline) {
   out.title = mine.title;
   const params = mine.first.copy(), chosen = choose(params, chart, book);
   Object.assign(out, chosen);
+  if (chart.timeframe && job.charts.some(c => c.market === chart.market && !c.timeframe) && Object.keys(chosen.own).every(k => chosen.own[k] === chosen.periods[k])) return { ...out, same: true };      // the author's own periods, run already
   params.custom = id => { const p = world.profiles(id, file.text, [])[0]; return p === undefined ? undefined : p.first.copy(); };
   const owner = world.strategy = { told: none }, env = world.env = world.environment(owner, file.text), me = new Me(world, params);
   env.set('instance', me);
