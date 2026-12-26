@@ -35,6 +35,8 @@ runs it with leave to read the files of the job and to write the run folder, not
   ("settings" of the result), the instrument.
 - The time frame "own" is the author's; another one takes the place of the smallest of the strategy's periods, the larger ones keep
   their distance ("periods", "own"). A strategy whose own periods are the ones asked for, or that has none, runs once.
+- [EACH-CHOICE] many strategies come with "no action" for each of their signals, the user decides: where such a one sends no order, it
+  runs once for each pair of opposite signals, the one upwards buys, the one downwards sells ("choice").
 - --indicators is a folder with the indicators strategies name: <NAME>.lua anywhere below it. Where several have a name, the one is taken
   that fits the call: the kinds of its parameters, the outputs and parameters the strategy speaks of, the newest (the number of the
   folder it lies in). The ones that came with the platform are part of js/indicore_indicators.js; "missing" lists
@@ -66,7 +68,7 @@ from quantrolean_shims import jsrun  # noqa: E402
 from quantrolean_shims.runner_common import flush_equity  # noqa: E402
 
 POOR = "not enough usable margin"
-KEEP = ("title", "settings", "periods", "own", "minutes", "orders", "deposit", "own_money", "refused", "margin_cuts", "alerts", "said", "indicators", "missing", "unknown", "stopped_itself", "stopped_by_errors", "errors", "first_error", "time_limit",
+KEEP = ("title", "settings", "choice", "periods", "own", "minutes", "orders", "deposit", "own_money", "refused", "margin_cuts", "alerts", "said", "indicators", "missing", "unknown", "stopped_itself", "stopped_by_errors", "errors", "first_error", "time_limit",
         "open_at_end")
 
 
@@ -97,7 +99,8 @@ def library(folder: Path) -> dict:
 
 def result(r: dict, name: str, args) -> dict:
     """one run as the other workers write it"""
-    out = {"class": name, "status": "ok", "symbol": r["market"], "timeframe": r["timeframe"]} | {k: r[k] for k in KEEP if r.get(k)}
+    r["choice"] = (r.get("chart") or {}).get("choice")
+    out = {"class": " ".join([name, *(f"{k}={v}" for k, v in (r["choice"] or {}).items())]), "status": "ok", "symbol": r["market"], "timeframe": r["timeframe"]} | {k: r[k] for k in KEEP if r.get(k)}
     rows = r.get("trades") or []
     if r.get("error") or r.get("errors") and not rows:
         return out | {"status": "no_strategy" if r.get("no_strategy") else "error", "error": r.get("error") or r["first_error"], "trades": 0}
@@ -146,7 +149,7 @@ def main():
     runs = host.get("results") or []
     poor = [i for i, r in enumerate(runs) if r.get("margin_cuts") or POOR in (r.get("refused") or {})]
     if poor:      # [ENOUGH-MARGIN]
-        again = start([job["charts"][i] for i in poor], deposit=args.deposit * 100, margin=False).get("results") or []
+        again = start([runs[i]["chart"] for i in poor], deposit=args.deposit * 100, margin=False).get("results") or []
         for i, r in zip(poor, again):
             first = runs[i]
             runs[i] = r | {"deposit": args.deposit * 100, "own_money": {"trades": len(first.get("trades") or [])} | {k: first[k] for k in ("net", "refused", "margin_cuts") if first.get(k)}}

@@ -310,6 +310,31 @@ class Mine extends Host { constructor(name) { super(); this.kind = 'profile'; th
 Mine.prototype.L = { __proto__: null, id: s => job.name.toUpperCase(), name: s => s.title, description: s => s.title, parameters: s => s.first.copy() };
 
 const SWITCH = /^(allow_?trad(e|ing)|can_?trade|(is)?(need)?auto_?trad(e|ing)|isneedautotrading|enable_?trad(e|ing)|trading_?(enabled|allowed)|use_?trading|do_?trad(e|ing))$/i;
+const NOTHING = /^(no|none|no action|nothing)$/i, OPPOSITES = [['over', 'under'], ['above', 'below'], ['up', 'down'], ['rising', 'falling'], ['long', 'short'], ['bullish', 'bearish'], ['positive', 'negative'], ['buy', 'sell']];
+/** [EACH-CHOICE] Many strategies leave to the user what a signal does and come with "no action" everywhere. A signal upwards buys and its
+ * counterpart downwards sells, one pair of signals at a time: [{parameter: value, ...}, ...] */
+function choices(params) {
+  const value = (p, how) => p.choices.find(v => how.test(v)), acts = params.items.filter(p => p.type === 'string' && value(p, /^buy$/i) && value(p, /^sell$/i) && value(p, NOTHING));
+  if (acts.length < 2 || acts.some(p => !NOTHING.test(p.value))) return [];
+  const up = [], down = [];
+  for (const p of acts) {
+    const text = tostr(p.name === undefined || p.name === '' ? p.id : p.name).toLowerCase().replace(/over(?=bought|sold)/g, 'too ').replace(/[^a-z0-9]+/g, ' ');
+    for (const [a, b] of OPPOSITES) {
+      const word = w => new RegExp(w.length > 3 ? w : `\\b${w}\\b`), x = word(a).test(text), y = word(b).test(text);
+      if (x !== y) { (x ? up : down).push({ p, key: text.replace(word(x ? a : b), '#').trim() }); break; }
+    }
+  }
+  if (!up.length || !down.length) { up.length = down.length = 0; acts.forEach((p, i) => (i % 2 ? down : up).push({ p, key: i >> 1 })); }
+  const out = [];
+  for (const same of [true, false]) for (const u of up) {      // first those that say the same but for the direction, then what is left in its order
+    if (u.used) continue;
+    const d = down.find(q => !q.used && (!same || q.key === u.key));
+    if (d === undefined) continue;
+    u.used = d.used = true;
+    out.push([acts.indexOf(u.p), { [u.p.id]: value(u.p, /^buy$/i), [d.p.id]: value(d.p, /^sell$/i) }]);
+  }
+  return out.sort((a, b) => a[0] - b[0]).map(q => q[1]).slice(0, 8);
+}
 /** the values a user has to give before a strategy runs: the account, leave to trade, the market; then the periods and values of the job */
 function choose(params, chart, book) {
   const settings = {}, frames = [];
@@ -324,6 +349,7 @@ function choose(params, chart, book) {
     for (const p of frames) { const x = size(p.value); if (!(x > 1)) continue; const want = S.frameSeconds(chart.timeframe) * x / least; p.value = steps.reduce((a, b) => Math.abs(Math.log(size(b) / want)) < Math.abs(Math.log(size(a) / want)) ? b : a); }
   }
   for (const [k, v] of Object.entries(job.set || {})) { const p = params.by.get(k); if (p !== undefined) p.value = p.type === 'boolean' ? /^(true|yes|1)$/i.test(v) : p.type === 'string' ? v : Number(v); }
+  for (const [k, v] of Object.entries(chart.choice || {})) params.by.get(k).value = v;
   return { settings, periods: Object.fromEntries(frames.map(p => [p.id, p.value])), own: Object.fromEntries(frames.map(p => [p.id, p.first])) };
 }
 
@@ -340,6 +366,7 @@ function run(chart, deadline) {
   out.title = mine.title;
   const params = mine.first.copy(), chosen = choose(params, chart, book);
   Object.assign(out, chosen);
+  const pairs = chart.choice ? [] : choices(params);
   if (chart.timeframe && job.charts.some(c => c.market === chart.market && !c.timeframe) && Object.keys(chosen.own).every(k => chosen.own[k] === chosen.periods[k])) return { ...out, same: true };      // the author's own periods, run already
   params.custom = id => { const p = world.profiles(id, file.text, [])[0]; return p === undefined ? undefined : p.first.copy(); };
   const owner = world.strategy = { told: none }, env = world.env = world.environment(owner, file.text), me = new Me(world, params);
@@ -381,6 +408,7 @@ function run(chart, deadline) {
     if ((main.i & 1023) === 0 && Date.now() > deadline) { out.time_limit = true; break; }
   }
   out.minutes = main.i - from;
+  if (pairs.length && !book.sent) out.pairs = pairs;
   out.open_at_end = book.trades.length;
   for (const t of [...book.trades]) book.close(t, t.lot, book.exit(t), 'end');
   if (book.rows.length) book.watch();
@@ -393,13 +421,22 @@ function run(chart, deadline) {
 const noFunction = function () { throw new Error('not available'); };      // nothing the program holds leads to JavaScript's own Function
 for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) Object.defineProperty(Object.getPrototypeOf(f), 'constructor', { value: noFunction });
 
-const answer = { results: [] }, last = Date.now() + job.seconds * 1000;
-job.charts.forEach((chart, i) => {
+const answer = { results: [] }, last = Date.now() + job.seconds * 1000, charts = [...job.charts];
+let pairs = null;
+for (let i = 0; i < charts.length; i++) {
+  const chart = charts[i];
   let r;
-  try { r = run(chart, Date.now() + (last - Date.now()) / (job.charts.length - i)); } catch (e) {
+  try { r = run(chart, Date.now() + (last - Date.now()) / (charts.length - i)); } catch (e) {
     r = { market: chart.market, error: { type: e instanceof LuaError ? e.syntax ? 'syntax' : 'LuaError' : e && e.stops ? 'limit' : 'layer', msg: (e instanceof LuaError ? tostr(e.syntax ? e.message : lua.caught(e)) : String(e && e.stack || e)).slice(0, 600) } };
   }
   r.timeframe = chart.timeframe || 'own';
+  r.chart = chart;
+  if (r.pairs) {      // nothing happens before the user has chosen: this chart and the ones to come run with each choice
+    pairs = r.pairs;
+    charts.splice(i, charts.length - i, ...charts.slice(i).flatMap(c => pairs.map(choice => ({ ...c, choice }))));
+    i--;
+    continue;
+  }
   answer.results.push(r);
-});
+}
 fs.writeFileSync(job.out, JSON.stringify(answer));

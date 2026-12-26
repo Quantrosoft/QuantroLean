@@ -446,7 +446,8 @@ Lua strategies of the Indicore platform (FXCM Trading Station, Marketscope) run 
 - `indicore.js`: `core`, `core.host`, `terminal`, `helper.lua` and the run on bid and ask minutes.
 - `run_indicore.py` is the worker: `--indicators` names a folder with the Lua indicators the strategies ask for by name (of several with one
   name the one is taken that fits the call), `--timeframes own,H1` the periods, `--markets` the instruments. The account, the leave to
-  trade and the instrument are filled in as a user would; everything else keeps the author's value. Drawings, mails and requests to the
+  trade and the instrument are filled in as a user would; everything else keeps the author's value, but for strategies that come with
+  "no action" for all of their signals: they run once for each pair of opposite signals [EACH-CHOICE]. Drawings, mails and requests to the
   net are accepted and dropped.
 Tests: `tests/PythonShims/test_indicore.py`.
 

@@ -338,6 +338,28 @@ end
 function Update() end
 """
 
+CHOICE = """      -- the user decides what a signal does, and the author has decided for nothing
+function Init()
+    strategy:name("Choice"); strategy.parameters:addString("Account", "Account", "", ""); strategy.parameters:setFlag("Account", core.FLAG_ACCOUNT)
+    local names = {"Overbought Level CrossOver Action", "Overbought Level CrossUnder Action", "Central Line Cross Over", "Central Cross  Under", "Squeeze"}
+    for i, name in ipairs(names) do
+        strategy.parameters:addString("Action" .. i, name, "", "NO")
+        for _, v in ipairs({"NO", "SELL", "BUY", "CLOSE"}) do strategy.parameters:addStringAlternative("Action" .. i, v, "", v) end
+    end
+end
+local step = 0
+function Prepare(nameOnly) instance:name("Choice") end
+function Update()
+    step = step + 1
+    local what = instance.parameters:getString("Action" .. step)
+    if step > 5 or what == "NO" then return end
+    local m = core.valuemap()
+    m.OrderType, m.OfferID, m.AcctID, m.BuySell = "OM", core.host:findTable("offers"):find("Instrument", instance.bid:instrument()).OfferID, instance.parameters.Account, string.sub(what, 1, 1)
+    m.Quantity = 1000 * step
+    terminal:execute(1, m)
+end
+"""
+
 PLAIN = HEAD % ("An indicator that is missing", 1) + """
 function Prepare(nameOnly) core.indicators:create("NOBODY_WROTE_IT", instance.bid) end
 function Update() end
@@ -402,7 +424,7 @@ def main():
             (folder / "shelf" / "files" / str(number)).mkdir(exist_ok=True)
             (folder / "shelf" / "files" / str(number) / f"{name}.lua").write_text(text, encoding="utf-8")
         jobs = {"Language": (LANGUAGE,), "Cross": (CROSS, "--markets", "EURUSD,USDJPY", "--timeframes", "own,m30", "--equity"), "Values": (VALUES,), "Rest": (REST, "--timeframes", "own,H1,H4"), "Bricks": (BRICKS,), "Trail": (TRAIL,), "Pair": (PAIR,), "Rich": (RICH,), "Errors": (ERRORS,),
-                "Walls": (WALLS,), "Plain": (PLAIN,), "Broken": ("function Init( strategy:name('x') end",)}
+                "Walls": (WALLS,), "Plain": (PLAIN,), "Choice": (CHOICE, "--markets", "EURUSD,USDJPY", "--timeframes", "own,H1"), "Broken": ("function Init( strategy:name('x') end",)}
         with ThreadPoolExecutor(5) as pool:
             got = dict(zip(jobs, pool.map(lambda k: run(folder, k, *jobs[k]), jobs)))
         equity = list((folder / "Cross").glob("equity*"))
@@ -542,6 +564,10 @@ def main():
     r = one(got["Walls"])
     said = (r.get("said") or [""])[0].split()
     check("the walls", said[:3] == ["nil", "nil", "false"] and set(said[3:13]) == {"nilnil"} and said[13:] == ["nil", "nilniltrue", "false", "57"], str(r)[:700])
+    r = got["Choice"].get("results") or []
+    check("a signal does what a user would choose", [q.get("choice") for q in r] == [{"Action1": "BUY", "Action2": "SELL"}, {"Action3": "BUY", "Action4": "SELL"}] * 2, str(r)[:600])
+    check("on each market", [(q["class"], q["symbol"], [(s[6], s[7], s[2]) for s in q["trade_list"]]) for q in r]
+          == [(f"Choice Action{a}=BUY Action{a + 1}=SELL", s, [(s, "long", 1000 * a), (s, "short", 1000 * a + 1000)]) for s in ("EURUSD", "USDJPY") for a in (1, 3)], str(r)[:900])
     r = got["Plain"]
     check("an indicator nobody has", r.get("status") == "error" and one(r).get("missing") == ["NOBODY_WROTE_IT"], str(r)[:400])
     r = got["Broken"]
