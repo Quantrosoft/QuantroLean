@@ -96,6 +96,12 @@ function findDate(s, d, precise) {
   while (a < b) { const m = (a + b) >> 1; if (s.date(m) <= d + 1e-9) a = m + 1; else b = m; }
   return a === from ? -1 : precise && Math.abs(s.date(a - 1) - d) > 1e-6 ? -1 : a - 1;
 }
+/** a line through two points, as values of the stream: what a zigzag is made of. The points themselves keep their price to the last digit */
+function drawLine(s, r, a, i, b, k, color) {
+  const at = q => q === k ? b : q === i ? a : a + (b - a) * (q - i) / (k - i);
+  for (let q = r.get('from'); q <= r.get('to'); q++) { s.put(q, at(q)); if (color !== undefined) (s.colors ||= [])[q] = color; }
+}
+function eraseStream(s, r) { for (let q = r.get('from'); q <= r.get('to'); q++) s.put(q, undefined); }
 const span = (a, b) => new Table(null, ['from', a, 'to', b]);
 const CORE = {
   __proto__: null, ...FLAG, Indicator: 1, Oscillator: 2, View: 3, Tick: 1, Bar: 2, Line: 1, Dot: 3, Signal: 1, Strategy: 2, Both: 3, UpdateNew: I.UPDATE.New, UpdateLast: I.UPDATE.Last, UpdateAll: I.UPDATE.All, ASYNC_REDRAW: 1,
@@ -107,7 +113,7 @@ const CORE = {
   formatDate: d => { const x = dated(d); return `${two(x.day)}/${two(x.month)}/${x.year} ${two(x.hour)}:${two(x.min)}:${two(x.sec)}`; }, date: (y, m, d) => Date.UTC(y, m - 1, d) / 86400000 + 25569, datetime: (y, m, d, h, n, s) => Date.UTC(y, m - 1, d, h, n, s) / 86400000 + 25569,
   getcandle(tf, d, day = -7, week = 0) { const x = S.candle(tf, S.local(d), day, week); return new Ret([S.ole(x[0]), S.ole(x[1])]); }, findDate, range: span, rangeTo: (p, n) => span(p - n + 1, p), rangeFrom: (p, n) => span(p, p + n - 1),
   isnontrading(d, day = -7) { const at = S.local(d); if (!S.closed(at - (day + 7) * 3600)) return new Ret([false, undefined]); let x = at; while (S.closed(x - 3600)) x -= 3600; return new Ret([true, S.ole(x)]); },
-  parseCsv(s, sep = ',') { const p = tostr(s).split(sep), t = new Table(); p.forEach((x, i) => t.set(i, x)); return new Ret([t, p.length]); }, makeHttpLoader: () => new Request(), drawLine: none, eraseStream: none, makeArray: n => { const t = new Table(); for (let i = 0; i <= (n || 0); i++) t.set(i, 0); return t; },
+  parseCsv(s, sep = ',') { const p = tostr(s).split(sep), t = new Table(); p.forEach((x, i) => t.set(i, x)); return new Ret([t, p.length]); }, makeHttpLoader: () => new Request(), drawLine, eraseStream, makeArray: n => { const t = new Table(); for (let i = 0; i <= (n || 0); i++) t.set(i, 0); return t; },
   max: S.MATHEX.max, min: S.MATHEX.min, minmax: S.MATHEX.minmax, avg: S.MATHEX.avg, sum: S.MATHEX.sum, stdev: S.MATHEX.stdev, lwma: S.MATHEX.lwma, lreg: S.MATHEX.lreg, devsq: S.MATHEX.devsq, meandev: S.MATHEX.meandev,
 };
 

@@ -138,7 +138,7 @@ function Init()
     indicator:name("Nested"); indicator:requiredSource(core.Tick); indicator:type(core.Indicator)
     indicator.parameters:addInteger("N", "Number", "", 5); indicator.parameters:addColor("clr", "Color", "", 0)
 end
-local A, E, F, out, seen, text
+local A, E, F, out, seen, text, line
 function Prepare(nameOnly)
     instance:name(profile:id())
     if nameOnly then return end
@@ -147,6 +147,7 @@ function Prepare(nameOnly)
     F = core.indicators:create("EMA", A, instance.parameters.N)
     out = instance:addStream("NEST", core.Line, "NEST", "NEST", core.colors().Lime, 0)
     seen = instance:addStream("COUNT", core.Line, "COUNT", "COUNT", 0, 0)
+    line = instance:addInternalStream(0, 0)
     text = instance:createTextOutput("Up", "UP", "Wingdings", 10, core.H_Center, core.V_Top, 77, 0)
 end
 function Update(period, mode)
@@ -154,7 +155,15 @@ function Update(period, mode)
     A[period] = 2 * instance.source[period]
     F:update(mode)
     out[period] = F.DATA[NOW] * 0 + F.DATA[period]
-    if period % 2 == 0 then out:setColor(period, core.rgb(255, 0, 0)); text:set(period, instance.source[period], 'up', 'tip') end
+    if period % 2 == 0 then
+        local z, c = period - period % 4 - 4, instance.source
+        local drawn = z < 24 or line[z] == c[z] and line[z + 3] == c[z + 3] and math.abs(3 * line[z + 1] - 2 * c[z] - c[z + 3]) < 1e-9 and not line:hasData(z - 12) and line:hasData(z - 8)
+        out:setColor(period, core.rgb(255, 0, 0)); text:set(period, c[period], drawn and 'up' or 'no line', 'tip')
+    end
+    if period > 12 and period % 4 == 3 then      -- a line over four bars, the one of twelve bars ago wiped out
+        core.drawLine(line, core.range(period - 3, period), instance.source[period - 3], period - 3, instance.source[period], period)
+        core.eraseStream(line, core.rangeTo(period - 12, 4))
+    end
     if period > 0 then seen[period] = seen[period - 1] + (seen:hasData(period - 1) and 1 or 0) end
     if mode ~= core.UpdateAll and mode ~= core.UpdateLast then error("mode") end
 end
@@ -508,7 +517,7 @@ def main():
     last10 = c[z - 9:z + 1]
     quarter = np.unique(tj[:e_j][tj[:e_j] >= START.timestamp()] // 900)
     ones += [("the lowest low", low[z - 9:z + 1].min()), ("the highest high", h[z - 9:z + 1].max()), ("its bar", int(np.flatnonzero(low[z - 9:z + 1] == low[z - 9:z + 1].min())[-1]) - 9), ("the other's bar", int(np.flatnonzero(h[z - 9:z + 1] == h[z - 9:z + 1].max())[-1]) - 9),
-             ("the deviation", last10.std(ddof=0)), ("the day before", d["c"].iloc[-2]), ("the bars of another market", 100 + len(quarter)), ("its last price", xj[e_j - 1, 7]), ("the calls of a timer", None), ("the median", (h[z] + low[z]) / 2), ("the last but one", c[z]), ("the highest of the last", h[-6:].max()), ("the colors of a line", 1), ("the labels of an indicator", 1), ("the newest of the live prices", -1), ("the offer of the other", xj[e_j - 1, 7])]
+             ("the deviation", last10.std(ddof=0)), ("the day before", d["c"].iloc[-2]), ("the bars of another market", 100 + len(quarter)), ("its last price", xj[e_j - 1, 7]), ("the calls of a timer", None), ("the median", (h[z] + low[z]) / 2), ("the last but one", c[z]), ("the highest of the last", h[-6:].max()), ("the colors of a line", 1), ("the labels of an indicator, a line drawn into a stream", 1), ("the newest of the live prices", -1), ("the offer of the other", xj[e_j - 1, 7])]
     check("as many values as asked for", len(have) == len(ones), f"{len(have)} {len(ones)} {str(r)[:600]}")
     for (name, w), g in zip(ones, have):
         if w is not None:
