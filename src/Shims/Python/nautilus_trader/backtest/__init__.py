@@ -19,3 +19,6 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """nautilus_trader.backtest"""
+from nautilus_trader._second import flat
+
+__getattr__ = flat(__name__, "nautilus_trader.backtest.engine", "nautilus_trader.backtest.config", "nautilus_trader.backtest.models", "nautilus_trader.backtest.results")

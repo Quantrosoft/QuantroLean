@@ -88,9 +88,15 @@ def placeholder(name: str):
 
 
 class _PlaceholderModule(types.ModuleType):
+    places = None      # [OTHER-PLACES] a worker's function (module, name) -> [object] when its layer has that name in another module
+    closed = frozenset()      # its modules that are no packages: a class they lack is no module below them
+
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
+        found = _PlaceholderModule.places(self.__name__, name) if _PlaceholderModule.places else None
+        if found:
+            return found[0]
         allowed = self.__dict__.get("_ql_names")
         if allowed is not None and name not in allowed:   # [REAL-NAMES] only the original module's names
             raise AttributeError(f"module '{self.__name__}' has no attribute '{name}'")
@@ -123,6 +129,9 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def find_spec(self, fullname, path=None, target=None):
         if not self._from_strategy():
             return None
+        above, _, last = fullname.rpartition(".")
+        if above in _PlaceholderModule.closed and last[:1].isupper():
+            return None
         if fullname.split(".")[0] in self.real_tops:
             return self._real_spec(fullname)
         return importlib.util.spec_from_loader(fullname, self, is_package=True)
@@ -146,7 +155,7 @@ class MissingFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             return importlib.util.spec_from_loader(fullname, self, is_package=entry["package"])
         parent = fullname.rpartition(".")[0]
         up = self.real.get(parent)
-        if up is not None and not up.get("package"):
+        if up is not None and not up.get("package") and not _PlaceholderModule.places:
             raise ModuleNotFoundError(f"No module named '{fullname}'; '{parent}' is not a package", name=fullname)
         return importlib.util.spec_from_loader(fullname, self, is_package=True)
 

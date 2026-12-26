@@ -19,8 +19,11 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """nautilus_trader.trading"""
+from nautilus_trader._second import flat
 from nautilus_trader.trading.controller import Controller  # noqa: E402
 from nautilus_trader.trading.strategy import Strategy  # noqa: E402
 from nautilus_trader.trading.trader import Trader  # noqa: E402
 
 __all__ = ["Controller", "Strategy", "Trader"]
+
+__getattr__ = flat(__name__, "nautilus_trader.trading.config", StrategyConfig="nautilus_trader._second:StrategyConfig")

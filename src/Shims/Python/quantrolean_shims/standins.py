@@ -47,8 +47,8 @@ TF_WORDS = ((r"""(?:interval|timeframe|tf|freq|period|granularity)\s*[=:]\s*['"]
             (r"""['"](1|5|15|30)m['"]""", "m"), (r"""['"](1|4)h['"]""", "h"))
 
 
-def timeframe_for(text: str) -> str:
-    """the corpus time frame closest to an interval the file names (yfinance / ccxt style), else daily"""
+def timeframe_for(text: str, unnamed: str = "1d") -> str:
+    """the corpus time frame closest to an interval the file names (yfinance / ccxt style), else `unnamed`"""
     low = text.lower()
     for rx, unit in TF_WORDS:
         m = re.search(rx, low)
@@ -62,7 +62,7 @@ def timeframe_for(text: str) -> str:
         if u in ("wk", "w"):
             return "1w"
         return "1d"
-    return "1d"
+    return unnamed
 
 
 ASKED_BARS = 50000      # [ASKED-RANGE]

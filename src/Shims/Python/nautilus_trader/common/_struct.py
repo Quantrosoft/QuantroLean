@@ -121,6 +121,9 @@ class StructMeta(type):
     """collects the fields, orders them, writes __struct_fields__ / __struct_defaults__"""
 
     def __new__(mcls, name, bases, ns, frozen=None, kw_only=False, **options):
+        other = next((b._ql_open for b in bases if "_ql_open" in vars(b)), None) if "__init__" in ns or "__new__" in ns else None
+        if other is not None:                       # [SECOND-EDITION] a config with an __init__ of its own
+            return type(name, tuple(other() if "_ql_open" in vars(b) else b for b in bases), ns)
         own = []                                   # (name, default, kw_only)
         anns = ns.get("__annotations__", {})
         for fname, ann in anns.items():

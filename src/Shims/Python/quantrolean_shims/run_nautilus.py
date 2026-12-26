@@ -56,12 +56,16 @@ defines runs in a BacktestEngine of its own ("own" mode):
   default gets the first bar specification the file writes out [TEXT-BAR-TYPE]; any other field the constant value
   the file's own first call of the config class gives it (Cfg(fast=10, trade_size=Decimal("1"))) [FILE-CONFIG]. A
   further parameter of the strategy's __init__ gets the constant the file's own call of the strategy class gives it,
-  an instrument / bar type as above, else its default. A required field or parameter the runner cannot fill that way
-  ends the run with status "config_required" (the names listed).
+  an instrument / bar type as above, else its default. A required field nobody fills that way gets the constant of a call of the
+  same config class in another collected file (--calls, the program's own repository first) [OTHER-CALLS];
+  the size of an order, or a sum of money, is 10000 worth (from_file names both) [PLAIN-SIZE]. What then is missing ends the run
+  with status "config_required" (the names listed).
 - Data [NAUT-DATA]: a dry run on the first 3 bars records what the strategy subscribes to in on_start
   (subscribe_bars / subscribe_quote_ticks / subscribe_trade_ticks, recorded on the strategy's own class). The tick
   time frame is the smallest time-bar step it subscribes to that the corpus can build (seconds and non-time
-  aggregations: 1 minute), else the time frame the file's words name (standins.timeframe_for). For the main
+  aggregations: 1 minute), 1 minute too for a strategy that reads
+  quotes or trades and no bars (at least 100000 minutes of them) [QUOTES-ONLY], else the time frame the file's words name
+  (standins.timeframe_for; --timeframe, daily, for a file that names none). For the main
   instrument and every run instrument it subscribes to, every corpus bar of that time frame (the last --max-bars)
   becomes four QuoteTicks, bid = ask (the corpus has no spread), size 1000000: open, then the extreme nearer to the
   open (low for a bar that closes at or above its open, else high), the other extreme, close - at 400 / 300 / 200 /
@@ -69,6 +73,9 @@ defines runs in a BacktestEngine of its own ("own" mode):
   strategy subscribes to trade ticks or to an INTERNAL LAST bar type of it; and the bars themselves for every
   EXTERNAL time bar type it subscribes to, built from the corpus at that type's step, stamped at their close.
   Subscriptions on other instruments are listed (foreign_subscriptions): they get no data.
+
+When orders are refused (DENIED: too small or too large for the instrument, or for the account), a second run has 10 million and no
+such limits; if that trades more it is the result, and the first run's figures stay in own_money [ENOUGH-MARGIN].
 
 Trades and equity [NAUT-FILLS] come from the order fills (OrderFilled events), the same way for every engine: per
 strategy and instrument a signed position; a trade opens when it leaves 0 and closes when it returns to 0 (a fill
@@ -89,10 +96,12 @@ import argparse
 import ast
 import builtins
 import importlib.util
+import importlib.metadata
 import inspect
 import io
 import json
 import os
+import pkgutil
 import re
 import sys
 import time
@@ -127,18 +136,29 @@ from nautilus_trader.model.objects import Money  # noqa: E402
 from nautilus_trader.test_kit.providers import TestInstrumentProvider  # noqa: E402
 from nautilus_trader.trading.strategy import Strategy  # noqa: E402
 
+try:
+    from nautilus_trader._second import REQUIRED as OPEN, OpenConfig  # noqa: E402
+except ImportError:      # the original package
+    OPEN, OpenConfig = object(), type("OpenConfig", (), {})
+CONFIGS = (StrategyConfig, OpenConfig)
+SIZES = re.compile(r"(^|_)(size|qty|quantity|lots?|units|shares|contracts)$")      # [PLAIN-SIZE]
+MONEY = re.compile(r"(^|_)(notional|capital|balance|budget|amount)(_|$)")
+
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
-from quantrolean_shims.runner_common import (Captured, add_libs, add_repo_modules, flush_equity,  # noqa: E402
-                                             install_missing_finder, load_real_names, own_package, preload,
+from quantrolean_shims.runner_common import (Captured, _PlaceholderModule, add_libs, add_repo_modules, flush_equity,  # noqa: E402
+                                             install_missing_finder, load_real_names, own_package, placeholder, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("nautilus_trader", "quantrolean_shims", "yfinance", "ccxt")
 START_BALANCE = 10_000
+OWN_BALANCE, ENOUGH = START_BALANCE, 10_000_000      # [ENOUGH-MARGIN]
+QUOTE_BARS = 100_000      # [QUOTES-ONLY]
+CALLS = {}            # [OTHER-CALLS] config class -> {field: text of a constant}
 TICK_SIZE = 1_000_000
 DRY_BARS = 3
 MAX_INSTRUMENTS = 8
@@ -252,7 +272,7 @@ class Universe:
     then the Instrument objects its module holds (TestInstrumentProvider.default_fx_ccy("USD/JPY") ...)"""
 
     def __init__(self, text: str, bars: _Bars, main_symbol: str, env: dict):
-        self.items, self.unbuilt = {}, {}
+        self.items, self.unbuilt, self.bars = {}, {}, bars
         for inst in [v for v in env.values() if isinstance(v, Instrument)]:
             if str(inst.id) not in self.items and len(self.items) < MAX_INSTRUMENTS:
                 self.items[str(inst.id)] = (inst, corpus_symbol(str(inst.id), bars))
@@ -312,12 +332,17 @@ def _swap_bar_type(value, inst_id):
     return new if isinstance(value, str) else BarType.from_str(new)
 
 
+def frame_for(text: str) -> str:
+    """the time frame the file's words name; --timeframe for a file that names none"""
+    return timeframe_for(text, ARGS.timeframe)
+
+
 def bar_type_from_text(text: str, inst_id) -> BarType:
     """[TEXT-BAR-TYPE] a bar type for a bar_type field without a default: the first bar specification the file
     writes out (1-MINUTE-BID-INTERNAL, {tf}-MINUTE-LAST-EXTERNAL ...); a step that is a placeholder becomes the
     largest step nautilus accepts in that unit that is not longer than the file's time frame (standins.timeframe_for),
     at least 1; no specification at all: the file's time frame as LAST-EXTERNAL bars"""
-    tf_s = next((s for s, name in CORPUS_TF.items() if name == timeframe_for(text)), 86400)
+    tf_s = next((s for s, name in CORPUS_TF.items() if name == frame_for(text)), 86400)
     m = SPEC_RX.search(text)
     if not m:
         unit = "DAY" if tf_s % 86400 == 0 else "HOUR" if tf_s % 3600 == 0 else "MINUTE"
@@ -426,6 +451,10 @@ REQUIRED = object()   # a config field without a default (struct_fields), its ow
 def struct_fields(cfg_cls):
     """(name, annotation text, default or REQUIRED) of a config's fields, without resolving the annotations (a file
     may annotate with names it never imports)"""
+    if issubclass(cfg_cls, OpenConfig):      # [SECOND-EDITION] what the author's __init__ takes
+        for name, a, d in cfg_cls.fields():
+            yield name, a if isinstance(a, str) else getattr(a, "__name__", "") + " " + str(a), REQUIRED if d is OPEN else d
+        return
     names, defaults = cfg_cls.__struct_fields__, cfg_cls.__struct_defaults__
     ann = {}
     for k in reversed(cfg_cls.__mro__):
@@ -481,17 +510,17 @@ def config_class(cls, mod, tree):
     ann = params[0].annotation
     if isinstance(ann, str):
         ann = vars(mod).get(ann.split("|")[0].strip().strip("'\""), ann)
-    if inspect.isclass(ann) and issubclass(ann, StrategyConfig):
+    if inspect.isclass(ann) and issubclass(ann, CONFIGS):
         return ann
     if ann is not inspect.Parameter.empty and params[0].name not in CONFIG_NAMES:
         return None   # the first parameter is something else (an instrument id ...)
     named = vars(mod).get(cls.__name__ + "Config")
-    if inspect.isclass(named) and issubclass(named, StrategyConfig):
+    if inspect.isclass(named) and issubclass(named, CONFIGS):
         return named
-    own = [c for c in vars(mod).values() if inspect.isclass(c) and issubclass(c, StrategyConfig)
-           and c is not StrategyConfig and c.__module__ == mod.__name__]
+    own = [c for c in vars(mod).values() if inspect.isclass(c) and issubclass(c, CONFIGS)
+           and c not in CONFIGS and c.__module__ == mod.__name__]
     reads = config_reads(tree, cls)
-    scored = sorted(((len(reads & set(c.__struct_fields__)), i, c) for i, c in enumerate(own)),
+    scored = sorted(((len(reads & {f[0] for f in struct_fields(c)}), i, c) for i, c in enumerate(own)),
                     key=lambda x: (-x[0], x[1]))
     if scored and (scored[0][0] > 0 or len(own) == 1):
         return scored[0][2]
@@ -499,9 +528,9 @@ def config_class(cls, mod, tree):
 
 
 def is_instrument_field(low: str, ftype_low: str) -> bool:
-    """a config field or parameter that names an instrument: by name (*instrument_id*, instruments, instrument_ids)
+    """a config field or parameter that names an instrument: by name (*instrument_id*, symbol_id, instruments, instrument_ids)
     or annotation (InstrumentId)"""
-    return "instrument_id" in low or low in ("instruments", "instrument_ids") or \
+    return "instrument_id" in low or low in ("symbol_id", "instruments", "instrument_ids") or \
         "instrumentid" in ftype_low.replace("_", "")
 
 
@@ -530,6 +559,52 @@ def bar_type_value(default, has_default: bool, ftype_low: str, many: bool, uni: 
     return [swap(v) for v in default] if many else swap(default)
 
 
+def other_calls(name: str, env: dict) -> dict:
+    """[OTHER-CALLS] field: constant, of a call of the config class in another collected file (--calls)"""
+    out = {}
+    for field, text in (CALLS.get(name) or {}).items():
+        try:
+            out[field] = _value(ast.parse(text, mode="eval").body, env)
+        except (ValueError, RecursionError, SyntaxError):
+            continue
+    return out
+
+
+def plain_size(name: str, ftype_low: str, uni: Universe):
+    """[PLAIN-SIZE] the size of an order nobody wrote down: 10000 worth of the main instrument, for a sum of money 10000; None for a
+    name that is neither"""
+    inst, symbol = uni.items[uni.main_id]
+    low = name.lower()
+    if MONEY.search(low) and not SIZES.search(low):
+        v = Decimal(OWN_BALANCE)
+    elif SIZES.search(low):
+        price = float(uni.bars.frame(symbol, "1h")["close"].iloc[0])
+        step = max(Decimal(str(inst.size_increment)), Decimal(str(inst.min_quantity or 0)), Decimal(str(inst.lot_size or 0)))
+        v = max(int(Decimal(OWN_BALANCE / price) / step), 1) * step
+    else:
+        return None
+    if "quantity" in ftype_low:
+        return inst.make_qty(v)
+    if "money" in ftype_low:
+        return Money(v, inst.quote_currency)
+    if "decimal" in ftype_low or not any(w in ftype_low for w in ("int", "float", "str")):
+        return v
+    return str(v) if "str" in ftype_low else float(v) if "float" in ftype_low else max(int(v), 1)
+
+
+def fill(missing: list, kwargs: dict, taken: list, name: str, env: dict, uni: Universe) -> list:
+    """what stays missing of [(field, annotation)] once calls in other files and plain sizes are used"""
+    other, left = other_calls(name, env), []
+    for field, ftype_low in missing:
+        v = other[field] if field in other else plain_size(field, ftype_low, uni)
+        if v is None:
+            left.append(field)
+        else:
+            kwargs[field] = v
+            taken.append(field + (" [OTHER-CALLS]" if field in other else " [PLAIN-SIZE]"))
+    return left
+
+
 def make_config(cfg_cls, uni: Universe, text: str, tree, env: dict):
     """(config, missing required fields, fields taken from the file)"""
     kwargs, missing, taken = {}, [], []
@@ -543,16 +618,17 @@ def make_config(cfg_cls, uni: Universe, text: str, tree, env: dict):
         if is_instrument_field(low, ftype_low):
             kwargs[name] = instrument_value(default, ftype_low, many, uni)
         elif is_bar_type_field(low, ftype_low):
-            v = bar_type_value(default, has_default, ftype_low, many, uni, text)
+            v = bar_type_value(default, has_default and not (default is None and low == "bar_type"), ftype_low, many, uni, text)
             if v is not None or not has_default:
                 kwargs[name] = v
         elif name in from_file:
             kwargs[name] = from_file[name]
             taken.append(name)
         elif not has_default:
-            missing.append(name)
-    if missing:
-        return None, missing, []
+            missing.append((name, ftype_low))
+    left = fill(missing, kwargs, taken, cfg_cls.__name__, env, uni)
+    if left:
+        return None, left, []
     return cfg_cls(**kwargs), None, taken
 
 
@@ -585,14 +661,15 @@ def new_strategy(cls, mod, uni: Universe, text: str, tree):
         elif p.default is not p.empty:
             continue
         else:
-            missing.append(p.name)
+            missing.append((p.name, ann_low))
             continue
         if p.kind == p.POSITIONAL_ONLY:
             args.append(v)
         else:
             kwargs[p.name] = v
-    if missing:
-        return None, missing, []
+    left = fill(missing, kwargs, used, cls.__name__, env, uni)
+    if left:
+        return None, left, []
     return cls(*args, **kwargs), None, used
 
 
@@ -655,7 +732,9 @@ def tick_frame(subs: Subscriptions, uni: Universe, text: str) -> str:
         usable.append(60)
     if usable:
         return CORPUS_TF[min(usable)]
-    tf = timeframe_for(text)
+    if subs.quotes or subs.trades:      # [QUOTES-ONLY]
+        return "1m"
+    tf = frame_for(text)
     return tf if tf in CORPUS_TF.values() else "1d"
 
 
@@ -811,6 +890,31 @@ def equity_curve(fills: list, steps_ns, marks: dict, mults: dict) -> np.ndarray:
 
 # ---------------------------------------------------------------- one strategy class
 
+def unlimited(inst):
+    """the instrument without the smallest and largest order an exchange takes"""
+    return type(inst).from_dict({**type(inst).to_dict(inst), **dict.fromkeys(("min_quantity", "max_quantity", "min_notional", "max_notional"))})
+
+
+def run_paid(cls, *args) -> dict:
+    """run_one; [ENOUGH-MARGIN] a class whose orders are refused - 100 shares on a pair traded in lots of 1000, more than the account
+    pays - runs again on 10 million without the instruments' limits, and that run counts when it trades more; own_money holds the
+    figures of the first"""
+    global START_BALANCE
+    res = run_one(cls, *args)
+    if (res.get("orders") or {}).get("DENIED"):
+        uni, START_BALANCE = args[1], ENOUGH
+        held, uni.items = uni.items, {k: (unlimited(inst), sym) for k, (inst, sym) in uni.items.items()}
+        uni.main = uni.items[uni.main_id][0]
+        try:
+            more = run_one(cls, *args)
+        finally:
+            uni.items, uni.main, START_BALANCE = held, held[uni.main_id][0], OWN_BALANCE
+        if more["status"] == "ok" and more["fills"] > res["fills"]:
+            more["own_money"] = {k: res[k] for k in ("start_value", "trades", "net", "equity_dd", "orders")}
+            return more
+    return res
+
+
 def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: bool) -> dict:
     res = {"class": cls.__name__, "status": "error", "instrument": uni.main_id}
     stage = "config"
@@ -824,7 +928,7 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
             res["from_file"] = used
         stage = "dry run"
         subs = Subscriptions(cls)
-        tf0 = timeframe_for(text)
+        tf0 = frame_for(text)
         tf0 = tf0 if tf0 in CORPUS_TF.values() else "1d"
         main_sym = uni.items[uni.main_id][1]
         engine = new_engine(uni)
@@ -846,7 +950,7 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
         data, marks, counts = [], {}, Counter()
         for iid in fed:
             inst, sym = uni.items[iid]
-            frame = bars.frame(sym, tf).tail(ARGS.max_bars).reset_index(drop=True)
+            frame = bars.frame(sym, tf).tail(ARGS.max_bars if subs.bar_types else max(ARGS.max_bars, QUOTE_BARS)).reset_index(drop=True)
             quotes, trades, ext, close_ns, closes = market_data(inst, frame, tf_seconds_of(tf), subs, bars, sym)
             data += [d for d in (quotes, trades, ext) if d]
             marks[iid] = (close_ns, closes)
@@ -917,8 +1021,64 @@ def run_one(cls, mod, uni: Universe, bars: _Bars, text: str, tree, want_trades: 
 
 # ---------------------------------------------------------------- the file
 
+def other_places() -> None:
+    """[OTHER-PLACES] a name a program asks a module of the platform for that has it elsewhere in this layer (releases moved classes
+    between modules), and an answer for the version of a package that is not installed"""
+    import nautilus_trader
+    from nautilus_trader import _second
+
+    table, modules = {}, []
+    for m in pkgutil.walk_packages(nautilus_trader.__path__, "nautilus_trader."):
+        modules.append(importlib.import_module(m.name))
+    for mod in modules:
+        for k, v in vars(mod).items():
+            if k[:1] != "_" and not inspect.ismodule(v) and (getattr(v, "__module__", None) == mod.__name__ and "._" not in mod.__name__ or k.isupper()):
+                table.setdefault(k, v)
+
+    def places(module: str, name: str):
+        if not module.startswith("nautilus_trader") or name[:1] == "_":
+            return None
+        if name == "DataActorConfig" or name == "StrategyConfig" and "nautilus_pyo3" in module:
+            return [getattr(_second, name)]
+        return [table[name]] if name in table else None
+
+    def asked(mod, own, package):
+        def __getattr__(name: str):
+            try:
+                if own is not None:
+                    return own(name)
+            except AttributeError:
+                pass
+            found = places(mod.__name__, name)
+            if not found and package and name[:1].isupper():      # a class nobody here has: it may be named and derived from
+                return placeholder(f"{mod.__name__}.{name}")
+            if not found:
+                raise AttributeError(f"module {mod.__name__!r} has no attribute {name!r}")
+            return found[0]
+        return __getattr__
+
+    flat = {mod.__name__ for mod in modules if not getattr(mod, "__path__", None)}
+    for mod in modules:
+        mod.__getattr__ = asked(mod, vars(mod).get("__getattr__"), mod.__name__ not in flat)
+        if mod.__name__ in flat:
+            mod.__path__ = []
+    _PlaceholderModule.closed = frozenset(flat)
+    _PlaceholderModule.places = places
+    known = importlib.metadata.version
+
+    def version(name: str) -> str:
+        try:
+            return known(name)
+        except importlib.metadata.PackageNotFoundError:
+            return nautilus_trader.__version__ if name.replace("-", "_") == "nautilus_trader" else "0.0.0"
+
+    importlib.metadata.version = version
+
+
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
+    if ARGS.calls:
+        CALLS.update(json.loads(Path(ARGS.calls).read_text(encoding="utf-8")).get(Path(ARGS.file).stem) or {})
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -936,6 +1096,8 @@ def main():
     os.chdir(run_dir)
     add_libs(ARGS.libs)
     preload(text, OWN_PACKAGES)
+    if not REFERENCE:
+        other_places()
     modules = repo_modules(ARGS.modules, ARGS.file)
     for source in repo_sources(modules):
         preload(source, OWN_PACKAGES)
@@ -977,7 +1139,7 @@ def main():
         out["instruments_unbuilt"] = uni.unbuilt
     if classes:
         out["mode"] = "rest" if ARGS.rest else "own"
-        out["results"] = [run_one(c, mod, uni, bars, text, tree, ARGS.trades) for c in classes]
+        out["results"] = [run_paid(c, mod, uni, bars, text, tree, ARGS.trades) for c in classes]
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else (
             "config_required" if all(r["status"] == "config_required" for r in out["results"]) else "error")
     elif ARGS.rest and leaf_strategies(mod):
@@ -1010,5 +1172,7 @@ if __name__ == "__main__":
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)
     ap.add_argument("--libs", default=None)
+    ap.add_argument("--timeframe", default="1d")    # of files that name none
+    ap.add_argument("--calls", default=None)        # [OTHER-CALLS] written by tools/BotCorpus/config_calls.py
     ARGS = ap.parse_args()
     main()

@@ -26,6 +26,7 @@ bar of the same instrument, step, aggregation and price type, internal or extern
 builds a class "Signal" + name.capitalize() with value / ts_event / ts_init; request_* in a backtest returns a UUID4 and
 delivers nothing; an exception in a handler propagates out of the run. Before registration the actor has a plain Clock,
 no cache / portfolio / msgbus; an actor's id is its config's component_id or its class name."""
+from nautilus_trader._second import OpenConfig
 from nautilus_trader.common.component import Clock, Component, Logger, read_only
 from nautilus_trader.common.config import ActorConfig, ImportableActorConfig
 from nautilus_trader.common.enums import ComponentState
@@ -83,7 +84,7 @@ class Actor(Component):
     def __init__(self, config=None):
         if config is None:
             config = ActorConfig()
-        if not isinstance(config, ActorConfig):
+        if not isinstance(config, (ActorConfig, OpenConfig)):
             raise TypeError(f"Argument 'config' has incorrect type (expected ActorConfig, got "
                             f"{type(config).__name__})")
         cid = getattr(config, "component_id", None)
@@ -208,19 +209,25 @@ class Actor(Component):
         pass
 
     def on_order_book(self, order_book) -> None:
-        pass
+        self._ql_second("on_book", order_book)
 
     def on_order_book_deltas(self, deltas) -> None:
-        pass
+        self._ql_second("on_book_deltas", deltas)
 
     def on_order_book_depth(self, depth) -> None:
         pass
 
+    def _ql_second(self, name: str, data) -> None:
+        """[SECOND-EDITION] the handler of that name, when the program is written for the second edition"""
+        handler = getattr(self, name, None)
+        if handler is not None:
+            handler(data)
+
     def on_quote_tick(self, tick) -> None:
-        pass
+        self._ql_second("on_quote", tick)
 
     def on_trade_tick(self, tick) -> None:
-        pass
+        self._ql_second("on_trade", tick)
 
     def on_mark_price(self, mark_price) -> None:
         pass
@@ -244,7 +251,8 @@ class Actor(Component):
         pass
 
     def on_historical_data(self, data) -> None:
-        pass
+        if type(data).__name__ == "Bar":
+            self._ql_second("on_historical_bars", [data])
 
     def on_event(self, event) -> None:
         pass
@@ -372,6 +380,25 @@ class Actor(Component):
 
     def unsubscribe_trade_ticks(self, instrument_id, client_id=None, params=None):
         self._ql_msgbus.unsubscribe(f"data.trades.{_venue_symbol(instrument_id)}", self.handle_trade_tick)
+
+    # [SECOND-EDITION] the shorter names
+    def subscribe_quotes(self, instrument_id, client_id=None, params=None) -> None:
+        self.subscribe_quote_ticks(instrument_id, client_id=client_id, params=params)
+
+    def unsubscribe_quotes(self, instrument_id, client_id=None, params=None) -> None:
+        self.unsubscribe_quote_ticks(instrument_id, client_id=client_id, params=params)
+
+    def subscribe_trades(self, instrument_id, client_id=None, params=None) -> None:
+        self.subscribe_trade_ticks(instrument_id, client_id=client_id, params=params)
+
+    def unsubscribe_trades(self, instrument_id, client_id=None, params=None) -> None:
+        self.unsubscribe_trade_ticks(instrument_id, client_id=client_id, params=params)
+
+    def subscribe_book_deltas(self, instrument_id, book_type=BookType.L2_MBP, depth=0, client_id=None, **_) -> None:
+        self.subscribe_order_book_deltas(instrument_id, book_type=book_type, depth=depth or 0, client_id=client_id)
+
+    def subscribe_book_at_interval(self, instrument_id, book_type=BookType.L2_MBP, interval_ms=1000, depth=0, client_id=None, **_) -> None:
+        self.subscribe_order_book_at_interval(instrument_id, book_type=book_type, depth=depth or 0, interval_ms=int(interval_ms), client_id=client_id)
 
     def subscribe_mark_prices(self, instrument_id, client_id=None, params=None):
         self._ql_msgbus.subscribe(f"data.mark_prices.{_venue_symbol(instrument_id)}", self.handle_mark_price)

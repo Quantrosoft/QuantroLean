@@ -610,7 +610,8 @@ class read_only(property):  # noqa: N801
         self._ql_msg = f"attribute '{name}' of '{owner.__module__}.{owner.__qualname__}' objects is not writable"
 
     def __set__(self, obj, value):
-        raise AttributeError(self._ql_msg)
+        if value is None or value is not self.__get__(obj):     # what it holds already may be set again (self.config = config)
+            raise AttributeError(self._ql_msg)
 
 
 class Component:

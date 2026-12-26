@@ -19,3 +19,6 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """nautilus_trader.persistence"""
+from nautilus_trader._second import flat
+
+__getattr__ = flat(__name__, "nautilus_trader.persistence.config", ParquetDataCatalog="nautilus_trader.persistence.catalog:ParquetDataCatalog")

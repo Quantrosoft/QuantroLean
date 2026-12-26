@@ -575,6 +575,9 @@ after the timeout, its own child gone too. `run_corpus.py --memory-gb` (24) ends
 reserved more memory than that, held or not, and records it as stage `memory` [MEMORY-LIMIT]. Test:
 `python tests/PythonShims/test_active_run.py`.
 
+nautilus_trader programs of either edition, with names at other places, values from other files and orders below the instrument's
+smallest: `python tests/PythonShims/test_nautilus_editions.py`.
+
 Names a file reads that its library lacks: `python tests/PythonShims/test_author_slips.py` (each answered name, that
 `hasattr` still says no, that the answers are off without `slips.use`, and one file through the worker). A TA-Lib function
 refuses an argument it does not have and one positional argument too many, as the original does. Before a change of these

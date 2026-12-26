@@ -19,6 +19,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """nautilus_trader.common: Environment, the component, clock, logging and config pieces"""
+from nautilus_trader._second import flat
 from enum import Enum, unique
 
 
@@ -27,3 +28,7 @@ class Environment(Enum):
     BACKTEST = "backtest"
     SANDBOX = "sandbox"
     LIVE = "live"
+
+
+__getattr__ = flat(__name__, "nautilus_trader.common.enums", "nautilus_trader.common.config", "nautilus_trader.common.component", "nautilus_trader.common.factories", DataActor="nautilus_trader.common.actor:Actor", Actor="nautilus_trader.common.actor:Actor",
+                   DataActorConfig="nautilus_trader._second:DataActorConfig", LoggerConfig="nautilus_trader.common.config:LoggingConfig", Cache="nautilus_trader.cache.cache:Cache", CacheConfig="nautilus_trader.cache.config:CacheConfig")

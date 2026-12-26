@@ -25,6 +25,7 @@ from ..backtest.config import SimulationModuleConfig
 from ..cache.config import CacheConfig
 from ..common.config import ActorConfig, ActorFactory, DatabaseConfig, ImportableActorConfig, ImportableConfig
 from ..common.config import InstrumentProviderConfig, InvalidConfiguration, LoggingConfig, MessageBusConfig
+from ..common.config import LoggingConfig as LoggerConfig  # noqa: F401 - [SECOND-EDITION]
 from ..common.config import NautilusConfig, NonNegativeFloat, NonNegativeInt, OrderEmulatorConfig, PositiveFloat
 from ..common.config import PositiveInt, resolve_config_path, resolve_path
 from ..data.config import DataEngineConfig

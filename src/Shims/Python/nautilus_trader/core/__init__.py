@@ -19,3 +19,6 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """nautilus_trader.core: Data, UUID4, the datetime helpers, Event / Command messages, PyCondition"""
+from nautilus_trader._second import flat
+
+__getattr__ = flat(__name__, "nautilus_trader.core.uuid", "nautilus_trader.core.datetime", "nautilus_trader.core.data", "nautilus_trader.core.message", "nautilus_trader.core.correctness")

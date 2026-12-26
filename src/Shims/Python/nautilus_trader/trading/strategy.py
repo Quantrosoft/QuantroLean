@@ -26,6 +26,7 @@ OrderInitialized and OrderSubmitted to the strategy before it returns, the venue
 order events go to the specific handler (on_order_filled ...), then on_order_event, then on_event; position events
 to on_position_opened / _changed / _closed, then on_position_event, then on_event; close_position of a closed
 position does nothing."""
+from nautilus_trader._second import OpenConfig
 from nautilus_trader.common.actor import Actor
 from nautilus_trader.common.component import read_only
 from nautilus_trader.common.enums import ComponentState
@@ -168,7 +169,7 @@ class Strategy(_Commands, Actor):
     def __init__(self, config=None):
         if config is None:
             config = StrategyConfig()
-        if not isinstance(config, StrategyConfig):
+        if not isinstance(config, (StrategyConfig, OpenConfig)):
             raise TypeError(f"Argument 'config' has incorrect type (expected StrategyConfig, got "
                             f"{type(config).__name__})")
         super().__init__()

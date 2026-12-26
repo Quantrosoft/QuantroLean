@@ -21,6 +21,7 @@
 """nautilus_trader.model: identifiers, value types, data and the enums, also importable from here [MODEL-EXPORTS]
 (the names the original package exports and this one has: `from nautilus_trader.model import Venue, Price ...`;
 until 19.12.2026 the package exported none, so corpus files the original runs called a placeholder module)"""
+from nautilus_trader._second import flat
 from nautilus_trader.model.book import BookLevel, OrderBook  # noqa: F401
 from nautilus_trader.model.data import (Bar, BarSpecification, BarType, BookOrder, CustomData,  # noqa: F401
                                         DataType, FundingRateUpdate, InstrumentClose, InstrumentStatus,
@@ -32,3 +33,7 @@ from nautilus_trader.model.identifiers import (AccountId, ClientId, ClientOrderI
 from nautilus_trader.model.objects import (FIXED_PRECISION, AccountBalance, Currency, MarginBalance,  # noqa: F401
                                            Money, Price, Quantity)
 from nautilus_trader.model.position import Position  # noqa: F401
+
+__getattr__ = flat(__name__, *("nautilus_trader.model." + m for m in ("enums", "data", "objects", "identifiers", "orders", "events", "instruments", "position", "book", "custom", "currencies")),
+                   StandardMarginModel="nautilus_trader.backtest.models:StandardMarginModel", LeveragedMarginModel="nautilus_trader.backtest.models:LeveragedMarginModel", MarginAccount="nautilus_trader.accounting.accounts.margin:MarginAccount",
+                   CashAccount="nautilus_trader.accounting.accounts.cash:CashAccount")

@@ -24,3 +24,6 @@ black-box measurement of the original (no code of the original)."""
 
 __version__ = "1.231.0"
 USER_AGENT = f"NautilusTrader/{__version__}"
+from nautilus_trader._second import install as _install
+
+_install()

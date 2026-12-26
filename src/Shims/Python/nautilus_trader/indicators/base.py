@@ -27,6 +27,9 @@ subclass does not override raises NotImplementedError("Cannot handle <data repr>
 subclass")."""
 
 
+__path__ = []      # [MOVED-MODULES] older programs import base.indicator
+
+
 class Indicator:
     """the base of every indicator: params, name, has_inputs, initialized, the three handlers and reset"""
 

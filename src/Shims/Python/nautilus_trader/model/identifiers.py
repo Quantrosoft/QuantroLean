@@ -33,6 +33,10 @@ class Identifier:
             raise ValueError(f"invalid string for 'value', was '{value}'")
         self._value = value
 
+    @classmethod
+    def from_str(cls, value: str):      # [SECOND-EDITION]
+        return cls(value)
+
     @property
     def value(self) -> str:
         return self._value

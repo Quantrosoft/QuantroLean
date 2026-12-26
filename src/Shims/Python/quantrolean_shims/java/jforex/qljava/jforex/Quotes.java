@@ -136,7 +136,7 @@ final class Quotes {
         bid = path(minute, to, false);
         ask = path(minute, to, true);
         double v = volume(minute) / STEPS;
-        for (Series s : series.values()) s.fresh = s.touch(t[minute], bid, ask, v) && s.n > 1;
+        for (Series s : series.values()) s.fresh = s.touch(minute, bid, ask, v) && s.n > 1;
         for (Bricks b : bricks.values()) b.quote(time(), v);
     }
 
@@ -146,7 +146,7 @@ final class Quotes {
         if (s == null) {
             s = new Series(this, size);
             for (int i = 0; i < minute; i++) s.whole(i);
-            if (minute >= 0) for (int k = 0; k <= step; k++) s.touch(t[minute], path(minute, k, false), path(minute, k, true), volume(minute) / STEPS);
+            if (minute >= 0) for (int k = 0; k <= step; k++) s.touch(minute, path(minute, k, false), path(minute, k, true), volume(minute) / STEPS);
             series.put(size, s);
         }
         return s;
