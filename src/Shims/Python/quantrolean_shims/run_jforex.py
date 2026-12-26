@@ -31,6 +31,8 @@ dates work).
 --quotes holds <MARKET>_t.npy (start of each minute, s), <MARKET>_x.npy (bid open high low close, ask open high low close) and
 <MARKET>_v.npy (volume). A minute is four quotes: its open, the nearer extreme, the other one, its close.
 
+- [ASKED-MARKETS] a program that asks whether an event is of a market it names gets the events of that market, as if the user had
+  subscribed to it.
 - The market OWN leaves the program as its author set it up: every instrument and period in its fields. Another market takes the
   place of the instrument in the program's fields; a program that names its instrument elsewhere runs only as OWN.
 - onBar() hears of every period the platform tells of from one minute up and of the ones the program names. Bars of less than a
@@ -137,6 +139,7 @@ def main():
         files = [p for p in (Path(args.data) / bot["root"]).rglob("*.properties") if any(p.name in c for c in code)] if bot["root"] else []
         job = {"job": "qljava.jforex.Run", "class": name, "sizes": 0, "start": ms(args.start), "end": ms(args.end), "quotes": quotes.as_posix(), "deposit": args.deposit, "instrument": next(iter(named), "EURUSD"),
                "periods": ",".join(periods)}
+        job["also"] = ",".join(sorted({m for c in code for q in re.findall(r"\bInstrument\s*\.\s*([A-Z0-9]{6,})\s*(?:\.\s*equals\s*\(|[!=]=)|(?:\bequals\s*\(\s*|[!=]=\s*)Instrument\s*\.\s*([A-Z0-9]{6,})\b", c) for m in q if m in named}))      # [ASKED-MARKETS]
         for m in markets:
             kind, tick = TICKS.get(m, ("index", 0.1) if m in INDEX.values() else ("fx", 0.0001))
             job[f"market.{m}"] = f"{kind}|{tick}"

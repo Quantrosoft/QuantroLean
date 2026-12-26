@@ -179,6 +179,7 @@ public final class Run extends Job {
         if (q0 == null) { out.put("error", "no quotes of " + main); return out; }
         q0.told = true;
         d = new Desk(w, q0, period == null ? Period.ONE_HOUR : period);
+        for (String m : settings.getProperty("also", "").split(",")) if (!m.isEmpty()) d.follow(java.util.Set.of(instrument(m)));      // [ASKED-MARKETS]
         List<Period> told = new ArrayList<>(List.of(TOLD));
         for (String p : settings.getProperty("periods", "").split(",")) if (!p.isEmpty()) { Period x = Period.valueOf(p); if (!told.contains(x) && x != Period.TICK && x.interval > 0) told.add(x); }
         told.sort(null);
