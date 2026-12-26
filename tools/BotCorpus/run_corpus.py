@@ -23,8 +23,9 @@
 The worker (for freqtrade src/Shims/Python/quantrolean_shims/run_freqtrade.py) takes `--file <source> --run-dir
 <empty folder>` and writes <run-dir>/result.json; each bot runs in its own process so a strategy cannot leave state
 behind for the next one. A worker that runs longer than --timeout seconds (time it is suspended does not count,
-active_run.py [ACTIVE-TIMEOUT]) is killed with the processes it started and recorded as stage "timeout"; one that exits
-without a result as stage "crash" with the tail of its stderr. Processes start at idle priority, in Python's UTF-8
+active_run.py [ACTIVE-TIMEOUT]) is killed with the processes it started and recorded as stage "timeout"; one that
+reserves more than --memory-gb (24) as stage "memory" [MEMORY-LIMIT]; one that exits without a result as stage "crash"
+with the tail of its stderr. Processes start at idle priority, in Python's UTF-8
 mode (-X utf8).
 
     python -I run_corpus.py --inventory <inventory.csv> --platform freqtrade --corpus <dir with <sha256>.<ext>>
@@ -86,11 +87,11 @@ def run_one(args, row, extra) -> dict:
     stage, tail = None, ""
     try:
         p = active_run.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=args.timeout, creationflags=IDLE)
+                           timeout=args.timeout, creationflags=IDLE, memory_gb=args.memory_gb)
         if not res.exists():
             stage, tail = "crash", (p.stderr or p.stdout or "")[-2000:]
-    except subprocess.TimeoutExpired:
-        stage = "timeout"
+    except subprocess.TimeoutExpired as e:
+        stage = "memory" if isinstance(e, active_run.OverMemory) else "timeout"
     if stage and not reparse:
         res.write_text(json.dumps({"file": str(src), "status": "error", "stage": stage,
                                    "error": {"type": stage, "msg": tail[-400:], "module": "", "where": "",
@@ -146,6 +147,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--memory-gb", type=float, default=24)  # of one worker and what it started; 0: no limit
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--no-modules-fallback", dest="modules_fallback", action="store_false")

@@ -111,3 +111,8 @@ def _register_submodules():
 
 _register_submodules()
 del _register_submodules
+
+
+def __getattr__(name):
+    from quantrolean_shims import slips     # [AUTHOR-SLIPS]
+    return slips.function("pandas_ta", slips.PANDAS_TA, name)

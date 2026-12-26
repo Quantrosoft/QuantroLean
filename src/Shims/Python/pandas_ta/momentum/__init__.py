@@ -762,7 +762,7 @@ def squeeze(high, low, close, bb_length=None, bb_std=None, kc_length=None, kc_sc
     sq.name = f"SQZ{p}"
     cast = (lambda x: x.astype(int)) if asint else (lambda x: x)
     df = DataFrame({sq.name: sq, "SQZ_ON": cast(on), "SQZ_OFF": cast(off), "SQZ_NO": cast(no)})
-    tag(df, sq.name, _CAT)
+    df = tag(df, sq.name, _CAT)
     tag(sq, None, _CAT)
     if detailed:
         df = _detailed(df, sq, kwargs, "SQZ")
@@ -804,7 +804,7 @@ def squeeze_pro(high, low, close, bb_length=None, bb_std=None, kc_length=None, k
     cast = (lambda x: x.astype(int)) if asint else (lambda x: x)
     df = DataFrame({sq.name: sq, "SQZPRO_ON_WIDE": cast(on_w), "SQZPRO_ON_NORMAL": cast(on_n),
                     "SQZPRO_ON_NARROW": cast(on_r), "SQZPRO_OFF": cast(off_w), "SQZPRO_NO": cast(no)})
-    tag(df, sq.name, _CAT)
+    df = tag(df, sq.name, _CAT)
     tag(sq, None, _CAT)
     if detailed:
         df = _detailed(df, sq, kwargs, "SQZPRO")

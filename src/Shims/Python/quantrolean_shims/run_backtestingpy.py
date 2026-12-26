@@ -107,7 +107,7 @@ from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_l
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, yfinance_module  # noqa: E402
-from quantrolean_shims import clients, oneprocess  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS]
+from quantrolean_shims import clients, oneprocess, slips  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS] [AUTHOR-SLIPS]
 
 OWN_PACKAGES = ("backtesting", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 OPTIMIZE_ARGS = ("maximize", "method", "max_tries", "constraint", "return_heatmap", "return_optimization",
@@ -207,6 +207,9 @@ def run_result(label: str, stats, cash: float, want_trades: bool) -> dict:
                          or not np.isfinite(stats.get(k)) else round(float(stats.get(k)), 6)) for k in STATS}}
     strat = stats["_strategy"]
     res["open_at_end"] = len(getattr(strat, "trades", ()) or ())
+    unpaid = getattr(getattr(strat, "_broker", None), "ql_unpaid", 0)
+    if unpaid:
+        res["unpaid_orders"] = unpaid
     if ARGS.equity:
         res["_equity"] = (stats["_equity_curve"].index, eq)
     if want_trades:
@@ -233,6 +236,23 @@ def run_backtest(make, label: str, kwargs: dict, cash: float, want_trades: bool,
     res.update(info)
     res["seconds"] = round(time.time() - t0, 2)
     return res
+
+
+def run_paid(make, label: str, kwargs: dict, settings: dict, info: dict) -> dict:
+    """[ENOUGH-MARGIN] make(settings) run; when the flat account could not pay more orders than it traded (one bitcoin at
+    10000, 1 % risk with a stop 0.2 % away) the rule runs on 100 times the money and margin, and the result keeps the
+    figures of the author's own account"""
+    cash = float(settings.get("cash", 10_000))
+    own = run_backtest(lambda: make(settings), label, kwargs, cash, ARGS.trades, info)
+    if own.get("unpaid_orders", 0) <= own.get("trades", 0):
+        return own
+    rich = {**settings, "cash": cash * 100, "margin": settings.get("margin", 1.) / 100}
+    more = run_backtest(lambda: make(rich), label, kwargs, cash * 100, ARGS.trades, info)
+    if more.get("trades", 0) <= own["trades"]:
+        return own
+    more["enough_margin"] = 100
+    more["own_account"] = {k: own.get(k) for k in ("trades", "net", "start_value", "equity_dd", "unpaid_orders")}
+    return more
 
 
 def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> list:
@@ -330,6 +350,8 @@ def main():
     out["repo_modules"] = add_repo_modules(modules, finder)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
     oneprocess.install()
+    if not REFERENCE:
+        slips.use(ARGS.file, modules)
     oneprocess.fill_argparse(known_value(prices, symbols[0], tf), symbols[0], tf)
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 2_000_000)
@@ -388,7 +410,7 @@ def main():
     out["symbols"] = symbols[:1]
 
     def alone_runs(chosen):
-        return [run_backtest(lambda c=c: Backtest(frame, c, cash=10_000), c.__name__, {}, 10_000.0, ARGS.trades, info) for c in chosen]
+        return [run_paid(lambda s, c=c: Backtest(frame, c, **s), c.__name__, {}, {"cash": 10_000}, info) for c in chosen]
 
     if ARGS.rest:   # [LEFT-OUT]
         out["mode"] = "rest"
@@ -410,15 +432,14 @@ def main():
                     data[col] = np.nan
         settings = {k: v for k, v in init_kwargs.items() if k in SETTINGS}
         strategy = bt._strategy
-        cash = float(settings.get("cash", 10_000))
         if hasattr(bt, "_fractional_unit"):
             settings["fractional_unit"] = bt._fractional_unit
 
-        def make():
-            return type(bt)(data, strategy, **settings)
+        def make(s):
+            return type(bt)(data, strategy, **s)
 
         out["mode"] = "captured"
-        out["results"] = [run_backtest(make, strategy.__name__, kwargs, cash, ARGS.trades, info)]
+        out["results"] = [run_paid(make, strategy.__name__, kwargs, settings, info)]
     failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
     if classes and (not captured or failed) and not ARGS.rest:
         info = {"datas": [{"symbol": symbols[0], "tf": tf, "bars": len(frame), "price_scale": scale}]}
@@ -431,6 +452,8 @@ def main():
             out["results"] = alone
     if files.answered:
         out["price_files"] = files.answered
+    if slips.used():
+        out["author_slips"] = slips.used()
     if out.get("results"):
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
     elif ARGS.rest and classes:

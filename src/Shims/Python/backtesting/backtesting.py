@@ -132,9 +132,27 @@ class Strategy(metaclass=ABCMeta):
 
     _FULL_EQUITY = __FULL_EQUITY(1 - sys.float_info.epsilon)
 
+    @staticmethod
+    def _units(size):
+        """[AUTHOR-SLIPS] 1.37 units are 1, no units (0, nan) no order; the original ends the run with an error"""
+        fine = size == size and abs(size) != np.inf and (0 < size < 1 or round(size) == size >= 1)
+        if not fine:
+            from quantrolean_shims import slips
+            if slips.on():
+                if 1 < size < np.inf:
+                    slips.note("part of a unit")
+                    return round(size)
+                if size == 0 or size != size:
+                    slips.note("an order of no units")
+                    return None
+        return size
+
     def buy(self, *, size: float = _FULL_EQUITY, limit: Optional[float] = None, stop: Optional[float] = None,
             sl: Optional[float] = None, tp: Optional[float] = None, tag: object = None) -> "Order":
         """place a long order; market orders fill on the next bar's open"""
+        size = self._units(size)
+        if size is None:
+            return None
         assert 0 < size < 1 or round(size) == size >= 1, \
             "size must be a positive fraction of equity, or a positive whole number of units"
         return self._broker.new_order(size, limit, stop, sl, tp, tag)
@@ -142,6 +160,9 @@ class Strategy(metaclass=ABCMeta):
     def sell(self, *, size: float = _FULL_EQUITY, limit: Optional[float] = None, stop: Optional[float] = None,
              sl: Optional[float] = None, tp: Optional[float] = None, tag: object = None) -> "Order":
         """place a short order"""
+        size = self._units(size)
+        if size is None:
+            return None
         assert 0 < size < 1 or round(size) == size >= 1, \
             "size must be a positive fraction of equity, or a positive whole number of units"
         return self._broker.new_order(-size, limit, stop, sl, tp, tag)
@@ -225,6 +246,32 @@ class Position:
 
     def __repr__(self):
         return f"<Position: {self.size} ({len(self.__broker.trades)} trades)>"
+
+    def __getattr__(self, name):
+        """[AUTHOR-SLIPS] what the trades have and the position does not: the average entry, the first trade's bar and
+        time, the last trade's stop-loss and take-profit; nan when flat"""
+        meant = _MEANT.get(name)
+        if meant:
+            from quantrolean_shims import slips
+            if slips.asked(f"position.{name}"):
+                trades = self.__broker.trades
+                if not trades:
+                    return np.nan
+                if meant == "entry_price":
+                    return sum(t.entry_price * abs(t.size) for t in trades) / sum(abs(t.size) for t in trades)
+                return getattr(self if meant == "pl" else trades[-1 if meant in ("sl", "tp") else 0], meant)
+        raise AttributeError(f"'Position' object has no attribute '{name}'")
+
+    def __call__(self):
+        from quantrolean_shims import slips
+        if slips.asked("position()", ("CALL", "CALL_FUNCTION_EX", "CALL_KW")):
+            return self
+        raise TypeError("'Position' object is not callable")
+
+
+_MEANT = {"entry_price": "entry_price", "price": "entry_price", "open_price": "entry_price", "avg_price": "entry_price",
+          "average_price": "entry_price", "entry_bar": "entry_bar", "entry_time": "entry_time", "open_time": "entry_time",
+          "sl": "sl", "tp": "tp", "pnl": "pl"}
 
 
 class Order:
@@ -468,6 +515,7 @@ class _Broker:
         self.trades: list = []
         self.position = Position(self)
         self.closed_trades: list = []
+        self.ql_unpaid = 0      # orders of a flat account that it could not pay [ENOUGH-MARGIN]
 
     def __repr__(self):
         return f"<Broker: {self._cash:.0f}{self.position.pl:+.1f} ({len(self.trades)} trades)>"
@@ -483,6 +531,11 @@ class _Broker:
         is_long = size > 0
         assert size != 0, size
         ref = limit or stop or self._adjusted_price(size)
+        if not trade and (not (sl or -_INF) < ref < (tp or _INF) if is_long else not (tp or -_INF) < ref < (sl or _INF)):
+            from quantrolean_shims import slips
+            if slips.on():      # [AUTHOR-SLIPS] a broker refuses such an order; the original ends the run
+                slips.note("an order with its stop or target on the wrong side")
+                return None
         if is_long:
             if not (sl or -_INF) < ref < (tp or _INF):
                 raise ValueError(f"Long orders require: SL ({sl}) < LIMIT ({ref}) < TP ({tp})")
@@ -576,6 +629,7 @@ class _Broker:
             if -1 < size < 1:
                 size = copysign(int((self.margin_available * self._leverage * abs(size)) // fill_plus_fee), size)
                 if not size:
+                    self.ql_unpaid += not self.trades
                     warnings.warn(f"time={self._i}: Broker canceled the relative-sized order due to insufficient "
                                   "margin.", category=UserWarning)
                     self.orders.remove(order)
@@ -595,6 +649,7 @@ class _Broker:
                     if not need:
                         break
             if abs(need) * fill_plus_fee > self.margin_available * self._leverage:
+                self.ql_unpaid += not self.trades
                 self.orders.remove(order)
                 continue
             if need:

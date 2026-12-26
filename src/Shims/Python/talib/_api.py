@@ -317,6 +317,7 @@ def function_form(name):
         missing.__name__ = name
         return missing
     inputs, pdefs, outputs, _ = FUNCS[name]
+    known = {p for p, _ in pdefs}
 
     def f(*args, **kwargs):
         arrays, index = [], None
@@ -334,8 +335,22 @@ def function_form(name):
                     index = index if index is not None else idx
         if len(arrays) != len(inputs):
             raise caller_error(TypeError(f"talib.{name} needs {len(inputs)} input arrays ({', '.join(inputs)})"))
+        line = None
+        for k in [k for k in kwargs if k not in known]:
+            from quantrolean_shims import slips     # [AUTHOR-SLIPS] which=1: this line of BBANDS, MACD ...
+            if k in ("which", "index", "output") and (kwargs[k] in range(len(outputs)) or kwargs[k] in outputs) \
+                    and len(outputs) > 1 and slips.on():
+                slips.note(f"talib.{name}({k}=)")
+                line = kwargs.pop(k)
+                line = outputs.index(line) if line in outputs else line
+            else:
+                raise caller_error(TypeError(f"{name}() got an unexpected keyword argument '{k}'"))
+        if len(args) > len(inputs) + len(pdefs):
+            raise caller_error(TypeError(f"{name}() takes at most {len(inputs) + len(pdefs)} positional arguments ({len(args)} given)"))
         params = _bind(name, list(args[len(inputs):]), kwargs, len(inputs))
         outs = compute(name, arrays, params)
+        if line is not None:
+            outs = [outs[line]]
         if index is not None:
             import pandas as pd
             outs = [pd.Series(o, index=index) for o in outs]

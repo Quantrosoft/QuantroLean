@@ -79,3 +79,8 @@ def set_compatibility(value):
 
 def get_compatibility():
     return 0
+
+
+def __getattr__(name):
+    from quantrolean_shims import slips     # [AUTHOR-SLIPS]
+    return slips.function("talib", slips.TALIB, name)

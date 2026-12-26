@@ -86,6 +86,10 @@ def fill_by(obj, method):
 
 def tag(obj, name=None, category=None):
     """name and category of a result (the category is a plain attribute, as in the library)"""
+    if isinstance(obj, pd.DataFrame):
+        from quantrolean_shims import slips
+        if slips.on():      # [AUTHOR-SLIPS] a column is also found as BBU_20_2 (for BBU_20_2.0)
+            obj = slips.named_frame()(obj)
     if name is not None:
         obj.name = name
     if category is not None:

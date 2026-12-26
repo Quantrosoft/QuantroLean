@@ -569,7 +569,15 @@ Zenbot the same with `--platform zenbot --worker .../run_zenbot.py` and `--timef
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process
 it started [ACTIVE-TIMEOUT] (`tools/BotCorpus/active_run.py`; psutil sees a suspended process as `stopped`). Check:
 `active_run.run` on a child that is suspended for 20 s with a timeout of 12 s completes; one that never ends stops
-after the timeout, its own child gone too.
+after the timeout, its own child gone too. `run_corpus.py --memory-gb` (24) ends a worker that, with what it started, has
+reserved more memory than that, held or not, and records it as stage `memory` [MEMORY-LIMIT]. Test:
+`python tests/PythonShims/test_active_run.py`.
+
+Names a file reads that its library lacks: `python tests/PythonShims/test_author_slips.py` (each answered name, that
+`hasattr` still says no, that the answers are off without `slips.use`, and one file through the worker). A TA-Lib function
+refuses an argument it does not have and one positional argument too many, as the original does. Before a change of these
+answers is accepted, a sample of the corpus runs with the layer before and after it: a bot that was ok before and had
+every order paid must show the same trades.
 
 Differential run of the backtrader corpus: install the original backtrader (and TA-Lib) in a folder of its own,
 set `QL_BT_REFERENCE=<that site folder>` and run the same command into a second `--out`. The runner then imports the

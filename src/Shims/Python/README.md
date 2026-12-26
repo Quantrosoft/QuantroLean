@@ -262,6 +262,17 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   lists the calls). When none of them closes a trade, backtrader and backtesting.py files run each Strategy class
   alone, as before. A parameter named after a decision (`entries`, `signals`, `positions`) never gets prices, whatever its
   annotation says.
+- [AUTHOR-SLIPS] a backtesting.py file that reads a name its library does not have, where only one thing can be meant
+  (`self.data.Volume.rolling(20)`, `self.position.entry_price`, `talib.VORTEX`, `from backtesting.lib import crossunder`), gets
+  the meant value instead of the original's AttributeError; an order with a fractional size of more than one unit is rounded,
+  one with a stop on the wrong side is not placed. A column of a `pandas_ta` result is also found with its settings written
+  differently or left out (`BBU_20_2`) and the vortex lines under their usual other names (`VIp_14`); price columns that `init`
+  renamed stay the run's prices. Only the author's own plain read of the name is answered: `hasattr` and
+  `getattr` with a default still say no, so a file that runs in the original runs the same way here (`quantrolean_shims/slips.py`
+  lists the names; the result's `author_slips` those that were used). Test: `tests/PythonShims/test_author_slips.py`.
+- [ENOUGH-MARGIN] a backtesting.py run in which a flat account could not pay for more orders than it made trades (a size in
+  units of another market) runs once more with 100 times the cash and a hundredth of the margin (`enough_margin`);
+  `own_account` keeps the figures of the author's account, `unpaid_orders` says how many orders it could not pay.
 - [LIVE-FEED] backtrader files written for a live feed wait for its notice "LIVE" (`notify_data`) or ask its state before they trade.
   With `--live` the corpus bars send that notice once at the start and have such a feed's fields; the broker of a live library gives
   way to the engine's own. Test: `tests/PythonShims/test_live_feed.py`.

@@ -61,6 +61,11 @@ def _data_period(index):
     return values.diff().dropna().median()
 
 
+# [AUTHOR-SLIPS] what a pandas Series and a DataFrame have and the arrays / the data of a run do not (quantrolean_shims.slips)
+_SERIES = frozenset(n for n in dir(pd.Series) if n[0] != "_") - frozenset(dir(np.ndarray)) - {"name"}
+_FRAME = frozenset(n for n in dir(pd.DataFrame) if n[0] != "_")
+
+
 class _Array(np.ndarray):
     """an ndarray that keeps .name and options; a condition or float() reads its last value"""
 
@@ -95,6 +100,13 @@ class _Array(np.ndarray):
         except IndexError:
             return super().__float__()
 
+    def __getattr__(self, name):
+        if name in _SERIES and self.ndim == 1:
+            from quantrolean_shims import slips
+            if slips.asked(f"array.{name}"):
+                return getattr(self.s, name)
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
     def to_series(self):
         return self.s
 
@@ -115,6 +127,9 @@ class _Indicator(_Array):
     pass
 
 
+_PRICES = ("Open", "High", "Low", "Close", "Volume")
+
+
 class _Data:
     """the price data of a run: data.Open / .High / .Low / .Close / .Volume (and any other column) as _Arrays,
     .index, .df, .pip; while the run goes all of them end at the current bar"""
@@ -127,7 +142,14 @@ class _Data:
         """(re)read the frame's columns (after Strategy.init, which may have added some)"""
         st = self._ql
         index = st["df"].index.copy()
-        st["full"] = {name: _Array(col, index=index) for name, col in st["df"].items()}
+        kept = {n: st["full"][n] for n in _PRICES if n in st["full"] and n not in st["df"].columns and len(st["full"][n]) == len(index)}
+        if kept:
+            from quantrolean_shims import slips
+            if slips.on():      # [AUTHOR-SLIPS] init renamed the columns of the frame; the run needs its prices all the same
+                slips.note("renamed price columns")
+            else:
+                kept = {}
+        st["full"] = {**kept, **{name: _Array(col, index=index) for name, col in st["df"].items()}}
         st["full"]["__index"] = index
         st["seen"] = {}
 
@@ -152,7 +174,21 @@ class _Data:
         try:
             return self._visible(name)
         except KeyError:
+            from quantrolean_shims import slips
+            price = name.capitalize()
+            if price != name and price in _PRICES and price in self._ql["full"] and slips.asked(f"data.{name}"):
+                return self._visible(price)
+            if name in _FRAME and slips.asked(f"data.{name}"):
+                return getattr(self.df, name)
             raise AttributeError(f"Column '{name}' not in data") from None
+
+    def __setitem__(self, key, value):
+        from quantrolean_shims import slips
+        df = self._ql["df"]
+        if self._ql["n"] < len(df) or not slips.asked("data[name] = values", ("STORE_SUBSCR",)):
+            raise TypeError("'_Data' object does not support item assignment")
+        df[key] = np.asarray(value)
+        self._update()
 
     def __len__(self):
         return self._ql["n"]
@@ -167,6 +203,15 @@ class _Data:
     def df(self) -> pd.DataFrame:
         st = self._ql
         return st["df"] if st["n"] >= len(st["df"]) else st["df"].iloc[:st["n"]]
+
+    @df.setter
+    def df(self, frame):
+        from quantrolean_shims import slips
+        old = self._ql["df"]
+        if not isinstance(frame, pd.DataFrame) or len(frame) != len(old) or not slips.asked("data.df = frame", ("STORE_ATTR",)):
+            raise AttributeError("property 'df' of '_Data' object has no setter")
+        self._ql["df"] = frame.copy()
+        self._update()
 
     @property
     def __df(self) -> pd.DataFrame:

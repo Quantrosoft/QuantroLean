@@ -119,6 +119,11 @@ def verify_series(series: Series, min_length: int = None) -> Series:
     has_length = min_length is not None and isinstance(min_length, int)
     if series is not None and isinstance(series, Series):
         return None if has_length and series.size < min_length else series
+    if getattr(series, "ndim", 0) == 1 and getattr(series, "dtype", None) != object:
+        from quantrolean_shims import slips     # [AUTHOR-SLIPS] an array of backtesting.py or numpy: the library gives None
+        if slips.on():
+            slips.note("pandas_ta given an array")
+            return verify_series(slips._series(series), min_length)
     return None
 
 

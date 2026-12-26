@@ -297,3 +297,12 @@ class MultiBacktest:
             _, heat = Backtest(df, self._strategy, **self._bt_kwargs).optimize(return_heatmap=True, **kwargs)
             heats.append(heat)
         return pd.DataFrame(dict(zip(count(), heats)))
+
+
+def __getattr__(name):
+    """[AUTHOR-SLIPS] `from backtesting.lib import crossunder`: the library only has crossover"""
+    if name in ("crossunder", "crossbelow", "crossabove"):
+        from quantrolean_shims import slips
+        if slips.asked(f"backtesting.lib.{name}"):
+            return crossover if name == "crossabove" else lambda series1, series2: crossover(series2, series1)
+    raise AttributeError(f"module 'backtesting.lib' has no attribute '{name}'")
