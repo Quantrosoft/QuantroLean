@@ -279,10 +279,11 @@ def run_file(file: Path, rd: Path, args, text: str, out: dict) -> None:
     into `out`"""
     symbol = "QQQ" if NASDAQ.search(text) else "SPY"
     if args.plan:   # [RUN-PLAN]
+        stem = Path(args.file).stem     # the corpus file; `file` may be its translation
         with open(args.plan, encoding="utf-8-sig", newline="") as f:
-            line = [r for r in csv.DictReader(f, delimiter=";") if r["stem"] == file.stem]
+            line = [r for r in csv.DictReader(f, delimiter=";") if r["stem"] == stem]
         if len(line) != 1:
-            raise SystemExit(f"{args.plan}: {len(line)} lines for {file.stem}, expected one")
+            raise SystemExit(f"{args.plan}: {len(line)} lines for {stem}, expected one")
         args.future, args.bars, args.streams = line[0]["market"], line[0]["bars"], line[0]["streams"].replace("|", ";")
         args.param = (args.param or []) + [p for p in line[0]["params"].split("|") if p]
     if args.future == "auto":
