@@ -471,12 +471,23 @@ other programs).
   larger [BASE-PERIOD]; MAMA, the Hilbert indicators, point and figure, kagi and line break
   are not made and say so; compiled indicators (.jfx) are not
   loaded; leverage is 1:100. A day of a currency ends at 17:00 New York. The program's clock is GMT.
+- `java/ta4j`, `run_ta4j.py` and `javaplain.py`: strategies made with the library ta4j (a library, not a platform: a program makes a
+  strategy from a series of bars). `--libs` is a folder with the library's own sources, one subfolder for each version; they are not
+  part of this repository (MIT licence, github.com/ta4j/ta4j). The worker finds what makes strategies in a file - methods that return
+  one, classes that are one, methods that make one and keep it [CAUGHT] -, picks the version the source was written for
+  [LIBRARY-VERSION], gives a method the numbers its own repository calls it with [MAKERS] and lets the series grow bar by bar: a
+  strategy never sees a bar that has not ended, what it asks for at a bar's end is filled at the open of the next minute
+  [GROWING-SERIES]. Most of these files lie in services that lean on frameworks nobody has here. `javaplain.py` writes the members
+  Lombok would write, reads message definitions (.proto), and takes out, statement by statement, what does not compile
+  [WITHOUT-ITS-SURROUNDINGS]; `left_out` of the result names it. A strategy buys unless its name or its record says that it sells
+  short.
 - `java/libraries`: small stand-ins for the libraries such programs name (logging, joda.time, spreadsheets, XML, mail that goes
   nowhere), written from their public use. A platform takes them by `LIBRARIES` in `javarun.py`.
 - `qljava.Slips`: calls that would open a window, change the machine or write to the author's own folders. A dialog is answered at
   once, a file of the author's disk lies in the folder of the run [OWN-DISK], a window is one nobody sees [NO-WINDOWS]. An import nobody uses is left out
   [UNUSED-IMPORTS].
-Tests: `tests/PythonShims/test_motivewave.py`, `test_jforex.py`.
+Tests: `tests/PythonShims/test_motivewave.py`, `test_jforex.py`, `test_ta4j.py` (the last one runs its programs when
+`QUANTROLEAN_TA4J` names the folder of the library's versions).
 
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal

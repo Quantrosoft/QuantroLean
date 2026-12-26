@@ -71,14 +71,14 @@ def tool(name: str) -> str:
     return _tools[name]
 
 
-def javac(sources, out: Path, folders=(), path=(), seconds: float = 180) -> str:
+def javac(sources, out: Path, folders=(), path=(), seconds: float = 180, most: int = 60) -> str:
     """compiles into `out`; what the compiler said of errors, empty when there is none"""
     out.mkdir(parents=True, exist_ok=True)
     args = out.parent / f"{out.name}.args"
 
     def quoted(items) -> str:
         return '"' + os.pathsep.join(Path(p).as_posix() for p in items) + '"'
-    lines = ["-nowarn", "-proc:none", "-encoding UTF-8", "-Xmaxerrs 60", f"-d {quoted([out])}"]
+    lines = ["-nowarn", "-proc:none", "-encoding UTF-8", f"-Xmaxerrs {most}", f"-d {quoted([out])}"]
     lines += [f"-cp {quoted(path)}"] if path else []
     lines += [f"-sourcepath {quoted(folders)}"] if folders else []
     args.write_text("\n".join(lines + [quoted([p]) for p in sources]), encoding="utf-8")
@@ -124,13 +124,14 @@ def package_of(code: str) -> str:
     return m[1] if m else ""
 
 
-def stage(file: Path, path: str, repository, dest: Path, own: str) -> tuple:
+def stage(file: Path, path: str, repository, dest: Path, own, change=None) -> tuple:
     """lays the program and the files of its repository out as their packages say; (the program's copy, its class), both None for a
     file without a class. Of two files with one class the one whose path shares more with the program's. `own`: the packages the
-    layer brings itself"""
+    layer brings itself; `change`: what a layer does to every text first"""
     def put(text: str, package: str, name: str) -> Path:
         p = dest.joinpath(*filter(None, package.split(".")), f"{name}.java")
         p.parent.mkdir(parents=True, exist_ok=True)
+        text = change(text) if change else text
         for asks, says in CLOCK:      # [RUN-CLOCK]
             text = re.sub(r"(?<![\w.])" + asks, "qljava.Clock." + says, text)
         for asks, says in SLIPS:
@@ -157,6 +158,8 @@ def stage(file: Path, path: str, repository, dest: Path, own: str) -> tuple:
         return None, None
     name, package, parts, chosen = m[1], package_of(code), path.split("/"), {}
     for p in sorted(Path(repository).rglob("*.java")) if repository else []:
+        if p.stem in ("module-info", "package-info"):
+            continue
         rel = p.relative_to(repository).as_posix().split("/")
         shared = next((i for i, (a, b) in enumerate(zip(rel, parts)) if a != b), min(len(rel), len(parts)))
         t = read(p)
