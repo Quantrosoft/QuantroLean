@@ -301,6 +301,7 @@ namespace PowerLanguage.Function
       private bool _started;
       private double _value;
       public XAverage(CStudyControl ctx) : base(ctx) { }
+      public XAverage(CStudyControl ctx, int dataStream) : base(ctx, dataStream) { }
       public ISeries<double> Price { get; set; }
       public int Length { get; set; }
       protected override double CalcBar()
@@ -342,6 +343,7 @@ namespace PowerLanguage.Function
       private bool _started;
       private double _net, _tot;
       public RSI(CStudyControl ctx) : base(ctx) { }
+      public RSI(CStudyControl ctx, int dataStream) : base(ctx, dataStream) { }
       public ISeries<double> price { get; set; }
       public int length { get; set; }
       protected override double CalcBar()

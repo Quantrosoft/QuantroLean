@@ -60,6 +60,8 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 
 - 1 contract per order that names no size of its own (`Contracts.Default`).
 - No second entry in the direction of a held position.
+- `Bars.CurrentBar` is 1 at the study's first calculation, also when a further data series starts it later than the maximum
+  bars back of the chart alone. A `VariableSeries` of a further data series has a value per bar of that series.
 - Special orders per position (`CurSpecOrdersMode` of the strategy overrides it).
 - The bars' times in the exchange's time zone (`bar-time-zone`: another one, as Chicago for CME futures).
 - A future is one dated contract in its whole session, 18:00 to 17:00 New York; its category, root, expiry and sessions
@@ -87,15 +89,26 @@ MultiCharts leaves these to the user's settings; a corpus run fixes them:
 
 `tools/EasyLanguage/el_translate.py` translates the strategies of an EasyLanguage file (its text, as `.els` listings
 are published) into C# studies of this shim; they compile and run as a MultiCharts .NET file, with the conventions
-above. The translator handles the language, not the objects of TradeStation's `elsystem`: a study that uses them
-(`Bardatetime.ToString`, `of data2`, `numericref` outputs ...) is reported with the construct and its line, nothing is
-approximated. Indicators are not translated; a function of the same file becomes a `FunctionSeries<double>` with one
-object per call site, as EasyLanguage keeps a function's history per call.
+above. The translator handles the language, not the objects of TradeStation's `elsystem`: a study that uses them, or an
+array by reference, is reported with the construct and its line, nothing is approximated. Indicators are not translated; a
+function becomes a `FunctionSeries` with one object per call site, as EasyLanguage keeps a function's history per call.
+
+A function the strategy calls is taken from its file, then from a folder with the text files of its author's functions
+(`--functions`), then from the language's standard functions, which `el_library.py` holds written in EasyLanguage from
+their published formulas (FastK ... SlowD, Stochastic, MACD, DirMovement, ADX, Parabolic, MoneyFlow, SwingHigh, HighD ...).
 
 Where EasyLanguage leaves a detail to the platform, the translation fixes it (`ElRuntime.cs`):
 
 - A division by 0 and a count or index that is not a finite number stop the run with `[ELRT]`; a count or index is
   the number's integer part.
+- `Close of data2`, `Average(Close, 9) of data2`, `X(0, data2)`: the chart's further data series (`--streams` of the worker);
+  a variable declared for it keeps a value per bar of that series.
+- A file without study headers holds one study until inputs are declared after statements or a name is declared again.
+- An initial value that is no constant (`Alpha(2 / (Length + 1))`) is taken at the study's first bar.
+- `20 points` is twenty steps of the price scale; `Buy this bar 2 contracts at close` is read like `Buy 2 contracts this bar
+  on close`; `all contracts` is the position. `Print(Close:8:2)` prints the number without the format, `Print(File(..), ..)`
+  to the log.
+- `BarStatus` is 2 at a bar's close and -1 for a series the chart does not have; `GetAppInfo` is 0.
 - An array element read bars back (`A[i][1]`) takes its index at the current bar: element i one bar ago.
 - `Round` rounds half away from zero; `Sine`, `Cosine`, `Tangent` and `ArcTangent` work in degrees.
 - `crosses over` / `crosses under` look back over equal values within the maximum bars back the strategy already has

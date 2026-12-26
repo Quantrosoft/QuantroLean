@@ -142,6 +142,85 @@ namespace QuantroLean.EasyLanguage
       /// <summary>EasyLanguage's time number of a bar time: hour * 100 + minute.</summary>
       public static double Time(DateTime t) => t.Hour * 100 + t.Minute;
 
+      private static DateTime Day(double elDate)
+      {
+         var d = I(elDate);
+         try { return new DateTime(1900 + d / 10000, d / 100 % 100, d % 100); }
+         catch (ArgumentOutOfRangeException) { throw new ElRuntimeException($"{d} used as a date"); }
+      }
+
+      /// <summary>0 = Sunday ... 6 = Saturday.</summary>
+      public static double DayOfWeek(double date) => (int)Day(date).DayOfWeek;
+      public static double DayOfMonth(double date) => Day(date).Day;
+      public static double Month(double date) => Day(date).Month;
+      /// <summary>The year as EasyLanguage counts it: 1900 = 0, 2026 = 126.</summary>
+      public static double Year(double date) => Day(date).Year - 1900;
+      public static double ElDate(double month, double day, double year) => Date(new DateTime(I(year) < 1000 ? 1900 + I(year) : I(year), I(month), I(day)));
+      public static string ElDateToString(double date) => Day(date).ToString("MM/dd/yyyy", CultureInfo.InvariantCulture);
+      /// <summary>Days since 30 December 1899.</summary>
+      public static double DateToJulian(double date) => (Day(date) - new DateTime(1899, 12, 30)).Days;
+      public static double JulianToDate(double days) => Date(new DateTime(1899, 12, 30).AddDays(I(days)));
+      public static double CalcDate(double date, double days) => Date(Day(date).AddDays(I(days)));
+      public static double TimeToMinutes(double time) => I(time) / 100 * 60 + I(time) % 100;
+      public static double MinutesToTime(double minutes) => I(minutes) / 60 * 100 + I(minutes) % 60;
+      public static double CalcTime(double time, double minutes) => MinutesToTime(((TimeToMinutes(time) + I(minutes)) % 1440 + 1440) % 1440);
+
+      public static string LeftStr(string s, double n) => s.Substring(0, Math.Min(s.Length, Math.Max(0, I(n))));
+      public static string RightStr(string s, double n) => s.Substring(s.Length - Math.Min(s.Length, Math.Max(0, I(n))));
+      /// <summary>`n` characters from position `from` (the first is 1).</summary>
+      public static string MidStr(string s, double from, double n)
+      {
+         var a = Math.Min(s.Length, Math.Max(0, I(from) - 1));
+         return s.Substring(a, Math.Min(s.Length - a, Math.Max(0, I(n))));
+      }
+      /// <summary>The position of `part` in `s` (the first is 1), 0 where it is not in it.</summary>
+      public static double InStr(string s, string part) => s.IndexOf(part, StringComparison.Ordinal) + 1;
+      public static double StrLen(string s) => s.Length;
+      public static double StrToNum(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ? x : 0;
+      public static string UpperStr(string s) => s.ToUpperInvariant();
+      public static string LowerStr(string s) => s.ToLowerInvariant();
+
+      /// <summary>[BAR-STATUS] 2 = the bar has closed, 1 = inside it, 0 = its open, -1 = no such data series.</summary>
+      public static double BarStatus(CStudyControl study, int data)
+      {
+         if (data > 1 && !study.IsExist(data)) return -1;
+         switch (study.BarsOfData(data).Status)
+         {
+            case EBarState.Close: return 2;
+            case EBarState.Open: return 0;
+            default: return 1;
+         }
+      }
+
+      /// <summary>The start or the end of the day's session as a time number.</summary>
+      public static double Session(IInstrument bars, bool start)
+      {
+         var s = bars.Sessions;
+         if (s.Count == 0) throw new ElRuntimeException("the chart's symbol has no session times");
+         var t = start ? s[0].StartTime : s[0].EndTime;
+         return t.Hours * 100 + t.Minutes;
+      }
+
+      public static double PerContract(double profit, int position) => position == 0 ? 0 : profit / Math.Abs(position);
+
+      /// <summary>The minutes of a minute bar, 0 of a day bar (its size otherwise).</summary>
+      public static double BarInterval(IInstrument bars) =>
+         bars.Info.Resolution.Type == EResolution.Day ? 0 : bars.Info.Resolution.Size;
+
+      /// <summary>0 = ticks, 1 = minutes, 2 = days, 3 = weeks, 4 = months.</summary>
+      public static double BarType(IInstrument bars)
+      {
+         switch (bars.Info.Resolution.Type)
+         {
+            case EResolution.Tick: return 0;
+            case EResolution.Minute: return 1;
+            case EResolution.Day: return 2;
+            case EResolution.Week: return 3;
+            case EResolution.Month: return 4;
+            default: throw new ElRuntimeException($"BarType of {bars.Info.Resolution.Type} bars");
+         }
+      }
+
       // ------------------------------------------------------------------------------------------ math
 
       public static double AbsValue(double x) => Math.Abs(x);
@@ -296,11 +375,16 @@ namespace QuantroLean.EasyLanguage
       {
          var h = bars.High[barsAgo];
          var l = bars.Low[barsAgo];
-         if (bars.CurrentBar - barsAgo <= 1)
-            return h - l;
          var c = bars.Close[barsAgo + 1];
          return Math.Max(h, c) - Math.Min(l, c);
       }
+
+      /// <summary>The higher of the bar's high and the close before; TrueLow the lower of its low and that close.</summary>
+      public static double TrueHigh(IInstrument bars, int barsAgo) =>
+         Math.Max(bars.High[barsAgo], bars.Close[barsAgo + 1]);
+
+      public static double TrueLow(IInstrument bars, int barsAgo) =>
+         Math.Min(bars.Low[barsAgo], bars.Close[barsAgo + 1]);
 
       public static double AvgTrueRange(IInstrument bars, double length, int barsAgo) =>
          Average(i => TrueRange(bars, i + barsAgo), length);

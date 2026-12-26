@@ -77,7 +77,7 @@ example algorithms, a data folder and extensions.
 | `tools/LeanCorpus` | compiles one C# Lean algorithm file (file access redirected to a sandbox folder of the run, network requests that fail as without a network, a refusal scan for process access and native code) and runs one C# or Python Lean algorithm on the corpus bars: missing tickers are mapped to a corpus symbol of the same asset class |
 | `tools/NinjaCorpus` | compiles one NinjaTrader 8 or (`--platform nt7`) NinjaTrader 7 strategy file with the NinjaShim, the NinjaHost and the stock files of the local NinjaTrader installation into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/MultiChartsCorpus` | compiles one MultiCharts .NET strategy file with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
-| `tools/EasyLanguage` | EasyLanguage parser and translator: the strategies of an EasyLanguage file as MultiCharts .NET studies of the shim |
+| `tools/EasyLanguage` | EasyLanguage parser and translator: the strategies of an EasyLanguage file as MultiCharts .NET studies of the shim, with the standard functions they call (`el_library.py`) |
 | `tools/LiteC` | lite-C parser and translator: a Zorro script as one C# class of the shim |
 | `tools/ZorroCorpus` | compiles one translated Zorro script with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/AflCorpus` | parses one AmiBroker formula and names what it needs, or runs it with the shim and the host as one Lean backtest |
@@ -88,6 +88,7 @@ example algorithms, a data folder and extensions.
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
 | `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic, of its bars cut at the session, of its session VWAP and of single members of the platform |
 | `tests/NinjaCompile` | which companion files of a repository `tools/NinjaCorpus` takes and which it leaves out (`python tests/NinjaCompile/test_ninja_compile.py`, compiles only) |
+| `tests/EasyLanguage` | the EasyLanguage translator and its standard functions: a strategy runs on made-up bars, its values are computed a second time in Python (`python -I tests/EasyLanguage/test_easylanguage.py`) |
 | `tests/SierraShim` | the Sierra Chart shim's C++ interpreter, its calculations and its order rules on made-up minutes (`python -I tests/SierraShim/test_studies.py`, needs `clang++`) |
 | `tests/ProBuilderShim` | the ProRealTime shim's language, its calculations and its order rules on made-up minutes (`python -I tests/ProBuilderShim/test_programs.py`) |
 | `tests/Nt8GatewayContractTest` | test of the NinjaTrader 8 gateway wire protocol (needs the gateway companion) |

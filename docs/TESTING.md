@@ -1307,6 +1307,7 @@ strategies `<sha256>.cs`. No MultiCharts installation is needed (`src/MultiChart
 
 ```
 dotnet run --project tests/MultiChartsEngineTest
+python -I tests/EasyLanguage/test_easylanguage.py
 dotnet build tools/MultiChartsCorpus -c Debug
 python -I tools/BotCorpus/run_mc.py --file <strategy.cs> --run-dir <empty folder> --lean-data <folder> --trades
 python -I tools/BotCorpus/run_mc.py --file <strategy.cs> --run-dir <empty folder> --lean-data <folder> --future es --streams "2=Minute,5;3=Day,1" --deps <folder> --trades
@@ -1316,8 +1317,9 @@ python -I tools/BotCorpus/run_corpus.py --inventory <inventory.csv> --platform m
 
 `--plan` names per file the market, the bars, the further data series and the inputs (`stem;market;bars;streams;params`).
 
-Checks: `MultiChartsEngineTest` ends with `OK: 6 checks`; it feeds the engine three short sessions and compares what a study reads of
-a 5-minute and a daily series and of the volume profile, and its fills, with values worked out by hand.
+Checks: `MultiChartsEngineTest` ends with `OK: 7 checks`; it feeds the engine three short sessions and compares what a study reads of
+a 5-minute and a daily series and of the volume profile, and its fills, with values worked out by hand. `test_easylanguage.py` ends with
+`all passed`: a translated EasyLanguage strategy prints the standard functions on made-up bars, computed a second time in Python.
 
 Pass: every file has a `result.json` with per strategy class `ok` or an error with its stage and where it lies, as in step 19.
 

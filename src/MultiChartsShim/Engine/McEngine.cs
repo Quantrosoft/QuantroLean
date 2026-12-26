@@ -89,6 +89,8 @@ namespace QuantroLean.MultiChartsShim
       public int Size { get; }
       /// <summary>The most bars back of it the study asked for: the study starts when so many have ended before the current one.</summary>
       public int BarsBack { get; internal set; }
+      /// <summary>The index of its current bar at the study's first calculation.</summary>
+      internal int FirstIndex { get; set; }
       internal McBar this[int index] => _bars[index];
 
       internal void Tick(double price, double volume, DateTime barTime, DateTime barEndUtc, bool lastInSession)
@@ -268,7 +270,8 @@ namespace QuantroLean.MultiChartsShim
    /// Runs one MultiCharts .NET strategy (SignalObject) on bars it builds from the host's ticks.
    ///
    /// Calculation: the strategy is calculated at the close of each bar (CalcBar), from the bar whose index is the
-   /// maximum bars back on (Bars.CurrentBar = 1 there). An order sent in CalcBar is active for the next bar only: a
+   /// maximum bars back on, with further data series from the first bar at which each of them has its bars back
+   /// (Bars.CurrentBar = 1 there). An order sent in CalcBar is active for the next bar only: a
    /// market order for the next bar fills at its first tick (the open), a limit or stop order on the first tick of the
    /// bar's path that reaches its price - at its price, or at the tick's price when the open is already beyond it.
    /// MarketThisBar fills at the close of the bar it is sent on. At one tick the exits of the position held go before
@@ -337,6 +340,8 @@ namespace QuantroLean.MultiChartsShim
       }
 
       public int MaxBarsBack => _mbb;
+      /// <summary>[FIRST-CALCULATION] The index of the bar the study was first calculated on: its CurrentBar is 1.</summary>
+      internal int FirstIndex { get; private set; }
       public int BarsProcessed => _bars.Count;
       public int StrategyTrades => _totalTrades;
       public int Restarts { get; private set; }
@@ -432,6 +437,9 @@ namespace QuantroLean.MultiChartsShim
       private void StartCalc(int index)
       {
          _started = true;
+         FirstIndex = index;
+         foreach (var s in _streams.Values)
+            s.FirstIndex = s.EndedBy(_bars[index].EndUtc);
          StartCalcBar = index;
          try
          {

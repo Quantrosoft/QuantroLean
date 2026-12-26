@@ -21,7 +21,7 @@
 """EasyLanguage to C#: translate the strategies of an EasyLanguage file into studies of the MultiCharts .NET shim
 (src/MultiChartsShim), which then compile and run like any MultiCharts .NET strategy (tools/MultiChartsCorpus).
 
-  python -I -B el_translate.py <file.els> <out.cs>      (prints one line per study: strategy / function / skipped)
+  python -I -B el_translate.py <file.els> <out.cs> [<folder>]     (prints one line per study: strategy / function / skipped)
 
 Every strategy of the file (a study with an order statement) becomes a `SignalObject` class `El_<name>`; every function
 it calls (a study of the same file whose name it calls) a `FunctionSeries<double>` class `ElF_<name>`, one object per
@@ -40,8 +40,13 @@ How EasyLanguage maps onto the shim:
   `at X limit` priced orders of the next bar. An exit without `from entry` exits the whole position (`Total`: the given
   size from it). The Set... stops become the shim's special orders.
 - `Open next bar`, `Date next bar`, `Time next bar` make the strategy calculate at the open of the next bar.
-- A study the translator does not handle (a construct named in the error, as `of data2`, objects, `numericref`
-  outputs) is reported with the construct and its line; nothing is approximated.
+- [DATA-SERIES] `Close of data2` reads the chart's second series; a function or an expression `of data2` is calculated on it.
+  A variable of the study has no other series than data 1.
+- [COMPANIONS] a function the file calls but does not hold comes from a text file of that name in <folder> (the functions
+  of the author's repository), then from the language's standard functions (el_library.py). A function gets an input
+  declared NumericRef by reference: it sets the caller's variable.
+- A study the translator does not handle (a construct named in the error, as objects or arrays by reference) is reported
+  with the construct and its line; nothing is approximated.
 """
 from __future__ import annotations
 
@@ -51,7 +56,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from el_parse import ElError, split_units  # noqa: E402
+import el_library  # noqa: E402
+from el_parse import ElError, one_study, split_units  # noqa: E402
 
 PRICE = {"open": "Open", "o": "Open", "high": "High", "h": "High", "low": "Low", "l": "Low", "close": "Close",
          "c": "Close", "volume": "Volume", "v": "Volume", "ticks": "Ticks", "upticks": "UpTicks",
@@ -79,7 +85,26 @@ POSITION0 = {"currentcontracts": "(double)Math.Abs(StrategyInfo.MarketPosition)"
              "currentshares": "(double)Math.Abs(StrategyInfo.MarketPosition)",
              "openpositionprofit": "this.OpenPositionProfit()", "netprofit": "StrategyInfo.NetProfit",
              "grossprofit": "StrategyInfo.GrossProfit", "grossloss": "StrategyInfo.GrossLoss",
-             "totaltrades": "(double)StrategyInfo.TotalTrades"}
+             "totaltrades": "(double)StrategyInfo.TotalTrades", "avgentryprice": "StrategyInfo.AvgEntryPrice",
+             "i_marketposition": "(double)StrategyInfo.MarketPosition", "i_avgentryprice": "StrategyInfo.AvgEntryPrice",
+             "i_currentcontracts": "(double)Math.Abs(StrategyInfo.MarketPosition)", "i_currentshares": "(double)Math.Abs(StrategyInfo.MarketPosition)",
+             "contractprofit": "El.PerContract(this.OpenPositionProfit(), StrategyInfo.MarketPosition)",
+             "openentrymaxprofit": "this.MaxPositionProfit(0)", "openentryprofit": "this.OpenPositionProfit()",
+             "numwintrades": "(double)StrategyInfo.NumWinTrades", "numlostrades": "(double)StrategyInfo.NumLossTrades",
+             "i_openequity": "StrategyInfo.OpenEquity", "i_closedequity": "StrategyInfo.ClosedEquity"}
+# the position's times, and the profit of an entry (a position of one entry: the settings do not add to it)
+POSITION.update({"entrydate": ("El.Date(this.EntryTime({0}))", "0"), "entrytime": ("El.Time(this.EntryTime({0}))", "0"),
+                 "exitdate": ("El.Date(this.ExitTime({0}))", "1"), "exittime": ("El.Time(this.ExitTime({0}))", "1"),
+                 "maxcontracts": ("(double)Math.Abs(this.MarketPosition({0}))", "0")})
+# functions of numbers and texts: (C# in El, result, arguments)
+PLAIN = {"dayofweek": ("DayOfWeek", "num", "n"), "dayofmonth": ("DayOfMonth", "num", "n"), "month": ("Month", "num", "n"),
+         "year": ("Year", "num", "n"), "eldate": ("ElDate", "num", "nnn"), "eldatetostring": ("ElDateToString", "str", "n"),
+         "datetojulian": ("DateToJulian", "num", "n"), "juliantodate": ("JulianToDate", "num", "n"),
+         "timetominutes": ("TimeToMinutes", "num", "n"), "minutestotime": ("MinutesToTime", "num", "n"),
+         "calctime": ("CalcTime", "num", "nn"), "calcdate": ("CalcDate", "num", "nn"), "leftstr": ("LeftStr", "str", "sn"),
+         "rightstr": ("RightStr", "str", "sn"), "midstr": ("MidStr", "str", "snn"), "instr": ("InStr", "num", "ss"),
+         "strlen": ("StrLen", "num", "s"), "strtonum": ("StrToNum", "num", "s"), "upperstr": ("UpperStr", "str", "s"),
+         "lowerstr": ("LowerStr", "str", "s")}
 SPECIAL = {"setstoploss": "GenerateStopLoss", "setprofittarget": "GenerateProfitTarget",
            "setbreakeven": "GenerateBreakEven", "setdollartrailing": "GenerateDollarTrailing",
            "setpercenttrailing": "GeneratePercentTrailing"}
@@ -186,6 +211,8 @@ class Gen:
         self.uses_next_bar = False
         self.used_functions: set[str] = set()
         self.ret_type = None
+        self.series: dict[str, str | None] = {}   # the data series a variable is declared for
+        self.data = None              # [DATA-SERIES] the C# number of the series an expression is evaluated on, None = data 1
         self.entry_names: dict[str, list[str]] = {}
         self.order_fields: dict[int, str] = {}
 
@@ -206,12 +233,17 @@ class Gen:
                 self.syms[low] = Sym("const", cs, t)
             else:
                 init = d["init"] if d["init"] is not None else ("num", 0.0)
-                t = self.const_type(init, d)
-                code, _ = self.tx(init, "0")
+                code, t = self.tx(init, "0")
                 cs = "v_" + ident(low)
+                if not self.is_constant(init):
+                    # [INITIAL-VALUE] Alpha(2 / (Length + 1)), First(Close): the value at the study's first bar
+                    self.start.append(f"{cs}.DefaultValue = {code};")
+                    code = {"num": "0.0", "bool": "false", "str": "string.Empty"}[t]
                 self.fields.append(f"private VariableSeries<{CS_TYPE[t]}> {cs};")
-                self.create.append(f"{cs} = new VariableSeries<{CS_TYPE[t]}>(this, {code});")
+                more = f", {d['data']}" if d.get("data") and d["data"] > 1 else ""
+                self.create.append(f"{cs} = new VariableSeries<{CS_TYPE[t]}>(this, {code}{more});")
                 self.syms[low] = Sym("var", cs, t)
+                self.series[low] = str(d["data"]) if more else None
 
     def const_type(self, e, d) -> str:
         if not self.is_constant(e):
@@ -233,9 +265,15 @@ class Gen:
     def declare_input(self, d):
         low, mods = d["name"], d["mods"]
         if self.kind == "function":
-            ref = [m for m in mods if m.endswith("ref") or m.endswith("arrayref") or m.endswith("array")]
+            ref = [m for m in mods if m.endswith("arrayref") or m.endswith("array")]
             if ref:
                 raise ElError(f"line {d['line']}: function input {d['orig']}({ref[0]})")
+            if any(m.endswith("ref") for m in mods):
+                t = "bool" if any(m.startswith("truefalse") for m in mods) else "str" if any(m.startswith("string") for m in mods) else "num"
+                cs = "p_" + ident(low)
+                self.fields += [f"public Func<{CS_TYPE[t]}> {cs};", f"public Action<{CS_TYPE[t]}> {cs}_set;"]
+                self.syms[low] = Sym("inref", cs, t)
+                return
             t = "bool" if any(m.startswith("truefalse") for m in mods) else \
                 "str" if any(m.startswith("string") for m in mods) else "num"
             series = any(m.endswith("series") for m in mods)
@@ -340,6 +378,14 @@ class Gen:
             b = self.tx_num(e[3], add_off(lb, off))
             fn = "CrossesOver" if e[1] == "over" else "CrossesUnder"
             return f"El.{fn}({la} => {a}, {lb} => {b}, ExecInfo.MaxBarsBack)", "bool"
+        if k == "ofdata":
+            before = self.data
+            code, _ = self.tx(e[2], "0")
+            self.data = None if e[2] == ("num", 1.0) else code[:-2] if e[2][0] == "num" else f"El.I({code})"
+            try:
+                return self.tx(e[1], off)
+            finally:
+                self.data = before
         if k == "nextbar":
             if off != "0":
                 raise ElError(f"'{e[1]} next bar' read bars back")
@@ -374,8 +420,14 @@ class Gen:
             return f"El.Div({a}, {b})", "num"
         return f"({a} {op} {b})", "num"
 
+    def bars(self) -> str:
+        return "Bars" if self.data is None else f"BarsOfData({self.data})"
+
     def tx_name(self, low, orig, off):
         s = self.syms.get(low) or self.auto_symbol(low)
+        if s is not None and self.data is not None and s.kind in ("var", "array", "ret", "inseries") and off != "0" \
+                and self.series.get(low) != self.data:
+            raise ElError(f"{orig}, a series of data 1, read bars back of another data series")
         if s is not None:
             if s.kind == "var":
                 return (f"{s.cs}.Value" if off == "0" else f"{s.cs}[{off}]"), s.type
@@ -383,28 +435,47 @@ class Gen:
                 return s.cs, s.type
             if s.kind == "inseries":
                 return f"{s.cs}({off})", s.type
-            if s.kind == "insimple":
+            if s.kind == "insimple" or s.kind == "inref" and off == "0":
                 return f"{s.cs}()", s.type
+            if s.kind == "inref":
+                raise ElError(f"{orig}, an input by reference, read bars back")
             if s.kind == "array":
                 raise ElError(f"array {orig} without an index")
             if s.kind == "ret":
                 return (f"__ret.Value" if off == "0" else f"__ret[{off}]"), s.type
+        bars = self.bars()
         if low in PRICE:
-            return f"Bars.{PRICE[low]}[{off}]", "num"
-        if low == "medianprice":
-            return f"((Bars.High[{off}] + Bars.Low[{off}]) / 2)", "num"
+            return f"{bars}.{PRICE[low]}[{off}]", "num"
+        if low in ("medianprice", "medprice"):
+            return f"(({bars}.High[{off}] + {bars}.Low[{off}]) / 2)", "num"
         if low == "typicalprice":
-            return f"((Bars.High[{off}] + Bars.Low[{off}] + Bars.Close[{off}]) / 3)", "num"
+            return f"(({bars}.High[{off}] + {bars}.Low[{off}] + {bars}.Close[{off}]) / 3)", "num"
+        if low == "avgprice":
+            return f"(({bars}.Open[{off}] + {bars}.High[{off}] + {bars}.Low[{off}] + {bars}.Close[{off}]) / 4)", "num"
+        if low == "range":
+            return f"({bars}.High[{off}] - {bars}.Low[{off}])", "num"
+        if low in ("newline", "spaces"):
+            return '" "', "str"
+        if low in ("getsymbolname", "symbolname", "getstrategyname", "symbol"):
+            return f"{bars}.Info.Name" if "symbol" in low else f'"{self.cls}"', "str"
+        if low == "barinterval":
+            return f"El.BarInterval({bars})", "num"
+        if low == "bartype":
+            return f"El.BarType({bars})", "num"
+        if low.startswith("ai") and low in APPINFO:
+            return "0.0", "num"
         if low in COLORS:
             return cs_num(COLORS[low]), "num"
         if low in ("date", "d"):
-            return f"El.Date(Bars.Time[{off}])", "num"
+            return f"El.Date({bars}.Time[{off}])", "num"
         if low in ("time", "t"):
-            return f"El.Time(Bars.Time[{off}])", "num"
+            return f"El.Time({bars}.Time[{off}])", "num"
         if low in ("currentbar", "barnumber"):
-            return (f"(double)Bars.CurrentBar" if off == "0" else f"(double)(Bars.CurrentBar - ({off}))"), "num"
+            return (f"(double){bars}.CurrentBar" if off == "0" else f"(double)({bars}.CurrentBar - ({off}))"), "num"
         if low == "maxbarsback":
             return "(double)ExecInfo.MaxBarsBack", "num"
+        if low in ("sess1starttime", "sess1endtime", "sessionstarttime", "sessionendtime"):
+            return f"El.Session({bars}, {'true' if 'start' in low else 'false'})", "num"
         if low == "lastbaronchart":
             return "Bars.LastBarOnChart", "bool"
         if low in ("bigpointvalue",):
@@ -415,7 +486,7 @@ class Gen:
             return "Bars.Info.MinMove", "num"
         if low in ("pricescale",):
             return "Bars.Info.PriceScale", "num"
-        if low in POSITION or low in POSITION0 or low in self.functions or low in ("truerange",):
+        if low in POSITION or low in POSITION0 or low in self.functions or low in ("truerange", "truehigh", "truelow", "barstatus"):
             return self.tx_call(("call", low, orig, []), off)
         raise ElError(f"unknown name {orig}")
 
@@ -443,7 +514,7 @@ class Gen:
         self.n_call += 1
         f = f"f{self.n_call}"
         self.fields.append(f"private {cls} {f};")
-        self.create.append(f"{f} = new {cls}(this);")
+        self.create.append(f"{f} = new {cls}(this{'' if self.data is None else ', ' + self.data});")
         return f
 
     def constant_code(self, e, what: str) -> str:
@@ -487,12 +558,33 @@ class Gen:
             self.start.append(f"{f}.{p_price} = new SeriesExpression<double>({lam} => {self.tx_num(args[0], lam)});")
             self.start.append(f"{f}.{p_len} = El.I({self.constant_code(args[1], orig + ' length')});")
             return f"{f}[{off}]", "num"
+        bars = self.bars()
         if low == "truerange":
-            return f"El.TrueRange(Bars, {off})", "num"
+            return f"El.TrueRange({bars}, {off})", "num"
+        if low in ("truehigh", "truelow"):
+            return f"El.{'TrueHigh' if low == 'truehigh' else 'TrueLow'}({bars}, {off})", "num"
         if low in ("avgtruerange", "averagetruerange"):
-            return f"El.AvgTrueRange(Bars, {self.tx_num(args[0], off)}, {off})", "num"
+            return f"El.AvgTrueRange({bars}, {self.tx_num(args[0], off)}, {off})", "num"
         if low == "cci":
-            return f"El.CCI(Bars, {self.tx_num(args[0], off)}, {off})", "num"
+            return f"El.CCI({bars}, {self.tx_num(args[0], off)}, {off})", "num"
+        if low in PLAIN:
+            fn, t, want = PLAIN[low]
+            if len(args) != len(want):
+                raise ElError(f"{orig} with {len(args)} arguments")
+            given = [self.tx(a, off) for a in args]
+            for (code, ta), w in zip(given, want):
+                if ta != {"n": "num", "s": "str"}[w]:
+                    raise ElError(f"{orig} of {ta}")
+            return f"El.{fn}({', '.join(code for code, _ in given)})", t
+        if low == "iffstring":
+            return self.tx_call(("call", "iff", orig, args), off)
+        if low == "spaces":
+            return f"new string(' ', El.I({self.tx_num(args[0], off)}))", "str"
+        if low == "barstatus":
+            # [BAR-STATUS] 2 = the bar has closed, 1 = inside it, 0 = its open; -1 a series the chart does not have
+            return f"El.BarStatus(this, {self.tx_index(args[0], off) if args else self.data or 1})", "num"
+        if low == "getappinfo":
+            return "0.0", "num"       # [APP-INFO] no optimization, no portfolio, no real-time chart
         if low in POSITION or low in POSITION0:
             if off != "0":
                 raise ElError(f"{orig} read bars back")
@@ -515,6 +607,8 @@ class Gen:
     def tx_user_call(self, low, orig, args, off):
         fu = self.functions[low]
         params = fu["params"]
+        if fu["cls"] == self.cls:
+            raise ElError(f"function {orig} calls itself")
         if len(args) != len(params):
             raise ElError(f"{orig} with {len(args)} arguments, it has {len(params)} inputs")
         self.used_functions.add(low)
@@ -524,6 +618,13 @@ class Gen:
                 lam = self.new_lambda()
                 code, t = self.tx(a, lam)
                 self.start.append(f"{f}.{pname} = {lam} => {code};")
+            elif pkind == "inref":
+                v = (self.syms.get(a[1]) or self.auto_symbol(a[1])) if a[0] == "name" else None
+                if v is None or v.kind not in ("var", "inref"):
+                    raise ElError(f"{orig}: input {pname[2:]} is set by the function, no variable given")
+                t = v.type
+                get, put = (f"{v.cs}.Value", f"{v.cs}.Value = __x") if v.kind == "var" else (f"{v.cs}()", f"{v.cs}_set(__x)")
+                self.start += [f"{f}.{pname} = () => {get};", f"{f}.{pname}_set = __x => {put};"]
             else:
                 code, t = self.tx(a, "0")
                 self.start.append(f"{f}.{pname} = () => {code};")
@@ -587,6 +688,10 @@ class Gen:
             return self.switch(s, ind)
         if k == "order":
             return [p + x for x in self.order(s)]
+        if k == "callstmt" and s[1] in ("break", "continue") and not s[3]:
+            if not self.loop_depth:
+                raise ElError(f"{s[2]} outside a loop")
+            return [p + s[1] + ";"]
         if k == "callstmt":
             return [p + x for x in self.call_stmt(s)]
         if k == "throw":
@@ -639,12 +744,12 @@ class Gen:
             s = self.syms.get(low) or self.auto_symbol(low)
             if s is None:
                 raise ElError(f"assignment to unknown name {target[2]}")
-            if s.kind != "var":
+            if s.kind not in ("var", "inref"):
                 raise ElError(f"assignment to {s.kind} {target[2]}")
             code, t = self.tx(value, "0")
             if t != s.type:
                 raise ElError(f"{t} assigned to {s.type} variable {target[2]}")
-            return f"{s.cs}.Value = {code};"
+            return f"{s.cs}_set({code});" if s.kind == "inref" else f"{s.cs}.Value = {code};"
         if target[0] == "index" and target[1][0] == "name":
             s = self.syms.get(target[1][1])
             if s is not None and s.kind == "array":
@@ -661,7 +766,8 @@ class Gen:
         if NOOP.match(low):
             return [f"// {orig}: not shown in a backtest"]
         if low == "print":
-            parts = [self.tx(a, "0")[0] for a in args]
+            # [PRINT-TARGET] Print(File("c:/x.csv"), ...), Print(Printer, ...): the text goes to the log
+            parts = [self.tx(a, "0")[0] for a in args if a[1] not in ("file", "printer")]
             return [f"Output.WriteLine(\"{{0}}\", string.Join(\" \", new object[] {{ {', '.join(parts)} }}));"]
         if low == "raiseruntimeerror":
             return [f"throw new ElRuntimeException({self.tx(args[0], '0')[0]});"]
@@ -689,9 +795,8 @@ class Gen:
             self.n_order += 1
             self.order_fields[id(s)] = f"o{self.n_order}"
             if s[1] in ("buy", "sellshort") and s[2] is not None:
-                if s[2][0] != "str":
-                    raise ElError(f"line {s[9]}: order name is not a text")
-                self.entry_names.setdefault(s[2][1].lower(), []).append(f"o{self.n_order}")
+                if s[2][0] == "str":
+                    self.entry_names.setdefault(s[2][1].lower(), []).append(f"o{self.n_order}")
 
     def order(self, s) -> list[str]:
         _, verb, name, from_entry, qty, total, timing, kind, price, line = s
@@ -702,9 +807,10 @@ class Gen:
         lots = "Contracts.UserSpecified" if qty is not None else "Contracts.Default"
         nm = ""
         if name is not None:
-            if name[0] != "str":
-                raise ElError(f"line {line}: order name is not a text")
-            nm = ", " + self.tx(name, "0")[0]
+            code, t = self.tx(name, "0") if self.is_constant(name) else ("", "")
+            if t != "str":
+                raise ElError(f"line {line}: order name is not a constant text")
+            nm = ", " + code
         exit_info = ""
         if verb in ("sell", "buytocover"):
             if from_entry is not None:
@@ -733,38 +839,42 @@ class Gen:
 
     # ------------------------------------------------------------------------------------------ class text
     def build(self) -> str:
+        rtype = result_type(self.unit, self.fname) if self.kind == "function" else "num"
         if self.kind == "function":
-            self.syms[self.fname] = Sym("ret", "__ret", "num")
+            self.syms[self.fname] = Sym("ret", "__ret", rtype)
         self.declare()
         if self.kind == "strategy":
             self.prepare_orders()
         body = self.stmts(self.unit["stmts"], 3)
         if self.kind == "function":
             t = self.ret_type or "num"
-            if t != "num":
-                raise ElError(f"function returning {t}")
-            self.fields.insert(0, "private VariableSeries<double> __ret;")
-            self.create.insert(0, "__ret = new VariableSeries<double>(this, 0.0);")
+            if t != rtype:
+                raise ElError(f"function returning {t}, not {rtype}")
+            cs = CS_TYPE[t]
+            self.fields.insert(0, f"private VariableSeries<{cs}> __ret;")
+            self.create.insert(0, f"__ret = new VariableSeries<{cs}>(this, {({'num': '0.0', 'bool': 'false', 'str': 'string.Empty'})[t]});")
         attrs = []
         if self.kind == "strategy":
             iog = (self.unit.get("attrs") or {}).get("intrabarordergeneration") == "true"
             attrs.append(f"[IOGMode(IOGMode.{'Enabled' if iog else 'Disabled'})]")
             if self.uses_next_bar:
                 attrs.append("[CalcAtOpenNextBar(true)]")
-        base = "SignalObject" if self.kind == "strategy" else "FunctionSeries<double>"
+        base = "SignalObject" if self.kind == "strategy" else f"FunctionSeries<{CS_TYPE[rtype]}>"
         ctor_arg = "object ctx" if self.kind == "strategy" else "CStudyControl ctx"
         lines = [f"   {a}" for a in attrs]
         lines += [f"   public sealed class {self.cls} : {base}", "   {"]
         lines += [f"      {x}" for x in self.fields]
         lines += ["", f"      public {self.cls}({ctor_arg}) : base(ctx)", "      {"]
         lines += [f"         {x}" for x in self.ctor] + ["      }", ""]
+        if self.kind == "function":
+            lines += [f"      public {self.cls}(CStudyControl ctx, int data) : base(ctx, data) {{ }}", ""]
         lines += ["      protected override void Create()", "      {"] + [f"         {x}" for x in self.create]
         lines += ["      }", "", "      protected override void StartCalc()", "      {"]
         lines += [f"         {x}" for x in self.start] + ["      }", ""]
         if self.kind == "strategy":
             lines += ["      protected override void CalcBar()", "      {"] + body + ["      }"]
         else:
-            lines += ["      protected override double CalcBar()", "      {"] + body
+            lines += [f"      protected override {CS_TYPE[rtype]} CalcBar()", "      {"] + body
             lines += ["         return __ret.Value;", "      }"]
         lines.append("   }")
         return "\n".join(lines)
@@ -792,6 +902,31 @@ def returned_name(u: dict, label: str) -> str:
     return targets.pop()
 
 
+def result_type(u: dict, name: str) -> str:
+    """what the function's first result is: a number, a condition or a text"""
+    decl = {d["name"]: d for d in u["decls"]}
+
+    def of(e):
+        if e[0] in ("bool", "cross") or e[0] == "un" and e[1] == "not" or e[0] == "bin" and e[1] in ("and", "or", "=", "<>", "<", ">", "<=", ">="):
+            return "bool"
+        if e[0] == "str" or e[0] == "bin" and e[1] == "+" and "str" in (of(e[2]), of(e[3])):
+            return "str"
+        if e[0] == "name" and re.fullmatch(r"condition\d{1,2}", e[1]):
+            return "bool"
+        if e[0] == "name" and e[1] in decl:
+            d = decl[e[1]]
+            if any(m.startswith("truefalse") for m in d["mods"]):
+                return "bool"
+            if any(m.startswith("string") for m in d["mods"]):
+                return "str"
+            return of(d["init"]) if d["init"] is not None and d["init"] != e else "num"
+        return "num"
+    for s in walk(u["stmts"]):
+        if s[0] == "assign" and s[1][0] == "name" and s[1][1] == name:
+            return of(s[2])
+    return "num"
+
+
 def function_signature(u: dict, low: str) -> dict:
     params = []
     for d in u["decls"]:
@@ -800,13 +935,40 @@ def function_signature(u: dict, low: str) -> dict:
         mods = d["mods"]
         t = "bool" if any(m.startswith("truefalse") for m in mods) else \
             "str" if any(m.startswith("string") for m in mods) else "num"
-        kind = "inseries" if any(m.endswith("series") for m in mods) else "insimple"
+        kind = "inseries" if any(m.endswith("series") for m in mods) else \
+            "inref" if any(m.endswith("ref") and not m.endswith("arrayref") for m in mods) else "insimple"
         params.append(("p_" + ident(d["name"]), kind, t))
-    return {"unit": u, "params": params, "cls": "ElF_" + ident(low), "type": "num"}
+    return {"unit": u, "params": params, "cls": "ElF_" + ident(low), "type": result_type(u, low), "name": low}
 
 
-def translate(text: str) -> tuple[str, list[dict]]:
+APPINFO = {"aioptimizing", "aistrategyauto", "airealtimecalc", "aiisportfoliomode", "aimacroenabled", "aistrategyautoconf",
+           "aihighestdispvalue", "aispacetoright", "airunningopttype", "ailefttrimming", "aiapplicationtype"}
+
+
+def plain_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def folder_functions(folder) -> dict[str, str]:
+    """[COMPANIONS] {name without signs: text} of the function files of a folder (TSMMAsignal.txt holds TSM_MAsignal)"""
+    out = {}
+    if folder is not None and Path(folder).is_dir():
+        for f in sorted(Path(folder).iterdir()):
+            out.setdefault(plain_name(f.stem), f.read_text(encoding="utf-8-sig", errors="replace"))
+    return out
+
+
+def translate(text: str, companions: dict[str, str] | None = None) -> tuple[str, list[dict]]:
     units = split_units(text)
+    cs, report = translate_units(units, companions)
+    if any(r["kind"] == "strategy" and r["status"] == "error" for r in report) and len(one_study(units)) < len(units):
+        whole = translate_units(one_study(split_units(text)), companions)     # [LATE-DECLARATIONS]
+        if whole[0]:
+            return whole
+    return cs, report
+
+
+def translate_units(units: list[dict], companions: dict[str, str] | None) -> tuple[str, list[dict]]:
     report = []
     functions: dict[str, dict] = {}
     for i, u in enumerate(units):
@@ -824,6 +986,36 @@ def translate(text: str) -> tuple[str, list[dict]]:
                                "note": f"label {h[1]!r}, the body returns as {body_name!r}"})
                 low = body_name
             functions[low] = function_signature(u, low)
+    standard = el_library.sources()
+
+    def missing(u: dict) -> None:
+        """[COMPANIONS] the functions the study names and the file does not hold"""
+        names: set[str] = set()
+        calls_in(u["decls"], names)
+        calls_in(u["stmts"], names)
+        own = {d["name"] for d in u["decls"]}
+        for low in sorted(names):
+            if low in own or low in functions or low in PRICE or low in SCALAR or low in HISTORY or low in STATEFUL or low in PLAIN:
+                continue
+            found = (companions or {}).get(plain_name(low)) or standard.get(el_library.SAME.get(low, low))
+            if not found:
+                continue
+            try:
+                part = [x for x in one_study(split_units(found)) if not has_orders(x) and x["stmts"]]
+            except ElError as e:
+                report.append({"unit": None, "kind": "function", "status": "note", "note": f"{low}: {e}"})
+                continue
+            if len(part) != 1:
+                continue
+            name = returned_name(part[0], el_library.SAME.get(low, low) if found == standard.get(el_library.SAME.get(low, low)) else low)
+            known = next((f for f in functions.values() if f["name"] == name), None)
+            functions[low] = known or function_signature(part[0], name)
+            if known is None:
+                missing(part[0])
+
+    for u in units:
+        if has_orders(u) or (u.get("header") or ("",))[0] == "function":
+            missing(u)
     built: dict[str, tuple] = {}     # function -> (class text | None, error | None, functions it calls)
 
     def build_function(low: str):
@@ -832,7 +1024,7 @@ def translate(text: str) -> tuple[str, list[dict]]:
         if low not in built:
             built[low] = (None, "recursive call", set())
             fu = functions[low]
-            g = Gen(fu["unit"], functions, "function", fu["cls"], fname=low)
+            g = Gen(fu["unit"], functions, "function", fu["cls"], fname=fu["name"])
             try:
                 built[low] = (g.build(), None, set(g.used_functions))
             except ElError as e:
@@ -884,7 +1076,7 @@ def translate(text: str) -> tuple[str, list[dict]]:
         report.append({"unit": i, "kind": "strategy", "class": cls, "status": "ok", "functions": sorted(calls)})
     if not classes:
         return "", report
-    fclasses = [built[low][0] for low in sorted(needed)]
+    fclasses = list({functions[low]["cls"]: built[low][0] for low in sorted(needed)}.values())
     head = ["// Translated from EasyLanguage by QuantroLean tools/EasyLanguage/el_translate.py.",
             "using System;", "using PowerLanguage;", "using PowerLanguage.Function;", "using QuantroLean.EasyLanguage;",
             "", "namespace PowerLanguage.Strategy", "{"]
@@ -895,7 +1087,7 @@ def main():
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     text = src.read_text(encoding="utf-8-sig", errors="replace")
     try:
-        cs, report = translate(text)
+        cs, report = translate(text, folder_functions(sys.argv[3] if len(sys.argv) > 3 else None))
     except ElError as e:
         print(f"parse error: {e}")
         sys.exit(2)

@@ -21,11 +21,12 @@
 """Worker: run the EasyLanguage strategies of ONE corpus file (.els as text) on QuantroLean and write a result JSON.
 
   python -I -B run_el.py --file <strategy.els> --run-dir <empty folder>   (writes <run-dir>/result.json)
-                         [the options of run_mc.py]
+                         [--functions <folder>] [the options of run_mc.py]
 
 tools/EasyLanguage/el_translate.py translates the file's strategies (and the functions of the file they call) into
 MultiCharts .NET studies of the shim (`strategy.cs` in the run folder); they compile and run as run_mc.py runs a
-MultiCharts .NET file, with its conventions (1 contract per order, no second entry in the same direction, the maximum
+MultiCharts .NET file (--functions: <folder>/<stem of the file> holds the text files of the functions of its repository it
+calls; a file `of data2` needs --streams), with its conventions (1 contract per order, no second entry in the same direction, the maximum
 bars back found automatically). Each strategy of the file runs on its own. A file the translator does not handle ends
 with stage "translate" and the construct it stopped on (where "translator"); a file without an order statement is
 "no_strategy". The result adds `translation`: per study of the file its class, status and the functions it calls."""
@@ -45,7 +46,9 @@ from el_parse import ElError  # noqa: E402
 
 
 def main():
-    args = run_mc.arg_parser().parse_args()
+    ap = run_mc.arg_parser()
+    ap.add_argument("--functions", help="folder of the companion functions: <folder>/<stem>/<Name>.txt")
+    args = ap.parse_args()
     rd = Path(args.run_dir).resolve()
     rd.mkdir(parents=True, exist_ok=True)
     args.run_dir = str(rd)
@@ -57,7 +60,8 @@ def main():
     out = {"file": str(file), "status": "error", "bars": args.bars, "period": [args.period_start, args.period_end]}
     t0 = time.time()
     try:
-        cs, report = el_translate.translate(text)
+        cs, report = el_translate.translate(text, el_translate.folder_functions(
+            Path(args.functions) / file.stem if args.functions else None))
     except ElError as e:
         cs, report = "", []
         out.update(stage="translate", error={"msg": f"[ELTR] {e}", "where": "translator"})

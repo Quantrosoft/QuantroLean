@@ -79,6 +79,8 @@ namespace PowerLanguage
       internal CStudyControl McOwner { get; }
       internal McStream McStream { get; }
       internal int McBarIndex => _engine == null ? -1 : McStream == null ? _engine.BarIndex : _engine.StreamIndex(McStream);
+      /// <summary>The number of the current bar of a further data series.</summary>
+      internal int McDataIndex(int data) => _engine == null ? -1 : _engine.StreamIndex(_engine.Stream(data));
       internal void McCheckBarsBack(int barsAgo) => _engine?.CheckBarsBack(barsAgo, McStream);
 
       // ------------------------------------------------------------------------------------------ life cycle
@@ -547,7 +549,7 @@ namespace PowerLanguage
       public DateTime TimeValue => Bar(0).Time;
       public double VolumeValue => Bar(0).Volume;
       public double TicksValue => Bar(0).Ticks;
-      public int CurrentBar => (_stream == null ? E.BarIndex : Index) - (_stream == null ? E.MaxBarsBack : _stream.BarsBack) + 1;
+      public int CurrentBar => _stream == null ? E.BarIndex - E.FirstIndex + 1 : Index - _stream.FirstIndex + 1;
       public int CurrentBarAbsolute() => _stream == null ? E.BarIndex : Index;
       public EBarState Status => _stream == null || Bar(0).EndUtc == E.Bars[E.CurrentIndex].EndUtc ? EBarState.Close : EBarState.None;
       public bool LastBarOnChart => E.IsLastBar(E.BarIndex);

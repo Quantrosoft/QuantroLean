@@ -131,15 +131,19 @@ namespace PowerLanguage
    public class VariableSeries<T> : ISeries<T>, IVar<T>
    {
       private readonly CStudyControl _owner;
+      private readonly int _data;
       private readonly List<T> _values = new List<T>();
       private int _bar = -1;
 
       public VariableSeries(IStudy owner) : this(owner, default(T)) { }
       public VariableSeries(IStudy owner, T defaultValue) : this(owner, defaultValue, 0, false) { }
       public VariableSeries(IStudy owner, T defaultValue, int dataStream) : this(owner, defaultValue, dataStream, false) { }
+      /// <summary>[SERIES-OF-DATA] dataStream above 1: a value per bar of that data series, so [1] is the value at its
+      /// bar before, not at the chart's.</summary>
       public VariableSeries(IStudy owner, T defaultValue, int dataStream, bool updateOnEveryTick)
       {
          _owner = owner as CStudyControl;
+         _data = dataStream;
          DefaultValue = defaultValue;
       }
 
@@ -147,7 +151,7 @@ namespace PowerLanguage
 
       private void Sync()
       {
-         var bar = _owner == null ? 0 : _owner.McBarIndex;
+         var bar = _owner == null ? 0 : _data > 1 ? Math.Max(0, _owner.McDataIndex(_data)) : _owner.McBarIndex;
          if (_bar == bar)
             return;
          if (_bar > bar)   // a new run of the study (max bars back restart) never reuses a series

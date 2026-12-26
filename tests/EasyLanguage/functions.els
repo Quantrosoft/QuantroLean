@@ -1,0 +1,51 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+[LegacyColorValue = true];
+{ prints on every bar what test_easylanguage.py computes itself }
+inputs: Length(9), Slow2(Close of data2), Tag("a" + "b");
+vars: alpha(2 / (Length + 1)), kf(0), kd(0), ks(0), ksd(0), p(0), m(0), dx(0), ax(0), axr(0), vol_(0), n(0);
+vars: five(0, data2), unit(2);
+
+five = Close of data2;
+Value1 = Stochastic(High, Low, Close, 7, 3, 4, 1, kf, kd, ks, ksd);
+Value2 = DirMovement(High, Low, Close, 6, p, m, dx, ax, axr, vol_);
+n = 0;
+for Value3 = 1 to 10 begin
+  if Value3 = 3 then continue;
+  if Value3 = 6 then break;
+  n = n + 1;
+end;
+print(file("c:\out.csv"), date:8:0, " ", time:4:0, " fastk=", FastK(5):6:3, " fastd=", FastD(5), " slowd=", SlowD(5), " macd=", MACD(Close, 4, Length),
+  " kf=", kf, " kd=", kd, " ksd=", ksd, " p=", p, " m=", m, " dx=", dx, " ax=", ax, " axr=", axr);
+print("more ", date, " ", time, " smooth=", SmoothedAverage(Close, 5), " volat=", Volatility(5), " adx=", ADX(6), " plus=", DMIPlus(6), " minus=", DMIMinus(6),
+  " sar=", Parabolic(0.02), " mid=", MidPoint(Close, 7), " kelt=", KeltnerChannel(Close, 5, 1.5), " mfi=", MoneyFlow(6), " ad=", AccumDist(Volume),
+  " obv=", OBV, " ups=", CountIf(Close > Close[1], 8), " slope=", LinearRegSlope(Close, 6), " corr=", Correlation(Close, Volume, 10),
+  " swh=", SwingHigh(1, High, 2, 12), " swl=", SwingLow(2, Low, 1, 12), " hd=", HighD(1), " ld=", LowD(0), " od=", OpenD(0), " cd=", CloseD(1), " ls=", LowS(1));
+print("last ", date, " ", time, " range=", Range, " th=", TrueHigh, " tl=", TrueLow, " alpha=", alpha, " five=", five, " before=", five[1],
+  " avg5=", Average(Close of data2, 3), " k5=", FastK(4) of data2, " slow2=", Slow2[1], " points=", 20 points, " loops=", n, " dow=", DayOfWeek(Date),
+  " day=", DayOfMonth(Date), " year=", Year(Date), " mins=", TimeToMinutes(Time), " later=", CalcTime(Time, 45), " jul=", DateToJulian(Date),
+  " mid=", StrLen(MidStr("abcdef", 2, 3)), " in=", InStr("abcdef", "cd"), " num=", StrToNum("2.5"), " status=", BarStatus(1), " none=", BarStatus(3));
+
+if Currentbar = 45 then buy (Tag + "x") this bar unit contracts at close;
+if marketposition = 1 and barssinceentry = 4 then sell all contracts next bar at market;
+if Currentbar = 60 then sell short 3 contracts next bar at market;
+vars: late(7);
+if marketposition = -1 and barssinceentry >= late then buy to cover next bar at market;

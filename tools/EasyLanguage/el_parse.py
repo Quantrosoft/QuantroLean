@@ -26,6 +26,7 @@ it. `parse_file(text)` returns the units with their declarations and statements 
 
   expressions   ("num", value) ("str", text) ("bool", value) ("name", lname, original) ("index", expr, [index exprs])
                 ("call", lname, original, [args]) ("un", op, expr) ("bin", op, left, right)
+                ("ofdata", expr, number expr)      an expression of another data series of the chart
                 ("cross", "over"|"under", left, right)
   statements    ("assign", target, expr) ("if", cond, then_stmt, else_stmt|None) ("block", [stmts])
                 ("for", var, start, end, step(+1|-1), stmt) ("while", cond, stmt) ("repeat", [stmts], cond)
@@ -47,6 +48,7 @@ TYPE_WORDS = {"numeric", "numericsimple", "numericseries", "numericref", "numeri
               "stringsimple", "stringseries", "stringref", "stringarray", "double", "float", "int", "integer", "long",
               "bool", "boolean", "intrabarpersist", "barspersist"}
 ORDER_VERBS = {"buy", "sell", "sellshort", "buytocover", "exitlong", "exitshort"}
+LOTS = ("shares", "share", "contracts", "contract", "lots", "lot", "units", "unit")
 
 
 class ElError(Exception):
@@ -111,6 +113,7 @@ class Parser:
         self.all = toks
         self.toks = [t for t in toks if t.kind != "comment"]
         self.i = 0
+        self.inner: list[dict] = []        # [INNER-DECLARATION] declarations found between a block's statements
 
     # -------------------------------------------------------------------------------------------- token helpers
     @property
@@ -166,19 +169,24 @@ class Parser:
                     kind_item = kind
             else:
                 kind_item = kind
-            init = None
+            init = data = None
             if self.accept("("):
                 if self.t.kind == "id" and self.t.low in TYPE_WORDS and self.peek().low in (")", ","):
                     mods.append(self.take().low)      # a function input: Price(numericseries)
                 else:
                     init = self.expr()
-                while self.accept(","):                # dimensional array defaults etc.: keep the first
-                    self.expr()
+                while self.accept(","):                # x(0, data2): a variable of the second series
+                    m = re.fullmatch(r"data(\d+)", self.t.low)
+                    if m:
+                        self.take()
+                        data = int(m.group(1))
+                    else:
+                        self.expr()
                 self.expect(")")
             elif self.accept("="):
                 init = self.expr()
             items.append({"kind": kind_item, "name": name.low, "orig": name.text, "mods": mods, "dims": dims,
-                          "init": init, "line": name.line})
+                          "init": init, "line": name.line, "data": data})
             if self.accept(","):
                 continue
             self.expect(";")
@@ -206,7 +214,8 @@ class Parser:
             self.take()
             return ("empty",)
         if t.kind == "id" and t.low in DECL and self.peek().text == ":":
-            raise ElError(f"line {t.line}: declaration inside statements")
+            self.inner.extend(self.decl_block()[1])
+            return ("empty",)
         if self.at("begin"):
             return self.block_or_stmt()
         if self.at("if"):
@@ -338,12 +347,16 @@ class Parser:
             self.expect("(")
             from_entry = self.expr()
             self.expect(")")
-        if not self.at("next", "this"):
-            qty = self.expr()
-            if self.at("shares", "share", "contracts", "contract", "lots", "lot", "units", "unit"):
-                self.take()
-            if self.accept("total"):
-                total = True
+        def quantity():
+            """[ALL-CONTRACTS] `all` or no number is the size of the position (an entry: of the settings)"""
+            n = None
+            if not self.accept("all") and (not self.at(*LOTS) or self.peek().low in LOTS):
+                n = self.expr()       # `unit shares`: a variable of that name
+            self.accept(*LOTS)
+            return n, self.accept("total")
+        if not self.at("next", "this") and not (self.at("at", "on") and self.peek().low in ("next", "this")):
+            qty, total = quantity()
+        self.accept("at", "on") if self.peek().low in ("next", "this") and self.peek(2).low == "bar" else None
         timing = None
         if self.accept("next"):
             self.expect("bar")
@@ -353,7 +366,12 @@ class Parser:
             timing = "this"
         else:
             raise ElError(f"line {line}: order without 'next bar' / 'this bar'")
+        if qty is None and (self.at("all", *LOTS) or self.t.kind == "num" and self.peek().low in LOTS or
+                            self.t.kind == "id" and (self.peek().low in LOTS or self.peek().text == "(") and self.lots_follow()):
+            qty, total = quantity()   # [QUANTITY-LAST] Buy this bar n contracts at close
         self.accept("on", "at")
+        if self.at("a") and self.peek().kind in ("id", "num"):
+            self.take()               # a word the language skips
         kind, price = None, None
         if self.at("market"):
             self.take()
@@ -382,6 +400,17 @@ class Parser:
             kind = "close"
         self.accept(";")
         return ("order", verb, name, from_entry, qty, total, timing, kind, price, line)
+
+    def lots_follow(self) -> bool:
+        """an expression followed by the word contracts or shares starts here"""
+        i = self.i
+        try:
+            self.expr()
+            return self.at(*LOTS)
+        except ElError:
+            return False
+        finally:
+            self.i = i
 
     # -------------------------------------------------------------------------------------------- expressions
     def expr(self):
@@ -435,6 +464,9 @@ class Parser:
 
     def mul_expr(self):
         left = self.unary()
+        if self.at("point", "points") and left[0] == "num" and self.peek().text not in ("(", "[", "="):
+            self.take()               # [POINTS] 20 points: twenty steps of the price scale
+            left = ("bin", "/", left, ("name", "pricescale", "PriceScale"))
         while self.at("*", "/"):
             op = self.take().text
             left = ("bin", op, left, self.unary())
@@ -477,15 +509,38 @@ class Parser:
             self.take()
             args = []
             if not self.at(")"):
-                args.append(self.expr())
+                args.append(self.argument())
                 while self.accept(","):
-                    args.append(self.expr())
+                    args.append(self.argument())
             self.expect(")")
             return ("call", t.low, t.text, args)
         return ("name", t.low, t.text)
 
+    def argument(self):
+        e = self.expr()
+        while self.accept(":"):       # [PRINT-FORMAT] Print(Close:6:2): the width and the decimals of the text
+            self.add_expr()
+        return e
+
+    def data_number(self):
+        """[DATA-SERIES] the number after `of`: data2, data(2), data(an input)"""
+        self.expect("of")
+        t = self.take()
+        m = re.fullmatch(r"data(\d+)", t.low)
+        if m:
+            return ("num", float(m.group(1)))
+        if t.low == "data" and self.at("("):
+            self.take()
+            n = self.expr()
+            self.expect(")")
+            return n
+        raise ElError(f"line {t.line}: 'of {t.text}'")
+
     def postfix(self, e):
-        while self.at("["):
+        while self.at("[") or (self.at("of") and self.peek().low.startswith("data")):
+            if self.at("of"):
+                e = ("ofdata", e, self.data_number())
+                continue
             self.take()
             idx = [self.expr()]
             while self.accept(","):
@@ -500,13 +555,12 @@ class Parser:
             self.take()
             self.take()
             return ("nextbar", which)
-        if self.at("of") and self.peek().low.startswith("data"):
-            raise ElError(f"line {self.t.line}: 'of {self.peek().text}' (a second data series)")
         return e
 
 
 def split_units(text: str) -> list[dict]:
-    """the studies of a file: a new one starts where a declaration block follows statements"""
+    """the studies of a file: a new one starts at a header or, without headers, where after statements inputs are declared or a
+    name of the study is declared again ([LATE-DECLARATIONS] other declarations between statements belong to the study)"""
     toks = lex(text)
     p = Parser(toks)
     units, cur = [], None
@@ -547,10 +601,11 @@ def split_units(text: str) -> list[dict]:
             p.take()
             value = p.take().low
             p.expect("]")
+            p.accept(";")
             cur.setdefault("attrs", {})[name] = value
             continue
         if p.t.kind == "id" and p.t.low in DECL and p.peek().text == ":":
-            if cur is None or cur["stmts"]:
+            if cur is None:
                 cur = {"decls": [], "stmts": [], "line": start_tok.line, "comment": _comment_before(toks, start_tok)}
                 units.append(cur)
             try:
@@ -558,6 +613,9 @@ def split_units(text: str) -> list[dict]:
             except ElError as e:
                 _resync(p, cur, e)
                 continue
+            if cur["stmts"] and not cur.get("header") and (kind == "input" or {d["name"] for d in items} & {d["name"] for d in cur["decls"]}):
+                cur = {"decls": [], "stmts": [], "line": start_tok.line, "comment": _comment_before(toks, start_tok)}
+                units.append(cur)
             cur["decls"].extend(items)
             continue
         if cur is None:
@@ -567,7 +625,20 @@ def split_units(text: str) -> list[dict]:
             cur["stmts"].append(p.statement())
         except ElError as e:
             _resync(p, cur, e)
+        cur["decls"].extend(p.inner)
+        p.inner.clear()
     return units
+
+
+def one_study(units: list[dict]) -> list[dict]:
+    """[LATE-DECLARATIONS] the parts of a file without headers as one study: its author declares between the statements"""
+    if len(units) < 2 or any(u.get("header") for u in units):
+        return units
+    u = {"decls": [d for x in units for d in x["decls"]], "stmts": [s for x in units for s in x["stmts"]],
+         "line": units[0]["line"], "comment": units[0]["comment"], "attrs": {}}
+    for x in units:
+        u["attrs"].update(x.get("attrs") or {})
+    return [u]
 
 
 def _resync(p: Parser, cur: dict, e: ElError) -> None:

@@ -32,7 +32,7 @@ namespace PowerLanguage.Strategy
 {
    public sealed class Probe : PortfolioSignalObject
    {
-      public static readonly Dictionary<DateTime, string> Seen = new Dictionary<DateTime, string>();
+      public static readonly Dictionary<DateTime, string> Seen = new Dictionary<DateTime, string>(), Numbers = new Dictionary<DateTime, string>();
       private IOrderMarket _buy, _sell;
       public Probe(object ctx) : base(ctx) { }
 
@@ -45,8 +45,9 @@ namespace PowerLanguage.Strategy
       protected override void CalcBar()
       {
          IInstrument five = BarsOfData(2), day = BarsOfData(3);
-         var bar = Bars.CurrentBar - 1;
+         var bar = Bars.CurrentBarAbsolute();
          var profile = VolumeProfile.ItemForBar(bar);
+         Numbers[Bars.Time[0]] = Bars.CurrentBar + "/" + five.CurrentBar + "/" + day.CurrentBar;
          Seen[Bars.Time[0]] = FormattableString.Invariant($"5m {five.Time[0]:dd HH:mm} {five.Status} {five.Open[0]} {five.High[0]} {five.Close[0]} {five.Volume[0]}")
             + FormattableString.Invariant($" | day {day.Time[0]:dd HH:mm} {day.Status} {day.Close[0]}")
             + FormattableString.Invariant($" | profile {profile.BarsInterval.First}-{profile.BarsInterval.Second} {profile.POCForBar(bar)} {profile.LowVAForBar(bar)} {profile.HighVAForBar(bar)}")
@@ -110,9 +111,12 @@ namespace QuantroLean.Tests.MultiChartsEngine
          Check("day 3 09:35", "5m 03 09:35 Close 101 102.25 102.25 75 | day 02 09:40 None 102.5 | profile 10-14 101.25 101.25 102.25 75 65", At(3, 35));
          // the value area: 70 % of 150 from the first price with 15 contracts up, two prices at a time
          Check("day 3 09:40", "5m 03 09:40 Close 102.25 103.5 103.5 75 | day 03 09:40 Close 103.5 | profile 10-19 101.25 101.25 102.75 150 140", At(3, 40));
+         // [FIRST-CALCULATION] the bars count from the first calculation on, of each series
+         Check("bar numbers", "1/1/1 2/1/1 5/1/1 6/2/1 11/3/2", string.Join(" ", new[] { (2, 40), (3, 31), (3, 34), (3, 35), (3, 40) }
+            .Select(x => PowerLanguage.Strategy.Probe.Numbers[new DateTime(2026, 2, x.Item1, 9, x.Item2, 0)])));
          // orders of the calculation fill at the next bar's open
          Check("fills", "1 102.25, -1 103", string.Join(", ", fills.All));
-         Console.WriteLine(_faults == 0 ? "OK: 6 checks" : _faults + " faults");
+         Console.WriteLine(_faults == 0 ? "OK: 7 checks" : _faults + " faults");
          return _faults == 0 ? 0 : 1;
       }
    }
