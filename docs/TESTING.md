@@ -563,7 +563,9 @@ of funds and shares> --trades`. Gekko (needs Node.js): `--platform gekko --worke
 Zenbot the same with `--platform zenbot --worker .../run_zenbot.py` and `--timeframes own,1h,4h`; FMZ `--platform fmz --worker
 .../run_fmz.py -- --bars <folder> --markets BTCUSD,ETHUSD,XAUUSD --trades` (minute bars), its Python pages with `--platform fmz_python
 --worker .../run_fmz_python.py`. MotiveWave (needs a JDK 17 to 23): `--platform motivewave --worker .../run_motivewave.py --
---bars <folder> --data <folder of the repositories' Java files> --markets NAS100,XAUUSD --timeframes 15m,1h --trades` (minute bars).
+--bars <folder> --data <folder of the repositories' Java files> --markets NAS100,XAUUSD --timeframes 15m,1h --trades` (minute bars). JForex (the
+same JDK): `--platform jforex --worker .../run_jforex.py -- --quotes <folder with bid and ask minutes> --data <folder of the repositories' Java
+files> --markets OWN --trades`.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
 the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process

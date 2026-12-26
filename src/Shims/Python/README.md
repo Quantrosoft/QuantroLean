@@ -441,7 +441,21 @@ other programs).
   `--timeframes`. The first bars are history, then the strategy is activated; a market order gets the next quote, stops and limits
   fill at their price or where the market jumps over them. A strategy that reads volume runs on the markets of `--volume-bars`
   [VOLUME-BARS]. The look of a study (paths, markers, menus) is accepted and dropped; volume profiles and the order book are not there.
-Test: `tests/PythonShims/test_motivewave.py`.
+- `java/jforex` and `run_jforex.py`: strategies for JForex (`IStrategy`), run on bid and ask minutes as the market of their own fields
+  (`--markets OWN`) or any other. `java/jforex/com/dukascopy` holds the interfaces and value types, `java/jforex/qljava/jforex` what is
+  behind them: feeds of time, range, renko and tick bars, the indicators, orders with their messages, the account. An order gets the
+  quote of the moment, stops, limits and targets their price when a minute passes it and the first quote beyond when it jumps.
+  What this reckons in its own way: the alligator's lines are not shifted; the spans of the Ichimoku stand at the bar they are drawn
+  under and the Chikou is the bar's own close; the SMI is Blau's; pivots come from the bar before; bars of less than a minute and of
+  a few ticks are bars of a minute [COARSER]; an indicator reckoned on a smaller base period has one value for every bar of the
+  larger [BASE-PERIOD]; MAMA, the Hilbert indicators, point and figure, kagi and line break
+  are not made and say so; compiled indicators (.jfx) are not
+  loaded; leverage is 1:100. A day of a currency ends at 17:00 New York. The program's clock is GMT.
+- `java/libraries`: small stand-ins for the libraries such programs name (logging, joda.time, spreadsheets, XML, mail that goes
+  nowhere), written from their public use. A platform takes them by `LIBRARIES` in `javarun.py`.
+- `qljava.Slips`: calls that would open a window, change the machine or write to the author's own folders. A dialog is answered at
+  once, a file of the author's disk lies in the folder of the run [OWN-DISK]. An import nobody uses is left out [UNUSED-IMPORTS].
+Tests: `tests/PythonShims/test_motivewave.py`, `test_jforex.py`.
 
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal

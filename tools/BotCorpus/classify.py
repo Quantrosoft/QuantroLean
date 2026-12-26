@@ -248,6 +248,11 @@ RULES = {
         "not": [],
         "kinds": [("study", rx(r"@StudyHeader\b")), ("library", rx(r"\bcom\.motivewave\.platform\.sdk\b"))],
     },
+    "jforex": {         # a class of the platform's strategy interface, itself or by a base class of its repository
+        "bot": [rx(r"\bcom\.dukascopy\.api\b"), rx(r"\bpublic\s+(final\s+)?class\s+\w+[^{]*\b(implements|extends)\b[^{]*(\bIStrategy\b|Strategy\b)")],
+        "not": [rx(r"\babstract\s+class\s+\w+[^{]*\bIStrategy\b")],
+        "kinds": [("framework", rx(r"\bIStrategy\b")), ("indicator", rx(r"\bimplements\s+[^{]*\bIIndicator\b")), ("library", rx(r"\bcom\.dukascopy\.api\b"))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],

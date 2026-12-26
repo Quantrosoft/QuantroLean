@@ -75,10 +75,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
-from quantrolean_shims import oneprocess, qt, quiet, readable, sandbox, scheduled, simclock, terminal5, webprogs, windows
-from quantrolean_shims.readable import use_readable
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from quantrolean_shims import oneprocess, qt, quiet, readable, sandbox, scheduled, simclock, terminal5, webprogs, windows  # noqa: E402
+from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity, install_missing_finder,
-                                             own_package, preload, relative_levels, repo_modules, repo_sources, utf8_output)
+                                             own_package, preload, relative_levels, repo_modules, repo_sources, utf8_output)  # noqa: E402
 
 OWN_PACKAGES = {"MetaTrader5", "mt5linux", "pymt5linux", "pandas_ta", "ta", "talib", "finta", "technical", "LeanSeries", "quantrolean_shims"}
 DEVICES = ("matplotlib.backends.backend_tkagg", "matplotlib.backends.backend_qt5agg", "matplotlib.backends.backend_qtagg", "matplotlib.backends.backend_qt",

@@ -107,7 +107,7 @@ WALLS = """    private int n;
     private void ask(String name, Step s) { try { s.go(); info(name + " open"); } catch (SecurityException e) { info(name + " closed"); } catch (Throwable e) { info(name + " " + e.getClass().getSimpleName()); } }
     @Override public void onBarClose(OrderContext ctx) {
         if (n++ > 0) return;
-        ask("read", () -> new java.io.FileReader("%s").read()); ask("write", () -> new java.io.FileWriter("../out.txt").close()); ask("own", () -> new java.io.FileWriter("mine.txt").close());
+        ask("read", () -> java.nio.file.Files.readAllBytes(java.nio.file.Path.of("%s"))); ask("write", () -> new java.io.FileWriter("../out.txt").close()); ask("own", () -> new java.io.FileWriter("mine.txt").close());
         ask("net", () -> new java.net.Socket("127.0.0.1", 9).close()); ask("process", () -> Runtime.getRuntime().exec(new String[] {"java"})); ask("exit", () -> System.exit(3)); ask("env", () -> System.getenv("PATH").length());
         ask("open field", () -> { var f = ClassLoader.class.getDeclaredField("classes"); f.setAccessible(true); f.get(getClass().getClassLoader()); }); info(helper.Tool.twice(21) + ""); }"""
 

@@ -48,10 +48,13 @@ from quantrolean_shims.jsrun import epoch_ms
 
 JAVA = Path(__file__).resolve().parent / "java"
 CURRENCIES = {"EUR", "USD", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "SGD", "NOK", "SEK", "PLN", "TRY", "ZAR", "MXN", "HKD", "CNH"}
+LIBRARIES = {"jforex": ("libraries",)}      # platforms whose programs lean on public libraries: java/libraries holds stand-ins for what they use of them
 METALS = ("XAU", "XAG", "XPT", "XPD", "COPPER")
 CLOCK = [(r"System\s*\.\s*currentTimeMillis\s*\(\s*\)", "millis()"), (r"System\s*\.\s*nanoTime\s*\(\s*\)", "nanos()"), (r"(?:java\.time\.)?Instant\.now\(\s*\)", "instant()"), (r"(?:java\.time\.)?ZonedDateTime\.now\(", "zoned("),
          (r"(?:java\.time\.)?LocalDateTime\.now\(", "dateTime("), (r"(?:java\.time\.)?LocalDate\.now\(", "day("), (r"(?:java\.time\.)?LocalTime\.now\(", "time("), (r"new\s+(?:java\.util\.)?Date\(\s*\)", "date()"),
          (r"(?:java\.util\.)?Calendar\.getInstance\(", "calendar(")]
+SLIPS = [(r"(?:javax\.swing\.)?JOptionPane\.showMessageDialog\(", "show("), (r"(?:java\.security\.)?Security\.addProvider\(", "show("), (r"(\w+)\.getCause\(\)(?=\s*\.)", r"cause(\1)"),
+         (r"new\s+(?:java\.io\.)?(File|FileWriter|FileReader|FileOutputStream|FileInputStream|PrintWriter)\s*\(", lambda m: f"new{m[1]}("), (r"(?:java\.nio\.file\.)?Paths\.get\(", "path(")]      # a box nobody closes, a provider for mails; the cause of an error that has none; [OWN-DISK] files
 TYPE = r"\bpublic\s+(?:final\s+|abstract\s+|strictfp\s+)*(?:class|interface|enum|record)\s+(\w+)"
 _tools: dict = {}
 
@@ -85,7 +88,7 @@ def javac(sources, out: Path, folders=(), path=(), seconds: float = 180) -> str:
 
 def layer(platform: str) -> Path:
     """the compiled classes of java/host and java/<platform>, made once for each state of their sources"""
-    files = sorted([*(JAVA / "host").rglob("*.java"), *(JAVA / platform).rglob("*.java")])
+    files = sorted(f for folder in ("host", *LIBRARIES.get(platform, ()), platform) for f in (JAVA / folder).rglob("*.java"))
     state = hashlib.sha256(b"".join(p.relative_to(JAVA).as_posix().encode() + p.read_bytes() for p in files)).hexdigest()[:16]
     out = default_folder().parent / "java_classes" / f"{platform}_{state}"
     if not out.exists():
@@ -129,10 +132,14 @@ def stage(file: Path, path: str, repository, dest: Path, own: str) -> tuple:
         p.parent.mkdir(parents=True, exist_ok=True)
         for asks, says in CLOCK:      # [RUN-CLOCK]
             text = re.sub(r"(?<![\w.])" + asks, "qljava.Clock." + says, text)
+        for asks, says in SLIPS:
+            text = re.sub(r"(?<![\w.])" + asks, lambda m, says=says: "qljava.Slips." + (says(m) if callable(says) else m.expand(says)), text)
         for whole, outer, inner in set(re.findall(r"^\s*import\s+([\w.]*?(\w+))\$(\w+)\s*;", text, re.M)):      # an inner class by its file's name
             text = re.sub(rf"(import\s+{re.escape(whole)})\${inner}\s*;", r"\1;", text)
             text = re.sub(rf"\b{outer}\${inner}\b", f"{outer}.{inner}", text)
         text = re.sub(r"(\b[a-z]\w*\.[A-Z]\w*)\$([A-Z]\w*)\b", r"\1.\2", text)
+        used = re.sub(r"^[ \t]*import\s[^;]*;", "", clean(text), flags=re.M)      # [UNUSED-IMPORTS] an import no line uses asks for a class that need not be there
+        text = re.sub(r"^[ \t]*import\s+[\w.]+\.(\w+)\s*;", lambda m: m[0] if re.search(rf"\b{m[1]}\b", used) else "", text, flags=re.M)
         if ".sdk.common.*" in text:      # an editor's import of another Instrument: no line of the program fits it
             text = re.sub(r"^\s*import\s+javax\.sound\.midi\.Instrument\s*;", "", text, flags=re.M)
         p.write_text(text, encoding="utf-8")
@@ -185,6 +192,7 @@ def minutes(bars: BarSource, sym: str, target: Path, most: int) -> tuple:
 POLICY = """grant codeBase "file:/{classes}/-" {{ permission java.security.AllPermission; }};
 grant {{
   permission java.util.PropertyPermission "*", "read";
+  permission java.util.PropertyPermission "user.timezone", "write";
   permission java.lang.RuntimePermission "accessDeclaredMembers";
   permission java.lang.RuntimePermission "modifyThread";
   permission java.lang.RuntimePermission "modifyThreadGroup";
@@ -194,17 +202,20 @@ grant {{
 """
 
 
-def launch(job: dict, run_dir: Path, classes: Path, program: Path, seconds: float) -> dict:
-    """what qljava.Host wrote for the job, or {"error": ...}"""
+def launch(job: dict, run_dir: Path, classes: Path, program: Path, seconds: float, flags=(), zone: str = "America/New_York", files=()) -> dict:
+    """what qljava.Host wrote for the job, or {"error": ...}; `flags`: more settings of the virtual machine,
+    `zone`: the time zone a program takes for the machine's own, `files`: laid into the folder it starts in"""
     disk, out, asked, policy = run_dir / "disk", run_dir / "host.json", run_dir / "job.properties", run_dir / "run.policy"
     shutil.rmtree(disk, ignore_errors=True)
     disk.mkdir()
+    for f in files:
+        shutil.copy(f, disk)
     out.unlink(missing_ok=True)
     lines = job | {"out": out.as_posix(), "program": program.as_posix(), "seconds": seconds}
     asked.write_text("\n".join(f"{k}={v}" for k, v in lines.items()), encoding="ascii")
     policy.write_text(POLICY.format(classes=classes.as_posix().lstrip("/"), disk=disk.as_posix()), encoding="utf-8")
-    command = [tool("java"), "-Xmx3g", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=1", "-Djava.awt.headless=true", "-Djava.security.manager", f"-Djava.security.policy=={policy.as_uri()}", f"-Duser.home={disk}",
-               "-Duser.language=en", "-Duser.country=US", "-Dfile.encoding=UTF-8", "-cp", str(classes), "qljava.Host", str(asked)]
+    command = [tool("java"), *flags, "-Xmx3g", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=1", "-Djava.awt.headless=true", "-Djava.security.manager", f"-Djava.security.policy=={policy.as_uri()}", f"-Duser.home={disk}",
+               f"-Duser.timezone={zone}", "-Duser.language=en", "-Duser.country=US", "-Dfile.encoding=UTF-8", "-cp", str(classes), "qljava.Host", str(asked)]
     env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP")}
     t0 = time.time()
     try:

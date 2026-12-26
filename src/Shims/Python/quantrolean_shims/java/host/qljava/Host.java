@@ -47,7 +47,7 @@ public final class Host {
         int left = markets.length * sizes.length;
         for (String name : markets) {
             String[] about = p.getProperty("market." + name).split("[|]");
-            Market market = new Market(name, about[0], Double.parseDouble(about[1]), Path.of(about[2]));
+            Market market = about.length < 3 ? new Market(name, about[0], Double.parseDouble(about[1]), new long[0]) : new Market(name, about[0], Double.parseDouble(about[1]), Path.of(about[2]));
             for (String size : sizes) {
                 Map<String, Object> r = new LinkedHashMap<>();
                 r.put("market", name);

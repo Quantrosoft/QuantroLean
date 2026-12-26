@@ -67,9 +67,23 @@ public final class Market {
         l = column(b, n);
         c = column(b, n);
         v = column(b, n);
-        zone = kind.equals("coin") ? ZoneId.of("UTC") : NEW_YORK;
-        hour = switch (kind) { case "fx" -> 17; case "metal", "index" -> 18; default -> 0; };
+        zone = zone(kind);
+        hour = hour(kind);
     }
+
+    /** the calendar alone, for a layer that reads its quotes itself */
+    public Market(String name, String kind, double tick, long[] t) {
+        this.name = name;
+        this.kind = kind;
+        this.tick = tick;
+        this.t = t;
+        o = h = l = c = v = null;
+        zone = zone(kind);
+        hour = hour(kind);
+    }
+
+    private static ZoneId zone(String kind) { return kind.equals("coin") ? ZoneId.of("UTC") : NEW_YORK; }
+    private static int hour(String kind) { return switch (kind) { case "fx" -> 17; case "metal", "index" -> 18; default -> 0; }; }
 
     private static double[] column(DoubleBuffer b, int n) { double[] x = new double[n]; b.get(x); return x; }
 
