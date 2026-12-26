@@ -211,8 +211,10 @@ function ReleaseInstance() said(view.close:size(), string.format("%.5f %.5f %.7f
 """
 
 WHOLE = HEAD % ("Whole numbers", 1) + r"""      -- indexes with a fraction, labels that are not there, an indicator with bars of its own that is given a source
-local bars, view, F
+local bars, view, F, near
 function Prepare(nameOnly)
+    near = core.indicators:create("SLOW", instance.bid)
+    near = near ~= nil and near.DATA ~= nil and core.indicators:findIndicator("BR ICK_S") ~= nil and core.indicators:findIndicator("BRICKSX") == nil
     bars = core.host:execute("getHistory", 1, instance.bid:instrument(), "H1", 0, 0, true)
     view = core.indicators:create("BRICKS", bars, instance.bid:instrument(), 10)
     F = core.indicators:create("FRACTAL", bars)
@@ -228,7 +230,7 @@ function ReleaseInstance()
         if up:hasData(i) ~= a or dn:hasData(i) ~= b or a and up:get(i) ~= h[i] then wrong = wrong + 1 end
         if bars:date(i) <= bars:date(i - 1) then back = back + 1 end
     end
-    said(ups > 3, wrong, back, c[NOW] == instance.bid[NOW], view.close:size() > 1)
+    said(ups > 3, wrong, back, c[NOW] == instance.bid[NOW], view.close:size() > 1, near)
     local top, at = core.max(h, core.range(n - 4.6, n - 0.4))
     local level, label, tip, color = up:get(0)
     local s, e = core.getcandle("H1", 0, 0)
@@ -456,7 +458,7 @@ def main():
             (folder / "shelf" / "files" / str(number)).mkdir(parents=True)
             (folder / "shelf" / "files" / str(number) / "double.lua").write_text(DOUBLE % extra, encoding="utf-8")
         for number, name, text in ((1, "nest", NEST), (1, "bricks", VIEW), (7, "twice", TWICE % ('indicator.parameters:addString("Mode", "Mode", "", "no")', "A", "instance.source[period] * 3")), (8, "twice", TWICE % ('indicator.parameters:addColor("Mode", "Mode", "", 0)', "A", "0")),
-                                   (7, "fractal", TWICE % ("", "Up", "0")), (7, "other", TWICE % ("", "SLOW", "instance.source[period] * 5")), (8, "other", TWICE % ("", "FAST", "0"))):
+                                   (7, "fractal", TWICE % ("", "Up", "0")), (7, "slow with alert", TWICE % ("", "S", "7")), (7, "other", TWICE % ("", "SLOW", "instance.source[period] * 5")), (8, "other", TWICE % ("", "FAST", "0"))):
             (folder / "shelf" / "files" / str(number)).mkdir(exist_ok=True)
             (folder / "shelf" / "files" / str(number) / f"{name}.lua").write_text(text, encoding="utf-8")
         jobs = {"Language": (LANGUAGE,), "Cross": (CROSS, "--markets", "EURUSD,USDJPY", "--timeframes", "own,m30", "--equity"), "Values": (VALUES,), "Rest": (REST, "--timeframes", "own,H1,H4"), "Bricks": (BRICKS,), "Whole": (WHOLE,), "Trail": (TRAIL,), "Pair": (PAIR,), "Rich": (RICH,), "Errors": (ERRORS,),
@@ -572,7 +574,7 @@ def main():
             starts.append(i)
     ends = B[np.array(starts[1:] + [len(B)]) - 1]
     said = one(got["Whole"]).get("said") or []
-    check("the platform's own fractals, and the prices of a strategy that gives them to an indicator with bars of its own", said[:1] == ["true 0 0 true true"], str(got["Whole"])[:600])
+    check("the platform's own fractals, and the prices of a strategy that gives them to an indicator with bars of its own", said[:1] == ["true 0 0 true true true"], str(got["Whole"])[:600])
     check("whole indexes, no label and an hour", said[1:] == ["true true true true true 0 0 0 0 true"], str(said))
     said = (one(got["Bricks"]).get("said") or [""])[0].split()
     check("an indicator that lays its own bars", len(said) == 4 and int(said[0]) == len(starts) and near(float(said[1]), B[starts[-1]]) and near(float(said[2]), B[-1]) and near(float(said[3]), ends[-5:].mean()), f"{str(got['Bricks'])[:500]} {len(starts)} {B[starts[-1]]} {B[-1]} {ends[-5:].mean()}")

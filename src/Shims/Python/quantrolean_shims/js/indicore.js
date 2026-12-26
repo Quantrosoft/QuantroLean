@@ -230,9 +230,16 @@ class World {
     if (f === undefined) { this.missing.add(name); throw new LuaError(`cannot open ${path}`); }
     return chunk(f, name)(env);
   }
+  /** the name the archive has for an indicator it does not hold as asked: the same letters (its files lost signs and double blanks), or the later edition with the same first parameters */
+  near(id) {
+    if (this.letters === undefined) { this.letters = new Map(); for (const k of Object.keys(job.indicators)) { const x = k.replace(/[^A-Z0-9]/g, ''); if (!this.letters.has(x)) this.letters.set(x, k); } }
+    return this.letters.get(id.replace(/[^A-Z0-9]/g, '')) ?? [id + '_NEW', id + ' WITH ALERT'].find(k => Object.hasOwn(job.indicators, k));
+  }
   /** the indicators of that name, the one first that fits best what the program with this source wants of it */
   profiles(name, source, args) {
-    const id = tostr(name).toUpperCase(), files = Object.hasOwn(job.indicators, id) ? job.indicators[id] : [], own = I.OWN[id];
+    let id = tostr(name).toUpperCase();
+    if (!Object.hasOwn(job.indicators, id) && I.OWN[id] === undefined) id = this.near(id) ?? id;
+    const files = Object.hasOwn(job.indicators, id) ? job.indicators[id] : [], own = I.OWN[id];
     if (!files.length || own !== undefined && own.labels && /getTextOutput/.test(source || '')) {      // who asks for labels means the platform's own
       if (own === undefined) { this.missing.add(id); return []; }
       if (!this.byFile.has(id)) this.byFile.set(id, new I.Profile(this, id));
