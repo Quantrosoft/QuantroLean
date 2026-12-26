@@ -86,7 +86,8 @@ example algorithms, a data folder and extensions.
 | `tools/QuantowerCorpus` | compiles one Quantower strategy file with the shim and the host into one Lean algorithm assembly (same file sandbox and refusal scan) and runs it like `tools/LeanCorpus` |
 | `tools/PineBuiltinCatalog` | generates the Pine binder's built-in catalog from a machine-readable Pine v6 reference and compares it with a newer one |
 | `tests/NinjaHost.SmokeTest` | end-to-end test of the NinjaScript host |
-| `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic and of its bars cut at the session |
+| `tests/BarStreamFormingTest` | unit test of the NinjaShim forming-bar logic, of its bars cut at the session, of its session VWAP and of single members of the platform |
+| `tests/NinjaCompile` | which companion files of a repository `tools/NinjaCorpus` takes and which it leaves out (`python tests/NinjaCompile/test_ninja_compile.py`, compiles only) |
 | `tests/SierraShim` | the Sierra Chart shim's C++ interpreter, its calculations and its order rules on made-up minutes (`python -I tests/SierraShim/test_studies.py`, needs `clang++`) |
 | `tests/ProBuilderShim` | the ProRealTime shim's language, its calculations and its order rules on made-up minutes (`python -I tests/ProBuilderShim/test_programs.py`) |
 | `tests/Nt8GatewayContractTest` | test of the NinjaTrader 8 gateway wire protocol (needs the gateway companion) |

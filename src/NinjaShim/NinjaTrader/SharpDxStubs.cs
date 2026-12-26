@@ -198,6 +198,11 @@ namespace SharpDX
       public float Top => Y;
       public float Right => X + Width;
       public float Bottom => Y + Height;
+      public Vector2 TopLeft => new Vector2(X, Y);
+      public Vector2 TopRight => new Vector2(X + Width, Y);
+      public Vector2 BottomLeft => new Vector2(X, Y + Height);
+      public Vector2 BottomRight => new Vector2(X + Width, Y + Height);
+      public Vector2 Center => new Vector2(X + Width / 2, Y + Height / 2);
    }
 }
 
@@ -252,14 +257,16 @@ namespace SharpDX.DirectWrite
 
 namespace NinjaTrader.Core.FloatingPoint
 {
-   public static class FloatingPointExtensions
+   /// <summary>The platform's class, spelled as the platform spells it: decompiled code calls it by its name.</summary>
+   public static class MathExtentions
    {
+      public const double Epsilon = 1e-9;
       public static int ApproxCompare(this double a, double b)
       {
-         const double eps = 1e-9;
-         if (a - b > eps) return 1;
-         if (b - a > eps) return -1;
+         if (a - b > Epsilon) return 1;
+         if (b - a > Epsilon) return -1;
          return 0;
       }
+      public static int ApproxCompare(this float a, float b) => ApproxCompare((double)a, (double)b);
    }
 }

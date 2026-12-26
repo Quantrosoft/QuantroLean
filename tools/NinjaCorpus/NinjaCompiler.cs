@@ -50,8 +50,16 @@ namespace QuantroLean.Tools.NinjaCorpus
     ///
     /// <c>--deps</c>: a folder of .cs files from the corpus file's own repository (its indicators, enums, helper classes)
     /// that compile into the same assembly; one that does not compile, or declares a type twice, is left out (listed in
-    /// <c>deps_dropped</c>), and they pass the same file sandbox and refusal rules as the corpus file. The Draw methods of NinjaTrader's
+    /// <c>deps_dropped</c>), and they pass the same file sandbox and refusal rules as the corpus file: a refused one is left out
+    /// too when everything else compiles without it, else the corpus file is refused with it. The Draw methods of NinjaTrader's
     /// stock drawing tools come in as generated stubs (see <c>DrawStubs</c>).
+    ///
+    /// [LOST-USING] A using directive of a namespace no file declares (an indicator package its author has installed) goes
+    /// (<c>usings_dropped</c>). What the file really uses of the package stays an error.
+    ///
+    /// [MOVED-TYPE] A type named with a namespace it is not in is read as the one type of that name the files declare: a
+    /// strategy older than its author's indicators, or an indicator whose region "NinjaScript generated code" is older than the
+    /// file (NinjaTrader writes it anew at every compile).
     ///
     /// <c>--framework-casts true</c>: casts of floating-point values to integers give the .NET Framework's result, on
     /// which NinjaTrader runs (<see cref="FrameworkCasts"/>, listed with their number per file in <c>framework_casts</c>).
@@ -170,23 +178,37 @@ namespace QuantroLean.Tools.NinjaCorpus
                 compilation = Build();
             }
             // a repository file that does not compile against the shim goes (the corpus file then shows what it misses)
-            for (var round = 0; round < 10 && deps.Count > 0; round++)
+            var usingsDropped = new List<string>();
+            void LeaveOutBroken()
             {
-                var bad = compilation.GetDiagnostics()
-                    .Where(d => d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree?.FilePath != null &&
-                                deps.ContainsKey(d.Location.SourceTree.FilePath))
-                    .GroupBy(d => d.Location.SourceTree.FilePath, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (bad.Count == 0)
-                    break;
-                foreach (var group in bad)
+                for (var round = 0; round < 10; round++)
                 {
-                    deps.Remove(group.Key);
-                    var first = group.First();
-                    depsDropped.Add($"{DepName(group.Key)} ({first.Id} {first.GetMessage()})");
+                    if (Repaired(compilation, path => path == file || deps.ContainsKey(path), usingsDropped) is { Count: > 0 } lost)
+                    {
+                        foreach (var made in lost)
+                            if (made.FilePath == file)
+                                tree = made;
+                            else
+                                deps[made.FilePath] = made;
+                        compilation = Build();
+                    }
+                    var bad = compilation.GetDiagnostics()
+                        .Where(d => d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree?.FilePath != null &&
+                                    deps.ContainsKey(d.Location.SourceTree.FilePath))
+                        .GroupBy(d => d.Location.SourceTree.FilePath, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    if (bad.Count == 0)
+                        break;
+                    foreach (var group in bad)
+                    {
+                        deps.Remove(group.Key);
+                        var first = group.First();
+                        depsDropped.Add($"{DepName(group.Key)} ({first.Id} {first.GetMessage()})");
+                    }
+                    compilation = Build();
                 }
-                compilation = Build();
             }
+            LeaveOutBroken();
             // [SANDBOX-IO] file access of the corpus file and its repository files goes to the run's sandbox folder
             var sandboxed = new List<string>();
             foreach (var path in new[] { file }.Concat(deps.Keys.ToList()))
@@ -204,11 +226,32 @@ namespace QuantroLean.Tools.NinjaCorpus
             var model = compilation.GetSemanticModel(tree);
             var refused = CorpusCompiler.Refused(tree, model);
             // the repository files run in the same algorithm: the same refusal rules
+            var denied = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var path in deps.Keys)
             {
                 var depTree = compilation.SyntaxTrees.First(t => t.FilePath == path);
-                refused.AddRange(CorpusCompiler.Refused(depTree, compilation.GetSemanticModel(depTree))
-                    .Select(r => $"{DepName(path)}: {r}"));
+                var why = CorpusCompiler.Refused(depTree, compilation.GetSemanticModel(depTree));
+                if (why.Count > 0)
+                    denied[path] = why.Select(r => $"{DepName(path)}: {r}").ToList();
+            }
+            if (denied.Count > 0)
+            {
+                // without them, when the rest does not need them
+                var (full, all, listed) = (compilation, new Dictionary<string, SyntaxTree>(deps, deps.Comparer), depsDropped.Count);
+                foreach (var path in denied.Keys)
+                {
+                    deps.Remove(path);
+                    depsDropped.Add($"{DepName(path)} (refused: {denied[path][0]})");
+                }
+                compilation = Build();
+                LeaveOutBroken();
+                if (compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+                {
+                    (compilation, deps) = (full, all);
+                    depsDropped.RemoveRange(listed, depsDropped.Count - listed);
+                    refused.AddRange(denied.Values.SelectMany(r => r));
+                }
+                tree = compilation.SyntaxTrees.First(t => t.FilePath == file);
             }
             var errors = compilation.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
@@ -263,6 +306,7 @@ namespace QuantroLean.Tools.NinjaCorpus
                 ["stock_files"] = stock.Count,
                 ["deps"] = deps.Keys.Select(DepName).ToList(),
                 ["deps_dropped"] = depsDropped,
+                ["usings_dropped"] = usingsDropped,
                 ["clashes"] = clashLog,
                 ["sandbox_io"] = sandboxed,
                 ["framework_casts"] = casts,
@@ -270,6 +314,48 @@ namespace QuantroLean.Tools.NinjaCorpus
             };
             File.WriteAllText(reportPath, JsonSerializer.Serialize(report));
             return emitted ? 0 : 1;
+        }
+
+        /// <summary>[LOST-USING] [MOVED-TYPE] The trees of <paramref name="ours"/> without the using directives whose namespace or
+        /// type does not exist, then with the types named where they are; only those that change.</summary>
+        private static List<SyntaxTree> Repaired(CSharpCompilation compilation, Func<string, bool> ours, List<string> dropped)
+        {
+            var made = new List<SyntaxTree>();
+            foreach (var group in compilation.GetDiagnostics()
+                .Where(d => d.Severity == DiagnosticSeverity.Error && (d.Id == "CS0234" || d.Id == "CS0246")
+                            && d.Location.SourceTree?.FilePath != null && ours(d.Location.SourceTree.FilePath))
+                .GroupBy(d => d.Location.SourceTree))
+            {
+                var root = group.Key.GetRoot();
+                var lost = group.Select(d => root.FindNode(d.Location.SourceSpan).FirstAncestorOrSelf<UsingDirectiveSyntax>())
+                    .Where(u => u != null).Distinct().ToList();
+                if (lost.Count == 0)
+                {
+                    // the whole name around the part that is missing: Indicators.Old.Name with Old gone
+                    var names = group.Select(d => root.FindNode(d.Location.SourceSpan).AncestorsAndSelf().TakeWhile(n => n is NameSyntax)
+                            .OfType<QualifiedNameSyntax>().LastOrDefault())
+                        .Where(q => q != null).Distinct()
+                        .Select(q => (Old: q, New: Declared(compilation, q.Right.Identifier.ValueText, ours)))
+                        .Where(q => q.New != null).ToDictionary(q => (SyntaxNode)q.Old, q => q.New);
+                    if (names.Count > 0)
+                        made.Add(group.Key.WithRootAndOptions(root.ReplaceNodes(names.Keys, (old, _) => SyntaxFactory.ParseTypeName(names[old])
+                            .WithTriviaFrom(old)), group.Key.Options));
+                    continue;
+                }
+                dropped.AddRange(lost.Select(u => Path.GetFileName(group.Key.FilePath) + ": " + u.WithoutTrivia()));
+                made.Add(group.Key.WithRootAndOptions(root.RemoveNodes(lost, SyntaxRemoveOptions.KeepExteriorTrivia
+                    | SyntaxRemoveOptions.KeepDirectives | SyntaxRemoveOptions.KeepEndOfLine), group.Key.Options));
+            }
+            return made;
+        }
+
+        /// <summary>The full name of the one type of this name the trees of <paramref name="ours"/> declare; null when there is none
+        /// or more than one.</summary>
+        private static string Declared(CSharpCompilation compilation, string name, Func<string, bool> ours)
+        {
+            var types = compilation.GetSymbolsWithName(name, SymbolFilter.Type).OfType<INamedTypeSymbol>()
+                .Where(t => t.DeclaringSyntaxReferences.Any(r => ours(r.SyntaxTree.FilePath))).ToList();
+            return types.Count == 1 ? types[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : null;
         }
 
         private static CSharpCompilation Compile(string output, IEnumerable<SyntaxTree> trees, List<MetadataReference> references) =>

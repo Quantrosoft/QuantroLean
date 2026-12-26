@@ -142,6 +142,8 @@ namespace SharpDX.Direct2D1
    {
       public LinearGradientBrush(RenderTarget rt, LinearGradientBrushProperties props,
                                  GradientStopCollection stops) { }
+      public SharpDX.Vector2 StartPoint { get; set; }
+      public SharpDX.Vector2 EndPoint { get; set; }
       public void Dispose() { }
    }
 }
@@ -153,6 +155,7 @@ namespace NinjaTrader.Gui.Chart
    public class BarsProperties
    {
       public ChartExecutionStyle PlotExecutions { get; set; } = ChartExecutionStyle.TextAndMarker;
+      public NinjaTrader.NinjaScript.ChartStyles.ChartStyle ChartStyle { get; set; } = new NinjaTrader.NinjaScript.ChartStyles.ChartStyle();
    }
 
    public partial class ChartBars

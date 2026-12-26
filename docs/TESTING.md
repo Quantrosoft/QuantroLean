@@ -738,7 +738,15 @@ refusal rules as for Lean files apply. `--deps <folder>` (run_nt8.py: `<folder>/
 with a type or member that is already there (in the shim, a stock file or another repository file - a repository's
 stub of the platform's types, for example) is left out before any stock file; a stock file goes only when the corpus
 file itself has its own copy of its type [STOCK-BEFORE-DEPS]. `clashes` in the compile report lists the first
-duplicates of every round. When `NinjaCorpus compile` ends without writing its report, run_nt8.py keeps the tool's exit
+duplicates of every round. Before a file counts as broken, two things its author's PC would have hidden are put right: a
+using directive of a namespace no file declares goes (`usings_dropped`, [LOST-USING]), and a type named with a namespace it
+is no longer in is read as the one type of that name the files declare [MOVED-TYPE]. A repository file that is refused
+(it opens an address, for example) is left out too when the strategy compiles without it; else the strategy is refused.
+Of the XML classes only the members that open an address count for that, not `LoadXml` or `Parse` of a text [XML-TEXT].
+Test: `python tests/NinjaCompile/test_ninja_compile.py`. The shim's own files `MoreSurface.cs` (members of the platform that
+one indicator in a repository needs to compile, [MORE-SURFACE]) and `OrderFlowVwap.cs` (the session VWAP with its bands,
+written from its definition, not measured against the platform, [ORDER-FLOW-VWAP]) are checked by hand calculation in
+`tests/BarStreamFormingTest`. When `NinjaCorpus compile` ends without writing its report, run_nt8.py keeps the tool's exit
 code and the end of its output in the error message [COMPILE-NO-REPORT] (in one corpus run two files failed this way
 once and compiled on a rerun with the same build; the run had kept no cause). run_nt8.py runs every strategy as the platform does: `book-managed-trades` (its
 SystemPerformance holds its managed trades too, [BOOK-MANAGED-TRADES]), `exit-on-session-close` (a strategy with

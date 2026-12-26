@@ -455,8 +455,10 @@ namespace NinjaTrader.Cbi
          return Math.Abs(ticks) < 1e15 ? (double)((decimal)ticks * (decimal)tick) : ticks * tick;
       }
 
-      public string FormatPrice(double price)
+      /// <summary>The platform's signature (reflection): rounded to the tick size unless told otherwise.</summary>
+      public string FormatPrice(double price, bool round = true)
       {
+         if (round) price = RoundToTickSize(price);
          int decimals = 0;
          double t = TickSize;
          while (decimals < 10 && Math.Abs(t - Math.Round(t)) > 1e-9) { t *= 10; decimals++; }

@@ -63,7 +63,7 @@ namespace NinjaTrader.NinjaScript
       OutputTab2,
    }
 
-   public abstract partial class NinjaScriptBase
+   public abstract partial class NinjaScriptBase : NinjaScript
    {
       // Wired by ShimRuntime when the strategy is hosted.
       internal QuantroLean.NinjaShim.ShimRuntime _runtime;
@@ -203,7 +203,7 @@ namespace NinjaTrader.NinjaScript
       /// (string format, params object[] args) every Print of a string went through string.Format: a text with a
       /// brace threw and the strategy was disabled (corpus file 2c1c12da498e, 0 trades).</summary>
       public void Print(object msg) => _runtime?.Print(this, msg?.ToString() ?? "");
-      public void Log(string msg, NinjaTrader.Cbi.LogLevel level = NinjaTrader.Cbi.LogLevel.Information) =>
+      public new void Log(string msg, NinjaTrader.Cbi.LogLevel level = NinjaTrader.Cbi.LogLevel.Information) =>
          _runtime?.Log(this, msg, level);
       public void ClearOutputWindow() { /* no-op */ }
       /// <summary>The platform's signature (reflection: to, subject, text). A backtest here sends no mail.</summary>
@@ -260,8 +260,7 @@ namespace NinjaTrader.NinjaScript
       protected void AddLine(System.Windows.Media.Brush brush, double value, string name)
          => Lines.Add(new Indicators.Line { Brush = brush, Value = value, Name = name ?? "" });
       protected void AddLine(NinjaTrader.Gui.Stroke stroke, double value, string name)
-         => Lines.Add(new Indicators.Line
-            { Stroke = stroke, Brush = stroke?.Brush, Value = value, Name = name ?? "" });
+         => Lines.Add(new Indicators.Line(stroke) { Stroke = stroke, Value = value, Name = name ?? "" });
 
       // ---- Misc -----------------------------------------------------------
       public DateTime Now => _runtime?.Now ?? DateTime.MinValue;
@@ -378,6 +377,8 @@ namespace NinjaTrader.NinjaScript
       /// <summary>The platform's form with an absolute bar index (a member of its ISeries&lt;T&gt;, by reflection);
       /// a series without its own keeps the bars-ago test of that slot.</summary>
       bool IsValidDataPointAt(int barIndex) => barIndex >= 0 && barIndex < Count && IsValidDataPoint(Count - 1 - barIndex);
+      /// <summary>The value at an absolute bar index (a member of the platform's ISeries&lt;T&gt;, by reflection).</summary>
+      T GetValueAt(int barIndex) => this[Count - 1 - barIndex];
    }
 
    // Indexable wrapper for the per-bars-stream series accessors (Closes,
@@ -431,7 +432,11 @@ namespace NinjaTrader.NinjaScript
    // duplicate here in NinjaTrader.NinjaScript would create CS0104 ambiguity
    // with linked indicator source that does `using NinjaTrader.Gui;`.
 
-   public enum PlotStyle { Line, Dot, Bar, Hash, Square, TriangleDown, TriangleUp, HLine, Cross, Block }
+   /// <summary>The platform's members with the platform's numbers.</summary>
+   public enum PlotStyle
+   {
+      Bar, Block, Cross, Dot, Hash, HLine, Line, Square, TriangleDown, TriangleLeft, TriangleRight, TriangleUp, PriceBox
+   }
 
    public enum SerieDataType { OHLC, BidAsk }
    public enum SubplotPriority { Low, Medium, High }

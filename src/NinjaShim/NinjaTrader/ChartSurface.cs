@@ -37,9 +37,9 @@ namespace NinjaTrader.NinjaScript
       // the platform's background colouring (reflection: BackBrushes and BackBrushesAll are BrushSeries, BackBrushAll a
       // Brush, on NinjaScriptBase); a backtest draws nothing
       private BrushSeries _backBrushes;
-      public BrushSeries BackBrushes => _backBrushes ?? (_backBrushes = new BrushSeries());
+      public BrushSeries BackBrushes { get => _backBrushes ?? (_backBrushes = new BrushSeries()); set => _backBrushes = value; }
       private BrushSeries _backBrushesAll;
-      public BrushSeries BackBrushesAll => _backBrushesAll ?? (_backBrushesAll = new BrushSeries());
+      public BrushSeries BackBrushesAll { get => _backBrushesAll ?? (_backBrushesAll = new BrushSeries()); set => _backBrushesAll = value; }
       public System.Windows.Media.Brush BackBrushAll { get; set; }
 
       private BrushSeries[] _plotBrushes;

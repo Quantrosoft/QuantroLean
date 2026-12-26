@@ -180,6 +180,100 @@ internal static class Program
               close.Select(c => (c.Bar, c.Day)).SequenceEqual(new[] { (0, true), (1, false), (2, true) }));
     }
 
+    // [ORDER-FLOW-VWAP] Notes each closed bar with the two VWAPs of the strategy: on the series' own hours and on named ones.
+    private sealed class Vwaps : Strategy
+    {
+        internal readonly List<(DateTime Utc, double Typical, double Volume, double[] Own, double Named, double Absolute)> Bars5 = new();
+        private NinjaTrader.NinjaScript.Indicators.OrderFlowVWAP _own, _named;
+        protected override void OnStateChange()
+        {
+            if (State != State.DataLoaded) return;
+            _own = OrderFlowVWAP(NinjaTrader.NinjaScript.Indicators.VWAPResolution.Standard, Bars.TradingHours,
+                                 NinjaTrader.NinjaScript.Indicators.VWAPStandardDeviations.Two, 1, 2, 0);
+            _named = OrderFlowVWAP(Close, NinjaTrader.NinjaScript.Indicators.VWAPResolution.Standard, TradingHours.Get("US Equities RTH"),
+                                   NinjaTrader.NinjaScript.Indicators.VWAPStandardDeviations.None, 1, 2, 3);
+        }
+        protected override void OnBarUpdate()
+        {
+            ISeries<double> close = Close;
+            Bars5.Add((Time[0], (High[0] + Low[0] + Close[0]) / 3, Volume[0],
+                       new[] { _own.VWAP[0], _own.StdDev1Upper[0], _own.StdDev1Lower[0], _own.StdDev2Upper[0], _own.StdDev2Lower[0] },
+                       _named.VWAP[0], close.GetValueAt(CurrentBar)));
+        }
+    }
+
+    private static void MoreSurfaceCases()
+    {
+        // two sessions, 18:00 to 17:00 New York, with bars before, in and after the regular hours of the stock market
+        var ticks = new List<(DateTime At, double Px)>();
+        double px = 100;
+        foreach (var day in new[] { 8, 9 })
+            foreach (var (hour, minute) in new[] { (18, 1), (18, 3), (18, 7), (21, 12), (33, 28), (33, 31), (33, 36), (35, 2), (39, 58), (40, 6), (40, 40) })
+                ticks.Add((Ny(day, 0, 0).AddHours(hour).AddMinutes(minute), px += (hour + minute) % 5 - 1.6));
+        ticks.Add((Ny(10, 18, 30), px));
+        var run = new ShimRuntime { SessionEndTimeZone = NewYork, SessionEndMinuteOfDay = 17 * 60, WriteLine = _ => { } };
+        var bot = new Vwaps();
+        run.Host(bot);
+        run.DriveLifecycle(bot, State.SetDefaults);
+        bot.BarsRequiredToTrade = 0;
+        run.AttachPrimaryBars(Series(BarsPeriodType.Minute, 5, 18 * 60, 17 * 60), TimeSpan.FromMinutes(5));
+        foreach (var s in new[] { State.Configure, State.DataLoaded, State.Historical, State.Transition, State.Realtime })
+            run.DriveLifecycle(bot, s);
+        foreach (var (at, p) in ticks)
+            run.PumpTick(new ShimTick { Ts = at, Price = p, Bid = p, Ask = p, Volume = 1 + (int)(p % 3) });
+        // the same sums by hand: a session is the New York date six hours on, the regular one 09:30 to 16:00
+        bool own = bot.Bars5.Count > 12, named = own, bands = own;
+        double v = 0, pv = 0, ppv = 0, rv = 0, rpv = 0, last = double.NaN;
+        DateTime session = default, regular = default;
+        foreach (var b in bot.Bars5)
+        {
+            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(b.Utc, DateTimeKind.Utc), NewYork);
+            if (local.AddHours(6).AddTicks(-1).Date != session) (session, v, pv, ppv) = (local.AddHours(6).AddTicks(-1).Date, 0, 0, 0);
+            (v, pv, ppv) = (v + b.Volume, pv + b.Volume * b.Typical, ppv + b.Volume * b.Typical * b.Typical);
+            double mean = pv / v, sd = Math.Sqrt(Math.Max(0, ppv / v - mean * mean));
+            own &= Math.Abs(b.Own[0] - mean) < 1e-9;
+            bands &= new[] { mean + sd, mean - sd, mean + 2 * sd, mean - 2 * sd }.Zip(b.Own.Skip(1), (a, c) => Math.Abs(a - c) < 1e-6).All(ok => ok);
+            if (local.TimeOfDay > new TimeSpan(9, 30, 0) && local.TimeOfDay <= new TimeSpan(16, 0, 0))
+            {
+                if (local.Date != regular) (regular, rv, rpv) = (local.Date, 0, 0);
+                (rv, rpv) = (rv + b.Volume, rpv + b.Volume * b.Typical);
+                last = rpv / rv;
+                named &= Math.Abs(b.Named - last) < 1e-9;
+            }
+            else if (!double.IsNaN(last))
+                named &= Math.Abs(b.Named - last) < 1e-9;
+        }
+        Check($"session VWAP: every one of {bot.Bars5.Count} bars as computed by hand, new at 18:00", own);
+        Check("session VWAP: the bands are the volume-weighted deviations", bands);
+        Check("session VWAP on US Equities RTH: only its bars count, the others repeat the last value", named);
+        Check("a series at an absolute bar index", bot.Bars5.Count > 0 && bot.Bars5.Select((b, i) => b.Absolute == bot.Close.GetValueAt(i)).All(ok => ok));
+
+        var sessions = new SessionIterator { Bars = Series(BarsPeriodType.Minute, 1, 18 * 60, 17 * 60) };
+        Check("in session: a time in the pause is not, the first moment of the session is",
+              !sessions.IsInSession(Ny(9, 17, 30), false, true) && sessions.IsInSession(Ny(9, 18, 0), false, true)
+              && !sessions.IsInSession(Ny(9, 17, 0), false, true));
+        Check("in session: the stamp of the last bar is, the stamp of the session's begin is not",
+              sessions.IsInSession(Ny(9, 17, 0), true, true) && !sessions.IsInSession(Ny(9, 18, 0), true, true)
+              && sessions.IsInSession(Ny(9, 18, 1), true, true));
+        bool refused = false;
+        try { TradingHours.Get("No such hours"); } catch (NotSupportedException) { refused = true; }
+        Check("named hours: an unknown template stops", refused);
+
+        var master = new NinjaTrader.Cbi.MasterInstrument { TickSize = 0.25 };
+        Check("FormatPrice rounds to the tick size unless told otherwise",
+              master.FormatPrice(100.13) == "100.25" && master.FormatPrice(100.13, false) == "100.13");
+        Check("names of the order types", new NinjaTrader.Cbi.Order { OrderType = NinjaTrader.Cbi.OrderType.StopMarket }.OrderTypeString == "Stop Market"
+              && new NinjaTrader.Cbi.Order { OrderType = NinjaTrader.Cbi.OrderType.StopLimit }.OrderTypeString == "Stop Limit"
+              && new NinjaTrader.Cbi.Order { OrderType = NinjaTrader.Cbi.OrderType.Market }.OrderTypeString == "Market");
+        Check("plot styles carry the platform's numbers", (int)PlotStyle.Bar == 0 && (int)PlotStyle.Line == 6 && (int)PlotStyle.PriceBox == 12);
+        Check("without a market replay the data connection is not connected",
+              new NinjaTrader.Cbi.Instrument().GetMarketDataConnection().PriceStatus == NinjaTrader.Cbi.ConnectionStatus.Disconnected);
+        var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var back = (Dictionary<string, object>)json.DeserializeObject(json.Serialize(new { side = "long", lots = 2, levels = new[] { 1.5, 2 } }));
+        Check("the .NET Framework's JSON class writes and reads",
+              (string)back["side"] == "long" && (int)back["lots"] == 2 && ((object[])back["levels"]).Length == 2);
+    }
+
     private static int Main()
     {
         var t0 = new DateTime(2013, 10, 7, 14, 0, 30, DateTimeKind.Utc);   // minute 0
@@ -229,6 +323,7 @@ internal static class Program
 
         SessionBarCases();
         TickCalculationCases();
+        MoreSurfaceCases();
 
         Console.WriteLine(_fail == 0 ? "SUMMARY: all forming-bar checks passed" : "SUMMARY: " + _fail + " check(s) FAILED");
         return _fail == 0 ? 0 : 1;

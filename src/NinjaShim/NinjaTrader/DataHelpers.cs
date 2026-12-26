@@ -66,7 +66,11 @@ namespace NinjaTrader.Data
 
       // [NO-UTC-DEFAULT] was `Bars?.TradingHours ?? _fallback` with a static `new TradingHours()`
       // (zone UTC, minute 0) - a series without hours now stops at its first session boundary.
-      private TradingHours Th => Bars?.TradingHours ?? throw new InvalidOperationException(
+      private readonly TradingHours _hours;
+      /// <summary>The sessions of other hours than the series' own, read with the series' bar times.</summary>
+      internal SessionIterator(Bars bars, TradingHours hours) { Bars = bars; _hours = hours; }
+
+      private TradingHours Th => _hours ?? Bars?.TradingHours ?? throw new InvalidOperationException(
          "[SHIM] SessionIterator: no Bars / Bars.TradingHours - the session boundary needs the exchange's local "
        + "zone and session end (ShimRuntime.NewSessionTradingHours). No fallback to UTC.");
 
@@ -83,6 +87,19 @@ namespace NinjaTrader.Data
          => _endUtc == default || (includesEndTime && Bars?.TradingHours?.SessionBeginMinuteOfDay != null
             ? FromScriptTime(time) > _endUtc       // [SESSION-BARS] a bar stamped at the end closes the session
             : FromScriptTime(time) >= _endUtc);
+
+      /// <summary>[IN-SESSION] Does the time lie in a session of the series' trading hours? With
+      /// <paramref name="includesEndTimeStamp"/> it is the stamp of a finished bar: the session's end counts, its begin
+      /// does not. Hours that only know the session's end run without a pause. The held window stays as it is.</summary>
+      public bool IsInSession(DateTime timeLocal, bool includesEndTimeStamp, bool isIntraDay)
+      {
+         if (!isIntraDay) throw new NotSupportedException(
+            "[SHIM] SessionIterator.IsInSession for daily bars is not modelled. No fallback.");
+         if (!Th.SessionBeginMinuteOfDay.HasValue) return true;
+         var utc = FromScriptTime(timeLocal);
+         var (begin, end) = SessionOfUtc(includesEndTimeStamp ? utc.AddTicks(-1) : utc);
+         return includesEndTimeStamp ? utc > begin && utc <= end : utc >= begin && utc < end;
+      }
 
       /// <summary>Sets the window to the session that contains <paramref name="time"/>:
       /// [last boundary <= time, next boundary > time). Returns bool as the platform's method does (its signature,
@@ -185,6 +202,29 @@ namespace NinjaTrader.Data
    public partial class TradingHours
    {
       public string Name { get; set; } = "Default";
+      private static TradingHours Named(string name, string zone, int begin, int end) => new TradingHours
+      {
+         Name = name, SessionEndTimeZone = TimeZoneInfo.FindSystemTimeZoneById(zone),
+         SessionBeginMinuteOfDay = begin / 100 * 60 + begin % 100, SessionEndMinuteOfDay = end / 100 * 60 + end % 100,
+      };
+
+      // the daily session of the platform's templates of these names (their zone, begin and end; no holidays)
+      private static readonly TradingHours[] Templates =
+      {
+         Named("Default 24 x 7", "Eastern Standard Time", 0, 0), Named("Default 24 x 5", "Eastern Standard Time", 0, 0),
+         Named("CME US Index Futures ETH", "Central Standard Time", 1700, 1600), Named("CME US Index Futures RTH", "Central Standard Time", 830, 1600),
+         Named("CBOE US Index Futures RTH", "Central Standard Time", 830, 1515), Named("CME FX Futures ETH", "Central Standard Time", 1700, 1600),
+         Named("Nymex Metals - Energy ETH", "Eastern Standard Time", 1800, 1700), Named("US Equities ETH", "Eastern Standard Time", 800, 2000),
+         Named("US Equities RTH", "Eastern Standard Time", 930, 1600),
+      };
+
+      /// <summary>[NAMED-HOURS] The hours of a template by name (the platform's static method).</summary>
+      public static TradingHours Get(string name) => System.Linq.Enumerable.FirstOrDefault(Templates, t => t.Name == name)
+         ?? throw new NotSupportedException($"[SHIM] TradingHours.Get(\"{name}\"): this template is not in the shim. No fallback.");
+      public static TradingHours String2TradingHours(string name) => Get(name);
+
+      /// <summary>The platform's mark for "the hours of the data series", passed to indicators.</summary>
+      public static TradingHours UseDataSeriesSettingsInstance { get; } = new TradingHours { Name = "<Use data series settings>" };
       // [NO-UTC-DEFAULT] No default zone any more (it was UTC): every series ShimRuntime attaches gets it
       // (NewSessionTradingHours); one without it stops at its first session boundary (SessionIterator.Zone).
       public TimeZoneInfo SessionEndTimeZone   { get; set; }

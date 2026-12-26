@@ -371,6 +371,9 @@ namespace NinjaTrader.Cbi
       public long Id { get; } = System.Threading.Interlocked.Increment(ref _nextId);
       public bool IsLong   => OrderAction == OrderAction.Buy || OrderAction == OrderAction.BuyToCover;
       public bool IsShort  => OrderAction == OrderAction.Sell || OrderAction == OrderAction.SellShort;
+      /// <summary>The platform's name of the order type (its text table).</summary>
+      public string OrderTypeString => OrderType == OrderType.Stop || OrderType == OrderType.StopMarket ? "Stop Market"
+         : OrderType == OrderType.StopLimit ? "Stop Limit" : OrderType.ToString();
       public bool IsMarket => OrderType   == OrderType.Market;
       public bool IsLimit  => OrderType   == OrderType.Limit;
       public bool IsStop   => OrderType   == OrderType.Stop;

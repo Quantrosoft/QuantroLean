@@ -336,10 +336,12 @@ namespace NinjaTrader.NinjaScript.Indicators
       private bool _formingSlot;
    }
 
-   public class Line
+   /// <summary>On the platform a line is a Stroke (brush, dash style, width) with a value and a name.</summary>
+   public class Line : NinjaTrader.Gui.Stroke
    {
+      public Line() { }
+      public Line(NinjaTrader.Gui.Stroke stroke) : base(stroke) { }
       public double Value { get; set; }
-      public System.Windows.Media.Brush Brush { get; set; }
       public string Name { get; set; }
       public NinjaTrader.Gui.Stroke Stroke { get; set; }
    }
@@ -349,7 +351,7 @@ namespace NinjaTrader.NinjaScript.Indicators
       public double Value { get; set; }
       public System.Windows.Media.Brush Brush { get; set; }
       public string Name { get; set; }
-      public NinjaTrader.NinjaScript.PlotStyle PlotStyle { get; set; }
+      public NinjaTrader.NinjaScript.PlotStyle PlotStyle { get; set; } = NinjaTrader.NinjaScript.PlotStyle.Line;
       public int Width { get; set; } = 1;
       public SharpDX.Direct2D1.Brush BrushDX { get; set; }
       public SharpDX.Direct2D1.StrokeStyle StrokeStyle { get; set; }

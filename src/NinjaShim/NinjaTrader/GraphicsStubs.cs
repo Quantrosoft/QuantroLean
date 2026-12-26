@@ -124,6 +124,7 @@ namespace NinjaTrader.Gui.Chart
       public DateTime GetTimeByX(double x) => DateTime.MinValue;
       public int GetSlotIndexByX(double x) => 0;
       public int GetBarPaintWidth(NinjaTrader.Gui.Chart.ChartBars bars) => 1;
+      public double BarWidth { get; set; } = 1;
       public List<NinjaTrader.Gui.Chart.ChartPanel> ChartPanels { get; } = new List<ChartPanel>();
 
       public DateTime FirstTimePainted { get; set; }
@@ -226,9 +227,9 @@ namespace SharpDX.Direct2D1
       public AntialiasMode AntialiasMode { get; set; }
       public void DrawLine(SharpDX.Vector2 from, SharpDX.Vector2 to, Brush brush, float strokeWidth) { }
       public void DrawLine(SharpDX.Vector2 from, SharpDX.Vector2 to, Brush brush, float strokeWidth, StrokeStyle ss) { }
-      public void DrawRectangle(SharpDX.RectangleF r, Brush brush, float strokeWidth) { }
+      public void DrawRectangle(SharpDX.RectangleF r, Brush brush, float strokeWidth = 1, StrokeStyle style = null) { }
       public void FillRectangle(SharpDX.RectangleF r, Brush brush) { }
-      public void DrawEllipse(object e, Brush brush, float strokeWidth) { }
+      public void DrawEllipse(object e, Brush brush, float strokeWidth = 1, StrokeStyle style = null) { }
       public void FillEllipse(object e, Brush brush) { }
       public void DrawText(string text, DirectWrite.TextFormat fmt, SharpDX.RectangleF rect, Brush brush) { }
       public void DrawTextLayout(SharpDX.Vector2 origin, DirectWrite.TextLayout layout, Brush brush) { }
@@ -313,7 +314,7 @@ namespace SharpDX.DirectWrite
       public void Dispose() { }
    }
 
-   public class TextLayout
+   public class TextLayout : System.IDisposable
    {
       public TextLayout() { }
       public TextLayout(Factory f, string text, TextFormat fmt, float maxWidth, float maxHeight) { }

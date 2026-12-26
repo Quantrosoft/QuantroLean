@@ -235,13 +235,17 @@ namespace QuantroLean.NinjaHost
             var playback = NinjaTrader.Data.PlaybackConnectionInfo.Replay();   // [CONNECT-OPTIONS]
             playback.NowSource = () => _runtime.ScriptNow;
             _strategy.Connection.PlaybackConnection = playback;
+            NinjaTrader.Cbi.Instrument.HostConnection = playback;             // [DATA-CONNECTION]
             _strategy.Account.Connection = playback;
          }
          else
+         {
+            NinjaTrader.Cbi.Instrument.HostConnection = null;
             _strategy.Account.Connection = new NinjaTrader.Data.PlaybackConnectionInfo
             {
                Status = algorithm.LiveMode ? NinjaTrader.Cbi.ConnectionStatus.Connected : NinjaTrader.Cbi.ConnectionStatus.Disconnected,
             };
+         }
          // NinjaTrader's accounts always carry a name (the Strategy Analyzer's is "Backtest", Market Replay's
          // "Playback101"); strategies read it, e.g. Account.Name.ToLower(), and a null name throws there.
          if (string.IsNullOrEmpty(_strategy.Account.Name))

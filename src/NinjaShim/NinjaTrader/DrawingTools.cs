@@ -53,7 +53,7 @@ namespace NinjaTrader.NinjaScript.DrawingTools
       public int DrawnOnBar { get; set; }
    }
 
-   public class DrawingTool : IDrawingTool
+   public class DrawingTool : NinjaTrader.NinjaScript.NinjaScript, IDrawingTool
    {
       public string Tag { get; set; }
       public string Id { get; set; }
@@ -61,6 +61,8 @@ namespace NinjaTrader.NinjaScript.DrawingTools
       public bool IsGlobalDrawingTool { get; set; }
       public int PanelIndex { get; set; }
       public bool IsAutoScale { get; set; }
+      public int ZOrder { get; set; }
+      public bool IsSeparateZOrder { get; set; }
 
       // [DRAW-ANCHORS] the points of the drawing, filled from the Draw call (Draw.Place): a backtest has no user who
       // moves a drawing, so it stays where the script drew it. Lines and rectangles use start and end, single-point

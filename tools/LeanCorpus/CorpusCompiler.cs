@@ -132,6 +132,17 @@ namespace QuantroLean.Tools.LeanCorpus
         };
         /// <summary>Types that open an address written as a string: a file that names one of them keeps being refused for its
         /// URLs.</summary>
+        /// <summary>[XML-TEXT] Of these the members that open an address; the rest (LoadXml, Parse, the nodes) reads a text the
+        /// program already has, and .NET resolves nothing the text names.</summary>
+        private static readonly HashSet<string> s_xmlTexts = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "System.Xml.XmlDocument", "System.Xml.Linq.XDocument", "System.Xml.Linq.XElement",
+        };
+        private static readonly HashSet<string> s_xmlOpens = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Load", "LoadAsync", "XmlResolver", "CreateDocumentType", "ReadNode", "Schemas",
+        };
+
         private static readonly HashSet<string> s_urlReaders = new HashSet<string>(StringComparer.Ordinal)
         {
             "System.Xml.XmlDocument", "System.Xml.XmlReader", "System.Xml.XmlTextReader", "System.Xml.XmlUrlResolver",
@@ -581,8 +592,11 @@ namespace QuantroLean.Tools.LeanCorpus
                 var symbol = model.GetSymbolInfo(node).Symbol ?? model.GetSymbolInfo(node).CandidateSymbols.FirstOrDefault();
                 if (symbol == null)
                     continue;
-                opensUrls |= (symbol as ITypeSymbol ?? symbol.ContainingType) is { } used
-                             && s_urlReaders.Contains(used.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", ""));
+                if ((symbol as ITypeSymbol ?? symbol.ContainingType) is { } used)
+                {
+                    var name = used.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+                    opensUrls |= s_urlReaders.Contains(name) && (!s_xmlTexts.Contains(name) || s_xmlOpens.Contains(symbol.Name));
+                }
                 var denied = Denied(symbol);
                 if (denied != null && !InUnusedUsing(node))
                     found.Add($"{line}: {denied}");
