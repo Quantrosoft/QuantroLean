@@ -56,6 +56,38 @@ namespace PowerLanguage.Strategy
          if (Bars.Time[0].Day == 3 && Bars.Time[0].Minute == 38) _sell.Send();
       }
    }
+
+   // orders at levels between two prices of a grid of quarters
+   public sealed class Grid : SignalObject
+   {
+      private IOrderPriced _buyStop, _sellLimit, _buyLimit, _sellStop;
+      private IOrderMarket _buy;
+      public Grid(object ctx) : base(ctx) { }
+
+      protected override void Create()
+      {
+         _buyStop = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "a", EOrderAction.Buy));
+         _sellLimit = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "b", EOrderAction.Sell));
+         _buyLimit = OrderCreator.Limit(new SOrderParameters(Contracts.Default, "c", EOrderAction.Buy));
+         _sellStop = OrderCreator.Stop(new SOrderParameters(Contracts.Default, "d", EOrderAction.Sell));
+         _buy = OrderCreator.MarketNextBar(new SOrderParameters(Contracts.Default, "e", EOrderAction.Buy));
+      }
+
+      protected override void CalcBar()
+      {
+         switch (Bars.Time[0].Minute)
+         {
+            case 31: _buyStop.Send(100.3); break;
+            case 32: _sellLimit.Send(102.8); break;
+            case 33: _buyLimit.Send(102.3); break;
+            case 34: _sellStop.Send(101.7); break;
+            case 35: _buy.Send(); break;
+         }
+         CurSpecOrdersMode = ESpecOrdersMode.PerContract;
+         if (Bars.Time[0].Minute >= 35)
+            GenerateStopLossPt(0.6);
+      }
+   }
 }
 
 namespace QuantroLean.Tests.MultiChartsEngine
@@ -116,7 +148,20 @@ namespace QuantroLean.Tests.MultiChartsEngine
             .Select(x => PowerLanguage.Strategy.Probe.Numbers[new DateTime(2026, 2, x.Item1, 9, x.Item2, 0)])));
          // orders of the calculation fill at the next bar's open
          Check("fills", "1 102.25, -1 103", string.Join(", ", fills.All));
-         Console.WriteLine(_faults == 0 ? "OK: 7 checks" : _faults + " faults");
+         // [TICK-GRID] a level between two prices fills at the first price that reaches it
+         fills = new Fills();
+         engine = new McEngine(typeof(PowerLanguage.Strategy.Grid), new Dictionary<string, string>(),
+            new McSettings { PriceScale = 4, SymbolName = "ES", Output = Console.WriteLine }, fills);
+         var path = new[] { 100.0, 102, 104, 102, 100, 100, 98 };
+         for (var m = 0; m < path.Length; m++)
+         {
+            var end = new DateTime(2026, 2, 2, 9, 31, 0, DateTimeKind.Utc).AddMinutes(m);
+            engine.OnTick(end.AddSeconds(-59), m == 0 ? path[0] : path[m - 1], 1, end, end, m == path.Length - 1);
+            engine.OnTick(end.AddMilliseconds(-1), path[m], 1, end, end, m == path.Length - 1);
+            engine.CloseFormingBar();
+         }
+         Check("levels on the grid", "1 100.5, -1 103, 1 102.25, -1 101.5, 1 100, -1 99.25", string.Join(", ", fills.All));
+         Console.WriteLine(_faults == 0 ? "OK: 8 checks" : _faults + " faults");
          return _faults == 0 ? 0 : 1;
       }
    }

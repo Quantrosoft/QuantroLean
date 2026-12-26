@@ -350,8 +350,8 @@ namespace QuantroLean.MultiChartsHost
       {
          _engine.CloseFormingBar();
          Log(string.Format(CultureInfo.InvariantCulture,
-            "[MCHOST][END] bars {0}, max bars back {1}, restarts {2}, orders routed {3}, last tick {4:yyyy-MM-dd HH:mm:ss.fff}Z, strategy trades {5}",
-            _engine.BarsProcessed, _engine.MaxBarsBack, _engine.Restarts, _trades, _lastTickUtc, _engine.StrategyTrades));
+            "[MCHOST][END] bars {0}, max bars back {1}, restarts {2}, orders routed {3}, last tick {4:yyyy-MM-dd HH:mm:ss.fff}Z, strategy trades {5}, entries of size zero {6}",
+            _engine.BarsProcessed, _engine.MaxBarsBack, _engine.Restarts, _trades, _lastTickUtc, _engine.StrategyTrades, _engine.EntriesOfSizeZero));
       }
    }
 }

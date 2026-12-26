@@ -87,7 +87,7 @@ REPO = HERE.parent.parent
 DEFAULT_TOOL = REPO / "tools" / "MultiChartsCorpus" / "bin" / "Debug" / "MultiChartsCorpus.exe"
 IDLE = run_lean.IDLE
 END_LINE = re.compile(r"\[MCHOST\]\[END\] bars (\d+), max bars back (\d+), restarts (\d+), orders routed (\d+), "
-                      r".*?strategy trades (\d+)")
+                      r".*?strategy trades (\d+)(?:, entries of size zero (\d+))?")
 RERUN = re.compile(r"\[MCHOST\]\[MBB-RERUN\] max bars back (\d+)(?: data (\d+))?")
 MAX_RERUNS = 3
 
@@ -222,9 +222,9 @@ def evaluate(res: dict, cls: str, out_dir: Path, args, text: str) -> dict:
     log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
     end = END_LINE.search(log)
     if end:
-        bars, mbb, restarts, routed, trades = (int(g) for g in end.groups())
+        bars, mbb, restarts, routed, trades, empty = (int(g or 0) for g in end.groups())
         res.update(strategy_trades=trades, bars_processed=bars, max_bars_back=mbb, mbb_restarts=restarts,
-                   orders_routed=routed)
+                   orders_routed=routed, entries_of_size_zero=empty)
     return res
 
 

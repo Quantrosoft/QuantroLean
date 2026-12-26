@@ -47,7 +47,9 @@ and an engine that calculates the strategy bar by bar and decides its fills. Mul
 - **Portfolio signals** (`PortfolioSignalObject`) run as one strategy on one chart: the portfolio holds nothing else.
 - **Orders**: `MarketNextBar` fills at the next bar's open, `MarketThisBar` at the close of the calculated bar, stop /
   limit / stop-limit orders on the price path of the bar after the calculation - at their level when the path crosses
-  it, at the tick price when the bar opens beyond it. An order sent again in the same calculation replaces its earlier
+  it, at the tick price when the bar opens beyond it. A level between two prices of the symbol (an average, a percentage)
+  is moved to the first tradeable price that reaches it: up for a buy stop and a sell limit, down for the other two; the
+  special orders' levels likewise. An order sent again in the same calculation replaces its earlier
   send; an order not sent again in a calculation is cancelled.
 - **Positions**: an entry against the position closes it first; exits from all entries or one named entry
   (`OrderExit.FromAll`, `FromEntry`, `Total` first-in-first-out).

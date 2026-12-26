@@ -344,6 +344,8 @@ namespace QuantroLean.MultiChartsShim
       internal int FirstIndex { get; private set; }
       public int BarsProcessed => _bars.Count;
       public int StrategyTrades => _totalTrades;
+      /// <summary>[SIZE-ZERO] entries that were due with no contract: a size the strategy calculates from an amount of money.</summary>
+      public int EntriesOfSizeZero { get; private set; }
       public int Restarts { get; private set; }
       public CStudyControl Study => _study;
       internal IReadOnlyList<McBar> Bars => _bars;
@@ -571,6 +573,7 @@ namespace QuantroLean.MultiChartsShim
       {
          _positions.Clear();
          _current = null;
+         EntriesOfSizeZero = 0;
          _entryIds = 0;
          _closedEquity = 0;
          _grossProfit = _grossLoss = 0;
@@ -732,9 +735,26 @@ namespace QuantroLean.MultiChartsShim
          }
          if (_barIndex < 0)
             throw new InvalidOperationException("[MCSHIM] an order was sent outside CalcBar.");
+         if (order.Kind == OrderKind.Limit)
+            price = Tradeable(price, !order.IsBuy);
+         else if (order.Kind == OrderKind.Stop || order.Kind == OrderKind.StopLimit)
+            price = Tradeable(price, order.IsBuy);
+         if (order.Kind == OrderKind.StopLimit)
+            limit = Tradeable(limit, !order.IsBuy);
          // the same order object sent again in one calculation replaces its earlier Send
          _sent.RemoveAll(s => s.Order == order);
          _sent.Add(new SentOrder { Order = order, Name = name ?? order.DefaultName, Price = price, Limit = limit, Lots = lots, Seq = ++_sendSeq });
+      }
+
+      /// <summary>[TICK-GRID] The first price of the symbol's grid that reaches a level: the one above it for a buy stop and
+      /// a sell limit, the one below it for a sell stop and a buy limit. A level a strategy calculates (an average of closes,
+      /// a percentage) is seldom a price the symbol trades at.</summary>
+      private double Tradeable(double level, bool above)
+      {
+         var ticks = level * Settings.PriceScale / Settings.MinMove;
+         var near = Math.Round(ticks);
+         var on = Math.Abs(ticks - near) < 1e-5 ? near : above ? Math.Ceiling(ticks) : Math.Floor(ticks);
+         return on * Settings.MinMove / Settings.PriceScale;
       }
 
       internal SpecialOrders Special => _specSent;
@@ -907,7 +927,10 @@ namespace QuantroLean.MultiChartsShim
          var buy = s.Order.Info.Action == EOrderAction.Buy;
          var lots = LotsOf(s);
          if (lots <= 0)
+         {
+            EntriesOfSizeZero++;
             return false;
+         }
          if (_current != null && _current.Long != buy)
             ExitAll(s.Name, price, utc, barIndex);   // the entry reverses: the position closes first
          if (_current == null)
@@ -1078,12 +1101,14 @@ namespace QuantroLean.MultiChartsShim
          var entry = AvgEntryPrice;
          var bpv = Settings.BigPointValue;
          double Dist(double amount) => sp.Mode == ESpecOrdersMode.PerPosition ? amount / (lots * bpv) : amount / bpv;
-         FillCandidate Stop(string name, double level) => longPos
-            ? Level(null, level, to <= level, from > level, to, atOpen)?.Named(name)
-            : Level(null, level, to >= level, from < level, to, atOpen)?.Named(name);
-         FillCandidate Target(string name, double level) => longPos
-            ? Level(null, level, to >= level, from < level, to, atOpen)?.Named(name)
-            : Level(null, level, to <= level, from > level, to, atOpen)?.Named(name);
+         FillCandidate Reached(string name, double level, bool above)
+         {
+            level = Tradeable(level, above);
+            return (above ? Level(null, level, to >= level, from < level, to, atOpen) : Level(null, level, to <= level, from > level, to, atOpen))
+               ?.Named(name);
+         }
+         FillCandidate Stop(string name, double level) => Reached(name, level, !longPos);
+         FillCandidate Target(string name, double level) => Reached(name, level, longPos);
          var fav = double.IsNaN(_favorable) ? entry : _favorable;
          var bestGain = longPos ? fav - entry : entry - fav;   // in price per contract
          if (!double.IsNaN(sp.StopLoss))
