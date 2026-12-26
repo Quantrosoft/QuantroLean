@@ -103,6 +103,15 @@ namespace QuantroLean.AflShim
          Same("CCI(20)", typical + "m = MA(a, 20); d = 0; for (k = 0; k < 20; k++) d = d + abs(Ref(a, -k) - m) / 20; y = (a - m) / (0.015 * d);");
          Same("CCIa(H, 14)", "m = MA(H, 14); d = 0; for (k = 0; k < 14; k++) d = d + abs(Ref(H, -k) - m) / 14; y = (H - m) / (0.015 * d);");
          Same("MFI(14)", typical + "u = Sum(IIf(a > Ref(a, -1), a * V, 0), 14); w = Sum(IIf(a < Ref(a, -1), a * V, 0), 14); y = 100 - 100 / (1 + u / w);");
+         Is("GuiGetEvent(0, 1) == notifyClicked", 0);
+         Is("typeof(never)", "undefined");
+         Is("typeof(k)", "number", "k = 3;");
+         Is("typeof(k)", "array", "k = C * 2;");
+         Is("typeof(k)", "string", "k = \"a\";");
+         Is("typeof(C)", "array");
+         Is("typeof(f)", "user function", "function f(a) { return a; }");
+         Is("typeof(MA)", "function");
+         Is("IIf(typeof(HOME) == \"undefined\", 1, 2)", 1);
          Same("OscP(9, 18)", "y = 100 * (EMA(C, 9) / EMA(C, 18) - 1);");
          Same("OscV(9, 18)", "y = 100 * (EMA(V, 9) / EMA(V, 18) - 1);");
          Same("TRIX(9)", "e = EMA(EMA(EMA(C, 9), 9), 9); y = ROC(e, 1);");

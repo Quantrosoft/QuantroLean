@@ -623,6 +623,24 @@ namespace QuantroLean.AflShim
          return args.ToArray();
       }
 
+      /// <summary>typeof(name) asks what a name is without reading it, so it may be one that was never set [TYPEOF].</summary>
+      private Node TypeOf(Token t)
+      {
+         Need("(");
+         Node value;
+         string name = null;
+         if (Cur.Kind == Tok.Name && _t[_i + 1].Text == ")")
+         {
+            name = Cur.Text.ToLowerInvariant();
+            value = Variable(Cur.Text, Cur.Line);
+            _i++;
+         }
+         else
+            value = Expr();
+         Need(")");
+         return new TypeofNode { Line = t.Line, Value = value, Name = name };
+      }
+
       private Node Primary()
       {
          var t = Cur;
@@ -632,6 +650,7 @@ namespace QuantroLean.AflShim
             case Tok.Text: _i++; return new TextNode { Line = t.Line, Value = t.Text };
             case Tok.Name:
                _i++;
+               if (Is("(") && t.Text.Equals("typeof", StringComparison.OrdinalIgnoreCase)) return TypeOf(t);
                if (Take("("))
                {
                   _p.Calls.Add(t.Text.ToLowerInvariant());

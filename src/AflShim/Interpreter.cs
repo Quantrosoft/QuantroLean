@@ -247,6 +247,28 @@ namespace QuantroLean.AflShim
       }
    }
 
+   /// <summary>typeof(): "undefined" for a name that was never set, else what its value is, or that it is a function [TYPEOF].</summary>
+   internal sealed class TypeofNode : Node
+   {
+      public Node Value;
+      public string Name;        // the name alone, null for a longer expression
+
+      public override V Eval(Interp x)
+      {
+         V value;
+         if (Name != null && Value is VarNode v)
+         {
+            ref var cell = ref v.At(x);
+            if (!cell.Set)
+               return x.Program.Functions.ContainsKey(Name) ? "user function" : Library.Functions.ContainsKey(Name) ? "function" : "undefined";
+            value = cell.Value;
+         }
+         else
+            value = Value.Eval(x);
+         return value.IsArray ? "array" : value.IsText ? "string" : value.IsNumber ? "number" : "object";
+      }
+   }
+
    internal sealed class MemberNode : Node
    {
       public Node Object;
@@ -619,6 +641,9 @@ namespace QuantroLean.AflShim
          ["categoryfavorite"] = 5, ["categoryindex"] = 6, ["categorygics"] = 7, ["categoryicb"] = 8, ["sbrall"] = 1000000,
          ["atcflagresetvalues"] = 1, ["atcflagcompositegroup"] = 2, ["atcflagtimestamp"] = 4, ["atcflagenableinbacktest"] = 8,
          ["atcflagenableinexplore"] = 16, ["atcflagenableinindicator"] = 128, ["atcflagdeletevalues"] = 256, ["atcflagdefaults"] = 7,
+         // events of buttons and fields: none ever comes, GuiGetEvent() gives 0
+         ["notifyclicked"] = 1, ["notifysetfocus"] = 2, ["notifykillfocus"] = 4, ["notifyhitreturn"] = 8, ["notifyeditchange"] = 16,
+         ["notifyselchange"] = 32, ["notifymouseenter"] = 64, ["notifymouseleave"] = 128,
       };
 
       // what only draws: colours, line styles, marks, chart objects

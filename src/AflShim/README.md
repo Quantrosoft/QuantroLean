@@ -23,6 +23,7 @@ public documentation of the language; AmiBroker itself and its data are not need
 - `[NULL]` An empty value takes part in no comparison; the calculation functions start at the first value that is there.
 - A variable read before it was set stops the run with its line, as on the platform. A function the shim does not have is an
   error that names it. Nothing is approximated silently: where a construct is read the way it is meant, the run has a note.
+- `[TYPEOF]` `typeof(name)` says "undefined" for a name that was never set, and does not read it.
 - `[NOT-NEEDED]` A function of a plug-in, a database or a script gives Null when no signal, price, size, stop or option can
   depend on it - a title, a drawing, an exploration column - and stops the run when one can. The same holds for a variable
   only the plug-in sets.
