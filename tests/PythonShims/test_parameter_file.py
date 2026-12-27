@@ -112,7 +112,7 @@ def main() -> None:
         np.savez(d / "bars" / "BTCUSD_1h.npz", time=t, o=o, h=np.maximum(o, c) * 1.0005, l=np.minimum(o, c) * 0.9995, c=c, v=np.full(len(t), 100.0))
         (d / "bars" / "BTCUSD_1h.csv.json").write_text(json.dumps({"symbol": "BTCUSD", "timeframe": "1h", "source": "made up"}))
         cases = {"alone": {}, "found": {"user_data/strategies/Turns.json": FOUND}, "other": {"user_data/strategies/Turns.json": FOUND | {"strategy_name": "Turned"}},
-                 "elsewhere": {"user_data/hyperopts/Turns.json": FOUND, "user_data/limits.json": {"most": 4}}, "broken": {"user_data/strategies/Turns.json": b"{not json"}}
+                 "elsewhere": {"user_data/hyperopts/Turns.json": FOUND, "user_data/limits.json": {"most": 4}, "*best/limits.json": {"most": 9}}, "broken": {"user_data/strategies/Turns.json": b"{not json"}}
         with ThreadPoolExecutor(5) as ex:
             got = dict(zip(cases, ex.map(lambda k: run(d, k, cases[k]), cases)))
     own = "[40, 7, 30, 0.5, -0.9, False, None] {'0': 10}"

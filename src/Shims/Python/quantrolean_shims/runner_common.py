@@ -315,7 +315,8 @@ def settings_files(data: str | None, file: str, modules: str | None, shown=None)
                     places += [path[len(head):]] + [os.path.join(m, path[len(head):]) for m in roots]
                 else:
                     places += [os.path.join(m, f"_ql_up{up}", path[len(head):]) for m in roots]
-        out.append((path, body, list(dict.fromkeys(os.path.abspath(p) for p in places))))
+        places = dict.fromkeys(os.path.abspath(p) for p in places)       # a folder named "*Best" is none on Windows
+        out.append((path, body, [p for p in places if os.name != "nt" or not set(p[2:]) & set('<>:"|?*')]))
     return out
 
 
