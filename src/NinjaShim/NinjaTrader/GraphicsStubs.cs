@@ -124,7 +124,9 @@ namespace NinjaTrader.Gui.Chart
       public DateTime GetTimeByX(double x) => DateTime.MinValue;
       public int GetSlotIndexByX(double x) => 0;
       public int GetBarPaintWidth(NinjaTrader.Gui.Chart.ChartBars bars) => 1;
+#if !NT7      // an int there, in its own layer
       public double BarWidth { get; set; } = 1;
+#endif
       public List<NinjaTrader.Gui.Chart.ChartPanel> ChartPanels { get; } = new List<ChartPanel>();
 
       public DateTime FirstTimePainted { get; set; }

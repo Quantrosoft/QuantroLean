@@ -35,6 +35,9 @@ namespace NinjaTrader.NinjaScript
 {
    public abstract partial class NinjaScriptBase
    {
+      /// <summary>The vendor's license check of NinjaTrader 7 (no callback): no license server here, a no-op.</summary>
+      public void VendorLicense(string vendorName, string product, string vendorUrl, string vendorMail) { }
+
       // ---- Lifecycle ----------------------------------------------------------------------------------------------
       /// <summary>[NT7-INITIALIZE] NinjaTrader 7 calls Initialize() once at the start and OnStartUp() once after it,
       /// right before the first OnBarUpdate; OnTermination() at the end. Here: Configure, Historical, Terminated.</summary>

@@ -39,6 +39,18 @@ MARK = (HEAD + "namespace NinjaTrader.NinjaScript.Indicators.%s { public class M
 XML = ("using System.Xml; public static class News { const string Address = \"http://example.org/calendar.xml\"; public static int Of(string text) "
        "{ var d = new XmlDocument(); d.%s; return d.ChildNodes.Count; } }\n")
 
+# NinjaTrader 7: a strategy, an indicator with the region the platform writes behind it, and a copy of the platform's own base file as some repositories have
+HEAD7 = "using System; using NinjaTrader.Cbi; using NinjaTrader.Data; using NinjaTrader.Gui.Chart; using NinjaTrader.Indicator; using NinjaTrader.Strategy;\n"
+BOT7 = "namespace NinjaTrader.Strategy { public class Bot : Strategy { protected override void Initialize() { %s } protected override void OnBarUpdate() { %s } } }\n"
+MARK7 = (HEAD7 + """namespace NinjaTrader.Indicator { public class Mark : Indicator { protected override void Initialize() { Add(new Plot(System.Drawing.Color.Red, "Mark")); }
+protected override void OnBarUpdate() { Values[0].Set(High[0]); } public int Period { get; set; } } }
+namespace NinjaTrader.Indicator { public partial class Indicator : IndicatorBase { public Mark Mark(int period) { return Mark(Input, period); }
+public Mark Mark(Data.IDataSeries input, int period) { Mark made = new Mark(); made.Input = input; made.Period = period; Indicators.Add(made); made.SetUp(); return made; } } }
+namespace NinjaTrader.Strategy { public partial class Strategy : StrategyBase { public Indicator.Mark Mark(int period) { return _indicator.Mark(Input, period); } } }
+""")
+OWN7 = (HEAD7 + "namespace NinjaTrader.Strategy { public partial class Strategy : StrategyBase { private NinjaTrader.Indicator.ADX _indicator = new NinjaTrader.Indicator.ADX(); "
+        "public override int BarsRequired { get { return base.BarsRequired; } set { base.BarsRequired = value; } } } }\n")
+
 # name: (source, companions, compiles, companions left out, words of the using directives dropped)
 CASES = {
     "today": (HEAD + BOT % ("", "if (Close[0] > SMA(20)[0]) EnterLong();"), {}, True, [], []),
@@ -56,6 +68,10 @@ CASES = {
     "a companion that opens an address, needed": (HEAD + BOT % ("", "if (News.Of(\"\") > 0) EnterLong();"), {"News.cs": XML % "Load(Address)"}, False, [], []),
     "a companion that reads a text": (HEAD + BOT % ("", "if (News.Of(\"<a/>\") > 0) EnterLong();"), {"News.cs": XML % "LoadXml(text)"}, True, [], []),
     "a broken companion, not needed": (HEAD + BOT % ("", "EnterLong();"), {"Broken.cs": MARK % ("X", "NoSuchCall();")}, True, ["Broken.cs"], []),
+    "NinjaTrader 7": (HEAD7 + BOT7 % ("CalculateOnBarClose = true;", "if (Close[0] > SMA(20)[0]) EnterLong();"), {}, True, [], []),
+    "NinjaTrader 7: the platform's own base file among the companions": (
+        HEAD7 + BOT7 % ("VendorLicense(\"Vendor\", \"Bot\", \"example.org\", \"me@example.org\"); int width = ChartControl.BarWidth;", "if (Close[0] > Mark(5)[0]) EnterLong();"),
+        {"Mark.cs": MARK7, "@Strategy.cs": OWN7}, True, ["@Strategy.cs"], []),
 }
 
 
@@ -66,8 +82,9 @@ def compiled(name, folder):
     for path, text in companions.items():
         (folder / "deps" / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / "deps" / path).write_text(text, encoding="utf-8")
-    run = subprocess.run([TOOL, "compile", "--file", folder / "bot.cs", "--out", folder / "bot.dll", "--report", folder / "report.json",
-                          "--stock-cache", folder.parent / "stock.json", "--deps", folder / "deps"], capture_output=True, timeout=600)
+    old = name.startswith("NinjaTrader 7")
+    run = subprocess.run([TOOL, "compile", "--file", folder / "bot.cs", "--out", folder / "bot.dll", "--report", folder / "report.json", "--platform", "nt7" if old else "nt8",
+                          "--stock-cache", folder.parent / ("stock7.json" if old else "stock.json"), "--deps", folder / "deps"], capture_output=True, timeout=600)
     report = folder / "report.json"
     return json.loads(report.read_text(encoding="utf-8")) if report.exists() else {"crash": run.stderr.decode("utf-8", "replace")[-400:]}
 
@@ -76,10 +93,10 @@ def main():
     bad = 0
     with tempfile.TemporaryDirectory(prefix="ninja_compile_") as temp:
         names = list(CASES)
-        first = compiled(names[0], Path(temp) / "0")            # writes the stock cache the others read
+        first = [names[0], "NinjaTrader 7"]            # each writes the stock cache the others of its platform read
         with ThreadPoolExecutor(4) as pool:
-            reports = [first] + list(pool.map(lambda n: compiled(n, Path(temp) / str(names.index(n))), names[1:]))
-    for name, r in zip(names, reports):
+            reports = {n: r for part in (first, [n for n in names if n not in first]) for n, r in zip(part, pool.map(lambda n: compiled(n, Path(temp) / str(names.index(n))), part))}
+    for name, r in reports.items():
         _, _, compiles, out, usings = CASES[name]
         left = [d.split(" (")[0] for d in r.get("deps_dropped", [])]
         ok = "crash" not in r and r["compiled"] == compiles and left == out and all(any(w in u for u in r["usings_dropped"]) for w in usings) \

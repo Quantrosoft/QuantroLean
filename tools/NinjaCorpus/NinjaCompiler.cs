@@ -73,6 +73,10 @@ namespace QuantroLean.Tools.NinjaCorpus
     {
         private const string Define = "NINJASHIM_NT8_BARSTYPES";
         private static readonly string[] s_barsTypes = { "@RenkoBarsType.cs", "@TickBarsType.cs", "@RangeBarsType.cs" };
+        private static readonly HashSet<string> s_platformOwn = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "@Strategy.cs", "@Indicator.cs", "@MarketAnalyzerColumn.cs", "@Column.cs",
+        };
         private static readonly HashSet<string> s_duplicateIds = new HashSet<string>(StringComparer.Ordinal)
         {
             "CS0101", "CS0102", "CS0111", "CS0121", "CS0229", "CS0436",
@@ -120,17 +124,24 @@ namespace QuantroLean.Tools.NinjaCorpus
                     .ToDictionary(p => p, p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), options, path: p),
                         StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+            string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
+            var dropped = new List<string>();
+            var depsDropped = new List<string>();
             if (nt7)
             {
+                // [PLATFORM-OWN] a repository's copy of the platform's own base files, for which the layer stands: with it
+                // an indicator's generated region met the wrong _indicator and the author's indicators went as broken
+                foreach (var path in deps.Keys.Where(p => s_platformOwn.Contains(Path.GetFileName(p))).ToList())
+                {
+                    deps.Remove(path);
+                    depsDropped.Add(DepName(path) + " (the platform's own file)");
+                }
                 var stockTypes = Nt7Source.StockTypes(stock.Values);
                 var declared = Nt7Source.Declared(deps.Values.Append(tree));
                 tree = Nt7Source.Rewrite(tree, declared, stockTypes);
                 foreach (var path in deps.Keys.ToList())
                     deps[path] = Nt7Source.Rewrite(deps[path], declared, stockTypes);
             }
-            string DepName(string p) => Path.GetRelativePath(depsRoot ?? "", p).Replace('\\', '/');
-            var dropped = new List<string>();
-            var depsDropped = new List<string>();
             var depsErrors = new List<string>();
             CSharpCompilation Build() =>
                 ResourceLiterals(Compile(output, shim.Concat(stock.Values).Concat(deps.Values).Append(tree), references));
