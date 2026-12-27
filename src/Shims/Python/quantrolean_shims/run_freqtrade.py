@@ -23,7 +23,7 @@
   python -I -B run_freqtrade.py --file <strategy.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                                 [--bars <folder>] [--pair BTC/USDT] [--symbol BTCUSD] [--max-classes 4]
                                 [--trades] [--equity] [--max-bars 5000]
-                                [--modules <folder>] [--lookahead N] [--detail 1m [--trail-next]] [--rest]
+                                [--modules <folder>] [--data <folder>] [--lookahead N] [--detail 1m [--trail-next]] [--rest]
 
 --detail 1m: exits are checked on the 1-minute candles inside each candle of the strategy (freqtrade_engine
 [MINUTE-EXITS]; a strategy on 1m candles checks them on its own candles); --trail-next is the cautious bound: a
@@ -40,6 +40,10 @@ pair, more without a trade = the entries were refused or met an exit signal on t
 --rest: only the strategies a normal run of the file leaves out [LEFT-OUT] - the classes after the first --max-classes, and
 classes another one derives from that are whole strategies themselves
 (quantrolean_shims/leftout.py); the result's mode is "rest", its status "nothing_left" when there is none.
+
+--data <folder>: the settings files of the program's repository (runner_common.settings_files, [SETTINGS-FILES]). The one named like
+the strategy's file with .json holds what its author's optimisation found; it goes before the values in the program, as on the
+platform (freqtrade/strategy/hyper.py, [PARAMETER-FILE]): "parameters_file" names the spaces it set.
 
 --modules <folder>: <folder>/<stem of the file> holds the modules the file imports from its own repository; they
 are found after the installed packages, and what they import is answered like the file's own imports
@@ -77,6 +81,7 @@ import freqtrade.vendor.qtpylib.indicators  # noqa: E402,F401
 from freqtrade.data.dataprovider import DataProvider  # noqa: E402
 from freqtrade.enums import CandleType, RunMode  # noqa: E402
 from freqtrade.persistence import LocalTrade, PairLocks  # noqa: E402
+from freqtrade.strategy import hyper  # noqa: E402
 from freqtrade.strategy.interface import IStrategy, call_flexible  # noqa: E402
 from quantrolean_shims import sandbox  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
@@ -84,9 +89,9 @@ from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # n
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             flush_equity, install_missing_finder, own_package, preload,
-                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
-                                             user_data, utf8_output)
+                                             flush_equity, install_missing_finder, lay_settings, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, settings_files,
+                                             settings_job, source_spec, user_data, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
 
 OWN_PACKAGES = ("freqtrade", "talib", "technical", "pandas_ta", "ta", "finta", "rapidjson",
@@ -195,6 +200,8 @@ def run_class(cls, bars: BarSource, pair: str, run_dir: str, want_trades: bool) 
         PairLocks.reset_locks()
         cfg = config_for(cls, pair, tf, run_dir)
         strategy = cls(cfg)
+        if strategy._ft_params_from_file:   # [PARAMETER-FILE]
+            res["parameters_file"] = sorted(strategy._ft_params_from_file)
         tf = strategy.timeframe or tf
         res["timeframe"] = tf
         cfg["timeframe"] = tf
@@ -386,6 +393,23 @@ def lookahead_check(cls, bars: BarSource, pair: str, tf: str, run_dir: str, df: 
     return out
 
 
+def own_settings(file: str, modules: str | None, run_dir: str) -> list:
+    """the settings files of the program ([SETTINGS-FILES]), those of a folder user_data in the run's own one as well; [PARAMETER-FILE] is read here"""
+    found = settings_files(ARGS.data, file, modules)
+    beside = settings_job(ARGS.data, file).get("path", "").rpartition(".")[0] + ".json"
+    for path, body, places in found:
+        if "user_data/" in path:
+            places.append(os.path.join(run_dir, *path.rpartition("user_data/")[2].split("/")))
+        if path == beside:
+            try:
+                values = json.loads(body.decode("utf-8-sig"))
+            except ValueError:
+                continue
+            if isinstance(values, dict) and "params" in values:
+                hyper.PARAMETER_FILE.update(values)
+    return found
+
+
 def leaf_classes(mod) -> list:
     own = [c for c in vars(mod).values() if isinstance(c, type) and issubclass(c, IStrategy) and c is not IStrategy
            and c.__module__ == mod.__name__]
@@ -395,6 +419,7 @@ def leaf_classes(mod) -> list:
 
 def main():
     out = {"file": ARGS.file, "pair": ARGS.pair, "status": "error"}
+    given_file = ARGS.file
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -420,7 +445,9 @@ def main():
     prices = Prices(bars, timeframe_for(text), ARGS.max_bars)
     sys.modules["yfinance"] = yfinance_module(prices)
     sys.modules["ccxt"] = ccxt_module(prices)
+    settings = own_settings(given_file, modules, run_dir)
     sandbox.install(run_dir)
+    lay_settings(settings, out)     # [SETTINGS-FILES]
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     from freqtrade import resolvers
@@ -472,6 +499,7 @@ if __name__ == "__main__":
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+    ap.add_argument("--data", default=None)  # [SETTINGS-FILES] the repositories' settings files (runner_common.settings_files)
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
     ap.add_argument("--max-bars", type=int, default=5000)
     ap.add_argument("--lookahead", type=int, default=0)  # [LOOKAHEAD] cuts per traded class, 0 = no check

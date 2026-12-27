@@ -19,16 +19,36 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """Loading of hyperopt parameter values (`buy_params`, `sell_params`, `protection_params`, `params` of the strategy
-class) into the parameter objects, and the old import path of the parameter classes."""
+class) into the parameter objects, and the old import path of the parameter classes.
+
+[PARAMETER-FILE] The platform writes what an optimisation found to a file named like the strategy's (MyStrategy.py, MyStrategy.json)
+and takes it before the values in the program: the parameters of every space, minimal_roi, the stop loss and the trailing
+stop. PARAMETER_FILE holds the contents, set by the worker."""
 from __future__ import annotations
 
 from freqtrade.strategy.parameters import (BaseParameter, BooleanParameter, CategoricalParameter,  # noqa: F401
                                            DecimalParameter, IntParameter, NumericParameter, RealParameter)
 
 SPACES = ("buy", "sell", "protection", "enter", "exit")
+PARAMETER_FILE: dict = {}      # {"strategy_name": ..., "params": {space: {name: value}}}
+SETTINGS = ("roi", "stoploss", "trailing", "max_open_trades")      # what the file holds besides the spaces of parameters
 
 
 class HyperStrategyMixin:
+    def ft_load_params_from_file(self) -> dict:
+        """[PARAMETER-FILE] the values of the file that names this strategy; the platform's own settings among them are set here"""
+        if PARAMETER_FILE.get("strategy_name") != type(self).__name__ or not isinstance(PARAMETER_FILE.get("params"), dict):
+            return {}
+        found = {k: v for k, v in PARAMETER_FILE["params"].items() if isinstance(v, dict)}
+        if "roi" in found:
+            self.minimal_roi = dict(found["roi"])
+        if "stoploss" in found.get("stoploss", {}):
+            self.stoploss = found["stoploss"]["stoploss"]
+        for name in ("trailing_stop", "trailing_stop_positive", "trailing_stop_positive_offset", "trailing_only_offset_is_reached"):
+            if name in found.get("trailing", {}):
+                setattr(self, name, found["trailing"][name])
+        return found
+
     def ft_load_hyper_params(self, hyperopt: bool = False) -> None:
         """every BaseParameter attribute gets its space (given, or the name's prefix) and, when it may load, the value
         under its attribute name in the strategy's parameter dicts"""
@@ -42,6 +62,9 @@ class HyperStrategyMixin:
             for v in extra.values():
                 if isinstance(v, dict):
                     params.update(v)
+        for space, v in self._ft_params_from_file.items():
+            if space not in SETTINGS:
+                params.update(v)
         self.ft_buy_params, self.ft_sell_params, self.ft_protection_params = [], [], []
         seen = set()
         for cls in type(self).__mro__:

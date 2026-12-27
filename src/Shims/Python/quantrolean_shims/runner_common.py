@@ -275,18 +275,25 @@ def repo_modules(root: str | None, file: str) -> str | None:
     return None
 
 
-def settings_files(data: str | None, file: str, modules: str | None, shown=None) -> list:
-    """[SETTINGS-FILES] --data <folder>: the files a program reads its settings from: <data>/bots/<sha256 of the program>.json = {"path": the
-    program's path in its repository, "files": {path: git blob}}, <data>/blobs/<xx>/<blob>. A list of (path in the repository, bytes, the paths
-    it is laid at: the working folder, beside the program and its modules, beside the folders above it); shown(path, text): the text the run sees"""
+def settings_job(data: str | None, file: str) -> dict:
+    """[SETTINGS-FILES] what <data>/bots holds for a program: {"path": ..., "files": {path: git blob}}; empty without"""
     if not data:
-        return []
+        return {}
     with open(file, "rb") as f:
         name = hashlib.sha256(f.read()).hexdigest()
     try:
         with open(os.path.join(data, "bots", name + ".json"), encoding="utf-8") as f:
-            job = json.load(f)
+            return json.load(f)
     except OSError:
+        return {}
+
+
+def settings_files(data: str | None, file: str, modules: str | None, shown=None) -> list:
+    """[SETTINGS-FILES] --data <folder>: the files a program reads its settings from: <data>/bots/<sha256 of the program>.json = {"path": the
+    program's path in its repository, "files": {path: git blob}}, <data>/blobs/<xx>/<blob>. A list of (path in the repository, bytes, the paths
+    it is laid at: the working folder, beside the program and its modules, beside the folders above it); shown(path, text): the text the run sees"""
+    job = settings_job(data, file)
+    if not job:
         return []
     out = []
     above = job["path"].split("/")[:-1]

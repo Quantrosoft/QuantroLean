@@ -304,6 +304,9 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   [FORGOTTEN-IMPORTS] `bt`, `np`, `pd` and the like that the file uses and never imports are there (`forgotten_imports`);
   [NO-WINDOWS] `matplotlib.use("Qt5Agg")` opens nothing. The settings files of its repository come with `--data` [SETTINGS-FILES]
   (`runner_common.settings_files` names the layout of that folder; `settings` lists what was laid out).
+- [PARAMETER-FILE] A freqtrade strategy's own file of values: `MyStrategy.json` beside `MyStrategy.py`, written by an optimisation, goes before the
+  values in the program - parameters of every space, `minimal_roi`, stop loss, trailing stop - when it names the strategy (`run_freqtrade.py --data`,
+  `parameters_file` in the result). Test: `tests/PythonShims/test_parameter_file.py`.
 - [OWN-LIST] a backtrader strategy that asks a list with the names of the author's markets for a feed's place or walks along it
   (`self.stocks.index(name)`, `range(len(stocks))`) finds the names of the feeds of its run in that list (`own_list`); a list of more
   than one market gets three. Test of both: `tests/PythonShims/test_class_runs.py`.

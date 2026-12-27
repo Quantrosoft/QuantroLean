@@ -149,6 +149,7 @@ class IStrategy(HyperStrategyMixin):
                 setattr(self, new, getattr(self, old))
         if not getattr(self, "timeframe", ""):
             self.timeframe = config.get("timeframe", "5m")
+        self._ft_params_from_file = self.ft_load_params_from_file()   # [PARAMETER-FILE]
         self.ft_load_hyper_params(config.get("runmode") == RunMode.HYPEROPT)
         self._ft_informative = []
         for name in dir(type(self)):
