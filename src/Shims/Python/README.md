@@ -303,8 +303,8 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
 - [QUIET-MODULES] missing packages that only show, log or repeat something (streamlit, plotly, structlog, seaborn, tenacity,
   retrying, IPython ...) answer every use; a streamlit page runs with the values its widgets start with and with the button pressed
   that starts the run (`quantrolean_shims/quiet.py`; the result's `quiet_modules`).
-- [ONE-PROCESS] pools of processes run in the worker's own process, and [ASKED-ARGS] command line arguments a script demands are
-  filled by name (symbol, dates, time frame, cash, a price file, an output folder; `quantrolean_shims/oneprocess.py`).
+- [ONE-PROCESS] pools of processes run in the worker's own process, multiprocessing.Value and Array are plain objects there,
+  and [ASKED-ARGS] command line arguments a script demands are filled by name (symbol, dates, time frame, cash, a price file, an output folder; `quantrolean_shims/oneprocess.py`).
   Test of these five: `tests/PythonShims/test_class_runs.py`.
 - [AUTHOR-DATES] the dates by which a script cuts its data - a start and an end, a train and a test part - move onto
   the bars it gets, in proportion (`quantrolean_shims/dates.py`; the result's `dates_moved`; test:
@@ -389,7 +389,10 @@ import paths, written after the public documentation:
   `vnpy.app.cta_strategy`, `vnpy.trader.app.ctaStrategy` with its camelCase names) and of copies of vn.py under other package
   names [FORKS], on the one-minute bars of `--markets`, with vn.py's rules for limit and stop orders on bars [VNPY-FILLS],
   the exchange's local time [SESSION-TIME] and the settings the file's own backtest gives its class [OWN-SETTINGS]. A class that
-  sends no order from its bars runs once more on four ticks a minute made from them [TICKS-OF-BARS].
+  sends no order from its bars runs once more on four ticks a minute made from them [TICKS-OF-BARS], and the event engine's
+  timer strikes once a second of their time [TIMER]. A repository that carries a changed copy of vn.py keeps what it added: its
+  classes and methods beside the framework's come from its own files [KEPT-NAMES], its words for direction and status become the
+  engine's [OWN-WORDS] (`lent_methods`, `own_words`, `copies_without`, `copies_that_fail` in the result).
 - `quantrolean_shims/run_pyalgotrade.py` (`pyalgotrade_names.py`): PyAlgoTrade strategies on the bars of the instruments their
   feeds name; day orders end with the next daily bar [ONE-DAY-ORDERS], a market above 500 is handed out divided by a power of
   ten [SHARE-PRICES], a text that compares a series' None as Python 2 did runs again in that order [NONE-FIRST].

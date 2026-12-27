@@ -21,7 +21,7 @@
 """[ONE-PROCESS] The sandbox allows no new process, so what a script hands to a pool of processes runs in this one, in the order it
 is handed over: concurrent.futures.ProcessPoolExecutor, multiprocessing.Pool and multiprocessing.Process. joblib runs without
 worker processes as well (its own switch, read when it is imported). Results and their order are those of a pool; only the
-time differs.
+time differs. multiprocessing.Value and Array are plain objects: nobody shares them.
 
 [ASKED-ARGS] A script started without arguments that demands some (argparse) gets those the runner knows by name: the symbol, the
 first and the last date, the time frame, 10000 of cash, no costs, a price file named after both (pricefiles.py answers it),
@@ -41,6 +41,7 @@ import os
 import pdb
 import re
 import sys
+import threading
 
 os.environ.setdefault("JOBLIB_MULTIPROCESSING", "0")
 
@@ -148,7 +149,64 @@ class SerialProcess:
         return False
 
 
+class PlainValue:
+    """multiprocessing.Value of a simple type"""
+
+    def __init__(self, typecode, value=0, lock=True):
+        self.kind = _kind(typecode)
+        self._value, self._lock = self.kind(value), threading.RLock() if isinstance(lock, bool) or lock is None else lock
+        self.acquire, self.release = self._lock.acquire, self._lock.release
+
+    value = property(lambda self: self._value, lambda self, v: setattr(self, "_value", self.kind(v)))
+
+    def get_lock(self):
+        return self._lock
+
+    def get_obj(self):
+        return self
+
+    def __enter__(self):
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
+class PlainArray(list):
+    """multiprocessing.Array of a simple type: a length (zeros) or its first values"""
+
+    def __init__(self, typecode, size_or_initializer, *, lock=True):
+        kind = _kind(typecode)
+        super().__init__([kind(0)] * size_or_initializer if isinstance(size_or_initializer, int) else [kind(v) for v in size_or_initializer])
+        self._lock = threading.RLock()
+        self.acquire, self.release = self._lock.acquire, self._lock.release
+
+    get_lock, get_obj = PlainValue.get_lock, PlainValue.get_obj
+    __enter__, __exit__ = PlainValue.__enter__, PlainValue.__exit__
+
+
+def _kind(typecode):
+    """int, float or bool of a typecode ("i", "d") or a ctypes type (c_double, c_bool)"""
+    code = typecode if isinstance(typecode, str) else getattr(typecode, "_type_", None)
+    if code == "?":
+        return bool
+    if code in ("f", "d", "g"):
+        return float
+    if isinstance(code, str) and code in "bBhHiIlLqQ":
+        return int
+    raise TypeError(f"multiprocessing value of type {typecode!r}: only numbers are kept")
+
+
+def plain_values() -> None:
+    multiprocessing.Value = multiprocessing.RawValue = PlainValue
+    multiprocessing.Array = multiprocessing.RawArray = PlainArray
+    context = multiprocessing.context.BaseContext
+    context.Value = context.RawValue = lambda self, *args, **kwargs: PlainValue(*args, **kwargs)
+    context.Array = context.RawArray = lambda self, *args, **kwargs: PlainArray(*args, **kwargs)
+
+
 def install() -> None:
+    plain_values()
     sys.breakpointhook = pdb.set_trace = lambda *args, **kwargs: None       # nobody sits at the author's breakpoints
     multiprocessing.get_context = lambda method=None, real=multiprocessing.get_context: real("spawn" if method else None)
     concurrent.futures.ProcessPoolExecutor = concurrent.futures.process.ProcessPoolExecutor = SerialExecutor

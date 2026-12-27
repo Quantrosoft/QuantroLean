@@ -276,7 +276,7 @@ def add_libs(folder: str | None) -> bool:
     return True
 
 
-def repo_sources(folder: str | None, limit: int = 400) -> list:
+def repo_sources(folder: str | None, limit: int = 2000) -> list:
     """the texts of a repository module folder, for preload before the sandbox (nothing of them runs)"""
     texts = []
     for base, _dirs, files in os.walk(folder) if folder else ():

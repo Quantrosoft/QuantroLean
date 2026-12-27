@@ -28,10 +28,22 @@ vtConstant ... (1, with its camelCase names and Python 2's habits).
 [VNPY-FILLS] The engine's backtest on bars, as documented: a bar first meets the orders that wait - a limit order to buy
 fills when the bar's low reaches it, at the better of its price and the bar's open; a stop order to buy when the high
 reaches it, at the worse of the two; sales mirrored - then the strategy sees the bar. An order waits until it fills or is
-cancelled. A market order does not exist: strategies send limit orders through the market.
+cancelled. A market order does not exist: strategies send limit orders through the market. A stop order that is reached becomes an
+order of its own: the strategy hears of the stop, then of that order as filled, then of the trade.
+
+[TIMER] A strategy that has itself called by the event engine's timer gets one event for every second of the bars' time: 15 behind
+each of a minute's four ticks, 60 behind a bar. Other events (an account, a position) are a live gateway's and never come.
+
+[SENT-ORDERS] The dialect whose buy() takes a pair and an exchange answers with (number, order) and compares what it kept with what
+it is told later: it keeps a copy of the order as it was sent.
+[OWN-WORDS] A repository that keeps the framework's constants beside its copy of the framework (LONG = "LONG") compares orders with
+its own words: its Direction, Offset, Status and StopOrderStatus become the engine's.
+[KEPT-NAMES] What a repository's own copy of a module gives beside the framework's names comes from that copy; so do the methods its
+template has beside the framework's, when a strategy calls them.
 """
 from __future__ import annotations
 
+import __future__
 import ast
 import bisect
 import collections
@@ -41,11 +53,13 @@ import enum
 import os
 import re
 import sys
+import traceback
 import types
 
 import numpy as np
 
 from quantrolean_shims.quiet import Quiet, module
+from quantrolean_shims.readable import readable
 
 
 class Word(str):
@@ -67,6 +81,10 @@ class Text(str, enum.Enum, metaclass=_Open):
 
     def __str__(self):
         return str(self.value)
+
+    @classmethod
+    def _missing_(cls, value):      # Direction("LONG") of a copy whose words are the names
+        return cls.__members__.get(str(value))
 
 
 Direction = Text("Direction", {"LONG": "\u591a", "SHORT": "\u7a7a", "NET": "\u51c0"})
@@ -97,6 +115,9 @@ class Exchange(metaclass=_Exchanges):
 
 def _both(slot: str) -> property:
     return property(lambda self: getattr(self, slot), lambda self, v: setattr(self, slot, v))
+
+
+ORDER_TIME = property(lambda self: str(self.datetime)[:19] if self.datetime else "", lambda self, v: setattr(self, "datetime", v))      # a dialect's text
 
 
 class Data:
@@ -172,7 +193,7 @@ class OrderData(Data):
         return self.status in (Status.SUBMITTING, Status.NOTTRADED, Status.PARTTRADED)
 
     totalVolume, tradedVolume, orderID, vtOrderID, orderTime = _both("volume"), _both("traded"), _both("orderid"), _both("vt_orderid"), _both("datetime")
-    vt_order_id, order_id, order_time = _both("vt_orderid"), _both("orderid"), _both("datetime")
+    vt_order_id, order_id, order_time = _both("vt_orderid"), _both("orderid"), ORDER_TIME
 
 
 class TradeData(Data):
@@ -197,11 +218,11 @@ class StopOrder(Data):
     lock = net = False
 
     def __init__(self, **values):
-        self.vt_orderids = []
+        self.vt_orderids, self.vt_order_ids = [], []        # the numbers of the orders it became; in a dialect (number, order)
         super().__init__(**values)
 
     stopOrderID = vt_order_id = _both("stop_orderid")
-    vt_order_ids, order_time = _both("vt_orderids"), _both("datetime")
+    order_time = ORDER_TIME
 
 
 def round_to(value, target):
@@ -229,11 +250,17 @@ def _first(bar: BarData, at=None) -> BarData:
                    low_price=bar.low_price, close_price=bar.close_price, volume=bar.volume, turnover=bar.turnover, open_interest=bar.open_interest)
 
 
+def _period(interval):
+    """a copy's own word for the length of a bar"""
+    word = str(getattr(interval, "value", interval))
+    return {"1d": Interval.DAILY, "1w": Interval.WEEKLY}.get(word, word)
+
+
 class BarGenerator:
     """minute bars from ticks; bars of x minutes (x divides 60), x hours or a day from minute bars"""
 
     def __init__(self, on_bar=None, window=0, on_window_bar=None, interval=Interval.MINUTE, daily_end=None, **old):
-        self.on_bar, self.window, self.interval = on_bar or old.get("onBar"), int(window or old.get("xmin") or 0), interval
+        self.on_bar, self.window, self.interval = on_bar or old.get("onBar"), int(window or old.get("xmin") or 0), _period(interval)
         self.on_window_bar = on_window_bar or old.get("onXminBar") or old.get("onWindowBar")
         self.daily_end, self.interval_count = daily_end, 0
         self.on_day_bar = old.get("onDayBar") or old.get("on_day_bar") or old.get("on_daily_bar")     # beside the window's bars, where the date changes
@@ -365,6 +392,7 @@ class ArrayManager:
 
     updateBar = update_bar
     date = property(lambda self: np.array([x.strftime("%Y%m%d") for x in self.time_array], object))
+    datetime_array = property(lambda self: self.time_array)
 
     def get_dataframe(self):        # of a copy
         import pandas as pd
@@ -465,6 +493,7 @@ class CtaTemplate:
         self.cta_engine, self.strategy_name, self.vt_symbol = cta_engine, strategy_name, vt_symbol or getattr(cta_engine, "vt_symbol", "")
         self.inited = self.trading = False
         self.pos = 0
+        self._counted = {}
         self.symbolList = [self.vt_symbol]      # [SYMBOL-LISTS] a copy whose strategies hold a list of markets: here always the one
         self._bars = []
         self.posDict, self.eveningDict, self.uncompletedOrders = (collections.defaultdict(int) for _ in range(3))
@@ -475,7 +504,16 @@ class CtaTemplate:
 
     @property
     def exchange_info(self):        # of a dialect: the steps of price and volume
-        return {"price_tick": self.cta_engine.pricetick, "volume_tick": 1, "exchange_name": "LOCAL"}
+        return {"price_tick": self.cta_engine.pricetick, "volume_tick": 1, "exchange_name": "LOCAL", "contract_size": 1}
+
+    def get_contract(self, *args):      # of a dialect
+        return self.cta_engine.main_engine.get_contract(*args)
+
+    def update_order(self, order):      # of a dialect: the position counts from the order's message on, before the trade is told
+        new = order.traded - self._counted.get(order.vt_orderid, 0.0)
+        if new > 0 and self.cta_engine.keeps_pos:
+            self._counted[order.vt_orderid] = order.traded
+            self.pos += new if order.direction == Direction.LONG else -new
 
     @property
     def symbol(self):
@@ -584,8 +622,11 @@ class CtaTemplate:
         given = dict(zip(("price", "volume", "stop", "lock", "net"), args[lead:]))
         given.update({k: v for k, v in named.items() if k in ("price", "volume", "stop", "lock", "net")})
         names = self.send_order(direction, offset, given["price"], given["volume"], bool(given.get("stop", False)), given.get("lock", False), given.get("net", False))
+        return self._sent(names) if dialect else names
+
+    def _sent(self, names):     # [SENT-ORDERS]
         engine = self.cta_engine
-        return [(n, engine.limits.get(n) or engine.stops[n]) for n in names] if dialect else names
+        return [(n, copy.copy(engine.limits.get(n) or engine.stops[n])) for n in names]
 
     def send_order(self, *args, stop=False, lock=False, net=False, **named):
         """(direction, offset, price, volume, stop, lock, net); a copy puts (symbol, exchange) in front"""
@@ -598,7 +639,8 @@ class CtaTemplate:
         offset = given["offset"]
         if not isinstance(offset, Offset):
             offset = Offset.OPEN if str(getattr(offset, "value", offset)).upper() in ("OPEN", str(Offset.OPEN)) else Offset.CLOSE
-        return self._to_engine(direction, offset, given["price"], given["volume"], given["stop"])
+        names = self._to_engine(direction, offset, given["price"], given["volume"], given["stop"])
+        return self._sent(names) if lead == 2 else names
 
     def _to_engine(self, direction, offset, price, volume, stop):
         return self.cta_engine.send_order(self, direction, offset, price, volume, bool(stop)) if self.trading else []
@@ -742,11 +784,12 @@ class Main:
 
     def __init__(self, engine):
         self.engine = engine
+        self.event_engine = self.eventEngine = engine.event_engine
 
     def get_contract(self, *args):
         e = self.engine
         return Data(symbol=e.vt_symbol.split(".")[0], exchange=Exchange("LOCAL"), pricetick=e.pricetick, size=1, min_volume=1, name=e.vt_symbol, product=Product.FUTURES,
-                    priceTick=e.pricetick, stop_supported=False, history_data=False, net_position=False)
+                    priceTick=e.pricetick, price_tick=e.pricetick, volume_tick=1, stop_supported=False, history_data=False, net_position=False)
 
     def get_account(self, *args):
         return Data(balance=self.engine.capital, frozen=0.0, available=self.engine.capital, accountid="1", vt_accountid="1")
@@ -759,6 +802,31 @@ class Main:
         return Quiet(name)
 
 
+class Events:
+    """[TIMER] the event engine: who asked for the timer"""
+
+    def __init__(self):
+        self.timers = []
+
+    def register(self, kind, handler):
+        if str(kind).startswith("eTimer") and handler not in self.timers:
+            self.timers.append(handler)
+
+    def unregister(self, kind, handler):
+        if handler in self.timers and str(kind).startswith("eTimer"):
+            self.timers.remove(handler)
+
+    def seconds(self, n):
+        for _ in range(n):
+            for handler in list(self.timers):
+                handler(Data(type="eTimer", type_="eTimer", data=None, dict_={}))
+
+    def __getattr__(self, name):
+        if name.startswith("__") or name == "timers":
+            raise AttributeError(name)
+        return Quiet(name)
+
+
 class Engine:
     """[VNPY-FILLS] one strategy on one market's minute bars; orders from bar number `begin` on, before it the days load_bar asks for"""
     capital, size, rate, slippage, mode = 1_000_000, 1, 0.0, 0.0, BacktestingMode.BAR
@@ -766,6 +834,7 @@ class Engine:
     ticks = False           # [TICKS-OF-BARS]
 
     def __init__(self, vt_symbol: str, pricetick: float, times, o, h, l, c, v, begin=0):
+        self.event_engine = self.eventEngine = Events()
         self.main_engine = self.mainEngine = Main(self)
         self.begin, self.trades, self.priceTick = begin, {}, pricetick
         self.vt_symbol, self.pricetick = vt_symbol, pricetick
@@ -775,7 +844,7 @@ class Engine:
         self.limits, self.stops, self.n, self.i = {}, {}, 0, 0
         self.fills: list = []       # bar, signed volume, price
 
-    def __getattr__(self, name):        # main_engine, event_engine ...: a live engine's parts
+    def __getattr__(self, name):        # a live engine's parts
         if name.startswith("__") or name in ("strategy", "now", "told", "seen"):
             raise AttributeError(name)
         return Quiet(name)
@@ -829,7 +898,7 @@ class Engine:
         trade = TradeData(symbol=order.symbol, direction=order.direction, offset=order.offset, price=price, volume=order.volume, orderid=str(self.n), tradeid=str(self.n),
                           vt_orderid=getattr(order, "vt_orderid", "") or f"BACKTESTING.{self.n}", vt_tradeid=f"BACKTESTING.{self.n}", datetime=self.now)
         if self.keeps_pos:
-            strategy.pos += sign * order.volume
+            strategy.pos += sign * (order.volume - strategy._counted.pop(order.vt_orderid, 0.0))
             if strategy.pos == int(strategy.pos):
                 strategy.pos = int(strategy.pos)
         side = "_LONG" if (sign > 0) == (order.offset == Offset.OPEN) else "_SHORT"
@@ -852,9 +921,16 @@ class Engine:
             long = order.direction == Direction.LONG
             if name in self.stops and (order.price <= h if long else order.price >= l):
                 del self.stops[name]
+                self.n += 1
+                sent = OrderData(symbol=order.symbol, direction=order.direction, offset=order.offset, price=order.price, volume=order.volume, orderid=str(self.n),
+                                 vt_orderid=f"BACKTESTING.{self.n}", datetime=self.now)
+                order.vt_orderids.append(sent.vt_orderid)
+                order.vt_order_ids.append((sent.vt_orderid, copy.copy(sent)))
                 order.status = StopOrderStatus.TRIGGERED
                 self.told["stop_order"](order)
-                self._trade(strategy, order, max(order.price, o) if long else min(order.price, o))
+                sent.traded, sent.status = sent.volume, Status.ALLTRADED
+                self.told["order"](sent)
+                self._trade(strategy, sent, max(order.price, o) if long else min(order.price, o))
 
     def _bar(self, i):
         return BarData(symbol=self.vt_symbol.split(".")[0], datetime=self.t[i], open_price=self.o[i], high_price=self.h[i], low_price=self.l[i], close_price=self.c[i], volume=self.v[i],
@@ -881,6 +957,8 @@ class Engine:
                                  limit_up=before * 1.1, limit_down=before * 0.9))
                 if timer:
                     timer()
+                if self.event_engine.timers:
+                    self.event_engine.seconds(15)
                 at += step
             i += 1
             if not i % 50 and stop_at():
@@ -894,6 +972,8 @@ class Engine:
             name in k.__dict__ for k in cls.__mro__[:cls.__mro__.index(base)])
         self.now, self.told = self.t[0], dict.fromkeys(("order", "stop_order", "trade"), lambda x: None)
         most = len([p for p in inspect.signature(cls.__init__).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]) - 1
+        if getattr(cls, "is_backtesting", True) is False:       # the switch of a dialect between live ticks and bars alone
+            setting = dict(setting, is_backtesting=True)
         given = Settings(setting, self.vt_symbol)
         s = cls(self, given) if most <= 2 else cls(self, cls.__name__, given) if most == 3 else cls(self, cls.__name__, self.vt_symbol, given)
         for name in setting:
@@ -928,6 +1008,8 @@ class Engine:
             if self.limits or self.stops:
                 self._cross(s)
             on_bar(self._bar(i))
+            if self.event_engine.timers:
+                self.event_engine.seconds(60)
             i += 1
             if not i % 50 and stop_at():
                 break
@@ -954,7 +1036,7 @@ NAMES = dict(CONSTANTS, CtaTemplate=CtaTemplate, ArrayManager2=ArrayManager, Dai
              VtTradeData=TradeData, ContractData=Data, VtContractData=Data, AccountData=Data, VtAccountData=Data, PositionData=Data, VtPositionData=Data, SubscribeRequest=Data,
              OrderRequest=Data, CancelRequest=Data, HistoryRequest=Data, VtOrderReq=Data, VtCancelOrderReq=Data, VtSubscribeReq=Data, CtaBarData=BarData, CtaTickData=TickData, Direction=Direction, Offset=Offset, Status=Status, OrderType=OrderType, Interval=Interval, Exchange=Exchange,
              Product=Product, EngineType=EngineType, StopOrderStatus=StopOrderStatus, BacktestingMode=BacktestingMode, BacktestingEngine=BacktestingEngine, round_to=round_to,
-             floor_to=floor_to, ceil_to=ceil_to, SETTINGS={}, get_round_order_price=round_to, get_vt_key=lambda *a: ".".join(map(str, a)), MAX_PRICE_NUM=5, MIN_FLOAT_VAL=1e-9,
+             floor_to=floor_to, ceil_to=ceil_to, SETTINGS={}, EVENT_TIMER="eTimer", get_round_order_price=round_to, get_vt_key=lambda *a: ".".join(map(str, a)), MAX_PRICE_NUM=5, MIN_FLOAT_VAL=1e-9,
              get_two_currency=lambda pair: tuple(str(pair).replace("/", "_").split("_")[:2]))
 PATHS = """vnpy vnpy_ctastrategy vnpy_ctastrategy.template vnpy_ctastrategy.base vnpy_ctastrategy.backtesting vnpy_ctastrategy.engine vnpy_ctabacktester vnpy_sqlite vnpy_ctp vnpy_ctptest vnpy_datamanager
  vnpy_rqdata vnpy_mysql vnpy_mongodb vnpy_portfoliostrategy vnpy_portfoliostrategy.utility vnpy_spreadtrading vnpy_scripttrader vnpy_chartwizard vnpy_riskmanager vnpy_binance vnpy_okex vnpy_paperaccount
@@ -968,7 +1050,7 @@ PATHS = """vnpy vnpy_ctastrategy vnpy_ctastrategy.template vnpy_ctastrategy.base
  ctaTemplate ctaBase ctaBacktesting ctaEngine vtConstant vtObject vtFunction vtUtility vtGateway eventEngine""".split()
 ALONE = {p for p in PATHS if "." not in p} - {"vnpy", "eventEngine"}
 STAR = list(NAMES)
-MARKS = {"get_round_order_price", "CtaTemplate", "TargetPosTemplate", "CtaSignal", "BarGenerator", "ArrayManager"}
+MARKS = {"get_round_order_price", "BacktestingEngine", "CtaTemplate", "TargetPosTemplate", "CtaSignal", "BarGenerator", "ArrayManager"}
 
 
 def forks(texts, folder, package="") -> list:
@@ -1020,6 +1102,114 @@ def _own_module(folder, name, package) -> bool:
     return False
 
 
+WORDS = {"Direction": (Direction, {"LONG", "SHORT"}), "Offset": (Offset, {"OPEN", "CLOSE"}), "Status": (Status, {"NOTTRADED", "ALLTRADED", "CANCELLED"}),
+         "StopOrderStatus": (StopOrderStatus, {"WAITING", "TRIGGERED"})}
+
+
+def one_vocabulary(folder, *scripts) -> list:
+    """[OWN-WORDS] in the scripts and every module that came from the folder; the names of the modules that changed"""
+    root, changed = os.path.normcase(os.path.abspath(folder)) + os.sep if folder else None, []
+    for m in list(sys.modules.values()) + list(scripts):
+        if not isinstance(m, types.ModuleType):
+            continue
+        path = vars(m).get("__file__")
+        if m not in scripts and not (root and path and os.path.normcase(os.path.abspath(path)).startswith(root)):
+            continue
+        for name, (ours, needs) in WORDS.items():
+            own = vars(m).get(name)
+            if isinstance(own, enum.EnumMeta) and own is not ours and needs <= set(own.__members__):
+                setattr(m, name, ours)
+                changed.append(m.__name__)
+        for ours in (BarData, TickData, OrderData, TradeData) if m not in scripts else ():      # what its bars and orders can do besides: get_dict()
+            own = vars(m).get(ours.__name__)
+            for n, f in vars(own).items() if isinstance(own, type) and own.__module__ == m.__name__ else ():
+                if isinstance(f, (types.FunctionType, staticmethod)) and not n.startswith("_") and not hasattr(ours, n):
+                    setattr(ours, n, f)
+    return changed
+
+
+KEPT_ERRORS = {}        # module -> why the repository's copy of it does not run
+KEPT_WITHOUT = {}       # module -> the imports of its copy that do not run here
+
+
+def _run_copy(m, name, path):
+    """statement by statement: an import that fails (a chat service, a data base) leaves placeholders, the rest of the copy counts"""
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        text = f.read()
+    flags = 0
+    for node in ast.parse(readable(text)[0] or text, path).body:
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            flags |= sum(getattr(__future__, a.name).compiler_flag for a in node.names)
+        try:
+            exec(compile(ast.Module([node], []), path, "exec", flags, True), vars(m))
+        except Exception as e:      # noqa: BLE001
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                raise
+            for a in node.names:
+                word = a.asname or a.name.split(".")[0]
+                vars(m)[word] = Quiet(word)
+            KEPT_WITHOUT.setdefault(name, []).append(f"{ast.unparse(node)[:80]}: {type(e).__name__} {e}"[:200])
+
+
+def _kept(name, folder):
+    """[KEPT-NAMES] the module's __getattr__: the repository's own copy of the module, run when a name is asked for that the framework does not give"""
+    base = os.path.join(folder, *name.split("."))
+    path = next((p for p in (base + ".py", os.path.join(base, "__init__.py")) if os.path.isfile(p)), None)
+    package = os.path.dirname(path) if path and path.endswith("__init__.py") else None
+    own = []
+
+    def get(word):
+        if word.startswith("__"):
+            raise AttributeError(word)
+        if not own:
+            m = types.ModuleType(name + "__kept")
+            m.__file__, m.__package__ = path, name if package else name.rpartition(".")[0]
+            if package:
+                m.__path__ = [package]
+            sys.modules[m.__name__] = m
+            own.append(m)       # a ring of imports finds what is defined so far, as in Python
+            try:
+                _run_copy(m, name, path)
+            except Exception as e:      # noqa: BLE001 - then the name stays what it was without the copy; the result says so
+                steps = " > ".join(f"{os.path.basename(f.filename)}:{f.lineno}" for f in traceback.extract_tb(e.__traceback__)[-6:])
+                KEPT_ERRORS[name] = f"{type(e).__name__}: {e}"[:200] + " at " + steps
+                del sys.modules[m.__name__]
+                own[0] = None
+        if own[0] is None or word not in vars(own[0]):
+            raise AttributeError(word)
+        return vars(own[0])[word]
+    get.path = path
+    return get if path else None
+
+
+def lend_methods(classes) -> list:
+    """[KEPT-NAMES] the methods the classes call that neither they nor the framework's template, bar generator and array manager have but the
+    repository's copies of these"""
+    called = {n for c in classes for k in c.__mro__ if k not in OWN and k is not object for f in vars(k).values() if isinstance(f, types.FunctionType)
+              for n in f.__code__.co_names}
+    missing, lent = {n for n in called if not any(hasattr(c, n) for c in classes)}, []
+    for m in list(sys.modules.values()) if missing else []:
+        kept = vars(m).get("__getattr__") if isinstance(m, types.ModuleType) else None
+        path = getattr(kept, "path", None)
+        if not path:
+            continue
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            there = missing & set(re.findall(r"def\s+(\w+)\s*\(\s*self", f.read()))
+        if not there:
+            continue
+        for ours in CtaTemplate, BarGenerator, ArrayManager:
+            try:
+                own = kept(ours.__name__)
+            except AttributeError:
+                continue
+            for n in sorted(there):
+                f = vars(own).get(n) if isinstance(own, type) else None
+                if isinstance(f, types.FunctionType) and not hasattr(ours, n):
+                    setattr(ours, n, f)
+                    lent.append(n)
+    return lent
+
+
 def modules(more=(), folder=None) -> dict:
     """every path as a module; what a repository keeps beside them (vnpy.trader.app.ctaStrategy.ctaLineBar) is found in folder"""
     out = {}
@@ -1036,6 +1226,9 @@ def modules(more=(), folder=None) -> dict:
                 if head[-1] in ("ctaBase", "vtObject", "ctaTemplate"):       # their `import *` brings this along
                     m.datetime = dt.datetime
                 m.__all__ = STAR
+                kept = _kept(name, folder) if folder else None
+                if kept:
+                    m.__getattr__ = kept
             if i > 1:
                 up = ".".join(head[:i - 1])
                 setattr(out[up] if up in out else sys.modules[up], head[i - 1], m)

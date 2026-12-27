@@ -188,8 +188,9 @@ def main():
     TEXT[0] = text
     os.chdir(run_dir)
     import talib  # noqa: F401 - before the sandbox
-    from quantrolean_shims import compat
+    from quantrolean_shims import compat, oneprocess
     compat.install(text)
+    oneprocess.plain_values()       # a repository's own locks; its processes are its live programs and stay refused
     modules = repo_modules(ARGS.modules, ARGS.file)
     package = own_package(modules, relative_levels(text)) if relative_levels(text) else ""      # [RELATIVE-IMPORTS]
     sources = repo_sources(modules)
@@ -224,6 +225,16 @@ def main():
     finally:
         sys.argv, sys.modules["__main__"] = argv, worker_main
     classes = leaves(mod)
+    lent = vnpy_names.lend_methods(classes)     # [KEPT-NAMES]
+    if lent:
+        out["lent_methods"] = lent
+    words = vnpy_names.one_vocabulary(modules, mod)     # [OWN-WORDS]
+    if words:
+        out["own_words"] = sorted(set(words))[:20]
+    if vnpy_names.KEPT_ERRORS:
+        out["copies_that_fail"] = vnpy_names.KEPT_ERRORS
+    if vnpy_names.KEPT_WITHOUT:
+        out["copies_without"] = vnpy_names.KEPT_WITHOUT
     out["classes_found"], out["placeholder_modules"] = [c.__name__ for c in classes], finder.used
     if classes:
         out["results"] = [run_both(c, m) for c in classes[:ARGS.max_classes] for m in markets]

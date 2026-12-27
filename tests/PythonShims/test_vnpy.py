@@ -183,6 +183,122 @@ class Tick(CtaTemplate):
 """
 
 
+TOLD = """
+from vnpy_ctastrategy import CtaTemplate
+from vnpy.trader.constant import Status
+from vnpy_ctastrategy.base import StopOrderStatus
+class Told(CtaTemplate):
+    names, heard, n = [], [], 0
+    def on_init(self):
+        self.load_bar(1)
+    def on_bar(self, bar):
+        if not self.trading:
+            return
+        self.n += 1
+        if self.n == 5:
+            self.names = self.buy(bar.close_price - 50, 2, stop=True)
+        elif self.n == 9:
+            self.sell(bar.close_price - 5, 2)
+    def on_stop_order(self, stop_order):
+        self.heard.append(("stop", stop_order.stop_orderid == self.names[0], stop_order.status == StopOrderStatus.TRIGGERED, self.pos))
+        self.names = stop_order.vt_orderids
+    def on_order(self, order):
+        self.heard.append(("order", order.vt_orderid in self.names, order.status == Status.ALLTRADED, order.traded, self.pos))
+    def on_trade(self, trade):
+        self.heard.append(("trade", trade.vt_orderid in self.names, self.pos))
+        if len(self.heard) == 4:
+            want = [("stop", False, False, 0), ("stop", True, True, 0), ("order", True, True, 2.0, 0), ("trade", True, 2.0)]
+            assert self.heard[1:] == want[1:], self.heard
+"""
+CLOCK = """
+from vnpy_ctastrategy import CtaTemplate
+from vnpy.trader.event import EVENT_TIMER, EVENT_ACCOUNT
+class Clock(CtaTemplate):
+    seconds, tick = 0, None
+    def on_start(self):
+        self.cta_engine.event_engine.register(EVENT_TIMER, self.on_second)
+        self.cta_engine.event_engine.register(EVENT_ACCOUNT + "one", self.on_account)
+    def on_account(self, event):
+        raise AssertionError("no account speaks here")
+    def on_tick(self, tick):
+        self.tick = tick
+    def on_second(self, event):
+        self.seconds += 1
+        if self.tick and self.seconds % 7200 == 0:
+            (self.sell if self.pos else self.buy)(self.tick.last_price * (0.99 if self.pos else 1.01), 1)
+"""
+COPY = {        # a repository with a copy of the framework of its own: other words, a pair and an exchange in front, classes and methods of its own
+    "mine/__init__.py": "",
+    "mine/constant.py": """
+from enum import Enum
+class Direction(Enum):
+    LONG = "LONG"
+    SHORT = "SHORT"
+class Offset(Enum):
+    OPEN = "OPEN"
+    CLOSE = "CLOSE"
+class Status(Enum):
+    NOTTRADED = "NOTTRADED"
+    ALLTRADED = "ALLTRADED"
+    CANCELLED = "CANCELLED"
+""",
+    "mine/chat.py": """
+from a_package_nobody_has import Document, Field
+class Message(Document):
+    text = Field()
+tell = Message
+""",
+    "mine/template.py": """
+from __future__ import annotations
+from multiprocessing import Value
+from mine.constant import Direction, Status
+from mine.chat import tell
+LOCK = Value("i", 0)
+class Sender:
+    def __init__(self, strategy, pair, place):
+        self.strategy, self.pair, self.place, self.orders, self.now = strategy, pair, place, {}, 0
+    def go_to(self, want, price):
+        way = want - self.now
+        with LOCK.get_lock():
+            LOCK.value += 1
+        if way and not self.orders:
+            call = self.strategy.buy if way > 0 else self.strategy.sell
+            self.orders.update(call(self.pair, self.place, price * (1.01 if way > 0 else 0.99), abs(way)))
+    def on_order(self, order):
+        before = self.orders.get(order.vt_order_id)
+        if before is None:
+            return
+        done = order.traded - before.traded
+        self.now += done if order.direction == Direction.LONG.value else -done
+        if order.status == Status.ALLTRADED.value:
+            self.orders.pop(order.vt_order_id)
+class CtaTemplate:
+    def __init__(self, engine, name, settings):
+        self.engine = engine
+    def buy(self, symbol, exchange, price, volume, stop=False, lock=False):
+        raise NotImplementedError
+    def sell(self, symbol, exchange, price, volume, stop=False, lock=False):
+        raise NotImplementedError
+    def half_of(self, size):
+        return size / 2
+"""}
+OWN = """
+from mine.template import CtaTemplate, Sender
+from mine.constant import Direction, Status
+class Mine(CtaTemplate):
+    symbol_pair, exchange, n = "btc_usdt", "BINANCE", 0
+    def __init__(self, engine, name, settings):
+        super().__init__(engine, name, settings)
+        self.sender = Sender(self, self.symbol_pair, self.exchange)
+    def on_bar(self, bar):
+        self.n += 1
+        if self.n % 100 == 0:
+            self.sender.go_to(self.half_of({1: 4, 2: -2}.get(self.n // 100 % 4, 0)), bar.close_price)
+    def on_order(self, order):
+        self.sender.on_order(order)
+"""
+
+
 def check(name, have, want):
     if have != want:
         raise SystemExit(f"FAIL {name}: {have}, expected {want}")
@@ -200,11 +316,15 @@ def market(folder):
     return t, o, h, l, c
 
 
-def run(folder, name, text):
+def run(folder, name, text, copy=None):
     page = Path(folder) / f"{name}.py"
     page.write_text(text, encoding="utf-8", newline="")
+    for path, lines in (copy or {}).items():
+        target = Path(folder, "modules", name, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(lines, encoding="utf-8", newline="")
     p = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "quantrolean_shims" / "run_vnpy.py"), "--file", str(page), "--run-dir", f"{folder}/{name}", "--bars", folder, "--markets",
-                        "XAUUSD", "--start", "2026-01-08", "--end", "2026-01-30", "--trades"], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL, check=False)
+                        "XAUUSD", "--start", "2026-01-08", "--end", "2026-01-30", "--trades", *(["--modules", f"{folder}/modules"] if copy else [])], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL, check=False)
     try:
         return json.loads(Path(folder, name, "result.json").read_text(encoding="utf-8"))
     except OSError:
@@ -275,4 +395,17 @@ if __name__ == "__main__":
         i = [j for j in range(len(t)) if t[j] >= start and t[j] // 60 % 60 in (0, 30)]
         i = i[int(t[i[0]] // 60 % 60 == 30):]
         check("trades on ticks", [x[:5] for x in k["trade_list"]], [[int(t[a]), int(t[b]), 1, float(second[a]), float(second[b])] for a, b in zip(i[::2], i[1::2])])
+
+        told = run(tmp, "told", TOLD)["results"][0]
+        check("a stop's fill is told as an order", (told["status"], told.get("error"), told["trades"], told["trade_list"][0][2]), ("ok", None, 1, 2))
+        clock = run(tmp, "clock", CLOCK)["results"][0]
+        begin = next(i for i in range(len(t)) if t[i] >= clock["trade_list"][0][0]) - 120       # a trade every 120 bars, at the open behind the second tick's order
+        n = len(clock["trade_list"])
+        check("the timer", (clock["status"], clock["mode"], n > 20, [x[0] for x in clock["trade_list"]]),
+              ("ok", "four ticks a minute", True, [int(t[begin + 120 + 240 * k]) for k in range(n)]))
+        out = run(tmp, "mine", OWN, COPY)
+        m = out["results"][0]
+        check("a repository's own copy", (m["status"], m.get("error"), out.get("copies_that_fail"), out["lent_methods"]), ("ok", None, None, ["half_of"]))
+        check("its chat service is absent", [x.split(":")[0] for x in out["copies_without"]["mine.template"]], ["from mine.chat import tell"])
+        check("its position", ({(x[7], x[2]) for x in m["trade_list"]}, m["trades"] > 20, abs(m["open_at_end"]) <= 2), ({("long", 2), ("short", 1)}, True, True))
     print("PASS")
