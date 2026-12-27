@@ -545,6 +545,13 @@ trade [PARAMSETS]; a strategy the script describes and never applies is applied 
 A statement that fails is skipped, as at a console (`skipped`). Files a script reads from its repository and functions of packages it loads come from
 `--data` [R-FILES]; they are not part of this repository. Test: `tests/PythonShims/test_quantstrat.py`.
 
+QSTrader has a small engine of its own, `qstrader_names.py`, run by `run_qstrader.py`, for both forms of the package: strategies that get one
+bar event after the other and put signals into a queue, and alpha models whose weights a session rebalances to. An order made of a bar's
+close is filled at the open of that market's next bar [NEXT-OPEN]; a script's dates do not cut the prices [ALL-BARS]; a data handler tells nothing
+later than the session's time [KNOWN-ONLY]. A file that runs no backtest gets its functions called or its strategies built, with arguments by
+name (`called`, `filled`), and one that trades a single market runs on every market of `--markets` [EVERY-MARKET]. Sentiment scores and
+trained models are not there. Test: `tests/PythonShims/test_qstrader.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

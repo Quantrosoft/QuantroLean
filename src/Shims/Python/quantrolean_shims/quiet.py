@@ -26,7 +26,7 @@ class. It has no numeric value and no order, so a script that computes with one 
 
 [PAGE-SCRIPTS] streamlit is a page whose visitor touches nothing but the buttons that start something: a slider, a number, a text, a
 box or a list gives the value the script sets it to, as the page does before anyone touches it; a button is pressed when its
-label names a run (run, start, backtest, analyse, ...), any other is not; st.stop() and st.rerun() end the script."""
+label names a run (run, start, backtest, analyse, ...) and nothing to be cleared, any other is not; st.stop() and st.rerun() end the script."""
 from __future__ import annotations
 
 import datetime
@@ -151,7 +151,7 @@ def _choices(label="", options=(), default=None, *args, **kwargs):
 
 
 def _pressed(label="", *args, **kwargs):
-    return bool(RUN_LABEL.search(str(label)))
+    return bool(RUN_LABEL.search(str(label))) and not re.search(r"(?i)\b(clear|reset|delete)\b", str(label))
 
 
 def _end(*args, **kwargs):

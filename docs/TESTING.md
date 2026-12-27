@@ -578,7 +578,9 @@ library's versions, against a reckoning in numpy (`QUANTROLEAN_TA4J` names the s
 function, study and order rule again in plain Python. quantstrat (R, no R needed): `--platform quantstrat --worker .../run_quantstrat.py -- --bars <folder with
 daily and hourly bars> --data <folder of the repositories' R files> --markets US500,NAS100,XAUUSD --timeframes 1d,1h --trades`; its test
 `tests/PythonShims/test_quantstrat.py` checks the language against known answers, every indicator against a reckoning bar by bar and against the
-same bars cut short, and the fills of small strategies against a reckoning by hand.
+same bars cut short, and the fills of small strategies against a reckoning by hand. QSTrader: `--platform qstrader --worker .../run_qstrader.py -- --bars <folder>
+--modules <folder of the repositories' modules> --markets US500,XAUUSD --trades`; its test `tests/PythonShims/test_qstrader.py` reckons signals, orders,
+money and rebalancing again bar by bar.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

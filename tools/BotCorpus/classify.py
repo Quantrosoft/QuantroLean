@@ -268,6 +268,11 @@ RULES = {
         "not": [rx(r"(?i)<!DOCTYPE|<html"), rx(r"^\s*(import|from)\s+\w+|^\s*(export|const|let|describe|class)\b"), rx(r"^diff --git|^@@ ")],
         "kinds": [("study", rx(r"(?i)^\s*plot\s+\w"))],
     },
+    "qstrader": {       # a strategy or an alpha model of the package, or a script that starts a backtest of one
+        "bot": [rx(r"\bqstrader\b"), rx(r"\bcalculate_signals\b|\(\s*AlphaModel\s*\)|\b(BacktestTradingSession|TradingSession|Backtest)\s*\(")],
+        "not": [rx(r"\bTestCase\b|^\s*import pytest"), rx(r"^\s*class\s+(AbstractStrategy|TradingSession|Backtest|BacktestTradingSession|AlphaModel|FixedSignalsAlphaModel)\b")],
+        "kinds": [("part", rx(r"\bqstrader\b"))],
+    },
     "quantstrat": {     # an R script that gives a strategy of quantstrat its rules
         "bot": [rx(r"\badd\.rule\s*\(|\badd\.rules\s*\("), rx(r"\badd\.(signal|indicator)\s*\(")],
         "not": [rx(r"^\\(name|docType)\{")],

@@ -346,8 +346,8 @@ class PriceFiles:
         rest = [cast(n) for n in ("open", "high", "low", "close", "volume")]
         return self._dates(text, kwargs, index, [], style == "Title") + rest + self._extras(text, rest), True
 
-    @staticmethod
-    def _extras(text: str, have: list) -> list:
+    def _extras(self, text: str, have: list) -> list:
+        text = text if re.search("(?i)close", text) else self.text        # a reader that names no price hands the table on to one that does
         return [w for w in EXTRA_WORDS if w not in have and re.search(r"""['"]%s['"]""" % re.escape(w), text)]
 
     def _dates(self, text, kwargs, index, given, title) -> list:
