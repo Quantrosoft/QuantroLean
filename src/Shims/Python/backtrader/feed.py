@@ -165,6 +165,10 @@ class AbstractDataBase(OHLCDateTime):
     def islive(self):
         return False
 
+    def _last(self, datamaster=None):
+        """nothing is held back by a filter at the end (strategies ask it to find the last bar)"""
+        return False
+
     def haslivedata(self):
         return False
 

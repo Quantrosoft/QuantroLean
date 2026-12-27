@@ -265,7 +265,9 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   the meant value instead of the original's AttributeError; an order with a fractional size of more than one unit is rounded,
   one with a stop on the wrong side is not placed. A column of a `pandas_ta` result is also found with its settings written
   differently or left out (`BBU_20_2`) and the vortex lines under their usual other names (`VIp_14`); price columns that `init`
-  renamed stay the run's prices. Only the author's own plain read of the name is answered: `hasattr` and
+  renamed stay the run's prices. The same holds for `len(self)`, `self.positions`, `self.enter_long()`, `self.equity()` and
+  `self.equity[-1]`, a frame of the same length put in the place of `self.data`, and `plus, minus = ta.vortex(...)`, which gives the
+  two columns and not their names. Only the author's own plain read of the name is answered: `hasattr` and
   `getattr` with a default still say no, so a file that runs in the original runs the same way here (`quantrolean_shims/slips.py`
   lists the names; the result's `author_slips` those that were used). Test: `tests/PythonShims/test_author_slips.py`.
 - [ENOUGH-MARGIN] a backtesting.py run in which a flat account could not pay for more orders than it made trades (a size in
@@ -273,7 +275,8 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   `own_account` keeps the figures of the author's account, `unpaid_orders` says how many orders it could not pay.
 - [LIVE-FEED] backtrader files written for a live feed wait for its notice "LIVE" (`notify_data`) or ask its state before they trade.
   With `--live` the corpus bars send that notice once at the start and have such a feed's fields; the broker of a live library gives
-  way to the engine's own. Test: `tests/PythonShims/test_live_feed.py`.
+  way to the engine's own, its store answers the name of a time frame, a price or size in the exchange's steps, the smallest order and an
+  empty account, its orders carry the exchange's order number. Test: `tests/PythonShims/test_live_feed.py`.
 - [SIGNAL-COUNT] a freqtrade class' result counts the candles with an entry signal (`signals`): 0 = its conditions never met on this pair,
   more without a trade = refused, or an exit signal on the same candle.
 - [NAMED-STRATEGIES] a freqtrade strategy that loads others by name (`StrategyResolver.load_strategy`) gets them from its own file and
@@ -286,9 +289,15 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   `--rest` (freqtrade, backtrader, backtesting.py, nautilus) runs what stays behind instead: the classes after the fourth, those the
   file's own run does not use, and whole strategies another class derives from (`quantrolean_shims/leftout.py`; test:
   `tests/PythonShims/test_left_out.py`).
-- [LEFT-BY-EXIT] a backtrader file whose loading a module of its repository ends (`conf.parse_config()`: no settings file, `exit()`) is
+- [LEFT-BY-EXIT] a backtrader, backtesting.py or vectorbt file whose loading a module of its repository ends (`conf.parse_config()`: no settings file, `exit()`) is
   loaded again without that statement, so that the strategies behind it are found (`left_by_exit` lists the statements). A program that
   ends itself in its own file, by argparse or by a test runner, ends as before.
+- What surrounded a backtrader, backtesting.py or vectorbt program on its author's machine (`quantrolean_shims/surroundings.py`; test:
+  `tests/PythonShims/test_surroundings.py`): [ENV-KEYS] an account's key, token, name or address that the program reads with
+  `os.environ["..."]` is "0" where it is not set (`environment_keys` lists them; `os.environ.get` still says None, other names still raise);
+  [FORGOTTEN-IMPORTS] `bt`, `np`, `pd` and the like that the file uses and never imports are there (`forgotten_imports`);
+  [NO-WINDOWS] `matplotlib.use("Qt5Agg")` opens nothing. The settings files of its repository come with `--data` [SETTINGS-FILES]
+  (`runner_common.settings_files` names the layout of that folder; `settings` lists what was laid out).
 - [OWN-LIST] a backtrader strategy that asks a list with the names of the author's markets for a feed's place or walks along it
   (`self.stocks.index(name)`, `range(len(stocks))`) finds the names of the feeds of its run in that list (`own_list`); a list of more
   than one market gets three. Test of both: `tests/PythonShims/test_class_runs.py`.

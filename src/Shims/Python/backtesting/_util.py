@@ -219,6 +219,11 @@ class _Data:
         return self._ql["df"]
 
     @property
+    def __i(self) -> int:
+        """data._Data__i: the number of bars so far"""
+        return self._ql["n"]
+
+    @property
     def pip(self) -> float:
         st = self._ql
         if st["pip"] is None:

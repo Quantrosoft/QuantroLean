@@ -37,6 +37,7 @@ import pandas_ta as ta  # noqa: E402
 import talib  # noqa: E402
 
 from backtesting import Backtest, Strategy  # noqa: E402
+from backtesting.backtesting import _indicator_warmup_nbars, _strategy_indicators  # noqa: E402 - strategies import them
 from quantrolean_shims import slips  # noqa: E402
 
 slips.use(__file__)
@@ -123,6 +124,30 @@ class Account(Strategy):
                            self._broker.starting_cash, hasattr(self, "broker"), hasattr(self._broker, "cash"))
 
 
+class Names(Strategy):
+    """what other libraries call the open trades, the bar's number, the orders and the length of a strategy"""
+
+    def init(self):
+        self.data = self.data.drop(columns=["Unnamed: 0"])
+        seen["dropped"] = (list(self.data.df.columns), len(self.data))
+        plus, minus = ta.vortex(self.data.High.s, self.data.Low.s, self.data.Close.s, length=14)
+        self.plus, self.minus = self.I(lambda: plus), self.I(lambda: minus)
+        kept = ta.vortex(self.data.High.s, self.data.Low.s, self.data.Close.s, length=14)
+        first, second = kept
+        seen["names"] = (first, second, list(kept))
+        self.fifty = self.I(talib.SMA, self.data.Close, 50)
+
+    def next(self):
+        if len(self) == 60:
+            self.enter_long(size=1)
+        elif self._i == 69:         # the 70th bar
+            seen["names_run"] = (len(self.positions), self._i + 1 == len(self.data) == self.data._Data__i, self.equity() == self.equity[-1] == self._broker.equity,
+                                 self.broker.equity() == self.equity, type(self.equity * 2) is np.float64, bool(self))
+            self.enter_short(size=1)
+        elif len(self) == 80:
+            self.position.close()
+
+
 class Orders(Strategy):
     def init(self):
         pass
@@ -146,10 +171,20 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     orders = Backtest(FRAME, Orders).run()
     Backtest(FRAME, Account).run()
+    named = Backtest(FRAME.assign(**{"Unnamed: 0": 1.}), Names).run()
 check("2.6 units are 3, no units no order, a stop on the wrong side no order", orders["_trades"].Size.tolist() == [3])
 check("the account under other names", seen["account"] == (True, True, 10_000, False, False))
 check("orders the flat account cannot pay are counted", orders["_strategy"]._broker.ql_unpaid == 2)
 vortex = ta.vortex(FRAME.High, FRAME.Low, FRAME.Close, length=14)
+check("self.data = self.data.drop(columns=...)", seen["dropped"] == (["Open", "High", "Low", "Close", "Volume"], N))
+check("plus, minus = ta.vortex(...) are the columns", same(named["_strategy"].plus, vortex.iloc[:, 0]) and same(named["_strategy"].minus, vortex.iloc[:, 1]))
+check("... of a frame that is kept they are its names, as in pandas", seen["names"] == (*vortex.columns, list(vortex.columns)))
+check("positions, _i, _Data__i, equity(), equity[-1]", seen["names_run"] == (1, True, True, True, True, True))
+check("the library's own names for a strategy's indicators", [k for k, _ in _strategy_indicators(named["_strategy"])] == ["plus", "minus", "fifty"]
+      and _indicator_warmup_nbars(named["_strategy"]) == 49)
+check("enter_long, enter_short", named["_trades"].EntryBar.tolist() == [60] and named["_trades"].ExitBar.tolist() == [70])
+check("the equity is indexed at its end only", error(lambda: named["_strategy"].equity.colour) == "AttributeError: 'numpy.float64' object has no attribute 'colour'"
+      or "no attribute 'colour'" in str(error(lambda: named["_strategy"].equity.colour)))
 bands, ha = ta.bbands(FRAME.Close, length=20, std=2), ta.heikin_ashi(FRAME.Open, FRAME.High, FRAME.Low, FRAME.Close)
 real = {c: vortex.iloc[:, i] for i, c in enumerate(("plus", "minus"))}
 check("the lines of ta.vortex under their other names", all(vortex[a] is not None and same(vortex[a], real[b]) for a, b in (
@@ -173,6 +208,18 @@ check("a name nobody can mean stays missing", error(lambda: run.position.colour)
 check("a data column the author had stays missing", error(lambda: run.data.funding_rate) == "AttributeError: Column 'funding_rate' not in data")
 check("the names used are listed", {"array.rolling", "talib.CMF", "position.entry_price", "position()", "backtesting.lib.crossunder", "data.df = frame"} <= set(slips.used()))
 slips.use()
+off = named["_strategy"]
+check("off: the other names", [error(f) for f in (lambda: len(off), lambda: off.equity(), lambda: off.positions, lambda: off._i, lambda: off.enter_short)] == [
+    "TypeError: object of type 'Names' has no len()", "TypeError: 'numpy.float64' object is not callable", "AttributeError: 'Names' object has no attribute 'positions'",
+    "AttributeError: 'Names' object has no attribute '_i'", "AttributeError: 'Names' object has no attribute 'enter_short'"])
+check("off: a strategy is true, its equity numpy's", bool(off) and type(off.equity) is np.float64)
+a, b = ta.vortex(FRAME.High, FRAME.Low, FRAME.Close, length=14)
+check("off: a result unpacks to its names", (a, b) == tuple(vortex.columns))
+try:
+    off.data = FRAME
+    check("off: data has no setter", False)
+except AttributeError as e:
+    check("off: data has no setter", str(e) == "property 'data' of 'Names' object has no setter")
 check("off: the array", error(lambda: run.data.Close.rolling) == "AttributeError: '_Array' object has no attribute 'rolling'")
 check("off: talib", error(lambda: talib.VORTEX) == "AttributeError: module 'talib' has no attribute 'VORTEX'")
 check("off: an argument talib does not have", error(lambda: talib.BBANDS(C, which=2)) == "TypeError: BBANDS() got an unexpected keyword argument 'which'")

@@ -133,12 +133,24 @@ class Strategy(metaclass=ABCMeta):
     _FULL_EQUITY = __FULL_EQUITY(1 - sys.float_info.epsilon)
 
     def __getattr__(self, name):
-        """[AUTHOR-SLIPS] self.broker.equity, self.cash: the account the library keeps to itself"""
-        if name in ("broker", "cash"):
+        """[AUTHOR-SLIPS] self.broker.equity, self.cash: the account the library keeps to itself; the open trades, the bar's number and the
+        orders under the names other libraries give them"""
+        meant = _STRATEGY.get(name)
+        if meant:
             from quantrolean_shims import slips
             if slips.asked(f"self.{name}"):
-                return self._broker if name == "broker" else self._broker._cash
+                return meant(self)
         raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'", name=name, obj=self)
+
+    def __len__(self):
+        """[AUTHOR-SLIPS] len(self) of a backtrader strategy: the bars so far"""
+        from quantrolean_shims import slips
+        if slips.asked("len(self)", ("CALL",)):
+            return len(self._data)
+        raise TypeError(f"object of type '{type(self).__name__}' has no len()")
+
+    def __bool__(self):
+        return True
 
     @staticmethod
     def _units(size):
@@ -183,6 +195,14 @@ class Strategy(metaclass=ABCMeta):
     def data(self) -> _Data:
         return self._data
 
+    @data.setter
+    def data(self, frame):
+        from quantrolean_shims import slips     # [AUTHOR-SLIPS] self.data = self.data.drop(columns=[...]): the same bars with other columns
+        if not (isinstance(frame, pd.DataFrame) and len(frame) == len(self._data) and slips.asked("self.data = frame", ("STORE_ATTR",))):
+            raise AttributeError(f"property 'data' of '{type(self).__name__}' object has no setter")
+        self._data._ql["df"] = frame.copy()
+        self._data._update()
+
     @property
     def position(self) -> "Position":
         return self._broker.position
@@ -198,6 +218,39 @@ class Strategy(metaclass=ABCMeta):
     @property
     def closed_trades(self) -> "Tuple[Trade, ...]":
         return tuple(self._broker.closed_trades)
+
+
+_STRATEGY = {"broker": lambda s: s._broker, "cash": lambda s: s._broker._cash, "positions": lambda s: s.trades, "_i": lambda s: len(s._data) - 1,
+             "enter_long": lambda s: s.buy, "enter_short": lambda s: s.sell}
+
+
+class _Amount(np.float64):
+    """[AUTHOR-SLIPS] the equity, also when the author calls it (self.equity()) or reads the last of its values (self.equity[-1])"""
+
+    def __call__(self):
+        from quantrolean_shims import slips
+        if slips.asked("equity()", ("CALL", "CALL_FUNCTION_EX", "CALL_KW")):
+            return np.float64(self)
+        raise TypeError("'numpy.float64' object is not callable")
+
+    def __getitem__(self, key):
+        from quantrolean_shims import slips
+        if key == -1 and slips.asked("equity[-1]", ("BINARY_SUBSCR", "BINARY_OP")):
+            return np.float64(self)
+        raise IndexError("invalid index to scalar variable.")
+
+
+def _amount(value):
+    from quantrolean_shims import slips
+    return _Amount(value) if slips.on() else value
+
+
+def _strategy_indicators(strategy):
+    """(attribute, indicator) of the indicators a strategy keeps: a name of the library that strategies import"""
+    return {k: v for k, v in vars(strategy).items() if isinstance(v, _Indicator)}.items()
+
+
+_indicator_warmup_nbars = warmup_bars       # as well
 
 
 class _Orders(tuple):
@@ -588,7 +641,7 @@ class _Broker:
 
     @property
     def equity(self) -> float:
-        return self._cash + np.float64(sum(t.pl for t in self.trades))  # a numpy float also when flat
+        return _amount(self._cash + np.float64(sum(t.pl for t in self.trades)))  # a numpy float also when flat
 
     @property
     def margin_available(self) -> float:

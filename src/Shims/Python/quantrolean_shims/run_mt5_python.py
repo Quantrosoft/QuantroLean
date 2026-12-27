@@ -59,7 +59,6 @@ from __future__ import annotations
 import argparse
 import builtins
 import calendar
-import hashlib
 import io
 import json
 import os
@@ -80,7 +79,8 @@ from quantrolean_shims import machine, oneprocess, qt, quiet, readable, sandbox,
 from quantrolean_shims.cputime import QUIET, spent  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity, install_missing_finder,
-                                             own_package, preload, relative_levels, repo_modules, repo_sources, utf8_output)  # noqa: E402
+                                             lay_settings, own_package, preload, relative_levels, repo_modules, repo_sources, settings_files,
+                                             utf8_output)  # noqa: E402
 
 OWN_PACKAGES = {"MetaTrader5", "mt5linux", "pymt5linux", "pandas_ta", "ta", "talib", "finta", "technical", "LeanSeries", "quantrolean_shims"}
 DEVICES = ("matplotlib.backends.backend_tkagg", "matplotlib.backends.backend_qt5agg", "matplotlib.backends.backend_qtagg", "matplotlib.backends.backend_qt",
@@ -374,35 +374,11 @@ class Run:
             self.clock.end = moment
 
     def settings(self, file, modules) -> list:
-        """[SETTINGS-FILES] (path in the repository, bytes) of the program's settings files, and the paths each is laid at"""
-        name = hashlib.sha256(Path(file).read_bytes()).hexdigest()
-        try:
-            job = json.loads(Path(ARGS.data, "bots", name + ".json").read_text(encoding="utf-8"))
-        except (OSError, TypeError):
-            return []
-        out = []
-        above = job["path"].split("/")[:-1]
-        for path, blob in job["files"].items():
-            body = Path(ARGS.data, "blobs", blob[:2], blob).read_bytes()
-            try:
-                shown = switch_file(body.decode("utf-8-sig"))
-                if path.endswith(".env"):
-                    shown = example(shown, self.lists)
-                body = shown.encode("utf-8")
-            except UnicodeDecodeError:
-                pass
-            roots = [modules] if modules else []
-            places = [path] + [os.path.join(m, path) for m in roots]
-            for up in range(len(above) + 1):        # beside the program, beside the folder above it ...
-                head = "/".join(above[:len(above) - up]) + "/" if up < len(above) else ""
-                if path.startswith(head):
-                    places.append(os.path.join(os.path.dirname(os.path.abspath(file)), *[".."] * up, path[len(head):]))
-                    if up == 0:
-                        places += [path[len(head):]] + [os.path.join(m, path[len(head):]) for m in roots]
-                    else:
-                        places += [os.path.join(m, f"_ql_up{up}", path[len(head):]) for m in roots]
-            out.append((path, body, list(dict.fromkeys(os.path.abspath(p) for p in places))))
-        return out
+        """[SETTINGS-FILES] of the program, with their switches as in a live run"""
+        def shown(path, text):
+            text = switch_file(text)
+            return example(text, self.lists) if path.endswith(".env") else text
+        return settings_files(ARGS.data, file, modules, shown)
 
     def once(self, code, text, modules) -> dict:
         mod = types.ModuleType("__main__")
@@ -469,7 +445,7 @@ class Run:
             preload(source, self.own_packages)
         webprogs.install(text + chr(10).join(sources))       # [WEB-PROGRAMS]
         self.lists = {name.upper() for t in [text] + sources for body in SETTINGS_CLASS.findall(t) for name in re.findall(r"^[ ]+(\w+)[ ]*:[ ]*(?:List|Sequence|Tuple|Set)\b", body, re.M | re.I)}
-        settings = self.settings(given_file, modules) if ARGS.data else []
+        settings = self.settings(given_file, modules)
         given = [n for p, body, _ in settings if p.endswith(".env") for n in re.findall(r"^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*[^\s#]", body.decode("utf-8", "replace"), re.M)]
         self.out["environment"] = fill_environment([text] + sources, given)
         begin = lambda day: calendar.timegm(time.strptime(day, "%Y-%m-%d"))      # noqa: E731
@@ -480,12 +456,7 @@ class Run:
         answer_messages()
         machine.ENDS[0] = self.finish
         sandbox.install(self.run_dir)
-        for _, body, places in settings:
-            for p in places:
-                with open(p, "wb") as f:
-                    f.write(body)
-        if settings:
-            self.out["settings"] = [p for p, _, _ in settings]
+        lay_settings(settings, self.out)
         self.finder = install_missing_finder(ARGS.file)
         self.out["repo_modules"] = add_repo_modules(modules, self.finder)
         sys.modules.update(platform)

@@ -52,6 +52,7 @@ import ast
 import builtins
 import csv
 import functools
+import hashlib
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -265,11 +266,60 @@ def install_missing_finder(file: str, real: dict | None = None) -> MissingFinder
 
 def repo_modules(root: str | None, file: str) -> str | None:
     """--modules <root>: the folder <root>/<stem of the corpus file> with modules of the file's own repository (the
-    files it imports, laid out as one entry of the module search path), or None"""
-    if not root:
-        return None
-    folder = os.path.join(os.path.abspath(root), os.path.splitext(os.path.basename(file))[0])
-    return folder if os.path.isdir(folder) else None
+    files it imports, laid out as one entry of the module search path), or None. Several roots (separated like the entries
+    of PATH): the first one that has the file's folder"""
+    for one in (root or "").split(os.pathsep):
+        folder = os.path.join(os.path.abspath(one), os.path.splitext(os.path.basename(file))[0])
+        if one and os.path.isdir(folder):
+            return folder
+    return None
+
+
+def settings_files(data: str | None, file: str, modules: str | None, shown=None) -> list:
+    """[SETTINGS-FILES] --data <folder>: the files a program reads its settings from: <data>/bots/<sha256 of the program>.json = {"path": the
+    program's path in its repository, "files": {path: git blob}}, <data>/blobs/<xx>/<blob>. A list of (path in the repository, bytes, the paths
+    it is laid at: the working folder, beside the program and its modules, beside the folders above it); shown(path, text): the text the run sees"""
+    if not data:
+        return []
+    with open(file, "rb") as f:
+        name = hashlib.sha256(f.read()).hexdigest()
+    try:
+        with open(os.path.join(data, "bots", name + ".json"), encoding="utf-8") as f:
+            job = json.load(f)
+    except OSError:
+        return []
+    out = []
+    above = job["path"].split("/")[:-1]
+    roots = [modules] if modules else []
+    for path, blob in job["files"].items():
+        with open(os.path.join(data, "blobs", blob[:2], blob), "rb") as f:
+            body = f.read()
+        if shown:
+            try:
+                body = shown(path, body.decode("utf-8-sig")).encode("utf-8")
+            except UnicodeDecodeError:
+                pass
+        places = [path] + [os.path.join(m, path) for m in roots]
+        for up in range(len(above) + 1):        # beside the program, beside the folder above it ...
+            head = "/".join(above[:len(above) - up]) + "/" if up < len(above) else ""
+            if path.startswith(head):
+                places.append(os.path.join(os.path.dirname(os.path.abspath(file)), *[".."] * up, path[len(head):]))
+                if up == 0:
+                    places += [path[len(head):]] + [os.path.join(m, path[len(head):]) for m in roots]
+                else:
+                    places += [os.path.join(m, f"_ql_up{up}", path[len(head):]) for m in roots]
+        out.append((path, body, list(dict.fromkeys(os.path.abspath(p) for p in places))))
+    return out
+
+
+def lay_settings(settings: list, out: dict) -> None:
+    """[SETTINGS-FILES] after the sandbox is on: the files exist for the program alone ([OWN-DISK]); out["settings"] names them"""
+    for _, body, places in settings:
+        for p in places:
+            with open(p, "wb") as f:
+                f.write(body)
+    if settings:
+        out["settings"] = [p for p, _, _ in settings]
 
 
 def add_libs(folder: str | None) -> bool:

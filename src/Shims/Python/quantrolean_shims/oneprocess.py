@@ -209,6 +209,7 @@ def install() -> None:
     plain_values()
     sys.breakpointhook = pdb.set_trace = lambda *args, **kwargs: None       # nobody sits at the author's breakpoints
     multiprocessing.get_context = lambda method=None, real=multiprocessing.get_context: real("spawn" if method else None)
+    multiprocessing.set_start_method = lambda method=None, force=False: None        # "fork" has no context here, and there is one process
     concurrent.futures.ProcessPoolExecutor = concurrent.futures.process.ProcessPoolExecutor = SerialExecutor
     multiprocessing.Pool = multiprocessing.pool.Pool = SerialPool
     multiprocessing.Process = SerialProcess

@@ -143,6 +143,17 @@ class ComminfoFuturesPercent(CommInfoBase):
         return abs(size) * price * self.p.mult * self.p.commission
 
 
+class ComminfoFuturesFixed(CommInfoBase):
+    """[FORK-NAMES] as ComminfoFuturesPercent, with one amount per contract"""
+    params = (("stocklike", False), ("commtype", CommInfoBase.COMM_FIXED), ("percabs", True))
+
+    def get_margin(self, price):
+        return price * self.p.mult * self.p.margin
+
+    def _getcommission(self, size, price, pseudoexec):
+        return abs(size) * self.p.commission
+
+
 class CommInfo(CommInfoBase):
     pass
 

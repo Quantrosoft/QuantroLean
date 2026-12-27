@@ -56,15 +56,16 @@ def main():
     except subprocess.TimeoutExpired:
         pass
     # held for longer than its timeout, then let go
-    found = []
-
     def hold():
-        while not found:
-            found.extend(c for c in active_run.psutil.Process().children() if "process_time" in " ".join(c.cmdline()))
-            time.sleep(.1)
-        found[0].suspend()
+        while True:         # the child of the run before may still be listed: it is gone when it is asked
+            try:
+                child = next(c for c in active_run.psutil.Process().children() if "process_time" in " ".join(c.cmdline()))
+                child.suspend()
+                break
+            except (StopIteration, active_run.psutil.Error):
+                time.sleep(.1)
         time.sleep(8)
-        found[0].resume()
+        child.resume()
 
     threading.Thread(target=hold).start()
     t = time.time()

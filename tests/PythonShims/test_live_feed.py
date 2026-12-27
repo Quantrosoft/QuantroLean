@@ -70,8 +70,13 @@ class Asks(bt.Strategy):
         if self.data._state != 0 or self.data.contractdetails is not None:
             return
         assert self.broker._store.get_interval(self.data._timeframe, self.data._compression) == "1h"
+        store, name = self.broker._store, self.data._name
+        assert store.get_symbol_balance(name) == (0.0, name)
+        assert store.format_price(name, 1.5) == 1.5 and float(store.format_quantity(name, 2)) == 2.0
+        assert 0 < store._min_order[name] < 0.01 and store._min_order_in_target[name] == 10.0
         if not self.position and self.data.close[0] > self.data.close[-1]:
-            self.buy()
+            order = self.buy()
+            assert order.binance_order["orderId"] == order.bybit_order["orderId"] == order.ref
         elif self.position and self.data.close[0] < self.data.close[-1]:
             self.close()
 

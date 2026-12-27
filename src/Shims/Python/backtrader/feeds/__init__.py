@@ -23,13 +23,19 @@ Quandl, brokers) are not reachable in QuantroLean; their classes exist so a scri
 runner gives them bars. InfluxDB needs the influxdb package, as in backtrader."""
 from __future__ import annotations
 
+import collections  # noqa: F401 - names scripts read here: backtrader's feeds modules import them, and the package takes all of them
 import datetime as _dt
+import io  # noqa: F401
+import itertools  # noqa: F401
+from datetime import date, datetime, time, timedelta  # noqa: F401
 
 import numpy as np
 
+from .. import feed  # noqa: F401
 from ..dataseries import TimeFrame  # noqa: F401
 from ..feed import (FIELDS, AbstractDataBase, CSVDataBase, CSVFeedBase, DataBase, DataClone, FeedBase,  # noqa: F401
                     dates_to_num)
+from ..utils.date import date2num, num2date  # noqa: F401
 
 
 def _frame_arrays(feed, df, datetime_spec, nocase=True, colpos_base=0):

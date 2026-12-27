@@ -103,11 +103,11 @@ from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             chart_of, flush_equity, install_missing_finder, own_package, preload,
-                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
+                                             chart_of, flush_equity, install_missing_finder, lay_settings, load_on, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, yfinance_module  # noqa: E402
-from quantrolean_shims import clients, oneprocess, slips  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS] [AUTHOR-SLIPS]
+from quantrolean_shims import clients, oneprocess, slips, surroundings  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS] [AUTHOR-SLIPS]
 
 OWN_PACKAGES = ("backtesting", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 OPTIMIZE_ARGS = ("maximize", "method", "max_tries", "constraint", "return_heatmap", "return_optimization",
@@ -310,6 +310,7 @@ def first_values(kwargs: dict) -> dict:
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     market, chart_tf = chart_of(ARGS.charts, ARGS.file)  # [OWN-CHART]
+    given_file = ARGS.file
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -345,7 +346,9 @@ def main():
     sys.modules["ccxt"] = ccxt_module(prices)
     files = PriceFiles(prices, symbols, run_dir, text)
     files.install()  # [PRICE-FILES]
+    settings = settings_files(ARGS.data, given_file, modules)
     sandbox.install(run_dir)
+    lay_settings(settings, out)     # [SETTINGS-FILES]
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
@@ -387,7 +390,8 @@ def main():
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            spec.loader.exec_module(mod)
+            surroundings.prepare(mod, "backtesting", finder, out, text, *repo_sources(modules))
+            load_on(spec, mod, finder, out)     # [LEFT-BY-EXIT]
     except _Captured:
         pass
     except BaseException as e:  # noqa: BLE001 - the file's own setup may fail; its classes may still run
@@ -484,6 +488,7 @@ if __name__ == "__main__":
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+    ap.add_argument("--data", default=None)  # [SETTINGS-FILES] the repositories' settings files (runner_common.settings_files)
     ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
     ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)

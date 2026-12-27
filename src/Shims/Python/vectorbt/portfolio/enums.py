@@ -40,6 +40,12 @@ StopUpdateMode = _enum("StopUpdateMode", ["Keep", "Override", "OverrideNaN"])
 AccumulationMode = _enum("AccumulationMode", ["Disabled", "Both", "AddOnly", "RemoveOnly"])
 OrderSide = _enum("OrderSide", ["Buy", "Sell"])
 OrderStatus = _enum("OrderStatus", ["Filled", "Ignored", "Rejected"])
+OrderStatusInfo = _enum("OrderStatusInfo", ["SizeNaN", "PriceNaN", "ValPriceNaN", "ValueNaN", "ValueZeroNeg", "SizeZero", "NoCashShort", "NoCashLong",
+                                            "NoOpenPosition", "MaxSizeExceeded", "RandomEvent", "CantCoverFees", "MinSizeNotReached", "PartialFill"])
 TradeDirection = _enum("TradeDirection", ["Long", "Short"])
 TradeStatus = _enum("TradeStatus", ["Open", "Closed"])
 NoOrder = None
+
+
+class RejectedOrderError(Exception):
+    """an order with raise_reject=True that could not be filled"""

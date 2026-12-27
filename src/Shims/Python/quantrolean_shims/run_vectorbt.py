@@ -102,6 +102,7 @@ ap.add_argument("--max-columns", type=int, default=4)
 ap.add_argument("--trades", action="store_true")
 ap.add_argument("--equity", action="store_true")
 ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+ap.add_argument("--data", default=None)  # [SETTINGS-FILES] the repositories' settings files (runner_common.settings_files)
 ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
 ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
 ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)
@@ -115,7 +116,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import vectorbt as vbt  # noqa: E402
-from quantrolean_shims import clients, oneprocess, sandbox  # noqa: E402
+from quantrolean_shims import clients, oneprocess, sandbox, surroundings  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import known_value  # noqa: E402
@@ -123,8 +124,8 @@ from quantrolean_shims.plans import lower_columns, plans  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             chart_of, flush_equity, install_missing_finder, own_package, preload,
-                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
+                                             chart_of, flush_equity, install_missing_finder, lay_settings, load_on, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
                                              symbols_for, utf8_output)
 
 OWN_PACKAGES = ("vectorbt", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
@@ -346,6 +347,7 @@ def write_result(out: dict) -> None:
 def main():
     out = {"file": ARGS.file, "status": "error", "engine": "reference" if REFERENCE else "shim"}
     market, chart_tf = chart_of(ARGS.charts, ARGS.file)  # [OWN-CHART]
+    given_file = ARGS.file
     ARGS.file, steps = use_readable(ARGS.file, RUN_DIR)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -378,7 +380,9 @@ def main():
     oneprocess.install()
     recorder = Recorder()
     recorder.install()
+    settings = settings_files(ARGS.data, given_file, modules)
     sandbox.install(RUN_DIR)
+    lay_settings(settings, out)     # [SETTINGS-FILES]
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
@@ -401,7 +405,8 @@ def main():
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            spec.loader.exec_module(mod)
+            surroundings.prepare(mod, "vectorbt", finder, out, text, *repo_sources(modules))
+            load_on(spec, mod, finder, out)     # [LEFT-BY-EXIT]
     except BaseException as e:  # noqa: BLE001 - the script may stop after it built its portfolios
         if isinstance(e, KeyboardInterrupt):
             raise

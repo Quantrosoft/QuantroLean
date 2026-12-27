@@ -338,6 +338,7 @@ def one_process():
         assert list(pool.map(add, [1, 2])) == [2, 3] and pool.submit(add, 1).result() == 2
         assert [f.result() for f in concurrent.futures.as_completed([pool.submit(add, 4)])] == [5]
     got = []
+    multiprocessing.set_start_method("fork")        # Windows has none: the author's machine did
     with multiprocessing.get_context("spawn").Pool(4) as pool:
         assert pool.map(add, [1]) == [2] and pool.apply_async(add, (1,), callback=got.append).get() == 2 and got == [2]
     p = multiprocessing.Process(target=got.append, args=(7,))

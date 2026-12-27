@@ -111,7 +111,7 @@ import re
 import sys
 import time
 import traceback
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 SHIM_ROOT = Path(__file__).resolve().parent.parent
@@ -157,11 +157,11 @@ from quantrolean_shims.pricefiles import PriceFiles, origin, stated  # noqa: E40
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             chart_of, flush_equity, install_missing_finder, load_on, own_package, preload,
-                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
+                                             chart_of, flush_equity, install_missing_finder, lay_settings, load_on, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
-from quantrolean_shims import clients, oneprocess  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS]
+from quantrolean_shims import clients, oneprocess, surroundings  # noqa: E402 - [PRICE-CLIENTS] [ONE-PROCESS] [ASKED-ARGS]
 
 FIELDS = ("open", "high", "low", "close", "volume")
 OWN_PACKAGES = ("backtrader", "talib", "quantrolean_shims", "yfinance", "ccxt")
@@ -669,7 +669,22 @@ ENTERS = frozenset(("buy", "sell", "buy_bracket", "sell_bracket", "order_target_
 
 
 class _LiveStore:
-    """what strategies ask the store of a live broker: the name of a time frame"""
+    """what strategies ask the store of a live broker: the name of a time frame, what the account holds of a market (they print it), a
+    price and a size in the exchange's steps, its smallest order in units and in the quote currency"""
+    _min_order = defaultdict(lambda: 0.0001)
+    _min_order_in_target = defaultdict(lambda: 10.0)
+
+    @staticmethod
+    def get_symbol_balance(ticker):
+        return 0.0, ticker
+
+    @staticmethod
+    def format_price(ticker, price):
+        return price
+
+    @staticmethod
+    def format_quantity(ticker, quantity):
+        return quantity
 
     @staticmethod
     def get_interval(timeframe, compression=1):
@@ -694,10 +709,11 @@ class _LiveNotice(bt.Analyzer):
 
 
 def live_feeds():
-    """[LIVE-FEED] the fields a live feed and its broker have"""
+    """[LIVE-FEED] the fields a live feed, its broker and that broker's orders have"""
     AbstractDataBase._state = 0
     AbstractDataBase.contractdetails = AbstractDataBase.contract = AbstractDataBase.tradecontract = None
     bt.brokers.BackBroker._store = _LiveStore
+    bt.Order.binance_order = bt.Order.bybit_order = property(lambda self: {"orderId": self.ref})     # what the exchange answered to the order
 
 
 def leaf_classes(mod) -> list:
@@ -707,8 +723,10 @@ def leaf_classes(mod) -> list:
     return leaves or own
 
 
-def wants_more_datas(res: dict) -> bool:
+def wants_more_datas(res: dict, n: int = 1) -> bool:
     e = res.get("error") or {}
+    if n > 1:       # self.datas[3]: the class says how many it wants
+        return e.get("type") == "IndexError" and any(int(k) >= n for k in re.findall(r"datas\[(\d+)\]", e.get("strategy_line") or ""))
     line = (e.get("strategy_line") or "").lower()
     msg = (e.get("msg") or "").lower()
     return e.get("type") in ("IndexError", "KeyError", "AttributeError", "TypeError") and (
@@ -810,7 +828,7 @@ def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bo
     keep_global = isinstance(script_globals.get("cerebro"), bt.Cerebro)
     for cls in classes:
         listed = market_list(cls, script_globals)
-        for n in (1, 3) if not listed or listed[2] == 1 else (3,):
+        for n in (1, 3, 6) if not listed or listed[2] == 1 else (3,):
             if listed:
                 ours = list(dict.fromkeys(symbols[k % len(symbols)] for k in range(n)))
                 (listed[0].__setitem__ if listed[0] is script_globals else functools.partial(setattr, cls))(listed[1], ours)
@@ -821,7 +839,7 @@ def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bo
                 cerebro.adddata(new_feed(feedcls, tf), name=symbols[k % len(symbols)])
             cerebro.addstrategy(cls)
             res = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars), cls.__name__, {}, want_trades)
-            if n == 1 and len(res) == 1 and res[0]["status"] == "error" and wants_more_datas(res[0]):
+            if n < 6 and len(res) == 1 and res[0]["status"] == "error" and wants_more_datas(res[0], n):
                 continue
             for r in res if listed else ():
                 r["own_list"] = listed[1]
@@ -852,6 +870,7 @@ def main():
         live_feeds()
         out["live"] = True
     market, chart_tf = chart_of(ARGS.charts, ARGS.file)  # [OWN-CHART]
+    given_file = ARGS.file
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -884,7 +903,9 @@ def main():
     sys.modules["ccxt"] = ccxt_module(prices)
     files = PriceFiles(prices, symbols, run_dir, text)
     files.install()  # [PRICE-FILES]
+    settings = settings_files(ARGS.data, given_file, modules)
     sandbox.install(run_dir)
+    lay_settings(settings, out)     # [SETTINGS-FILES]
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
@@ -931,6 +952,7 @@ def main():
     sys.modules["__main__"] = mod  # pickle, dataclasses and `import __main__` see the file, not the worker
     try:
         seed_draws()  # [SEEDED-DRAWS]
+        surroundings.prepare(mod, "backtrader", finder, out, text, *repo_sources(modules))
         load_on(spec, mod, finder, out)     # [LEFT-BY-EXIT]
     except _Captured:
         pass
@@ -1010,6 +1032,7 @@ if __name__ == "__main__":
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     ap.add_argument("--modules", default=None)  # folder of repository module folders, one per corpus file stem
+    ap.add_argument("--data", default=None)  # [SETTINGS-FILES] the repositories' settings files (runner_common.settings_files)
     ap.add_argument("--charts", default=None)   # [OWN-CHART] csv stem;symbol;timeframe
     ap.add_argument("--libs", default=None)  # folder of extra library packages (runner_common.add_libs)
     ap.add_argument("--other-future", type=int, default=None)  # [OTHER-FUTURE] epoch seconds (bars.py)

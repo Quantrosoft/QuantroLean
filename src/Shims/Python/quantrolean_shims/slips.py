@@ -46,6 +46,14 @@ _frame = None
 READ = ("LOAD_ATTR", "LOAD_METHOD", "IMPORT_FROM")
 
 
+class _Kept:
+    def __iter__(self):
+        return iter((sys.getrefcount(self), 0))
+
+
+_UNKEPT, _ = _Kept()        # the references of an object that is unpacked where it is made
+
+
 def use(*paths) -> None:
     """the author's file and the folders of his modules; no path: off"""
     global _files
@@ -226,6 +234,12 @@ def named_frame():
             @property
             def _constructor(self):
                 return pd.DataFrame
+
+            def __iter__(self):
+                # plus, minus = pandas_ta.vortex(...): the names of the columns of a frame nobody keeps; the author means the columns
+                if sys.getrefcount(self) <= _UNKEPT and asked("the columns of a result", ("UNPACK_SEQUENCE",)):
+                    return iter([super(DataFrame, self).__getitem__(c) for c in self.columns])
+                return super().__iter__()
 
             def __getitem__(self, key):
                 try:
