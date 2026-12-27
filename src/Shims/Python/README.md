@@ -556,7 +556,12 @@ and can mean only one thing [AUTHOR-SLIPS]: the resolution in the place of the m
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
 folder). What it writes elsewhere - a log folder beside its file, a report on the author's drive - is made in the run
 folder's `_disk`, read there again, and a missing folder is made [OWN-DISK] (`quantrolean_shims/owndisk.py`; test:
-`tests/PythonShims/test_own_disk.py`). Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
+`tests/PythonShims/test_own_disk.py`); nothing waits for the disk itself, neither `os.fsync` nor a database's commit [NO-FLUSH]. The
+computer it sees holds the program alone [OWN-MACHINE] (`quantrolean_shims/machine.py`; test: `tests/PythonShims/test_own_machine.py`):
+psutil and `os.kill` know its own process and, for a MetaTrader program, a terminal that is not real - many programs end every process whose
+command line holds "main.py" or "terminal64" before they start, which psutil does without an event the audit hook could see. Libraries that
+reach other windows, keys, the mouse or COM do nothing, installed or not. A program that leaves by `os._exit` ends itself and not its worker,
+so its result is written [LEAVES]. Installed packages the file imports are loaded before the sandbox (some load native libraries on import),
 and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the
 workers therefore never load the data packages `yfinance` and `ccxt` but answer them with corpus bars.
 

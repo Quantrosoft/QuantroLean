@@ -30,19 +30,23 @@ with a bind and a connect on the loopback address. Those two calls, made by that
 [NO-SHELL] os.system() runs nothing and returns 1, the exit code of a command that failed: scripts clear the screen with
 it and do not look at the result.
 
+[OWN-MACHINE] A program finds itself on its computer and no other process: what it asks psutil or os.kill to end is nothing of this
+computer (machine.py).
+
 A refused action raises SandboxViolation (a PermissionError) inside the strategy; the worker reports it."""
 from __future__ import annotations
 
 import os
 import sys
 
-from . import owndisk
+from . import machine, owndisk
 
 BLOCKED = {"socket.connect", "socket.bind", "socket.getaddrinfo", "socket.gethostbyname", "socket.sendto",
            "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile", "os.fork",
            "os.forkpty", "ctypes.dlopen", "ctypes.dlsym", "ctypes.cdata", "_winapi.CreateProcess", "pty.spawn",
            "webbrowser.open", "urllib.Request", "http.client.connect", "ftplib.connect", "smtplib.connect",
-           "winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "msvcrt.open_osfhandle"}
+           "winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "msvcrt.open_osfhandle", "os.kill", "os.killpg",
+           "_winapi.TerminateProcess"}
 FILE_CHANGES = {"os.remove", "os.rmdir", "os.rename", "os.replace", "os.mkdir", "os.chmod", "os.truncate",
                 "shutil.rmtree", "shutil.move", "os.link", "os.symlink", "os.utime"}
 COPIES = {"shutil.copyfile", "_winapi.CopyFile2"}   # (source, target, ...): only the target changes
@@ -163,6 +167,7 @@ def install(run_folder: str) -> None:
     if browser is not None:     # a chart shown at the end of a run: there is no window
         browser.open = browser.open_new = browser.open_new_tab = lambda *args, **named: False
     owndisk.start(run_folder, lambda: _state["on"])
+    machine.install(lambda: _state["on"])
 
 
 def events() -> list:

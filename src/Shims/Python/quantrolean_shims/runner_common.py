@@ -32,6 +32,8 @@
 - [QUIET-MODULES] a missing package that only shows, logs or repeats something (quiet.py) answers every use instead of raising.
 - live trading clients (LIVE_CLIENTS: MetaTrader5, ib_insync, alpaca ...): never the installed package, so no corpus
   file reaches a real terminal or account; the strategy gets a placeholder, a library sees ImportError.
+- [OWN-MACHINE] libraries that reach other windows, keys, the mouse or COM (machine.HANDS): installed or not, the file gets one that
+  does nothing (quiet.py); a library that uses one itself gets the real one.
 - repository modules (--modules <root> of the workers): <root>/<stem of the corpus file> holds the modules the file
   imports from its own repository; it goes last on sys.path after the sandbox is on, and the imports its modules make
   are answered like the file's own. [GENERIC-NAMES] a folder name of any project (lib, scripts, tests ...) is looked for
@@ -49,6 +51,7 @@ from __future__ import annotations
 import ast
 import builtins
 import csv
+import functools
 import importlib.abc
 import importlib.machinery
 import importlib.util
@@ -59,7 +62,7 @@ import re
 import sys
 import types
 
-from quantrolean_shims import quiet
+from quantrolean_shims import machine, quiet
 from quantrolean_shims.readable import readable, readable_modules
 
 
@@ -230,6 +233,8 @@ class LiveClientFinder(importlib.abc.MetaPathFinder):
         self.missing = missing
 
     def find_spec(self, fullname, path=None, target=None):
+        if machine.is_hand(fullname):       # [OWN-MACHINE] windows, keys, mouse and COM of this computer: only for an installed library itself
+            return importlib.util.spec_from_loader(fullname, self.missing, is_package=True) if self.missing._from_strategy() else None
         if not is_live_client(fullname):
             return None
         if self.missing._from_strategy():
@@ -252,7 +257,7 @@ def load_real_names(path: str) -> dict:
 def install_missing_finder(file: str, real: dict | None = None) -> MissingFinder:
     finder = MissingFinder(file, real)
     sys.meta_path.append(finder)
-    for name in [m for m in sys.modules if is_live_client(m)]:  # imported before: the next import goes through us
+    for name in [m for m in sys.modules if is_live_client(m) or machine.is_hand(m)]:  # imported before: the next import goes through us
         del sys.modules[name]
     sys.meta_path.insert(0, LiveClientFinder(finder))
     return finder
@@ -331,6 +336,7 @@ def above_root(folder: str) -> None:
     importlib.util.spec_from_file_location = located
 
 
+@functools.lru_cache(maxsize=8)        # a program that is started again at every bar asks for the same text each time
 def relative_levels(text: str) -> int:
     """the highest level of the file's relative imports (from .x import y = 1, from ..x = 2), 0 without any"""
     try:
@@ -373,7 +379,7 @@ def installed_imports(text: str, own_packages) -> list:
             names.append(node.module)
     out = []
     for name in dict.fromkeys(names):
-        if name.split(".")[0] in own_packages or name.split(".")[0] in GENERIC_NAMES or is_live_client(name):
+        if name.split(".")[0] in own_packages or name.split(".")[0] in GENERIC_NAMES or is_live_client(name) or machine.is_hand(name):
             continue
         try:
             if importlib.util.find_spec(name.split(".")[0]) is None:

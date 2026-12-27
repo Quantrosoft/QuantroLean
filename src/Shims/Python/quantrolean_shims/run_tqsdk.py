@@ -53,7 +53,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import cputime, run_mt5_python as host, simclock, tqsdk_names  # noqa: E402
+from quantrolean_shims import cputime, machine, run_mt5_python as host, simclock, tqsdk_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 
@@ -199,4 +199,4 @@ if __name__ == "__main__":
     np.seterr(all="ignore")
     r = Run()
     r.go()
-    os._exit(0)         # threads a program left behind do not hold the worker
+    machine.leave()     # threads a program left behind do not hold the worker

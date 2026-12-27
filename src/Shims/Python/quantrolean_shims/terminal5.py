@@ -50,11 +50,13 @@ from collections import namedtuple
 
 import numpy as np
 
+from quantrolean_shims import machine
 from quantrolean_shims.bars import market_name
 
 H = 3600
 FRAMES = {**{f"M{n}": (n, n * 60) for n in (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30)},
           **{f"H{n}": (16384 + n, n * H) for n in (1, 2, 3, 4, 6, 8, 12)}, "D1": (16408, 24 * H), "W1": (32769, 7 * 24 * H), "MN1": (49153, 0)}
+FOLDER = "C:\\Program Files\\MetaTrader 5"
 SECONDS = {code: s for code, s in FRAMES.values()}
 RATES = [("time", "<i8"), ("open", "<f8"), ("high", "<f8"), ("low", "<f8"), ("close", "<f8"), ("tick_volume", "<u8"), ("spread", "<i4"),
          ("real_volume", "<u8")]
@@ -595,6 +597,8 @@ def module(term: Terminal, ask=lambda question: None) -> types.ModuleType:
     @api
     def initialize(path=None, login=None, password=None, server=None, timeout=None, portable=False, **more):
         state.update({k: v for k, v in (("login", login), ("server", server)) if v})
+        for other in machine.OTHERS:        # it starts the terminal if it does not run
+            other.gone = False
         return said(ok, True)
 
     @api
@@ -616,7 +620,7 @@ def module(term: Terminal, ask=lambda question: None) -> types.ModuleType:
     @api
     def terminal_info():
         return TerminalInfo(False, False, True, True, True, False, False, False, False, False, 5200, 100000, 1252, 20000, 0.0, 0.0, "MetaQuotes Ltd.", "MetaTrader 5",
-                            "English", "C:\\Program Files\\MetaTrader 5", "", "")
+                            "English", FOLDER, "", "")
 
     @api
     def account_info():

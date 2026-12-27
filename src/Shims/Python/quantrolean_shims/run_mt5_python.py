@@ -76,7 +76,7 @@ import numpy as np
 import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from quantrolean_shims import oneprocess, qt, quiet, readable, sandbox, scheduled, simclock, terminal5, webprogs, windows  # noqa: E402
+from quantrolean_shims import machine, oneprocess, qt, quiet, readable, sandbox, scheduled, simclock, terminal5, webprogs, windows  # noqa: E402
 from quantrolean_shims.cputime import QUIET, spent  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity, install_missing_finder,
@@ -295,7 +295,7 @@ class Run:
                             self.write_error(e)
                 self.wrote = "written"
         if leave:
-            os._exit(0)
+            machine.leave()
 
     def write_error(self, e) -> None:
         out = {k: self.out[k] for k in ("file", "main_error", "time_limit", "hangs") if k in self.out}
@@ -355,6 +355,7 @@ class Run:
         self.clock = simclock.Clock(begin(ARGS.start) + 10 * 3600, begin(ARGS.end), term.forward, self.move, self.finish, terminal5.ahead)
         term.now = self.clock.now
         mt5 = terminal5.module(term, self.clock.ask)
+        machine.beside("terminal64.exe", terminal5.FOLDER + "\\terminal64.exe")      # [OWN-MACHINE] a program looks whether it runs
         client = linux_client(mt5)
         return {"MetaTrader5": mt5, "mt5linux": client, "pymt5linux": client}
 
@@ -477,6 +478,7 @@ class Run:
         windows.CLOCK[0] = webprogs.CLOCK[0] = scheduled.CLOCK[0] = clock
         windows.ASKED[0] = webprogs.ASKED[0] = lambda name: next((v for rx, v in KNOWN + PROMPTS[3:] if re.search(rx, name, re.I)), None)
         answer_messages()
+        machine.ENDS[0] = self.finish
         sandbox.install(self.run_dir)
         for _, body, places in settings:
             for p in places:
@@ -557,4 +559,4 @@ if __name__ == "__main__":
     np.seterr(all="ignore")
     r = Run()
     r.go()
-    os._exit(0)         # threads a program left behind do not hold the worker
+    machine.leave()     # threads a program left behind do not hold the worker

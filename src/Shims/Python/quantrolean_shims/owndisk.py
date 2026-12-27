@@ -27,7 +27,9 @@ backtrader, 6 nautilus). Now a path outside the run folder has a second place, <
 
 * a folder made, a file opened for writing, a sqlite database outside the run folder is made there;
 * a path that exists there is read, listed, renamed and deleted there; every other path is the real one, read-only as before;
-* a file opened for appending or updating that exists only on the real disk is copied first (up to COPY_LIMIT bytes).
+* a file opened for appending or updating that exists only on the real disk is copied first (up to COPY_LIMIT bytes);
+* [NO-FLUSH] nothing waits for the disk itself: os.fsync returns at once and a database is not flushed at every commit (a program that
+  keeps its state in one at every bar waited longer for the disk than it computed).
 
 [OWN-FOLDERS] A folder the script writes into, or changes to, exists where the author ran it; a missing one is made - inside
 the run folder too ("results/out.csv").
@@ -176,7 +178,13 @@ def _os_open(path, flags, mode=0o777, *, dir_fd=None):
 def _connect(database, *args, **kwargs):
     if isinstance(database, (str, bytes, os.PathLike)) and os.fsdecode(database) not in ("", ":memory:") and not kwargs.get("uri"):
         database = _to_write(database, keep=True)
-    return _real["connect"](database, *args, **kwargs)
+    con = _real["connect"](database, *args, **kwargs)
+    if _state["active"]():
+        try:
+            con.execute("PRAGMA synchronous=OFF").close()       # [NO-FLUSH]
+        except sqlite3.Error:       # no database yet, or one that is locked: the program finds out itself
+            pass
+    return con
 
 
 def _chdir(path):
@@ -272,10 +280,11 @@ def start(root: str, active) -> None:
         return
     path = os.path
     _real.update(mkdir=os.mkdir, open=io.open, os_open=os.open, stat=os.stat, lstat=os.lstat, scandir=os.scandir,
-                 listdir=os.listdir, chdir=os.chdir, connect=sqlite3.connect)
+                 listdir=os.listdir, chdir=os.chdir, connect=sqlite3.connect, fsync=os.fsync)
     os.mkdir, os.open, os.chdir, os.listdir, os.scandir = _mkdir, _os_open, _chdir, _listdir, _scandir
     builtins.open = io.open = _open
-    sqlite3.connect = _connect
+    sqlite3.connect = sqlite3.dbapi2.connect = _connect         # sqlalchemy asks dbapi2
+    os.fsync = lambda fd: None if _state["active"]() else _real["fsync"](fd)
     for name in ("exists", "lexists", "isfile", "isdir"):
         setattr(path, name, _at(getattr(path, name)))
     for name in ("stat", "lstat", "access", "remove", "unlink", "rmdir", "chmod", "utime", "truncate"):

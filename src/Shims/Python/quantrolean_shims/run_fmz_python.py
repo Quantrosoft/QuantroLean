@@ -48,7 +48,7 @@ sys.dont_write_bytecode = True
 
 import numpy as np  # noqa: E402
 
-from quantrolean_shims import cputime, fmz_names, python2, run_fmz, run_mt5_python as host, simclock  # noqa: E402
+from quantrolean_shims import cputime, fmz_names, machine, python2, run_fmz, run_mt5_python as host, simclock  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 
 FENCE = re.compile(r"``` ?python[^\n]*\n(.*?)```", re.S | re.I)
@@ -209,4 +209,4 @@ if __name__ == "__main__":
     ARGS.file = str(local)
     host.find_start = find_start
     Run().go()
-    os._exit(0)         # threads a program left behind do not hold the worker
+    machine.leave()     # threads a program left behind do not hold the worker

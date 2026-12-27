@@ -33,6 +33,8 @@ import datetime
 import re
 import types
 
+from . import machine
+
 MODULES = frozenset({
     "IPython", "alphalens", "altair", "bokeh", "coloredlogs", "discord", "git", "logbook", "logzero", "matplotlib", "mlflow", "mplfinance",
     "netifaces", "plotly", "prometheus_client", "pyfolio", "pylab", "retrying", "seaborn", "slack_sdk", "streamlit", "structlog",
@@ -205,6 +207,8 @@ class QuietModule(types.ModuleType):
             raise AttributeError(name)
         if name.endswith(("Error", "Exception")):
             value = type(name, (Exception,), {"__module__": self.__name__})
+        elif name in ("is_pressed", "kbhit"):          # keyboard, msvcrt: nobody presses a key
+            value = lambda *args, **kwargs: False      # noqa: E731
         elif self.__name__ == "streamlit":
             value = {"session_state": State, "query_params": State, "secrets": Secrets}.get(name, lambda: getattr(Page("streamlit"), name))()
         elif self.__name__ == "matplotlib.pyplot" and name == "subplots":
@@ -219,7 +223,7 @@ class QuietModule(types.ModuleType):
 
 def quiet(name: str) -> bool:
     """is it such a package; freqtrade3cw: the module of a bot service's customers that passes the strategy's entries on to it"""
-    return name.split(".")[0] in MODULES or name.split(".")[-1] == "freqtrade3cw"
+    return name.split(".")[0] in MODULES or machine.is_hand(name) or name.split(".")[-1] == "freqtrade3cw"
 
 
 def module(name: str) -> types.ModuleType:
