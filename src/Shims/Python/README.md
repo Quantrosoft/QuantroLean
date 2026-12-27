@@ -273,6 +273,12 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
 - [ENOUGH-MARGIN] a backtesting.py run in which a flat account could not pay for more orders than it made trades (a size in
   units of another market) runs once more with 100 times the cash and a hundredth of the margin (`enough_margin`);
   `own_account` keeps the figures of the author's account, `unpaid_orders` says how many orders it could not pay.
+- [SILENT-RUN] a backtrader or backtesting.py program that ends well without ever being in the market runs again with what may have been
+  missing, and the first run that trades counts: six feeds for a backtrader class that walks along its feeds, an account of a million that
+  pays the author's fixed size (backtesting.py has [ENOUGH-MARGIN] for that), and last the bars of a coin, where a fall of 5 % within a few
+  bars happens. A backtesting.py rule that holds a position to the end and hardly trades gets `exclusive_orders=True`: the file has only
+  the class, and without that switch of its author's `Backtest` a `sell()` against an all-in position is dropped. `silent_with` says with
+  what the program had stayed out. Test: `tests/PythonShims/test_silent_runs.py`.
 - [LIVE-FEED] backtrader files written for a live feed wait for its notice "LIVE" (`notify_data`) or ask its state before they trade.
   With `--live` the corpus bars send that notice once at the start and have such a feed's fields; the broker of a live library gives
   way to the engine's own, its store answers the name of a time frame, a price or size in the exchange's steps, the smallest order and an

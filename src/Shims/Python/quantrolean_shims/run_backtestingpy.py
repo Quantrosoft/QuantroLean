@@ -67,6 +67,7 @@ statistics backtesting.py reports."""
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import io
 import json
@@ -102,7 +103,7 @@ from quantrolean_shims.driver import arguments, driven_functions, known_value, s
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
-from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+from quantrolean_shims.runner_common import (FAMILY, Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              chart_of, flush_equity, install_missing_finder, lay_settings, load_on, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
                                              symbols_for, utf8_output)
@@ -253,6 +254,32 @@ def run_paid(make, label: str, kwargs: dict, settings: dict, info: dict) -> dict
     more["enough_margin"] = 100
     more["own_account"] = {k: own.get(k) for k in ("trades", "net", "start_value", "equity_dd", "unpaid_orders")}
     return more
+
+
+def run_awake(make, label: str, kwargs: dict, settings: dict, info: dict, coin=None) -> dict:
+    """[SILENT-RUN] run_paid; a rule that ends well with no or hardly a closed trade runs again with what may have been missing:
+    - it turns by buy() and sell() and holds a position to the end: exclusive_orders=True, the switch its author sets where he builds the
+      Backtest (the file has only the class). Without it an order against an all-in position has no money and is dropped, or sells the odd
+      unit its cash still pays;
+    - it was never in the market: a livelier one, coin() = (make, info) on the bars of a coin. A fall of 5 % within nine bars is an event of a
+      share or a coin, not of an index.
+    The run that trades counts, its "silent_with" says with what and how often the rule had traded before"""
+    own = run_paid(make, label, kwargs, settings, info)
+    if own["status"] != "ok" or own.get("trades", 0) >= 10:
+        return own
+    tries = []
+    if own.get("open_at_end") and not settings.get("exclusive_orders"):
+        tries.append((make, {**settings, "exclusive_orders": True}, info))
+    if coin is not None and not own.get("trades"):
+        made, about = coin()
+        tries.append((made, settings, about))
+    for made, changed, about in tries:
+        again = run_paid(made, label, kwargs, changed, about)
+        if again["status"] == "ok" and again.get("trades", 0) > 2 * own.get("trades", 0):
+            again["silent_with"] = {"exclusive_orders": bool(settings.get("exclusive_orders")), "market": info["datas"][0]["symbol"],
+                                    "trades": own.get("trades", 0)}
+            return again
+    return own
 
 
 def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> list:
@@ -413,8 +440,19 @@ def main():
     out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     out["symbols"] = symbols[:1]
 
+    coin = next((c for c in ("BTCUSD", "ETHUSD") if c in bars.available and FAMILY.get(symbols[0]) != "crypto"), None)
+
+    def coin_bars():
+        there, factor = corpus_frame(bars, coin, tf, ARGS.max_bars)
+        return there, {"datas": [{"symbol": coin, "tf": tf, "bars": len(there), "price_scale": factor}]}
+
     def alone_runs(chosen):
-        return [run_paid(lambda s, c=c: Backtest(frame, c, **s), c.__name__, {}, {"cash": 10_000}, info) for c in chosen]
+        def livelier(c):
+            there, about = coin_bars()
+            return (lambda s: Backtest(there, c, **s)), about
+
+        return [run_awake(lambda s, c=c: Backtest(frame, c, **s), c.__name__, {}, {"cash": 10_000}, info,
+                          functools.partial(livelier, c) if coin else None) for c in chosen]
 
     if ARGS.rest:   # [LEFT-OUT]
         out["mode"] = "rest"
@@ -442,8 +480,15 @@ def main():
         def make(s):
             return type(bt)(data, strategy, **s)
 
+        def livelier():
+            there, about = coin_bars()
+            for col in data.columns:
+                if col not in there.columns:
+                    there[col] = np.nan
+            return (lambda s: type(bt)(there, strategy, **s)), about
+
         out["mode"] = "captured"
-        out["results"] = [run_paid(make, strategy.__name__, kwargs, settings, info)]
+        out["results"] = [run_awake(make, strategy.__name__, kwargs, settings, info, livelier if coin and found is None else None)]
     failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
     if classes and (not captured or failed) and not ARGS.rest:
         info = {"datas": [{"symbol": symbols[0], "tf": tf, "bars": len(frame), "price_scale": scale}]}

@@ -56,10 +56,11 @@ def main():
     except subprocess.TimeoutExpired:
         pass
     # held for longer than its timeout, then let go
+    before = {c.pid for c in active_run.psutil.Process().children()}      # the child of the run before may still be listed
     def hold():
-        while True:         # the child of the run before may still be listed: it is gone when it is asked
+        while True:
             try:
-                child = next(c for c in active_run.psutil.Process().children() if "process_time" in " ".join(c.cmdline()))
+                child = next(c for c in active_run.psutil.Process().children() if c.pid not in before and "process_time" in " ".join(c.cmdline()))
                 child.suspend()
                 break
             except (StopIteration, active_run.psutil.Error):

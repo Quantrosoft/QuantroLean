@@ -51,7 +51,8 @@ A file that never gets there (arguments it demands, a source nobody can answer),
 no trade, runs each leaf Strategy subclass it defines in a Cerebro of its own ("own") on one data, and again on three
 when the first run fails for want of a second data; the file's global name `cerebro` (which its strategies may read,
 set in its main block) is then that Cerebro. The datas get the file's own feed class - when it defines several (one
-per data), a class with the lines of all of them.
+per data), a class with the lines of all of them. A run in which nothing was ever bought or sold is made again with more
+feeds, a larger account, a livelier market [SILENT-RUN]; `silent_with` in the result says so.
 
 --live: the data act like a live feed [LIVE-FEED]. A strategy written for a broker's or an exchange's feed waits for its
 notice "LIVE" (notify_data) or asks the feed for its state before it trades, and a backtest feed gives neither. With --live every
@@ -156,7 +157,7 @@ from quantrolean_shims.driver import arguments, driven_functions, known_value, s
 from quantrolean_shims.pricefiles import PriceFiles, origin, stated  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
-from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
+from quantrolean_shims.runner_common import (FAMILY, Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              chart_of, flush_equity, install_missing_finder, lay_settings, load_on, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
                                              symbols_for, utf8_output)
@@ -631,9 +632,12 @@ def run_cerebro(cerebro, feeder: Feeder, label: str, run_kwargs: dict, want_trad
         for d in list(cerebro.datas):
             feeder.fill(d)
         feeder.apply()
-        cerebro.addanalyzer(_Stats, _name="_ql_stats")
+        again = any(a[0] is _Stats for a in cerebro.analyzers)       # [SILENT-RUN] the same Cerebro a second time
+        if not again:
+            cerebro.addanalyzer(_Stats, _name="_ql_stats")
         if ARGS.live:
-            cerebro.addanalyzer(_LiveNotice, _name="_ql_live")
+            if not again:
+                cerebro.addanalyzer(_LiveNotice, _name="_ql_live")
             if not isinstance(cerebro.broker, bt.brokers.BackBroker):
                 cerebro.broker = bt.brokers.BackBroker()
         stage = "run"
@@ -828,24 +832,64 @@ def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bo
     keep_global = isinstance(script_globals.get("cerebro"), bt.Cerebro)
     for cls in classes:
         listed = market_list(cls, script_globals)
-        for n in (1, 3, 6) if not listed or listed[2] == 1 else (3,):
+
+        def alone(n: int, cash: float | None = None, symbols: list = symbols) -> list:
             if listed:
                 ours = list(dict.fromkeys(symbols[k % len(symbols)] for k in range(n)))
                 (listed[0].__setitem__ if listed[0] is script_globals else functools.partial(setattr, cls))(listed[1], ours)
             cerebro = bt.Cerebro()
+            if cash:
+                cerebro.broker.setcash(cash)
             if not keep_global:       # strategies that read the script's global `cerebro` (set in its main block)
                 script_globals["cerebro"] = cerebro
             for k in range(n):
                 cerebro.adddata(new_feed(feedcls, tf), name=symbols[k % len(symbols)])
             cerebro.addstrategy(cls)
-            res = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars), cls.__name__, {}, want_trades)
+            return run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars), cls.__name__, {}, want_trades)
+
+        for n in (1, 3, 6) if not listed or listed[2] == 1 else (3,):
+            res = alone(n)
             if n < 6 and len(res) == 1 and res[0]["status"] == "error" and wants_more_datas(res[0], n):
                 continue
+            if silent(res):     # [SILENT-RUN]
+                wide = 6 if n < 6 and chooses(cls) else n
+                for more, cash, names in dict.fromkeys(((wide, None, tuple(symbols)), (n, BIG_CASH, tuple(symbols)), (wide, BIG_CASH, tuple(symbols)),
+                                                        (wide, BIG_CASH, tuple(livelier(symbols))))):
+                    if (more, cash) == (n, None):
+                        continue
+                    again = alone(more, cash, list(names))
+                    if not silent(again) and all(r["status"] == "ok" for r in again):
+                        for r in again:
+                            r["silent_with"] = {"feeds": n, "cash": res[0].get("start_value"), "market": symbols[0]}
+                        res = again
+                        break
             for r in res if listed else ():
                 r["own_list"] = listed[1]
             results.extend(res)
             break
     return results
+
+
+# [SILENT-RUN] a program that ends well without ever being in the market is run again with what may have been missing: more feeds (a class that
+# walks along them), an account that pays the author's fixed size, a livelier market (a fall of 5 % within nine bars is an event of a share or a
+# coin, not of an index). The first run with a trade counts; its "silent_with" says with what the program had stayed out
+BIG_CASH = 1_000_000.0
+
+
+def livelier(symbols: list) -> list:
+    """the same names, a coin first"""
+    return sorted(symbols, key=lambda s: FAMILY.get(s) != "crypto")
+
+
+def silent(results: list) -> bool:
+    """every strategy of the run ended well and none was ever in the market"""
+    return bool(results) and all(r["status"] == "ok" and not r.get("trades") and not r.get("open_list") for r in results)
+
+
+def chooses(cls) -> bool:
+    """does the class walk along its feeds or ask for a second one"""
+    return any(re.search(r"self\.datas\b(?!\[0\])|self\.data[1-9]|self\.getdata(byname|names)|self\.dnames", class_text(base)) for base in cls.__mro__
+               if base.__module__.split(".")[0] not in ("backtrader", "builtins"))
 
 
 def safe_division():
@@ -988,6 +1032,16 @@ def main():
             out["datas_added"] = 1
         out["results"] = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars, prices.handed), "captured", kwargs,
                                      ARGS.trades)
+        start = out["results"][0].get("start_value") if silent(out["results"]) else None
+        if start and isinstance(cerebro.broker, bt.brokers.BackBroker):     # [SILENT-RUN]
+            cerebro.broker.setcash(max(start, BIG_CASH))
+            for names in (symbols, livelier(symbols)):
+                again = run_cerebro(cerebro, Feeder(bars, names, ARGS.max_bars, prices.handed), "captured", kwargs, ARGS.trades)
+                if not silent(again) and all(r["status"] == "ok" for r in again):
+                    for r in again:
+                        r["silent_with"] = {"feeds": len(cerebro.datas), "cash": start, "market": symbols[0]}
+                    out["results"] = again
+                    break
     failed = "driven" in out and not any(r.get("trades") for r in out.get("results") or [])
     if classes and (not captured or failed) and not ARGS.rest:
         alone = own_runs(classes[:ARGS.max_classes], feed_class(mod), bars, symbols, ARGS.trades, mod, chart_tf)
