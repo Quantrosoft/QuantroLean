@@ -72,8 +72,11 @@ class Clock:
         self.asked: dict = {}
         self.grain = 0              # [COARSE] no step is shorter than this, a few seconds into every such span
         self.moved_at = REAL_PERF()
+        self.writer = None          # the thread that writes the result: for it the clock stands and nothing is waited for
 
     def sleep(self, seconds=0.0) -> None:
+        if self.writer == threading.get_ident():
+            return
         seconds = max(float(seconds or 0.0), 0.0)
         with self.lock:
             if self.now >= self.end:

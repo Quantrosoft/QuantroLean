@@ -71,7 +71,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lean_ticks  # noqa: E402  [RUN-PLAN] the futures contracts it writes
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
-import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count processor time, not time on the wall
 
 REPO = HERE.parent.parent
 DEFAULT_TOOL = REPO / "tools" / "NinjaCorpus" / "bin" / "Debug" / "NinjaCorpus.exe"

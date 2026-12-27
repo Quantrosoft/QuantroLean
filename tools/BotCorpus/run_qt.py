@@ -67,7 +67,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lean_ticks  # noqa: E402  [RUN-PLAN] the futures contracts it writes
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
-import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count processor time, not time on the wall
 from run_mc import compile_file  # noqa: E402  (the same call of the corpus tool)
 from run_nt8 import compile_error  # noqa: E402  (the same classification of a failed compilation)
 

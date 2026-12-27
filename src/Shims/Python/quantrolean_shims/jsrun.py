@@ -30,6 +30,8 @@ from pathlib import Path
 
 import numpy as np
 
+from quantrolean_shims import cputime
+
 JS = Path(__file__).resolve().parent / "js"
 
 
@@ -63,14 +65,14 @@ def call(job: dict, run_dir: Path, seconds: float, notes: dict, host: str = "hos
     env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "HOME")}
     try:
         for again in range(1, 7):
-            p = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds, cwd=run_dir, env=env, check=False)
+            p = cputime.run(command, seconds, capture=True, cwd=run_dir, env=env)
             if "ERR_ACCESS_DENIED" not in p.stderr or "job.json" not in p.stderr:
                 break
             notes["node_refused"] = again      # seen in 4 of 700 starts: the rights were given, the same command runs a moment later
             time.sleep(0.5 * again)
         return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"error": {"type": "NodeError", "msg": p.stderr[-500:]}}
     except subprocess.TimeoutExpired:
-        return {"error": {"type": "hangs", "msg": f"no end after {seconds:.0f} s"}}
+        return {"error": {"type": "hangs", "msg": f"no end after {seconds:.0f} s of processor time"}}
     finally:
         written.unlink(missing_ok=True)
         out.unlink(missing_ok=True)

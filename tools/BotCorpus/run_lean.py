@@ -82,7 +82,7 @@ SHIM_ROOT = REPO / "src" / "Shims" / "Python"
 DEFAULT_TOOL = REPO / "tools" / "LeanCorpus" / "bin" / "Debug" / "LeanCorpus.exe"
 IDLE = 0x00000040 if os.name == "nt" else 0
 sys.path.insert(0, str(HERE))
-import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count processor time, not time on the wall
 
 WORDS = {
     "equity": (("usa/qqq", r"\b(qqq|nasdaq|ndx|aapl|msft|tsla|nvda|amzn|goog\w*|meta|nflx|amd)\b"),

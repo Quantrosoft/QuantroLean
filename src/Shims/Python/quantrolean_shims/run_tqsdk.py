@@ -53,7 +53,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import run_mt5_python as host, simclock, tqsdk_names  # noqa: E402
+from quantrolean_shims import cputime, run_mt5_python as host, simclock, tqsdk_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 
@@ -95,14 +95,14 @@ class Run(host.Run):
         return made
 
     def late(self) -> bool:
-        if simclock.REAL_TIME() - self.t0 < ARGS.time_limit:
+        if self.spent() < ARGS.time_limit:
             return False
         self.out["time_limit"] = True
         self.clock.end = self.clock.now
         return True
 
     def pace(self, share: float) -> None:
-        spent = simclock.REAL_TIME() - self.t0
+        spent = self.spent()
         if not self.seen[1]:
             self.seen, self.look = (share, spent), spent + 1.0
         elif spent >= self.look and share > self.seen[0]:
@@ -155,7 +155,7 @@ def all_markets() -> None:
         folder.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), *sys.argv[1:], "--one", "--run-dir", str(folder), "--markets", ",".join(names[i:] + names[:i])]
         try:
-            subprocess.run(cmd, stdin=subprocess.DEVNULL, timeout=ARGS.time_limit + 120)
+            cputime.run(cmd, ARGS.time_limit + 120, stdin=subprocess.DEVNULL)
             one = json.loads((folder / "result.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, subprocess.TimeoutExpired) as e:
             one = {"file": ARGS.file, "status": "error", "error": {"type": type(e).__name__, "msg": str(e)[:300], "where": "worker"}}

@@ -79,7 +79,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
-import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count processor time, not time on the wall
 import lean_ticks  # noqa: E402  [FUTURE] the futures contracts it writes
 from run_nt8 import compile_error, NASDAQ  # noqa: E402  (the same classification of a failed compilation)
 

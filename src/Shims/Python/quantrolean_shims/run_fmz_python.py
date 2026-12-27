@@ -48,7 +48,7 @@ sys.dont_write_bytecode = True
 
 import numpy as np  # noqa: E402
 
-from quantrolean_shims import fmz_names, python2, run_fmz, run_mt5_python as host, simclock  # noqa: E402
+from quantrolean_shims import cputime, fmz_names, python2, run_fmz, run_mt5_python as host, simclock  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 
 FENCE = re.compile(r"``` ?python[^\n]*\n(.*?)```", re.S | re.I)
@@ -115,7 +115,7 @@ class Run(host.Run):
 
     def move(self, moment) -> None:
         self.sim.reach(moment)
-        spent, clock = simclock.REAL_TIME() - self.t0, self.clock
+        spent, clock = self.spent(), self.clock
         if self.seen is None:       # reading the bars is not the program's pace
             self.look, self.seen = spent + 2, (moment, spent)
         if spent > self.look:       # [COARSER]
@@ -153,7 +153,7 @@ def all_markets() -> None:
             folder.mkdir(parents=True, exist_ok=True)
             cmd = [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), *sys.argv[1:], "--one", "--run-dir", str(folder), "--markets", m, "--stock", str(stock)]
             try:
-                subprocess.run(cmd, stdin=subprocess.DEVNULL, timeout=ARGS.time_limit + 120)
+                cputime.run(cmd, ARGS.time_limit + 120, stdin=subprocess.DEVNULL)
                 one = json.loads((folder / "result.json").read_text(encoding="utf-8"))
             except (OSError, ValueError, subprocess.TimeoutExpired) as e:
                 one = {"status": "error", "error": {"type": type(e).__name__, "msg": str(e)[:300], "where": "worker"}}

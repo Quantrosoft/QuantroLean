@@ -240,7 +240,7 @@ sleeps, threads, queues, asyncio), so that a loop with `time.sleep(60)` passes a
 `--quotes <folder>` holds `<MARKET>_t.npy`, `_x.npy` and `_v.npy` (minute starts UTC; bid and ask open high low close; ticks); the net has the
 spread, commission and swaps are not in it. A program that looks once and ends runs again for every bar of its smallest time
 frame [RUN-AGAIN], one that only defines its start is started [MAIN-CALL], one too slow for the period is asked less often
-[COARSE] or cut [TIME-LIMIT]; its switches stand as in a live run (`--live` given, `DRY_RUN = True` off) [LIVE-SWITCH] and what it sends
+[COARSE] or cut [TIME-LIMIT] (`--time-limit` counts processor time, as in every worker: `cputime.py` [CPU-LIMIT]); its switches stand as in a live run (`--live` given, `DRY_RUN = True` off) [LIVE-SWITCH] and what it sends
 to a phone is taken [MESSAGES]; one with a tkinter or customtkinter window runs without a screen, its start button pressed
 (`windows.py`, Qt in `qt.py`) [WINDOW-PROGRAMS]; a FastAPI or Flask program opens no port, its own requests that start the bot are made (`webprogs.py`) [WEB-PROGRAMS]; APScheduler's jobs run on the clock (`scheduled.py`) [SCHEDULED-JOBS]; the settings files of its repository come with `--data` [SETTINGS-FILES]; a volume too large for 10000 USD gets an account of ten million [BIG-ACCOUNT] (`deposit` in the
 result). Test: `tests/PythonShims/test_mt5_python.py`.

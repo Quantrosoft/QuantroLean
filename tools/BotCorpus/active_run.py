@@ -18,14 +18,16 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""subprocess.run with a timeout that counts only the time the process runs [ACTIVE-TIMEOUT].
+"""subprocess.run with a timeout that counts only the time the process computes [ACTIVE-TIMEOUT].
 
 A corpus run often shares its machine: a load limiter or a debugger may suspend its processes for minutes, and the
 machine may sleep. A wall-clock timeout then kills a bot that was merely held and records it as "timeout". Here the
-timeout counts a check interval only while no process of the child's tree is suspended (psutil reports it
-"stopped"), and a gap between two checks longer than two intervals counts as two intervals (this process itself was
-held). On timeout the child and every process it started are killed, so no engine outlives its worker.
-Without psutil the timeout still skips such gaps but cannot see a suspended child.
+timeout counts the processor time the child's tree used, at most the time on the wall: a run at the lowest priority on a
+full machine gets a small share of a core, and by the wall clock it was killed with its result unwritten [CPU-LIMIT].
+A tree that uses none for `timeout` seconds (IDLE at most) without being suspended (psutil: "stopped") is killed too; a
+gap between two checks longer than two intervals counts as two intervals (this process itself was held).
+On timeout the child and every process it started are killed, so no engine outlives its worker.
+Without psutil the timeout counts the time on the wall without such gaps and cannot see a suspended child.
 
 [MEMORY-LIMIT] With memory_gb a child whose tree has reserved more than that is killed as well, also while it is held:
 one program that asked for 196 GB and was then suspended kept that memory from every other program of the machine."""
@@ -40,6 +42,7 @@ except ImportError:  # the timeout then cannot see suspended children
     psutil = None
 
 POLL = 5.0
+IDLE = 600.0
 
 
 def _tree(pid: int) -> list:
@@ -68,6 +71,22 @@ def _reserved_gb(pid: int) -> float:
     return total / 2**30
 
 
+def _used(pid: int, seen: dict):
+    """processor seconds of the tree since the last call (None: not known); seen: what each process had used by then"""
+    tree = _tree(pid)
+    if not tree:
+        return None
+    new = 0.0
+    for p in tree:
+        try:
+            key, t = (p.pid, p.create_time()), p.cpu_times()
+        except psutil.Error:
+            continue
+        new += max(t.user + t.system - seen.get(key, 0.0), 0.0)
+        seen[key] = t.user + t.system
+    return new
+
+
 def _held(pid: int) -> bool:
     """True when a process of the tree is suspended"""
     for p in _tree(pid):
@@ -90,7 +109,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: float = POLL, memory_gb: float = 0,
         **popen_kw):
-    """as subprocess.run(cmd, timeout=timeout, capture_output=..., **popen_kw), the timeout in running seconds;
+    """as subprocess.run(cmd, timeout=timeout, capture_output=..., **popen_kw), the timeout in seconds of processor time;
     raises subprocess.TimeoutExpired after killing the process tree, OverMemory (a TimeoutExpired) when the tree has
     reserved more than memory_gb (0: no limit)"""
     if capture_output:
@@ -99,7 +118,7 @@ def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: flo
     if input is not None:
         popen_kw["stdin"] = subprocess.PIPE
     with subprocess.Popen(cmd, **popen_kw) as proc:
-        active, last = 0.0, time.monotonic()
+        active, idle, last, seen = 0.0, 0.0, time.monotonic(), {}
         while True:
             try:
                 out, err = proc.communicate(input, timeout=poll)
@@ -108,10 +127,14 @@ def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: flo
                 input = None  # communicate sends the input once
                 now = time.monotonic()
                 gap, last = min(now - last, 2 * poll), now
-                if not _held(proc.pid):
-                    active += gap
+                used = _used(proc.pid, seen)
+                active += gap if used is None else min(gap, used)
+                if used is None or used > 0:
+                    idle = 0.0
+                elif not _held(proc.pid):
+                    idle += gap
                 over = memory_gb and _reserved_gb(proc.pid) > memory_gb
-                if over or active > timeout:
+                if over or active > timeout or idle > min(timeout, IDLE):
                     _kill_tree(proc)
                     out, err = proc.communicate()
                     raise (OverMemory if over else subprocess.TimeoutExpired)(cmd, timeout, output=out, stderr=err)

@@ -36,6 +36,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const TA = require('./ta.js');
+const used = require('./used.js');
 const { moment, lodash } = require('./small.js');
 
 const MONEY = 1e6, PERIODS = { M1: 60, M3: 180, M5: 300, M15: 900, M30: 1800, H1: 3600, H2: 7200, H4: 14400, H6: 21600, H12: 43200, D1: 86400, D3: 259200, W1: 604800 };
@@ -185,6 +186,7 @@ class Simulation {
     this.pass(Math.max(Number(ms) || 0, this.grain));
     this.host.now = this.now;
     if (this.now >= this.end) this.done('end');
+    if ((this.steps & 63) === 0 && used() > this.deadline) this.host.finish(Object.assign(this.report('time limit'), { limit: this.now }));
   }
   done(why) { this.host.finish(this.report(why)); }
   report(why) { return { why, asked: this.host.asked, fills: this.fills, steps: this.steps, from: this.first, until: this.now, refused: this.refused, foreign: [...this.foreign], lines: this.lines, open: this.resting.size }; }
@@ -298,8 +300,9 @@ function run(host, chart, deadline) {
   for (;;) {
     host.fresh();
     const sim = host.sim = new Simulation(host, host.charts, host.job.stock || 0), G = globals(sim, args);
+    sim.deadline = deadline;
     for (const k of Object.keys(G)) if (G[k] !== undefined) host.context[k] = G[k];
-    const go = code => vm.runInContext(code, host.context, { filename: 'strategy:' + host.job.path, timeout: Math.max(deadline - Date.now(), 1000) });
+    const go = code => vm.runInContext(code, host.context, { filename: 'strategy:' + host.job.path, timeout: Math.max(deadline - used(), 1000) * 10 });      // on the wall, for a loop that never sleeps
     try {
       go(text);
       go(`if (typeof init === 'function') init(); if (typeof main === 'function') main(); else if (typeof onTick === 'function') for (;;) { onTick(); Sleep(500); } else _none();`);

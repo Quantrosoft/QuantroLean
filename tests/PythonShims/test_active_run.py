@@ -23,6 +23,7 @@
     python tests/PythonShims/test_active_run.py"""
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -46,6 +47,28 @@ def main():
     if active_run.psutil is None:
         print("test_active_run: passed (no psutil: no memory limit)")
         return
+    # [CPU-LIMIT] two busy seconds of processor time: not ended at 5, ended at 1
+    busy = "import time; t = time.process_time()" + chr(10) + "while time.process_time() - t < 2: pass"
+    assert active_run.run(PY + [busy], timeout=5, poll=.5).returncode == 0
+    try:
+        active_run.run(PY + [busy], timeout=1, poll=.2)
+        raise AssertionError("no timeout")
+    except subprocess.TimeoutExpired:
+        pass
+    # held for longer than its timeout, then let go
+    found = []
+
+    def hold():
+        while not found:
+            found.extend(c for c in active_run.psutil.Process().children() if "process_time" in " ".join(c.cmdline()))
+            time.sleep(.1)
+        found[0].suspend()
+        time.sleep(8)
+        found[0].resume()
+
+    threading.Thread(target=hold).start()
+    t = time.time()
+    assert active_run.run(PY + [busy], timeout=5, poll=.5).returncode == 0 and time.time() - t > 8
     t = time.time()
     try:
         active_run.run(PY + [BIG], timeout=60, poll=.5, memory_gb=2)

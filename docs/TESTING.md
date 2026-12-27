@@ -575,9 +575,13 @@ library's versions, against a reckoning in numpy (`QUANTROLEAN_TA4J` names the s
 --volume-bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,4h,1d --trades`; its test `tests/PythonShims/test_thinkscript.py` reckons every
 function, study and order rule again in plain Python.
 
-`--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the seconds a bot runs, not
-the time its processes are suspended by a load limiter or a debugger, and a timed-out bot is killed with every process
-it started [ACTIVE-TIMEOUT] (`tools/BotCorpus/active_run.py`; psutil sees a suspended process as `stopped`). Check:
+`--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
+most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and
+a timed-out bot is killed with every process it started [ACTIVE-TIMEOUT] (`tools/BotCorpus/active_run.py`; psutil sees a
+suspended process as `stopped`); one that uses no processor time for ten minutes (or its timeout, if that is shorter) is
+killed as well. The workers' own `--time-limit` counts processor time too [CPU-LIMIT] (`quantrolean_shims/cputime.py`,
+`js/used.js`, `qljava.Job.used()`; `python tests/PythonShims/test_cputime.py`): by the clock on the wall a full machine cut
+652 of 1472 runs of one platform, each at another day. Check:
 `active_run.run` on a child that is suspended for 20 s with a timeout of 12 s completes; one that never ends stops
 after the timeout, its own child gone too. `run_corpus.py --memory-gb` (24) ends a worker that, with what it started, has
 reserved more memory than that, held or not, and records it as stage `memory` [MEMORY-LIMIT]. Test:

@@ -30,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const small = require('./small.js');
+const used = require('./used.js');
 
 const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const platform = require(`./${job.platform}.js`);
@@ -150,7 +151,7 @@ if (platform.settings) {
   host.settings = s.settings;
   Object.assign(out, { settings: s.settings, settingsFrom: s.from, section: s.section, asked: s.asked, tradingAdvisor: host.config.tradingAdvisor });
 }
-const deadline = Date.now() + job.seconds * 1000;
+const deadline = used() + job.seconds * 1000;
 for (const c of platform.whole ? job.charts.slice(0, 1) : job.charts) {
   const r = { market: c.market, step: c.step };
   try {
@@ -159,6 +160,6 @@ for (const c of platform.whole ? job.charts.slice(0, 1) : job.charts) {
     Object.assign(r, x);
   } catch (e) { r.error = error(e); if (e instanceof MissingModule) r.error.missing = true; }
   out.results.push(r);
-  if (r.error && r.error.missing || Date.now() > deadline) break;
+  if (r.error && r.error.missing || used() > deadline) break;
 }
 fs.writeFileSync(job.out, JSON.stringify(out));

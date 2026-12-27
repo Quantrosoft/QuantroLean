@@ -43,6 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
+from quantrolean_shims import cputime
 from quantrolean_shims.bars import COINS, BarSource, default_folder
 from quantrolean_shims.jsrun import epoch_ms
 
@@ -234,7 +235,7 @@ def launch(job: dict, run_dir: Path, classes: Path, program: Path, seconds: floa
     env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP")}
     t0 = time.time()
     try:
-        p = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds * 1.5 + 60, cwd=disk, env=env, check=False)
+        p = cputime.run(command, seconds * 1.5 + 60, capture=True, cwd=disk, env=env)
         return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"error": {"type": "JavaError", "msg": p.stderr[-600:]}}
     except subprocess.TimeoutExpired:
         return {"error": {"type": "hangs", "msg": f"no end after {time.time() - t0:.0f} s"}}

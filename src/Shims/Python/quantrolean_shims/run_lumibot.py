@@ -58,6 +58,7 @@ import pandas as pd  # noqa: E402
 from quantrolean_shims import clients, oneprocess, sandbox  # noqa: E402
 from quantrolean_shims import lumibot_names as names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.driver import known_value  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.readable import SETTINGS, use_readable  # noqa: E402
@@ -197,8 +198,8 @@ def main():
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 1_000_000)
     sys.stdin = io.StringIO("")
-    t0 = time.time()
-    names.MARKET.stop = lambda: time.time() - t0 > ARGS.time_limit * max(len(names.RUNS), 1)
+    t0, begin = time.time(), spent()
+    names.MARKET.stop = lambda: spent() - begin > ARGS.time_limit * max(len(names.RUNS), 1)
     if ARGS.none_first:
         builtins._ql_order = ordered
         ARGS.file = none_first(ARGS.file, run_dir)
@@ -225,7 +226,7 @@ def main():
             for cls in classes[:ARGS.max_classes]:
                 del names.RUNS[:]
                 t1, run = time.time(), None
-                names.MARKET.stop = lambda t1=t1: time.time() - t1 > ARGS.time_limit
+                names.MARKET.stop = lambda begin=spent(): spent() - begin > ARGS.time_limit
                 try:
                     run = cls()
                     run._start()

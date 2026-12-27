@@ -21,6 +21,8 @@ SOFTWARE.
 */
 package qljava;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.Map;
 import java.util.Properties;
 
@@ -58,8 +60,15 @@ public abstract class Job {
         return c.getClass().getSimpleName() + ": " + c.getMessage() + at;
     }
 
+    private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
+    private int asked;
+
+    /** nanoseconds of processor time this thread has used: the limit of a run counts these, not the time on the wall, for which the machine may have held it */
+    public static long used() { return THREADS.getCurrentThreadCpuTime(); }
+
     protected boolean expired() {
-        if (System.nanoTime() < deadline) return false;
+        if (late) return true;
+        if ((asked++ & 63) != 0 || used() < deadline) return false;
         late = true;
         return true;
     }

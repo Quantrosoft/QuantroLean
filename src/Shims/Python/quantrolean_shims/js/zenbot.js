@@ -30,6 +30,7 @@
 // [PROMISES] a library function may answer by a promise; in the strategy's context a promise is kept at once, not later.
 
 const TA = require('./ta.js');
+const used = require('./used.js');
 
 const mean = x => x.reduce((a, b) => a + b, 0) / x.length;
 const spread = x => { const m = mean(x); return Math.sqrt(mean(x.map(v => (v - m) ** 2))); };
@@ -179,7 +180,7 @@ function run(host, chart, deadline) {
   };
   const n = chart.close.length;
   for (let i = 0; i < n; i++) {
-    if ((i & 63) === 0 && Date.now() > deadline) { out.limit = chart.time[i]; break; }
+    if ((i & 63) === 0 && used() > deadline) { out.limit = chart.time[i]; break; }
     const t = chart.time[i], end = t + chart.step, close = chart.close[i];
     host.now = end;
     s.in_preroll = i < warm;

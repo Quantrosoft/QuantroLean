@@ -62,6 +62,7 @@ import pandas as pd  # noqa: E402
 from quantrolean_shims import clients, oneprocess, python2, sandbox  # noqa: E402
 from quantrolean_shims import pyalgotrade_names as names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.driver import known_value  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
@@ -229,8 +230,8 @@ def main():
     real_stdout = sys.stdout
     sys.stdout = Captured(Path(run_dir) / "stdout.txt", 1_000_000)
     sys.stdin = io.StringIO("")
-    t0 = time.time()
-    names.STOP_AT[0] = lambda: time.time() - t0 > ARGS.time_limit
+    t0, begin = time.time(), spent()
+    names.STOP_AT[0] = lambda: spent() - begin > ARGS.time_limit
     if ARGS.none_first:
         builtins._ql_order = ordered
         ARGS.file = none_first(ARGS.file, run_dir)

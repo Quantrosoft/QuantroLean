@@ -48,6 +48,7 @@ SHIM_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(SHIM_ROOT.parent))
 from quantrolean_shims import run_motivewave, thinkscript  # noqa: E402
 from quantrolean_shims.bars import BASE_TF_S, COINS, BarSource, default_folder, market_name, tf_seconds  # noqa: E402
+from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.runner_common import flush_equity  # noqa: E402
 
 
@@ -97,7 +98,7 @@ def main():
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
     args = ap.parse_args()
-    run_dir, t0 = Path(os.path.abspath(args.run_dir)), time.time()
+    run_dir, t0, begin = Path(os.path.abspath(args.run_dir)), time.time(), spent()
     run_dir.mkdir(parents=True, exist_ok=True)
     out = {"file": str(args.file), "status": "error"}
     BarSource.other_future = args.other_future
@@ -117,7 +118,7 @@ def main():
                 out["volume_bars"] = True
             for m in markets:
                 for tf in args.timeframes.split(","):
-                    if time.time() - t0 > args.time_limit:
+                    if spent() - begin > args.time_limit:
                         late.append(f"{m} {tf}")
                         continue
                     if not any((bars.folder / f"{m}_{x}.npz").exists() for x in BASE_TF_S if tf_seconds(tf) % BASE_TF_S[x] == 0):

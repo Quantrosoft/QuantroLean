@@ -59,6 +59,7 @@ import pandas as pd  # noqa: E402
 from quantrolean_shims import catalyst_names as cn  # noqa: E402
 from quantrolean_shims import oneprocess, python2, sandbox  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
+from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
@@ -164,14 +165,14 @@ class Runs:
         if len(self.results) >= ARGS.max_runs:
             self.left += 1
             return cn.Engine(self.world, None).table()
-        t0 = time.time()
+        t0, begin = time.time(), spent()
         out = {"class": getattr(handle_data or initialize, "__name__", "run") if handle_data or initialize else "run", "status": "error", "period": "1d" if daily else "1m"}
         out["class"] = f"{Path(ARGS.file).stem[:12]}_{len(self.results) + 1}" if out["class"] in ("handle_data", "initialize") else out["class"]
         self.results.append(out)
         engine, failed = cn.Engine(self.world, initialize or (lambda context: None), handle_data, before, capital, daily, exchange, quote), None
         try:
             seed_draws()    # [SEEDED-DRAWS]
-            perf = engine.run(lambda: time.time() - t0 > ARGS.time_limit)
+            perf = engine.run(lambda: spent() - begin > ARGS.time_limit)
             out["status"] = "ok"
         except Exception as e:  # noqa: BLE001 - its trades up to there are no result
             failed, perf = e, None

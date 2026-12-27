@@ -32,6 +32,7 @@
 
 const fs = require('fs');
 const lua = require('./lua.js');
+const used = require('./used.js');
 const S = require('./indicore_streams.js');
 const I = require('./indicore_indicators.js');
 const { Account, open } = require('./indicore_account.js');
@@ -418,7 +419,7 @@ function run(chart, deadline) {
       if (book.queue.length || book.events.length || world.answers.length) world.settle();
     }
     if (bad > 20000) { out.stopped_by_errors = true; break; }
-    if ((main.i & 1023) === 0 && Date.now() > deadline) { out.time_limit = true; break; }
+    if ((main.i & 1023) === 0 && used() > deadline) { out.time_limit = true; break; }
   }
   out.minutes = main.i - from;
   if (pairs.length && !book.sent) out.pairs = pairs;
@@ -434,12 +435,12 @@ function run(chart, deadline) {
 const noFunction = function () { throw new Error('not available'); };      // nothing the program holds leads to JavaScript's own Function
 for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) Object.defineProperty(Object.getPrototypeOf(f), 'constructor', { value: noFunction });
 
-const answer = { results: [] }, last = Date.now() + job.seconds * 1000, charts = [...job.charts];
+const answer = { results: [] }, last = used() + job.seconds * 1000, charts = [...job.charts];
 let pairs = null;
 for (let i = 0; i < charts.length; i++) {
   const chart = charts[i];
   let r;
-  try { r = run(chart, Date.now() + (last - Date.now()) / (charts.length - i)); } catch (e) {
+  try { r = run(chart, used() + (last - used()) / (charts.length - i)); } catch (e) {
     r = { market: chart.market, error: { type: e instanceof LuaError ? e.syntax ? 'syntax' : 'LuaError' : e && e.stops ? 'limit' : 'layer', msg: (e instanceof LuaError ? tostr(e.syntax ? e.message : lua.caught(e)) : String(e && e.stack || e)).slice(0, 600) } };
   }
   r.timeframe = chart.timeframe || 'own';

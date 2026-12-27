@@ -30,6 +30,7 @@
 // minute bars and sells at the first close at or below the line.
 
 const TA = require('./ta.js');
+const used = require('./used.js');
 const { lodash: _ } = require('./small.js');
 
 const val = (p, names, other) => { if (typeof p === 'number') return p; for (const n of names) if (p && p[n] !== undefined) return Number(p[n]); return other; };
@@ -139,7 +140,7 @@ function run(host, chart, deadline) {
   me.setup = true;
   const indicators = Object.values(me.indicators);
   for (let i = 0; i < n; i++) {
-    if ((i & 127) === 0 && Date.now() > deadline) { out.limit = chart.time[i]; break; }
+    if ((i & 127) === 0 && used() > deadline) { out.limit = chart.time[i]; break; }
     const end = chart.time[i] + chart.step;
     if (stop) {      // [TRAILING] on the minutes of this candle
       const m = chart.minutes();

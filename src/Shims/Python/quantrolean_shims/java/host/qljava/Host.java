@@ -42,7 +42,7 @@ public final class Host {
         try (var in = Files.newBufferedReader(Path.of(args[0]))) { p.load(in); }
         if (System.getSecurityManager() == null) throw new IllegalStateException("started without a policy");
         List<Object> results = new ArrayList<>();
-        long end = System.nanoTime() + (long) (1e9 * Double.parseDouble(p.getProperty("seconds")));
+        long end = Job.used() + (long) (1e9 * Double.parseDouble(p.getProperty("seconds")));
         String[] markets = p.getProperty("markets").split(","), sizes = p.getProperty("sizes").split(",");
         int left = markets.length * sizes.length;
         for (String name : markets) {
@@ -55,7 +55,7 @@ public final class Host {
                 Job job = (Job) Class.forName(p.getProperty("job")).getDeclaredConstructor().newInstance();
                 job.market = market;
                 job.settings = p;
-                job.deadline = System.nanoTime() + (end - System.nanoTime()) / left--;
+                job.deadline = Job.used() + (end - Job.used()) / left--;
                 try (URLClassLoader loader = new URLClassLoader(new URL[] {new File(p.getProperty("program")).toURI().toURL()}, Host.class.getClassLoader())) {
                     r.putAll(job.run(Class.forName(p.getProperty("class"), true, loader), Long.parseLong(size)));
                 } catch (Exception | LinkageError | StackOverflowError e) {

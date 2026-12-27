@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "LiteC"))
 import run_lean  # noqa: E402  (the evaluation of a Lean run folder is the same)
-import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count running time, not time suspended
+import active_run  # noqa: E402  [ACTIVE-TIMEOUT] the timeouts count processor time, not time on the wall
 import litec_translate  # noqa: E402
 
 REPO = HERE.parent.parent

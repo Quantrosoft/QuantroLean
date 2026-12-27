@@ -77,6 +77,7 @@ import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from quantrolean_shims import oneprocess, qt, quiet, readable, sandbox, scheduled, simclock, terminal5, webprogs, windows  # noqa: E402
+from quantrolean_shims.cputime import QUIET, spent  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity, install_missing_finder,
                                              own_package, preload, relative_levels, repo_modules, repo_sources, utf8_output)  # noqa: E402
@@ -265,19 +266,45 @@ class Run:
 
     def __init__(self):
         self.out = {"file": ARGS.file, "status": "error", "engine": "shim"}
-        self.t0 = time.time()
-        self.wrote = False
+        self.t0, self.begin = time.time(), spent()
+        self.wrote, self.end = "", threading.RLock()        # made before the simulated clock changes what waiting means
         self.errors: dict = {}
         self.runs = 0
         self.look = max(ARGS.time_limit / 40, 3)
         self.seen = (calendar.timegm(time.strptime(ARGS.start, "%Y-%m-%d")), 0.0)
 
+    def spent(self) -> float:
+        return spent() - self.begin
+
     def finish(self, leave=True) -> None:
-        if self.wrote:
-            if leave:
-                os._exit(0)
-            return
-        self.wrote = True
+        """[ONE-END] the clock's end, the watcher and the program's own end may come at once, each in a thread of its own: who comes second
+        waits until the result is written (one run of twelve had been left without any)"""
+        with self.end:
+            if self.wrote == "being written":       # by this thread
+                return
+            if not self.wrote:
+                self.wrote = "being written"
+                if getattr(self, "clock", None):
+                    self.clock.writer = threading.get_ident()
+                for again in range(3):
+                    try:
+                        self.write()
+                        break
+                    except BaseException as e:      # noqa: BLE001 - other threads of the program still run while their results are read
+                        if again == 2:
+                            self.write_error(e)
+                self.wrote = "written"
+        if leave:
+            os._exit(0)
+
+    def write_error(self, e) -> None:
+        out = {k: self.out[k] for k in ("file", "main_error", "time_limit", "hangs") if k in self.out}
+        out |= {"status": "error", "stage": "result", "error": describe_exc(e, ARGS.file), "seconds": round(simclock.REAL_TIME() - self.t0, 2)}
+        sandbox.suspend()
+        with open(os.path.join(self.run_dir, "result.json"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(out, default=str))
+
+    def write(self) -> None:
         out = self.out
         self.collect()
         if self.errors:
@@ -300,8 +327,6 @@ class Run:
         flush_equity(self.run_dir, out.get("results"))
         with open(os.path.join(self.run_dir, "result.json"), "w", encoding="utf-8") as f:
             f.write(json.dumps(out, default=str))
-        if leave:
-            os._exit(0)
 
     def collect(self) -> None:
         """what the terminal knows at the end"""
@@ -335,7 +360,7 @@ class Run:
 
     def move(self, moment) -> None:
         self.term.advance(moment)
-        spent, clock = simclock.REAL_TIME() - self.t0, self.clock
+        spent, clock = self.spent(), self.clock
         if spent > self.look:       # [COARSE]
             self.look = spent + max(ARGS.time_limit / 40, 3)
             pace = (moment - self.seen[0]) / max(spent - self.seen[1], 0.01)
@@ -343,7 +368,7 @@ class Run:
                 most = max(min(terminal5.SECONDS[code] or 86400 for _, code in self.term.asked), 300)
                 clock.grain = min(max(clock.grain * 2, 120), most)
             self.seen = (moment, spent)
-        if simclock.REAL_TIME() - self.t0 > ARGS.time_limit and self.clock.end > moment:       # [TIME-LIMIT]
+        if spent > ARGS.time_limit and self.clock.end > moment:       # [TIME-LIMIT]
             self.out["time_limit"] = True
             self.clock.end = moment
 
@@ -403,8 +428,11 @@ class Run:
             return False
 
     def watch(self) -> None:
-        while simclock.REAL_TIME() - self.t0 < ARGS.time_limit + 45:
+        used, quiet = self.spent(), 0
+        while used < ARGS.time_limit + 45 and quiet < QUIET:
             simclock.REAL_SLEEP(1)
+            before, used = used, self.spent()
+            quiet = quiet + 1 if used <= before else 0
         self.out["hangs"] = True
         self.finish()
 

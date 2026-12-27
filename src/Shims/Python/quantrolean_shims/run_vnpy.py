@@ -66,6 +66,7 @@ import pandas as pd  # noqa: E402
 
 from quantrolean_shims import python2, sandbox, vnpy_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
+from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules, flush_equity,  # noqa: E402
@@ -145,7 +146,7 @@ def run_both(cls, market: Market) -> dict:
 
 
 def run_class(cls, market: Market, ticks=False) -> dict:
-    t0 = time.time()
+    t0, begin = time.time(), spent()
     setting = vnpy_names.ASKED.get(cls.__name__, {})
     out = {"class": cls.__name__, "symbol": market.name, "period": "1m", "setting": setting}
     engine = vnpy_names.Engine(f"{market.name}.LOCAL", market.tick, *market.lists, market.begin)
@@ -154,7 +155,7 @@ def run_class(cls, market: Market, ticks=False) -> dict:
         seed_draws()    # [SEEDED-DRAWS]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            engine.run(cls, setting, lambda: time.time() - t0 > ARGS.time_limit)
+            engine.run(cls, setting, lambda: spent() - begin > ARGS.time_limit)
         trades, left = round_trips(market.name, [(int(market.t[i]), q, px) for i, q, px in engine.fills])
         stamps, close, dd = equity(market, engine.begin, engine.seen, engine.fills)
         out.update(status="ok", trades=len(trades), orders=len(engine.fills), net=round(sum(t[5] for t in trades), 6), equity_dd=round(dd, 6), open_at_end=round(left, 8),

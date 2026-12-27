@@ -22,8 +22,8 @@
 
 The worker (for freqtrade src/Shims/Python/quantrolean_shims/run_freqtrade.py) takes `--file <source> --run-dir
 <empty folder>` and writes <run-dir>/result.json; each bot runs in its own process so a strategy cannot leave state
-behind for the next one. A worker that runs longer than --timeout seconds (time it is suspended does not count,
-active_run.py [ACTIVE-TIMEOUT]) is killed with the processes it started and recorded as stage "timeout"; one that
+behind for the next one. A worker that uses more than --timeout seconds of processor time (active_run.py
+[ACTIVE-TIMEOUT]) is killed with the processes it started and recorded as stage "timeout"; one that
 reserves more than --memory-gb (24) as stage "memory" [MEMORY-LIMIT]; one that exits without a result as stage "crash"
 with the tail of its stderr. Processes start at idle priority, in Python's UTF-8
 mode (-X utf8).
