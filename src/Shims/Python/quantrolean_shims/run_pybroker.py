@@ -139,13 +139,14 @@ def brought(prices: Prices, rows):
     return look
 
 
-USUAL = ((("fast", "short"), 20), (("slow", "long"), 100), (("buy_window", "entry_window"), 50), (("sell_window", "exit_window"), 200), (("periods", "windows"), (20, 50, 100, 200)), (("window", "period", "lookback", "length", "bars", "days"), 20),
+USUAL = ((("rsi_oversold",), 30), (("rsi_overbought",), 70), (("fast", "short"), 20), (("slow", "long"), 100), (("buy_window", "entry_window"), 50), (("sell_window", "exit_window"), 200), (("periods", "windows"), (20, 50, 100, 200)), (("window", "period", "lookback", "length", "bars", "days"), 20),
          (("buy_threshold", "oversold", "lower"), 0.2), (("sell_threshold", "overbought", "upper"), 0.8), (("equity", "cash", "capital"), 100000.0), (("cost", "fee", "commission", "slippage", "bps"), 0.0),
          (("pct", "percent"), 3.0), (("mult", "std", "dev"), 2.0), (("weight", "fraction", "size"), 0.5), (("threshold", "risk", "loss", "profit"), 0.05), (("shares", "quantity"), 100))
 
 
 class Fill:
     """[FILLED] arguments for a function of the file"""
+    time_frame = "1d"
 
     def __init__(self, mod, frame, tickers: list, text: str):
         self.mod, self.frame, self.tickers, self.text, self.made, self.named = mod, frame, tickers, text, {}, {}
@@ -178,6 +179,10 @@ class Fill:
         if "date" in low or low.endswith(("_start", "_end")) or low in ("start", "end"):
             day = self.frame["date"].iloc[-1 if "end" in low else 300 if len(self.frame) > 1000 else 1]      # a program's own cut wants bars before it
             return day if kind in (pd.Timestamp, None) else str(day.date()) if kind is str else day
+        if low.replace("_", "").endswith("timeframe"):
+            return next(iter(choices(self.mod, self.text, prm.name)), self.time_frame)
+        if low == "trading_symbol":
+            return "USD"
         if any(w in low for w in ("tickers", "symbols", "assets", "stocks", "universe")):
             return list(self.tickers)
         if any(w in low for w in ("ticker", "symbol", "instrument", "stock", "asset", "code")):

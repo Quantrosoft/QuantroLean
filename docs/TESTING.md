@@ -582,7 +582,9 @@ same bars cut short, and the fills of small strategies against a reckoning by ha
 --modules <folder of the repositories' modules> --markets US500,XAUUSD --trades`; its test `tests/PythonShims/test_qstrader.py` reckons signals, orders,
 money and rebalancing again bar by bar. PyBroker: `--platform pybroker --worker .../run_pybroker.py` with the same options; its test
 `tests/PythonShims/test_pybroker.py` reckons crossings, stops with gaps, limits, ranks, rotation and windows again bar by bar and runs small scripts
-through the worker.
+through the worker. The investing algorithm framework: `--platform investing_framework --worker .../run_investing_framework.py` with the same options and
+a folder with hourly bars; its test `tests/PythonShims/test_investing_framework.py` reckons a crossing rule in each of its forms again bar by bar, checks
+the fills of orders, stops, targets, scaling and cooldowns against prices worked out by hand and the indicators against TA-Lib.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

@@ -278,6 +278,12 @@ RULES = {
         "not": [rx(r"^\s*import pytest\b|\bunittest\b|^\s*def test_\w+\(.*\bassert\b|@pytest\b"), rx(r"^\s*class\s+(ExecContext|ExecResult|BaseContext|WalkforwardMixin|BacktestMixin)\b")],
         "kinds": [("part", rx(r"\bpybroker\b"))],
     },
+    "investing_framework": {    # a strategy class of the investing algorithm framework, not the framework's own files and tests
+        "bot": [rx(r"^\s*from\s+investing_algorithm_framework\b"), rx(r"^\s*class\s+\w+\s*\([^)]*\bTradingStrategy\b")],
+        "not": [rx(r"^\s*(import|from)\s+(pytest|unittest)\b|\bTestCase\b|^\s*from\s+tests\b"), rx(r"^\s*class\s+(TradingStrategy|Algorithm|Context|BacktestService|StrategyOrchestratorService)\b"),
+                rx(r"^\s*from\s+(\.\.|investing_algorithm_framework\.app\b)|^\s*from IPython\b")],
+        "kinds": [("part", rx(r"\binvesting_algorithm_framework\b"))],
+    },
     "quantstrat": {     # an R script that gives a strategy of quantstrat its rules
         "bot": [rx(r"\badd\.rule\s*\(|\badd\.rules\s*\("), rx(r"\badd\.(signal|indicator)\s*\(")],
         "not": [rx(r"^\\(name|docType)\{")],

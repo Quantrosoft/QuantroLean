@@ -560,6 +560,16 @@ worked out again from the bars so far and named in `saw_ahead` [AS-OF]; a walkfo
 `prepared`), one that trades a single market runs on every market of `--markets` [EVERY-MARKET], and prices a script draws itself are replaced
 or marked `own_prices` [OWN-NUMBERS]. Test: `tests/PythonShims/test_pybroker.py`.
 
+The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
+position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
+`generate_signal_series`, `generate_buy_signals`, `apply_strategy`, signal cards, pipelines over many symbols). It is shown closed bars only, from
+the bar on at which every source has its warm-up [WARM-UP]; signals and market orders fill at the open of the next bar [NEXT-OPEN], a limit order
+waits until the price is there, stops and targets beyond the open fill at the open [GAP-FILL]. Signals that come as whole series are read once and
+asked again on bars cut short; where the two differ the strategy is asked bar by bar and named in `saw_ahead` [SERIES-FIRST]. A file that runs no
+backtest gets its application's strategies or its strategy classes run (`called`, `filled`), and one that trades a single market runs on every
+market of `--markets` [EVERY-MARKET]. `indicator_packages.py` stands in for the packages `tulipy` and `pyindicators` such files import. Test:
+`tests/PythonShims/test_investing_framework.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
