@@ -196,7 +196,7 @@ def main():
     def lay(market):
         if market not in laid:
             bars = BarSource(Path(args.bars), market)
-            laid[market] = columns(bars.frame(market, "1m").tail(args.max_bars), str(run_dir / f"{market}_1m.f64")) | {"market": market, "step": 60000}
+            laid[market] = columns(bars.frame(market, "1m").tail(args.max_bars)) | {"market": market, "step": 60000}
             hours = bars.frame(market, "1h")
             closes[market] = epoch_ms(hours) + 3_600_000, hours["close"].to_numpy(dtype=float)
         return laid[market]
@@ -231,8 +231,7 @@ def main():
             if not q["trades"]:
                 q["status"] = "error"
         results.append(q)
-    for f in [*run_dir.glob("*.f64"), local]:
-        f.unlink(missing_ok=True)
+    local.unlink(missing_ok=True)
     if results:
         out.update(results=results, status="ok" if any(r["status"] == "ok" for r in results) else "error")
         if out["status"] == "error":

@@ -1,0 +1,73 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""[SHARED-PRICES] The prices a host in Java or JavaScript reads: one file for every run that asks for the same ones.
+
+Such a host gets a market as plain 64-bit numbers - times, opens, highs, lows, closes, volumes, one column behind the other. Seven
+years of minutes are 150 MB, and they are the same for every program of a corpus. A run used to write them into its own folder and to
+remove them at its end; here they are written once, below default_folder()'s parent, and named after their content: a file of that
+name always holds these numbers, whoever wrote it. A file no run has asked for in KEPT_DAYS days is removed when a new one is laid.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+
+from quantrolean_shims.bars import default_folder
+
+KEPT_DAYS = 14
+
+
+def folder() -> Path:
+    return default_folder().parent / "price_files"
+
+
+def _forget(where: Path) -> None:
+    limit = time.time() - KEPT_DAYS * 86400
+    for e in os.scandir(where):
+        if e.stat().st_mtime < limit:
+            try:
+                os.unlink(e.path)
+            except OSError:      # another run reads it, or has just removed it
+                pass
+
+
+def lay(columns) -> Path:
+    """the file that holds these columns, written if no run has laid it yet"""
+    data = np.concatenate([np.asarray(c, dtype=np.float64) for c in columns])
+    target = folder() / f"{hashlib.blake2b(data, digest_size=16).hexdigest()}.f64"
+    if target.exists() and target.stat().st_size == data.nbytes:
+        os.utime(target)
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _forget(target.parent)
+    part = target.with_suffix(f".{os.getpid()}.part")
+    data.tofile(part)
+    try:
+        os.replace(part, target)
+    except PermissionError:      # a run that laid the same file a moment earlier is reading it
+        part.unlink()
+        if not target.exists():
+            raise
+    return target

@@ -169,7 +169,7 @@ def main(platform: str = "gekko", about: str = "", timeframes: str = "15m,1h,4h,
         bars = BarSource(Path(args.bars), market)
         minutes = None
         if "trail" in text:
-            minutes = columns(bars.frame(market, "1m"), str(run_dir / f"{market}_1m.f64")) | {"market": market, "step": 60000}
+            minutes = columns(bars.frame(market, "1m")) | {"market": market, "step": 60000}
         for tf in args.timeframes.split(","):
             if tf == "own":
                 tf = own_period(text)
@@ -180,7 +180,7 @@ def main(platform: str = "gekko", about: str = "", timeframes: str = "15m,1h,4h,
                 f, step = bars.frame(market, tf).tail(args.max_bars), tf_seconds(tf) * 1000
             if len(f) < 100 or (market, step) in frames:
                 continue
-            charts.append(columns(f, str(run_dir / f"{market}_{tf}.f64")) | {"market": market, "step": step, "minutes": minutes, "tf": tf})
+            charts.append(columns(f) | {"market": market, "step": step, "minutes": minutes, "tf": tf})
             frames[market, step] = epoch_ms(f) + step, f["close"].to_numpy(dtype=float)
     # the file itself may lie anywhere: Node reads the run folder and the shims only
     local, modules = run_dir / "strategy.js", {}
@@ -196,7 +196,7 @@ def main(platform: str = "gekko", about: str = "", timeframes: str = "15m,1h,4h,
         other = call(job | {"standard": True}, run_dir, args.time_limit + 60, out)
         if any(r.get("advices") for r in other.get("results") or []):
             host, out["indicators"] = other, "platform"
-    for f in [*run_dir.glob("*.f64"), *run_dir.glob("module_*.js"), local]:
+    for f in [*run_dir.glob("module_*.js"), local]:
         f.unlink(missing_ok=True)
     out.update({k: host[k] for k in ("settings", "settingsFrom", "section", "asked", "tradingAdvisor", "configError") if host.get(k)})
     results, names = [], {c["step"]: c["tf"] for c in charts}

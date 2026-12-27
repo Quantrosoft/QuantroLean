@@ -43,7 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
-from quantrolean_shims import cputime
+from quantrolean_shims import cputime, shared_prices
 from quantrolean_shims.bars import COINS, BarSource, default_folder
 from quantrolean_shims.jsrun import epoch_ms
 
@@ -190,11 +190,11 @@ def tick_of(close: np.ndarray) -> float:
     return next((round(0.1 ** d, d) for d in range(6) if np.mean(np.abs(x * 10 ** d - np.rint(x * 10 ** d)) < 1e-3) > 0.99), 1e-5)
 
 
-def minutes(bars: BarSource, sym: str, target: Path, most: int) -> tuple:
-    """writes the last `most` minutes of a market for qljava.Market; (its line in the job, times in ms, closes)"""
+def minutes(bars: BarSource, sym: str, most: int) -> tuple:
+    """lays the last `most` minutes of a market for qljava.Market [SHARED-PRICES]; (its line in the job, times in ms, closes)"""
     f = bars.frame(sym, "1m").tail(most)
     t, close = epoch_ms(f), f["close"].to_numpy(dtype=float)
-    np.concatenate([t, *(f[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume"))]).tofile(target)
+    target = shared_prices.lay([t, *(f[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume"))])
     return f"{kind_of(bars, sym)}|{tick_of(close):.10g}|{target.as_posix()}", t, close
 
 

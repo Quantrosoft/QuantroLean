@@ -139,15 +139,13 @@ def main():
             sizes["-1" if tf == "1d" else "-7" if tf == "1w" else str(tf_seconds(tf) * 1000)] = tf
         job, seen = {"job": "qljava.motivewave.Run", "class": name, "markets": ",".join(markets), "sizes": ",".join(sizes), "deposit": SIZE}, {}
         for m in markets:
-            job[f"market.{m}"], *seen[m] = javarun.minutes(bars, m, run_dir / f"{m}.f64", args.max_bars)
+            job[f"market.{m}"], *seen[m] = javarun.minutes(bars, m, args.max_bars)
             if m in FUTURES:
                 job[f"symbol.{m}"] = FUTURES[m]
         job |= {f"set.{k}": v for k, _, v in (s.partition("=") for s in args.set)}
         if args.signals:
             job["signals"] = 1
         host = javarun.launch(job, run_dir, classes, program, args.time_limit)
-        for p in run_dir.glob("*.f64"):
-            p.unlink()
         results = [result(r, name.split(".")[-1], sizes[str(r["size"])], *seen[r["market"]], args) for r in host.get("results") or []]
         if results:
             out.update(results=results, status="ok" if any(r["status"] == "ok" for r in results) else "error")

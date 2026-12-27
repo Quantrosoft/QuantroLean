@@ -589,6 +589,11 @@ so its result is written [LEAVES]. Installed packages the file imports are loade
 and a native library can open connections the audit hook does not see (yfinance fetches through curl_cffi): the
 workers therefore never load the data packages `yfinance` and `ccxt` but answer them with corpus bars.
 
+The Java and JavaScript hosts (ta4j, MotiveWave, Gekko, Zenbot, FMZ) read a market's bars as a file of plain numbers. It lies once
+for all runs in `%LOCALAPPDATA%/Quantrosoft/BotCorpus/price_files`, named after its content, and goes when no run has asked for it in
+14 days [SHARED-PRICES] (`quantrolean_shims/shared_prices.py`; test: `tests/PythonShims/test_shared_prices.py`). Before, every run
+wrote its own copy and removed it again: 600 MB a program on five markets over seven years.
+
 `tools/BotCorpus/run_corpus.py` runs a worker over every bot of a corpus, N at a time at idle priority (with
 `--modules`, a bot that fails with its repository modules loaded runs once more without them, `modules_fallback` in
 its result), and `tools/BotCorpus/gap_report.py` lists what the shims lack (missing names, exceptions inside the shims) ranked by the

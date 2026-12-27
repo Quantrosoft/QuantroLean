@@ -397,7 +397,7 @@ def main():
             bars = BarSource(Path(args.bars), markets[0])
             job |= {"markets": ",".join(markets), "sizes": ",".join(sizes)}
             for m in markets:
-                job[f"market.{m}"], *seen[m] = javarun.minutes(bars, m, run_dir / f"{m}.f64", args.max_bars)
+                job[f"market.{m}"], *seen[m] = javarun.minutes(bars, m, args.max_bars)
             given = calls([text, *texts])
             job["num"] = "double" if "DoubleNum" in text and not re.search(r"DecimalNum|PrecisionNum", text) else ""      # [NUMBERS]
             results = []
@@ -417,8 +417,6 @@ def main():
                     host = javarun.launch(job | asks | {"maker": maker, "sells": str(sells).lower(), "num": "double" if other[1] == "Double" else ""}, run_dir, classes, program, args.time_limit)
                 rows = [run_motivewave.result(r, maker, sizes[str(r["size"])], *seen[r["market"]], args) for r in host.get("results") or []]
                 results += rows or [{"class": maker, "status": "error", "error": host.get("error") or "no result", "trades": 0}]
-            for p in run_dir.glob("*.f64"):
-                p.unlink()
             out.update(results=results, status="ok" if any(r["status"] == "ok" for r in results) else "error")
             if out["status"] == "error":
                 out["error"] = results[0]["error"]
