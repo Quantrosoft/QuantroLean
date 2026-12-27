@@ -31,6 +31,10 @@ backtrader, 6 nautilus). Now a path outside the run folder has a second place, <
 * [NO-FLUSH] nothing waits for the disk itself: os.fsync returns at once and a database is not flushed at every commit (a program that
   keeps its state in one at every bar waited longer for the disk than it computed).
 
+[RENAME-REPLACES] A file renamed onto one that exists takes its place, as on the Linux and macOS machines most of the corpus was
+written on. Windows refuses it: a program that keeps its state in one file (write state.tmp, rename it to state.json) and
+counts a failed write as none wrote it again at every bar.
+
 [OWN-FOLDERS] A folder the script writes into, or changes to, exists where the author ran it; a missing one is made - inside
 the run folder too ("results/out.csv").
 
@@ -249,14 +253,15 @@ def _scandir(path="."):
     return _Entries(items)
 
 
-def _mover(real):
+def _mover(real, onto=None):
+    """`onto`: the function the program's own calls go to instead [RENAME-REPLACES]"""
     @functools.wraps(real)
     def move(src, dst, **kwargs):
         q = second(dst)
         if q is not None:
             _make(os.path.dirname(q))
             _note(dst, q)
-        return real(_there(src) or src, q or dst)
+        return (onto if onto and _state["active"]() else real)(_there(src) or src, q or dst)
     return move
 
 
@@ -289,7 +294,7 @@ def start(root: str, active) -> None:
         setattr(path, name, _at(getattr(path, name)))
     for name in ("stat", "lstat", "access", "remove", "unlink", "rmdir", "chmod", "utime", "truncate"):
         setattr(os, name, _at(getattr(os, name)))
-    os.rename, os.replace = _mover(os.rename), _mover(os.replace)
+    os.rename, os.replace = _mover(os.rename, os.replace), _mover(os.replace)
     shutil.rmtree = _at(shutil.rmtree)
     old = shutil.copy2
     shutil.copyfile, shutil.copy2, shutil.move = _copier(shutil.copyfile), _copier(old), _copier(shutil.move)

@@ -580,8 +580,9 @@ and can mean only one thing [AUTHOR-SLIPS]: the resolution in the place of the m
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
 folder). What it writes elsewhere - a log folder beside its file, a report on the author's drive - is made in the run
 folder's `_disk`, read there again, and a missing folder is made [OWN-DISK] (`quantrolean_shims/owndisk.py`; test:
-`tests/PythonShims/test_own_disk.py`); nothing waits for the disk itself, neither `os.fsync` nor a database's commit [NO-FLUSH]. The
-computer it sees holds the program alone [OWN-MACHINE] (`quantrolean_shims/machine.py`; test: `tests/PythonShims/test_own_machine.py`):
+`tests/PythonShims/test_own_disk.py`); nothing waits for the disk itself, neither `os.fsync` nor a database's commit [NO-FLUSH]. A
+file renamed onto one that exists takes its place, as on Linux and macOS [RENAME-REPLACES]: on Windows a program that keeps its state in
+one file failed there and wrote it again at every bar. The computer it sees holds the program alone [OWN-MACHINE] (`quantrolean_shims/machine.py`; test: `tests/PythonShims/test_own_machine.py`):
 psutil and `os.kill` know its own process and, for a MetaTrader program, a terminal that is not real - many programs end every process whose
 command line holds "main.py" or "terminal64" before they start, which psutil does without an event the audit hook could see. Libraries that
 reach other windows, keys, the mouse or COM do nothing, installed or not. A program that leaves by `os._exit` ends itself and not its worker,

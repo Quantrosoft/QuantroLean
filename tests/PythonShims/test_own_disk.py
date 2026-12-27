@@ -84,6 +84,13 @@ def script(run: Path, out: Path):
     assert sorted(p.name for p in out.iterdir()) == ["logs", "real.txt", "real2.txt", "results"]
     os.replace(out / "results" / "r.csv", out / "results" / "s.csv")
     assert not (out / "results" / "r.csv").exists() and (out / "results" / "s.csv").exists()
+    for where in (run, out / "state"):                      # [RENAME-REPLACES]
+        where.mkdir(exist_ok=True)
+        for k in range(3):
+            (where / "state.tmp").write_text(str(k))
+            (where / "state.tmp").rename(where / "state.json")
+        assert (where / "state.json").read_text() == "2" and not (where / "state.tmp").exists()
+    shutil.rmtree(out / "state")
     shutil.rmtree(out / "results")
     assert not (out / "results").exists()
     assert refused(os.remove, out / "real2.txt") and refused(os.rename, out / "real2.txt", out / "moved.txt")

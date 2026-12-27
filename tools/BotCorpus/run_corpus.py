@@ -30,7 +30,7 @@ mode (-X utf8).
 
     python -I run_corpus.py --inventory <inventory.csv> --platform freqtrade --corpus <dir with <sha256>.<ext>>
                             --worker <worker.py> --out <dir> [--workers 8] [--timeout 600] [--limit N] [--resume]
-                            [--no-modules-fallback] [-- <extra worker args>]
+                            [--no-modules-fallback] [--scratch <folder>] [-- <extra worker args>]
 
 With `--reparse` among the worker args (a worker that can re-evaluate a finished run, such as run_lean.py) every bot
 that has a result.json is handed to the worker with it kept, the others are skipped.
@@ -42,6 +42,10 @@ servers, data vendors, databases) or writes outside the run folder on import. Th
 ok, with `modules_fallback` holding the first error; otherwise the first result stays. --no-modules-fallback turns
 this off.
 
+With `--scratch <folder>` a bot runs in a folder of its own there and is brought to <out> when it has ended, result.json last
+[SCRATCH]: many programs rewrite a small file at every bar, which on a slow disk holds up everything else that uses it. What a
+program wrote to places outside its run folder (`_disk`, `sandbox_fs`) stays behind.
+
 Output: <out>/<sha256[:12]>/result.json per bot, <out>/progress.log, <out>/done.txt at the end."""
 from __future__ import annotations
 
@@ -49,10 +53,12 @@ import argparse
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -60,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import active_run  # noqa: E402  [ACTIVE-TIMEOUT]
 
 IDLE = 0x00000040 if os.name == "nt" else 0
+LEFT_BEHIND = {"_disk", "sandbox_fs"}
 
 
 def bots(inventory: Path, platform: str):
@@ -69,14 +76,36 @@ def bots(inventory: Path, platform: str):
                 yield r
 
 
+def bring(rd: Path, home: Path) -> None:
+    """[SCRATCH] a finished run to its place; result.json comes last, so a folder that has one is whole"""
+    if home.exists():
+        shutil.rmtree(home)
+    shutil.copytree(rd, home, ignore=lambda at, names: {n for n in names if n in LEFT_BEHIND or n == "result.json" and Path(at) == rd})
+    shutil.copyfile(rd / "result.json", home / "result.part")
+    os.replace(home / "result.part", home / "result.json")
+    shutil.rmtree(rd, ignore_errors=True)
+
+
 def run_one(args, row, extra) -> dict:
-    sha = row["sha256"]
-    src = Path(args.corpus) / f"{sha}.{row['ext']}"
-    rd = Path(args.out) / sha[:12]
+    home = Path(args.out) / row["sha256"][:12]
+    reparse, done = "--reparse" in extra, (home / "result.json").exists()
+    if (args.resume and done and not reparse) or (reparse and not done):
+        return {"status": "skipped"}
+    if not args.scratch or reparse:
+        return in_folder(args, row, extra, home)
+    out = Path(args.out).resolve()
+    rd = Path(args.scratch) / f"{out.name}_{zlib.crc32(str(out).lower().encode()):08x}" / home.name
+    shutil.rmtree(rd, ignore_errors=True)      # of a pool that was ended
+    result = in_folder(args, row, extra, rd)
+    bring(rd, home)
+    return result
+
+
+def in_folder(args, row, extra, rd: Path) -> dict:
+    """one bot in run folder rd, once more without its repository modules where that may help"""
+    src = Path(args.corpus) / f"{row['sha256']}.{row['ext']}"
     res = rd / "result.json"
     reparse = "--reparse" in extra
-    if (args.resume and res.exists() and not reparse) or (reparse and not res.exists()):
-        return {"status": "skipped"}
     rd.mkdir(parents=True, exist_ok=True)
     if res.exists() and not reparse:
         res.unlink()
@@ -103,7 +132,7 @@ def run_one(args, row, extra) -> dict:
         return {"status": "error"}
     if (out.get("status") == "error" and out.get("repo_modules") is True and "--modules" in extra
             and args.modules_fallback and not reparse):
-        out = modules_fallback(args, row, extra, out)
+        out = modules_fallback(args, row, extra, out, rd)
     return out
 
 
@@ -120,13 +149,12 @@ def without_modules(extra: list[str]) -> list[str]:
     return out
 
 
-def modules_fallback(args, row, extra, first: dict) -> dict:
+def modules_fallback(args, row, extra, first: dict, rd: Path) -> dict:
     """runs the bot again without its repository modules; keeps that result when it is ok"""
-    rd = Path(args.out) / row["sha256"][:12]
     res = rd / "result.json"
     keep = rd / "result_modules.json"
     res.replace(keep)
-    second = run_one(args, row, without_modules(extra))
+    second = in_folder(args, row, without_modules(extra), rd)
     if second.get("status") == "ok":
         err = first.get("main_error") or first.get("error") or {}
         second["modules_fallback"] = {"type": err.get("type"), "msg": str(err.get("msg", ""))[:300],
@@ -150,6 +178,7 @@ def main():
     ap.add_argument("--memory-gb", type=float, default=24)  # of one worker and what it started; 0: no limit
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--scratch", default="")
     ap.add_argument("--no-modules-fallback", dest="modules_fallback", action="store_false")
     args, extra = ap.parse_known_args()
     extra = [x for x in extra if x != "--"]

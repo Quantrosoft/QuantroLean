@@ -587,6 +587,10 @@ after the timeout, its own child gone too. `run_corpus.py --memory-gb` (24) ends
 reserved more memory than that, held or not, and records it as stage `memory` [MEMORY-LIMIT]. Test:
 `python tests/PythonShims/test_active_run.py`.
 
+`run_corpus.py --scratch <folder>` runs each bot in a folder of its own there (a fast disk) and brings it to `--out` when it has
+ended, `result.json` last, without what the program wrote outside its run folder [SCRATCH]: the same results as without it, nothing
+left in the scratch folder, and a run that was cut off is made again whole: `python tests/PythonShims/test_scratch_runs.py`.
+
 nautilus_trader programs of either edition, with names at other places, values from other files, orders below the instrument's
 smallest or below one unit, a trailing stop on the bars' last price, a dataclass as config and an `on_stop` that fails:
 `python tests/PythonShims/test_nautilus_editions.py`.
