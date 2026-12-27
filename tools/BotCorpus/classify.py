@@ -284,6 +284,11 @@ RULES = {
                 rx(r"^\s*from\s+(\.\.|investing_algorithm_framework\.app\b)|^\s*from IPython\b")],
         "kinds": [("part", rx(r"\binvesting_algorithm_framework\b"))],
     },
+    "octobot": {    # a technical or real-time evaluator of OctoBot, not its framework, web pages, trading modes and tests
+        "bot": [rx(r"^\s*class\s+\w+\s*\(\s*(\w+\.)*(TA|RealTime)Evaluator\s*\)")],
+        "not": [rx(r"^\s*(import|from)\s+(pytest|unittest)\b|\bTestCase\b"), rx(r"^\s*class\s+(AbstractEvaluator|TAEvaluator|GPTEvaluator|RequestEvaluator|DSLRealtimeEvaluator|Fake\w+)\b")],
+        "kinds": [("part", rx(r"\boctobot(_\w+)?\b"))],
+    },
     "quantstrat": {     # an R script that gives a strategy of quantstrat its rules
         "bot": [rx(r"\badd\.rule\s*\(|\badd\.rules\s*\("), rx(r"\badd\.(signal|indicator)\s*\(")],
         "not": [rx(r"^\\(name|docType)\{")],

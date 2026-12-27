@@ -584,7 +584,10 @@ money and rebalancing again bar by bar. PyBroker: `--platform pybroker --worker 
 `tests/PythonShims/test_pybroker.py` reckons crossings, stops with gaps, limits, ranks, rotation and windows again bar by bar and runs small scripts
 through the worker. The investing algorithm framework: `--platform investing_framework --worker .../run_investing_framework.py` with the same options and
 a folder with hourly bars; its test `tests/PythonShims/test_investing_framework.py` reckons a crossing rule in each of its forms again bar by bar, checks
-the fills of orders, stops, targets, scaling and cooldowns against prices worked out by hand and the indicators against TA-Lib.
+the fills of orders, stops, targets, scaling and cooldowns against prices worked out by hand and the indicators against TA-Lib. OctoBot:
+`--platform octobot --worker .../run_octobot.py -- --bars <folder> --libs <folder with tentacles/Evaluator/Util and config> --markets BTCUSD,US500
+--timeframes 1d,4h,1h --trades`; its test `tests/PythonShims/test_octobot.py` reckons an evaluator's notes again in plain Python, checks the trades of
+notes and of dip weights against prices worked out by hand and the added tulipy functions against the check values their project publishes.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

@@ -570,6 +570,14 @@ backtest gets its application's strategies or its strategy classes run (`called`
 market of `--markets` [EVERY-MARKET]. `indicator_packages.py` stands in for the packages `tulipy` and `pyindicators` such files import. Test:
 `tests/PythonShims/test_investing_framework.py`.
 
+OctoBot has `octobot_names.py`, run by `run_octobot.py`: every technical and real-time evaluator of a file is asked at the close of each bar for its
+note from -1 (buy) to 1 (sell), and the note trades on its own [ONE-EVALUATOR] with the thresholds the platform's daily trading mode publishes, at a
+risk of a half: long below -0.15, short from 0.15 on, the state before in between; fills are at the open of the next bar [NEXT-OPEN]. An evaluator
+that answers with weights buys each dip with a share of the money left and sells at the price of the weight, without a stop (`adds`) [DIPS]; one that
+answers yes or no confirms others and does not trade [CONFIRMATION]. The helpers such files import from `tentacles.Evaluator.Util` and the settings
+the platform publishes are read from a folder given with `--libs` (`tentacles/Evaluator/Util/*.py`, `config/<Evaluator>.json`). Test:
+`tests/PythonShims/test_octobot.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

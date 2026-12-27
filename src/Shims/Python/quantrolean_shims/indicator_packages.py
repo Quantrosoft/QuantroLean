@@ -167,6 +167,61 @@ def stddev(real, period):
     return _win(real, period).std(axis=1)
 
 
+def wma(real, period):
+    return _win(real, period) @ (np.arange(1, period + 1) / (period * (period + 1) / 2.0))
+
+
+def vwma(real, volume, period):
+    return _part(_win(np.asarray(real, float) * np.asarray(volume, float), period).sum(axis=1), _win(volume, period).sum(axis=1))
+
+
+def linreg(real, period):
+    """the end of the straight line through the last bars"""
+    x = np.arange(period) - (period - 1) / 2.0
+    w = _win(real, period)
+    return w.mean(axis=1) + (w @ x) / ((x @ x) or 1.0) * x[-1]
+
+
+def kama(real, period):
+    """Kaufman's average between those of 2 and 30 bars, from the period's last bar on"""
+    v = np.asarray(real, float)
+    way = _part(np.abs(v[period:] - v[:-period]), _win(np.abs(np.diff(v)), period).sum(axis=1)) if len(v) > period else np.empty(0)
+    k = v[period - 1] if len(v) >= period else np.nan
+    out = [k] if len(v) >= period else []
+    for x, s in zip(v[period:].tolist(), ((way * (2 / 3 - 2 / 31) + 2 / 31) ** 2).tolist()):
+        k += s * (x - k)
+        out.append(k)
+    return np.array(out)
+
+
+def stochrsi(real, period):
+    w = _win(rsi(real, period), period)
+    low = w.min(axis=1)
+    return _part(w[:, -1] - low, w.max(axis=1) - low)
+
+
+def dpo(real, period):
+    """the price half a period back less the average of the period"""
+    v = np.asarray(real, float)
+    m, back = sma(v, period), period // 2 + 1
+    at = np.arange(period - 1, len(v)) - back
+    return np.where(at >= 0, v[np.maximum(at, 0)], np.nan) - m
+
+
+def kvo(high, low, close, volume, short_period, long_period):
+    """Klinger's volume force, its two averages apart; starts at the second bar"""
+    h, lo, v = np.asarray(high, float), np.asarray(low, float), np.asarray(volume, float)
+    typical, spread = (h + lo + np.asarray(close, float)).tolist(), (h - lo).tolist()
+    trend, total, force = -1, 0.0, []
+    for i in range(1, len(typical)):
+        now = 1 if typical[i] > typical[i - 1] else 0 if typical[i] < typical[i - 1] else trend
+        if now != trend:
+            trend, total = now, spread[i - 1]
+        total += spread[i]
+        force.append(v[i] * abs(spread[i] / total * 2 - 1) * 100 * (1 if trend == 1 else -1) if total else 0.0)
+    return _ema(np.array(force), 2.0 / (short_period + 1)) - _ema(np.array(force), 2.0 / (long_period + 1)) if force else np.empty(0)
+
+
 # --- pyindicators
 class _Cols:
     """a polars frame's columns as pandas series, each made when it is asked for"""
@@ -314,6 +369,7 @@ def install():
     tulip, frames = types.ModuleType("tulipy"), types.ModuleType("pyindicators")
     tulip.__dict__.update({k: _named(v) for k, v in globals().items() if callable(v) and getattr(v, "__module__", "") == __name__ and not k.startswith(("_", "pi_")) and k != "install"})
     tulip.InvalidOptionError = ValueError
+    tulip.lib = types.SimpleNamespace(InvalidOptionError=ValueError)
     frames.__dict__.update({k[3:]: _columns(v) for k, v in globals().items() if k.startswith("pi_")})
     frames.__dict__.update(crossover=_columns(_cross(True)), crossunder=_columns(_cross(False)), is_crossover=_crossed(True), is_crossunder=_crossed(False), is_above=_side(True), is_below=_side(False))
     for m in (tulip, frames):
