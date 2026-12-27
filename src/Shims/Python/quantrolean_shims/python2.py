@@ -26,18 +26,21 @@
   next(x) where x has no method of that name.
 - Two whole numbers divide to a whole number - only in a file that shows it was written for Python 2 (print statements,
   xrange, iteritems, has_key ...) and does not import division from __future__.
+- [NONE-FIRST] None is smaller than every number, where Python 3 raises (price > None and state == "long").
 
 tree(text) -> the file's syntax tree with these calls put through the functions of names(); line numbers stay."""
 from __future__ import annotations
 
 import ast
 import itertools
+import operator
 import re
 import warnings
 
 MARKS = re.compile(r"\.(?:iteritems|iterkeys|itervalues|has_key)\(|\bxrange\(|\bunicode\(|\bbasestring\b")
 FUTURE = re.compile(r"^from\s+__future__\s+import\s+.*\bdivision\b", re.M)
 VIEWS = (type({}.keys()), type({}.values()), type({}.items()), zip, map, filter)
+ORDER = {ast.Lt: "lt", ast.LtE: "le", ast.Gt: "gt", ast.GtE: "ge"}
 OLD = {"iteritems": "items", "iterkeys": "keys", "itervalues": "values"}
 
 
@@ -69,6 +72,16 @@ def divided(a, b):
     return a // b if type(a) is int and type(b) is int else a / b
 
 
+def ordered(a, how, b):
+    """a < b (how "lt") and its like; None before everything"""
+    try:
+        return getattr(operator, how)(a, b)
+    except TypeError:
+        if a is not None and b is not None:
+            raise
+        return getattr(operator, how)(a is not None, b is not None)
+
+
 def called(obj, name, *args):
     """obj.iteritems(), obj.has_key(k): of a dictionary, else the object's own"""
     if name == "has_key":
@@ -88,12 +101,12 @@ def names() -> dict:
                      ("ifilterfalse", itertools.filterfalse)):
         if not hasattr(itertools, old):
             setattr(itertools, old, new)
-    return {"_ql_listed": listed, "_ql_divided": divided, "_ql_called": called}
+    return {"_ql_listed": listed, "_ql_divided": divided, "_ql_called": called, "_ql_ordered": ordered}
 
 
 class _Tree(ast.NodeTransformer):
-    def __init__(self, whole: bool):
-        self.whole = whole
+    def __init__(self, whole: bool, order: bool = True):
+        self.whole, self.order = whole, order
 
     def _call(self, node, name, args):
         return ast.copy_location(ast.Call(ast.copy_location(ast.Name(name, ast.Load()), node), args, []), node)
@@ -110,6 +123,11 @@ class _Tree(ast.NodeTransformer):
                 return self._call(node, "_ql_called", [f.value, ast.copy_location(ast.Constant(f.attr), node), *node.args])
         return node
 
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        how = ORDER.get(type(node.ops[0])) if len(node.ops) == 1 and self.order else None
+        return self._call(node, "_ql_ordered", [node.left, ast.copy_location(ast.Constant(how), node), node.comparators[0]]) if how else node
+
     def visit_BinOp(self, node):
         self.generic_visit(node)
         return self._call(node, "_ql_divided", [node.left, node.right]) if self.whole and isinstance(node.op, ast.Div) else node
@@ -120,7 +138,7 @@ def tree(text: str, python2: bool = False) -> ast.Module:
         warnings.simplefilter("ignore")
         parsed = ast.parse(text)
     whole = (python2 or bool(MARKS.search(text))) and not FUTURE.search(text)
-    return ast.fix_missing_locations(_Tree(whole).visit(parsed))
+    return ast.fix_missing_locations(_Tree(whole, "None" in text and "TypeError" not in text).visit(parsed))
 
 
 def execute(spec, module, text: str, python2: bool = False) -> None:

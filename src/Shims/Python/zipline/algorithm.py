@@ -227,6 +227,8 @@ class TradingAlgorithm:
             local = pd.Timestamp(s.year, s.month, s.day, 8, 45).tz_localize("America/New_York")
             bts.append(local.tz_convert("UTC"))
         opens = [m[0] for m in minutes]
+        if getattr(cal, "BEFORE_OPEN", False):      # a calendar of a worker of QuantroLean, open around the clock
+            bts = opens
         return MinuteSimulationClock(sessions, opens, closes, bts, minute_emission=minute_emission,
                                      minutes_by_session=minutes)
 

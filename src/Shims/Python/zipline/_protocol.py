@@ -272,8 +272,7 @@ class BarData:
         fields = list(fields)
         frames = {f: self.data_portal.get_history_window(asset_list, df_dt, bar_count, frequency, f,
                                                          self.data_frequency) for f in fields}
-        stacked = {f: frames[f].stack(future_stack=True) for f in fields}
-        out = pd.DataFrame(stacked, columns=fields)
+        out = stacked(frames, fields)
         # [ZIP-HIST-INDEX] probe 18 (daily bars, "1d"): the time level is "date"; probe 10 (minute bars): "date_time"
         out.index = out.index.set_names(["date" if frequency == "1d" else "date_time", None])
         out.columns.name = "fields"
@@ -282,6 +281,18 @@ class BarData:
     @property
     def _get_universe(self):
         return self._universe_func() if self._universe_func is not None else []
+
+
+def stacked(frames: dict, fields: list) -> pd.DataFrame:
+    """the tables of the fields (time by asset) as one: a row for each time and asset, a column for each field"""
+    first = frames[fields[0]]
+    index, columns = first.index, first.columns
+    if not (len(index) and len(columns) and index.is_unique and columns.is_unique and len(set(fields)) == len(fields)
+            and all(f.shape == first.shape and f.index.equals(index) and all(d == np.float64 for d in f.dtypes) for f in frames.values())):
+        return pd.DataFrame({f: frames[f].stack(future_stack=True) for f in fields}, columns=fields)
+    codes = [np.repeat(np.arange(len(index)), len(columns)), np.tile(np.arange(len(columns)), len(index))]
+    rows = pd.MultiIndex(levels=[index, columns], codes=codes, names=[index.name, columns.name], verify_integrity=False)
+    return pd.DataFrame(np.column_stack([frames[f].to_numpy().ravel() for f in fields]), index=rows, columns=fields)
 
 
 def handle_non_market_minutes(bar_data):

@@ -46,6 +46,9 @@ zipline.utils.calendar_utils.get_calendar), so both engines get the same data th
   volume 0, and no minute bars. The window is every session from the first with corpus minutes of the main symbol to
   its last; the minute bars of the last --minute-sessions sessions only. One bundle "quantrolean" (daily bars of the
   whole window, minute bars of its end) is written once, at the first run, under ZIPLINE_ROOT in the run folder.
+- [THEIR-DAY] A file whose assets are all currency pairs (or metals) has their day instead of the exchange's: Sunday to Friday,
+  17:00 to 17:00 New York; one with coins alone every day of the week from midnight to midnight UTC. before_trading_start
+  runs before the first minute then. result.json: calendar.
 - Runs [ZIP-RUNS]: the file runs as __main__ under the sandbox (quantrolean_shims.sandbox) with an empty argv and
   stdin. Before it runs, zipline.run_algorithm (and zipline.utils.run_algo.run_algorithm) is replaced: a call of the
   file runs its initialize / handle_data / before_trading_start with this worker's frame instead of its own - the
@@ -76,7 +79,8 @@ on the corpus shares with the most dollar volume in the first 60 sessions, SHARE
 in the bar folder), on daily bars.
 [DAILY-FILE] --prepare-daily <npz> writes the session bars of every market once, --daily <npz> reads them (17 s less a file).
 [QUANTOPIAN-MINUTES] Quantopian called an algorithm every minute: a file without a run of its own that imports quantopian, imports
-nothing of zipline or asks for minute history runs on minutes, up to MINUTE_ASSETS assets.
+nothing of zipline, or something of Blueshift (a minute platform), or asks for minute history runs on minutes, up to
+MINUTE_ASSETS assets.
 [PAGE-PYTHON2] The file runs with the lists and, where it was written for them, the whole-number divisions of Python 2 (python2.py).
 [START-LATER] An algorithm that asks for more past sessions than the corpus holds before the first one starts as many sessions
 later (`start_moved`), as its author would have to; one with a pipeline after the longest window of it."""
@@ -116,7 +120,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from quantrolean_shims import clients, old_zipline, oneprocess, python2, quantopian_names, sandbox, zipline_relatives  # noqa: E402
-from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
+from quantrolean_shims.bars import COINS, BarSource, default_folder  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, add_libs, add_repo_modules, flush_equity,  # noqa: E402
@@ -129,6 +133,7 @@ OWN_PACKAGES = ("zipline", "quantrolean_shims", "yfinance", "ccxt", *zipline_rel
 CAPITAL = 100_000
 BUNDLE = "quantrolean"
 CALENDAR = "XNYS"
+CURRENCIES = {"EUR", "USD", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "SGD", "HKD", "XAU", "XAG"}
 LEAD_DAYS = 1100   # [ZIP-LEAD] the bundle's calendar starts this many days before its first bar
 MAX_ASSETS = 120
 MAX_TRIES = 40      # starts of one run: [START-LATER], [ASKED-SHARES], [OLD-PANEL]
@@ -279,6 +284,24 @@ def session_bounds(cal, sessions) -> list:
     return out
 
 
+def own_calendar(symbols: list):
+    """[THEIR-DAY] the calendar of these corpus symbols"""
+    import datetime
+    from zipline.utils import calendar_utils as cu
+    name = CALENDAR
+    if symbols and all(s in COINS for s in symbols):
+        name = "coins"
+        if name not in cu.get_calendar_names():
+            cu.register_calendar(name, type("CoinCalendar", (cu.AlwaysOpenCalendar,), {"name": name, "BEFORE_OPEN": True}))
+    elif symbols and all(len(s) == 6 and s[:3] in CURRENCIES and s[3:] in CURRENCIES for s in symbols):
+        name = "currencies"
+        if name not in cu.get_calendar_names():
+            holidays = lambda self, year: {datetime.date(year, 1, 1), datetime.date(year, 12, 25)}      # noqa: E731
+            cu.register_calendar(name, type("CurrencyCalendar", (cu.QuantopianUSFuturesCalendar,), {
+                "name": name, "BEFORE_OPEN": True, "OPEN": (datetime.time(17, 0), -1), "CLOSE": (datetime.time(17, 0), 0), "closed_days": holidays}))
+    return cu.get_calendar(name)
+
+
 def window(cal, minutes: CorpusMinutes, main: str) -> list:
     t = minutes.arrays(main)[0]
     first = pd.Timestamp(int(t[0]), unit="s").normalize()
@@ -341,12 +364,11 @@ class Frame:
     """the run frame: calendar, window, bundle"""
 
     def __init__(self, text: str, main: str, bars_folder: Path, more: str = ""):
-        from zipline.utils.calendar_utils import get_calendar
-        self.cal = get_calendar(CALENDAR)
         self.minutes = CorpusMinutes(bars_folder)
         self.available = available = {p.stem.rsplit("_", 1)[0] for p in bars_folder.glob("*_1m.npz")}
         self.main = main if main in available else "US500"
         self.assets, self.substituted, self.by_ticker = file_assets(text, self.main, available, more)
+        self.cal = own_calendar([sym for name, sym in self.assets.values() if name not in self.substituted] if not REFERENCE else [])
         self.bounds = window(self.cal, self.minutes, self.main)
         self.minute_from = max(0, len(self.bounds) - ARGS.minute_sessions)
         self.ingested, self.shares, self.daily = False, [], None
@@ -439,8 +461,8 @@ class Frame:
             adjustment_writer.write()
 
         lead = self.cal.sessions_in_range(sessions[0] - pd.Timedelta(days=LEAD_DAYS), sessions[0])
-        bundles.register(BUNDLE, ingest, calendar_name=CALENDAR, start_session=lead[0],
-                         end_session=sessions[-1], minutes_per_day=390)
+        bundles.register(BUNDLE, ingest, calendar_name=self.cal.name, start_session=lead[0],
+                         end_session=sessions[-1], minutes_per_day=390 if self.cal.name == CALENDAR else 1440)
         bundles.ingest(BUNDLE, show_progress=False)
         self.ingested = "minute" if minutes else "daily"
 
@@ -619,7 +641,8 @@ def page_frequency(text: str, frame: Frame) -> str:
         return "daily"      # old_zipline.py [HARNESS]
     if MINUTE_RX.search(text):
         return "minute"
-    page = "quantopian" in text or not re.search(r"^\s*(?:from|import)\s+zipline", text, re.M) or re.search(r"""['"]1m['"]""", text)
+    page = "quantopian" in text or re.search("^ *(?:from|import) +blueshift", text, re.M)
+    page = page or not re.search(r"^\s*(?:from|import)\s+zipline", text, re.M) or re.search(r"""['"]1m['"]""", text)
     return "minute" if page and not REFERENCE and len(frame.assets) <= MINUTE_ASSETS else "daily"
 
 
@@ -674,6 +697,7 @@ def main():
     frame = Frame(text, main_sym, bars_folder, "\n".join(zipline_relatives.sources(modules)))
     out["assets"] = {str(k): v[0] for k, v in sorted(frame.assets.items())}
     out["corpus"] = {v[0]: v[1] for v in frame.assets.values()}
+    out["calendar"] = frame.cal.name
     out["window"] = [str(frame.first(False)), str(frame.last()), len(frame.bounds), str(frame.first(True))]
     runner = Runner(frame, zipline.run_algorithm)
     wrapped = runner.wrapper()

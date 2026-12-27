@@ -361,7 +361,8 @@ with the page's own imports, share universes and estimated company sizes (`quant
 Python 2 (`python2.py` [PAGE-PYTHON2]), and algorithms of Blueshift, pylivetrader, RustyBT and pipeline_live, whose API is
 zipline's under another package name (`zipline_relatives.py` [RELATIVES], bars of other frequencies [MORE-FREQUENCIES]).
 The corpus has no chains of futures contracts: a future is the market that stands for its root, with a multiplier of 1
-([CFD-FUTURES]).
+([CFD-FUTURES]). An algorithm of currency pairs alone runs on their day, 17:00 to 17:00 New York, one of coins alone on every
+day of the week in UTC ([THEIR-DAY]).
 What a file took from these layers is listed in its result (`old_api`). `--prepare-daily <npz>` writes the session bars
 of all shares once, `--daily <npz>` reads them; `--libs <folder>` holds packages a file imports.
 `quantrolean_shims/run_jesse.py` (same arguments, plus `--timeframe`, default 4h, and `--days`) runs each jesse

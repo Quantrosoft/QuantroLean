@@ -122,6 +122,7 @@ class DataPortal:
         self._cal_close_ns = cal.closes.values.astype("datetime64[ns]").astype(np.int64)
         self._at = (None, None)         # [WINDOW-CACHE] (minute, its session)
         self._heads = (None, {})        # (session, what stays the same during it)
+        self._places = (None, {})       # (last minute and length of a window, where an asset's minutes stand in it)
         self._columns = {}              # the assets of a window -> its column index
 
     # ---------------------------------------------------------------- caches
@@ -312,9 +313,15 @@ class DataPortal:
         m = self._m(asset)
         col = "close" if field == "price" else field
         if len(m.ns):
-            pos = np.searchsorted(m.ns, minutes.asi8)
-            pos_c = np.minimum(pos, len(m.ns) - 1)
-            hit = m.ns[pos_c] == minutes.asi8
+            key = (int(minutes.asi8[-1]), len(minutes)) if len(minutes) else None       # [WINDOW-CACHE] one place for all fields
+            if self._places[0] != key:
+                self._places = (key, {})
+            place = self._places[1].get(int(asset))
+            if place is None:
+                pos = np.searchsorted(m.ns, minutes.asi8)
+                pos_c = np.minimum(pos, len(m.ns) - 1)
+                place = self._places[1][int(asset)] = (pos_c, m.ns[pos_c] == minutes.asi8)
+            pos_c, hit = place
             vals = np.where(hit, m.f[col][pos_c], 0.0 if col == "volume" else np.nan)
         else:
             vals = np.full(len(minutes), 0.0 if col == "volume" else np.nan)

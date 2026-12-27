@@ -313,8 +313,15 @@ class ExchangeCalendar:
         return ns
 
     def minutes_window(self, minute, count: int) -> pd.DatetimeIndex:
-        """count trading minutes from minute on (count > 0) or ending at minute (count < 0)"""
+        """count trading minutes from minute on (count > 0) or ending at minute (count < 0); [WINDOW-CACHE] the last one is kept:
+        a history of several assets and fields asks for the same minutes again and again"""
         ns = self._trading_minute(minute)
+        kept = self.__dict__.get("_last_window")
+        if kept is None or kept[0] != (ns, count):
+            kept = self.__dict__["_last_window"] = ((ns, count), self._minutes_window(ns, count))
+        return kept[1].view()
+
+    def _minutes_window(self, ns: int, count: int) -> pd.DatetimeIndex:
         i = int(np.searchsorted(self._close_ns, ns))
         need = abs(count)
         parts, got = [], 0
@@ -380,7 +387,7 @@ def get_calendar_names(include_aliases: bool = True) -> list:
 
 
 def _today() -> pd.Timestamp:
-    return pd.Timestamp.now(tz="UTC").normalize().tz_localize(None)
+    return pd.Timestamp.now().normalize()
 
 
 def _us_futures_closed(year: int) -> set:
