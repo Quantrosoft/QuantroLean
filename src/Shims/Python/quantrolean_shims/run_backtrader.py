@@ -99,12 +99,15 @@ bars (other lines NaN), and it is never live. The result names the engine ("engi
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime
+import functools
 import importlib.util
 import io
 import itertools
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -154,7 +157,7 @@ from quantrolean_shims.pricefiles import PriceFiles, origin, stated  # noqa: E40
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             chart_of, flush_equity, install_missing_finder, own_package, preload,
+                                             chart_of, flush_equity, install_missing_finder, load_on, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, source_spec,
                                              symbols_for, utf8_output)
 from quantrolean_shims.standins import Prices, ccxt_module, timeframe_for, yfinance_module  # noqa: E402
@@ -776,12 +779,41 @@ def drive(mod, prices: Prices, symbol: str, classes: list, captured: list) -> li
     return report
 
 
+def class_text(cls) -> str:
+    """the class as its file states it (inspect.getsource fails for a file whose lines another encoding or a moved date changed)"""
+    try:
+        path = ARGS.file if cls.__module__ == "__main__" else sys.modules[cls.__module__].__file__      # the script is no longer __main__ here
+        tree = ast.parse(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
+    except (KeyError, AttributeError, OSError, TypeError, SyntaxError, ValueError):
+        return ""
+    return next((ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == cls.__name__), "")
+
+
+def market_list(cls, names: dict) -> tuple | None:
+    """[OWN-LIST] (owner, name) of the list with the names of the author's markets, where the class asks it for a feed's place or walks along it: an
+    attribute of the class (self.stocks.index(name)) or a name of the script (stocks.index(name)). The main block names the feeds after it"""
+    for name in ("stocks", "symbols", "tickers", "securities", "etfs"):
+        for owner, value, word in ((cls, getattr(cls, name, None), rf"self\.{name}"), (names, names.get(name), rf"(?<![\w.]){name}")):
+            if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
+                continue
+            for base in cls.__mro__:
+                if base.__module__.split(".")[0] in ("backtrader", "builtins"):
+                    continue
+                if re.search(rf"{word}\.index\(|\blen\({word}\)", class_text(base)):
+                    return owner, name, len(value)
+    return None
+
+
 def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bool, mod=None, tf=None) -> list:
     results = []
     script_globals = vars(mod) if mod is not None else {}
     keep_global = isinstance(script_globals.get("cerebro"), bt.Cerebro)
     for cls in classes:
-        for n in (1, 3):
+        listed = market_list(cls, script_globals)
+        for n in (1, 3) if not listed or listed[2] == 1 else (3,):
+            if listed:
+                ours = list(dict.fromkeys(symbols[k % len(symbols)] for k in range(n)))
+                (listed[0].__setitem__ if listed[0] is script_globals else functools.partial(setattr, cls))(listed[1], ours)
             cerebro = bt.Cerebro()
             if not keep_global:       # strategies that read the script's global `cerebro` (set in its main block)
                 script_globals["cerebro"] = cerebro
@@ -791,6 +823,8 @@ def own_runs(classes: list, feedcls, bars: _Bars, symbols: list, want_trades: bo
             res = run_cerebro(cerebro, Feeder(bars, symbols, ARGS.max_bars), cls.__name__, {}, want_trades)
             if n == 1 and len(res) == 1 and res[0]["status"] == "error" and wants_more_datas(res[0]):
                 continue
+            for r in res if listed else ():
+                r["own_list"] = listed[1]
             results.extend(res)
             break
     return results
@@ -897,7 +931,7 @@ def main():
     sys.modules["__main__"] = mod  # pickle, dataclasses and `import __main__` see the file, not the worker
     try:
         seed_draws()  # [SEEDED-DRAWS]
-        spec.loader.exec_module(mod)
+        load_on(spec, mod, finder, out)     # [LEFT-BY-EXIT]
     except _Captured:
         pass
     except BaseException as e:  # noqa: BLE001 - the file's own setup may fail; its classes may still run

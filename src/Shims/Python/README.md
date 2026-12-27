@@ -286,6 +286,12 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   `--rest` (freqtrade, backtrader, backtesting.py, nautilus) runs what stays behind instead: the classes after the fourth, those the
   file's own run does not use, and whole strategies another class derives from (`quantrolean_shims/leftout.py`; test:
   `tests/PythonShims/test_left_out.py`).
+- [LEFT-BY-EXIT] a backtrader file whose loading a module of its repository ends (`conf.parse_config()`: no settings file, `exit()`) is
+  loaded again without that statement, so that the strategies behind it are found (`left_by_exit` lists the statements). A program that
+  ends itself in its own file, by argparse or by a test runner, ends as before.
+- [OWN-LIST] a backtrader strategy that asks a list with the names of the author's markets for a feed's place or walks along it
+  (`self.stocks.index(name)`, `range(len(stocks))`) finds the names of the feeds of its run in that list (`own_list`); a list of more
+  than one market gets three. Test of both: `tests/PythonShims/test_class_runs.py`.
 - [CLASS-RUNS] in a vectorbt file the methods of its own classes that reach a Portfolio come after those functions
   (`quantrolean_shims/plans.py`): the object is made with the same values, a configuration class or dataclass of the author's with
   its defaults [OWN-CONFIG], `params` / `config` from the one dictionary of settings the file defines [OWN-PARAMS], `entries`

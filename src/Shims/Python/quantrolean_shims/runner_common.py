@@ -404,6 +404,40 @@ def source_spec(name: str, path: str, mover=None):
     return importlib.util.spec_from_file_location(name, path, loader=loader)
 
 
+def load_on(spec, mod, finder: MissingFinder, out: dict) -> None:
+    """[LEFT-BY-EXIT] runs the module; where a call of its own top level ends the program in a module of its repository (conf.parse_config(): no
+    settings file, exit()), the module runs again without that statement: what follows are the strategies (out["left_by_exit"]: the statements).
+    A program that ends itself in its own file, by argparse or by a test runner, ends as before."""
+    path, left = spec.loader.path, {}
+    while True:
+        if left:
+            data = spec.loader.get_data(path)
+            tree = ast.parse(data, filename=path)
+            tree.body = [ast.copy_location(ast.Pass(), node) if node.lineno in left else node for node in tree.body]
+            code = spec.loader.source_to_code(tree, path)
+        try:
+            if left:
+                exec(code, vars(mod))   # noqa: S102 - the corpus file, inside of the sandbox
+            else:
+                spec.loader.exec_module(mod)
+            return
+        except SystemExit as e:
+            frames, tb = [], e.__traceback__
+            while tb is not None:
+                frames.append((os.path.normcase(os.path.abspath(tb.tb_frame.f_code.co_filename)), tb.tb_lineno))
+                tb = tb.tb_next
+            own = os.path.normcase(os.path.abspath(path))
+            at = next((i for i, f in enumerate(frames) if f[0] == own), None)
+            if at is None or at + 1 >= len(frames) or not frames[at + 1][0].startswith(tuple(finder.roots) or ("?",)) or len(left) > 4:
+                raise
+            text = spec.loader.get_data(path)
+            node = next((n for n in ast.parse(text, filename=path).body if n.lineno <= frames[at][1] <= n.end_lineno), None)
+            if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call) or node.lineno in left:
+                raise
+            left[node.lineno] = ast.unparse(node)[:120]
+            out["left_by_exit"] = list(left.values())
+
+
 def preload(text: str, own_packages) -> None:
     for name in installed_imports(text, own_packages):
         try:

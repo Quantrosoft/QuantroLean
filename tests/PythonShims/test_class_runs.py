@@ -19,11 +19,11 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """[CLASS-RUNS], [OWN-CONFIG], [OWN-PARAMS], [OWN-SIGNALS], [COLUMN-CASE], [QUIET-MODULES], [PRICE-CLIENTS], [ONE-PROCESS] and
-[ASKED-ARGS]: what the Python workers do for a file that would otherwise build nothing.
+[ASKED-ARGS], [LEFT-BY-EXIT] and [OWN-LIST]: what the Python workers do for a file that would otherwise build nothing.
 
   python -I -B test_class_runs.py
 
-Runs the vectorbt worker on small files with the made-up bars of test_price_files.py."""
+Runs the vectorbt and the backtrader worker on small files with the made-up bars of test_price_files.py."""
 import argparse
 import concurrent.futures
 import multiprocessing
@@ -398,6 +398,77 @@ def own_strategies(t: Path, bars: Path):
         assert all(r["columns"][0]["trades"] > 0 for r in res["results"]), res["results"]
 
 
+SETTINGS = """import os
+import sys
+
+def parse_config():
+    if not os.path.exists("config.ini"):
+        print("no settings file")
+        sys.exit(1)
+
+def helper():
+    raise SystemExit(3)
+"""
+LISTED = """import argparse
+import backtrader as bt
+import conf
+conf.parse_config()
+{more}
+
+class Follow(bt.Strategy):
+    {inside}
+
+    def __init__(self):
+        self.fast = [bt.indicators.SMA(d.close, period=5) for d in self.datas]
+        self.slow = [bt.indicators.SMA(d.close, period=20) for d in self.datas]
+        self.seen = {{name: 0 for name in {words}}}
+
+    def notify_trade(self, trade):
+        self.seen[{words}[{words}.index(trade.getdataname())]] += 1
+
+    def next(self):
+        for i in range(len({words})):
+            d, size = self.datas[i], self.getposition(self.datas[i]).size
+            if not size and self.fast[i][0] > self.slow[i][0]:
+                self.buy(data=d, size=1)
+            elif size and self.fast[i][0] < self.slow[i][0]:
+                self.close(data=d)
+
+
+if __name__ == "__main__":
+    symbols = ["not", "of", "the", "class"]
+    print(len(symbols))
+    conf.run(stocks={words})
+"""
+
+
+def left_by_exit(t: Path, bars: Path):
+    """[LEFT-BY-EXIT] a settings module that ends the program; [OWN-LIST] a class that walks along the names of the author's markets"""
+    folder = t / "modules" / "case" / "conf"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "__init__.py").write_text(SETTINGS, encoding="utf-8")
+    more = ("--modules", str(t / "modules"), "--trades")
+    for names, inside, words, count in ("", 'stocks = ["510300", "159915", "513100"]', "self.stocks", 3), ('stocks = ["510300", "159915"]', "params = ()", "stocks", 3), \
+            ("", 'stocks = ["510300"]', "self.stocks", 1):
+        text = LISTED.format(more=names, inside=inside, words=words)
+        res = result("run_backtrader.py", t, bars, text, *more)
+        run = res["results"][0]
+        assert res["left_by_exit"] == ["conf.parse_config()"], res
+        assert run["own_list"] == "stocks" and len(run["datas"]) == count and run["trades"] > 0, run
+    line = "self.seen[self.datas[self.datas.index(trade.getdataname())]] += 1"
+    plain = LISTED.format(more="", inside="params = ()", words="self.datas")
+    assert line in plain
+    plain = plain.replace(line, "pass")
+    res = result("run_backtrader.py", t, bars, plain, *more)
+    assert "own_list" not in res["results"][0] and len(res["results"][0]["datas"]) == 1, res     # the list of the main block is none of the class
+    for ends in ("import sys; sys.exit(0)", "argparse.ArgumentParser().parse_args(['--nothing'])", "x = conf.helper()"):       # the program's own end stays its end
+        try:
+            res = result("run_backtrader.py", t, bars, LISTED.format(more=ends, inside="stocks = []", words="self.stocks"), *more)
+        except AssertionError as e:
+            res = e.args[0]
+        assert res["status"] == "error" and "SystemExit" in str(res), res
+
+
 def main():
     quiet_modules()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
@@ -407,9 +478,10 @@ def main():
         make_bars(bars)
         workers(t, bars)
         own_strategies(t, bars)
+        left_by_exit(t, bars)
         price_clients(bars)
         one_process()
-    print("class runs, own strategies, quiet modules, price clients, one process, asked arguments and questions: all checks passed")
+    print("class runs, own strategies, quiet modules, price clients, one process, asked arguments and questions, programs that a missing settings file ends, lists of markets: all checks passed")
 
 
 if __name__ == "__main__":
