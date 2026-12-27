@@ -38,6 +38,7 @@ the markets behind the program's names (`names`) and those that stand for one no
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
 import re
@@ -55,22 +56,31 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import alpaca_names, binance_names, ccxt_names, exchange, ib_names, machine, run_mt5_python as host, simclock, terminal5  # noqa: E402
+from quantrolean_shims import alpaca_names, binance_names, bybit_names, ccxt_names, exchange, ib_names, machine, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
 
 OTHERS = ("SOLUSD", "XRPUSD", "LTCUSD", "DOGEUSD", "DOTUSD", "AVAXUSD", "BCHUSD", "ETHUSD", "BTCUSD")
 SHARES = ("SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "AMD", "JPM", "XOM", "KO", "IWM", "GLD", "TLT", "NFLX", "ORCL", "WMT", "INTC")
-# the client a program imports -> (its market, two markets, a time frame, an amount, the account's money, spot, New York's time)
-CLIENTS = ((r"^\s*(?:import|from)\s+ccxt", ("BTC/USDT", "BTC/USDT,ETH/USDT", "15m", "0.01", 10_000.0, True, False)),
-           (r"^\s*(?:import|from)\s+(ib_insync|ib_async|ibapi)", ("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, True)),
-           (r"^\s*(?:import|from)\s+alpaca|alpaca\.markets", ("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, True)),
-           (r"^\s*(?:import|from)\s+binance|binance\.(com|us|vision)", ("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True, False)))
+Usual = collections.namedtuple("Usual", "market markets frame amount money spot zone unit leverage", defaults=("UTC", 1.0, 20.0))
+
+
+def imports(names: str) -> str:
+    return rf"^\s*(?:from\s+(?:{names})|import\s[\w ,.]*\b(?:{names}))\b"
+
+
+# the client a program imports -> its market, two markets, a time frame, an amount, the account's money, spot, the clock's place, its money for a dollar
+CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m", "0.01", 10_000.0, True)),
+           (imports("pyupbit"), Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
+           (imports("pybithumb"), Usual("BTC", "BTC,ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
+           (imports("ib_insync|ib_async|ibapi"), Usual("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, "America/New_York")),
+           (imports("alpaca|alpaca_trade_api") + r"|alpaca\.markets", Usual("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, "America/New_York", 1.0, 4.0)),
+           (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
+           (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME))["']""")
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
-NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
 
 
 def words(usual) -> tuple:
@@ -97,12 +107,30 @@ class Term:
         return {(m, CODES.get(s) or CODES[max(k for k in CODES if k <= max(s, 60))]): n for (m, s), n in self.account.asked.items()}
 
 
-class LocalClock(simclock.Clock):
-    """[LOCAL-TIME] the wall clock of a machine in New York"""
+class Clock(simclock.Clock):
+    last = None         # a function: the first moment from one on that no step goes past
+
+    def _move(self, wake: float) -> None:
+        if self.last is not None:       # [LAST-SECONDS]
+            later = max(wake, (self.now // self.grain + 1) * self.grain + 5) if self.grain else wake
+            t = min(max(self.last(wake), wake), self.end)
+            if t < max(self.forward(later), later):
+                self.now, self.moved_at = t, simclock.REAL_PERF()
+                self.steps += 1
+                self.asks = 0
+                self.asked.clear()
+                self.advance(t)
+                return
+        super()._move(wake)
+
+
+class LocalClock(Clock):
+    """[LOCAL-TIME] the wall clock of a machine in New York or Seoul"""
+    zone = zoneinfo.ZoneInfo("America/New_York")
 
     @property
     def east(self):
-        return NEW_YORK.utcoffset(datetime.fromtimestamp(self.now, timezone.utc).replace(tzinfo=None) if hasattr(self, "now") else datetime(2025, 1, 1)).total_seconds()
+        return self.zone.utcoffset(datetime.fromtimestamp(self.now, timezone.utc).replace(tzinfo=None) if hasattr(self, "now") else datetime(2025, 1, 1)).total_seconds()
 
     @east.setter
     def east(self, value):
@@ -166,7 +194,8 @@ def answer_addresses(messages=host.answer_messages) -> None:
     before = requests.sessions.Session.request
 
     def request(self, method, url, params=None, data=None, *args, **kwargs):
-        said = binance_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json")) or alpaca_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json"))
+        said = binance_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json")) or alpaca_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json")) \
+            or bybit_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json"))
         if said is None:
             return before(self, method, url, params=params, data=data, *args, **kwargs)
         r = requests.Response()
@@ -181,7 +210,8 @@ host.answer_messages = answer_addresses
 
 
 class Run(host.Run):
-    own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio"}
+    own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
+                                         "pybithumb", "pybit"}
 
     def __init__(self):
         text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
@@ -201,16 +231,19 @@ class Run(host.Run):
 
     def connect(self, begin) -> dict:
         start, end = begin(ARGS.start), begin(ARGS.end)
-        _, _, _, _, money, spot, local = self.uses
-        self.account = a = exchange.Account(ARGS.bars.split(","), start, end, money, spot, others=SHARES + OTHERS if local else OTHERS)
-        a.hedge = bool(re.search(r"""position_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), re.I))
+        uses, text = self.uses, Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
+        local, shares = uses.zone != "UTC", uses.zone == "America/New_York"
+        LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
+        self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, SHARES + OTHERS if shares else OTHERS, uses.unit)
+        a.hedge = bool(re.search(r"""position_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", text, re.I))
+        fine = re.search(r"\.second\b|timedelta\(\s*seconds\s*=\s*\d\d?\s*\)", text)
         self.term = Term(a)
-        self.clock = (LocalClock if local else simclock.Clock)(start + (15 if local else 10) * 3600, end, a.forward, self.move, self.finish)
+        self.clock = (LocalClock if local else Clock)(start + (15 if shares else 10) * 3600, end, a.forward, self.move, self.finish)
         a.now = self.clock.now
-        if local:
-            a.leverage = 4.0 if "Min" in self.uses[2] else 20.0
+        if fine:
+            self.clock.last = a.last_seconds
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names):
             out |= client.modules(a, self.clock.ask)
         return out
 
@@ -232,7 +265,7 @@ class Run(host.Run):
         out, a, clock = self.out, self.account, self.clock
         sides: dict = {}
         for o, t, q, px, _ in a.fills:
-            sides.setdefault((o.market.name, o.bucket), []).append((t, q, px, 0.0))
+            sides.setdefault((o.market.name, o.bucket), []).append((t, q, px / a.unit, 0.0))
         trades, rest = [], {}
         for (m, bucket), rows in sides.items():
             found, left = round_trips(m, rows)
@@ -243,9 +276,10 @@ class Run(host.Run):
         for i, t in enumerate(trades):
             t[9] = i + 1
         days, values, fall = exchange.equity_curve(a)
+        values, fall = [v / a.unit for v in values], fall / a.unit
         asked = sorted(a.asked.items(), key=lambda q: -q[1])[:12]
         used = [k for k, _ in asked]
-        result = {"class": Path(ARGS.file).stem[:12], "status": "ok", "trades": len(trades), "orders": len(a.fills), "asked_orders": len(a.orders), "net": round(sum(t[5] for t in trades), 6), "equity_dd": round(fall, 6), "deposit": a.first, "open_at_end": rest,
+        result = {"class": Path(ARGS.file).stem[:12], "status": "ok", "trades": len(trades), "orders": len(a.fills), "asked_orders": len(a.orders), "net": round(sum(t[5] for t in trades), 6), "equity_dd": round(fall, 6), "deposit": a.first / a.unit, "open_at_end": rest,
                   "refused": a.refusals, "asked": {f"{m} {s}": n for (m, s), n in asked}, "stop_out": a.stopped, "markets": sorted({t[6] for t in trades}), "names": {k: v for k, v in list(a.names.items())[:40]}, "spot": a.spot,
                   "symbol": max({m for m, _ in used}, key=lambda m: sum(n for (x, _), n in asked if x == m)) if used else next(iter(a.markets), None), "timeframe": min((s for _, s in used if s > 60), default=60)}
         if ARGS.trades:

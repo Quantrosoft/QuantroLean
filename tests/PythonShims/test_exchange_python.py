@@ -268,6 +268,101 @@ while True:
     app.done.wait()
     time.sleep(1)
 """
+UPBIT = """import time, pyupbit
+""" + AVERAGES + """
+upbit = pyupbit.Upbit('access', 'secret')
+while True:
+    want = max(want_of(list(pyupbit.get_ohlcv('KRW-BTC', interval='minute60', count=30)['close'])[:-1]), 0)
+    if want != side:
+        if want:
+            upbit.buy_market_order('KRW-BTC', upbit.get_balance('KRW') * 0.9995)
+        else:
+            upbit.sell_market_order('KRW-BTC', upbit.get_balance('KRW-BTC') * 0.9995)
+        side = want
+    time.sleep(1)
+"""
+BITHUMB = """import time
+import pybithumb
+""" + AVERAGES + """
+bithumb = pybithumb.Bithumb('connect', 'secret')
+while True:
+    want = max(want_of(list(pybithumb.get_candlestick('BTC', chart_intervals='1h')['close'])[:-1]), 0)
+    if want != side:
+        coins, _, won, _ = bithumb.get_balance('BTC')
+        if want:
+            bithumb.buy_market_order('BTC', won / float(pybithumb.get_current_price('BTC')))
+        else:
+            bithumb.sell_market_order('BTC', coins)
+        side = want
+    time.sleep(1)
+"""
+A_DAY = """import datetime, time
+import pyupbit
+upbit = pyupbit.Upbit('access', 'secret')
+while True:
+    now = datetime.datetime.now()
+    begin = pyupbit.get_ohlcv('KRW-BTC', interval='day', count=1).index[0]
+    assert begin.hour == 9 and begin <= now
+    if now < begin + datetime.timedelta(days=1) - datetime.timedelta(seconds=10):
+        if upbit.get_balance('KRW') > 5000:
+            upbit.buy_market_order('KRW-BTC', upbit.get_balance('KRW') * 0.9995)
+    elif upbit.get_balance('KRW-BTC') > 0.00008:
+        upbit.sell_market_order('KRW-BTC', upbit.get_balance('KRW-BTC') * 0.9995)
+    time.sleep(1)
+"""
+BYBIT = """import time
+from pybit.unified_trading import HTTP
+""" + AVERAGES + """
+session = HTTP(testnet=False, api_key='k', api_secret='s')
+while True:
+    rows = session.get_kline(category='linear', symbol='BTCUSDT', interval='60', limit=30)['result']['list']
+    want = want_of([float(r[4]) for r in reversed(rows[1:])])
+    if want != side:
+        p = session.get_positions(category='linear', symbol='BTCUSDT')['result']['list'][0]
+        if float(p['size']):
+            session.place_order(category='linear', symbol='BTCUSDT', side='Sell' if p['side'] == 'Buy' else 'Buy', orderType='Market', qty=p['size'], reduceOnly=True)
+        session.place_order(category='linear', symbol='BTCUSDT', side='Buy' if want > 0 else 'Sell', orderType='Market', qty='1')
+        side = want
+    time.sleep(60)
+"""
+BYBIT_STREAM = """import time
+from pybit.unified_trading import HTTP, WebSocket
+""" + AVERAGES + """
+session = HTTP(api_key='k', api_secret='s')
+closes = [float(r[4]) for r in reversed(session.get_kline(category='linear', symbol='BTCUSDT', interval=60, limit=30)['result']['list'][1:])]
+def act():
+    global side
+    want = want_of(closes)
+    if want != side:
+        session.place_order(category='linear', symbol='BTCUSDT', side='Buy' if want > 0 else 'Sell', orderType='Market', qty=str(1 if side == 0 else 2))
+        side = want
+def handle(message):
+    k = message['data'][0]
+    if k['confirm']:
+        closes.append(float(k['close']))
+        act()
+act()
+ws = WebSocket(testnet=False, channel_type='linear')
+ws.kline_stream(interval=60, symbol='BTCUSDT', callback=handle)
+while True:
+    time.sleep(1)
+"""
+BYBIT_OLD = """import time
+from pybit import usdt_perpetual
+""" + AVERAGES + """
+session = usdt_perpetual.HTTP(endpoint='https://api.bybit.com', api_key='k', api_secret='s')
+while True:
+    rows = session.query_kline(symbol='BTCUSDT', interval=60, from_time=int(time.time()) - 30 * 3600)['result']
+    want = want_of([float(r['close']) for r in rows if r['open_time'] + 3600 <= time.time()])
+    if want != side:
+        for p in session.my_position(symbol='BTCUSDT')['result']:
+            if p['size'] > 0:
+                session.place_active_order(symbol='BTCUSDT', side='Sell' if p['side'] == 'Buy' else 'Buy', order_type='Market', qty=p['size'], time_in_force='GoodTillCancel', reduce_only=True, close_on_trigger=False)
+        got = session.place_active_order(symbol='BTCUSDT', side='Buy' if want > 0 else 'Sell', order_type='Market', qty=1, time_in_force='GoodTillCancel', reduce_only=False, close_on_trigger=False)
+        assert got['ret_code'] == 0 and got['result']['order_status'] == 'Filled'
+        side = want
+    time.sleep(60)
+"""
 NOTHING = "import ccxt\nclass Client:\n    def buy(self):\n        return ccxt.binance().create_order('BTC/USDT', 'market', 'buy', 1)\n"
 OWN_KEYS = CCXT.replace("import ccxt, time", """import ccxt, os, sys, time
 def need(name):
@@ -280,7 +375,8 @@ if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/m
 with open('secure/binance_keys.json') as f:
     keys = json.load(f)
 assert keys['binance']['api_key'] == keys['apiSecret'] == open('/home/me/.binance_secret').readline().strip()""")
-PROGRAMS = {"ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
+PROGRAMS = {"ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
 
 
 def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):
@@ -380,17 +476,23 @@ def main():
             np.savez(bars / f"{name}_1m.npz", **x)
         with ThreadPoolExecutor(6) as pool:
             got = dict(pool.map(run, [(folder, bars, n, t) for n, t in PROGRAMS.items()]))
-    coin, share = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15)
+    coin, share, bought = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15), crossing(m["BTCUSD"], 10, short=False)
     for name in PROGRAMS:
         r = (got[name].get("results") or [{}])[0]
         if name == "nothing":
             check("a file that starts nothing", got[name]["status"] in ("no_strategy", "no_market"), str(got[name])[:300])
             continue
-        want, many = (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        if name == "the last seconds of a day":         # nine o'clock in Seoul is midnight UTC
+            x, days = r.get("trade_list", []), pd.date_range(START, END, freq="D")[:-1]
+            check(f"{name}: {len(days)} trades", len(x) == len(days) and all(a[0] % 86400 < (60 if k else 36060) and a[1] % 86400 == 86390 and a[0] // 86400 == a[1] // 86400 for k, a in enumerate(x)) and not r["open_at_end"],
+                  f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
+            continue
+        won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
+        want, many = (bought, 1) if won else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 120 if name == "ibapi" else 0        # its answers and its fills come a minute later each
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
-        gross = sum((b[4] - b[3]) * b[2] * many for b in want)
+        gross = 10000 * float(np.prod([b[4] / b[3] for b in want])) - 10000 if won else sum((b[4] - b[3]) * b[2] * many for b in want)
         check(f"{name}: {len(want)} trades", same and (near or abs(r["net"] - gross) < 1e-3), f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]}")
     r = got["ccxt"]["results"][0]
     t = m["BTCUSD"]

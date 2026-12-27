@@ -590,9 +590,10 @@ the fills of orders, stops, targets, scaling and cooldowns against prices worked
 notes and of dip weights against prices worked out by hand and the added tulipy functions against the check values their project publishes.
 
 `--platform exchange_py --worker .../run_exchange_python.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900`: programs around
-ccxt, python-binance, Alpaca's clients, ib_insync or ibapi (`exchange.py` holds the account). Its test `tests/PythonShims/test_exchange_python.py` writes one
+ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync or ibapi (`exchange.py` holds the account). Its test `tests/PythonShims/test_exchange_python.py` writes one
 rule for each client - the crossing of two averages of closed hourly candles - and wants the very trades the test computes itself from the same
-minutes, and checks the fills of single orders: gaps, a stop and a target in one minute, a trailing stop, an order over a holiday.
+minutes, checks a program that sells ten seconds before its day ends, and the fills of single orders: gaps, a stop and a target in one minute, a
+trailing stop, an order over a holiday.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

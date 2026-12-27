@@ -247,17 +247,20 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
-`ibapi`, or plain requests to Binance's and Alpaca's addresses. The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
+`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, or plain requests to Binance's, Bybit's and Alpaca's addresses. The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
-(`ccxt_names.py`, `binance_names.py`, `alpaca_names.py`, `ib_names.py`) are a thin layer over it:
+(`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`) are a thin layer over it:
 
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
   sooner than the minute after its entry. Candles are built up to the moment, the last one under way, as the exchanges give them.
 - A share trades in the sessions of the New York exchange, holidays and short days included; an order of the night waits for the open [SHUT-MARKET].
-  Programs for Alpaca and Interactive Brokers live in New York's time [LOCAL-TIME].
+  Programs for Alpaca and Interactive Brokers live in New York's time, those for Upbit and Bithumb in Seoul's [LOCAL-TIME]; the latter count in won, 1400
+  to the dollar, and the result is in dollars again.
+- The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
 - One net position a market, or one a side where the program trades in hedge mode [ONE-NET-POSITION]; a spot account sells what it holds
-  [SPOT-OR-MARGIN]; the first order the money does not reach for makes the account large enough [BIG-ACCOUNT] (`deposit` in the result). There is
+  [SPOT-OR-MARGIN]; the first order the money does not reach for makes the account large enough [BIG-ACCOUNT] (`deposit` in the result);
+  an order for more than 99 % of the money or of the coins means all of it, since no fee is taken here [NO-CRUMBS]. There is
   no spread and no commission in the net.
 - What the program asks its environment, its command line or its user for gets a name its client knows [USUAL-NAMES], a file with keys exists and answers with
   names that open nothing [KEY-FILES]. A market nobody has here is stood in for by another; the result's `substituted` names it.

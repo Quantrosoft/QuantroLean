@@ -59,7 +59,7 @@ NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
 class Market:
     """the minutes of one corpus market"""
 
-    def __init__(self, folders, name: str, begin: float, end: float, lead: int = 500):
+    def __init__(self, folders, name: str, begin: float, end: float, lead: int = 500, unit: float = 1.0):
         parts, last = [], -1
         for folder in folders:      # the older first
             p = Path(folder) / f"{name}_1m.npz"
@@ -74,6 +74,8 @@ class Market:
             raise FileNotFoundError(f"no minutes of {name}")
         self.name, self.coin = name, any(name == c + "USD" for c in COINS)
         self.t, self.o, self.h, self.l, self.c, self.v = (np.concatenate(q) for q in zip(*parts))
+        if unit != 1.0:
+            self.o, self.h, self.l, self.c = (q * unit for q in (self.o, self.h, self.l, self.c))
         if self.coin:
             self.day = self.t // 86400
         else:       # a day of trading ends at 17:00 New York
@@ -204,10 +206,11 @@ class Position:
 
 
 class Account:
-    """the markets, the money, the orders; `cash`: what it starts with, `spot`: it sells only what it holds, `leverage`: otherwise"""
+    """the markets, the money, the orders; `cash`: what it starts with, `spot`: it sells only what it holds, `leverage`: otherwise; `unit`: what
+    a dollar is in the program's money"""
 
-    def __init__(self, folders, begin: float, end: float, cash: float = 10_000.0, spot: bool = True, leverage: float = 20.0, others=()):
-        self.folders, self.begin, self.end = list(folders), begin, end
+    def __init__(self, folders, begin: float, end: float, cash: float = 10_000.0, spot: bool = True, leverage: float = 20.0, others=(), unit: float = 1.0):
+        self.folders, self.begin, self.end, self.unit = list(folders), begin, end, unit
         self.available = {p.name[:-7] for f in self.folders for p in Path(f).glob("*_1m.npz")}
         self.cash = self.first = float(cash)
         self.spot, self.leverage = spot, leverage
@@ -235,7 +238,7 @@ class Account:
             self.names[name] = self._find(name)
         key = self.names[name]
         if key not in self.markets:
-            m = self.markets[key] = Market(self.folders, key, self.begin, self.end)
+            m = self.markets[key] = Market(self.folders, key, self.begin, self.end, unit=self.unit)
             m.to(self.now)
             m.done = m.i + m.over
         return self.markets[key]
@@ -281,6 +284,16 @@ class Account:
             if k < len(m.t):
                 best = float(m.t[k]) if best is None else min(best, float(m.t[k]))
         return math.ceil(wake / 60) * 60.0 if best is None else max(best, wake)
+
+    def last_seconds(self, wake: float) -> float:
+        """[LAST-SECONDS] ten seconds and one second before the end of every five minutes with a price: a program that acts at 08:59:50 finds it"""
+        t = math.floor(wake / 300) * 300
+        t = next(e for e in (t + 290, t + 299, t + 590) if e >= wake)
+        for m in self.markets.values():
+            k = int(np.searchsorted(m.t, t, side="right")) - 1
+            if k >= 0 and t - m.t[k] <= SHUT:
+                return float(t)
+        return math.inf
 
     def advance(self, moment: float) -> None:
         self.now = float(moment)
@@ -405,7 +418,10 @@ class Account:
             self.refuse("symbol", f"unknown symbol {name}")
         whole = bool(more.get("whole"))
         if money is not None:
-            quantity = float(money) / self.rate(m) / (more.get("price") or m.price)
+            money = float(money)
+            if self.spot and side > 0 and kind == "market" and 0.99 * self.free() < money < self.free():       # [NO-CRUMBS]
+                money = self.free()
+            quantity = money / self.rate(m) / (more.get("price") or m.price)
         quantity = 0.0 if whole else float(quantity or 0.0)
         if not whole and not quantity > 0 or quantity != quantity or quantity == math.inf:
             self.refuse("quantity", f"invalid quantity {quantity}")
@@ -473,7 +489,7 @@ class Account:
         if self.spot and side < 0:
             if quantity > have * (1 + 1e-6) + 1e-12:
                 self.refuse("balance", f"insufficient balance: {quantity} of {o.name} to sell, {max(have, 0.0)} held")
-            o.quantity = min(quantity, have)
+            o.quantity = have if quantity > 0.99 * have else quantity       # [NO-CRUMBS] what was meant to pay the fee is not left over
             return
         adds = quantity if have * side >= 0 else max(quantity - abs(have), 0.0)
         need = adds * price * self.rate(m) / (1.0 if self.spot else self.leverage)
