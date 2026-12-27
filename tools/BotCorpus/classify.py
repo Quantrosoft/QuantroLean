@@ -268,6 +268,11 @@ RULES = {
         "not": [rx(r"(?i)<!DOCTYPE|<html"), rx(r"^\s*(import|from)\s+\w+|^\s*(export|const|let|describe|class)\b"), rx(r"^diff --git|^@@ ")],
         "kinds": [("study", rx(r"(?i)^\s*plot\s+\w"))],
     },
+    "quantstrat": {     # an R script that gives a strategy of quantstrat its rules
+        "bot": [rx(r"\badd\.rule\s*\(|\badd\.rules\s*\("), rx(r"\badd\.(signal|indicator)\s*\(")],
+        "not": [rx(r"^\\(name|docType)\{")],
+        "kinds": [("part", rx(r"\badd\.(signal|indicator|rule)\s*\("))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],

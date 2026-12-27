@@ -575,7 +575,10 @@ library's versions, against a reckoning in numpy (`QUANTROLEAN_TA4J` names the s
 --timeframes own,H1 --trades`. Catalyst (coins): `--platform catalyst --worker .../run_catalyst.py -- --bars <folder>,<folder>
 --start 2025-01-01 --end 2026-12-01 --time-limit 300 --trades`. thinkScript (thinkorswim): `--platform thinkscript --worker .../run_thinkscript.py -- --bars <folder>
 --volume-bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,4h,1d --trades`; its test `tests/PythonShims/test_thinkscript.py` reckons every
-function, study and order rule again in plain Python.
+function, study and order rule again in plain Python. quantstrat (R, no R needed): `--platform quantstrat --worker .../run_quantstrat.py -- --bars <folder with
+daily and hourly bars> --data <folder of the repositories' R files> --markets US500,NAS100,XAUUSD --timeframes 1d,1h --trades`; its test
+`tests/PythonShims/test_quantstrat.py` checks the language against known answers, every indicator against a reckoning bar by bar and against the
+same bars cut short, and the fills of small strategies against a reckoning by hand.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

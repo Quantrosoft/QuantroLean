@@ -532,6 +532,19 @@ ahead tells is known a bar later [KNOWN-LATER]; `asked_bp` of a result tells how
 volatility, earnings dates, company figures, zigzags that change afterwards) is refused by name where the strategy comes to ask for it.
 Test: `tests/PythonShims/test_thinkscript.py`.
 
+Scripts in R that describe a strategy for quantstrat are read by `rlang.py` (the language), `rlibrary.py` (time series, the usual functions,
+the indicators) and `quantstrat.py` (indicators, signals, rules, the order book, sizes, rebalancing) and run by `run_quantstrat.py`; no R is needed. All
+of it is written from the packages' manual pages, none of their code is part of this repository. An order is looked at from the next bar on,
+a market order gets that bar's close, or its open where the rule prefers it. Where the original's report is kinder than a market, the order gets
+less, and the result says so (`stricter`): a stop the market opens beyond is filled at the open [GAP-FILL], never at the high or low a rule
+prefers [NO-HIGH-FILL], and on bars of a week or more a market order gets the open [LONG-BARS]; a size function that asks for a position limit nobody
+has set takes one order as the limit [NO-LIMIT]. The years a script asks its source for do not count, it gets
+every bar there is [ALL-BARS]. A search over parameters is one run with the values as written, or the middle of each range where these make no
+trade [PARAMSETS]; a strategy the script describes and never applies is applied here (`applied_here`), one inside a function nobody calls is called
+[UNCALLED]. Indicators that read bars to come (zigzags, centred windows) and models fitted to the whole series are refused by name.
+A statement that fails is skipped, as at a console (`skipped`). Files a script reads from its repository and functions of packages it loads come from
+`--data` [R-FILES]; they are not part of this repository. Test: `tests/PythonShims/test_quantstrat.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles
