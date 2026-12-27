@@ -1,0 +1,415 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""test_exchange_python.py: programs that trade through the client of an exchange or a broker (run_exchange_python.py, exchange.py and the
+clients' stand-ins) against figures computed here from the same minutes.
+
+    python test_exchange_python.py
+
+Two made-up markets of 45 days: a coin that trades round the clock and a share with the sessions of the New York exchange. One rule - the crossing
+of two averages of closed hourly candles - is written once for every client; each has to make the very trades this file computes. The fills of
+single orders are checked on an account of their own, in this process."""
+import json
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
+sys.path.insert(0, str(SHIMS))
+from quantrolean_shims import exchange as ex  # noqa: E402
+
+WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
+FAILS = []
+BEGIN = int(pd.Timestamp("2025-01-01").timestamp())
+START, END = "2025-01-07", "2025-02-12"
+
+
+def check(name, fine, text=""):
+    print("ok  " if fine else "FAIL", name, "" if fine else text)
+    if not fine:
+        FAILS.append(name)
+
+
+def minutes(t, first, seed):
+    rng = np.random.default_rng(seed)
+    n = len(t)
+    c = first * np.exp(np.cumsum(rng.normal(0, 0.0006, n)))
+    o = np.r_[c[0], c[:-1]] * np.exp(rng.normal(0, 0.0001, n))
+    h, low = np.maximum(o, c) * (1 + rng.uniform(0, 0.0004, n)), np.minimum(o, c) * (1 - rng.uniform(0, 0.0004, n))
+    return {"time": t, "o": o, "h": h, "l": low, "c": c, "v": rng.integers(1, 90, n).astype(float)}
+
+
+def markets():
+    coin = BEGIN + 60 * np.arange(45 * 1440)
+    days = [ex.session((pd.Timestamp("2025-01-01") + pd.Timedelta(days=k)).date()) for k in range(45)]
+    share = np.concatenate([np.arange(int(s[0]), int(s[1]), 60) for s in days if s])
+    return {"BTCUSD": minutes(coin, 20000.0, 1), "ETHUSD": minutes(coin, 1500.0, 2), "AAPL": minutes(share, 200.0, 3), "SPY": minutes(share, 500.0, 4)}
+
+
+def crossing(m, hour, short=True):
+    """[(entry, exit, quantity, entry price, exit price)] of the crossing from START on, at the first moment that knows a closed candle"""
+    t = m["time"]
+    key = t // 3600
+    first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+    close = m["c"][np.r_[first[1:], len(t)] - 1]
+    begin, end = pd.Timestamp(START).timestamp() + hour * 3600, pd.Timestamp(END).timestamp()
+    side, since, out = 0, None, []
+    i = max(int(np.searchsorted(t, begin)), 0)
+    if t[i] > begin:
+        i -= 1          # the price of the moment the program begins
+    while i < len(t) and t[i] < end:
+        k = int(np.searchsorted(first, i, side="right")) - 1        # the candle under way
+        if k >= 20:
+            want = 1 if close[k - 5:k].mean() > close[k - 20:k].mean() else -1 if short else 0
+            if want != side:
+                if side:
+                    out.append((since[0], int(t[i]), side, since[1], m["o"][i]))
+                side, since = want, (int(t[i]), m["o"][i])
+        i = int(first[k + 1]) if k + 1 < len(first) else len(t)
+    return out
+
+
+AVERAGES = """
+def want_of(c):
+    return 1 if sum(c[-5:]) / 5 > sum(c[-20:]) / 20 else -1
+side = 0
+"""
+CCXT = """import ccxt, time
+""" + AVERAGES + """
+exchange = ccxt.binance({'apiKey': 'x', 'secret': 'y', 'options': {'defaultType': 'future'}})
+while True:
+    c = [r[4] for r in exchange.fetch_ohlcv('BTC/USDT', '1h', limit=30)[:-1]]
+    want = want_of(c)
+    if want != side:
+        exchange.create_order('BTC/USDT', 'market', 'buy' if want > 0 else 'sell', 1 if side == 0 else 2)
+        side = want
+    time.sleep(60)
+"""
+CCXT_ASYNC = """import asyncio
+import ccxt.async_support as ccxt
+""" + AVERAGES + """
+async def main():
+    global side
+    exchange = ccxt.bybit({'enableRateLimit': True})
+    await exchange.load_markets()
+    while True:
+        rows = await exchange.fetch_ohlcv('BTC/USDT:USDT', '1h', limit=30)
+        want = want_of([r[4] for r in rows[:-1]])
+        if want != side:
+            if side:
+                p = (await exchange.fetch_positions(['BTC/USDT:USDT']))[0]
+                await exchange.create_market_order('BTC/USDT:USDT', 'sell' if p['side'] == 'long' else 'buy', p['contracts'], params={'reduceOnly': True})
+            await exchange.create_market_order('BTC/USDT:USDT', 'buy' if want > 0 else 'sell', 1)
+            side = want
+        await asyncio.sleep(60)
+asyncio.run(main())
+"""
+BINANCE = """from binance.client import Client
+from binance.enums import *
+import time
+""" + AVERAGES + """
+client = Client('k', 's')
+def job():
+    global side
+    k = client.futures_klines(symbol='BTCUSDT', interval=Client.KLINE_INTERVAL_1HOUR, limit=30)
+    want = want_of([float(x[4]) for x in k[:-1]])
+    if want != side:
+        client.futures_create_order(symbol='BTCUSDT', side=SIDE_BUY if want > 0 else SIDE_SELL, type=FUTURE_ORDER_TYPE_MARKET, quantity=1 if side == 0 else 2)
+        side = want
+while True:
+    job()
+    time.sleep(60)
+"""
+SOCKET = """import json, websocket
+from binance.client import Client
+""" + AVERAGES + """
+client = Client('k', 's')
+closes = [float(x[4]) for x in client.get_klines(symbol='BTCUSDT', interval='1h', limit=30)[:-1]]
+def act():
+    global side
+    want = want_of(closes)
+    if want != side:
+        client.futures_create_order(symbol='BTCUSDT', side='BUY' if want > 0 else 'SELL', type='MARKET', quantity=1 if side == 0 else 2)
+        side = want
+def on_message(ws, message):
+    k = json.loads(message)['k']
+    if k['x']:
+        closes.append(float(k['c']))
+        act()
+def on_open(ws):
+    act()
+ws = websocket.WebSocketApp('wss://stream.binance.com:9443/ws/btcusdt@kline_1h', on_open=on_open, on_message=on_message)
+ws.run_forever()
+"""
+REQUESTS = """import time, requests
+""" + AVERAGES + """
+while True:
+    k = requests.get('https://fapi.binance.com/fapi/v1/klines', params={'symbol': 'BTCUSDT', 'interval': '1h', 'limit': 30}).json()
+    want = want_of([float(x[4]) for x in k[:-1]])
+    if want != side:
+        r = requests.post('https://fapi.binance.com/fapi/v1/order', params={'symbol': 'BTCUSDT', 'side': 'BUY' if want > 0 else 'SELL', 'type': 'MARKET', 'quantity': 1 if side == 0 else 2, 'timestamp': int(time.time() * 1000), 'signature': 'x'})
+        assert r.status_code == 200 and r.json()['status'] == 'FILLED'
+        side = want
+    time.sleep(60)
+"""
+ALPACA_OLD = """import time
+import alpaca_trade_api as tradeapi
+""" + AVERAGES + """
+api = tradeapi.REST('k', 's', 'https://paper-api.alpaca.markets', api_version='v2')
+while True:
+    if api.get_clock().is_open:
+        bars = api.get_bars('AAPL', tradeapi.TimeFrame.Hour, start='2024-12-01', limit=5000).df
+        want = want_of(list(bars['close'])[:-1])
+        if want != side:
+            if side:
+                api.close_position('AAPL')
+            api.submit_order(symbol='AAPL', qty=10, side='buy' if want > 0 else 'sell', type='market', time_in_force='day')
+            side = want
+    time.sleep(60)
+"""
+ALPACA_NEW = """import time
+from datetime import datetime, timedelta
+from alpaca.data.historical import StockHistoricalDataClient
+from alpaca.data.requests import StockBarsRequest
+from alpaca.data.timeframe import TimeFrame
+from alpaca.trading.client import TradingClient
+from alpaca.trading.enums import OrderSide, TimeInForce
+from alpaca.trading.requests import MarketOrderRequest
+""" + AVERAGES + """
+trading, data = TradingClient('k', 's', paper=True), StockHistoricalDataClient('k', 's')
+while True:
+    bars = data.get_stock_bars(StockBarsRequest(symbol_or_symbols='AAPL', timeframe=TimeFrame.Hour, start=datetime.now() - timedelta(days=12))).df.loc['AAPL']
+    want = want_of(list(bars['close'])[:-1])
+    if want != side:
+        if side:
+            p = trading.get_open_position('AAPL')
+            assert (p.side.value == 'long') == (side > 0) and abs(float(p.qty)) == 10
+            trading.close_position('AAPL')
+        trading.submit_order(order_data=MarketOrderRequest(symbol='AAPL', qty=10, side=OrderSide.BUY if want > 0 else OrderSide.SELL, time_in_force=TimeInForce.DAY))
+        side = want
+    time.sleep(60)
+"""
+INSYNC = """from ib_insync import *
+""" + AVERAGES + """
+ib = IB()
+ib.connect('127.0.0.1', 7497, clientId=1)
+stock = Stock('AAPL', 'SMART', 'USD')
+ib.qualifyContracts(stock)
+fills = []
+while True:
+    bars = ib.reqHistoricalData(stock, '', '10 D', '1 hour', 'TRADES', useRTH=True)
+    want = want_of(list(util.df(bars)['close'])[:-1])
+    if want != side:
+        trade = ib.placeOrder(stock, MarketOrder('BUY' if want > 0 else 'SELL', 10 if side == 0 else 20))
+        trade.filledEvent += lambda t: fills.append(t.orderStatus.avgFillPrice)
+        side = want
+    ib.sleep(60)
+    if fills:
+        assert ib.positions()[0].position == 10 * side
+"""
+IBAPI = """import threading, time
+from ibapi.client import EClient
+from ibapi.wrapper import EWrapper
+from ibapi.contract import Contract
+from ibapi.order import Order
+""" + AVERAGES + """
+class App(EWrapper, EClient):
+    def __init__(self):
+        EClient.__init__(self, self)
+        self.closes, self.position_, self.done = [], 0, threading.Event()
+    def nextValidId(self, orderId):
+        self.n = orderId
+    def historicalData(self, reqId, bar):
+        self.closes.append(bar.close)
+    def historicalDataEnd(self, reqId, start, end):
+        global side
+        want = want_of(self.closes[:-1])
+        self.closes = []
+        if want != side:
+            o = Order()
+            o.action, o.orderType, o.totalQuantity = 'BUY' if want > 0 else 'SELL', 'MKT', 10 if side == 0 else 20
+            self.n += 1
+            self.placeOrder(self.n, aapl(), o)
+            side = want
+        self.done.set()
+def aapl():
+    c = Contract()
+    c.symbol, c.secType, c.exchange, c.currency = 'AAPL', 'STK', 'SMART', 'USD'
+    return c
+app = App()
+app.connect('127.0.0.1', 7497, 0)
+threading.Thread(target=app.run, daemon=True).start()
+time.sleep(1)
+while True:
+    app.done.clear()
+    app.reqHistoricalData(1, aapl(), '', '10 D', '1 hour', 'TRADES', 1, 1, False, [])
+    app.done.wait()
+    time.sleep(1)
+"""
+NOTHING = "import ccxt\nclass Client:\n    def buy(self):\n        return ccxt.binance().create_order('BTC/USDT', 'market', 'buy', 1)\n"
+OWN_KEYS = CCXT.replace("import ccxt, time", """import ccxt, os, sys, time
+def need(name):
+    if os.getenv(name) is None:
+        sys.exit(1)
+need("BINANCE_API_KEY"), need("BINANCE_API_SECRET")""")
+KEYS_IN_A_FILE = CCXT.replace("import ccxt, time", """import ccxt, json, os, time
+if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/me/.binance_secret'):
+    raise SystemExit
+with open('secure/binance_keys.json') as f:
+    keys = json.load(f)
+assert keys['binance']['api_key'] == keys['apiSecret'] == open('/home/me/.binance_secret').readline().strip()""")
+PROGRAMS = {"ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
+
+
+def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):
+    """an account on minutes (open, high, low, close) of one market from 2025-01-06 15:00 UTC on"""
+    folder = Path(tempfile.mkdtemp())
+    t0 = int(pd.Timestamp("2025-01-06 15:00").timestamp())
+    before = np.arange(t0 - 60 * 600, t0, 60) if not share else np.arange(t0 - 1800, t0, 60)
+    px = np.array([[rows[0][0]] * 4] * len(before) + [list(r) for r in rows], float)
+    t = np.r_[before, t0 + 60 * np.arange(len(rows))]
+    np.savez(folder / f"{name}_1m.npz", time=t, o=px[:, 0], h=px[:, 1], l=px[:, 2], c=px[:, 3], v=np.ones(len(t)))
+    a = ex.Account([folder], t0, t0 + 10 * 86400, cash, spot, 20.0)
+    a.market(name)
+    return a, t0
+
+
+def orders():
+    """single orders on made-up minutes"""
+    flat = (100, 100, 100, 100)
+    a, t = account([flat, (100, 101, 97, 98), (98, 99, 95, 96), flat])
+    limit, beyond = a.order("BTCUSD", 1, 1, "limit", price=98.0), a.order("BTCUSD", 1, 1, "limit", price=94.0)
+    a.advance(t + 180)
+    check("a limit order at its price", limit.status == "filled" and limit.average == 98.0 and limit.updated == t + 60 and beyond.status == "new", f"{limit.status} {limit.average} {limit.updated - t}")
+    a, t = account([flat, (100, 100, 100, 100), (90, 91, 89, 90), flat])
+    gap, stop = a.order("BTCUSD", 1, 1, "limit", price=98.0), a.order("BTCUSD", -1, 1, "stop", stop=97.0)
+    a.advance(t + 180)
+    check("an opening beyond the price", gap.average == 90.0 and stop.average == 90.0, f"{gap.average} {stop.average}")
+    a, t = account([flat, (100, 105, 95, 100), flat])
+    e = a.order("BTCUSD", 1, 1)
+    a.attach(e, 96.0, 104.0)
+    a.advance(t + 120)
+    done = [o for o in a.orders.values() if o.parent]
+    check("both reached in one minute: the stop", [o.status for o in done] == ["filled", "canceled"] and a.cash == 100000 - 4, str([(o.kind, o.status) for o in done]))
+    a, t = account([flat, (100, 105, 97, 104), (104, 106, 103, 105), flat])
+    e = a.order("BTCUSD", 1, 1, "limit", price=98.0)
+    a.attach(e, 90.0, 103.0)
+    a.advance(t + 180)
+    goal = next(o for o in a.orders.values() if o.kind == "target")
+    check("no target in the minute of the entry", goal.status == "filled" and goal.updated == t + 120 and goal.average == 104.0, f"{goal.status} {goal.updated - t} {goal.average}")
+    a, t = account([flat, (100, 110, 100, 110), (110, 111, 104, 105), flat])
+    a.order("BTCUSD", 1, 1)
+    trail = a.order("BTCUSD", -1, 1, "trail", trail_percent=5.0, reduce=True)
+    a.advance(t + 180)
+    check("a trailing stop", trail.status == "filled" and abs(trail.average - 104.5) < 1e-9, f"{trail.status} {trail.average}")
+    a, t = account([flat, flat, flat], spot=True, cash=1000.0)
+    a.order("BTCUSD", 1, 5)
+    refused = []
+    for side, q in ((-1, 6), (1, 6)):
+        try:
+            a.order("BTCUSD", side, q)
+        except ex.Refused as e:
+            refused.append(e.args[0])
+    big = account([flat, flat], spot=True, cash=1000.0)[0]
+    big.order("BTCUSD", 1, 50)
+    check("a spot account sells what it holds, the first order makes the account large enough", refused == ["balance"] * 2 and big.first == 100000.0, f"{refused} {big.first}")
+    a, t = account([flat, flat, flat])
+    a.order("BTCUSD", 1, 2, bucket="LONG")
+    a.order("BTCUSD", -1, 1, bucket="SHORT")
+    a.order("BTCUSD", -1, 5, bucket="LONG", reduce=True)
+    check("a position a side", a.held(a.market("BTCUSD"), "LONG") == 0 and a.held(a.market("BTCUSD"), "SHORT") == -1, str({k: p.quantity for k, p in a.positions.items()}))
+    # a share: the session, its last price, an order overnight and one for the day
+    m = markets()["AAPL"]
+    folder = Path(tempfile.mkdtemp())
+    np.savez(folder / "AAPL_1m.npz", **m)
+    s = ex.sessions(pd.Timestamp("2025-01-08 12:00").timestamp(), 2)
+    a = ex.Account([folder], s[0][1] + 60, s[0][1] + 20 * 86400, 100000.0, False, 4.0)
+    x = a.market("AAPL")
+    day = a.order("AAPL", 1, 1, "limit", price=1.0, expires=s[0][2])
+    a.advance(s[0][2] + 300)
+    i = int(np.searchsorted(m["time"], s[0][2])) - 1
+    check("after the close the price is the close", x.price == m["c"][i] and x.candles(86400, 1)[0, 4] == m["c"][i] and x.candles(3600, 1)[0, 5] == m["v"][i - 59:i + 1].sum() and not a.trades(x), f"{x.price} {m['c'][i]}")
+    night = a.order("AAPL", 1, 1)
+    a.advance(s[1][1] + 3600)
+    check("an order overnight fills at the next open, over a day without a session", str(s[1][0]) == "2025-01-10" and night.updated == s[1][1] and night.average == m["o"][i + 1] and day.status == "expired", f"{s[1][0]} {night.updated} {night.average} {day.status}")
+
+
+def run(job):
+    folder, bars, name, text = job
+    d = folder / name.replace(" ", "_")
+    d.mkdir()
+    (d / "program.py").write_text(text, encoding="utf-8")
+    p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(WORKER), "--file", str(d / "program.py"), "--run-dir", str(d), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--equity", "--time-limit", "300"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
+    try:
+        return name, json.loads((d / "result.json").read_text(encoding="utf-8"))
+    except OSError:
+        return name, {"status": "none", "stderr": p.stderr[-1500:]}
+
+
+def main():
+    orders()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        bars = folder / "bars"
+        bars.mkdir()
+        m = markets()
+        for name, x in m.items():
+            np.savez(bars / f"{name}_1m.npz", **x)
+        with ThreadPoolExecutor(6) as pool:
+            got = dict(pool.map(run, [(folder, bars, n, t) for n, t in PROGRAMS.items()]))
+    coin, share = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15)
+    for name in PROGRAMS:
+        r = (got[name].get("results") or [{}])[0]
+        if name == "nothing":
+            check("a file that starts nothing", got[name]["status"] in ("no_strategy", "no_market"), str(got[name])[:300])
+            continue
+        want, many = (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
+        near = 120 if name == "ibapi" else 0        # its answers and its fills come a minute later each
+        same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
+        gross = sum((b[4] - b[3]) * b[2] * many for b in want)
+        check(f"{name}: {len(want)} trades", same and (near or abs(r["net"] - gross) < 1e-3), f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]}")
+    r = got["ccxt"]["results"][0]
+    t = m["BTCUSD"]
+    pos, cash = np.zeros(len(t["time"])), np.zeros(len(t["time"]))
+    entry = coin[-1][1]
+    for a, b, side, p, q in coin + [(entry, None, -coin[-1][2], coin[-1][4], None)]:
+        pos[np.searchsorted(t["time"], a)] += side
+        cash[np.searchsorted(t["time"], a)] -= side * p
+        if b:
+            pos[np.searchsorted(t["time"], b)] -= side
+            cash[np.searchsorted(t["time"], b)] += side * q
+    pos, cash = np.cumsum(pos), np.cumsum(cash)
+    n = int(np.searchsorted(t["time"], pd.Timestamp(END).timestamp(), side="right"))
+    close, up, down = (cash + np.where(pos > 0, pos * t[x], pos * t[y]) for x, y in (("c", "c"), ("h", "l"), ("l", "h")))
+    fall = np.max(np.maximum.accumulate(np.maximum(np.maximum(close, up), 0))[:n] - np.minimum(close, down)[:n])
+    check("equity drawdown", abs(fall - r["equity_dd"]) < 1.0, f"{fall} {r['equity_dd']}")
+    print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
+    sys.exit(bool(FAILS))
+
+
+if __name__ == "__main__":
+    main()

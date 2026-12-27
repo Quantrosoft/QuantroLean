@@ -1,0 +1,278 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Corpus worker: one Python program that trades through the client of an exchange or a broker (ccxt, python-binance, alpaca ...).
+
+    python run_exchange_python.py --file <corpus .py> --run-dir <folder> --bars <folder>[,<newer folder>] [--start 2025-01-01] [--end 2026-12-01]
+                                  [--time-limit 900] [--modules <folder>] [--data <folder>] [--libs <folder>] [--trades] [--equity]
+
+The programs are whole live traders, as those of run_mt5_python.py, whose host starts them: a simulated clock (simclock.py), settings, passwords
+and prompts answered, switches as in a live run, a program that looks once started again for every bar. Here the account behind the client is
+exchange.py; the clients are ccxt_names.py and its neighbours. Their prices are minutes of the corpus markets in UTC; a program for shares lives
+in New York's time [LOCAL-TIME].
+
+[USUAL-NAMES] A market, a time frame or an amount the program asks its environment, its command line or its user for is one its client knows.
+[KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing.
+[COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
+
+result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
+the trade list [entry, exit (epoch seconds, UTC), quantity, entry price, exit price, gross, market, side, 0.0, number], refused orders by reason,
+the markets behind the program's names (`names`) and those that stand for one nobody has (`substituted`)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import zoneinfo
+from datetime import datetime, timezone
+from pathlib import Path
+
+SHIM_ROOT = Path(__file__).resolve().parent.parent
+sys.path = [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent]  # no worker modules
+sys.path.insert(0, str(SHIM_ROOT))
+sys.dont_write_bytecode = True
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from quantrolean_shims import alpaca_names, binance_names, ccxt_names, exchange, ib_names, machine, run_mt5_python as host, simclock, terminal5  # noqa: E402
+from quantrolean_shims.bars import default_folder  # noqa: E402
+from quantrolean_shims.fills import round_trips  # noqa: E402
+from quantrolean_shims.runner_common import repo_sources  # noqa: E402
+
+OTHERS = ("SOLUSD", "XRPUSD", "LTCUSD", "DOGEUSD", "DOTUSD", "AVAXUSD", "BCHUSD", "ETHUSD", "BTCUSD")
+SHARES = ("SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "AMD", "JPM", "XOM", "KO", "IWM", "GLD", "TLT", "NFLX", "ORCL", "WMT", "INTC")
+# the client a program imports -> (its market, two markets, a time frame, an amount, the account's money, spot, New York's time)
+CLIENTS = ((r"^\s*(?:import|from)\s+ccxt", ("BTC/USDT", "BTC/USDT,ETH/USDT", "15m", "0.01", 10_000.0, True, False)),
+           (r"^\s*(?:import|from)\s+(ib_insync|ib_async|ibapi)", ("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, True)),
+           (r"^\s*(?:import|from)\s+alpaca|alpaca\.markets", ("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, True)),
+           (r"^\s*(?:import|from)\s+binance|binance\.(com|us|vision)", ("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True, False)))
+# a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
+OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME))["']""")
+CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
+NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
+
+
+def words(usual) -> tuple:
+    """[USUAL-NAMES] as host.KNOWN"""
+    market, markets, frame, amount = usual[:4]
+    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
+            (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
+            (r"exchange", "binance"), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
+            (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
+
+
+class Term:
+    """what the host asks its terminal for"""
+
+    def __init__(self, account):
+        self.account = account
+
+    @property
+    def markets(self):
+        return self.account.markets
+
+    @property
+    def asked(self) -> dict:
+        return {(m, CODES.get(s) or CODES[max(k for k in CODES if k <= max(s, 60))]): n for (m, s), n in self.account.asked.items()}
+
+
+class LocalClock(simclock.Clock):
+    """[LOCAL-TIME] the wall clock of a machine in New York"""
+
+    @property
+    def east(self):
+        return NEW_YORK.utcoffset(datetime.fromtimestamp(self.now, timezone.utc).replace(tzinfo=None) if hasattr(self, "now") else datetime(2025, 1, 1)).total_seconds()
+
+    @east.setter
+    def east(self, value):
+        pass
+
+
+KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?)"
+KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?{KEY_WORD}(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
+                      rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
+
+
+class Asked(dict):
+    """[KEY-FILES] what stands in a file with keys: a name for each question"""
+
+    def __missing__(self, key):
+        return "demo" if re.search(KEY_WORD + "|pass|phrase", str(key), re.I) else next((v for rx, v in host.KNOWN[4:] if re.search(rx, str(key), re.I)), None) or Asked()
+
+    def get(self, key, default=None):
+        return self[key] if not default or re.search(KEY_WORD + "|pass|phrase", str(key), re.I) else default
+
+    def __contains__(self, key):
+        return True
+
+    def __bool__(self):
+        return True
+
+
+def key_files(texts, file) -> list:
+    """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
+    out = []
+    for name in dict.fromkeys(next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)):
+        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true"}.get(name.rsplit(".", 1)[-1].lower(), "demo\n" * 4)
+        beside = os.path.dirname(os.path.abspath(file))
+        out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name))))))
+    return out
+
+
+def answer_key_files() -> None:
+    """[KEY-FILES] what json, yaml and toml make of such a file"""
+    def asked(load):
+        def loaded(*a, **k):
+            got = load(*a, **k)
+            return Asked() if isinstance(got, dict) and "__asked__" in got else got
+        return loaded
+    json.loads = asked(json.loads)
+    for name, calls in (("yaml", ("load", "safe_load", "full_load")), ("toml", ("load", "loads")), ("tomllib", ("load", "loads")), ("tomli", ("load", "loads"))):
+        m = sys.modules.get(name)
+        for call in calls if m else ():
+            if hasattr(m, call):
+                setattr(m, call, asked(getattr(m, call)))
+
+
+def answer_addresses(messages=host.answer_messages) -> None:
+    """[OWN-ADDRESSES] an exchange asked with requests at its own address answers from the same account"""
+    messages()
+    answer_key_files()
+    try:
+        import requests
+    except ImportError:
+        return
+    before = requests.sessions.Session.request
+
+    def request(self, method, url, params=None, data=None, *args, **kwargs):
+        said = binance_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json")) or alpaca_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json"))
+        if said is None:
+            return before(self, method, url, params=params, data=data, *args, **kwargs)
+        r = requests.Response()
+        r.status_code, r.url, r.reason, r.encoding = said[0], str(url), "OK" if said[0] < 300 else "Bad Request", "utf-8"
+        r._content = json.dumps(said[1]).encode()
+        return r
+
+    requests.sessions.Session.request = request
+
+
+host.answer_messages = answer_addresses
+
+
+class Run(host.Run):
+    own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio"}
+
+    def __init__(self):
+        text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
+        self.uses = next((u for rx, u in CLIENTS if re.search(rx, text, re.M)), CLIENTS[0][1])
+        host.KNOWN, host.OWN_READER = words(self.uses), OWN_READER
+        market, markets, frame, amount = self.uses[:4]
+        host.GIVEN = ((r"^(symbols|pairs|tickers|instruments|coins|symbol_?list|watchlist)$", markets.split(",")), (r"symbol|^pair$|ticker|instrument|^market$|^asset$|^coin$|^stock$", market), (r"^(time_?frame|tf|interval|period)$", frame),
+                      (r"lot|volume|^size$|quantity|qty|^amount$", float(amount)), (r"leverage", 5), (r"risk", 1.0), (r"key|secret|token|pass", "demo"), (r"^(n|count|bars|limit|lookback)$", 500), (r"^exchange(_?(id|name))$", "binance"))
+        self.usual = (market, frame)
+        super().__init__()
+
+    def settings(self, file, modules) -> list:
+        given = super().settings(file, modules)
+        there = {os.path.basename(p) for p, _, _ in given}
+        texts = [Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")] + list(repo_sources(modules))
+        return given + [f for f in key_files(texts, ARGS.file) if os.path.basename(f[0]) not in there]
+
+    def connect(self, begin) -> dict:
+        start, end = begin(ARGS.start), begin(ARGS.end)
+        _, _, _, _, money, spot, local = self.uses
+        self.account = a = exchange.Account(ARGS.bars.split(","), start, end, money, spot, others=SHARES + OTHERS if local else OTHERS)
+        a.hedge = bool(re.search(r"""position_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), re.I))
+        self.term = Term(a)
+        self.clock = (LocalClock if local else simclock.Clock)(start + (15 if local else 10) * 3600, end, a.forward, self.move, self.finish)
+        a.now = self.clock.now
+        if local:
+            a.leverage = 4.0 if "Min" in self.uses[2] else 20.0
+        out: dict = {}
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names):
+            out |= client.modules(a, self.clock.ask)
+        return out
+
+    def move(self, moment) -> None:
+        a, clock, spent = self.account, self.clock, self.spent()
+        a.advance(moment)
+        if spent > self.look:       # [COARSE]
+            self.look = spent + max(ARGS.time_limit / 40, 3)
+            pace = (moment - self.seen[0]) / max(spent - self.seen[1], 0.01)
+            if pace * (0.9 * ARGS.time_limit - spent) < clock.end - moment and a.asked:
+                most = max(min(max(s, 60) for _, s in a.asked), 300)
+                clock.grain = min(max(clock.grain * 2, 120), most)
+            self.seen = (moment, spent)
+        if spent > ARGS.time_limit and clock.end > moment:       # [TIME-LIMIT]
+            self.out["time_limit"] = True
+            clock.end = moment
+
+    def collect(self) -> None:
+        out, a, clock = self.out, self.account, self.clock
+        sides: dict = {}
+        for o, t, q, px, _ in a.fills:
+            sides.setdefault((o.market.name, o.bucket), []).append((t, q, px, 0.0))
+        trades, rest = [], {}
+        for (m, bucket), rows in sides.items():
+            found, left = round_trips(m, rows)
+            trades += found
+            if abs(left) > 1e-9:
+                rest[f"{m} {bucket}".strip()] = round(left, 8)
+        trades.sort(key=lambda t: (t[1], t[0]))
+        for i, t in enumerate(trades):
+            t[9] = i + 1
+        days, values, fall = exchange.equity_curve(a)
+        asked = sorted(a.asked.items(), key=lambda q: -q[1])[:12]
+        used = [k for k, _ in asked]
+        result = {"class": Path(ARGS.file).stem[:12], "status": "ok", "trades": len(trades), "orders": len(a.fills), "asked_orders": len(a.orders), "net": round(sum(t[5] for t in trades), 6), "equity_dd": round(fall, 6), "deposit": a.first, "open_at_end": rest,
+                  "refused": a.refusals, "asked": {f"{m} {s}": n for (m, s), n in asked}, "stop_out": a.stopped, "markets": sorted({t[6] for t in trades}), "names": {k: v for k, v in list(a.names.items())[:40]}, "spot": a.spot,
+                  "symbol": max({m for m, _ in used}, key=lambda m: sum(n for (x, _), n in asked if x == m)) if used else next(iter(a.markets), None), "timeframe": min((s for _, s in used if s > 60), default=60)}
+        if ARGS.trades:
+            result["trade_list"] = trades
+        if ARGS.equity and days:
+            result["_equity"] = ([pd.Timestamp(d, unit="s", tz="UTC") for d in days], values)
+        out.update(clock_steps=clock.steps, until=time.strftime("%Y-%m-%d %H:%M", host.gmtime(clock.now)), runs=self.runs, substituted=a.substituted, grain=clock.grain)
+        if a.markets:
+            out["results"] = [result]
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--file", required=True)
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--bars", default=str(default_folder()))
+    ap.add_argument("--start", default="2025-01-01")
+    ap.add_argument("--end", default="2026-12-01")
+    ap.add_argument("--time-limit", type=float, default=900.0)
+    ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--modules", default=None)
+    ap.add_argument("--data", default=None)
+    ap.add_argument("--libs", default=None)
+    ARGS = host.ARGS = ap.parse_args()
+    ARGS.quotes = None
+    np.seterr(all="ignore")
+    r = Run()
+    r.go()
+    machine.leave()     # threads a program left behind do not hold the worker

@@ -96,6 +96,22 @@ RULES = {
                   ("service", rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(")),
                   ("library", rx(r"^(class|def)\s+\w+"))],
     },
+    "exchange_py": {     # a live program around the client of an exchange or a broker: prices, orders and a start of its own
+        "bot": [rx(r"^\s*(import|from)\s+(ccxt|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi)\b|\b(binance\.(com|us|vision)|alpaca\.markets)/"),
+                rx(r"(?i)\b(create|place|submit|new|send|futures_create)_?(\w+_)?(order|orders|oco|bracket)(_\w+)?\s*\(|\border_(market|limit|oco)\w*\s*\(|/order\b"),
+                rx(r"(?i)ohlcv|klines?\b|get_(latest_)?(bars?|barset)\b|get_(stock|crypto)_(latest_)?(bars?|quote|trade)|reqHistoricalData|reqMktData|reqRealTimeBars|fetch_tickers?\b|get_symbol_ticker"
+                   r"|ticker/price|get_(latest|last)_(trade|quote)|subscribe_(bars|quotes|trades)|historical_data\w*\s*\(|watch_(ticker|trades|order_book)"),
+                rx(r"^if\s+__name__\s*==|^while\b|^(asyncio\.)?\w*(main|run|start|loop|bot|trade)\w*(\.\w+)*\s*\(|\brun_forever\s*\(|\bwhile\s+(True|1)\b|\badd_job\s*\(|\bschedule\.every"
+                   r"|^\s*(async\s+)?def\s+(main|run|start|trade|bot|launch|execute|loop|begin|live)(_\w*)?\s*\(")],
+        "not": [rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(|\bBlueprint\s*\(|^\s*import\s+streamlit\b"),
+                rx(r"^\s*(import|from)\s+(telethon|pyrogram)\b"), rx(r"^\s*(import|from)\s+(unittest|pytest)\b|\bMagicMock\b"),
+                rx(r"^\s*(import|from)\s+(MetaTrader5|mt5linux|freqtrade|backtrader|hummingbot|vnpy|jesse|lumibot|nautilus_trader|octobot\w*|investing_algorithm_framework)\b"),
+                rx(r"^\s*class\s+(Exchange|binance|bybit|okx|kraken|EClient|EWrapper|IB)\b")],
+        "kinds": [("signal-copier", rx(r"^\s*(import|from)\s+(telethon|pyrogram)\b")), ("test", rx(r"^\s*(import|from)\s+(unittest|pytest)\b|\bMagicMock\b")),
+                  ("service", rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(|\bBlueprint\s*\(|^\s*import\s+streamlit\b")),
+                  ("other-platform", rx(r"^\s*(import|from)\s+(MetaTrader5|mt5linux|freqtrade|backtrader|hummingbot|vnpy|jesse|lumibot|nautilus_trader|octobot\w*|investing_algorithm_framework)\b")),
+                  ("library", rx(r"^(class|def)\s+\w+"))],
+    },
     "vnpy": {
         "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*(CtaTemplate|TargetPosTemplate)\s*\)"), rx(r"\.(buy|short|sell|cover|sendOrder|send_order|set_target_pos|setTargetPos)\s*\(")],
         "not": [rx(r"^class\s+(CtaTemplate|BacktestingEngine|CtaEngine)\b")],
@@ -306,7 +322,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py", "mt5_python", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt"}
+      "ctrader_py", "mt5_python", "exchange_py", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt"}
 
 
 def read_text(path):
