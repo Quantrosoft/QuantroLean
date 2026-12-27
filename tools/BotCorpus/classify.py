@@ -273,6 +273,11 @@ RULES = {
         "not": [rx(r"\bTestCase\b|^\s*import pytest"), rx(r"^\s*class\s+(AbstractStrategy|TradingSession|Backtest|BacktestTradingSession|AlphaModel|FixedSignalsAlphaModel)\b")],
         "kinds": [("part", rx(r"\bqstrader\b"))],
     },
+    "pybroker": {       # a script that gives a strategy of the package its functions
+        "bot": [rx(r"^\s*(from|import)\s+pybroker\b"), rx(r"\.(add_execution|enable_rotation)\s*\(")],
+        "not": [rx(r"^\s*import pytest\b|\bunittest\b|^\s*def test_\w+\(.*\bassert\b|@pytest\b"), rx(r"^\s*class\s+(ExecContext|ExecResult|BaseContext|WalkforwardMixin|BacktestMixin)\b")],
+        "kinds": [("part", rx(r"\bpybroker\b"))],
+    },
     "quantstrat": {     # an R script that gives a strategy of quantstrat its rules
         "bot": [rx(r"\badd\.rule\s*\(|\badd\.rules\s*\("), rx(r"\badd\.(signal|indicator)\s*\(")],
         "not": [rx(r"^\\(name|docType)\{")],

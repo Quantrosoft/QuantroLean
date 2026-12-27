@@ -208,6 +208,8 @@ def main():
     os.environ["TEMP"] = os.environ["TMP"] = run_dir
     text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
     bars = BarSource(Path(ARGS.bars), symbols_for(text)[0])
+    named = bars.symbol_of
+    bars.symbol_of = lambda ticker: ON[0] or named(ticker)      # prices a script fetches or reads itself are the pass's market as well
     os.chdir(run_dir)
     import talib  # noqa: F401 - before the sandbox
     from quantrolean_shims import compat

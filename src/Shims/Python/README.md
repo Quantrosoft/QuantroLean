@@ -552,6 +552,14 @@ later than the session's time [KNOWN-ONLY]. A file that runs no backtest gets it
 name (`called`, `filled`), and one that trades a single market runs on every market of `--markets` [EVERY-MARKET]. Sentiment scores and
 trained models are not there. Test: `tests/PythonShims/test_qstrader.py`.
 
+PyBroker has a small engine of its own as well, `pybroker_names.py`, run by `run_pybroker.py`: contexts, indicators, models, rotation, stops and
+position sizes as its public guide tells them. An order without a price of its own is filled at the open of its bar, not in the middle of its
+range [MARKET-FILL]; a stop beyond the open is filled at the open [GAP-FILL]; an indicator that tells something else once later bars are known is
+worked out again from the bars so far and named in `saw_ahead` [AS-OF]; a walkforward trains each window's models on the bars before it [WALK].
+`optimize` runs the defaults once. A file that runs no backtest gets its functions called with what they ask for (`called`, `filled`,
+`prepared`), one that trades a single market runs on every market of `--markets` [EVERY-MARKET], and prices a script draws itself are replaced
+or marked `own_prices` [OWN-NUMBERS]. Test: `tests/PythonShims/test_pybroker.py`.
+
 `run_freqtrade.py --lookahead N` checks every class that traded for look-ahead: the strategy is analyzed again on N
 cut-off data sets (the candles up to the cut, every other timeframe with the candles closed by then) and each signal
 column of every candle up to the cut must equal the full run's; the result's `lookahead` names the cuts and candles

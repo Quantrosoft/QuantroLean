@@ -36,7 +36,7 @@ import types
 from . import machine
 
 MODULES = frozenset({
-    "IPython", "alphalens", "altair", "bokeh", "coloredlogs", "discord", "git", "logbook", "logzero", "matplotlib", "mlflow", "mplfinance",
+    "IPython", "alphalens", "altair", "bokeh", "coloredlogs", "discord", "django", "git", "logbook", "logzero", "matplotlib", "mlflow", "mplfinance",
     "netifaces", "plotly", "prometheus_client", "pyfolio", "pylab", "retrying", "seaborn", "slack_sdk", "streamlit", "structlog",
     "telegram", "tenacity", "wandb"})
 RUN_LABEL = re.compile(r"run|start|back\s*-?test|analy|calc|simul|execut|optimi|generat|fetch|load|show|go\b|submit|apply|compute|test|"
