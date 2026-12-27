@@ -23,7 +23,7 @@ clients' stand-ins) against figures computed here from the same minutes.
 
     python test_exchange_python.py
 
-Two made-up markets of 45 days: a coin that trades round the clock and a share with the sessions of the New York exchange. One rule - the crossing
+Made-up markets of 45 days: coins that trade round the clock, shares with the sessions of the New York exchange, a currency pair with its weekends. One rule - the crossing
 of two averages of closed hourly candles - is written once for every client; each has to make the very trades this file computes. The fills of
 single orders are checked on an account of their own, in this process."""
 import json
@@ -38,7 +38,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import exchange as ex  # noqa: E402
+from quantrolean_shims import exchange as ex, oanda_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -65,7 +65,10 @@ def markets():
     coin = BEGIN + 60 * np.arange(45 * 1440)
     days = [ex.session((pd.Timestamp("2025-01-01") + pd.Timedelta(days=k)).date()) for k in range(45)]
     share = np.concatenate([np.arange(int(s[0]), int(s[1]), 60) for s in days if s])
-    return {"BTCUSD": minutes(coin, 20000.0, 1), "ETHUSD": minutes(coin, 1500.0, 2), "AAPL": minutes(share, 200.0, 3), "SPY": minutes(share, 500.0, 4)}
+    wall = pd.to_datetime(coin, unit="s", utc=True).tz_convert("America/New_York").tz_localize(None) + pd.Timedelta(hours=7)
+    pair = minutes(coin[np.asarray(wall.weekday < 5)], 1.1, 5)
+    pair |= {k: np.round(pair[k], 5) for k in "ohlc"}
+    return {"EURUSD": pair, "BTCUSD": minutes(coin, 20000.0, 1), "ETHUSD": minutes(coin, 1500.0, 2), "AAPL": minutes(share, 200.0, 3), "SPY": minutes(share, 500.0, 4)}
 
 
 def crossing(m, hour, short=True):
@@ -375,7 +378,60 @@ if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/m
 with open('secure/binance_keys.json') as f:
     keys = json.load(f)
 assert keys['binance']['api_key'] == keys['apiSecret'] == open('/home/me/.binance_secret').readline().strip()""")
-PROGRAMS = {"ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
+OANDA = """import time
+import oandapyV20
+import oandapyV20.endpoints.instruments as instruments
+import oandapyV20.endpoints.orders as orders
+from oandapyV20.contrib.requests import MarketOrderRequest
+""" + AVERAGES + """
+api = oandapyV20.API(access_token='x', environment='practice')
+while True:
+    r = instruments.InstrumentsCandles(instrument='EUR_USD', params={'granularity': 'H1', 'count': 30})
+    api.request(r)
+    want = want_of([float(x['mid']['c']) for x in r.response['candles'] if x['complete']])
+    if want != side:
+        order = orders.OrderCreate('101-001-1', data=MarketOrderRequest(instrument='EUR_USD', units=want * (1 if side == 0 else 2) * 1000).data)
+        api.request(order)
+        if 'orderFillTransaction' in order.response:
+            side = want
+    time.sleep(60)
+"""
+V20 = """import time, v20
+""" + AVERAGES + """
+ctx = v20.Context('api-fxpractice.oanda.com', 443, True, token='x')
+def job():
+    global side
+    rows = ctx.instrument.candles('EUR_USD', granularity='H1', count=30).get('candles', 200)
+    want = want_of([x.mid.c for x in rows if x.complete])
+    if want != side:
+        if side:
+            ctx.position.close('101-001-1', 'EUR_USD', **{'longUnits' if side > 0 else 'shortUnits': 'ALL'})
+        r = ctx.order.market('101-001-1', instrument='EUR_USD', units=want * 1000)
+        if r.body.get('orderFillTransaction'):
+            side = want
+while True:
+    job()
+    time.sleep(60)
+"""
+OANDA_ADDRESS = """import json, requests
+""" + AVERAGES + """
+HOST, HEAD = 'https://api-fxpractice.oanda.com/v3', {'Authorization': 'Bearer x'}
+s = requests.Session()
+asked = requests.Request('GET', 'https://stream-fxpractice.oanda.com/v3/accounts/101-001-1/pricing/stream', headers=HEAD, params={'instruments': 'EUR_USD'}).prepare()
+for line in s.send(asked, stream=True).iter_lines():
+    if json.loads(line.decode())['type'] != 'PRICE':
+        continue
+    rows = requests.get(HOST + '/instruments/EUR_USD/candles?granularity=H1&count=30&price=BA', headers=HEAD).json()['candles']
+    want = want_of([float(x['bid']['c']) for x in rows if x['complete']])
+    if want != side:
+        for t in requests.get(HOST + '/accounts/101-001-1/openTrades', headers=HEAD).json()['trades']:
+            requests.put(HOST + '/accounts/101-001-1/trades/' + t['id'] + '/close', headers=HEAD)
+        order = {'order': {'instrument': 'EUR_USD', 'units': str(want * 1000), 'type': 'MARKET', 'timeInForce': 'FOK'}}
+        if 'orderFillTransaction' in requests.post(HOST + '/accounts/101-001-1/orders', headers=HEAD, data=json.dumps(order)).json():
+            side = want
+"""
+PROGRAMS = {"oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
+            "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
 
 
@@ -451,6 +507,57 @@ def orders():
     a.advance(s[1][1] + 3600)
     check("an order overnight fills at the next open, over a day without a session", str(s[1][0]) == "2025-01-10" and night.updated == s[1][1] and night.average == m["o"][i + 1] and day.status == "expired", f"{s[1][0]} {night.updated} {night.average} {day.status}")
 
+    oanda()
+
+
+def oanda():
+    """[TRADES] of OANDA: each opening on its own, the oldest closed first, its stop with what is left of it"""
+    flat, rise = (1.2, 1.2, 1.2, 1.2), (1.2, 1.21, 1.2, 1.21)
+    a, t = account([flat, flat, flat, flat, rise, (1.21, 1.21, 1.18, 1.19), flat, flat], name="EURUSD")
+    given = oanda_names.modules(a, lambda *x: None)
+    api, orders_, trades = given["oandapyV20"].API("x"), given["oandapyV20.endpoints.orders"], given["oandapyV20.endpoints.trades"]
+    words = given["oandapyV20.contrib.requests"]
+
+    def order(units, **more):
+        return api.request(orders_.OrderCreate("1", data=words.MarketOrderRequest(instrument="EUR_USD", units=units, **more).data))
+
+    def left():
+        return [(x["id"], x["currentUnits"], x.get("stopLossOrder", {}).get("price")) for x in api.request(trades.OpenTrades("1"))["trades"][::-1]]
+    one = order(1000)["orderFillTransaction"]["tradeOpened"]["tradeID"]
+    two = order(500, stopLossOnFill=words.StopLossDetails(price=1.185).data, takeProfitOnFill={"price": "1.25"})["orderFillTransaction"]["tradeOpened"]["tradeID"]
+    a.advance(t + 60)
+    said = order(-1200)["orderFillTransaction"]
+    check("OANDA closes the oldest trade first", [x["tradeID"] for x in said["tradesClosed"]] == [one] and said["tradeReduced"]["tradeID"] == two and "tradeOpened" not in said and left() == [(two, "300", "1.18500")], f"{said} {left()}")
+    three = order(100)["orderFillTransaction"]["tradeOpened"]["tradeID"]
+    api.request(trades.TradeClose("1", three, data={"units": "40"}))
+    api.request(trades.TradeCRCDO("1", three, data={"trailingStopLoss": {"distance": "0.015"}}))
+    check("one trade closed by its number", left() == [(two, "300", "1.18500"), (three, "60", None)], str(left()))
+    a.advance(t + 360)
+    check("each trade ends at its own stop", left() == [] and [(q, round(px, 5)) for _, _, q, px, _ in a.fills[-2:]] == [(-300.0, 1.185), (-60.0, 1.195)] or [(q, round(px, 5)) for _, _, q, px, _ in a.fills[-2:]] == [(-60.0, 1.195), (-300.0, 1.185)],
+          str([(q, px) for _, _, q, px, _ in a.fills]))
+    late = api.request(orders_.OrderCreate("1", data=words.LimitOrderRequest(instrument="EUR_USD", units=-100, price=1.3, stopLossOnFill={"distance": "0.01"}).data))["orderCreateTransaction"]["id"]
+    waits = api.request(orders_.OrdersPending("1"))["orders"]
+    api.request(orders_.OrderCancel("1", late))
+    try:
+        api.request(orders_.OrderCancel("1", late))
+        twice = "taken"
+    except given["oandapyV20.exceptions"].V20Error as e:
+        twice = e.code
+    check("a pending order and its cancel", [x["id"] for x in waits] == [late] and waits[0]["type"] == "LIMIT" and not a.waiting and twice == 404, f"{waits} {a.waiting} {twice}")
+    # [NEW-YORK-CANDLES]
+    m = markets()["EURUSD"]
+    folder = Path(tempfile.mkdtemp())
+    np.savez(folder / "EURUSD_1m.npz", **m)
+    now = pd.Timestamp("2025-01-15 12:00").timestamp()
+    given = oanda_names.modules(ex.Account([folder], now, now + 86400, 100000.0, False, 50.0), lambda *x: None)
+    api, candles = given["oandapyV20"].API("x"), given["oandapyV20.endpoints.instruments"].InstrumentsCandles
+    day, four = (api.request(candles("EUR_USD", {"granularity": g, "count": 3}))["candles"] for g in ("D", "H4"))
+    i, j = (int(np.searchsorted(m["time"], pd.Timestamp(x).timestamp())) for x in ("2025-01-13 22:00", "2025-01-14 22:00"))
+    check("candles from 17:00 New York on", [x["time"][:16] for x in day] == ["2025-01-12T22:00", "2025-01-13T22:00", "2025-01-14T22:00"] and [x["complete"] for x in day] == [True, True, False]
+          and float(day[1]["mid"]["c"]) == m["c"][j - 1] and float(day[1]["mid"]["h"]) == m["h"][i:j].max() and [x["time"][11:16] for x in four] == ["02:00", "06:00", "10:00"], f"{day} {four}")
+    span = [x.params["from"][:16] for x in given["oandapyV20.contrib.factories"].InstrumentsCandlesFactory("EUR_USD", {"granularity": "H1", "from": "2025-01-02T00:00:00Z", "to": "2025-01-14T00:00:00Z", "count": 100})]
+    check("a long span in several requests", span == ["2025-01-02T00:00", "2025-01-06T04:00", "2025-01-10T08:00"], str(span))
+
 
 def run(job):
     folder, bars, name, text = job
@@ -476,7 +583,7 @@ def main():
             np.savez(bars / f"{name}_1m.npz", **x)
         with ThreadPoolExecutor(6) as pool:
             got = dict(pool.map(run, [(folder, bars, n, t) for n, t in PROGRAMS.items()]))
-    coin, share, bought = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15), crossing(m["BTCUSD"], 10, short=False)
+    coin, share, bought, pair = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15), crossing(m["BTCUSD"], 10, short=False), crossing(m["EURUSD"], 10)
     for name in PROGRAMS:
         r = (got[name].get("results") or [{}])[0]
         if name == "nothing":
@@ -488,7 +595,7 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
-        want, many = (bought, 1) if won else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (bought, 1) if won else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 120 if name == "ibapi" else 0        # its answers and its fills come a minute later each
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))

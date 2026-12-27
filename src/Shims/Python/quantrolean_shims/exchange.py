@@ -25,7 +25,8 @@ minute the moment lies in; candles are built from whole minutes before it, the c
 opening price, never a later one. Between two moments the account walks the minutes [WALKED].
 
 [SHUT-MARKET] A minute that is over counts whole: after the last one of a session the price is its close, and an order placed then never meets it.
-A market whose minutes all lie in the session of the New York exchange trades only then; a market order placed outside waits for the open.
+A market whose minutes all lie in the session of the New York exchange trades only then, one that is no coin from Sunday to Friday 17:00 New York;
+a market order placed outside waits for the open.
 [ONE-NET-POSITION] A market has one position, or one a side where a program asks for it (hedge mode). A spot account sells only what it holds.
 [FILLS] A market order fills at the price of its moment, or at the first price of the next session where the market is shut. A limit order fills
 at its price or at an opening beyond it, a stop likewise; where one minute reaches a stop and a target of the same position, the stop counts. A target
@@ -216,6 +217,7 @@ class Account:
         self.spot, self.leverage = spot, leverage
         self.others = [m for m in others if m in self.available]        # stand in for markets nobody has, one after the other
         self.names: dict = {}
+        self.aliases: dict = {}     # what a client calls the markets that go by another name here
         self.markets: dict = {}
         self.substituted: dict = {}
         self.positions: dict = {}
@@ -244,6 +246,8 @@ class Account:
         return self.markets[key]
 
     def _find(self, name: str) -> str:
+        if self.aliases.get(name.upper()) in self.available:
+            return self.aliases[name.upper()]
         up = re.sub(r"^(NSE|BSE|NFO|NASDAQ|NYSE|KRW|US|SPOT)[:.-]", "", name.upper().split(":")[0] if "/" in name else name.upper())
         up = re.sub(r"[-_ ]?(PERP(ETUAL)?|SWAP|UMCBL|SPBL|P)$", "", up) if re.search(r"[-_ ](PERP|SWAP|UMCBL|SPBL)", up) else up
         base = re.split(r"[/_-]", up)[0] if re.search(r"[/_-]", up) else up
@@ -273,6 +277,15 @@ class Account:
             if pair in self.available:
                 q = m if pair == m.name else self.market(pair)
                 return 1.0 / q.price if turn else q.price
+        return 1.0
+
+    def rate_at(self, m: Market, t: float) -> float:
+        """the same at a moment that is over"""
+        for pair, turn in ((m.quote + "USD", False), ("USD" + m.quote, True)) if m.quote != "USD" else ():
+            if pair in self.markets:
+                q = self.markets[pair]
+                px = float(q.o[max(int(np.searchsorted(q.t, int(t), side="right")) - 1, 0)])
+                return 1.0 / px if turn else px
         return 1.0
 
     # ---- time
@@ -316,6 +329,10 @@ class Account:
         if m.share:
             s = session(dt.datetime.fromtimestamp(self.now, NEW_YORK).date())
             return s is not None and s[0] <= self.now < s[1] and self.now - m.t[m.i] <= 6 * SHUT
+        if not m.coin:
+            wall = dt.datetime.fromtimestamp(self.now, NEW_YORK) + dt.timedelta(hours=7)
+            if wall.weekday() > 4:      # from Friday 17:00 to Sunday 17:00
+                return False
         return self.now - m.t[m.i] <= SHUT
 
     def _walk(self, m: Market, a: int, b: int) -> None:
@@ -590,6 +607,16 @@ def session(day: dt.date) -> tuple | None:
     next_day = day + dt.timedelta(1)
     short = day.month == 11 and day.weekday() == 4 and (day - dt.timedelta(1)) in SHUT_DAYS or day.month == 12 and day.day == 24 or day.month == 7 and day.day == 3 and next_day.weekday() < 5
     return tuple(dt.datetime.combine(day, dt.time(h, m), NEW_YORK).timestamp() for h, m in ((9, 30), (13 if short else 16, 0)))
+
+
+def at_work(moment: float, shares: bool) -> bool:
+    """whether the shares, or the currencies, trade at a moment"""
+    wall = dt.datetime.fromtimestamp(moment, NEW_YORK)
+    if shares:
+        s = session(wall.date())
+        return s is not None and s[0] <= moment < s[1]
+    day = wall + dt.timedelta(hours=7)
+    return day.weekday() < 5 and (day.month, day.day) not in ((1, 1), (12, 25))
 
 
 def sessions(moment: float, count: int = 1, back: bool = False) -> list:

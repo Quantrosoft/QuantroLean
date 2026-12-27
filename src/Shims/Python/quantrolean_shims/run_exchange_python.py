@@ -28,7 +28,9 @@ and prompts answered, switches as in a live run, a program that looks once start
 exchange.py; the clients are ccxt_names.py and its neighbours. Their prices are minutes of the corpus markets in UTC; a program for shares lives
 in New York's time [LOCAL-TIME].
 
+[WORKING-DAY] A program begins at 10:00 UTC of the first day, one for shares at 15:00; where its markets rest that day, on the next they do not.
 [USUAL-NAMES] A market, a time frame or an amount the program asks its environment, its command line or its user for is one its client knows.
+[QUICK-TIMES] A time written the way the interfaces write it is read once.
 [KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing.
 [COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
 
@@ -39,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import json
 import os
 import re
@@ -56,12 +59,13 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import alpaca_names, binance_names, bybit_names, ccxt_names, exchange, ib_names, machine, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import alpaca_names, binance_names, bybit_names, ccxt_names, exchange, ib_names, machine, oanda_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
 
 OTHERS = ("SOLUSD", "XRPUSD", "LTCUSD", "DOGEUSD", "DOTUSD", "AVAXUSD", "BCHUSD", "ETHUSD", "BTCUSD")
+FOREX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURJPY", "GBPJPY", "EURGBP", "AUDJPY", "XAUUSD")
 SHARES = ("SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "AMD", "JPM", "XOM", "KO", "IWM", "GLD", "TLT", "NFLX", "ORCL", "WMT", "INTC")
 Usual = collections.namedtuple("Usual", "market markets frame amount money spot zone unit leverage", defaults=("UTC", 1.0, 20.0))
 
@@ -76,6 +80,7 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("pybithumb"), Usual("BTC", "BTC,ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
            (imports("ib_insync|ib_async|ibapi"), Usual("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, "America/New_York")),
            (imports("alpaca|alpaca_trade_api") + r"|alpaca\.markets", Usual("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, "America/New_York", 1.0, 4.0)),
+           (imports("oandapyV20|v20|tpqoa|oanda_candles") + r"|fx(?:trade|practice)\.oanda\.com", Usual("EUR_USD", "EUR_USD,GBP_USD", "M15", "1000", 10_000.0, False, "UTC", 1.0, 50.0)),
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
@@ -193,25 +198,54 @@ def answer_addresses(messages=host.answer_messages) -> None:
         return
     before = requests.sessions.Session.request
 
-    def request(self, method, url, params=None, data=None, *args, **kwargs):
-        said = binance_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json")) or alpaca_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json")) \
-            or bybit_names.rest(str(method).upper(), str(url), params, data or kwargs.get("json"))
+    send = requests.sessions.Session.send
+
+    def answered(method, url, params, data):
+        said = next(filter(None, (client.rest(str(method).upper(), str(url), params, data) for client in (binance_names, alpaca_names, bybit_names, oanda_names))), None)
         if said is None:
-            return before(self, method, url, params=params, data=data, *args, **kwargs)
+            return None
         r = requests.Response()
         r.status_code, r.url, r.reason, r.encoding = said[0], str(url), "OK" if said[0] < 300 else "Bad Request", "utf-8"
-        r._content = json.dumps(said[1]).encode()
+        if hasattr(said[1], "__next__"):        # a stream: line after line as they come
+            r.iter_lines = lambda *a, decode_unicode=False, **k: (line.decode() if decode_unicode else line for line in said[1])
+        else:
+            r._content = json.dumps(said[1]).encode()
         return r
 
-    requests.sessions.Session.request = request
+    def request(self, method, url, params=None, data=None, *args, **kwargs):
+        r = answered(method, url, params, data or kwargs.get("json"))
+        return before(self, method, url, params=params, data=data, *args, **kwargs) if r is None else r
+
+    def prepared(self, asked, **kwargs):
+        r = answered(asked.method, asked.url, None, asked.body)
+        return send(self, asked, **kwargs) if r is None else r
+
+    requests.sessions.Session.request, requests.sessions.Session.send = request, prepared
 
 
 host.answer_messages = answer_addresses
+STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+]00:?00)")
+
+
+def quick_times() -> None:
+    """[QUICK-TIMES] a program that reads the times of hundreds of candles again for every bar gets each from memory: the same text is the same time"""
+    import dateutil.parser as reader
+    parse, to_datetime = reader.parse, pd.to_datetime
+    known = functools.lru_cache(200_000)(parse)
+
+    def parsed(text, *a, **k):
+        return parse(text, *a, **k) if a or k or type(text) is not str or not STAMP.fullmatch(text) else known(text)
+
+    @functools.wraps(to_datetime)
+    def timed(arg, *a, **k):
+        return pd.Timestamp(arg).as_unit("ns") if type(arg) is str and not a and not k and STAMP.fullmatch(arg) else to_datetime(arg, *a, **k)
+    reader.parse = parsed
+    pd.to_datetime = timed
 
 
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
-                                         "pybithumb", "pybit"}
+                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth"}
 
     def __init__(self):
         text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
@@ -234,16 +268,20 @@ class Run(host.Run):
         uses, text = self.uses, Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
         local, shares = uses.zone != "UTC", uses.zone == "America/New_York"
         LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
-        self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, SHARES + OTHERS if shares else OTHERS, uses.unit)
+        self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, (SHARES if shares else FOREX if "_" in uses.market else ()) + OTHERS, uses.unit)
         a.hedge = bool(re.search(r"""position_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", text, re.I))
+        start += (15 if shares else 10) * 3600
+        while (shares or "_" in uses.market) and not exchange.at_work(start, shares):       # [WORKING-DAY]
+            start += 86400
         fine = re.search(r"\.second\b|timedelta\(\s*seconds\s*=\s*\d\d?\s*\)", text)
         self.term = Term(a)
-        self.clock = (LocalClock if local else Clock)(start + (15 if shares else 10) * 3600, end, a.forward, self.move, self.finish)
+        quick_times()
+        self.clock = (LocalClock if local else Clock)(start, end, a.forward, self.move, self.finish)
         a.now = self.clock.now
         if fine:
             self.clock.last = a.last_seconds
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names):
             out |= client.modules(a, self.clock.ask)
         return out
 
@@ -269,6 +307,8 @@ class Run(host.Run):
         trades, rest = [], {}
         for (m, bucket), rows in sides.items():
             found, left = round_trips(m, rows)
+            for x in found:
+                x[5] *= a.rate_at(a.markets[m], x[1])
             trades += found
             if abs(left) > 1e-9:
                 rest[f"{m} {bucket}".strip()] = round(left, 8)
