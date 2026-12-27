@@ -1195,8 +1195,8 @@ exactly, the other 3 are the stop placed at the last price when it lay beyond th
 `SetStopLoss` level, the first step uses the last price when the entry was submitted, and after each bar closes the
 bar before it moves the stop; the short overload uses 0.02 / 0.2 / 0.02. With `Calculate.OnEachTick` the same rule is
 used and does not fit the platform (5 trades, 55 of 61 changes differ). 26 corpus files call it and did not compile;
-6 now trade, the others need the order flow types (`VolumetricBarsType`, `OrderFlowCumulativeDelta`) or a vendor
-indicator the corpus does not contain.
+6 traded at once, the others also used the order flow types (`VolumetricBarsType`, `OrderFlowCumulativeDelta`, since then
+in `OrderFlow.cs`) or a vendor indicator the corpus does not contain.
 Check with two strategies that trail a long entry with `SetParabolicStop("PL", CalculationMode.Ticks, 200, false,
 0.02, 0.2, 0.02)` and with `SetParabolicStop(CalculationMode.Ticks, 200)`: the same 251 trades in the shim, and the
 event chain Submitted, Accepted at the start, then ChangePending, ChangeSubmitted, Accepted per move, Working and

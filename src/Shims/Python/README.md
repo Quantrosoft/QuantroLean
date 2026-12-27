@@ -75,8 +75,8 @@ equal. Random signals (`from_random_signals` with one or several `n` or probabil
 - `nautilus_trader` against nautilus_trader 1.231.0 with the 89 probes in `quantrolean_shims/probes/nautilus`
   (`compare.py` runs each on both and diffs the output): 83 print the same as the original line for line; the other six differ in
   what they list of the packages (members, signatures, texts of a TypeError, lines of a traceback), not in what a backtest does.
-- `zipline` against zipline-reloaded 3.2.1 with the 17 probes in `quantrolean_shims/probes/zipline` (`compare.py`
-  with `--same-python`, both on the original's pandas and numpy): 16 print the same as the original line for
+- `zipline` against zipline-reloaded 3.2.1 with the 19 probes in `quantrolean_shims/probes/zipline` (`compare.py`
+  with `--same-python`, both on the original's pandas and numpy): 18 print the same as the original line for
   line - calendars, the import surface, daily and minute runs with every column of the performance frame, bar
   rounding, commission / slippage / order types, the order of events, pipelines with their output checks
   (summaries, 1-D terms, assets alive only part of the run), errors and signatures, date rules and bundles, and the
