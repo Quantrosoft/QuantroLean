@@ -153,16 +153,23 @@ def main():
                     job.setdefault(f"props.{k}", {"no": "yes", "false": "true"}.get(v, v) if k.endswith("Setup") else v)
         host = javarun.launch(job | {"markets": ",".join(markets)}, run_dir, classes, program, args.time_limit, SAME_HASHES, "GMT", files)
         runs = host.get("results") or []
+        shown = sorted(set(named) - {job["instrument"]})
+        if shown and any(r["market"] == "OWN" and not r.get("orders") and not r.get("trades") for r in runs):      # [USERS-MARKETS]
+            also, job["also"] = job["also"], ",".join(shown)
+            again = javarun.launch(job | {"markets": "OWN"}, run_dir, classes, program, args.time_limit, SAME_HASHES, "GMT", files)
+            wide = next((r for r in again.get("results") or [] if r.get("orders")), None)
+            if wide:
+                runs = [wide | {"users_markets": shown} if r["market"] == "OWN" else r for r in runs]
+            else:
+                job["also"] = also
+                said = again.get("error") or next((r.get("error") or r.get("first_error") for r in again.get("results") or []), None)
+                if said:
+                    out["users_markets_error"] = str(said)[:600]
         poor = [r["market"] for r in runs if r.get("margin_cuts") or NOT_ENOUGH in (r.get("refused") or {}) or r.get("exited") and not r.get("trades")]
         if poor:      # [ENOUGH-MARGIN]
             again = javarun.launch(job | {"markets": ",".join(poor), "deposit": args.deposit * 100, "margin": "no"}, run_dir, classes, program, args.time_limit, SAME_HASHES, "GMT", files)
             rich = {r["market"]: r for r in again.get("results") or []}
-            runs = [rich[r["market"]] | {"own_money": {k: r.get(k) for k in ("trades", "net", "refused", "margin_cuts") if r.get(k)}} if r["market"] in rich else r for r in runs]
-        shown = sorted(set(named) - {job["instrument"]})
-        if shown and any(r["market"] == "OWN" and not r.get("orders") and not r.get("trades") for r in runs):      # [USERS-MARKETS]
-            again = javarun.launch(job | {"markets": "OWN", "also": ",".join(shown)}, run_dir, classes, program, args.time_limit, SAME_HASHES, "GMT", files)
-            wide = next((r for r in again.get("results") or [] if r.get("orders")), None)
-            runs = [wide | {"users_markets": shown} if wide and r["market"] == "OWN" else r for r in runs]
+            runs = [rich[r["market"]] | {k: r[k] for k in ("users_markets",) if r.get(k)} | {"own_money": {k: r.get(k) for k in ("trades", "net", "refused", "margin_cuts") if r.get(k)}} if r["market"] in rich else r for r in runs]
         results = [result(r, name.split(".")[-1], args) for r in runs]
         if results:
             out["results"] = results
