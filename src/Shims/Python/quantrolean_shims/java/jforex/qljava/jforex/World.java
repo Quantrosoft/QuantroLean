@@ -86,14 +86,17 @@ final class World {
         return q;
     }
 
-    /** what one unit of a currency is worth in dollars */
+    private Quotes quotes(Instrument i) {
+        Quotes q = i == null ? null : markets.get(i);
+        return q != null || i == null ? q : Quotes.open(i, folder, from);
+    }
+
+    /** what one unit of a currency is worth in dollars, from whichever way round there are quotes (CHF/USD is a market of the platform, its quotes are those of USD/CHF) */
     double rate(String code) {
         if (code.equals("USD")) return 1;
         Object[] r = rates.computeIfAbsent(code, c -> {
-            Instrument a = Instrument.fromString(c + "/USD"), b = a == null ? Instrument.fromString("USD/" + c) : null;
-            Quotes q = markets.get(a == null ? b : a);
-            if (q == null) q = Quotes.open(a == null ? b : a, folder, from);
-            return new Object[] {q, a != null, 0L, Double.NaN};
+            Quotes q = quotes(Instrument.fromString(c + "/USD")), turned = q == null ? quotes(Instrument.fromString("USD/" + c)) : null;
+            return new Object[] {q == null ? turned : q, q != null, 0L, Double.NaN};
         });
         if (r[0] == null) return Double.NaN;
         if (now - (Long) r[2] >= 60000) { double m = ((Quotes) r[0]).middle(now); r[2] = now; r[3] = (Boolean) r[1] ? m : 1 / m; }

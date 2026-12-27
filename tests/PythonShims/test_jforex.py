@@ -131,6 +131,16 @@ MONEY = """    public void onBar(Instrument i, Period p, IBar ask, IBar bid) thr
         if (i == instrument && p == period && n++ % 24 == 0) { for (IOrder o : engine.getOrders(i)) o.close(); engine.submitOrder("big" + n, i, n % 48 == 1 ? OrderCommand.SELL : OrderCommand.BUY, 2.0); } }"""
 ASKS = """    int m;
     public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException { if (Instrument.GBPUSD.equals(i) && m++ == 0) say("other", i, instrument); }"""
+BOTH = """    double other = 0;
+    public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException {
+        if (p != period) return;
+        if (i == instrument) { if (other > 0 && n++ == 0) engine.submitOrder("pair", i, OrderCommand.BUY, 0.01); return; }
+        for (Instrument k : new Instrument[] {Instrument.EURUSD, Instrument.GBPUSD}) if (k == i) other = bid.getClose(); }"""
+FRANCS = """    public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException {
+        if (i != instrument || p != period) return;
+        if (n++ == 0) { order = engine.submitOrder("franc", Instrument.USDCHF, OrderCommand.BUY, 0.01); return; }
+        if (n == 5) { say(order.getProfitLossInUSD() == order.getProfitLossInUSD(), context.getAccount().getEquity() > 0); order.close(); } }
+    IOrder order;"""
 GROW = """    double size = 0.01; int refused;
     public void onBar(Instrument i, Period p, IBar ask, IBar bid) throws JFException {
         if (i != instrument || p != period) return;
@@ -174,13 +184,14 @@ def main():
         d = Path(d)
         t, x, _ = lay(d / "quotes", "EURUSD", 5, 1.1)
         _, y, _ = lay(d / "quotes", "GBPUSD", 6, 1.3)
+        lay(d / "quotes", "USDCHF", 7, 0.95)
         repo = d / "data" / "repo" / "src" / "helper"
         repo.mkdir(parents=True)
         (d / "data" / "bots").mkdir()
         (repo / "Tool.java").write_text("package helper; public class Tool { public static int twice(int n) { return 2 * n; } }", encoding="utf-8")
         (d / "data" / "bots" / "Walls.json").write_text(json.dumps({"path": "src/Walls.java", "root": "repo"}), encoding="utf-8")
         javarun.layer("jforex")      # once, before the runs ask for it
-        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Money": MONEY, "Grow": GROW, "Asks": ASKS, "Leave": LEAVE, "Given": GIVEN, "Walls": WALLS}
+        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Money": MONEY, "Grow": GROW, "Asks": ASKS, "Both": BOTH, "Francs": FRANCS, "Leave": LEAVE, "Given": GIVEN, "Walls": WALLS}
         more = {"Walls": ["--data", str(d / "data")], "Cross": ["--markets", "OWN,GBPUSD", "--equity"]}
         with ThreadPoolExecutor(7) as ex:
             got = dict(zip(bodies, ex.map(lambda k: run(d, k, program(k, bodies[k]), *more.get(k, [])), bodies)))
@@ -238,6 +249,11 @@ def main():
     r = one(got["Money"])
     check("a hundred times the money", r.get("deposit") == 1000000.0 and {w[7] for w in r.get("trade_list") or [[0] * 8]} == {"long", "short"} and not r.get("refused"), str(r)[:400])
     check("a market the program asks about", lines(got["Asks"]) == [["other", "GBP/USD", "EUR/USD"]], str(lines(got["Asks"]))[:300])
+    r = one(got["Both"])
+    check("the markets a program counts on without asking for them", r.get("users_markets") == ["GBPUSD"] and r.get("orders") == 1 and not one(got["Asks"]).get("users_markets"), str(r)[:500])
+    r = one(got["Francs"])
+    w = (r.get("trade_list") or [[0] * 8])[0]
+    check("a gain in francs is worth dollars", lines(got["Francs"]) == [["true", "true"]] and w[6] == "USDCHF" and near(w[5], (w[4] - w[3]) * 10000 / w[4], 0.01), str(r)[:500])
     r = one(got["Grow"])
     check("an amount without bounds is refused", lines(got["Grow"]) == [["true", "9"]] and r.get("trades") == 8 and abs(r.get("net")) < 1e12, str(r)[:500])
     r = one(got["Leave"])

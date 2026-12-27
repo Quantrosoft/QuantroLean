@@ -22,6 +22,6 @@ SOFTWARE.
 package com.dukascopy.api.drawings;
 
 public interface ICustomWidgetChartObject extends IWidgetChartObject {
-    default javax.swing.JPanel getContentPanel() { return null; }
+    default javax.swing.JPanel getContentPanel() { return new javax.swing.JPanel(); }
     default void setText(String text) { }
 }

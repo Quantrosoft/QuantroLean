@@ -33,6 +33,8 @@ dates work).
 
 - [ASKED-MARKETS] a program that asks whether an event is of a market it names gets the events of that market, as if the user had
   subscribed to it.
+- [USERS-MARKETS] a program that sends no order and names several markets may count on the ones its user has open: it runs once more
+  with all it names ("users_markets").
 - The market OWN leaves the program as its author set it up: every instrument and period in its fields. Another market takes the
   place of the instrument in the program's fields; a program that names its instrument elsewhere runs only as OWN.
 - onBar() hears of every period the platform tells of from one minute up and of the ones the program names. Bars of less than a
@@ -81,7 +83,7 @@ def ms(day: str) -> int:
 def result(r: dict, name: str, args) -> dict:
     """one run as the other workers write it"""
     out = {"class": name, "status": "ok", "symbol": r.get("instrument") or r["market"], "asked": r["market"], "timeframe": "own"}
-    out |= {k: r[k] for k in ("minutes", "orders", "deposit", "own_money", "refused", "no_quotes", "margin_cuts", "coarser", "stopped_itself", "exited", "start_error", "lines", "text", "errors", "first_error", "time_limit", "open_at_end", "skipped")
+    out |= {k: r[k] for k in ("minutes", "orders", "deposit", "own_money", "refused", "users_markets", "no_quotes", "margin_cuts", "coarser", "stopped_itself", "exited", "start_error", "lines", "text", "errors", "first_error", "time_limit", "open_at_end", "skipped")
             if r.get(k)}
     rows = r.get("trades") or []
     if rows and (r.get("net") is None or r.get("equity_dd") is None):
@@ -156,6 +158,11 @@ def main():
             again = javarun.launch(job | {"markets": ",".join(poor), "deposit": args.deposit * 100, "margin": "no"}, run_dir, classes, program, args.time_limit, SAME_HASHES, "GMT", files)
             rich = {r["market"]: r for r in again.get("results") or []}
             runs = [rich[r["market"]] | {"own_money": {k: r.get(k) for k in ("trades", "net", "refused", "margin_cuts") if r.get(k)}} if r["market"] in rich else r for r in runs]
+        shown = sorted(set(named) - {job["instrument"]})
+        if shown and any(r["market"] == "OWN" and not r.get("orders") and not r.get("trades") for r in runs):      # [USERS-MARKETS]
+            again = javarun.launch(job | {"markets": "OWN", "also": ",".join(shown)}, run_dir, classes, program, args.time_limit, SAME_HASHES, "GMT", files)
+            wide = next((r for r in again.get("results") or [] if r.get("orders")), None)
+            runs = [wide | {"users_markets": shown} if wide and r["market"] == "OWN" else r for r in runs]
         results = [result(r, name.split(".")[-1], args) for r in runs]
         if results:
             out["results"] = results
