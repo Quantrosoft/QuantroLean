@@ -59,7 +59,7 @@ namespace QuantroLean.Tools.PineMatrix
             public string Out = "", Part = "part";
             public int Threads = 1, Cuts, Limit = int.MaxValue;
             public double TimeLimit = 60;
-            public bool AnyLibraryVersion, Magnify, Finest, TrailClosed, NeutralAccount, OncePerBar, Assume;
+            public bool AnyLibraryVersion, Magnify, Finest, TrailClosed, NeutralAccount, OncePerBar, LiveRequests, Assume;
             public readonly List<string> OwnSymbols = new List<string>();
         }
 
@@ -85,6 +85,7 @@ namespace QuantroLean.Tools.PineMatrix
                     case "--trail-closed": o.TrailClosed = true; break;
                     case "--neutral-account": o.NeutralAccount = true; break;
                     case "--once-per-bar": o.OncePerBar = true; break;
+                    case "--live-requests": o.LiveRequests = true; break;
                     case "--assume": o.Assume = true; break;
                     case "--own-symbol": o.OwnSymbols.Add(args[++i]); break;
                     case "--bar-magnifier-bars": PineBarMagnifier.MaxBars = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
@@ -93,7 +94,7 @@ namespace QuantroLean.Tools.PineMatrix
             }
             if (o.Bars.Count == 0 || o.Scripts.Count == 0 || o.Out.Length == 0)
             {
-                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify | --magnify-finest] [--trail-closed] [--neutral-account] [--once-per-bar] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
+                Console.Error.WriteLine("usage: PineMatrix --bars <csv>... --out <dir> [--part <name>] [--feed <csv>]... [--libraries <dir>]... [--any-library-version] [--threads N] [--time-limit S] [--magnify | --magnify-finest] [--trail-closed] [--neutral-account] [--once-per-bar] [--live-requests] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...");
                 return 2;
             }
             Directory.CreateDirectory(o.Out);
@@ -172,9 +173,11 @@ namespace QuantroLean.Tools.PineMatrix
         /// a size is moved off its round number by 1.2e-5 of itself: 10,000 at a price of 1.25000 buys exactly 8,000
         /// units, and what TradingView does on such a boundary is not measured on every tick size (the engine refuses).
         /// <c>--once-per-bar</c> switches calc_on_order_fills off: on history the script runs again inside a bar with that
-        /// bar's final high, low and close, prices nobody has at the time of the fill.</summary>
+        /// bar's final high, low and close, prices nobody has at the time of the fill. <c>--live-requests</c> does the same for
+        /// requests with lookahead_on ([LIVE-REQUESTS]).</summary>
         private static Action<PineContext> Attach(Options o, PineBarMagnifier? magnifier) => c =>
         {
+            c.LiveRequests = o.LiveRequests;
             if (c.Strategy is not { } s)
                 return;
             if (magnifier is not null)

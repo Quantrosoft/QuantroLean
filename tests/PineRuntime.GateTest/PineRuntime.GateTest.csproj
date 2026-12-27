@@ -35,5 +35,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Pine\PineRuntime\PineRuntime.csproj" />
+    <ProjectReference Include="..\..\src\Pine\PineCompiler\PineCompiler.csproj" />
   </ItemGroup>
 </Project>

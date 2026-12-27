@@ -224,7 +224,10 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Declares the script, calls <paramref name="declared"/> (a host attaching itself to the strategy
         /// the declaration made), then runs <paramref name="perBar"/> on every bar with the strategy's fills before and
         /// its bookkeeping after.</summary>
-        internal static void Execute(PineContext c, PineScript script, Action<PineScript> perBar, Action<PineContext>? declared = null)
+        /// <param name="developing">Called on each bar before the script's execution on it ([LIVE-REQUESTS]: the executions on
+        /// the bar while it is not finished).</param>
+        internal static void Execute(PineContext c, PineScript script, Action<PineScript> perBar, Action<PineContext>? declared = null,
+            Action<int>? developing = null)
         {
             script.C = c;
             c.Plan = script.Requests;
@@ -242,6 +245,7 @@ namespace QuantroLean.Pine.Runtime
                 for (i = 0; i < c.Bars.Count; i++)
                 {
                     c.Bar = i;
+                    developing?.Invoke(i);
                     c.StartBarSteps();
                     c.Out.BeginBar();
                     if (c.Strategy is { Settings.CalcOnOrderFills: true } strategy)

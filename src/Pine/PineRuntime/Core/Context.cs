@@ -75,6 +75,10 @@ namespace QuantroLean.Pine.Runtime
         /// statement before the call and every request in it, to check the compiler's analysis against the full
         /// evaluation (the run test's <c>--evaluate-all-requests</c>).</summary>
         public bool SkipUnneededRequests { get; set; } = true;
+        /// <summary>[LIVE-REQUESTS] On the chart's context, set before the first bar: a request with lookahead_on of a higher
+        /// timeframe reads that timeframe's bar as far as it has come at the close of the chart bar, what the same call
+        /// answers in real time, instead of the finished bar that TradingView's history shows in advance (P.ReadLive).</summary>
+        public bool LiveRequests { get; set; }
         /// <summary>The compiler's plan of the requested contexts of the running script (set by the runner).</summary>
         internal RequestPlan? Plan;
         /// <summary>In a requested context: the global statements it runs, the call sites whose expressions it records

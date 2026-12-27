@@ -299,14 +299,16 @@ The broker emulator's big-money sizing gate is checked against the sizing events
 (BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program). The same program
 checks the trading days of sessions that run over midnight against the user manual (Concepts / Time, `time_tradingday`):
 the Monday bar of EURUSD opens on Sunday at 17:00 New York, days, weeks, months and 4-hour bars are cut there, and
-sessions within one calendar day are cut as before. Last it checks the trailing stop of PineMatrix `--trail-closed`
+sessions within one calendar day are cut as before. Then it checks the trailing stop of PineMatrix `--trail-closed`
 on an hour whose minutes are known: a minute that marks 104 and falls to 99.5 is sold at 103.8 on the assumed path, and
-at the next minute's open 99.6 when the stop follows closed minutes only:
+at the next minute's open 99.6 when the stop follows closed minutes only. Last it checks PineMatrix `--live-requests` on a chart
+of hours that asks for the day with `lookahead_on`: the day's prices, volume, averages and counters as far as the day has come,
+counted by hand from the hours before, and `close[1]`, `lookahead_off` and the chart's own timeframe as without the switch:
 
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 25.12.2026 (exit code 0): 36 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 27.12.2026 (exit code 0): 51 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

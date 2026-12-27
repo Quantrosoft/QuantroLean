@@ -9,7 +9,7 @@ in one compressed file. Made for sorting a large collection; a single strategy a
 
     PineMatrix --bars <chart.csv>... --out <folder> [--part <name>] [--feed <bars.csv>]... [--libraries <folder>]...
                [--any-library-version] [--threads N] [--time-limit S] [--magnify | --magnify-finest] [--trail-closed] [--neutral-account]
-               [--once-per-bar] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
+               [--once-per-bar] [--live-requests] [--assume] [--own-symbol EXCHANGE:TICKER]... [--cuts N] [--bar-magnifier-bars N] [--limit N] <file.pine | folder | list.txt>...
 
 | Option | Meaning |
 |---|---|
@@ -22,6 +22,7 @@ in one compressed file. Made for sorting a large collection; a single strategy a
 | `--trail-closed` | a trailing stop with an offset follows the price at the end of each bar the fills walk, never inside one. On an assumed path a stop trails the bar's best price to the tick and fills there; when its offset is smaller than the bar, that is a price no order can count on. Use it with `--magnify-finest` |
 | `--neutral-account` | no commission, no slippage, no margin limit, and a percent-of-equity size is the same share of the initial capital on every trade: the trades of all scripts can be charged with the same costs afterwards |
 | `--once-per-bar` | a strategy with `calc_on_order_fills` runs once a bar, at its close. On history TradingView runs it again after every fill inside the bar with that bar's final high, low and close, which nobody knows at the time of the fill: such a backtest is better than the same script live |
+| `--live-requests` | `request.security` with `lookahead_on` (the default of `security` in version 1 and 2) of a higher timeframe reads that timeframe's bar as far as it has come at the close of the chart bar: its open, the high and low so far, the current price, with the finished bars before it. That is what the same call answers in real time. On history TradingView hands out the finished bar from its first chart bar on, so a strategy that asks for the day's close knows it in the morning. An expression with an offset (`close[1]`) gives the same either way |
 | `--assume` | instead of refusing a script the run goes on with a named assumption where TradingView's behaviour is not measured or a series is missing: a number pattern prints the plain number, a date beyond the year 9999 is the last one, a symbol without bars in this run answers na, and so on (`PineAssumptions`). Every assumption the run used stands in the line's `unverified` as `assumed: ...`. For sorting only: such a run says whether the script deserves a closer look |
 | `--own-symbol` | with `--assume`: a ticker id an author wrote for the very symbol the strategy trades (`FTX:GSTPERP`); a request of it is answered by the chart's symbol |
 | `--cuts N` | the look-ahead check (below) |

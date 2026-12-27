@@ -109,15 +109,119 @@ namespace QuantroLean.Pine.Runtime
 
         private static T Read<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string lookahead, string fn)
         {
+            bool ahead = lookahead == "lookahead_on";
+            bool higher = target.Timeframe.Seconds > C.Timeframe.Seconds;
+            if (ahead && higher && C.Chart.LiveRequests)
+                return ReadLive<T>(C, cs, site, target, gaps, fn);
             var run = Run(C, target, site, fn);
             var child = run.Child;
-            bool ahead = lookahead == "lookahead_on";
             int j = Lookup(C, child, C.Bar, ahead);
             if (j < 0)
                 return Na<T>.Value;
             if (gaps == "gaps_on" && C.Bar > 0 && Lookup(C, child, C.Bar - 1, ahead) == j)
                 return Na<T>.Value;
             return run.Value<T>(cs.Id, j, fn);
+        }
+
+        /// <summary>
+        /// [LIVE-REQUESTS] lookahead_on of a higher timeframe as real time answers it: the expression's value on the
+        /// requested bar as it stands at the close of the chart bar - its open, the highest and lowest price so far, the
+        /// chart bar's close - with the bars before it finished. An expression with an offset (close[1]) gives the same as
+        /// on history, one without loses the look at a price that is still to come.
+        /// </summary>
+        private static T ReadLive<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string fn)
+        {
+            if (!ReferenceEquals(C, C.Chart))
+                throw new PineNotSupportedException($"{fn} with lookahead_on inside a requested context, read live");
+            var run = Run(C, target, site, fn, live: true);
+            int j = Lookup(C, run.Child, C.Bar, ahead: true);
+            if (j < 0 || gaps == "gaps_on" && C.Bar > 0 && Lookup(C, run.Child, C.Bar - 1, ahead: true) == j)
+                return Na<T>.Value;
+            return run.LiveValue<T>(cs.Id, C.Bar, fn);
+        }
+
+        /// <summary>The bars that show how far a bar of the target has come at the close of a chart bar: the chart's own for its
+        /// symbol, else the feed of that symbol with the highest timeframe that is not above the chart's; null without one.</summary>
+        private static PineBars? LiveParts(PineContext C, RequestTarget target)
+        {
+            if (target.Symbol.TickerId == C.Symbol.TickerId)
+                return C.Bars;
+            PineFeeds.Feed? best = null;
+            if (C.Feeds is { } feeds)
+                foreach (var f in feeds.All)
+                    if (f.Symbol.TickerId == target.Symbol.TickerId && f.Timeframe.Seconds <= C.Timeframe.Seconds
+                        && (best is null || f.Timeframe.Seconds > best.Timeframe.Seconds))
+                        best = f;
+            return best?.Bars;
+        }
+
+        /// <summary>The executions of a requested context on its bar <paramref name="j"/> while that bar is not finished, one
+        /// per chart bar that opens in it, from the script's state at the bar's start; the state and the finished bar are
+        /// back afterwards. A chart bar before the first trade of the requested bar reads the bar before it.</summary>
+        private static void Develop(PineContext C, SecurityRun run, PineScript script, PineBars? parts, bool heikinAshi, int j, ref int bar, ref int part)
+        {
+            var child = run.Child;
+            var b = child.Bars;
+            long until = j + 1 < b.Count ? b.Time[j + 1] : long.MaxValue;
+            var (open, high, low, close, volume) = (b.Open[j], b.High[j], b.Low[j], b.Close[j], b.Volume[j]);
+            double o = double.NaN, h = double.NaN, l = double.NaN, c = double.NaN, v = 0;
+            PineStateSnapshot? snapshot = null;
+            var outer = PineDrawing.Journal;
+            try
+            {
+                for (; bar < C.Bars.Count && C.Bars.Time[bar] < until; bar++)
+                {
+                    if (C.Bars.Time[bar] < b.Time[j])
+                        continue;   // before the first requested bar: Lookup finds none
+                    for (; parts is not null && part < parts.Count && parts.TimeClose[part] <= C.Bars.TimeClose[bar]; part++)
+                    {
+                        if (parts.Time[part] < b.Time[j])
+                            continue;
+                        if (double.IsNaN(o))
+                            (o, h, l) = (parts.Open[part], parts.High[part], parts.Low[part]);
+                        h = Math.Max(h, parts.High[part]);
+                        l = Math.Min(l, parts.Low[part]);
+                        c = parts.Close[part];
+                        v += parts.Volume[part];
+                    }
+                    if (double.IsNaN(o))
+                    {
+                        run.CopyLive(bar, j - 1, C.Bars.Count);
+                        continue;
+                    }
+                    if (snapshot is null)
+                        PineDrawing.Journal = snapshot = PineStateSnapshot.Save(script, child.Out);
+                    else
+                        snapshot.Restore();
+                    (b.Open[j], b.High[j], b.Low[j], b.Close[j], b.Volume[j]) = (o, h, l, c, v);
+                    if (heikinAshi)
+                    {
+                        b.Close[j] = (o + h + l + c) / 4;
+                        b.Open[j] = j == 0 ? (o + c) / 2 : (b.Open[j - 1] + b.Close[j - 1]) / 2;
+                        b.High[j] = Math.Max(h, Math.Max(b.Open[j], b.Close[j]));
+                        b.Low[j] = Math.Min(l, Math.Min(b.Open[j], b.Close[j]));
+                    }
+                    child.ForgetTaVariables();
+                    child.StartBarSteps();
+                    child.Out.BeginBar();
+                    (run.LiveBar, run.LiveCount) = (bar, C.Bars.Count);
+                    try
+                    {
+                        script.OnBar();
+                    }
+                    finally
+                    {
+                        run.LiveBar = -1;
+                    }
+                }
+                snapshot?.Restore();
+            }
+            finally
+            {
+                PineDrawing.Journal = outer;
+                (b.Open[j], b.High[j], b.Low[j], b.Close[j], b.Volume[j]) = (open, high, low, close, volume);
+                child.ForgetTaVariables();
+            }
         }
 
         /// <summary>The values of the requested bars inside the current bar, one per bar (see the notes above).</summary>
@@ -163,6 +267,8 @@ namespace QuantroLean.Pine.Runtime
         {
             var b = child.Bars;
             long open = C.Bars.Time[bar], close = C.Bars.TimeClose[bar];
+            if (C.Capturing is { LiveBar: >= 0 } unfinished && bar == C.Bar)
+                close = C.Chart.Bars.TimeClose[unfinished.LiveBar];   // [LIVE-REQUESTS] nothing that closes later than the chart bar
             int last = PineCalendar.LastAtOrBefore(b.TimeClose, b.Count, close);
             if (!ahead)
                 return last;
@@ -179,7 +285,7 @@ namespace QuantroLean.Pine.Runtime
         /// group and its depth (RunContext; its bars are the target's whoever requests it), so every requesting
         /// context at the same depth reads the same one: nested requests in a function called with several timeframes
         /// ran the same contexts again under each requesting context of a published script.</summary>
-        private static SecurityRun Run(PineContext C, RequestTarget target, int site, string fn)
+        private static SecurityRun Run(PineContext C, RequestTarget target, int site, string fn, bool live = false)
         {
             var plan = C.Plan;
             if (plan is null || site < 0 || site >= plan.Sites)
@@ -188,17 +294,17 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineNotSupportedException($"{fn}: {reason}");
             var (group, runs, members, feeds) = plan.For(site, !C.SkipUnneededRequests);
             string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType + "|" + group
-                + "|" + (C.SecurityDepth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                + "|" + (C.SecurityDepth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + (live ? "|live" : "");
             var all = C.Chart.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
             if (!all.TryGetValue(key, out var run))
             {
-                run = RunContext(C, target, fn, runs, members, feeds);
+                run = RunContext(C, target, fn, runs, members, feeds, live);
                 all[key] = run;
             }
             return run;
         }
 
-        private static SecurityRun RunContext(PineContext C, RequestTarget target, string fn, bool[] runs, bool[] members, bool[]? feeds)
+        private static SecurityRun RunContext(PineContext C, RequestTarget target, string fn, bool[] runs, bool[] members, bool[]? feeds, bool live)
         {
             if (C.Factory is null)
                 throw new PineNotSupportedException($"{fn} without a script factory");
@@ -209,6 +315,12 @@ namespace QuantroLean.Pine.Runtime
             var bars = target.IsOwn(C) ? C.Bars : Source(C, target, fn);
             if (!target.IsOwn(C) && target.ChartType == "heikinashi")
                 bars = PineCalendar.HeikinAshi(bars);
+            if (live)   // its bars take the prices of the unfinished bar for a while, a feed's do not
+                bars = new PineBars
+                {
+                    Time = bars.Time, TimeClose = bars.TimeClose, Count = bars.Count, Open = (double[])bars.Open.Clone(), High = (double[])bars.High.Clone(),
+                    Low = (double[])bars.Low.Clone(), Close = (double[])bars.Close.Clone(), Volume = (double[])bars.Volume.Clone(),
+                };
             var run = new SecurityRun();
             var child = new PineContext(PineContext.FindZone(target.Symbol.Timezone))
             {
@@ -236,7 +348,11 @@ namespace QuantroLean.Pine.Runtime
             CallState.Restart();
             try
             {
-                PineRunner.Execute(child, C.Factory(), s => s.OnBar());
+                var script = C.Factory();
+                int bar = 0, part = 0;
+                var parts = live ? LiveParts(C, target) : null;
+                PineRunner.Execute(child, script, s => s.OnBar(),
+                    developing: live ? j => Develop(C, run, script, parts, target.ChartType == "heikinashi", j, ref bar, ref part) : null);
             }
             catch (PineRunException e)
             {
@@ -739,6 +855,9 @@ namespace QuantroLean.Pine.Runtime
     {
         private Dictionary<string, double[]>? _taVars;
 
+        /// <summary>[LIVE-REQUESTS] The bars changed: the variables are computed again at the next read.</summary>
+        internal void ForgetTaVariables() => _taVars = null;
+
         private double[] TaVar(string name, Func<double[]> build)
         {
             _taVars ??= new Dictionary<string, double[]>(StringComparer.Ordinal);
@@ -906,6 +1025,11 @@ namespace QuantroLean.Pine.Runtime
         public PineContext Child = null!;
         private readonly Dictionary<int, Recorded> _values = new Dictionary<int, Recorded>();
 
+        /// <summary>[LIVE-REQUESTS] The chart bar at whose close the context runs on its unfinished bar, -1 on finished bars, and
+        /// the number of chart bars; the values of these executions are kept by chart bar, apart from the finished ones.</summary>
+        public int LiveBar = -1, LiveCount;
+        private readonly Dictionary<int, Recorded> _live = new Dictionary<int, Recorded>();
+
         private sealed class Recorded
         {
             public required Array Values { get; init; }
@@ -916,11 +1040,14 @@ namespace QuantroLean.Pine.Runtime
 
         public void Record<T>(int id, int bar, T value, int count)
         {
-            if (!_values.TryGetValue(id, out var recorded))
+            var values = LiveBar >= 0 ? _live : _values;
+            if (LiveBar >= 0)
+                (bar, count) = (LiveBar, LiveCount);
+            if (!values.TryGetValue(id, out var recorded))
             {
                 var fresh = new T[count];
                 Array.Fill(fresh, Na<T>.Value);
-                _values[id] = recorded = new Recorded { Values = fresh, Done = new bool[count] };
+                values[id] = recorded = new Recorded { Values = fresh, Done = new bool[count] };
             }
             ((T[])recorded.Values)[bar] = value;
             recorded.Done[bar] = true;
@@ -930,8 +1057,9 @@ namespace QuantroLean.Pine.Runtime
         /// statement, else (first call on the bar) the expression evaluated here.</summary>
         public T Evaluate<T>(CallState cs, int bar, int count, Func<T> expression, bool evaluated)
         {
-            if (_values.TryGetValue(cs.Id, out var recorded) && recorded.Done[bar])
-                return ((T[])recorded.Values)[bar];
+            int at = LiveBar >= 0 ? LiveBar : bar;
+            if ((LiveBar >= 0 ? _live : _values).TryGetValue(cs.Id, out var recorded) && recorded.Done[at])
+                return ((T[])recorded.Values)[at];
             if (evaluated)
                 throw new InvalidOperationException("A request.security() expression evaluated apart has no value on this bar.");
             var value = expression();
@@ -954,6 +1082,35 @@ namespace QuantroLean.Pine.Runtime
             if (bar >= recorded.Gap)
                 throw NotEvaluated(fn, recorded.Gap);
             return ((T[])recorded.Values)[bar];
+        }
+
+        /// <summary>The value at the close of a chart bar; na before the first requested bar has one.</summary>
+        public T LiveValue<T>(int id, int bar, string fn)
+        {
+            if (_live.TryGetValue(id, out var recorded) && recorded.Done[bar])
+                return ((T[])recorded.Values)[bar];
+            return _early.Contains(bar) ? Na<T>.Value : throw NotEvaluated(fn, bar);
+        }
+
+        private readonly HashSet<int> _early = new HashSet<int>();
+
+        /// <summary>A chart bar that reads the finished requested bar <paramref name="j"/>.</summary>
+        public void CopyLive(int bar, int j, int count)
+        {
+            if (j < 0)
+            {
+                _early.Add(bar);
+                return;
+            }
+            foreach (var (id, from) in _values)
+            {
+                if (!from.Done[j])
+                    continue;
+                if (!_live.TryGetValue(id, out var to))
+                    _live[id] = to = new Recorded { Values = Array.CreateInstance(from.Values.GetType().GetElementType()!, count), Done = new bool[count] };
+                Array.Copy(from.Values, j, to.Values, bar, 1);
+                to.Done[bar] = true;
+            }
         }
 
         private static PineNotSupportedException NotEvaluated(string fn, int bar) => new PineNotSupportedException(
