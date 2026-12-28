@@ -474,6 +474,7 @@ def named_seconds(text) -> frozenset:
     """[LAST-SECONDS] (minute of the hour or None, second) a program waits for: `now.hour == 9 and now.minute == 0 and 20 <= now.second <= 30`,
     `now.second == 1`, "15:29:45". The first second and the last ten of five minutes are there without it"""
     found = set()
+    text = re.sub(r"(?:\btime\.\w+\((?:[^()]|\([^()]*\))*\)|\b\w+)\.tm_(sec|min)\b", lambda m: {"sec": "now.second", "min": "now.minute"}[m[1]], text)       # time.localtime().tm_sec
     for line in text.split("\n"):
         if ".second" not in line or line.lstrip().startswith("#"):
             continue
@@ -633,14 +634,15 @@ class Run(host.Run):
         start += east.OPEN + 60 if east else (15 if shares else 10) * 3600
         while exchange.session(datetime.fromtimestamp(start, timezone.utc).date()) is None if east else (shares or "_" in uses.market) and not exchange.at_work(start, shares):       # [WORKING-DAY]
             start += 86400
-        fine = re.search(r"\.second\b|timedelta\(\s*seconds\s*=\s*\d\d?\s*\)", text)
+        named = named_seconds(text)
+        fine = re.search(r"\.second\b|\.tm_sec\s*(?:[<>=!]|in\b)|timedelta\(\s*seconds\s*=\s*\d\d?\s*\)", text) or named and "%S" in text
         self.term = Term(a)
         quick_times()
         self.clock = (LocalClock if local else Clock)(start, end, a.forward, self.move, self.finish)
         a.now = self.clock.now
         if fine:
             self.clock.last = a.last_seconds
-            a.named, a.shift = named_seconds(text), int(LocalClock.zone.utcoffset(datetime(2025, 1, 1)).total_seconds()) % 3600 if local else 0
+            a.named, a.shift = named, int(LocalClock.zone.utcoffset(datetime(2025, 1, 1)).total_seconds()) % 3600 if local else 0
         smtplib.SMTP = smtplib.SMTP_SSL = lambda *a, **k: quiet.Quiet('smtplib.SMTP')      # a mail is told to nobody
         locks.install(self.clock)       # [HELD-LOCK]
         ports.install()     # [WEB-PROGRAMS]
