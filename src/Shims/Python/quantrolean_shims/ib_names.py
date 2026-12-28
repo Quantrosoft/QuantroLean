@@ -398,7 +398,9 @@ class BarData(Record):
 
 
 class Event:
-    """ib_insync's events: += a function, emit calls it"""
+    """ib_insync's events: += a function, emit calls it; a function that fails is told in its log ("caused exception for event") and the program goes on"""
+
+    failed = staticmethod(lambda e: None)       # the runner notes it
 
     def __init__(self, name="", *a):
         self.name_, self.slots = name, []
@@ -423,12 +425,15 @@ class Event:
 
     def emit(self, *a):
         for f in list(self.slots):
-            out = f(*a)
-            if asyncio.iscoroutine(out):
-                try:
-                    asyncio.get_running_loop().create_task(out)
-                except RuntimeError:
-                    asyncio.get_event_loop_policy().get_event_loop().run_until_complete(out)
+            try:
+                out = f(*a)
+                if asyncio.iscoroutine(out):
+                    try:
+                        asyncio.get_running_loop().create_task(out)
+                    except RuntimeError:
+                        asyncio.get_event_loop_policy().get_event_loop().run_until_complete(out)
+            except Exception as e:  # noqa: BLE001 - whatever a listener dies of
+                Event.failed(e)
 
     __call__ = emit
 

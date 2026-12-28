@@ -259,15 +259,15 @@ class IndicatorSet:
 
 
 class ModelSource:
-    def __init__(self, name, fn, indicators, input_data_fn, predict_fn, pretrained, kwargs):
-        self.name, self.fn, self.indicators, self.input_data_fn, self.predict_fn, self.pretrained, self.kwargs = name, fn, indicators, input_data_fn, predict_fn, pretrained, kwargs
+    def __init__(self, name, fn, indicators, input_data_fn, predict_fn, pretrained, pooled, kwargs):
+        self.name, self.fn, self.indicators, self.input_data_fn, self.predict_fn, self.pretrained, self.pooled, self.kwargs = name, fn, indicators, input_data_fn, predict_fn, pretrained, pooled, kwargs
 
 
 def model(name, fn, indicators=None, lags=None, input_data_fn=None, predict_fn=None, pretrained=False, pooled=False, per_bar=False, **kwargs):
-    if lags or pooled or per_bar:
-        raise NotImplementedError("a model with lags, pooled symbols or a prediction for each bar is not here")
+    if lags or per_bar:
+        raise NotImplementedError("a model with lags or a prediction for each bar is not here")
     names = [i.name if isinstance(i, Indicator) else i for i in (indicators if isinstance(indicators, (list, tuple, set)) else [indicators] if indicators is not None else [])]
-    MODELS[name] = ModelSource(name, fn, names, input_data_fn, predict_fn, pretrained, kwargs)
+    MODELS[name] = ModelSource(name, fn, names, input_data_fn, predict_fn, pretrained, pooled, kwargs)
     return MODELS[name]
 
 
@@ -295,7 +295,15 @@ class DataSource:
 
 
 class YFinance(DataSource):
-    pass
+    """its bars have a column more, the adjusted close"""
+    ADJ_CLOSE = "adj_close"
+
+    def __init__(self, *args, **kwargs):
+        register_columns(self.ADJ_CLOSE)
+
+    def query(self, *args, **kwargs):
+        d = super().query(*args, **kwargs)
+        return d.assign(adj_close=d["close"])
 
 
 class AKShare(DataSource):
@@ -563,13 +571,22 @@ class Run:
     def _table(self, s: Series, names: list, a: int, b: int):
         return pd.DataFrame({"symbol": s.symbol, **{c: v[a:b] for c, v in s.cols.items()}, **{n: self.values(s, n)[a:b] for n in names}})
 
-    def train(self, src: ModelSource, s: Series, train: tuple, test: tuple):
-        a, b = s.upto(train[0]) - 1 if train else 0, s.upto(train[1]) if train else 0
-        c, d = max(s.upto(test[0]) - 1, 0), s.upto(test[1])
+    def train(self, src: ModelSource, group: list, train: tuple, test: tuple):
+        """group: one symbol's bars; those of all symbols of the model when it is pooled, whose function gets their names and their rows one below the other"""
+        def before(s):
+            return max(s.upto(train[0]) - 1, 0) if train else 0, s.upto(train[1]) if train else 0
+
+        def after(s):
+            return max(s.upto(test[0]) - 1, 0), s.upto(test[1])
+        who = [s.symbol for s in group] if src.pooled else group[0].symbol
         if src.pretrained:
-            made = src.fn(s.symbol, train[0] if train else None, train[1] if train else None, **src.kwargs)
+            made = src.fn(who, train[0] if train else None, train[1] if train else None, **src.kwargs)
         else:
-            made = src.fn(s.symbol, self._table(s, src.indicators, max(a, 0), b), self._table(s, src.indicators, c, d), **src.kwargs)
+            made = src.fn(who, *(pd.concat([self._table(s, src.indicators, *span(s)) for s in group], ignore_index=len(group) > 1) for span in (before, after)), **src.kwargs)
+        for s in group:
+            self.predict(src, s, made, *after(s))
+
+    def predict(self, src: ModelSource, s: Series, made, c: int, d: int):
         m, cols = made if isinstance(made, tuple) else (made, src.indicators)
         x = self._table(s, src.indicators, 0, d)
         x = src.input_data_fn(x) if src.input_data_fn else x[list(cols)] if cols else x
@@ -728,6 +745,10 @@ class Run:
         if not running or last:
             return
         ready = {}
+        if self.hooks.get("before"):        # it sees the contexts of all symbols before any function of one
+            ready = {s.symbol: ExecContext(self, s, i) for s, i in here if any(s.symbol in x["symbols"] and x["fn"] is not None for x in self.executions)}
+            if ready:
+                self.hooks["before"](ready)
         for x in self.executions:
             for s, i in here:
                 if s.symbol in x["symbols"] and x["fn"] is not None:
@@ -900,7 +921,7 @@ class Strategy:
         pass
 
     def set_before_exec(self, fn):
-        raise NotImplementedError("a function before the others is not here")
+        self._hooks["before"] = fn
 
     def set_after_exec(self, fn):
         self._hooks["after"] = fn
@@ -952,10 +973,10 @@ class Strategy:
                 if a >= b:
                     continue
                 for m in sources:
-                    for name in {s for x in self._executions if m in x["models"] for s in x["symbols"]}:
-                        if name in run.series:
-                            t1 = a - int(lookahead)
-                            run.train(m, run.series[name], (stamp[max(0, int(round(a - lead)))], stamp[t1]) if t1 > 0 else None, (stamp[a], stamp[b - 1]))
+                    group = [run.series[name] for name in dict.fromkeys(s for x in self._executions if m in x["models"] for s in x["symbols"]) if name in run.series]
+                    t1 = a - int(lookahead)
+                    for some in [group] if m.pooled and group else [[s] for s in group]:
+                        run.train(m, some, (stamp[max(0, int(round(a - lead)))], stamp[t1]) if t1 > 0 else None, (stamp[a], stamp[b - 1]))
                 for j in range(a, b):
                     if STOP_AT[0]():
                         raise Stopped("time limit")

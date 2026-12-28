@@ -30,7 +30,8 @@ price files are answered with corpus bars of the tickers it names [PRICE-FILES],
 called; a strategy it only builds is run over eight funds [OWN-TABLE]. [PRICE-TABLE] A price file of a script that never names a close or
 an open, and a query `select A,B,Date from ...` of a database, are answered with the closes of the tickers the script names (of the eight
 funds, if it names fewer than two), one column each. [OWN-PRICES] A backtest on the columns of a candle (open, volume ...) as if they were
-holdings, or on prices a script makes up, is `refused`: its trades are at no price of a market.
+holdings, or on prices a script makes up, is `refused`: its trades are at no price of a market. [TABLE-COLUMN] A holding whose name is no
+market (the column "Close" of a price file) is the market whose bars its prices were made from.
 
 Orders fill at the close of the date. The trades are those of every holding, each sale against the oldest units bought; a trade: entry,
 exit (UTC seconds: 16:00 New York for shares and funds, 17:00 for the other markets, midnight UTC for coins), units, entry and exit price,
@@ -84,7 +85,7 @@ from quantrolean_shims.bars import COINS, BarSource, default_folder  # noqa: E40
 from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import known_value  # noqa: E402
 from quantrolean_shims.plans import plans  # noqa: E402
-from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
+from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, own_package, preload,
@@ -202,15 +203,21 @@ def no_market(s, days, marked, bars: BarSource) -> str | None:
     return "prices of its own: " + ", ".join(own[:8]) if own else None
 
 
-def result_of(b, bars: BarSource) -> dict:
+def market_of(m, bars: BarSource, prices: standins.Prices) -> str:
+    """[TABLE-COLUMN] the market of a holding: its name, or for a column called otherwise ("Close", "price") the one whose bars its prices were made from"""
+    sym = bars.symbol_of(str(m.name))
+    made = origin(prices.handed, m.prices) if str(m.name) in bars.substituted else None
+    return made["symbol"] if made else sym
+
+
+def result_of(b, bars: BarSource, prices: standins.Prices) -> dict:
     s = b.strategy
     v = s.values
     flows = float(s.flows.iloc[1:].sum())
     trades, left, marked = [], 0, {}
     days = v.index
     for m in s.securities:
-        sym = bars.symbol_of(str(m.name))
-        marked[str(m.name)] = sym
+        sym = marked[str(m.name)] = market_of(m, bars, prices)
         if m._fills:
             t = stamps(days, sym)
             done, rest = fills.round_trips(sym, [(int(t[i]), float(q), float(p), float(fee)) for i, q, p, fee in m._fills])
@@ -304,7 +311,7 @@ def main():
         if not b.stats:
             continue            # it stopped on the way; the script's error says why
         try:
-            out["results"].append(result_of(b, bars))
+            out["results"].append(result_of(b, bars, prices))
         except Exception as e:  # noqa: BLE001
             out["results"].append({"class": str(b.name), "status": "error", "error": describe_exc(e)})
     out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet

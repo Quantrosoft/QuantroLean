@@ -115,6 +115,7 @@ def no_windows(text: str) -> None:
             import matplotlib.pyplot
         except ImportError:
             return
+        matplotlib.pyplot.switch_backend("Agg")     # pyplot loads its backend through this at the first figure
         matplotlib.use = matplotlib.pyplot.switch_backend = lambda *args, **kwargs: None
 
 

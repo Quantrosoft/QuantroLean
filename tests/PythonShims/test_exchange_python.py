@@ -520,6 +520,7 @@ while True:
     want = want_of(list(util.df(bars)['close'])[:-1])
     if want != side:
         trade = ib.placeOrder(stock, MarketOrder('BUY' if want > 0 else 'SELL', 10 if side == 0 else 20))
+        trade.filledEvent += lambda t: t.nothing        # a listener that fails ends nothing
         trade.filledEvent += lambda t: fills.append(t.orderStatus.avgFillPrice)
         side = want
     ib.sleep(60)
@@ -2181,6 +2182,7 @@ def main():
     for name, way in {"locks held in sleep": None, "a chat": "/start_trading", "telebot": "/start", "aiogram": "/start", "a question for news": "/start", "a page": "/api/start_bot"}.items():
         if name in VISITED:
             check(f"{name}: only the start is asked for", got[name].get("requests") == (way and [["POST" if name == "a page" else "CHAT", way, 200]]), str(got[name].get("requests")))
+    check("ib_insync: a listener that fails is noted", sum(got["ib_insync"].get("loop_errors", {}).values()) >= 10 and "main_error" not in got["ib_insync"], str(got["ib_insync"].get("loop_errors")))
     r = got["ccxt"]["results"][0]
     t = m["BTCUSD"]
     pos, cash = np.zeros(len(t["time"])), np.zeros(len(t["time"]))

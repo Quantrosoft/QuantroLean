@@ -222,6 +222,7 @@ def worker():
                 "made": "import bt, numpy as np\ndata = bt.get('spy,agg', start='2019-03-01')\ndata['spy'] = 100 * np.exp(np.linspace(0, 1, len(data)))\n" + RUN,
                 "scaled": "import bt\ndata = bt.get('spy,agg', start='2019-03-01')\ndata = data / data.iloc[0] * 100\n" + RUN,
                 "candle": "import bt\nimport pandas as pd\ndata = pd.DataFrame({'Open': bt.get('spy').iloc[:, 0], 'Volume': 1000.0})\n" + RUN,
+                "column": "import bt\nimport pandas as pd\ndata = pd.read_csv('../assets/AGG.csv', index_col='Date', parse_dates=True)[['Close']]\n" + RUN,
                 "table": "import bt\nimport pandas as pd\ndata = pd.read_csv('my_funds.csv', index_col=0, parse_dates=True)\nprint(['SPY', 'AGG'])\n" + RUN,
                 "query": "import bt\nimport pandas as pd\nfrom sqlalchemy import create_engine\ncon = create_engine('mysql+pymysql://u:p@host/db')\n"
                          "data = pd.read_sql(\"select SPY,AGG,Date from adj_close where Date between '2019-03-01' and '2019-12-31'\", con).set_index('Date')\n" + RUN}
@@ -248,6 +249,8 @@ def worker():
         check("worker: a strategy nobody runs", got["only"].get("status") == "ok" and got["only"]["results"][0]["open_at_end"] >= 1, str(got["only"])[:700])
         why = {n: (got[n]["status"], (got[n].get("results") or [{}])[0].get("refused")) for n in ("made", "scaled", "candle")}
         check("worker: prices of no market", why["made"] == ("refused", "prices of its own: spy") and why["scaled"] == ("ok", None) and why["candle"][0] == "refused" and "candle" in why["candle"][1], str(why))
+        q = (got["column"].get("results") or [{}])[0]
+        check("worker: a column called Close is the market of its file", got["column"]["status"] == "ok" and q.get("markets") == ["AGG"], str(got["column"])[:700])
         for n, end in (("table", str(p.index[-1])[:10]), ("query", "2019-12-31")):
             q = (got[n].get("results") or [{}])[0]
             check(f"worker: a table of closes, {n}", q.get("markets") == ["AGG", "SPY"] and q.get("trades", 0) > 5 and q["until"] <= end and abs(pd.Timestamp(q["until"]) - pd.Timestamp(end)).days < 5, str(got[n])[:900])

@@ -290,8 +290,8 @@ def quiet_modules():
 
 def price_clients(bars: Path):
     prices = Prices(BarSource(bars, "US500"), "1h", 100)
-    text = "from binance.client import Client\nimport MetaTrader5 as mt5\nimport openalgo\nimport akshare\nfrom alpaca.data import x"
-    assert clients.install(prices, text) == ["binance", "MetaTrader5", "openalgo", "alpaca", "akshare"]
+    text = "from binance.client import Client\nimport MetaTrader5 as mt5\nimport openalgo\nimport akshare\nfrom alpaca.data import x\nimport baostock as bs\nfrom pandas_datareader import data as pdr"
+    assert clients.install(prices, text) == ["binance", "MetaTrader5", "openalgo", "alpaca", "akshare", "baostock", "pandas_datareader"]
     assert "tushare" not in sys.modules and "alpaca_trade_api" not in sys.modules
     from binance.client import Client
     c = Client("", "")
@@ -324,7 +324,33 @@ def price_clients(bars: Path):
     assert known.sum() > 50 and set(side[known]) <= {-1.0, 1.0}
     assert ((line < df["close"]) == (side == -1.0))[known].all()        # the line is below the price while it rises
     import akshare
+    import baostock as bs
+    import pandas_datareader as pdr
+    import pandas_datareader.data as web
+    one, two = web.DataReader("SPY", "yahoo", "2025-12-01"), pdr.data.get_data_yahoo(["SPY", "QQQ"], start="2025-12-01")
+    assert list(one.columns) == ["High", "Low", "Open", "Close", "Volume", "Adj Close"] and one.index.tz is None
+    assert list(two["Adj Close"].columns) == ["SPY", "QQQ"] and np.allclose(two["Close"]["SPY"].dropna(), one["Close"]) and two.columns.names == ["Attributes", "Symbols"], two.head()
+    turned = pdr.DataReader("SPY", data_source="stooq", start="2025-12-01")
+    assert turned.index[0] == one.index[-1] and "Adj Close" not in turned
+    index = web.DataReader(["SP500", "DEXUSEU"], "fred", "2025-12-01")
+    assert list(index.columns) == ["SP500", "DEXUSEU"] and index.index.name == "DATE" and index["SP500"].notna().any()
+    try:
+        web.DataReader("DGS10", "fred")
+        raise AssertionError("a series of FRED")
+    except OSError as e:
+        assert "DGS10" in str(e)
+    assert bs.login().error_code == "0"
+    rs, rows = bs.query_history_k_data_plus("SPY", "date,code,open,close,volume,peTTM", start_date="2025-12-01", frequency="d", adjustflag="2"), []
+    while (rs.error_code == "0") & rs.next():
+        rows.append(rs.get_row_data())
+    b = pd.DataFrame(rows, columns=rs.fields)
+    whole = bs.query_history_k_data_plus("SPY", "date,close", start_date="2025-12-01").get_data()
+    assert list(b["close"]) == list(whole["close"]) and isinstance(b["close"][0], str) and b["code"][0] == "SPY" and b["peTTM"][0] == "" and b["date"][0] >= "2025-12-01", b.head()
+    asked = bs.query_trade_dates(start_date="2025-12-01").get_data()
+    assert list(asked[asked["is_trading_day"] == "1"]["calendar_date"])[:5] == list(b["date"])[:5], asked.head()
+    assert str(akshare.tool_trade_date_hist_sina()["trade_date"].iloc[-1]) == b["date"].iloc[-1]
     d = akshare.stock_zh_a_hist(symbol="SPY", period="daily", start_date="20251201")
+    assert np.allclose(b["close"].astype(float), d.iloc[-len(b):, 2]), (b.head(), d.head())
     assert d.shape[1] == 11 and d.iloc[0, 0] >= "2025-12-01"
 
 

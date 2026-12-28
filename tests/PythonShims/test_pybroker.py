@@ -289,6 +289,29 @@ def halves(sizes):
 
 _, r = run(ranked, symbols=names, hooks=[("set_pos_size_handler", halves)])
 check("sizes from a handler", {abs(f[2]) for f in r.fills} == {7.0}, r.fills[:3])
+first = []
+
+
+def before(ctxs):
+    first[:] = [max(ctxs, key=lambda k: ctxs[k].close[-1] / ctxs[k].close[-61]) if all(c.bars > 60 for c in ctxs.values()) else None, len(ctxs)]
+
+
+def chosen(ctx):
+    if ctx.symbol == first[0] and not ctx.long_pos():
+        ctx.buy_shares = 10
+    elif ctx.symbol != first[0] and ctx.long_pos():
+        ctx.sell_all_shares()
+
+
+_, r = run(chosen, symbols=names, hooks=[("set_before_exec", before)])
+held, want = None, []
+for i in range(60, len(DAYS) - 1):
+    best = max(names, key=lambda k: C[k][i] / C[k][i - 60])
+    if best != held:
+        want += [(held, AT[i + 1], -10)] if held else []
+        want.append((best, AT[i + 1], 10))
+        held = best
+check("a function before the others sees every symbol", first[1] == len(names) and sorted(f[:3] for f in r.fills) == sorted(want), (r.fills[:4], want[:4]))
 
 # --- a model learns before it is asked
 seen = []
@@ -314,6 +337,21 @@ seen_at = []
 m = pb.model("mean", train, indicators=[pb.INDICATORS["fast"]])
 _, r = run(follow, models=m, windows=3)
 check("a model is trained on the bars before its window", len(seen) == 3 and all(a < b <= c_ for a, b, c_, _ in seen) and seen[0][2] < seen[1][1] and min(n for *_, n in seen) > 100, seen)
+many = []
+
+
+def train_all(symbols, train_data, test_data):
+    many.append((sorted(symbols), sorted(set(train_data["symbol"])), sorted(set(test_data["symbol"])), train_data["date"].max() < test_data["date"].min()))
+    return Mean(), ["fast"]
+
+
+kept = list(seen_at)
+_, r_all = run(follow, symbols=names, models=pb.model("mean", train_all, indicators=[pb.INDICATORS["fast"]], pooled=True), windows=2)
+check("a pooled model is trained once for all symbols", many == [(sorted(names), sorted(names), sorted(names), True)] * 2 and {f[0] for f in r_all.fills} == set(names), (many, r_all.fills[:3]))
+seen_at = kept
+d = pb.YFinance().query(["AAA"], "2010-01-01", "2030-01-01")
+check("the adjusted close", list(d["adj_close"]) == list(d["close"]) and "adj_close" in pb.CUSTOM)
+pb.unregister_columns("adj_close")
 check("only the windows are traded", seen_at[0][0] == seen[0][1].to_pydatetime() and all(p == 1.0 for _, _, p in seen_at) and r.fills[0][1] > int(seen[0][0].timestamp()), seen_at[:2])
 
 # --- vectors

@@ -101,6 +101,16 @@ def relatives():
         (shelf / "indicators.py").write_text("def sma(px, n):\n    return sum(px[-n:]) / n\n", encoding="utf-8")
         sys.path.append(folder)
         zipline_relatives.install()
+        import datetime
+        import trading_calendars
+        from trading_calendars import get_calendar
+        from trading_calendars.always_open import AlwaysOpenCalendar
+        from trading_calendars.utils.pandas_utils import days_at_time
+        from zipline.utils import calendar_utils
+        check("trading_calendars hands out zipline's", get_calendar("NYSE") is calendar_utils.get_calendar("NYSE") and AlwaysOpenCalendar is calendar_utils.AlwaysOpenCalendar
+              and isinstance(get_calendar("NYSE"), trading_calendars.TradingCalendar), True)
+        check("a time on days", [str(x) for x in days_at_time(["2025-01-06", "2025-07-07"], datetime.time(9, 31), "America/New_York")],
+              ["2025-01-06 14:31:00+00:00", "2025-07-07 13:31:00+00:00"])
         import zipline.api
         import zipline.finance.commission
         import zipline.pipeline.data

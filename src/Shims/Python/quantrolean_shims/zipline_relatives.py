@@ -29,12 +29,15 @@ pylivetrader, RustyBT and pipeline_live (Quantopian's pipeline for pylivetrader)
 - Blueshift: runs on minutes; stops, targets and calls put off or tied to data and trades work every minute [EVERY-MINUTE];
   bars without gaps, "close" is the last there is [NO-GAPS]; the bars of an asset first; an order's words for its broker are
   left out; market_open(5) counts minutes; context.orders, open_orders, mode, broker and position.quantity.
-- pipeline_live's price, factor and filter modules are the pipeline's own; its company tables are quantopian_names.Group."""
+- pipeline_live's price, factor and filter modules are the pipeline's own; its company tables are quantopian_names.Group.
+- [CALENDARS] trading_calendars and exchange_calendars, zipline's calendars as packages of their own, hand out those of
+  QuantroLean's zipline (zipline.utils.calendar_utils) where the package itself is not installed."""
 from __future__ import annotations
 
 import functools
 import importlib
 import importlib.abc
+import importlib.machinery
 import importlib.util
 import os
 import re
@@ -564,7 +567,36 @@ def _others(m):
     m.__getattr__ = get
 
 
+def days_at_time(days, t, tz, day_offset=0):
+    """a time of the day in a zone on each of the days, in UTC"""
+    import pandas as pd
+    days = pd.DatetimeIndex(days)
+    days = days.tz_localize(None) if days.tz is not None else days
+    return (days + pd.Timedelta(days=day_offset) + pd.Timedelta(hours=t.hour, minutes=t.minute, seconds=t.second)).tz_localize(tz).tz_convert("UTC")
+
+
+def calendars() -> None:
+    """[CALENDARS]"""
+    from zipline.utils import calendar_utils as own
+    names = {k: getattr(own, k) for k in dir(own) if not k.startswith("_") and (k.endswith("Calendar") or "calendar" in k)}
+    kind = own.ExchangeCalendar
+    parts = {"": {**names, "TradingCalendar": kind}, "errors": {"InvalidCalendarName": own.InvalidCalendarName}, "calendar_utils": names, "always_open": {"AlwaysOpenCalendar": own.AlwaysOpenCalendar},
+             "trading_calendar": {"TradingCalendar": kind}, "exchange_calendar": {"ExchangeCalendar": kind}, "exchange_calendar_xnys": {"XNYSExchangeCalendar": own.XNYSExchangeCalendar},
+             "utils": {}, "utils.pandas_utils": {"days_at_time": days_at_time}}
+    for package in ("trading_calendars", "exchange_calendars"):
+        if package in sys.modules or importlib.util.find_spec(package) is not None:
+            continue
+        for part, have in parts.items():
+            m = types.ModuleType(f"{package}.{part}" if part else package)
+            m.__spec__, m.__path__ = importlib.machinery.ModuleSpec(m.__name__, None, is_package=True), []
+            m.__dict__.update(have)
+            sys.modules[m.__name__] = m
+            if part:
+                setattr(sys.modules[m.__name__.rpartition(".")[0]], part.rpartition(".")[2], m)
+
+
 def install():
+    calendars()
     if not any(isinstance(f, Relatives) for f in sys.meta_path):
         sys.meta_path.insert(0, Relatives())
         from zipline._protocol import BarData

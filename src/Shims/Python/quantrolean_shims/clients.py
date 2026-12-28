@@ -20,7 +20,7 @@
 # SOFTWARE.
 """[PRICE-CLIENTS] Stand-ins for the clients of brokers, exchanges and data vendors, as far as a script fetches bars with them: they
 answer with corpus bars (standins.Prices) in the shape the client's public documentation gives - python-binance, MetaTrader5,
-openalgo, alpaca_trade_api, alpaca-py, akshare, tushare, yahoo_fin, openbb, polygon, tvDatafeed, alpha_vantage. Nothing here
+openalgo, alpaca_trade_api, alpaca-py, akshare, tushare, baostock, pandas_datareader, yahoo_fin, openbb, polygon, tvDatafeed, alpha_vantage. Nothing here
 reaches a network, a terminal or an account: any other name of these packages (orders, positions, balances) stays the
 placeholder that raises MissingModuleError. A module is put in place only for a script that names it.
 
@@ -444,7 +444,8 @@ def chinese(bars: Bars) -> None:
 
     _part("akshare", stock_zh_a_hist=hist, index_zh_a_hist=hist, stock_hk_hist=hist, stock_us_hist=hist, fund_etf_hist_em=hist,
           stock_zh_a_daily=daily, fund_etf_hist_sina=daily, stock_zh_index_daily=daily, futures_zh_daily_sina=daily,
-          futures_main_sina=daily, stock_us_daily=daily, stock_hk_daily=daily)
+          futures_main_sina=daily, stock_us_daily=daily, stock_hk_daily=daily,
+          tool_trade_date_hist_sina=lambda: pd.DataFrame({"trade_date": bars.frame("000001", "1d").index.date}))
 
     def pro_daily(ts_code="", trade_date=None, start_date=None, end_date=None, fields=None, **kwargs):
         df = bars.frame(ts_code, "1d", start_date)
@@ -466,6 +467,104 @@ def chinese(bars: Bars) -> None:
     _other(Pro, "tushare.pro_api")
     _part("tushare", set_token=lambda *a, **k: None, pro_api=lambda *a, **k: Pro(), pro_bar=pro_daily, get_k_data=k_data,
           get_hist_data=lambda code="", start=None, end=None, ktype="D", **k: k_data(code, start, end, ktype).set_index("date").iloc[::-1])
+
+
+def baostock(bars: Bars) -> None:
+    """baostock: rows of texts, taken one by one or as a frame"""
+    class Rows:
+        error_code, error_msg = "0", "success"
+
+        def __init__(self, rows=(), fields=()):
+            self.fields, self.data, self.cur = list(fields), [list(x) for x in rows], -1
+
+        def next(self):
+            self.cur += 1
+            return self.cur < len(self.data)
+
+        def get_row_data(self):
+            return self.data[self.cur] if 0 <= self.cur < len(self.data) else []
+
+        def get_data(self):
+            return pd.DataFrame(self.data[max(self.cur, 0):], columns=self.fields)
+
+    def history(code, fields="date,open,high,low,close,volume", start_date=None, end_date=None, frequency="d", adjustflag="3"):
+        tf = {"m": "1M"}.get(str(frequency).lower()) or _tf(str(frequency).lower(), True)
+        df = bars.frame(code, tf, start_date)
+        back = df["close"].shift(1).fillna(df["open"])
+        out = pd.DataFrame({"date": df.index.strftime("%Y-%m-%d"), "time": df.index.strftime("%Y%m%d%H%M%S000"), "code": code, "adjustflag": str(adjustflag), "tradestatus": "1", "isST": "0"}, index=df.index)
+        for k, v in {**{k: df[k] for k in OHLCV[:4]}, "preclose": back, "amount": df["volume"] * df["close"], "turn": df["close"] * 0, "pctChg": (df["close"] / back - 1) * 100}.items():
+            out[k] = v.map("{:.10f}".format)
+        out["volume"] = df["volume"].map("{:.0f}".format)
+        asked = [f.strip() for f in (fields.split(",") if isinstance(fields, str) else fields) if f.strip()]
+        for f in asked:
+            if f not in out:        # the ratios of a company: none here
+                out[f] = ""
+        return Rows(out[asked].to_numpy().tolist(), asked)
+
+    def days(start_date=None, end_date=None):
+        df = bars.frame("sh.000001", "1d", start_date)
+        have, every = set(df.index.normalize()), pd.date_range(df.index[0].normalize(), df.index[-1].normalize())
+        return Rows([(d.strftime("%Y-%m-%d"), str(int(d in have))) for d in every], ("calendar_date", "is_trading_day"))
+
+    _part("baostock", login=lambda *a, **k: Rows(), logout=lambda *a, **k: Rows(), query_history_k_data_plus=history, query_history_k_data=history, query_trade_dates=days,
+          query_stock_basic=lambda code="", code_name="": Rows([(code, code_name or code, "1990-12-19", "", "1", "1")] if code else (), ("code", "code_name", "ipoDate", "outDate", "type", "status")))
+
+
+def datareader(bars: Bars) -> None:
+    """pandas_datareader: daily prices of the vendors of shares; of FRED only the series that are prices of a market"""
+    fred = {"SP500": "^GSPC", "NASDAQCOM": "^IXIC", "NASDAQ100": "^NDX", "DJIA": "^DJI", "DEXUSEU": "EURUSD=X", "DEXUSUK": "GBPUSD=X", "DEXJPUS": "USDJPY=X", "DCOILWTICO": "CL=F",
+            "GOLDAMGBD228NLBM": "GC=F", "GOLDPMGBD228NLBM": "GC=F", "CBBTCUSD": "BTC-USD", "CBETHUSD": "ETH-USD"}
+    columns = ["High", "Low", "Open", "Close", "Volume", "Adj Close"]
+
+    class RemoteDataError(IOError):
+        pass
+
+    def table(name, start, interval):
+        df = bars.frame(name, _tf({"d": "1d", "wk": "1wk", "mo": "1mo", "m": "1mo", "w": "1wk"}.get(str(interval), interval or "1d")), start)
+        df = df.tz_localize(None).rename(columns=str.capitalize)
+        return df.assign(**{"Adj Close": df["Close"]})[columns]
+
+    def reader(name=None, data_source=None, start=None, end=None, retry_count=3, pause=0.1, session=None, api_key=None, interval="d", **kwargs):
+        source = str(data_source or "yahoo").lower()
+        series = [name] if isinstance(name, str) else list(name)
+        if source == "fred" and all(s in fred for s in series):
+            out = pd.concat({s: table(fred[s], start, "d")["Close"] for s in series}, axis=1)
+            out.index = out.index.normalize().rename("DATE")
+            return out
+        if source in ("fred", "famafrench", "oecd", "eurostat", "tsp", "econdb", "bankofcanada", "nasdaq", "yahoo-actions", "yahoo-dividends", "stlouisfed", "wb"):
+            raise RemoteDataError(f"no series of {source} here: {name}")
+        if isinstance(name, str):
+            out = table(name, start, interval)
+        else:
+            names = [str(n) for n in name]
+            out = pd.concat({n: table(n, start, interval) for n in names}, axis=1).swaplevel(0, 1, axis=1)[[(c, n) for c in ["Adj Close", "Close", "High", "Low", "Open", "Volume"] for n in names]]
+            out.columns.names = ["Attributes", "Symbols"]
+        if source == "stooq":           # the last day first, no second close
+            out = out.iloc[::-1].drop(columns="Adj Close", level=0 if out.columns.nlevels > 1 else None)
+        elif source in ("iex", "av-daily", "av-daily-adjusted", "tiingo"):
+            out.columns = out.columns.map(lambda c: c.lower() if isinstance(c, str) else (c[0].lower(), c[1]))
+        return out
+
+    def by(source):
+        return lambda symbols=None, start=None, end=None, *args, **kwargs: reader(symbols, source, start, end, interval=kwargs.get("interval") or "d")
+
+    def reader_class(source):
+        class Reader:
+            def __init__(self, symbols=None, start=None, end=None, *args, **kwargs):
+                self.args = symbols, source, start, end
+
+            def read(self):
+                return reader(*self.args)
+        return Reader
+
+    calls = {"DataReader": reader, "get_data_yahoo": by("yahoo"), "get_data_stooq": by("stooq"), "get_data_google": by("google"), "get_data_tiingo": by("tiingo"), "get_data_alphavantage": by("av-daily"),
+             "get_data_quandl": by("quandl"), "get_data_moex": by("moex"), "get_data_fred": by("fred")}
+    _part("pandas_datareader", **calls)
+    _part("pandas_datareader.data", **calls, RemoteDataError=RemoteDataError)
+    _part("pandas_datareader._utils", RemoteDataError=RemoteDataError)
+    _part("pandas_datareader.yahoo")
+    _part("pandas_datareader.yahoo.daily", YahooDailyReader=reader_class("yahoo"))
+    _part("pandas_datareader.stooq", StooqDailyReader=reader_class("stooq"))
 
 
 def vendors(bars: Bars) -> None:
@@ -560,7 +659,7 @@ def vendors(bars: Bars) -> None:
 
 
 CLIENTS = ((binance, ("binance",)), (metatrader5, ("MetaTrader5",)), (openalgo, ("openalgo",)), (alpaca, ("alpaca_trade_api", "alpaca")),
-           (chinese, ("akshare", "tushare")), (vendors, ("yahoo_fin", "openbb", "openbb_terminal", "polygon", "tvDatafeed", "alpha_vantage")))
+           (chinese, ("akshare", "tushare")), (baostock, ("baostock",)), (datareader, ("pandas_datareader",)), (vendors, ("yahoo_fin", "openbb", "openbb_terminal", "polygon", "tvDatafeed", "alpha_vantage")))
 
 
 def install(prices: Prices, *texts: str) -> list:

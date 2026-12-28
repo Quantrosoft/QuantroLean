@@ -82,6 +82,7 @@ class BenchmarkSpec:
 
 def load_extensions(default, extensions, strict, environ, reload=False):
     """the shim runs no extension files: a default extension is absent, named ones must exist"""
+    environ = os.environ if environ is None else environ
     if default:
         default_extension_path = os.path.join(environ.get("ZIPLINE_ROOT", os.path.expanduser("~/.zipline")),
                                               "extension.py")

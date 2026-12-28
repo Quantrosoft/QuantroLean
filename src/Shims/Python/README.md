@@ -439,7 +439,7 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   lower-case columns where the file writes them so [COLUMN-CASE]. What needs any other value is skipped and listed with the names
   it lacks: no strategy value is invented.
 - [PRICE-CLIENTS] the price calls of python-binance, MetaTrader5, openalgo (with its `ta` helpers), alpaca, akshare, tushare,
-  yahoo_fin, openbb, polygon, tvDatafeed and alpha_vantage answer with corpus bars in the shape of the client's documentation
+  baostock, pandas_datareader, yahoo_fin, openbb, polygon, tvDatafeed and alpha_vantage answer with corpus bars in the shape of the client's documentation
   (`quantrolean_shims/clients.py`; the result's `price_clients`); their orders and accounts stay placeholders.
 - [QUIET-MODULES] missing packages that only show, log or repeat something (streamlit, plotly, structlog, seaborn, tenacity,
   retrying, IPython ...) answer every use; a streamlit page runs with the values its widgets start with and with the button pressed
@@ -500,7 +500,7 @@ pages of quantopian.com, where the platform's names stand without an import (`ol
 with the page's own imports, share universes and estimated company sizes (`quantopian_names.py` [SHARE-UNIVERSE],
 [COMPANY-FIGURES]: the corpus has no balance sheets, any other figure stops the run with its name), sources written for
 Python 2 (`python2.py` [PAGE-PYTHON2]), and algorithms of Blueshift, pylivetrader, RustyBT and pipeline_live, whose API is
-zipline's under another package name (`zipline_relatives.py` [RELATIVES], bars of other frequencies [MORE-FREQUENCIES]).
+zipline's under another package name (`zipline_relatives.py` [RELATIVES], bars of other frequencies [MORE-FREQUENCIES], the calendar packages [CALENDARS]).
 The corpus has no chains of futures contracts: a future is the market that stands for its root, with a multiplier of 1
 ([CFD-FUTURES]). An algorithm of currency pairs alone runs on their day, 17:00 to 17:00 New York, one of coins alone on every
 day of the week in UTC ([THEIR-DAY]).

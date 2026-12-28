@@ -614,6 +614,12 @@ class Run(host.Run):
             return real(spec)
         finder.create_module = create
 
+    def noted(self, e) -> None:
+        """an error the package itself catches"""
+        d = host.describe_exc(e, ARGS.file)
+        key = f"{d['type']}: {d['msg'][:120]} @ {d['strategy_line'][:80]}"
+        self.errors[key] = self.errors.get(key, 0) + 1
+
     def connect(self, begin) -> dict:
         start, end = begin(ARGS.start), begin(ARGS.end)
         uses, text = self.uses, self.text
@@ -651,6 +657,7 @@ class Run(host.Run):
         chats.TEXT[0] = "\n".join(self.texts)
         if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
             database_at_once()
+        ib_names.Event.failed = staticmethod(self.noted)
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, metaapi_names):
             out |= client.modules(a, self.clock.ask)
