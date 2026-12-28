@@ -27,15 +27,18 @@ the clock of Seoul; the results are in dollars. The candles carry Seoul's time a
 from __future__ import annotations
 
 import collections
+import json
+import re
 import time
 import types
+import urllib.parse
 
 import numpy as np
 import pandas as pd
 
 from . import exchange as ex
 
-EAST = 32400
+EAST, WON = 32400, 1400.0
 FRAMES = {"day": 86400, "days": 86400, "week": 604800, "weeks": 604800, "month": 2592000, "months": 2592000, "24h": 86400, "12h": 43200, "6h": 21600, "hour": 3600, "1h": 3600, "hours": 3600}
 FRAMES |= {f"{word}{n}": 60 * n for word in ("minute", "minutes") for n in (1, 3, 5, 10, 15, 30, 60, 240)} | {"minute": 60, "minutes": 60} | {f"{n}m": 60 * n for n in (1, 3, 5, 10, 30)}
 FRAMES |= {f"hour{n}": 3600 * n for n in (1, 4, 6, 12)}
@@ -396,6 +399,67 @@ class Bithumb(Core):
         return {"status": "0000", "data": {"order_date": str(int(o.created * 1e6)), "type": "bid" if o.side > 0 else "ask", "order_status": "Completed" if done else "Pending", "order_currency": self.coin(o.name),
                                            "payment_currency": "KRW", "order_price": str(o.price or 0), "order_qty": str(o.quantity),
                                            "contract": [{"transaction_date": str(int((o.updated or o.created) * 1e6)), "price": str(o.average), "units": str(done), "fee": "0", "total": str(done * (o.average or 0))}] if done else []}}
+
+
+def rest(method, url, params=None, data=None):
+    """[ADDRESSES] an address of api.upbit.com: (status, answer), or None where it is another's. The prices are in won, also for a program whose account counts in dollars."""
+    found = re.match(r"https?://api\.upbit\.com/v1/([\w/.-]*)", url)
+    if "FRX.KRWUSD" in url and re.match(r"https?://(?:quotation-api-cdn|crix-api-cdn)[.]dunamu[.]com/", url):
+        return 200, [{"code": "FRX.KRWUSD", "currencyCode": "USD", "basePrice": WON, "openingPrice": WON, "cashBuyingPrice": WON, "cashSellingPrice": WON, "timestamp": int(Core.account.now * 1000)}]
+    if not found:
+        return None
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+    for more in (params, data):
+        if isinstance(more, (str, bytes)):
+            more = more.decode() if isinstance(more, bytes) else more
+            more = json.loads(more) if more.startswith("{") else dict(urllib.parse.parse_qsl(more))
+        q |= dict(more or {})
+    p, u, path, won = PyUpbit(), Upbit(), found[1].strip("/"), WON / Core.account.unit
+
+    def dear(row, *keys):
+        return {k: v * won if k in keys and isinstance(v, (int, float)) else v for k, v in row.items()}
+
+    def listed():
+        names = [n for n in str(q.get("markets") or q.get("market") or "").split(",") if n]
+        return [n for n in names or p.tickers() if n.startswith("KRW-") and n[4:] in p.coins()]
+
+    if path == "market/all":
+        return 200, p.tickers(is_details=True)
+    if path.startswith("ticker"):
+        rows = [dear(p.day(n), "opening_price", "high_price", "low_price", "trade_price", "prev_closing_price", "change_price", "signed_change_price", "acc_trade_price", "acc_trade_price_24h", "highest_52_week_price", "lowest_52_week_price") for n in listed()]
+        return (200, rows) if rows else (404, {"error": {"name": 404, "message": "Code not found"}})
+    if path.startswith("orderbook"):
+        return 200, [{**p.orderbook(n), "orderbook_units": [dear(r, "ask_price", "bid_price") for r in p.orderbook(n)["orderbook_units"]]} for n in listed()]
+    if path.startswith("candles/"):
+        kind, _, size = path[8:].partition("/")
+        names, frame = listed(), {"minutes": "minute" + (size or "1"), "days": "day", "weeks": "week", "months": "month"}.get(kind)
+        d = p.frame(names[0], frame, min(int(q.get("count") or 1), 200), q.get("to")) if names and frame in FRAMES else None
+        if d is None:
+            return 404, {"error": {"name": 404, "message": "Code not found"}}
+        text = "%Y-%m-%dT%H:%M:%S"
+        return 200, [{"market": names[0], "candle_date_time_utc": (at - pd.Timedelta(seconds=EAST)).strftime(text), "candle_date_time_kst": at.strftime(text), "opening_price": r.open * won, "high_price": r.high * won,
+                      "low_price": r.low * won, "trade_price": r.close * won, "timestamp": int((at.timestamp() - EAST) * 1000), "candle_acc_trade_price": r.value * won, "candle_acc_trade_volume": r.volume,
+                      **({"unit": int(size or 1)} if kind == "minutes" else {})} for at, r in zip(d.index[::-1], list(d.itertuples())[::-1])]
+    if path == "accounts":
+        return 200, [{**b, **({k: str(float(b[k]) * won) for k in (("balance", "locked") if b["currency"] == "KRW" else ("avg_buy_price",))} if won != 1.0 else {})} for b in u.get_balances()]
+    if path == "orders/chance":
+        return 200, u.get_chance(q.get("market", "KRW-BTC"))
+    if path in ("order", "orders", "orders/open", "orders/closed"):
+        way = str(method).upper()
+        if way == "DELETE":
+            got = u.cancel_order(q.get("uuid"))
+        elif way == "POST":
+            side, kind, name, size, price = 1 if q.get("side") == "bid" else -1, q.get("ord_type"), q.get("market", "KRW-BTC"), float(q.get("volume") or 0), float(q.get("price") or 0) / won
+            got = u.order(name, side, money=price or -1.0) if kind == "price" else u.order(name, side, quantity=size, **({"kind": "limit", "price": price} if kind == "limit" else {}))
+            if isinstance(got, ex.Refused):
+                return 400, {"error": {"name": "insufficient_funds_" + str(q.get("side")) if got.args[0] == "balance" else "validation_error", "message": str(got.args[-1])}}
+            got = u._row(got)
+        elif path == "order":
+            got = u.get_individual_order(q.get("uuid")) or {"error": {"name": "order_not_found", "message": "order_not_found"}}
+        else:
+            got = u.get_order(q.get("market"), "done" if path == "orders/closed" else q.get("state", "wait"))
+        return (404, got) if isinstance(got, dict) and "error" in got else (200, got)
+    return 404, {"error": {"name": 404, "message": "no Route matched with those values"}}
 
 
 def modules(account: ex.Account, ask) -> dict:

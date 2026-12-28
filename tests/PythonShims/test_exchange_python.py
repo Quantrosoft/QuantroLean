@@ -569,6 +569,20 @@ while True:
     app.done.wait()
     time.sleep(1)
 """
+UPBIT_WEB = """import requests, time
+""" + AVERAGES + """
+HOST = 'https://api.upbit.com/v1/'
+def money(coin):
+    return next((float(row['balance']) for row in requests.get(HOST + 'accounts').json() if row['currency'] == coin), 0.0)
+while True:
+    rows = requests.get(HOST + 'candles/minutes/60', params={'market': 'KRW-BTC', 'count': 30}).json()
+    want = max(want_of([row['trade_price'] for row in rows][::-1][:-1]), 0)
+    if want != side:
+        order = {'market': 'KRW-BTC', 'side': 'bid', 'ord_type': 'price', 'price': str(money('KRW') * 0.9995)} if want else {'market': 'KRW-BTC', 'side': 'ask', 'ord_type': 'market', 'volume': str(money('BTC') * 0.9995)}
+        assert requests.post(HOST + 'orders', json=order).status_code == 200
+        side = want
+    time.sleep(1)
+"""
 UPBIT = """import smtplib, time, pyupbit
 """ + AVERAGES + """
 with open('upbit.txt') as f:
@@ -1313,7 +1327,7 @@ while True:
 """
 PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
-            "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
+            "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "api.upbit.com": UPBIT_WEB, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
@@ -1981,7 +1995,7 @@ def main():
             check(f"{name}: {len(days)} trades", len(x) == len(days) and all(a[0] % 86400 < (60 if k else 36060) and a[1] % 86400 == 86390 and a[0] // 86400 == a[1] // 86400 for k, a in enumerate(x)) and not r["open_at_end"],
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
-        won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
+        won = name in ("pyupbit", "pybithumb", "api.upbit.com")          # a spot account in won: all its money on each trade
         want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 300 if name == "locks held in sleep" else 120 if name in ("ibapi", "cbpro", "moomoo") or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes, a stream speaks from the next minute on

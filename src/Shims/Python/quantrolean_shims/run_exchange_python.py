@@ -118,7 +118,8 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("coinbase") + r"|api[.]coinbase[.]com", Usual("BTC-USD", "BTC-USD,ETH-USD", "ONE_HOUR", "0.01", 10_000.0, True)),
            (HONG_KONG, Usual("HK.00700", "HK.00700,HK.00005", "K_15M", "100", 1_000_000.0, False, futu_names.HOME, 1.0, 2.0)),
            (imports("futu|futuquant|moomoo"), Usual("US.AAPL", "US.AAPL,US.MSFT", "K_15M", "10", 100_000.0, False, "America/New_York", 1.0, 2.0)),
-           (imports("robin_stocks"), Usual("AAPL", "AAPL,MSFT", "5minute", "10", 10_000.0, True, "America/New_York", 1.0, 1.0)))
+           (imports("robin_stocks"), Usual("AAPL", "AAPL,MSFT", "5minute", "10", 10_000.0, True, "America/New_York", 1.0, 1.0)),
+           (r"api[.]upbit[.]com", Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)))
 EAST = {"Asia/Kolkata": india_names, futu_names.HOME: futu_names}       # [INDIAN-DAY], [HONG-KONG-DAY]: whose day the shares' minutes are laid over
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 KEY_NAME = r"((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))"
@@ -346,7 +347,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names, upbit_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
 
 
 host.answer_messages = answer_addresses
