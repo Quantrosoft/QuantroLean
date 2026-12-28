@@ -338,6 +338,11 @@ RULES = {
         "not": [rx(r"^\\(name|docType)\{")],
         "kinds": [("part", rx(r"\badd\.(signal|indicator|rule)\s*\("))],
     },
+    "ntsl": {           # a script of Profit (Nelogica) that sends orders; a program that only carries such a script in a string is none
+        "bot": [rx(r"(?i)\b(BuyAtMarket|SellShortAtMarket|(Buy|SellShort)(Stop|Limit)|SendOrder)\b"), rx(r"(?i)\b(begin|inicio|in.cio)\b")],
+        "not": [rx(r"^\s*(def \w+\(|from \w[\w.]* import |import \w|class \w+\s*[({:]|export (default|const|function)|using \w[\w.]*;|<!DOCTYPE|#include\b)")],
+        "kinds": [("part", rx(r"(?i)\b(PaintBar|HasPosition|IsBought)\b"))],
+    },
     "zorro": {
         "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],

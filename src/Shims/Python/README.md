@@ -691,6 +691,13 @@ far as the day has come [NO-LOOK-AHEAD]. A company's market value is estimated f
 status `refused` and its name [COMPANY-FIGURES]. A strategy that needs more history than `--lead` sessions starts when
 it is there [LATER-START]; the computer's clock is that of the run (`china_clock.py`) [COMPUTER-CLOCK]; a file that says GBK and holds UTF-8 is read as what it is [SAID-ENCODING]; all shares together are spread over the four boards by name [BOARDS]. Test: `tests/PythonShims/test_china.py`. A program on QMT's client `xtquant` runs in `run_exchange_python.py`.
 
+Scripts in NTSL, the language of Nelogica's Profit (Brazil), run in `run_ntsl.py`: `ntsl.py` makes Python of each script of a file that sends orders (English and
+Portuguese words, several scripts in one file, code blocks of a document), `ntsl_studies.py` holds the indicators, `ntsl_market.py` the bars with the clock of Sao
+Paulo and the orders: they are good for the next bar alone, an entry's bar runs the code once more for its exits [RUN-AGAIN], an order against the position only
+closes it [LEAVING], the largest position is the largest size one entry asked for [ONE-SIZE]. A market is shown at the price level of the index or dollar future the
+scripts are written for (`--level`), so that 200 points are what their author meant; the trades are given in the market's own prices [BRAZIL]. The order book, brokers'
+balances and aggression volume are not in price bars: a script that asks for them ends with the word it used. Test: `tests/PythonShims/test_ntsl.py`.
+
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
 `generate_signal_series`, `generate_buy_signals`, `apply_strategy`, signal cards, pipelines over many symbols). It is shown closed bars only, from
