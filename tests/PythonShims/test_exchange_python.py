@@ -38,7 +38,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import exchange as ex, oanda_names  # noqa: E402
+from quantrolean_shims import exchange as ex, hyperliquid_names, oanda_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -176,6 +176,58 @@ while True:
         assert r.status_code == 200 and r.json()['status'] == 'FILLED'
         side = want
     time.sleep(60)
+"""
+URLLIB = """import http.client, json, time, urllib.parse, urllib.request
+""" + AVERAGES + """
+while True:
+    line = http.client.HTTPSConnection('api.binance.com', timeout=5)
+    line.request('GET', '/api/v3/ping')
+    assert line.getresponse().status == 200
+    with urllib.request.urlopen('https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=30', timeout=10) as r:
+        k = json.loads(r.read().decode('utf-8'))
+    want = want_of([float(x[4]) for x in k[:-1]])
+    if want != side:
+        body = urllib.parse.urlencode({'symbol': 'BTCUSDT', 'side': 'BUY' if want > 0 else 'SELL', 'type': 'MARKET', 'quantity': 1 if side == 0 else 2}).encode()
+        asked = urllib.request.Request('https://fapi.binance.com/fapi/v1/order', data=body, headers={'X-MBX-APIKEY': 'k'}, method='POST')
+        assert json.load(urllib.request.urlopen(asked))['status'] == 'FILLED'
+        try:
+            urllib.request.urlopen('https://example.com/news')
+        except urllib.error.URLError:
+            side = want
+    time.sleep(60)
+"""
+HTTPX = """import httpx, time
+""" + AVERAGES + """
+net = httpx.Client(base_url='https://api.bybit.com', timeout=10)
+while True:
+    rows = net.get('/v5/market/kline', params={'category': 'linear', 'symbol': 'BTCUSDT', 'interval': '60', 'limit': 30}).json()['result']['list']
+    want = want_of([float(r[4]) for r in reversed(rows[1:])])
+    if want != side:
+        r = net.post('/v5/order/create', json={'category': 'linear', 'symbol': 'BTCUSDT', 'side': 'Buy' if want > 0 else 'Sell', 'orderType': 'Market', 'qty': '1' if side == 0 else '2'})
+        r.raise_for_status()
+        side = want
+    time.sleep(60)
+"""
+AIOHTTP = """import aiohttp, asyncio
+""" + AVERAGES + """
+async def main():
+    global side
+    async with aiohttp.ClientSession(headers={'X-MBX-APIKEY': 'k'}) as s:
+        async with s.get('https://fapi.binance.com/fapi/v1/klines', params={'symbol': 'BTCUSDT', 'interval': '1h', 'limit': 30}) as r:
+            closes = [float(x[4]) for x in (await r.json())[:-1]]
+        async with s.ws_connect('wss://fstream.binance.com/ws/btcusdt@kline_1h') as ws:
+            while True:
+                want = want_of(closes)
+                if want != side:
+                    order = {'symbol': 'BTCUSDT', 'side': 'BUY' if want > 0 else 'SELL', 'type': 'MARKET', 'quantity': 1 if side == 0 else 2}
+                    r = await s.post('https://fapi.binance.com/fapi/v1/order', data=order)
+                    assert r.status == 200 and (await r.json())['status'] == 'FILLED'
+                    side = want
+                async for message in ws:
+                    if message.type == aiohttp.WSMsgType.TEXT and message.json()['k']['x']:
+                        closes.append(float(message.json()['k']['c']))
+                        break
+asyncio.run(main())
 """
 ALPACA_OLD = """import time
 import alpaca_trade_api as tradeapi
@@ -430,8 +482,76 @@ for line in s.send(asked, stream=True).iter_lines():
         if 'orderFillTransaction' in requests.post(HOST + '/accounts/101-001-1/orders', headers=HEAD, data=json.dumps(order)).json():
             side = want
 """
-PROGRAMS = {"oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
-            "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
+HYPER = """import time
+import eth_account
+from hyperliquid.exchange import Exchange
+from hyperliquid.info import Info
+from hyperliquid.utils import constants
+""" + AVERAGES + """
+wallet = eth_account.Account.from_key('0x00')
+info, exchange = Info(constants.MAINNET_API_URL, skip_ws=True), Exchange(wallet, constants.MAINNET_API_URL)
+while True:
+    now = int(time.time() * 1000)
+    rows = info.candles_snapshot('BTC', '1h', now - 30 * 3600000, now)
+    want = want_of([float(r['c']) for r in rows if r['T'] < now])
+    if want != side:
+        if info.user_state(wallet.address)['assetPositions']:
+            exchange.market_close('BTC')
+        said = exchange.market_open('BTC', want > 0, 1.0, None, 0.01)
+        if 'filled' in said['response']['data']['statuses'][0]:
+            side = want
+    time.sleep(60)
+"""
+HYPER_STREAM = """import time
+import example_utils
+from hyperliquid.utils import constants
+""" + AVERAGES + """
+address, info, exchange = example_utils.setup(constants.TESTNET_API_URL)
+now = int(time.time() * 1000)
+rows = info.candles_snapshot('BTC', '1h', now - 30 * 3600000, now)
+closes, last = [float(r['c']) for r in rows[:-1]], rows[-1]
+def act():
+    global side
+    want = want_of(closes)
+    if want != side:
+        px = float(info.all_mids()['BTC']) * (1.02 if want > 0 else 0.98)
+        exchange.order('BTC', want > 0, 1 if side == 0 else 2, round(px), {'limit': {'tif': 'Ioc'}})
+        side = want
+def heard(message):
+    global last
+    c = message['data']
+    if c['t'] != last['t']:
+        closes.append(float(last['c']))
+        act()
+    last = c
+act()
+info.subscribe({'type': 'candle', 'coin': 'BTC', 'interval': '1h'}, heard)
+while True:
+    time.sleep(1)
+"""
+HYPER_ADDRESS = """import json, requests, websocket
+""" + AVERAGES + """
+URL = 'https://api.hyperliquid.xyz/'
+def info(**q):
+    return requests.post(URL + 'info', headers={'Content-Type': 'application/json'}, data=json.dumps(q)).json()
+number = [x['name'] for x in info(type='meta')['universe']].index('BTC')
+ws = websocket.create_connection('wss://api.hyperliquid.xyz/ws')
+ws.send(json.dumps({'method': 'subscribe', 'subscription': {'type': 'allMids'}}))
+while True:
+    said = json.loads(ws.recv())
+    if said['channel'] != 'allMids':
+        continue
+    px, now = float(said['data']['mids']['BTC']), info(type='l2Book', coin='BTC')['time']
+    rows = info(type='candleSnapshot', req={'coin': 'BTC', 'interval': '1h', 'startTime': now - 30 * 3600000, 'endTime': now})
+    want = want_of([float(r['c']) for r in rows if r['T'] < now])
+    if want != side:
+        order = {'a': number, 'b': want > 0, 'p': str(round(px * (1 + want * 0.02))), 's': '1' if side == 0 else '2', 'r': False, 't': {'limit': {'tif': 'Ioc'}}}
+        requests.post(URL + 'exchange', json={'action': {'type': 'order', 'orders': [order], 'grouping': 'na'}, 'nonce': now, 'signature': {}})
+        side = want
+"""
+PROGRAMS = {"hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+            "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
+            "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
 
 
@@ -508,6 +628,7 @@ def orders():
     check("an order overnight fills at the next open, over a day without a session", str(s[1][0]) == "2025-01-10" and night.updated == s[1][1] and night.average == m["o"][i + 1] and day.status == "expired", f"{s[1][0]} {night.updated} {night.average} {day.status}")
 
     oanda()
+    hyper()
 
 
 def oanda():
@@ -557,6 +678,38 @@ def oanda():
           and float(day[1]["mid"]["c"]) == m["c"][j - 1] and float(day[1]["mid"]["h"]) == m["h"][i:j].max() and [x["time"][11:16] for x in four] == ["02:00", "06:00", "10:00"], f"{day} {four}")
     span = [x.params["from"][:16] for x in given["oandapyV20.contrib.factories"].InstrumentsCandlesFactory("EUR_USD", {"granularity": "H1", "from": "2025-01-02T00:00:00Z", "to": "2025-01-14T00:00:00Z", "count": 100})]
     check("a long span in several requests", span == ["2025-01-02T00:00", "2025-01-06T04:00", "2025-01-10T08:00"], str(span))
+
+
+def hyper():
+    """Hyperliquid's answers: what fills at once, what waits, a stop and a target behind an entry"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    a, t = account([flat, flat, (100, 101, 97, 98), (98, 99, 95, 96), flat, flat])
+    given = hyperliquid_names.modules(a, lambda *x: None)
+    info, api = given["hyperliquid.info"].Info(), given["hyperliquid.exchange"].Exchange()
+    name = given["hyperliquid.utils.types"].Cloid.from_int(7)
+
+    def one(said):
+        return said["response"]["data"]["statuses"][0]
+    refused = [one(api.order("BTC", True, 1, px, {"limit": {"tif": tif}})) for px, tif in ((99, "Ioc"), (101, "Alo"))]
+    check("Hyperliquid refuses an Ioc order away from the price and an Alo order across it", all("error" in x for x in refused) and not a.fills and not a.waiting, str(refused))
+    limit = one(api.order("BTC", True, 2, 98, {"limit": {"tif": "Gtc"}}, cloid=name))["resting"]
+    changed = one(api.modify_order(limit["oid"], "BTC", True, 1, 98.5, {"limit": {"tif": "Alo"}}, cloid=name))["resting"]
+    waits = info.open_orders("0x")
+    check("a changed order waits in place of the first", limit["cloid"] == name.to_raw() and [(x["oid"], x["limitPx"], x["sz"], x["side"]) for x in waits] == [(changed["oid"], "98.5", "1.0", "B")], f"{limit} {waits}")
+    check("an order and its cancel by the program's own number", one(api.cancel_by_cloid("BTC", name)) == "success" and "error" in one(api.cancel_by_cloid("BTC", name)) and not info.open_orders("0x"), str(a.waiting))
+
+    def trigger(px, kind):
+        return {"coin": "BTC", "is_buy": False, "sz": 1, "limit_px": px, "order_type": {"trigger": {"triggerPx": px, "isMarket": True, "tpsl": kind}}, "reduce_only": True}
+    entry = {"coin": "BTC", "is_buy": True, "sz": 1, "limit_px": 105, "order_type": {"limit": {"tif": "Ioc"}}, "reduce_only": False}
+    said = api.bulk_orders([entry, trigger(110, "tp"), trigger(96.5, "sl")], grouping="normalTpsl")["response"]["data"]["statuses"]
+    front = info.frontend_open_orders("0x")
+    p = info.user_state("0x")["assetPositions"][0]["position"]
+    check("an entry with its target and its stop", said[0]["filled"]["avgPx"] == "100.0" and [(x["orderType"], x["triggerPx"]) for x in front] == [("Take Profit Market", "110.0"), ("Stop Market", "96.5")]
+          and (p["szi"], p["entryPx"]) == ("1.0", "100.0"), f"{said} {front} {p}")
+    a.advance(t + 300)
+    fills = info.user_fills("0x")
+    check("the stop ends the trade and the target with it", not a.waiting and not info.user_state("0x")["assetPositions"]
+          and [(x["dir"], x["px"], float(x["closedPnl"])) for x in fills] == [("Close Long", "96.5", -3.5), ("Open Long", "100.0", 0.0)], f"{fills} {a.waiting}")
 
 
 def run(job):

@@ -59,7 +59,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import alpaca_names, binance_names, bybit_names, ccxt_names, exchange, ib_names, machine, oanda_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, exchange, hyperliquid_names, ib_names, machine, oanda_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
@@ -81,10 +81,11 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("ib_insync|ib_async|ibapi"), Usual("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, "America/New_York")),
            (imports("alpaca|alpaca_trade_api") + r"|alpaca\.markets", Usual("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, "America/New_York", 1.0, 4.0)),
            (imports("oandapyV20|v20|tpqoa|oanda_candles") + r"|fx(?:trade|practice)\.oanda\.com", Usual("EUR_USD", "EUR_USD,GBP_USD", "M15", "1000", 10_000.0, False, "UTC", 1.0, 50.0)),
+           (imports("hyperliquid") + r"|api\.hyperliquid", Usual("BTC", "BTC,ETH", "15m", "0.01", 10_000.0, False)),
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
-OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME))["']""")
+OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS))["']""")
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
 
 
@@ -93,7 +94,7 @@ def words(usual) -> tuple:
     market, markets, frame, amount = usual[:4]
     return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
             (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
-            (r"exchange", "binance"), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
+            (r"exchange", "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
             (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
 
 
@@ -142,6 +143,7 @@ class LocalClock(Clock):
         pass
 
 
+ADDRESSES: list = [None]       # Yahoo's and CoinGecko's prices
 KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?)"
 KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?{KEY_WORD}(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
@@ -189,38 +191,10 @@ def answer_key_files() -> None:
 
 
 def answer_addresses(messages=host.answer_messages) -> None:
-    """[OWN-ADDRESSES] an exchange asked with requests at its own address answers from the same account"""
+    """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    try:
-        import requests
-    except ImportError:
-        return
-    before = requests.sessions.Session.request
-
-    send = requests.sessions.Session.send
-
-    def answered(method, url, params, data):
-        said = next(filter(None, (client.rest(str(method).upper(), str(url), params, data) for client in (binance_names, alpaca_names, bybit_names, oanda_names))), None)
-        if said is None:
-            return None
-        r = requests.Response()
-        r.status_code, r.url, r.reason, r.encoding = said[0], str(url), "OK" if said[0] < 300 else "Bad Request", "utf-8"
-        if hasattr(said[1], "__next__"):        # a stream: line after line as they come
-            r.iter_lines = lambda *a, decode_unicode=False, **k: (line.decode() if decode_unicode else line for line in said[1])
-        else:
-            r._content = json.dumps(said[1]).encode()
-        return r
-
-    def request(self, method, url, params=None, data=None, *args, **kwargs):
-        r = answered(method, url, params, data or kwargs.get("json"))
-        return before(self, method, url, params=params, data=data, *args, **kwargs) if r is None else r
-
-    def prepared(self, asked, **kwargs):
-        r = answered(asked.method, asked.url, None, asked.body)
-        return send(self, asked, **kwargs) if r is None else r
-
-    requests.sessions.Session.request, requests.sessions.Session.send = request, prepared
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names)] + [ADDRESSES[0].rest], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -245,7 +219,7 @@ def quick_times() -> None:
 
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
-                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth"}
+                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account"}
 
     def __init__(self):
         text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
@@ -269,6 +243,8 @@ class Run(host.Run):
         local, shares = uses.zone != "UTC", uses.zone == "America/New_York"
         LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
         self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, (SHARES if shares else FOREX if "_" in uses.market else ()) + OTHERS, uses.unit)
+        a.text = text
+        ADDRESSES[0] = addresses.Prices(a, lambda question=None: self.clock.ask(question))
         a.hedge = bool(re.search(r"""position_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", text, re.I))
         start += (15 if shares else 10) * 3600
         while (shares or "_" in uses.market) and not exchange.at_work(start, shares):       # [WORKING-DAY]
@@ -281,7 +257,7 @@ class Run(host.Run):
         if fine:
             self.clock.last = a.last_seconds
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names):
             out |= client.modules(a, self.clock.ask)
         return out
 

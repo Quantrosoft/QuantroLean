@@ -97,11 +97,11 @@ RULES = {
                   ("library", rx(r"^(class|def)\s+\w+"))],
     },
     "exchange_py": {     # a live program around the client of an exchange or a broker: prices, orders and a start of its own
-        "bot": [rx(r"^\s*(from\s+|import\s[\w ,.]*\b)(ccxt|ccxtpro|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi|pyupbit|pybithumb|pybit|oandapyV20|v20|tpqoa|oanda_candles)\b|\b(binance\.(com|us|vision)|alpaca\.markets|api\.bybit\.com|fx(trade|practice)\.oanda\.com)"),
-                rx(r"(?i)\b(create|place|submit|new|send|futures_create)_?(\w+_)?(order|orders|oco|bracket)(_\w+)?\s*\(|\border_(market|limit|oco)\w*\s*\(|/orders?\b|\b(buy|sell)_(market|limit)_order\s*\(|\bOrderCreate\s*\("),
+        "bot": [rx(r"^\s*(from\s+|import\s[\w ,.]*\b)(ccxt|ccxtpro|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi|pyupbit|pybithumb|pybit|oandapyV20|v20|tpqoa|oanda_candles|hyperliquid)\b|\b(binance\.(com|us|vision)|alpaca\.markets|api\.bybit\.com|api.hyperliquid.xyz|fx(trade|practice)\.oanda\.com)"),
+                rx(r"(?i)\b(create|place|submit|new|send|futures_create)_?(\w+_)?(order|orders|oco|bracket)(_\w+)?\s*\(|\border_(market|limit|oco)\w*\s*\(|/orders?\b|\b(buy|sell)_(market|limit)_order\s*\(|\b(OrderCreate|market_open|bulk_orders)\s*\("),
                 rx(r"(?i)ohlcv|klines?\b|get_(latest_)?(bars?|barset)\b|get_(stock|crypto)_(latest_)?(bars?|quote|trade)|reqHistoricalData|reqMktData|reqRealTimeBars|fetch_tickers?\b|get_symbol_ticker"
                    r"|ticker/price|get_(latest|last)_(trade|quote)|\bget_current_price\s*\(|\bget_tickers\s*\(|latest_information_for_symbol|subscribe_(bars|quotes|trades)|historical_data\w*\s*\(|watch_(ticker|trades|order_book)"
-                   r"|\bInstrumentsCandles|\bPricing(Info|Stream)\b|/(candles|pricing)\b|\bget_collector\s*\(|\bget_history\s*\("),
+                   r"|\bInstrumentsCandles|\bPricing(Info|Stream)\b|/(candles|pricing)\b|\b(get_collector|candles_snapshot|all_mids|l2_snapshot|user_state)\s*\(|\bget_history\s*\("),
                 rx(r"^if\s+__name__\s*==|^while\b|^(asyncio\.)?\w*(main|run|start|loop|bot|trade)\w*(\.\w+)*\s*\(|\brun_forever\s*\(|\bwhile\s+(True|1)\b|\badd_job\s*\(|\bschedule\.every"
                    r"|^\s*(async\s+)?def\s+(main|run|start|trade|bot|launch|execute|loop|begin|live)(_\w*)?\s*\(")],
         "not": [rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(|\bBlueprint\s*\(|^\s*import\s+streamlit\b"),

@@ -247,10 +247,12 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
-`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, or plain requests to Binance's, Bybit's,
-Alpaca's and OANDA's addresses. The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
+`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, hyperliquid,
+or that ask Binance's, Bybit's, Alpaca's, OANDA's and Hyperliquid's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
+(`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
-(`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`) are a thin layer over it:
+(`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
+`hyperliquid_names.py`) are a thin layer over it:
 
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
@@ -261,6 +263,8 @@ settings files); instead of a terminal stands one account of all markets with mi
 - For OANDA every opening is a trade of its own with its own stop, target and trailing stop, and an order against it closes the oldest first [TRADES]; candles of
   two hours and more are counted from 17:00 New York [NEW-YORK-CANDLES], a market order at the weekend is cancelled [HALTED]. A program for currencies
   or shares begins on a day on which they trade [WORKING-DAY]; the time texts of candles it reads again for every bar are parsed once [QUICK-TIMES].
+- Hyperliquid lists the coins with minutes here and those the program names itself [UNIVERSE]; an Ioc order fills where its limit allows it and is
+  refused otherwise, a post-only one where it would fill at once [TIF]; wallets and sub-accounts are all the one account.
 - The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
 - One net position a market, or one a side where the program trades in hedge mode [ONE-NET-POSITION]; a spot account sells what it holds
   [SPOT-OR-MARGIN]; the first order the money does not reach for makes the account large enough [BIG-ACCOUNT] (`deposit` in the result);

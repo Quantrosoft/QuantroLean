@@ -646,6 +646,9 @@ class Stream:
     def put(self, name, message) -> None:
         self.ready.append({"stream": name, "data": message} if self.combined else message)
 
+    def hear(self, message) -> dict | None:
+        return asked_in(message, self)
+
     def wait(self) -> float:
         """seconds to the next minute"""
         return max(60.0 - self.core.account.now % 60.0, 0.01)
@@ -669,6 +672,16 @@ def asked_in(message, stream: Stream) -> dict | None:
         stream.add(q.get("params") or [])
         return {"result": None, "id": q.get("id")}
     return {"result": None, "id": q.get("id")} if isinstance(q, dict) else None
+
+
+SOCKETS: dict = {}      # the addresses of other exchanges' sockets -> what makes their stream
+
+
+def socket_of(url):
+    """the stream behind an address, None where nobody here answers"""
+    if HOSTS.match(url):
+        return Stream(Core(), *names_in(url))
+    return next((make(url) for rx, make in SOCKETS.items() if rx.match(url)), None)
 
 
 class ThreadedWebsocketManager:
@@ -782,7 +795,7 @@ class AsyncStream:
         return json.dumps(message) if self.raw else message
 
     async def send(self, message):
-        said = asked_in(message, self.stream)
+        said = self.stream.hear(message)
         if said:
             self.stream.ready.append(said)
 
@@ -892,18 +905,19 @@ class WebSocketApp:
                 f(*a)       # a callback of the older package, without the socket
 
     def send(self, data, *a):
-        said = asked_in(data, self.stream)
+        said = self.stream.hear(data)
         if said:
             self.stream.ready.append(said)
 
     def run_forever(self, *a, **k):
-        if not HOSTS.match(self.url):
+        stream = socket_of(self.url)
+        if stream is None:
             e = ConnectionError(f"no net here: {self.url}")
             self._call(self.on_error, e)
             self._call(self.on_close, None, None)
             time.sleep(60)
             return True
-        self.stream, self.keep_running, self.sock = Stream(Core(), *names_in(self.url)), True, Quiet("sock")
+        self.stream, self.keep_running, self.sock = stream, True, Quiet("sock")
         self._call(self.on_open)
         while self.keep_running:
             self.stream.step()
@@ -928,9 +942,9 @@ class WebSocket:
     """websocket.create_connection(...)"""
 
     def __init__(self, url):
-        if not HOSTS.match(url):
+        self.stream, self.said, self.connected = socket_of(url), False, True
+        if self.stream is None:
             raise ConnectionError(f"no net here: {url}")
-        self.stream, self.said, self.connected = Stream(Core(), *names_in(url)), False, True
 
     def recv(self):
         while not self.stream.ready:
@@ -941,7 +955,7 @@ class WebSocket:
         return json.dumps(self.stream.ready.popleft())
 
     def send(self, message, *a):
-        said = asked_in(message, self.stream)
+        said = self.stream.hear(message)
         if said:
             self.stream.ready.append(said)
 
@@ -1092,9 +1106,10 @@ def modules(account: ex.Account, ask) -> dict:
            WebSocketConnectionClosedException=type("WebSocketConnectionClosedException", (Exception,), {}), WebSocketTimeoutException=type("WebSocketTimeoutException", (Exception,), {}))
 
     def connect(url, *a, **k):
-        if not HOSTS.match(str(url)):
+        stream = socket_of(str(url))
+        if stream is None:
             raise ConnectionError(f"no net here: {url}")
-        return AsyncStream(Stream(Core(), *names_in(url)), raw=True)
+        return AsyncStream(stream, raw=True)
 
     closed = type("ConnectionClosed", (Exception,), {"code": 1000, "reason": ""})
     names = {"connect": connect, "ConnectionClosed": closed, "ConnectionClosedError": type("ConnectionClosedError", (closed,), {}), "ConnectionClosedOK": type("ConnectionClosedOK", (closed,), {}), "WebSocketException": type("WebSocketException", (Exception,), {}), "WebSocketClientProtocol": AsyncStream}
