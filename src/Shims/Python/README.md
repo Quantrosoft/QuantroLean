@@ -299,7 +299,8 @@ settings files); instead of a terminal stands one account of all markets with mi
   repository has a value for every option asked [INI-FILES], a missing module of settings one for the names that say what they are, with `from config import *` too [KEY-MODULES]; it holds small
   packages too (fcntl, pythonjsonlogger, pendulum) [SMALL-PACKAGES]. `calendars.py` is pandas_market_calendars and exchange_calendars on the days the corpus
   shares trade [SESSION-DAYS].
-  Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here, or whose prices end before the run begins, is stood in for by another; the result's `substituted` names it.
+- A function that waits and then calls itself is a loop too: it goes on past Python's thousand calls, for its author starts it again before that [LOOP-BY-CALL].
+- Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here, or whose prices end before the run begins, is stood in for by another; the result's `substituted` names it.
 - A program behind a page of its own (Flask, waitress, gunicorn, gevent, `http.server`) opens no port, and one that takes orders from a chat (python-telegram-bot,
   telebot, aiogram, the messenger's address) hears nobody: `ports.py` and `chats.py` make the requests or give the commands that start the bot, once each - never one that
   stops, tests, resets or simulates; the result lists them with their status (`requests`) [WEB-PROGRAMS] [CHATS]. The page's own login lets them through. A question

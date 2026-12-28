@@ -1317,6 +1317,7 @@ PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.res
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
+PROGRAMS["a loop by call"] = "import ccxt, time\n" + LOOK.replace("    while True:\n        look(symbol)\n        time.sleep(60)\n", "    look(symbol)\n    time.sleep(60)\n    loop(symbol)\n") + "loop()\n"
 VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "aiogram": A_CHAT_OF_ITS_OWN, "questions outside": ASKS_OUTSIDE, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})
 PROGRAMS |= VISITED
 PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}

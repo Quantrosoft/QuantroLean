@@ -46,6 +46,7 @@ program died of an error, by its words and its line."""
 from __future__ import annotations
 
 import argparse
+import ast
 import builtins
 import collections
 import functools
@@ -438,6 +439,24 @@ def decouple() -> dict:
     return {"decouple": m}
 
 
+def calls_itself(text) -> bool:
+    """[LOOP-BY-CALL] a program whose loop is a function that waits and then calls itself: its author starts it again long before Python counts to a thousand"""
+    if "sleep" not in text:
+        return False
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    for f in ast.walk(tree):
+        if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for s in ast.walk(f):
+                call = s.value if isinstance(s, (ast.Expr, ast.Return)) else None
+                call = call.func if isinstance(call, ast.Call) else None
+                if isinstance(call, ast.Name) and call.id == f.name or isinstance(call, ast.Attribute) and call.attr == f.name and isinstance(call.value, ast.Name) and call.value.id == "self":
+                    return True
+    return False
+
+
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
@@ -517,6 +536,8 @@ class Run(host.Run):
         smtplib.SMTP = smtplib.SMTP_SSL = lambda *a, **k: quiet.Quiet('smtplib.SMTP')      # a mail is told to nobody
         locks.install(self.clock)       # [HELD-LOCK]
         ports.install()     # [WEB-PROGRAMS]
+        if any(map(calls_itself, self.texts)):      # one round a minute for months; not for every program: a deep call through C code ends the process
+            sys.setrecursionlimit(300_000)
         chats.TEXT[0] = "\n".join(self.texts)
         if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
             database_at_once()
