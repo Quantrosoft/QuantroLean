@@ -604,7 +604,7 @@ class Exchange:
         cost = o.filled * (o.average or 0.0)
         return {"id": o.id, "clientOrderId": o.tag or o.id, "timestamp": made, "datetime": iso(made), "lastTradeTimestamp": int(o.updated * 1000) if o.filled else None, "lastUpdateTimestamp": int(o.updated * 1000), "symbol": o.name, "type": o.note.get("type", o.kind), "timeInForce": o.tif.upper(),
                 "postOnly": False, "reduceOnly": o.reduce, "side": "buy" if o.side > 0 else "sell", "price": price, "stopPrice": o.stop, "triggerPrice": o.stop, "amount": o.quantity, "filled": o.filled, "remaining": 0.0 if o.filled else o.quantity, "cost": cost, "average": o.average or None, "status": done,
-                "fee": {"cost": 0.0, "currency": "USDT"}, "fees": [{"cost": 0.0, "currency": "USDT"}], "trades": [], "info": {"orderId": o.id, "ordId": o.id, "orderLinkId": o.tag, "status": o.status.upper(), "avgPrice": str(o.average), "executedQty": str(o.filled), "cummulativeQuoteQty": str(cost), "origQty": str(o.quantity)}}
+                "fee": {"cost": 0.0, "currency": "USDT"}, "fees": [{"cost": 0.0, "currency": "USDT"}], "trades": [], "info": {**({} if self.id.startswith("binance") else {"id": o.id}), "orderId": o.id, "ordId": o.id, "orderLinkId": o.tag, "status": o.status.upper(), "avgPrice": str(o.average), "executedQty": str(o.filled), "cummulativeQuoteQty": str(cost), "origQty": str(o.quantity)}}
 
     def create_order(self, symbol, type=None, side=None, amount=None, price=None, params=None, **more):
         q = {**more, **(params if isinstance(params, dict) else {})}

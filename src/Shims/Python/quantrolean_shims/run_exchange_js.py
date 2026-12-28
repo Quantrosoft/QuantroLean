@@ -83,6 +83,7 @@ CLIENTS = ((package("ccxt(?:[.]pro|pro)?"), SPOT),
            (package("okx-api") + r"|okx\.com/api", live.Usual("BTC-USDT-SWAP", "BTC-USDT-SWAP,ETH-USDT-SWAP", "15m", "1", 10_000.0, True)),
            (r"bitmex\.com|" + package(r"bitmex[\w-]*"), live.Usual("XBTUSD", "XBTUSD,ETHUSD", "1h", "100", 10_000.0, False)),
            (package(r"kucoin[\w-]*") + r"|api\.kucoin\.com", live.Usual("BTC-USDT", "BTC-USDT,ETH-USDT", "15min", "0.01", 10_000.0, True)),
+           (package("gdax|coinbase|coinbase-pro[a-z-]*") + "|[.]coinbase[.]com", live.Usual("BTC-USD", "BTC-USD,ETH-USD", "3600", "0.01", 10_000.0, True)),
            (package("kraken-api|node-kraken-api") + r"|api\.kraken\.com", live.Usual("XXBTZUSD", "XXBTZUSD,XETHZUSD", "15", "0.01", 10_000.0, True)),
            (package("bybit-api") + r"|(?:api|stream)[\w-]*\.bybit\.com", live.Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (package(r"binance|node-binance-api|binance-api-node|@binance/[\w-]+") + r"|binance\.(?:com|us|vision)", COIN))
@@ -202,6 +203,8 @@ def written(x) -> str:
 
 
 class Run(live.Run):
+    ran = False
+
     def __init__(self):
         host.Run.__init__(self)
         self.child, self.meter, self.node = None, None, 0.0

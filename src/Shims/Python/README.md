@@ -298,6 +298,9 @@ as above. `js/live.js` is its machine:
 - Its clock stands still while anything can run - promises, immediates, answers - and goes to the earliest timer then [LOOP].
 - `import` and `require` find the files of its repository (`--data`), names of tsconfig's paths too; Node takes the types off TypeScript [MODULES], and
   decorators go with them [DECORATORS]. JSX is not read.
+- Also there under their old names: `gdax` and `coinbase-pro` (public and signed-in client, stream, order book), `coinbase` (the wallet), `bitmex-node`,
+  `bitmex-realtime-api` and `yahoo-finance2`; a stream speaks once a minute, for the prices are minutes.
+- A file the repository leaves out ends the program, unless its name says that it only tells people something (telegram, mail, log).
 - A package that only shows, tells or keeps something is quiet [QUIET]. One that is not here is quiet too and is named in the result
   (`missing_modules`) - a result with such a name is to be read with care -, unless its name speaks of trading: then the program ends with an error
   that names it [UNKNOWN-PACKAGE].

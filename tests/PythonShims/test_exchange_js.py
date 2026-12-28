@@ -212,6 +212,45 @@ async function look() {
 look();
 setInterval(look, 60000);
 """
+GDAX = "const Gdax = require('gdax'); const shop = new Gdax.AuthenticatedClient('x', 'y', 'z'), stream = new Gdax.WebsocketClient(['BTC-USD'], null, null, { channels: ['ticker'] });" + RULE + """
+stream.on('message', m => {
+  if (m.type !== 'ticker') return;
+  shop.getProductHistoricRates('BTC-USD', { granularity: 3600 }, (error, response, rows) => {
+    if (error) throw error;
+    const want = wantOf(rows.slice(1, 30).reverse().map(r => r[4]));
+    if (want === side || side === 0 && want < 0) return;
+    side = want;
+    shop.placeOrder({ side: want > 0 ? 'buy' : 'sell', type: 'market', size: '0.1', product_id: 'BTC-USD' }).then(o => shop.getOrder(o.id)).then(o => { if (o.done_reason !== 'filled' || o.filled_size !== '0.1') throw new Error(JSON.stringify(o)); });
+  });
+});
+stream.on('error', console.error);
+"""
+OTHERS = {
+    "package.json": '{ "main": "src/index.js", "imports": { "#lib/*": "./lib/*.tool.js" } }',
+    "lib/sure.tool.js": "module.exports = (x, what) => { if (!x) throw new Error(what); };",
+    "src/index.js": """const sure = require('#lib/sure'), { Client } = require('coinbase'), Yahoo = require('yahoo-finance2').default, BitMEX = require('bitmex-realtime-api'), ccxt = require('ccxt');
+const wallet = new Client({ apiKey: 'x', apiSecret: 'y' }), stream = new BitMEX({ testnet: false });
+stream.on('error', console.error);
+let bars = 0;
+stream.addStream('XBTUSD', 'tradeBin1m', (rows, symbol, table) => { sure(symbol === 'XBTUSD' && table === 'tradeBin1m' && rows.length === ++bars && rows[bars - 1].close > 0, 'stream ' + rows.length); });
+(async () => {
+  const days = await Yahoo.historical('AAPL', { period1: '2024-12-20', interval: '1d' }), now = await new Yahoo().quote('AAPL');
+  sure(days.length > 2 && days[0].date instanceof Date && days[0].adjClose > 0 && now.regularMarketPrice > 0, 'yahoo ' + days.length);
+  const price = await new Promise((done, fail) => wallet.getBuyPrice({ currencyPair: 'BTC-USD' }, (e, x) => e ? fail(e) : done(Number(x.data.amount))));
+  const account = await wallet.getAccount('primary'), bought = await account.buy({ amount: '0.1', currency: 'BTC' });
+  sure(price > 1000 && Math.abs(bought.total.amount - price / 10) < price / 1000, 'coinbase ' + JSON.stringify(bought));
+  await new Promise(done => setTimeout(done, 3600000));
+  await account.sell({ amount: '0.1', currency: 'BTC' });
+  sure(bars === 60, 'bars ' + bars);
+  sure((await new ccxt.ftx().createOrder('BTC/USD', 'limit', 'buy', 0.01, 1)).info.id, 'info');
+  const old = require('node-binance-api'), { BitmexAPI } = require('bitmex-node');
+  old.options({ APIKEY: 'x', APISECRET: 'y' });
+  sure(Number((await old.prices('BTCUSDT')).BTCUSDT) > 0 && Array.isArray(await new BitmexAPI({ testnet: true }).Position.get()), 'one object');
+  console.log('fine');
+  stream.socket.close();
+  setInterval(() => {}, 86400000);
+})();
+"""}
 ONE_LOOK = "const ccxt = require('ccxt'); const fs = require('fs');" + RULE + """
 (async () => {      // started by cron: what it holds stands in a file
   const exchange = new ccxt.binance({ options: { defaultType: 'swap' } });
@@ -285,7 +324,7 @@ fetch('https://example.com').then(() => { tried.net = 'yes'; }, () => { tried.ne
 """
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "a repository": REPOSITORY, "walls": WALLS, "nothing": NOTHING}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "other packages": OTHERS, "a repository": REPOSITORY, "walls": WALLS, "nothing": NOTHING}
 ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
 
 
@@ -296,13 +335,13 @@ def run(job):
     more = []
     file = d / ("program" + ENDING.get(name, ".js"))
     if isinstance(text, dict):
-        data, main = d / "data", "src/index.ts"
+        data, main = d / "data", next(p for p in text if p.startswith("src/index."))
         blobs = {}
         for path, t in text.items():
             blobs[path] = hashlib.sha1(b"blob %d\0" % len(t.encode()) + t.encode()).hexdigest()
             (data / "blobs" / blobs[path][:2]).mkdir(parents=True, exist_ok=True)
             (data / "blobs" / blobs[path][:2] / blobs[path]).write_bytes(t.encode())
-        file, text = d / "program.ts", text[main]
+        file, text = d / ("program" + main[-3:]), text[main]
         (data / "bots").mkdir()
         (data / "bots" / (hashlib.sha256(text.encode()).hexdigest() + ".json")).write_text(json.dumps({"path": main, "files": blobs}), encoding="utf-8")
         more = ["--data", str(data)]
@@ -338,12 +377,15 @@ def main():
         if name == "walls":
             check("nothing leads out of the program's world", all(v in ("no", "NaN") for v in json.loads(got[name]["said"].splitlines()[0]).values()) if got[name]["said"].startswith("{") else False, told)
             continue
+        if name == "other packages":
+            check("a wallet, a stream, Yahoo's days", got[name]["said"].strip() == "fine" and r.get("trades") == 1, told)
+            continue
         hourly = coin
-        if name in ("@binance/connector", "one look"):        # cron's first look is a minute after the start; a program started for each new candle comes five seconds after it
-            cron, at = name[0] == "@", dict(zip(m["BTCUSD"]["time"].tolist(), m["BTCUSD"]["o"].tolist()))
+        if name in ("@binance/connector", "gdax", "one look"):        # cron's first look is a minute after the start; a program started for each new candle comes five seconds after it
+            cron, at = name != "one look", dict(zip(m["BTCUSD"]["time"].tolist(), m["BTCUSD"]["o"].tolist()))
             hourly = [(a + 60 * ((k == 0) == cron), b + 60 * (not cron), s, 0, 0) for k, (a, b, s, *_) in enumerate(bought if cron else coin)]
             hourly = [(a, b, s, at[a], at[b]) for a, b, s, *_ in hourly]
-        want, many = (indian, 10) if name == "kiteconnect" else (share, 10) if name == "alpaca" else (hourly, 0.1) if name == "@binance/connector" else (hourly, 1)
+        want, many = (indian, 10) if name == "kiteconnect" else (share, 10) if name == "alpaca" else (hourly, 0.1) if name in ("@binance/connector", "gdax") else (hourly, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         same = len(have) == len(want) and all(a[:3] == b[:3] and abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6 for a, b in zip(have, want))
         gross = sum((b[4] - b[3]) * b[2] * many for b in want)

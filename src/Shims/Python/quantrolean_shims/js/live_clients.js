@@ -186,7 +186,8 @@ pack('node-binance-api', () => {
     b.opts = {}; b.options(o || {});
     return Object.assign(this, b);
   }
-  return own(Binance);
+  let shared = null;       // the first versions were one object: require('node-binance-api').options({...})
+  return new Proxy(own(Binance), { get: (t, k) => k in t || typeof k !== 'string' || k === 'then' ? t[k] : (shared ||= new Binance())[k] });
 });
 
 const enums = { ErrorCodes: { INSUFFICIENT_BALANCE: -2010 }, CandleChartInterval: { ONE_MINUTE: '1m', THREE_MINUTES: '3m', FIVE_MINUTES: '5m', FIFTEEN_MINUTES: '15m', THIRTY_MINUTES: '30m', ONE_HOUR: '1h', TWO_HOURS: '2h', FOUR_HOURS: '4h', SIX_HOURS: '6h', EIGHT_HOURS: '8h', TWELVE_HOURS: '12h', ONE_DAY: '1d', THREE_DAYS: '3d', ONE_WEEK: '1w', ONE_MONTH: '1M' }, OrderSide: { BUY: 'BUY', SELL: 'SELL' }, OrderType: Object.fromEntries('LIMIT MARKET STOP STOP_MARKET STOP_LOSS STOP_LOSS_LIMIT TAKE_PROFIT TAKE_PROFIT_MARKET TAKE_PROFIT_LIMIT LIMIT_MAKER TRAILING_STOP_MARKET'.split(' ').map(x => [x, x])), TimeInForce: { GTC: 'GTC', IOC: 'IOC', FOK: 'FOK', GTX: 'GTX' }, PositionSide: { BOTH: 'BOTH', LONG: 'LONG', SHORT: 'SHORT' }, NewOrderRespType: { ACK: 'ACK', RESULT: 'RESULT', FULL: 'FULL' }, OrderStatus: Object.fromEntries('NEW PARTIALLY_FILLED FILLED CANCELED PENDING_CANCEL REJECTED EXPIRED'.split(' ').map(x => [x, x])), MarginType: { ISOLATED: 'ISOLATED', CROSSED: 'CROSSED' }, ExecutionType: Object.fromEntries('NEW CANCELED REPLACED REJECTED TRADE EXPIRED'.split(' ').map(x => [x, x])), WorkingType: { MARK_PRICE: 'MARK_PRICE', CONTRACT_PRICE: 'CONTRACT_PRICE' }, SideEffectType: {}, RateLimitType: {}, TradingType: {} };
@@ -309,7 +310,6 @@ pack('kraken-api node-kraken-api kraken-exchange-api', () => {
 const API = {      // package: [address, {method: 'VERB path'}, what of the answer a program gets]
   'okx-api': ['https://www.okx.com/api/v5/', { getCandles: 'GET market/candles instId bar', getHistoricCandles: 'GET market/history-candles instId bar', getTicker: 'GET market/ticker instId', getTickers: 'GET market/tickers instType', getOrderBook: 'GET market/books instId sz', getInstruments: 'GET public/instruments instType', getSystemTime: 'GET public/time', getServerTime: 'GET public/time', getFundingRate: 'GET public/funding-rate instId', getMarkPrice: 'GET public/mark-price instType', submitOrder: 'POST trade/order', placeOrder: 'POST trade/order', submitMultipleOrders: 'POST trade/batch-orders', cancelOrder: 'POST trade/cancel-order', cancelMultipleOrders: 'POST trade/cancel-batch-orders', amendOrder: 'POST trade/amend-order', closePositions: 'POST trade/close-position', getOrderDetails: 'GET trade/order', getOrderList: 'GET trade/orders-pending', getOrderHistory: 'GET trade/orders-history', getHistoricFills: 'GET trade/fills-history', getFills: 'GET trade/fills', placeAlgoOrder: 'POST trade/order-algo', cancelAlgoOrder: 'POST trade/cancel-algos', getAlgoOrderList: 'GET trade/orders-algo-pending', getBalance: 'GET account/balance ccy', getAccountPositions: 'GET account/positions', getPositions: 'GET account/positions', getAccountConfiguration: 'GET account/config', setPositionMode: 'POST account/set-position-mode', setLeverage: 'POST account/set-leverage', getLeverage: 'GET account/leverage-info', getMaxBuySellAmount: 'GET account/max-size', getMaxAvailableTradableAmount: 'GET account/max-avail-size' }, x => { if (x.code !== '0' && x.code !== undefined) throw Object.assign(new Error(x.msg || x.data && x.data[0] && x.data[0].sMsg || 'request failed'), x); return x.data; }],
   'kucoin-node-api kucoin-node-sdk kucoin-api': ['https://api.kucoin.com/api/v1/', { getAccounts: 'GET accounts', getBalances: 'GET accounts', placeOrder: 'POST orders', postOrder: 'POST orders', submitOrder: 'POST orders', submitHFOrder: 'POST orders', cancelOrder: 'DELETE orders/{id}', cancelOrderById: 'DELETE orders/{id}', cancelAllOrders: 'DELETE orders', getOrders: 'GET orders', getOrdersList: 'GET orders', getOrderById: 'GET orders/{id}', getOrder: 'GET orders/{id}', getOrderByOrderId: 'GET orders/{id}', listFills: 'GET fills', getFills: 'GET fills', getFillsList: 'GET fills', getSymbols: 'GET symbols', getSymbolsList: 'GET symbols', getTicker: 'GET market/orderbook/level1 symbol', getAllTickers: 'GET market/allTickers', getTickers: 'GET market/allTickers', get24hrStats: 'GET market/stats symbol', getPartOrderBook: 'GET market/orderbook/level2_20 symbol', getTradeHistories: 'GET market/histories symbol', getMarketCandles: 'GET market/candles symbol type', getKlines: 'GET market/candles symbol type', getCurrencies: 'GET currencies', getServerTime: 'GET timestamp' }, x => x],
-  'bitmex-node': ['https://www.bitmex.com/api/v1/', {}, x => x],
 };
 for (const [names, [home, table, shape]] of Object.entries(API)) pack(names, () => {
   const C = class { constructor(o) { this.o = o; } init() { return this; } };
@@ -318,6 +318,185 @@ for (const [names, [home, table, shape]] of Object.entries(API)) pack(names, () 
   return own(Object.assign(C, one, Object.fromEntries(Object.keys(table).map(k => [k, C.prototype[k].bind(one)])), { init() {}, RestClient: C, SpotClient: C, FuturesClient: C, WebsocketClient: class extends EventEmitter { subscribe() {} }, rest: { User: { Account: { getAccountsList: C.prototype.getAccounts } }, Trade: { Orders: { postOrder: (a, b) => one.placeOrder({ ...a, ...b }), cancelOrder: C.prototype.cancelOrder, getOrdersList: C.prototype.getOrders, getOrderByID: C.prototype.getOrder }, Fills: { getFillsList: C.prototype.getFills } }, Market: { Symbols: { getTicker: s => one.getTicker(s), getSymbolsList: C.prototype.getSymbols, get24hrStats: s => one.get24hrStats(s) }, Histories: { getMarketCandles: (s, t, q) => one.getMarketCandles(s, t, q) }, OrderBook: {} } } }));
 });
 pack('bybit', () => world.pack('bybit-api'));
+pack('bitmex-node', () => {      // bitmex.Order.new({...}), bitmex.Position.get(): the paths of the exchange as groups of methods
+  const go = (m, p) => async q => { q = q && typeof q === 'object' ? clean({ ...q, filter: q.filter && typeof q.filter === 'object' ? JSON.stringify(q.filter) : q.filter }) : {}; const [status, t] = web(m, `https://www.bitmex.com/api/v1/${p}`, q), x = read(t); if (status >= 300) throw Object.assign(new Error(x.error ? x.error.message : t), x); return x; };
+  const T = { Order: { new: 'POST order', amend: 'PUT order', cancel: 'DELETE order', cancelAll: 'DELETE order/all', getOrders: 'GET order', get: 'GET order', newBulk: 'POST order/bulk', closePosition: 'POST order/closePosition' }, Position: { get: 'GET position', updateLeverage: 'POST position/leverage', isolateMargin: 'POST position/isolate' }, Trade: { get: 'GET trade', getBucketed: 'GET trade/bucketed' }, Quote: { get: 'GET quote', getBucketed: 'GET quote/bucketed' }, Instrument: { get: 'GET instrument', getActive: 'GET instrument/active' },
+    User: { get: 'GET user', getMargin: 'GET user/margin', getWallet: 'GET user/wallet', getWalletHistory: 'GET user/walletHistory', getWalletSummary: 'GET user/walletSummary' }, Execution: { get: 'GET execution', getTradeHistory: 'GET execution/tradeHistory' }, OrderBook: { getL2: 'GET orderBook/L2' }, Funding: { get: 'GET funding' } };
+  class BitmexAPI { constructor(o) { this.o = o; for (const [group, of] of Object.entries(T)) this[group] = Object.fromEntries(Object.entries(of).map(([k, line]) => [k, go(...line.split(' '))])); } }
+  class BitmexSocket extends EventEmitter { constructor() { super(); return new Proxy(this, { get: (t, k) => k in t || typeof k !== 'string' || k === 'then' ? t[k] : symbol => ({ subscribe: f => { const s = new WebSocket(`wss://www.bitmex.com/realtime?subscribe=${k}${typeof symbol === 'string' ? ':' + symbol : ''}`); s.on('message', x => { const m = read(x); if (m.data) f(m); }); return s; } }) }); } }
+  return own({ BitmexAPI, BitmexSocket });
+});
+
+// ---- the exchange of Coinbase under its older names (gdax, coinbase-pro): products instead of symbols, a call gives (error, response, data) or a promise
+pack('gdax coinbase-pro', () => {
+  const pair = p => String(p).replace('-', '/').toUpperCase(), product = s => String(s).replace('/', '-').replace(/:.*/, ''), text = x => x === null || x === undefined ? undefined : numberText(Number(x));
+  const grain = g => ({ 60: '1m', 300: '5m', 900: '15m', 1800: '30m', 3600: '1h', 7200: '2h', 14400: '4h', 21600: '6h', 43200: '12h', 86400: '1d' })[g] || `${Math.max(1, Math.round(g / 60))}m`;
+  const told = o => ({ id: o.id, price: text(o.price), size: text(o.amount), product_id: product(o.symbol), side: o.side, stp: 'dc', type: /limit/.test(o.type) ? 'limit' : 'market', time_in_force: 'GTC', post_only: false, created_at: o.datetime, fill_fees: '0', filled_size: text(o.filled), executed_value: text(o.cost), settled: o.status === 'closed',
+    status: o.status === 'open' ? 'open' : 'done', ...(o.status === 'open' ? {} : { done_at: o.datetime, done_reason: o.status === 'closed' ? 'filled' : 'canceled' }) });
+  const refused = e => Object.assign(e, { response: { statusCode: 400, body: JSON.stringify({ message: e.message }) }, data: { message: e.message } });
+  const method = f => function (...a) {
+    const cb = typeof a[a.length - 1] === 'function' ? a.pop() : null;
+    const p = (async () => { try { return await f.call(this, a); } catch (e) { throw refused(e); } })();
+    if (!cb) return p;
+    p.then(x => cb(null, { statusCode: 200, body: JSON.stringify(x) }, x), e => cb(e, e.response, e.data));
+    return undefined;
+  };
+  const which = (self, a) => pair(typeof a[0] === 'string' ? a.shift() : a[0] && a[0].product_id || self.productID);
+  class PublicClient {
+    constructor(p) { const one = [].concat(p || [])[0]; this.productID = typeof one === 'string' && !/^https?:/.test(one) ? one : 'BTC-USD'; this.apiURI = 'https://api.pro.coinbase.com'; Object.defineProperty(this, 'x', { value: new (world.pack('ccxt').coinbase)(), enumerable: false }); }
+    get() { return Promise.resolve({}); }
+  }
+  const PUBLIC = {
+    async getProducts() { return this.x.symbols.filter(s => /^[A-Z0-9]+\/(USD|EUR|BTC)$/.test(s)).map(s => ({ id: product(s), base_currency: s.split('/')[0], quote_currency: s.split('/')[1], base_min_size: '0.001', base_max_size: '10000', quote_increment: '0.01', base_increment: '0.00000001', display_name: s, min_market_funds: '10', max_market_funds: '1000000', status: 'online', status_message: null, margin_enabled: false, post_only: false, limit_only: false, cancel_only: false })); },
+    async getProductTicker(a) { const t = await this.x.fetchTicker(which(this, a)); return { trade_id: Math.floor(host.now() / 1000), price: text(t.last), size: '0.1', bid: text(t.bid), ask: text(t.ask), volume: text(t.baseVolume), time: new Date(host.now()).toISOString() }; },
+    async getProductOrderBook(a) { const b = await this.x.fetchOrderBook(which(this, a)), f = rows => rows.map(([p, n]) => [text(p), text(n), 1]); return { sequence: Math.floor(host.now() / 1000), bids: f(b.bids), asks: f(b.asks) }; },
+    async getProductTrades(a) { return (await this.x.fetchTrades(which(this, a), undefined, 100)).map(t => ({ time: t.datetime, trade_id: Number(t.id) || t.timestamp, price: text(t.price), size: text(t.amount), side: t.side })).reverse(); },
+    async getProductHistoricRates(a) {      // [time, low, high, open, close, volume], the newest first
+      const s = which(this, a), q = a.find(x => x && typeof x === 'object') || {}, g = Number(q.granularity) || 60, from = q.start ? +new Date(q.start) : undefined, to = q.end ? +new Date(q.end) : host.now();
+      const n = from === undefined ? 300 : Math.min(300, Math.max(1, Math.floor((to - from) / g / 1000) + 1));
+      return (await this.x.fetchOHLCV(s, grain(g), from, n)).filter(r => r[0] <= to).map(([t, o, h, l, c, v]) => [t / 1000, l, h, o, c, v]).reverse();
+    },
+    async getProduct24HrStats(a) { const t = await this.x.fetchTicker(which(this, a)); return { open: text(t.open), high: text(t.high), low: text(t.low), volume: text(t.baseVolume), last: text(t.last), volume_30day: text(t.baseVolume * 30) }; },
+    async getCurrencies() { return ['USD', 'EUR', 'BTC', 'ETH', 'LTC', 'BCH', 'SOL', 'XRP'].map(id => ({ id, name: id, min_size: '0.00000001', status: 'online' })); },
+    async getTime() { return { iso: new Date(host.now()).toISOString(), epoch: host.now() / 1000 }; },
+  };
+  PUBLIC.getProductTradeStream = PUBLIC.getProductTrades; PUBLIC.getHistoricRates = PUBLIC.getProductHistoricRates;
+  const PRIVATE = {
+    async getAccounts() { const b = await this.x.fetchBalance(); return [...new Set(['USD', 'EUR', 'BTC', 'ETH', 'LTC', 'BCH', ...Object.keys(b.total || {})])].map(c => ({ id: `account-${c}`, currency: c, balance: text(b[c].total || 0), available: text(b[c].free || 0), hold: text(b[c].used || 0), profile_id: 'demo', trading_enabled: true })); },
+    async getAccount(a) { const all = await PRIVATE.getAccounts.call(this); return all.find(x => x.id === a[0] || x.currency === a[0]) || all[0]; },
+    async placeOrder(a) {
+      const q = a[0] || {}, s = pair(q.product_id || q.productId || this.productID), market = q.type === 'market' || !q.price && !q.stop_price, price = q.price ? Number(q.price) : undefined;
+      let n = Number(q.size);
+      if (!(n > 0) && q.funds) n = Number(q.funds) / (await this.x.fetchTicker(s)).last;
+      const o = await this.x.createOrder(s, market ? 'market' : 'limit', q.side || 'buy', n, market ? undefined : price, clean({ stopPrice: q.stop_price, timeInForce: q.time_in_force, postOnly: q.post_only || undefined, clientOrderId: q.client_oid }));
+      return { ...told(await this.x.fetchOrder(o.id, s)), status: 'pending' };
+    },
+    async buy(a) { return PRIVATE.placeOrder.call(this, [{ ...a[0], side: 'buy' }]); },
+    async sell(a) { return PRIVATE.placeOrder.call(this, [{ ...a[0], side: 'sell' }]); },
+    async cancelOrder(a) { const id = a[0] && typeof a[0] === 'object' ? a[0].id : a[0]; await this.x.cancelOrder(id); return [id]; },
+    async cancelAllOrders(a) { const open = await this.x.fetchOpenOrders(a[0] && a[0].product_id ? pair(a[0].product_id) : undefined); for (const o of open) await this.x.cancelOrder(o.id, o.symbol); return open.map(o => o.id); },
+    async getOrders(a) { const q = a[0] && typeof a[0] === 'object' ? a[0] : {}, s = q.product_id ? pair(q.product_id) : undefined, all = [].concat(q.status || 'open').some(x => /all|done/.test(x)); return (all ? await this.x.fetchOrders(s) : await this.x.fetchOpenOrders(s)).map(told).reverse(); },
+    async getOrder(a) { return told(await this.x.fetchOrder(a[0])); },
+    async getFills(a) { const q = a[0] && typeof a[0] === 'object' ? a[0] : {}; return (await this.x.fetchMyTrades(q.product_id ? pair(q.product_id) : undefined)).filter(t => !q.order_id || t.order === q.order_id).map(t => ({ trade_id: t.id, product_id: product(t.symbol), price: text(t.price), size: text(t.amount), order_id: t.order, created_at: t.datetime, liquidity: 'T', fee: '0', settled: true, side: t.side })).reverse(); },
+    async getCoinbaseAccounts() { return []; }, async getPaymentMethods() { return []; }, async getAccountHistory() { return []; }, async getAccountHolds() { return []; }, async getTrailingVolume() { return []; }, async getFees() { return { maker_fee_rate: '0', taker_fee_rate: '0', usd_volume: '0' }; },
+  };
+  PRIVATE.cancelOrders = PRIVATE.cancelAllOrders;
+  class AuthenticatedClient extends PublicClient { constructor(...a) { super(a.find(x => typeof x === 'string' && /^[A-Z]{3,5}-[A-Z]{3,4}$/.test(x))); } }
+  for (const [k, f] of Object.entries(PUBLIC)) PublicClient.prototype[k] = method(f);
+  for (const [k, f] of Object.entries(PRIVATE)) AuthenticatedClient.prototype[k] = method(f);
+  class WebsocketClient extends EventEmitter {      // prices are minutes: each new one is a ticker and a match
+    constructor(products, url, auth, o) { super(); this.productIDs = [].concat(products && products.length ? products : 'BTC-USD'); this.channels = [].concat(o && o.channels || 'full').map(c => c.name || c); this.client = new PublicClient(); this.connect(); }
+    connect() {
+      if (this.on_) return;
+      const me = this.on_ = {};
+      (async () => {
+        await null;
+        if (this.on_ !== me) return;
+        this.emit('open'); this.emit('message', { type: 'subscriptions', channels: this.channels.map(name => ({ name, product_ids: this.productIDs })) }); if (this.ready) await this.ready();
+        for (let n = 1; this.on_ === me; n++) {
+          await sleep(minute - host.now() % minute);
+          for (const p of this.productIDs) {
+            if (this.on_ !== me) break;
+            const t = await this.client.getProductTicker(p), s = { product_id: p, sequence: n, time: t.time };
+            this.emit('message', { type: 'heartbeat', last_trade_id: t.trade_id, ...s });
+            this.emit('message', { type: 'ticker', ...s, price: t.price, best_bid: t.bid, best_ask: t.ask, side: 'buy', last_size: t.size, volume_24h: t.volume, trade_id: t.trade_id });
+            if (this.channels.some(c => /full|match/.test(c))) this.emit('message', { type: 'match', ...s, price: t.price, size: t.size, side: 'buy', trade_id: t.trade_id, maker_order_id: 'a', taker_order_id: 'b' });
+          }
+        }
+      })().catch(e => { if (this.listenerCount('error')) this.emit('error', e); else host.error(e, 'stream'); });
+    }
+    disconnect() { this.on_ = null; this.emit('close'); }
+    subscribe(o) { for (const p of o && o.product_ids || []) if (!this.productIDs.includes(p)) this.productIDs.push(p); this.channels.push(...(o && o.channels || []).map(c => c.name || c)); }
+    unsubscribe(o) { this.productIDs = this.productIDs.filter(p => !(o && o.product_ids || []).includes(p)); }
+  }
+  class OrderbookSync extends WebsocketClient {
+    constructor(...a) { super(...a); this.books = Object.fromEntries(this.productIDs.map(p => [p, { state: () => this.held[p], bids: null }])); this.held = Object.fromEntries(this.productIDs.map(p => [p, { bids: [], asks: [] }])); this.prependListener('message', m => { if (m.type === 'heartbeat') this.fill(m.product_id); }); }
+    async ready() { for (const p of this.productIDs) await this.fill(p); this.emit('synced', this.productIDs[0]); }
+    async fill(p) { const b = await this.client.getProductOrderBook(p), f = (rows, side) => rows.map(([price, size]) => ({ id: price, side, price: Number(price), size: Number(size) })); this.held[p] = { bids: f(b.bids, 'buy'), asks: f(b.asks, 'sell') }; }
+  }
+  return own({ PublicClient, AuthenticatedClient, WebsocketClient, OrderbookSync, Orderbook: class {} });
+});
+// ---- the wallet of Coinbase: prices of a pair, accounts that buy and sell at the market
+pack('coinbase', () => {
+  const x = new (world.pack('ccxt').coinbase)(), pair = q => String(q && q.currencyPair || (q && q.currency ? `BTC-${q.currency}` : 'BTC-USD')).replace('-', '/').toUpperCase(), money = (amount, currency) => ({ amount: String(amount), currency });
+  const price = side => (q, cb) => { if (typeof q === 'function') { cb = q; q = {}; } return both((async () => { const s = pair(q), t = await x.fetchTicker(s), [base, currency] = s.split('/'); return { data: { base, currency, amount: String(t[side] || t.last) } }; })(), cb); };
+  const account = (c, b) => {
+    const trade = side => (q, cb) => both((async () => { const s = `${c}/USD`, inMoney = q.total || q.currency && q.currency !== c, n = Number(q.total || q.amount), t = await x.fetchTicker(s), o = await x.createOrder(s, 'market', side, inMoney ? n / t.last : n), f = await x.fetchOrder(o.id, s); return { id: o.id, status: 'completed', committed: true, amount: money(f.amount, c), total: money(f.cost, 'USD'), subtotal: money(f.cost, 'USD'), commit(q2, back) { return both(Promise.resolve(this), typeof q2 === 'function' ? q2 : back); } }; })(), cb);
+    return { id: c, name: `${c} Wallet`, type: 'wallet', primary: c === 'BTC', currency: c, balance: money(b[c].total || 0, c), native_balance: money(0, 'USD'), buy: trade('buy'), sell: trade('sell'), getTransactions: (q, cb) => both(Promise.resolve([]), typeof q === 'function' ? q : cb), getBuys: (q, cb) => both(Promise.resolve([]), typeof q === 'function' ? q : cb), getSells: (q, cb) => both(Promise.resolve([]), typeof q === 'function' ? q : cb) };
+  };
+  class Client {
+    constructor() { this.getBuyPrice = price('ask'); this.getSellPrice = price('bid'); this.getSpotPrice = price('last'); }
+    getAccounts(q, cb) { return both((async () => { const b = await x.fetchBalance(); return ['BTC', 'ETH', 'LTC', 'BCH', 'USD'].map(c => account(c, b)); })(), typeof q === 'function' ? q : cb); }
+    getAccount(id, cb) { return both((async () => account(/^[A-Z]{3,4}$/.test(id) ? id : 'BTC', await x.fetchBalance()))(), cb); }
+    getPaymentMethods(q, cb) { return both(Promise.resolve([{ id: 'demo', type: 'fiat_account', name: 'USD Wallet', currency: 'USD' }]), typeof q === 'function' ? q : cb); }
+    getCurrentUser(cb) { return both(Promise.resolve({ id: 'demo', name: 'demo' }), cb); } getTime(cb) { return both(Promise.resolve({ data: { iso: new Date(host.now()).toISOString(), epoch: Math.floor(host.now() / 1000) } }), cb); }
+    getExchangeRates(q, cb) { return both((async () => { const c = q.currency || 'BTC', t = await x.fetchTicker(`${c}/USD`); return { data: { currency: c, rates: { USD: String(t.last) } } }; })(), cb); }
+  }
+  return own({ Client });
+});
+// ---- the stream of BitMEX with its tables kept: addStream(symbol, table, (rows, symbol, table) => ...)
+pack('bitmex-realtime-api', () => {
+  const KEYS = { orderBookL2: ['symbol', 'id', 'side'], orderBookL2_25: ['symbol', 'id', 'side'], position: ['account', 'symbol'], order: ['orderID'], instrument: ['symbol'], margin: ['account'], orderBook10: ['symbol'] };
+  class BitMEXClient extends EventEmitter {
+    constructor(o = {}) { super(); this.o = o; this.tables = {}; this.heard = {}; this.initialized = false; }
+    _socket() {
+      if (this.socket) return this.socket;
+      const s = this.socket = new WebSocket(`wss://${this.o.testnet ? 'testnet' : 'www'}.bitmex.com/realtime`);
+      s.on('open', () => { this.initialized = true; this.up = true; this.emit('open'); this.emit('initialize'); for (const n of Object.keys(this.heard)) this._ask(n); });
+      s.on('message', t => {
+        const m = read(t);
+        if (!m.table) return;
+        for (const symbol of new Set(m.data.map(r => r.symbol))) {
+          const rows = m.data.filter(r => r.symbol === symbol), kept = (this.tables[m.table] ||= {})[symbol] || [], keys = KEYS[m.table];
+          let all = m.action === 'partial' ? rows : [...kept, ...rows];
+          if (keys && m.action !== 'partial') { const by = new Map(); for (const r of all) by.set(keys.map(k => r[k]).join('|'), r); all = [...by.values()]; }
+          all = this.tables[m.table][symbol] = all.slice(-(this.o.maxTableLen || 10000));
+          for (const n of [`${symbol}:${m.table}`, `*:${m.table}`, `${symbol}:*`, `:${m.table}`]) for (const f of this.heard[n] || []) f(all.slice(), symbol || '*', m.table);
+        }
+      });
+      s.on('error', e => { if (this.listenerCount('error')) this.emit('error', e); }); s.on('close', () => { this.up = false; this.emit('close'); });
+      return s;
+    }
+    _ask(n) { const [symbol, table] = n.split(':'); this.socket.send(JSON.stringify({ op: 'subscribe', args: (table === '*' ? ['instrument', 'trade', 'quote'] : [table]).map(t => symbol && symbol !== '*' && t !== 'margin' ? `${t}:${symbol}` : t) })); }
+    addStream(symbol, table, f) {
+      if (typeof symbol === 'object' && symbol) { f = table; table = symbol.tableName; symbol = symbol.symbol; }
+      if (typeof table === 'function') { f = table; table = '*'; }
+      const n = `${symbol || '*'}:${table}`; (this.heard[n] ||= []).push(f); this._socket(); if (this.up && this.heard[n].length === 1) this._ask(n);
+      return this;
+    }
+    subscribe(symbol, table, f) { return this.addStream(symbol, table, f); }
+    getData(symbol, table) { if (table) return ((this.tables[table] || {})[symbol] || []).slice(); if (this.tables[symbol]) return this.tables[symbol]; return Object.fromEntries(Object.entries(this.tables).map(([t, x]) => [t, (x[symbol] || []).slice()])); }
+    getTable(t) { return this.tables[t] || {}; } getSymbol(s) { return this.getData(s); } static getDefaultEndpoint() { return ''; }
+  }
+  return own(Object.assign(BitMEXClient, { BitMEXClient }));
+});
+// ---- Yahoo's prices: yahooFinance.historical(symbol, {period1, interval}), chart, quote
+pack('yahoo-finance2 yahoo-finance', () => {
+  const at = x => x === undefined || x === null ? undefined : Math.floor((x instanceof Date || typeof x === 'string' && Number.isNaN(Number(x)) ? +new Date(x) : Number(x) < 1e11 ? Number(x) * 1000 : Number(x)) / 1000);
+  const chart = async (symbol, o = {}) => {
+    const q = clean({ interval: o.interval || '1d', period1: at(o.period1 || o.from), period2: at(o.period2 || o.to) || Math.floor(host.now() / 1000), range: o.period1 || o.from ? undefined : o.range || '1mo' });
+    const [status, t] = web('GET', `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`, q.range ? { interval: q.interval, range: q.range } : q), r = status < 300 && read(t).chart.result;
+    if (!r || !r[0]) throw new Error('No data found, symbol may be delisted');
+    const b = r[0].indicators.quote[0], adj = (r[0].indicators.adjclose || [{}])[0].adjclose || b.close;
+    return { meta: r[0].meta || {}, quotes: (r[0].timestamp || []).map((s, i) => ({ date: new Date(s * 1000), open: b.open[i], high: b.high[i], low: b.low[i], close: b.close[i], volume: b.volume[i], adjclose: adj[i] })).filter(x => x.close !== null), events: {} };
+  };
+  const quote = async s => {
+    if (Array.isArray(s)) return Promise.all(s.map(quote));
+    const { quotes } = await chart(s, { interval: '1d', range: '5d' }), a = quotes[quotes.length - 1], b = quotes[quotes.length - 2] || a;
+    return { symbol: s, shortName: s, longName: s, currency: 'USD', marketState: 'REGULAR', quoteType: 'EQUITY', regularMarketPrice: a.close, regularMarketOpen: a.open, regularMarketDayHigh: a.high, regularMarketDayLow: a.low, regularMarketVolume: a.volume, regularMarketPreviousClose: b.close, regularMarketChange: a.close - b.close, regularMarketChangePercent: (a.close / b.close - 1) * 100, regularMarketTime: new Date(host.now()), bid: a.close, ask: a.close };
+  };
+  const older = f => (q, cb) => both((async () => { const one = async s => f(s, q); if (q.symbols) return Object.fromEntries(await Promise.all(q.symbols.map(async s => [s, await one(s)]))); return one(q.symbol); })(), cb);       // yahoo-finance: ({symbol, from, to, period}, callback)
+  const past = async (s, o) => (await chart(s, o)).quotes.map(({ adjclose, ...x }) => ({ ...x, adjClose: adjclose, symbol: s }));
+  const T = {
+    chart, quote: (s, o, cb) => typeof s === 'object' && !Array.isArray(s) ? older(async n => ({ price: await quote(n), summaryDetail: await quote(n) }))(s, o) : quote(s), quoteCombine: quote,
+    historical: (s, o, cb) => typeof s === 'object' ? older((n, q) => past(n, { ...q, interval: { d: '1d', w: '1wk', m: '1mo' }[q.period] || '1d' }))(s, o) : past(s, o),
+    quoteSummary: async s => { const p = await quote(s); return { price: p, summaryDetail: p, financialData: { currentPrice: p.regularMarketPrice }, defaultKeyStatistics: {}, assetProfile: {}, earnings: {} }; },
+    search: async () => ({ quotes: [], news: [] }), trendingSymbols: async () => ({ quotes: [] }), screener: async () => ({ quotes: [] }), dailyGainers: async () => ({ quotes: [] }), options: async () => ({ options: [], expirationDates: [], strikes: [] }), recommendationsBySymbol: async () => ({ recommendedSymbols: [] }), insights: async () => ({}), suppressNotices() {}, setGlobalConfig() {},
+  };
+  class YahooFinance {}
+  Object.assign(YahooFinance.prototype, T);
+  return own(Object.assign(YahooFinance, T, { YahooFinance }));
+});
 
 // ---- Python's own classes under the names of the package in JavaScript: a call goes over with its arguments
 const lend = (kind, args) => class { constructor(o) { this.n = host.call('client', kind, plain(o || {})); return new Proxy(this, { get: (t, k) => k in t || typeof k !== 'string' || k === 'then' ? t[k] : args && args[k] ? async (...a) => { const [p, q] = args[k](...a); return host.call('do', t.n, k, p, q); } : async (...a) => { const q = a.length && a[a.length - 1] && typeof a[a.length - 1] === 'object' && !Array.isArray(a[a.length - 1]) ? a.pop() : {}; return host.call('do', t.n, k, a, clean(plain(q))); } }); } };

@@ -141,7 +141,8 @@ host.load = (what, from) => load(what, from || job.main);
 const isFile = name => Object.prototype.hasOwnProperty.call(job.files, name);
 function near(name) {
   name = path.normalize(name).replace(/^\/+/, '').replace(/\/$/, '');
-  for (const e of ENDS) if (isFile(name + e)) return name + e;
+  if (name === '.') name = '';
+  for (const e of ENDS) { const n = name ? name + e : e.replace(/^[/]/, ''); if (n && isFile(n)) return n; }
   const other = name.replace(/\.(m|c)?js(x)?$/, '');
   if (other !== name) for (const e of ['.ts', '.tsx', '.mts', '.cts']) if (isFile(other + e)) return other + e;
   return null;
@@ -155,11 +156,11 @@ function alias(what) {      // tsconfig's paths and baseUrl, package.json's _mod
       try { c = JSON.parse(fs.readFileSync(job.files[name], 'utf8').replace(/^\uFEFF/, '').replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, s) => s || '').replace(/,(\s*[}\]])/g, '$1')); } catch { continue; }
       const folder = path.dirname(name), o = c.compilerOptions || {}, base = path.join(folder, o.baseUrl || '.');
       for (const [k, v] of Object.entries(o.paths || {})) for (const to of v) aliases.push([k.replace(/\*$/, ''), k.endsWith('*'), path.join(base, to.replace(/\*$/, ''))]);
-      for (const [k, v] of Object.entries({ ...c._moduleAliases, ...c.imports })) if (typeof v === 'string') aliases.push([k.replace(/\*$/, ''), true, path.join(folder, v.replace(/\*.*$/, ''))]);
+      for (const [k, w] of Object.entries({ ...c._moduleAliases, ...c.imports })) { const v = w && typeof w === 'object' ? w.default || w.import || w.node : w; if (typeof v === 'string') aliases.push([k.replace(/\*$/, ''), true, path.join(folder, v.replace(/\*.*$/, '')), (v.split('*')[1] || '')]); }
       if (o.baseUrl) aliases.push(['', true, base]);
     }
   }
-  for (const [from, open, to] of aliases) if (open ? what.startsWith(from) : what === from) { const f = near(path.join(to, what.slice(from.length))); if (f) return f; }
+  for (const [from, open, to, end] of aliases) if (open ? what.startsWith(from) : what === from) { const f = near(path.join(to, what.slice(from.length) + (end || ''))); if (f) return f; }
   return null;
 }
 function resolve(what, from) {      // a file of the repository, or null
@@ -214,6 +215,7 @@ function source(name) {
 // [UNKNOWN-PACKAGE] of the thousands of packages most have nothing to do with the market: one that is not here answers as a quiet one and
 // is named in the result; one whose name speaks of prices, orders or signals ends the program, for its answers would be made up.
 const TRADES = /ccxt|binance|bybit|kucoin|coinbase|kraken|bitfinex|bitmex|bitget|deribit|okx|okex|huobi|gate-?api|mexc|alpaca|oanda|polymarket|hyperliquid|uniswap|indicator|candle|signal|ta-?lib|technical|tradingview|exchange|trad(?:e|ing)|strateg|backtest|kline|ohlc|quote|ticker|market|broker|finance|stock|(?:^|[-_/])ta(?:$|[-_/])/i;
+const TELLS = /tele|notif|discord|slack|mail|logg|^logs?$|messag|^sms|webhook|firebase|service-?account/i;      // a file the repository leaves out: what tells people something may stay silent
 function load(what, from) {      // what require gives
   const plain = String(what).replace(/^(?:node|npm|jsr):\/?/, '').replace(/^https?:\/\/(?:esm\.sh|cdn\.skypack\.dev|unpkg\.com|cdn\.jsdelivr\.net\/npm|deno\.land\/x|deno\.land\/std[^/]*|jspm\.dev)\/(?:v\d+\/)?/, '').replace(/^(@[^/]+\/[^/@]+|[^/@]+)@[^/]*/, '$1').replace(/\/(?:mod|index)\.[jt]s$|\?.*$/, '');
   if (!/^[./]/.test(what) || !/\w/.test(what)) {
@@ -227,7 +229,8 @@ function load(what, from) {      // what require gives
     if (asked !== undefined) return asked;
   }
   host.lacks(plain);
-  if (/^[./]/.test(what) || TRADES.test(plain)) throw new MissingModule(what);
+  const file = /^[./]/.test(what), stem = file ? path.basename(plain) : plain;
+  if (file && !TELLS.test(stem) || TRADES.test(stem)) throw new MissingModule(what);
   return host.world.silence(plain);
 }
 function run(name) {
