@@ -28,7 +28,7 @@ and prompts answered, switches as in a live run, a program that looks once start
 exchange.py; the clients are ccxt_names.py and its neighbours. Their prices are minutes of the corpus markets in UTC; a program for shares lives
 in New York's time [LOCAL-TIME].
 
-[WORKING-DAY] A program begins at 10:00 UTC of the first day, one for shares at 15:00; where its markets rest that day, on the next they do not.
+[WORKING-DAY] A program begins at 10:00 UTC of the first day, one for shares at 15:00, one for India's at 9:16 there; where its markets rest that day, on the next they do not.
 [USUAL-NAMES] A market, a time frame or an amount the program asks its environment, its command line or its user for is one its client knows.
 [QUICK-TIMES] A time written the way the interfaces write it is read once.
 [KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing; so does a key of its
@@ -47,6 +47,7 @@ import functools
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import types
@@ -62,11 +63,12 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, exchange, hyperliquid_names, ib_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
 
+ssl.SSLContext.load_verify_locations = lambda self, *a, **k: None      # nobody is asked over a net: a second for reading certificates is saved
 OTHERS = ("SOLUSD", "XRPUSD", "LTCUSD", "DOGEUSD", "DOTUSD", "AVAXUSD", "BCHUSD", "ETHUSD", "BTCUSD")
 FOREX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURJPY", "GBPJPY", "EURGBP", "AUDJPY", "XAUUSD")
 SHARES = ("SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "AMD", "JPM", "XOM", "KO", "IWM", "GLD", "TLT", "NFLX", "ORCL", "WMT", "INTC")
@@ -79,6 +81,7 @@ def imports(names: str) -> str:
 
 # the client a program imports -> its market, two markets, a time frame, an amount, the account's money, spot, the clock's place, its money for a dollar
 CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m", "0.01", 10_000.0, True)),
+           (imports("kiteconnect|dhanhq|SmartApi|smartapi|fyers_apiv3|openalgo") + r"|api\.kite\.trade", Usual("RELIANCE", "RELIANCE,INFY", "5minute", "1", 1_000_000.0, False, "Asia/Kolkata", 1.0, 5.0)),
            (imports("pyupbit"), Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
            (imports("pybithumb"), Usual("BTC", "BTC,ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
            (imports("ib_insync|ib_async|ibapi"), Usual("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, "America/New_York")),
@@ -92,7 +95,7 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
-OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS))["']""")
+OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))["']""")
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
 
 
@@ -102,9 +105,9 @@ QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_
 def words(usual) -> tuple:
     """[USUAL-NAMES] as host.KNOWN"""
     market, markets, frame, amount = usual[:4]
-    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
+    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"client_?(id|code)|app_?id|pin$|totp", "1000000001"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
             (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
-            (r"exchange", "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
+            (r"exchange", "NSE" if usual.zone == "Asia/Kolkata" else "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
             (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
 
 
@@ -141,7 +144,7 @@ class Clock(simclock.Clock):
 
 
 class LocalClock(Clock):
-    """[LOCAL-TIME] the wall clock of a machine in New York or Seoul"""
+    """[LOCAL-TIME] the wall clock of a machine in New York, Seoul or India"""
     zone = zoneinfo.ZoneInfo("America/New_York")
 
     @property
@@ -154,7 +157,7 @@ class LocalClock(Clock):
 
 
 ADDRESSES: list = [None]       # Yahoo's and CoinGecko's prices
-KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?)"
+KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?|app[_-]?id|client[_-]?id|totp)"
 KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
@@ -175,6 +178,9 @@ class Asked(dict):
         return True
 
 
+FOLDER = re.compile(r"""(?:chdir[(]|^[ \t]*\w*(?:dir|folder|cwd|home)\w*[ \t]*=)\s*r?["']([^"'\n]+)["']""", re.M | re.I)
+
+
 def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
@@ -182,7 +188,7 @@ def key_files(texts, file) -> list:
         kind = name.rsplit(".", 1)[-1].lower()
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
         body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "demo\n" * 4)
-        beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in re.findall(r"""chdir[(]\s*r?["']([^"'\n]+)["']""", t)]       # the folder it changes to
+        beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t)]       # the folder it changes to
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     return out
 
@@ -219,7 +225,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names)] + [ADDRESSES[0].rest], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names)] + [ADDRESSES[0].rest], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -232,7 +238,7 @@ def quick_times() -> None:
     parse, to_datetime = reader.parse, pd.to_datetime
     known = functools.lru_cache(200_000)(parse)
     written = time.strftime
-    time.strftime = lambda form, *t: written(form.replace("%s", str(int(time.time()))), *t)       # the seconds of Linux's clock
+    time.strftime = lambda form, *t: written(form.replace("%s", str(int(time.time()))) if "%s" in form else form, *t)       # the seconds of Linux's clock; a datetime writes through here too and asks nothing
 
     def parsed(text, *a, **k):
         return parse(text, *a, **k) if a or k or type(text) is not str or not STAMP.fullmatch(text) else known(text)
@@ -242,6 +248,9 @@ def quick_times() -> None:
         return pd.Timestamp(arg).as_unit("ns") if type(arg) is str and not a and not k and STAMP.fullmatch(arg) else to_datetime(arg, *a, **k)
     reader.parse = parsed
     pd.to_datetime = timed
+    for name, m in list(sys.modules.items()):       # pandas looks through the stack for the line behind each warning nobody reads
+        if name.startswith("pandas.") and hasattr(m, "find_stack_level"):
+            m.find_stack_level = lambda: 2
 
 
 def decouple() -> dict:
@@ -273,7 +282,7 @@ def decouple() -> dict:
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
-                                         "pykrakenapi", "yfinance", "decouple"}
+                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp"}
 
     def __init__(self):
         text, folder = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), os.path.join(ARGS.modules or "", Path(ARGS.file).stem)
@@ -299,14 +308,16 @@ class Run(host.Run):
     def connect(self, begin) -> dict:
         start, end = begin(ARGS.start), begin(ARGS.end)
         uses, text = self.uses, self.text
-        local, shares = uses.zone != "UTC", uses.zone == "America/New_York"
+        local, shares, india = uses.zone != "UTC", uses.zone == "America/New_York", uses.zone == "Asia/Kolkata"
         LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
         self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, (SHARES if shares else FOREX if "_" in uses.market else ()) + OTHERS, uses.unit)
         a.text = text
+        if india:       # [INDIAN-DAY]
+            a.make, a.zone, a.aliases = india_names.SessionMarket, uses.zone, india_names.Names(a)
         ADDRESSES[0] = addresses.Prices(a, lambda question=None: self.clock.ask(question))
         a.hedge = bool(re.search(r"""pos(?:ition)?_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", text, re.I))
-        start += (15 if shares else 10) * 3600
-        while (shares or "_" in uses.market) and not exchange.at_work(start, shares):       # [WORKING-DAY]
+        start += india_names.OPEN + 60 if india else (15 if shares else 10) * 3600
+        while exchange.session(datetime.fromtimestamp(start, timezone.utc).date()) is None if india else (shares or "_" in uses.market) and not exchange.at_work(start, shares):       # [WORKING-DAY]
             start += 86400
         fine = re.search(r"\.second\b|timedelta\(\s*seconds\s*=\s*\d\d?\s*\)", text)
         self.term = Term(a)
@@ -316,7 +327,7 @@ class Run(host.Run):
         if fine:
             self.clock.last = a.last_seconds
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
             out |= client.modules(a, self.clock.ask)
         return out | addresses.yahoo_package(ADDRESSES[0]) | decouple()
 
@@ -338,7 +349,8 @@ class Run(host.Run):
         out, a, clock = self.out, self.account, self.clock
         sides: dict = {}
         for o, t, q, px, _ in a.fills:
-            sides.setdefault((o.market.name, o.bucket), []).append((t, q, px / a.unit, 0.0))
+            m = o.market
+            sides.setdefault((m.name, o.bucket), []).append((m.real(t), q * m.unit / a.unit, px / m.unit, 0.0))
         trades, rest = [], {}
         for (m, bucket), rows in sides.items():
             found, left = round_trips(m, rows)

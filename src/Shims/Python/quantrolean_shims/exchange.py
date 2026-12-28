@@ -44,7 +44,6 @@ import zoneinfo
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 from pandas.tseries.holiday import (AbstractHolidayCalendar, GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr, USMemorialDay, USPresidentsDay, USThanksgivingDay, nearest_workday,
                                     sunday_to_monday)
 
@@ -58,8 +57,33 @@ WEEK, MONTH = 604800, 2592000
 NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
 
 
+def _turns() -> tuple:
+    """(the hours at which New York's clock changes, its seconds from UTC since each)"""
+    hours = np.arange(1_104_537_600, 1_956_528_000, 3600)       # 2005 to 2031
+    days = np.array([dt.datetime.fromtimestamp(int(t), NEW_YORK).utcoffset().total_seconds() for t in hours[::24]], dtype=np.int64)
+    at, east = [0], [int(days[0])]
+    for k in np.flatnonzero(np.diff(days)):
+        for t in hours[24 * k:24 * k + 25]:
+            now = int(dt.datetime.fromtimestamp(int(t), NEW_YORK).utcoffset().total_seconds())
+            if now != east[-1]:
+                at.append(int(t))
+                east.append(now)
+    return np.array(at), np.array(east)
+
+
+def new_york(t) -> np.ndarray:
+    """New York's wall clock for moments in UTC, both in epoch seconds"""
+    if not TURNS:
+        TURNS.extend(_turns())
+    return t + TURNS[1][np.searchsorted(TURNS[0], t, side="right") - 1]
+
+
+TURNS: list = []
+
+
 class Market:
     """the minutes of one corpus market"""
+    anchor = 0      # where in the UTC day its candles begin to be counted from, in seconds
 
     def __init__(self, folders, name: str, begin: float, end: float, lead: int = 500, unit: float = 1.0):
         parts, last = [], -1
@@ -74,15 +98,14 @@ class Market:
                         last = t[b - 1]
         if not parts:
             raise FileNotFoundError(f"no minutes of {name}")
-        self.name, self.coin = name, any(name == c + "USD" for c in COINS)
+        self.name, self.unit, self.coin = name, unit, any(name == c + "USD" for c in COINS)
         self.t, self.o, self.h, self.l, self.c, self.v = (np.concatenate(q) for q in zip(*parts))
         if unit != 1.0:
             self.o, self.h, self.l, self.c = (q * unit for q in (self.o, self.h, self.l, self.c))
         if self.coin:
             self.day = self.t // 86400
         else:       # a day of trading ends at 17:00 New York
-            wall = pd.to_datetime(self.t, unit="s", utc=True).tz_convert(NEW_YORK).tz_localize(None).to_numpy().astype("datetime64[s]").astype(np.int64)
-            self.day = np.maximum.accumulate((wall + 7 * 3600) // 86400)
+            self.day = np.maximum.accumulate((new_york(self.t) + 7 * 3600) // 86400)
         self.pair = len(name) == 6 and name[3:] in ("USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD") and not self.coin
         self.quote = name[3:] if self.pair else "USD"
         self.tables: dict = {}
@@ -94,8 +117,7 @@ class Market:
 
     def _wall(self, some=slice(None)) -> np.ndarray:
         """seconds since midnight in New York"""
-        s = pd.to_datetime(self.t[some], unit="s", utc=True).tz_convert(NEW_YORK)
-        return np.asarray(s.hour * 3600 + s.minute * 60)
+        return new_york(self.t[some]) % 86400
 
     def hours(self, begin: int = 34200, end: int = 57600) -> Market:
         """the same market with the minutes of some hours of New York's day only"""
@@ -116,6 +138,24 @@ class Market:
         self.now = moment
         self.i = int(np.searchsorted(self.t, int(moment), side="right")) - 1
         self.over = self.i >= 0 and moment >= self.t[self.i] + 60
+
+    def trading(self, now: float) -> bool:
+        """whether an order meets a price now"""
+        if self.i < 0:
+            return False
+        if self.share:
+            s = session(dt.datetime.fromtimestamp(now, NEW_YORK).date())
+            return s is not None and s[0] <= now < s[1] and now - self.t[self.i] <= 6 * SHUT
+        if not self.coin:
+            wall = dt.datetime.fromtimestamp(now, NEW_YORK) + dt.timedelta(hours=7)
+            if wall.weekday() > 4:      # from Friday 17:00 to Sunday 17:00
+                return False
+        return now - self.t[self.i] <= SHUT
+
+    @staticmethod
+    def real(t: float) -> float:
+        """the moment in the world, for a market whose session a layer has moved"""
+        return t
 
     @property
     def price(self) -> float:
@@ -141,7 +181,7 @@ class Market:
             elif seconds >= 86400:
                 key = self.day // (seconds // 86400)
             else:
-                key = self.t // max(seconds, 60)
+                key = (self.t - self.anchor) // max(seconds, 60)
             first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
             last = np.r_[first[1:], len(key)] - 1
             if seconds >= MONTH:
@@ -151,7 +191,7 @@ class Market:
             elif seconds >= 86400:
                 stamp = key[first] * (seconds // 86400) * 86400
             else:
-                stamp = key[first] * max(seconds, 60)
+                stamp = key[first] * max(seconds, 60) + self.anchor
             self.tables[seconds] = (first, stamp, self.o[first], np.maximum.reduceat(self.h, first), np.minimum.reduceat(self.l, first), self.c[last], np.add.reduceat(self.v, first))
         return self.tables[seconds]
 
@@ -209,7 +249,8 @@ class Position:
 
 class Account:
     """the markets, the money, the orders; `cash`: what it starts with, `spot`: it sells only what it holds, `leverage`: otherwise; `unit`: what
-    a dollar is in the program's money"""
+    a dollar is in the program's money; `make`: the class of its markets; `zone`: where its days are counted"""
+    make, zone = Market, "America/New_York"
 
     def __init__(self, folders, begin: float, end: float, cash: float = 10_000.0, spot: bool = True, leverage: float = 20.0, others=(), unit: float = 1.0):
         self.folders, self.begin, self.end, self.unit = list(folders), begin, end, unit
@@ -242,7 +283,7 @@ class Account:
             self.names[name] = self._find(name)
         key = self.names[name]
         if key not in self.markets:
-            m = self.markets[key] = Market(self.folders, key, self.begin, self.end, unit=self.unit)
+            m = self.markets[key] = self.make(self.folders, key, self.begin, self.end, unit=self.unit)
             m.to(self.now)
             m.done = m.i + m.over
         return self.markets[key]
@@ -328,16 +369,7 @@ class Account:
                 self._fill(o, self.now, p.market.price)
 
     def trades(self, m: Market) -> bool:
-        if m.i < 0:
-            return False
-        if m.share:
-            s = session(dt.datetime.fromtimestamp(self.now, NEW_YORK).date())
-            return s is not None and s[0] <= self.now < s[1] and self.now - m.t[m.i] <= 6 * SHUT
-        if not m.coin:
-            wall = dt.datetime.fromtimestamp(self.now, NEW_YORK) + dt.timedelta(hours=7)
-            if wall.weekday() > 4:      # from Friday 17:00 to Sunday 17:00
-                return False
-        return self.now - m.t[m.i] <= SHUT
+        return m.trading(self.now)
 
     def _walk(self, m: Market, a: int, b: int) -> None:
         """[WALKED] what the prices of the minutes a to b - 1 reach"""

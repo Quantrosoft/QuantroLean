@@ -38,7 +38,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, exchange as ex, coin_names, hyperliquid_names, oanda_names, okx_names  # noqa: E402
+from quantrolean_shims import addresses, exchange as ex, coin_names, hyperliquid_names, india_names, oanda_names, okx_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -71,10 +71,17 @@ def markets():
     return {"EURUSD": pair, "BTCUSD": minutes(coin, 20000.0, 1), "ETHUSD": minutes(coin, 1500.0, 2), "AAPL": minutes(share, 200.0, 3), "SPY": minutes(share, 500.0, 4)}
 
 
-def crossing(m, hour, short=True):
+def in_india(m):
+    """New York's session at India's hours, 9:15 to 15:30; the moments in the world"""
+    there = pd.to_datetime(m["time"], unit="s", utc=True).tz_convert("America/New_York").tz_localize(None)
+    keep = np.asarray(there.hour * 60 + there.minute) < 570 + 375
+    return {k: v[keep] for k, v in m.items()} | {"time": np.asarray((there - pd.Timedelta(hours=5, minutes=45)).astype("int64") // 10 ** (9 if there.dtype == "datetime64[ns]" else 0))[keep], "world": m["time"][keep]}
+
+
+def crossing(m, hour, short=True, anchor=0):
     """[(entry, exit, quantity, entry price, exit price)] of the crossing from START on, at the first moment that knows a closed candle"""
     t = m["time"]
-    key = t // 3600
+    key = (t - anchor) // 3600
     first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
     close = m["c"][np.r_[first[1:], len(t)] - 1]
     begin, end = pd.Timestamp(START).timestamp() + hour * 3600, pd.Timestamp(END).timestamp()
@@ -698,10 +705,143 @@ class Trader:
             time.sleep(60)
 """
 MODULES = {"a main program": {"trader.py": TRADER}}
+KITE = """import time
+from datetime import datetime, timedelta
+from kiteconnect import KiteConnect
+""" + AVERAGES + """
+kite = KiteConnect(api_key='x')
+kite.set_access_token(kite.generate_session(input('request token: '), api_secret='y')['access_token'])
+token = next(i['instrument_token'] for i in kite.instruments('NSE') if i['tradingsymbol'] == 'RELIANCE')
+assert token == 738561 and not [i for i in kite.instruments('NFO') if i['instrument_type'] in ('CE', 'PE')]
+while True:
+    now = datetime.now()
+    c = [r['close'] for r in kite.historical_data(token, now - timedelta(days=12), now, '60minute')][:-1]
+    want = want_of(c)
+    if want != side:
+        n = kite.place_order(variety=kite.VARIETY_REGULAR, exchange=kite.EXCHANGE_NSE, tradingsymbol='RELIANCE', transaction_type=kite.TRANSACTION_TYPE_BUY if want > 0 else kite.TRANSACTION_TYPE_SELL,
+                             quantity=20 if side else 10, product=kite.PRODUCT_NRML, order_type=kite.ORDER_TYPE_MARKET)
+        assert kite.order_history(n)[-1]['status'] == 'COMPLETE' and kite.positions()['net'][0]['quantity'] == 10 * want
+        side = want
+    time.sleep(1)
+"""
+KITE_TICKS = """from datetime import datetime, timedelta
+from kiteconnect import KiteConnect, KiteTicker
+""" + AVERAGES + """
+kite = KiteConnect(api_key='x', access_token='y')
+
+def on_ticks(ws, ticks):
+    global side
+    now = datetime.now()
+    assert ticks[0]['instrument_token'] == 738561 and ticks[0]['last_price'] == kite.ltp('NSE:RELIANCE')['NSE:RELIANCE']['last_price']
+    want = want_of([r['close'] for r in kite.historical_data(738561, (now - timedelta(days=12)).strftime('%Y-%m-%d'), now.strftime('%Y-%m-%d'), 'hour')][:-1])
+    if want != side:
+        kite.place_order('regular', 'NSE', 'RELIANCE', 'BUY' if want > 0 else 'SELL', 20 if side else 10, 'NRML', 'MARKET')
+        side = want
+
+def on_connect(ws, response):
+    ws.subscribe([738561])
+    ws.set_mode(ws.MODE_FULL, [738561])
+
+kws = KiteTicker('x', 'y')
+kws.on_ticks = on_ticks
+kws.on_connect = on_connect
+kws.connect()
+"""
+KITE_ADDRESS = """import requests, time
+import pandas as pd
+from datetime import datetime, timedelta
+""" + AVERAGES + """
+head = {'Authorization': 'token x:y'}
+lines = pd.read_csv('https://api.kite.trade/instruments/NSE')
+token = lines[lines.tradingsymbol == 'RELIANCE'].instrument_token.values[0]
+while True:
+    now = datetime.now()
+    rows = requests.get(f'https://api.kite.trade/instruments/historical/{token}/60minute', headers=head, params={'from': str(now - timedelta(days=12))[:19], 'to': str(now)[:19]}).json()['data']['candles']
+    want = want_of([r[4] for r in rows][:-1])
+    if want != side:
+        requests.post('https://api.kite.trade/orders/regular', headers=head, data={'exchange': 'NSE', 'tradingsymbol': 'RELIANCE', 'transaction_type': 'BUY' if want > 0 else 'SELL', 'quantity': 20 if side else 10, 'product': 'NRML', 'order_type': 'MARKET'})
+        side = want
+    time.sleep(1)
+"""
+DHAN = """import time
+import yfinance as yf
+from datetime import datetime, timedelta
+from dhanhq import DhanContext, dhanhq
+""" + AVERAGES + """
+dhan = dhanhq(DhanContext('1000000001', 'token'))
+while True:
+    now = datetime.now()
+    d = dhan.intraday_minute_data('2885', dhan.NSE, 'EQUITY', (now - timedelta(days=12)).strftime('%Y-%m-%d'), now.strftime('%Y-%m-%d'), 60)['data']
+    same = yf.download('RELIANCE.NS', period='1mo', interval='60m', progress=False)
+    assert same.index[-1].timestamp() == d['timestamp'][-1] and datetime.fromtimestamp(d['timestamp'][-1]).minute == 15
+    want = want_of(list(same['Close'])[:-1])
+    if want != side:
+        n = dhan.place_order(security_id='2885', exchange_segment=dhan.NSE, transaction_type=dhan.BUY if want > 0 else dhan.SELL, quantity=20 if side else 10, order_type=dhan.MARKET, product_type=dhan.MARGIN, price=0)['data']['orderId']
+        assert dhan.get_order_by_id(n)['data'][0]['orderStatus'] == 'TRADED' and dhan.get_positions()['data'][0]['netQty'] == 10 * want
+        side = want
+    time.sleep(1)
+"""
+ANGEL = """import time, pyotp
+from datetime import datetime, timedelta
+from SmartApi import SmartConnect
+""" + AVERAGES + """
+api = SmartConnect(api_key='x')
+if not api.generateSession('A1', '1234', pyotp.TOTP('ABCD').now())['status']:
+    raise SystemExit('no session')
+while True:
+    now = datetime.now()
+    rows = api.getCandleData({'exchange': 'NSE', 'symboltoken': '2885', 'interval': 'ONE_HOUR', 'fromdate': (now - timedelta(days=12)).strftime('%Y-%m-%d %H:%M'), 'todate': now.strftime('%Y-%m-%d %H:%M')})['data']
+    want = want_of([r[4] for r in rows][:-1])
+    if want != side:
+        n = api.placeOrder({'variety': 'NORMAL', 'tradingsymbol': 'RELIANCE-EQ', 'symboltoken': '2885', 'transactiontype': 'BUY' if want > 0 else 'SELL', 'exchange': 'NSE', 'ordertype': 'MARKET', 'producttype': 'CARRYFORWARD', 'duration': 'DAY', 'price': '0',
+                            'squareoff': '0', 'stoploss': '0', 'quantity': str(20 if side else 10)})
+        assert next(o for o in api.orderBook()['data'] if o['orderid'] == n)['status'] == 'complete' and api.position()['data'][0]['netqty'] == str(10 * want)
+        side = want
+    time.sleep(1)
+"""
+FYERS = """import time
+from datetime import datetime, timedelta
+from fyers_apiv3 import fyersModel
+from fyers_apiv3.FyersWebsocket import data_ws
+""" + AVERAGES + """
+fyers = fyersModel.FyersModel(client_id='x-100', token='y', is_async=False, log_path='')
+
+def on_message(message):
+    global side
+    now = datetime.now()
+    rows = fyers.history({'symbol': 'NSE:RELIANCE-EQ', 'resolution': '60', 'date_format': '1', 'range_from': (now - timedelta(days=12)).strftime('%Y-%m-%d'), 'range_to': now.strftime('%Y-%m-%d'), 'cont_flag': '1'})['candles']
+    assert message['ltp'] == fyers.quotes({'symbols': 'NSE:RELIANCE-EQ'})['d'][0]['v']['lp']
+    want = want_of([r[4] for r in rows][:-1])
+    if want != side:
+        said = fyers.place_order({'symbol': 'NSE:RELIANCE-EQ', 'qty': 20 if side else 10, 'type': 2, 'side': want, 'productType': 'MARGIN', 'limitPrice': 0, 'stopPrice': 0, 'validity': 'DAY', 'disclosedQty': 0, 'offlineOrder': False})
+        assert said['s'] == 'ok' and fyers.positions()['netPositions'][0]['netQty'] == 10 * want
+        side = want
+
+socket = data_ws.FyersDataSocket(access_token='x:y', on_connect=lambda: socket.subscribe(['NSE:RELIANCE-EQ']), on_message=on_message)
+socket.connect()
+while True:
+    time.sleep(60)
+"""
+ALGO = """import time
+from datetime import datetime, timedelta
+from openalgo import api
+""" + AVERAGES + """
+client = api(api_key='x', host='http://127.0.0.1:5000')
+while True:
+    now = datetime.now()
+    d = client.history(symbol='RELIANCE', exchange='NSE', interval='1h', start_date=(now - timedelta(days=12)).strftime('%Y-%m-%d'), end_date=now.strftime('%Y-%m-%d'))
+    want = want_of(list(d['close'])[:-1])
+    if want != side:
+        client.placesmartorder(strategy='s', symbol='RELIANCE', action='BUY' if want > 0 else 'SELL', exchange='NSE', price_type='MARKET', product='NRML', quantity=10, position_size=10 * want)
+        side = want
+    time.sleep(1)
+"""
+INDIA = {"kiteconnect": KITE, "KiteTicker": KITE_TICKS, "Kite's address": KITE_ADDRESS, "dhanhq": DHAN, "SmartApi": ANGEL, "fyers_apiv3": FYERS, "openalgo": ALGO}
 PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
-            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING}
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
+            **INDIA}
 
 
 def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):
@@ -784,6 +924,7 @@ def orders():
     hyper()
     okx()
     coins()
+    india()
     yahoo()
 
 
@@ -914,6 +1055,50 @@ def yahoo():
     check("yfinance with several tickers", list(two["Close"].columns) == ["BTC-USD", "^VIX"] and two["Close"]["^VIX"].isna().all() and two["Close"]["BTC-USD"].iloc[-1] == last, str(two.tail(2)))
 
 
+def india():
+    """India's brokers: the moved session, single orders, the names"""
+    days = [ex.session((pd.Timestamp("2025-03-05") + pd.Timedelta(days=k)).date()) for k in range(9)]       # New York's summer time begins on the 9th
+    t = np.concatenate([np.arange(int(s[0]), int(s[1]), 60) for s in days if s])
+    px = 100.0 + np.arange(len(t)) * 0.01
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("XOM", "US500", "SPOTCRUDE"):
+            np.savez(Path(tmp) / f"{name}_1m.npz", time=t, o=px, h=px + 0.005, l=px - 0.005, c=px, v=np.ones(len(t)))
+        a = ex.Account([tmp], int(pd.Timestamp("2025-03-05").timestamp()), int(pd.Timestamp("2025-03-14").timestamp()), 1_000_000.0, False, 5.0)
+        a.make, a.zone, a.aliases = india_names.SessionMarket, "Asia/Kolkata", india_names.Names(a)
+        given = india_names.modules(a, lambda *x: a.now)
+        kite, m, nifty, oil = given["kiteconnect"].KiteConnect("x"), a.market("RELIANCE"), a.market("NSE:NIFTY 50"), a.market("CRUDEOIL25MARFUT")
+        clock = pd.to_datetime(m.t, unit="s", utc=True).tz_convert("Asia/Kolkata")
+        starts = [pd.Timestamp(m.real(int(x)), unit="s", tz="UTC").tz_convert("America/New_York").strftime("%m-%d %H:%M") for x in m.t[::375]]
+        check("India's session", m.name == "XOM" and set(clock[::375].strftime("%H:%M")) == {"09:15"} and set(clock[374::375].strftime("%H:%M")) == {"15:29"} and starts == [f"03-{d:02} 09:30" for d in (5, 6, 7, 10, 11, 12, 13)], f"{starts}")
+        check("an index in its points, oil at its hours", (nifty.name, nifty.unit, oil.name) == ("US500", 4.0, "SPOTCRUDE") and nifty.o[0] == 400.0 and (oil.t == t[t % 86400 < 64800]).all(), f"{nifty.o[:3]} {oil.t[:3]}")
+        names = [india_names.Core.symbol(n) for n in ("NSE:INFY", "408065", 1594, "^NSEBANK", "99926000", "NSE:NIFTY50-INDEX", "NIFTY25MARFUT", "NIFTY2531322500CE", "BANKNIFTY27MAR2551000PE", "SBIN.NS", "M&M-EQ")]
+        check("India's names", names == ["INFY", "INFY", "INFY", "NIFTY BANK", "NIFTY 50", "NIFTY 50", "NIFTY25MARFUT", None, None, "SBIN", "M&M"], str(names))
+        at = lambda day, clock: a.advance(pd.Timestamp(f"2025-03-{day:02} {clock}", tz="Asia/Kolkata").timestamp())       # noqa: E731
+        at(5, "09:20")
+        bought = kite.place_order("regular", "NSE", "RELIANCE", "BUY", 10, "MIS", "MARKET")
+        stop = kite.place_order("regular", "NSE", "RELIANCE", "SELL", 10, "MIS", "SL-M", trigger_price=99.0)
+        beyond = kite.place_order("regular", "NSE", "RELIANCE", "SELL", 10, "MIS", "SL-M", trigger_price=200.0)
+        short = kite.place_order("regular", "NSE", "RELIANCE", "SELL", 15, "CNC", "MARKET")
+        states = [kite.order_history(n)[-1]["status"] for n in (bought, stop, beyond, short)]
+        check("Kite's states", states == ["COMPLETE", "TRIGGER PENDING", "REJECTED", "REJECTED"] and [o["order_id"] for o in kite.orders()] == [bought, stop, beyond, short], f"{states}")
+        try:
+            kite.place_order("regular", "NFO", "NIFTY25MAR22500CE", "BUY", 75, "NRML", "MARKET")
+            check("an option is refused", False)
+        except given["kiteconnect.exceptions"].InputException as e:
+            check("an option is refused", e.code == 400)
+        kite.modify_order("regular", stop, trigger_price=99.5)
+        at(5, "15:25")
+        done = pd.Timestamp(a.fills[-1][1], unit="s", tz="UTC").tz_convert("Asia/Kolkata").strftime("%H:%M")
+        check("the broker closes at 15:20", done == "15:20" and a.held(m) == 0 and kite.positions()["day"][0]["quantity"] == 0 and kite.orders()[1]["trigger_price"] == 99.5, f"{done} {a.held(m)} {kite.orders()[1]}")
+        kite.place_order("regular", "NSE", "RELIANCE", "BUY", 7, "CNC", "MARKET")
+        first = len(kite.positions()["net"]), len(kite.holdings())
+        at(6, "10:00")
+        later = len(kite.positions()["net"]), kite.holdings()[0]["quantity"]
+        day = kite.historical_data(738561, "2025-03-05", "2025-03-06", "day")
+        check("bought for delivery, held the next day", (first, later) == ((1, 0), (0, 7)), f"{first} {later}")
+        check("Kite's days", [str(r["date"]) for r in day] == ["2025-03-05 00:00:00+05:30", "2025-03-06 00:00:00+05:30"] and day[1]["open"] == round(float(m.o[375]), 2) and kite.quote("NSE:RELIANCE")["NSE:RELIANCE"]["ohlc"]["close"] == day[0]["close"], str(day))
+
+
 def coins():
     """BitMEX, KuCoin and Kraken: single orders"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -998,6 +1183,9 @@ def main():
         with ThreadPoolExecutor(6) as pool:
             got = dict(pool.map(run, [(folder, bars, n, t) for n, t in PROGRAMS.items()]))
     coin, share, bought, pair = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15), crossing(m["BTCUSD"], 10, short=False), crossing(m["EURUSD"], 10)
+    moved = in_india(m["AAPL"])
+    world = dict(zip(moved["time"].tolist(), moved["world"].tolist()))
+    indian = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 3 + 46 / 60, anchor=2700)]
     for name in PROGRAMS:
         r = (got[name].get("results") or [{}])[0]
         if name == "nothing":
@@ -1009,7 +1197,7 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
-        want, many = (bought, 1) if won else (bought, 1) if name == "kucoin-python" else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (indian, 10) if name in INDIA else (bought, 1) if won else (bought, 1) if name == "kucoin-python" else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 120 if name == "ibapi" else 0        # its answers and its fills come a minute later each
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))

@@ -45,7 +45,6 @@ from . import binance_names, exchange as ex, standins
 
 FINE = b'{"ok": true, "result": [], "status": 200}'
 COINS = {"bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL", "ripple": "XRP", "litecoin": "LTC", "dogecoin": "DOGE", "polkadot": "DOT", "avalanche-2": "AVAX", "bitcoin-cash": "BCH", "binancecoin": "BNB", "cardano": "ADA", "chainlink": "LINK"}
-NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
 SPANS = {"d": 86400, "wk": 604800, "mo": 2592000, "y": 31536000, "h": 3600, "m": 60}
 
 
@@ -68,7 +67,7 @@ def yahoo_package(prices) -> dict:
 
     def moment(value):
         t = pd.Timestamp(value, unit="s") if isinstance(value, (int, float)) else pd.Timestamp(value)
-        return (t.tz_localize("America/New_York") if t.tzinfo is None else t).timestamp()
+        return (t.tz_localize(prices.account.zone) if t.tzinfo is None else t).timestamp()
 
     def frame(ticker, start=None, end=None, interval="1d", period=None):
         n = re.fullmatch(r"(\d+)(\w+)", str(interval or "1d"))
@@ -80,7 +79,7 @@ def yahoo_package(prices) -> dict:
         if known is not None and not (str(ticker) in prices.account.substituted and re.match(r"\^|DX-Y", name)):
             _, rows = prices.candles(str(ticker), seconds, None, since, min(moment(end), now) if end is not None else None)
         if start is None and reach and reach[2] == "d" and seconds < 86400 and len(rows):       # so many days with trading
-            day = (rows[:, 0] - 5 * 3600) // 86400
+            day = (rows[:, 0] + (-18000 if prices.account.zone == "America/New_York" else 19800)) // 86400
             rows = rows[day >= np.unique(day)[-min(int(reach[1]), len(np.unique(day)))]]
         index = pd.to_datetime(rows[:, 0].astype(np.int64), unit="s", utc=True)
         index = pd.DatetimeIndex(index.tz_localize(None).normalize() if seconds >= 86400 else index, name="Date" if seconds >= 86400 else "Datetime")
@@ -104,7 +103,7 @@ def yahoo_package(prices) -> dict:
 
         def history(self, period=None, interval="1d", start=None, end=None, *a, **k):
             d = frame(self.ticker, start, end, interval, period).drop(columns="Adj Close")
-            d.index = d.index.tz_localize("America/New_York") if d.index.tz is None else d.index.tz_convert("America/New_York")
+            d.index = d.index.tz_localize(prices.account.zone) if d.index.tz is None else d.index.tz_convert(prices.account.zone)
             return d.assign(**{"Dividends": 0.0, "Stock Splits": 0.0})
 
         @property
@@ -181,7 +180,7 @@ class Prices:
         last = float(m.price)
         price = {k: rows[:, i].tolist() for i, k in ((1, "open"), (2, "high"), (3, "low"), (4, "close"))} | {"volume": rows[:, 5].astype(np.int64).tolist()}
         meta = {"symbol": name, "currency": "USD", "regularMarketPrice": last, "chartPreviousClose": price["open"][0] if len(rows) else last, "previousClose": price["close"][-2] if len(rows) > 1 else last, "regularMarketTime": int(now),
-                "exchangeTimezoneName": "America/New_York", "gmtoffset": int(NEW_YORK.utcoffset(datetime.datetime.fromtimestamp(now, NEW_YORK).replace(tzinfo=None)).total_seconds()), "dataGranularity": q.get("interval", "1d"), "range": reach}
+                "exchangeTimezoneName": self.account.zone, "gmtoffset": int(datetime.datetime.fromtimestamp(now, zoneinfo.ZoneInfo(self.account.zone)).utcoffset().total_seconds()), "dataGranularity": q.get("interval", "1d"), "range": reach}
         return 200, {"chart": {"result": [{"meta": meta, "timestamp": rows[:, 0].astype(np.int64).tolist(), "indicators": {"quote": [price], "adjclose": [{"adjclose": price["close"]}]}}], "error": None}}
 
     def gecko(self, path, q):
@@ -209,12 +208,12 @@ class Wire:
         self.answers, self.phones = list(answers), phones
 
     def ask(self, method, url, params=None, data=None):
-        """(status, the answer's bytes or a generator of lines), None where there is no net"""
+        """(status, the answer's bytes or a generator of lines), None where there is no net; an answer in bytes is a file"""
         url, method = str(url), str(method or "GET").upper()
         for rest in self.answers:
             got = rest(method, url, said_in(params), said_in(data))
             if got is not None:
-                return got[0], got[1] if hasattr(got[1], "__next__") else json.dumps(got[1]).encode()
+                return got[0], got[1] if hasattr(got[1], "__next__") or isinstance(got[1], bytes) else json.dumps(got[1]).encode()
         return (200, FINE) if self.phones.search(url) or MESSENGERS.search(url) or method == "POST" and not re.match("https?://", url) else None       # a webhook of the author's own settings
 
 
