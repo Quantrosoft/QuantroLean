@@ -49,6 +49,7 @@ import json
 import os
 import re
 import secrets
+import smtplib
 import ssl
 import sys
 import time
@@ -65,7 +66,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, quiet, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
@@ -165,6 +166,8 @@ KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens
 KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
+READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
+
 
 class Asked(dict):
     """[KEY-FILES] what stands in a file with keys: a name for each question"""
@@ -188,7 +191,8 @@ FOLDER = re.compile(r"""(?:chdir[(]|^[ \t]*\w*(?:dir|folder|cwd|home)\w*[ \t]*=)
 def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
-    for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)] + dot):
+    for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)]
+                              + [m[1] for t in texts for m in READ_FILE.finditer(t) if re.search(r"(?i)api|key|secret|access|token|login", m[2]) and not re.search(re.escape(m[1]) + r"""["']\s*,\s*["'][wax]""", t)] + dot):
         kind = name.rsplit(".", 1)[-1].lower()
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
         body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "demo\n" * 6)
@@ -376,6 +380,7 @@ class Run(host.Run):
         a.now = self.clock.now
         if fine:
             self.clock.last = a.last_seconds
+        smtplib.SMTP = smtplib.SMTP_SSL = lambda *a, **k: quiet.Quiet('smtplib.SMTP')      # a mail is told to nobody
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
             out |= client.modules(a, self.clock.ask)

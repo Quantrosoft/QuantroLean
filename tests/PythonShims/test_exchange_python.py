@@ -331,9 +331,14 @@ while True:
     app.done.wait()
     time.sleep(1)
 """
-UPBIT = """import time, pyupbit
+UPBIT = """import smtplib, time, pyupbit
 """ + AVERAGES + """
-upbit = pyupbit.Upbit('access', 'secret')
+with open('upbit.txt') as f:
+    access, secret = [line.strip() for line in f.readlines()[:2]]
+upbit = pyupbit.Upbit(access, secret)
+with smtplib.SMTP_SSL('smtp.example.com', 465) as mail:
+    mail.login('me', 'word')
+    mail.sendmail('me', 'you', 'started')
 while True:
     want = max(want_of(list(pyupbit.get_ohlcv('KRW-BTC', interval='minute60', count=30)['close'])[:-1]), 0)
     if want != side:

@@ -603,7 +603,7 @@ def modules(account: ex.Account, ask) -> dict:
         module(f"okx.{old}_api", **{name + "API": Client, new + "API": Client})
         for word in (name + "API", new + "API"):
             setattr(out["okx"], word, Client)
-    for path in ("FDBroker_api", "Broker_api", "Rfq_api", "TradingBot_api", "SprdApi_api", "Finance", "Finance.Savings", "Finance.StakingDefi", "Finance.EthStaking", "Finance.FlexibleLoan", "AlgoTrade", "exceptions"):       # their class by any name
+    for path in ("FDBroker_api", "Broker_api", "Rfq_api", "TradingBot_api", "SprdApi_api", "Finance_api", "NDBroker_api", "Grid_api", "Finance", "Finance.Savings", "Finance.StakingDefi", "Finance.EthStaking", "Finance.FlexibleLoan", "AlgoTrade", "exceptions"):       # their class by any name
         module("okx." + path).__getattr__ = any_client
     names = ("Account", "Market", "Public", "Trade", "Asset", "Funding", "Status", "SubAccount", "Convert", "Finance", "Grid", "CopyTrading")
     module("okx.api", **{n: Client for n in names})

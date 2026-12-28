@@ -1189,7 +1189,7 @@ def modules(account: ex.Account, ask) -> dict:
     module("alpaca.data.enums", more=Quiet, **DATA_ENUMS)
     module("alpaca.data.requests", more=one, **DATA_REQUESTS, **frames)
     for p in ("historical", "historical.stock", "historical.crypto", "historical.option", "historical.news", "historical.screener", "historical.corporate_actions"):
-        module("alpaca.data." + p, **data)
+        module("alpaca.data." + p, **data, **DATA_REQUESTS)
     for p in ("live", "live.stock", "live.crypto", "live.news", "live.option", "live.websocket"):
         module("alpaca.data." + p, **live, DataStream=NewStream)
     for p in ("models", "models.bars", "models.quotes", "models.trades", "models.base", "models.snapshots"):
