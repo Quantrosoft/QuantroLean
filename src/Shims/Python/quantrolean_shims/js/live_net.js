@@ -190,7 +190,7 @@ function http(secure) {
     return Object.assign(e, { write(x) { body += x; return true; }, end(x) { if (typeof x === 'string' || Buffer.isBuffer(x)) body += x; world.soon(go); return e; }, setTimeout() { return e; }, setHeader() {}, abort() {}, destroy() {}, setNoDelay() {}, flushHeaders() {} });
   };
   class Server extends EventEmitter { listen(...a) { const cb = a.find(x => typeof x === 'function'); if (cb) world.soon(cb); return this; } close(cb) { if (cb) world.soon(cb); return this; } address() { return { port: 3000, address: '0.0.0.0' }; } setTimeout() {} unref() { return this; } }
-  return { request: ask, get: (a, b, c) => { const e = ask(a, b, c); e.end(); return e; }, Agent: class { constructor() {} destroy() {} }, globalAgent: {}, Server: new Proxy(Server, { apply: () => new Server() }), createServer: () => new Server(), STATUS_CODES: REASONS, METHODS: ['GET', 'POST'] };
+  return { request: ask, get: (a, b, c) => { const e = ask(a, b, c); e.end(); return e; }, Agent: class { constructor() {} destroy() {} }, globalAgent: {}, Server: new Proxy(Server, { apply: () => new Server() }), createServer: (...a) => world.server(a.find(f => typeof f === 'function')), STATUS_CODES: REASONS, METHODS: ['GET', 'POST'] };
 }
 world.packs.http = () => http(false); world.packs.https = () => http(true); world.packs.http2 = () => world.silence('http2');
 world.packs['follow-redirects'] = () => ({ http: http(false), https: http(true) });

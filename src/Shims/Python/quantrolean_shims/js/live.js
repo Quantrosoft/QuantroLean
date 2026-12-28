@@ -76,6 +76,7 @@ const host = {
     return a.r;
   },
   mail: [],
+  isExit: e => e instanceof Exit,
   lacks(name) { if (!host.missing.has(name)) { host.missing.add(name); host.call('lacks', name); } },
   print(text) { if (printedAll < 1e6) { printed += text + '\n'; printedAll += text.length; } if (printed.length > 20000) host.call('now'); },
   leave() { process.exit(0); },      // what is worth telling was told before: 'end' and 'error'
@@ -303,12 +304,12 @@ async function dynamic(what, from) {
 }
 
 function fresh() {      // a new process: nothing of an earlier start is left but the disk
-  loaded = {}; esm = {}; timers = []; immediates = []; host.sockets.clear(); host.mail = []; host.main = null; host.exited = host.crashed = false;
+  loaded = {}; esm = {}; timers = []; immediates = []; host.sockets.clear(); host.mail = []; host.main = null; host.serving = false; host.exited = host.crashed = false;
   host.context = vm.createContext({});
   host.parse = vm.runInContext('JSON.parse', host.context);
   const part = name => vm.runInContext(`(${fs.readFileSync(path.join(HERE, name), 'utf8').replace(/^[^]*?'use strict';/, '')}\n)`, host.context, { filename: name });
   host.world = part('live_world.js')(host);
-  for (const name of ['live_net.js', 'live_packages.js', 'live_clients.js']) part(name)(host, host.world);
+  for (const name of ['live_net.js', 'live_packages.js', 'live_web.js', 'live_clients.js']) part(name)(host, host.world);
 }
 
 // [HOST-FUNCTION] what the host lends the context has the host's own Function behind it (x.constructor.constructor): it builds nothing. No socket opens.
@@ -337,7 +338,7 @@ process.on('uncaughtException', e => { if (!(e instanceof Exit)) { host.error(e,
       break;
     }
     await loop();
-    ended = { crashed: !!host.crashed, exited: host.exited, placeholders: [...host.placeholders], missing: [...host.missing] };
+    ended = { crashed: !!host.crashed, exited: host.exited, placeholders: [...host.placeholders], missing: [...host.missing], serving: host.serving };
     if (!host.call('end', ended)) host.leave();
   }
 })();

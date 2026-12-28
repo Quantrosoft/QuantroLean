@@ -34,7 +34,7 @@ const world = { packs: {}, quiet: new Set() };
 const QUIET = Symbol('quiet'), SHOWN = Symbol.for('nodejs.util.inspect.custom');
 function quiet(name) {
   const f = function () {};
-  const p = new Proxy(f, {
+  const all = {
     get(o, k) {
       if (k === QUIET) return true;
       if (k === 'then' || k === 'toJSON' || k === '__esModule') return undefined;
@@ -48,12 +48,15 @@ function quiet(name) {
       if (k === 'length' || k === 'size') return 0;
       if (k === 'default') return p;
       if (k === 'on' || k === 'once' || k === 'addListener') return (what, cb) => { if (/^(connect|connected|ready|open|listening)$/.test(what) && typeof cb === 'function') world.soon(cb); return p; };       // it is there, and no more is heard of it
-      if (k === 'catch') return () => p;
+      if (k === 'catch') return () => q;
+      if (k === 'finally') return cb => { if (typeof cb === 'function') world.soon(cb); return q; };
+      if (k === 'listen') return (...a) => { const cb = a.find(x => typeof x === 'function'); if (cb) world.soon(cb); return q; };
       return k in o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : p;
     },
-    apply: (o, self, args) => { const cb = args[args.length - 1]; if (typeof cb === 'function' && /^function\s*\w*\s*\(\s*(e|er|err|error|_)\b|^\(?\s*(e|er|err|error|_)\b/.test(String(cb))) world.soon(() => cb(null, p)); return p; },
+    apply: (o, self, args) => { const cb = args[args.length - 1]; if (typeof cb === 'function' && /^function\s*\w*\s*\(\s*(e|er|err|error|_)\b|^\(?\s*(e|er|err|error|_)\b/.test(String(cb))) world.soon(() => cb(null, p, p)); return q; },
     construct: () => p, set: (o, k, v) => { try { o[k] = v; } catch { /* a name of a function */ } return true; }, has: (o, k) => k !== QUIET ? k in o : true,
-  });
+  };
+  const p = new Proxy(f, all), q = new Proxy(f, { ...all, get: (o, k) => k === 'then' ? (done, fail) => Promise.resolve(p).then(done, fail) : all.get(o, k) });      // what a call gives can be waited for
   return p;
 }
 world.isQuiet = x => { try { return (typeof x === 'function' || typeof x === 'object' && x !== null) && x[QUIET] === true; } catch { return false; } };

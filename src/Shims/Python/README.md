@@ -306,6 +306,9 @@ as above. `js/live.js` is its machine:
   that names it [UNKNOWN-PACKAGE].
 - A settings module or a value of the environment that is not in the repository answers a question for a key, a market or an amount with one of ours
   [ASKED] [ASKED-ENV]; a switch that holds orders back is off [LIVE-SWITCH].
+- A program with a page of its own (express, fastify, koa, `http`) opens no port, and one that listens to a chat (Telegram, socket.io) hears nobody: `js/live_web.js`
+  makes the requests or gives the commands that start the bot, once each - never one that stops, tests, resets or simulates - and the result lists them with
+  their status (`requests`) [WEB-PROGRAMS]. What a request must bring is answered by its name; the page's own login lets it through.
 - A program that ends after one look at the market is started again for each new bar and finds what it wrote to its disk [RUN-AGAIN].
 
 Test: `tests/PythonShims/test_exchange_js.py`.

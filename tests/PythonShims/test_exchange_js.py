@@ -264,6 +264,42 @@ ONE_LOOK = "const ccxt = require('ccxt'); const fs = require('fs');" + RULE + ""
   process.exit(0);
 })();
 """
+BEHIND = "const ccxt = require('ccxt');" + RULE + """
+const exchange = new ccxt.binance({ options: { defaultType: 'future' } });
+async function look(symbol) {
+  const rows = await exchange.fetchOHLCV(symbol, '1h', undefined, 30);
+  const want = wantOf(rows.slice(0, -1).map(r => r[4]));
+  if (want === side) return;
+  const n = side === 0 ? 1 : 2;
+  side = want;
+  await exchange.createOrder(symbol, 'market', want > 0 ? 'buy' : 'sell', n);
+}
+const begin = symbol => { look(symbol); return setInterval(() => look(symbol).catch(console.error), 60000); };
+"""
+PAGE = "const express = require('express'), jwt = require('jsonwebtoken');" + BEHIND + """
+const app = express(), api = express.Router();      // nothing happens until somebody presses the button of the page
+let timer = null, listens = false;
+const requireAuth = (req, res, next) => { try { req.user = jwt.verify(req.headers.authorization.split(' ')[1], 'secret'); next(); } catch (e) { res.status(401).json({ error: 'Unauthorized' }); } };
+app.use(express.json());
+app.use((req, res, next) => { req.seen = true; next(); });
+api.post('/stop', (req, res) => { clearInterval(timer); res.json({ ok: true }); });
+api.post('/backtest/start', (req, res) => { throw new Error('nobody asked for a test'); });
+api.post('/bot/start', async (req, res) => {
+  const { symbol } = req.body;
+  if (!symbol || !req.seen || !listens || timer) return res.status(400).json({ error: 'symbol' });
+  timer = begin(symbol.includes('/') ? symbol : symbol.replace('USDT', '/USDT'));
+  res.json({ started: true });
+});
+app.use('/api', requireAuth, api);
+app.get('/', (req, res) => res.send('page'));
+app.listen(process.env.PORT || 3000, () => { listens = true; console.log('listening'); });
+"""
+CHAT = "const TelegramBot = require('node-telegram-bot-api');" + BEHIND + """
+const bot = new TelegramBot(process.env.TELEGRAM_TOKEN, { polling: true });
+let timer = null;
+bot.onText(/\\/stop/, () => { clearInterval(timer); });
+bot.onText(/\\/start_trading(?:@\\w+)?/, async msg => { if (timer) return; timer = begin('BTC/USDT'); await bot.sendMessage(msg.chat.id, 'started'); });
+"""
 # a repository: TypeScript with names from tsconfig, settings from the environment through zod, switches that hold orders back, a package nobody knows
 REPOSITORY = {
     "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", /* names */ "paths": { "@core/*": ["src/core/*"], }, } }',
@@ -324,7 +360,7 @@ fetch('https://example.com').then(() => { tried.net = 'yes'; }, () => { tried.ne
 """
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "other packages": OTHERS, "a repository": REPOSITORY, "walls": WALLS, "nothing": NOTHING}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "a page": PAGE, "a chat": CHAT, "other packages": OTHERS, "a repository": REPOSITORY, "walls": WALLS, "nothing": NOTHING}
 ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
 
 
@@ -381,15 +417,17 @@ def main():
             check("a wallet, a stream, Yahoo's days", got[name]["said"].strip() == "fine" and r.get("trades") == 1, told)
             continue
         hourly = coin
-        if name in ("@binance/connector", "gdax", "one look"):        # cron's first look is a minute after the start; a program started for each new candle comes five seconds after it
+        if name in ("@binance/connector", "gdax", "one look", "a page", "a chat"):        # cron's first look is a minute after the start, and so is a visitor's; a program started for each new candle comes five seconds after it
             cron, at = name != "one look", dict(zip(m["BTCUSD"]["time"].tolist(), m["BTCUSD"]["o"].tolist()))
-            hourly = [(a + 60 * ((k == 0) == cron), b + 60 * (not cron), s, 0, 0) for k, (a, b, s, *_) in enumerate(bought if cron else coin)]
+            hourly = [(a + 60 * ((k == 0) == cron), b + 60 * (not cron), s, 0, 0) for k, (a, b, s, *_) in enumerate(bought if name in ("@binance/connector", "gdax") else coin)]
             hourly = [(a, b, s, at[a], at[b]) for a, b, s, *_ in hourly]
         want, many = (indian, 10) if name == "kiteconnect" else (share, 10) if name == "alpaca" else (hourly, 0.1) if name in ("@binance/connector", "gdax") else (hourly, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         same = len(have) == len(want) and all(a[:3] == b[:3] and abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6 for a, b in zip(have, want))
         gross = sum((b[4] - b[3]) * b[2] * many for b in want)
         check(f"{name}: {len(want)} trades", same and abs(r["net"] - gross) < 1e-3, f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {told}")
+        if name in ("a page", "a chat"):
+            check(f"{name}: only the start is asked for", got[name].get("requests") == [["POST", "/api/bot/start", 200] if name == "a page" else ["CHAT", "/start_trading", 200]], told)
         if name == "a repository":
             check("a package nobody knows is named", got[name]["missing_modules"] == ["figlet-of-nobody"], told)
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")

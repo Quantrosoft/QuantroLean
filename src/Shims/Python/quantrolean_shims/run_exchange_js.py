@@ -390,6 +390,12 @@ class Run(live.Run):
         self.errors[key] = self.errors.get(key, 0) + 1
         self.out.setdefault("main_error", d)
 
+    def on_request(self, entry):
+        """[WEB-PROGRAMS] [method, path, status] of what was asked of the program itself"""
+        kept = self.out.setdefault("requests", [])
+        if len(kept) < 20:
+            kept.append(entry)
+
     def on_end(self, info):
         """[RUN-AGAIN] True: once more"""
         self.runs += 1
@@ -398,7 +404,7 @@ class Run(live.Run):
         self.finder.used = info.get("placeholders") or []
         self.failed = self.failed + 1 if info.get("crashed") else 0
         a, clock = self.account, self.clock
-        if not a.asked or self.failed >= 25 or clock.now >= clock.end:
+        if info.get("serving") or not a.asked or self.failed >= 25 or clock.now >= clock.end:
             return False
         s = max(min(s for _, s in a.asked), 60)
         self.out["again_every"] = s

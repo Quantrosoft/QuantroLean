@@ -262,6 +262,8 @@ class Account:
         self.text = ""             # the program
         self.aliases: dict = {}     # what a client calls the markets that go by another name here
         self.markets: dict = {}
+        self.shelf: dict = {}       # markets only looked at: their rules, no part of the run
+        self.listed: set = set()    # the names they were looked at under
         self.substituted: dict = {}
         self.positions: dict = {}
         self.orders: dict = {}
@@ -281,6 +283,7 @@ class Account:
             return None
         if name not in self.names:
             self.names[name] = self._find(name)
+        self.listed.discard(name)
         key = self.names[name]
         if key not in self.markets:
             try:
@@ -294,6 +297,23 @@ class Account:
             m.to(self.now)
             m.done = m.i + m.over
         return self.markets[key]
+
+    def look(self, name) -> Market:
+        """the market behind a name for its rules and its price: a list of all markets uses none of them"""
+        name = str(name)
+        new = name not in self.names or name in self.listed
+        have, self.markets = self.markets, {**self.shelf, **self.markets}
+        try:
+            m = self.market(name)
+        finally:
+            self.markets = have
+        if new:
+            self.listed.add(name)
+        key = self.names[name]
+        if key not in have:
+            self.shelf[key] = m
+            m.to(self.now)
+        return m
 
     def _find(self, name: str) -> str:
         if self.aliases.get(name.upper()) in self.available:

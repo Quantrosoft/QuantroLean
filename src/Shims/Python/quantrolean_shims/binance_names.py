@@ -230,17 +230,16 @@ class Core:
 
     def named(self) -> set:
         """the pairs the program's text names: they are listed, whatever coin stands for them"""
-        return set(list(dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:USDT|USDC|BUSD)\b", self.account.text)))[:60])
+        have = getattr(self.account, "named", None)        # (length of the text, its names): a text of megabytes is read once
+        if have is None or have[0] != len(self.account.text):
+            have = self.account.named = (len(self.account.text), set(list(dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:USDT|USDC|BUSD)\b", self.account.text)))[:60]))
+        return have[1]
 
     def info(self, symbol) -> dict:
         name = self.name(symbol)
         base = re.sub(r"(USDT|USDC|BUSD|FDUSD|TUSD|USD|EUR|BTC|ETH|BNB)$", "", name) or name
-        have, self.account.markets = self.account.markets, dict(self.account.markets)       # looking at a market's rules is not using it
-        try:
-            m = self.account.market(name)
-            tick, step = m.tick, m.step
-        finally:
-            self.account.markets = have
+        m = self.account.look(name)
+        tick, step = m.tick, m.step
         digits = lambda x: max(-int(np.floor(np.log10(x) + 1e-9)), 0)        # noqa: E731
         return {"symbol": name, "pair": name, "contractType": "PERPETUAL", "status": "TRADING", "baseAsset": base, "baseAssetPrecision": 8, "quoteAsset": name[len(base):] or "USDT", "marginAsset": "USDT", "quotePrecision": 8, "quoteAssetPrecision": 8, "pricePrecision": digits(tick), "quantityPrecision": digits(step),
                 "orderTypes": list(KINDS), "isSpotTradingAllowed": True, "isMarginTradingAllowed": True, "permissions": ["SPOT", "MARGIN"], "permissionSets": [["SPOT", "MARGIN"]], "ocoAllowed": True, "maintMarginPercent": "2.5", "requiredMarginPercent": "5.0",
@@ -298,7 +297,7 @@ class Core:
         self.ask(("positions", symbol))
         a, out = self.account, []
         held = {(p.name, p.bucket): p for p in a.positions.values()}
-        names = [self.name(symbol)] if symbol else list(dict.fromkeys([n for n, _ in held] + ([n for n in a.names if n.isalnum()] + self.told() if all_known else [])))
+        names = [self.name(symbol)] if symbol else list(dict.fromkeys([n for n, _ in held] + ([n for n in a.names if n.isalnum() and n not in a.listed] + self.told() if all_known else [])))
         for name in names:
             m = a.market(name)
             mine = [p for p in a.positions.values() if p.market is m]
@@ -308,7 +307,15 @@ class Core:
                 out.append({"symbol": name, "positionAmt": text(p.quantity), "entryPrice": text(p.average if q else 0.0), "breakEvenPrice": text(p.average if q else 0.0), "markPrice": text(m.price), "unRealizedProfit": text(gain), "unrealizedProfit": text(gain), "liquidationPrice": "0", "leverage": str(int(a.leverage)),
                             "maxNotionalValue": "100000000", "marginType": "cross", "isolatedMargin": "0.0", "isAutoAddMargin": "false", "positionSide": p.bucket or "BOTH", "notional": text(p.quantity * m.price), "isolated": False, "initialMargin": text(bound), "maintMargin": text(bound / 2), "positionInitialMargin": text(bound),
                             "updateTime": int(p.since * 1000)})
+        if all_known and not symbol:        # a row for each contract of the list, held or not
+            for name in [n for n in a.names if n in a.listed and n.isalnum() and n not in names]:
+                out.append(self.empty(name, a.look(name)))
         return out
+
+    def empty(self, name, m) -> dict:
+        zero = "0.00000000"
+        return {"symbol": name, "positionAmt": zero, "entryPrice": zero, "breakEvenPrice": zero, "markPrice": text(m.price), "unRealizedProfit": zero, "unrealizedProfit": zero, "liquidationPrice": "0", "leverage": str(int(self.account.leverage)),
+                "maxNotionalValue": "100000000", "marginType": "cross", "isolatedMargin": "0.0", "isAutoAddMargin": "false", "positionSide": "BOTH", "notional": zero, "isolated": False, "initialMargin": zero, "maintMargin": zero, "positionInitialMargin": zero, "updateTime": 0}
 
     def futures_account(self, **more):
         rows = self.positions()
