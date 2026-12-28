@@ -65,7 +65,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
@@ -197,6 +197,38 @@ def key_files(texts, file) -> list:
     return out
 
 
+def required_fields(texts) -> None:
+    """[KEY-FILES] pydantic's settings: what a class asks of the environment with Field(...), under its prefix or the field's alias; a switch that holds orders back is off"""
+    for body in (b for t in texts if "BaseSettings" in t for b in host.SETTINGS_CLASS.findall(t)):
+        prefix = re.search(r"""env_prefix\s*=\s*["'](\w+)["']""", body)
+        for name, kind, rest in re.findall(r"^[ \t]+(\w+)[ \t]*:[ \t]*([\w.]+)([^\n]*(?:\n(?![ \t]+\w+[ \t]*:|[ \t]+(?:def |class |@)|[^ \t\n])[^\n]*)*)", body, re.M):
+            held = kind == "bool" and host.KEPT.match(name + "=True")
+            own = re.search(r"""\b(?:validation_alias|alias|env)\s*=\s*(?:AliasChoices[(]\s*)?["'](\w+)""", rest)
+            asks = "=" not in rest or re.search(r"=\s*Field[(]\s*(?:[.]{3}|(?!default|None|True|False|[\w\"'.\[{-]+\s*[,)])(?!.*\bdefault(?:_factory)?\s*=))", rest, re.S)
+            if not asks and not (held and re.search(r"=\s*(?:Field[(]\s*(?:default\s*=\s*)?)?True", rest)):
+                continue
+            value = next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None)
+            if held:
+                value = "false"
+            elif kind in ("int", "float", "PositiveInt", "PositiveFloat", "Decimal"):
+                value = value if value and re.fullmatch(r"[0-9.]+", value) else "1"
+            elif kind == "bool":
+                value = "true"
+            elif kind == "Literal":
+                value = (re.search(r"""["'](\w+)["']""", rest) or [0, "demo"])[1]
+            elif kind.lower() in ("list", "tuple", "set", "sequence"):
+                value = json.dumps([value or "demo"])
+            for at in {(prefix[1] if prefix else "") + name, own[1] if own else name}:      # version 1 reads Field(env=...), version 2 the field's own name
+                os.environ.setdefault(at.upper(), value or "demo")
+    if any(re.search(r"^from pydantic import [^#]*?BaseSettings", t, re.M) for t in texts):      # version 1 had it there
+        try:
+            import pydantic
+            import pydantic_settings
+            pydantic.BaseSettings = pydantic_settings.BaseSettings
+        except ImportError:
+            pass
+
+
 class Environ(type(os.environ)):
     """[KEY-FILES] a key asked under a name the program puts together, f"{BOT}_API_KEY": one that no text shows"""
     texts: tuple = ()
@@ -306,6 +338,7 @@ class Run(host.Run):
         given = super().settings(file, modules)
         there = {os.path.basename(p) for p, _, _ in given}
         texts = [Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")] + list(repo_sources(modules))
+        required_fields(texts)      # first: Environ answers for names nobody set
         os.environ.__class__, Environ.texts = Environ, tuple(texts)
         for name in {n.split(" as ")[0].strip(" ()\t\r") for t in texts for line in re.findall(r"^[ \t]*from secrets import ([^\n#]+)", t, re.M) for n in line.split(",")}:      # a module of its own by the name of Python's
             if not hasattr(secrets, name) and re.search(r"key|token|secret|pass|_id$|user", name, re.I):
@@ -317,9 +350,9 @@ class Run(host.Run):
     def once(self, code, text, modules) -> dict:
         """[KEY-FILES] a program of a broker's own cloud finds its keys among its globals"""
         own = AS_GLOBAL.sub(lambda m: f"""(globals().get("{m[1]}") or "{next((v for rx, v in host.KNOWN if re.search(rx, m[1], re.I)), 'demo')}")""" + "\n" * m[0].count("\n"), text)
-        if re.search(r"request_token|auth_code", text):
-            said = builtins.input
-            builtins.input = lambda prompt="": india_names.LOGIN if re.search(r"\burl|link|redirect", str(prompt), re.I) else said(prompt)       # [WEB-LOGIN]
+        commands.install(lambda name: next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None), host.SWITCHES, any(re.search(r"^[ ]*(?:import|from) (?:[^#]*, *)?(?:click|typer)[^a-z_]", t, re.M) for t in self.texts))
+        said, back = builtins.input, re.search(r"request_token|auth_code", text)       # [WEB-LOGIN]
+        builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else commands.typed(prompt) or said(prompt)
         return super().once(code if own == text else compile(own, ARGS.file, "exec"), text, modules)
 
     def connect(self, begin) -> dict:

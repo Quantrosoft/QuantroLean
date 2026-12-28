@@ -26,6 +26,7 @@ clients' stand-ins) against figures computed here from the same minutes.
 Made-up markets of 45 days: coins that trade round the clock, shares with the sessions of the New York exchange, a currency pair with its weekends. One rule - the crossing
 of two averages of closed hourly candles - is written once for every client; each has to make the very trades this file computes. The fills of
 single orders are checked on an account of their own, in this process."""
+import importlib.util
 import json
 import subprocess
 import sys
@@ -450,6 +451,43 @@ if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/m
 with open('secure/binance_keys.json') as f:
     keys = json.load(f)
 assert keys['binance']['api_key'] == keys['apiSecret'] == open('/home/me/.binance_secret').readline().strip()""")
+COMMANDS = CCXT.replace("import ccxt, time", """import argparse, ccxt, time
+parser = argparse.ArgumentParser()
+several = parser.add_subparsers(dest='command')
+several.add_parser('backtest'), several.add_parser('status'), several.add_parser('run').add_argument('--symbol', required=True)
+args = parser.parse_args()
+if args.command != 'run' or not args.symbol or input('Type CONFIRM to go on: ') != 'CONFIRM':
+    raise SystemExit(parser.print_help())""")
+CLICK = CCXT.replace("import ccxt, time", """import ccxt, click, time
+gone = []
+@click.group()
+def cli():
+    pass
+@cli.command()
+def backtest():
+    pass
+@cli.command()
+@click.option('--symbol', required=True)
+@click.option('--live', is_flag=True)
+def trade(symbol, live):
+    click.echo(symbol)
+    gone.append(live)
+cli(standalone_mode=False)
+if gone != [True]:
+    raise SystemExit""")
+SETTINGS = CCXT.replace("import ccxt, time", """import ccxt, time
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+class Keys(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix='BOT_')
+    api_key: str = Field(..., description='a key')
+    model: str = Field(
+        default='x',
+        description='another')
+    dry_run: bool = Field(default=True)
+keys = Keys()
+if (keys.api_key, keys.model, keys.dry_run) != ('demo', 'x', False):
+    raise SystemExit(str(keys))""")
 OANDA = """import time
 import oandapyV20
 import oandapyV20.endpoints.instruments as instruments
@@ -857,6 +895,8 @@ PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python":
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
+PROGRAMS["a program with commands"] = COMMANDS
+PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}
 
 
 def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):

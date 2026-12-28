@@ -280,7 +280,8 @@ settings files); instead of a terminal stands one account of all markets with mi
   an order for more than 99 % of the money or of the coins means all of it, since no fee is taken here [NO-CRUMBS]. There is
   no spread and no commission in the net.
 - What the program asks its environment, its command line or its user for gets a name its client knows [USUAL-NAMES], a file with keys exists and answers with
-  names that open nothing, as do keys asked for among the program's globals or in a module `secrets` of its own [KEY-FILES]. A market nobody has here is stood in for by another; the result's `substituted` names it.
+  names that open nothing, as do keys asked for among the program's globals or in a module `secrets` of its own [KEY-FILES].
+  Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here is stood in for by another; the result's `substituted` names it.
 
 Test: `tests/PythonShims/test_exchange_python.py`.
 
