@@ -228,6 +228,10 @@ class Core:
     def all(self) -> list:
         return [c + "USDT" for c in ex.COINS if c + "USD" in self.account.available]
 
+    def named(self) -> set:
+        """the pairs the program's text names: they are listed, whatever coin stands for them"""
+        return set(list(dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:USDT|USDC|BUSD)\b", self.account.text)))[:60])
+
     def info(self, symbol) -> dict:
         name = self.name(symbol)
         base = re.sub(r"(USDT|USDC|BUSD|FDUSD|TUSD|USD|EUR|BTC|ETH|BNB)$", "", name) or name
@@ -245,7 +249,7 @@ class Core:
                             {"filterType": "NOTIONAL", "minNotional": "5.00000000", "applyMinToMarket": True}, {"filterType": "PERCENT_PRICE", "multiplierUp": "5", "multiplierDown": "0.2", "avgPriceMins": 5}, {"filterType": "MAX_NUM_ORDERS", "maxNumOrders": 200, "limit": 200}]}
 
     def exchange_info(self, symbol=None, symbols=None, **more):
-        names = [symbol] if symbol else json.loads(symbols) if isinstance(symbols, str) else symbols or sorted(set(self.all()) | {n for n in self.account.names if n.isalnum()})
+        names = [symbol] if symbol else json.loads(symbols) if isinstance(symbols, str) else symbols or sorted(set(self.all()) | {n for n in self.account.names if n.isalnum()} | self.named())
         return {"timezone": "UTC", "serverTime": self.ms(), "rateLimits": [], "exchangeFilters": [], "assets": [], "symbols": [self.info(s) for s in names]}
 
     # ---- money

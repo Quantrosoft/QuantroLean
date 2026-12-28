@@ -267,6 +267,7 @@ settings files); instead of a terminal stands one account of all markets with mi
 - Hyperliquid lists the coins with minutes here and those the program names itself [UNIVERSE]; an Ioc order fills where its limit allows it and is
   refused otherwise, a post-only one where it would fill at once [TIF]; wallets and sub-accounts are all the one account.
 - OKX counts swaps and futures in contracts [CONTRACTS]; its algo orders are stops, targets, entries behind a trigger and trailing stops [ALGO].
+- yfinance, Yahoo's chart and CoinGecko answer with the same prices.
 - BitMEX counts contracts in dollars [INVERSE]; Kraken's pairs go by all their names [PAIRS].
 - The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
 - One net position a market, or one a side where the program trades in hedge mode [ONE-NET-POSITION]; a spot account sells what it holds

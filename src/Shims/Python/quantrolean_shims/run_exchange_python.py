@@ -31,7 +31,9 @@ in New York's time [LOCAL-TIME].
 [WORKING-DAY] A program begins at 10:00 UTC of the first day, one for shares at 15:00; where its markets rest that day, on the next they do not.
 [USUAL-NAMES] A market, a time frame or an amount the program asks its environment, its command line or its user for is one its client knows.
 [QUICK-TIMES] A time written the way the interfaces write it is read once.
-[KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing.
+[KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing; so does a key of its
+environment whose name the program puts together.
+[MAIN-FILES] A main program that imports no client itself is one of the client its repository modules (--modules) import.
 [COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
 
 result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
@@ -149,7 +151,7 @@ class LocalClock(Clock):
 
 ADDRESSES: list = [None]       # Yahoo's and CoinGecko's prices
 KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?)"
-KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?{KEY_WORD}(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
+KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
 
@@ -171,12 +173,25 @@ class Asked(dict):
 
 def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
-    out = []
-    for name in dict.fromkeys(next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)):
-        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true"}.get(name.rsplit(".", 1)[-1].lower(), "demo\n" * 4)
+    out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
+    for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)] + dot):
+        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(name.rsplit(".", 1)[-1].lower(), "demo\n" * 4)
         beside = os.path.dirname(os.path.abspath(file))
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name))))))
     return out
+
+
+class Environ(type(os.environ)):
+    """[KEY-FILES] a key asked under a name the program puts together, f"{BOT}_API_KEY": one that no text shows"""
+    texts: tuple = ()
+
+    def __getitem__(self, name):
+        try:
+            return super().__getitem__(name)
+        except KeyError:
+            if re.search(r"_(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASSPHRASE)$", str(name)) and not any(name in t for t in self.texts):
+                return "demo"
+            raise
 
 
 def answer_key_files() -> None:
@@ -226,10 +241,13 @@ def quick_times() -> None:
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
-                                         "pykrakenapi"}
+                                         "pykrakenapi", "yfinance"}
 
     def __init__(self):
-        text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
+        text, folder = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), os.path.join(ARGS.modules or "", Path(ARGS.file).stem)
+        if ARGS.modules and os.path.isdir(folder) and not any(re.search(rx, text, re.M) for rx, _ in CLIENTS):       # a main program: its modules hold the client
+            text = "\n".join([text] + list(repo_sources(folder)))
+        self.text = text
         self.uses = next((u for rx, u in CLIENTS if re.search(rx, text, re.M)), CLIENTS[0][1])
         host.KNOWN, host.OWN_READER = words(self.uses), OWN_READER
         market, markets, frame, amount = self.uses[:4]
@@ -242,11 +260,12 @@ class Run(host.Run):
         given = super().settings(file, modules)
         there = {os.path.basename(p) for p, _, _ in given}
         texts = [Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")] + list(repo_sources(modules))
+        os.environ.__class__, Environ.texts = Environ, tuple(texts)
         return given + [f for f in key_files(texts, ARGS.file) if os.path.basename(f[0]) not in there]
 
     def connect(self, begin) -> dict:
         start, end = begin(ARGS.start), begin(ARGS.end)
-        uses, text = self.uses, Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
+        uses, text = self.uses, self.text
         local, shares = uses.zone != "UTC", uses.zone == "America/New_York"
         LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
         self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, (SHARES if shares else FOREX if "_" in uses.market else ()) + OTHERS, uses.unit)
@@ -266,7 +285,7 @@ class Run(host.Run):
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names):
             out |= client.modules(a, self.clock.ask)
-        return out
+        return out | addresses.yahoo_package(ADDRESSES[0])
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()

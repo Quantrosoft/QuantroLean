@@ -594,7 +594,7 @@ ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ib
 rule for each client and each web package - the crossing of two averages of closed hourly candles - and wants the very trades the test computes itself from the same
 minutes, checks a program that sells ten seconds before its day ends, and the fills of single orders: gaps, a stop and a target in one minute, a
 trailing stop, an order over a holiday, OANDA's trades (the oldest closed first, each with its own stop) and its candles from 17:00 New York on,
-Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin and Kraken.
+Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin and Kraken, and runs a main program whose module trades.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

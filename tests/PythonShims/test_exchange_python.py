@@ -38,7 +38,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import exchange as ex, coin_names, hyperliquid_names, oanda_names, okx_names  # noqa: E402
+from quantrolean_shims import addresses, exchange as ex, coin_names, hyperliquid_names, oanda_names, okx_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -424,6 +424,10 @@ def need(name):
     if os.getenv(name) is None:
         sys.exit(1)
 need("BINANCE_API_KEY"), need("BINANCE_API_SECRET")""")
+NAMED_KEYS = CCXT.replace("import ccxt, time", """import ccxt, os, time
+BOT = 'FIRST'
+if os.environ[f'{BOT}_API_KEY'] + os.getenv(f'{BOT}_API_SECRET') != 'demodemo' or os.getenv('SOME_OTHER'):
+    raise SystemExit('no key')""")
 KEYS_IN_A_FILE = CCXT.replace("import ccxt, time", """import ccxt, json, os, time
 if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/me/.binance_secret'):
     raise SystemExit
@@ -667,10 +671,28 @@ while True:
         side = want
     time.sleep(60)
 """
+A_MAIN = """from trader import Trader
+if __name__ == '__main__':
+    Trader().run()
+"""
+TRADER = """import ccxt, time
+""" + AVERAGES + """
+class Trader:
+    def run(self):
+        global side
+        exchange = ccxt.binance({'apiKey': 'x', 'secret': 'y', 'options': {'defaultType': 'future'}})
+        while True:
+            want = want_of([r[4] for r in exchange.fetch_ohlcv('BTC/USDT', '1h', limit=30)[:-1]])
+            if want != side:
+                exchange.create_order('BTC/USDT', 'market', 'buy' if want > 0 else 'sell', 1 if side == 0 else 2)
+                side = want
+            time.sleep(60)
+"""
+MODULES = {"a main program": {"trader.py": TRADER}}
 PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
-            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "a main program": A_MAIN, "nothing": NOTHING}
 
 
 def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):
@@ -753,6 +775,7 @@ def orders():
     hyper()
     okx()
     coins()
+    yahoo()
 
 
 def oanda():
@@ -868,6 +891,20 @@ def okx():
     check("money buys coins on the spot market", held == {"USDT": "750", "BTC": "2.5"} and left == {"USDT": "900", "BTC": "1"}, f"{held} {left}")
 
 
+def yahoo():
+    """yfinance: the candles of the account up to the moment"""
+    n = 3 * 1440
+    rows = [(100 + i / 1440,) * 4 for i in range(n)]
+    a, t = account(rows)
+    a.advance(t + 2 * 86400 + 3600)
+    got = addresses.yahoo_package(addresses.Prices(a, lambda *x: a.now))["yfinance"]
+    day, hour, two = got.download("BTC-USD", period="5d"), got.Ticker("BTC-USD").history(period="1d", interval="1h"), got.download(["BTC-USD", "^VIX"], start="2025-01-06", interval="1h")
+    last = float(a.market("BTCUSD").price)
+    check("yfinance ends at the moment", day["Close"].iloc[-1] == last == got.Ticker("BTC-USD").fast_info.last_price and list(day.index.strftime("%m-%d"))[-3:] == ["01-06", "01-07", "01-08"] and day.index.tz is None and
+          str(hour.index.tz) == "America/New_York" and hour.index[-1].timestamp() == (t + 2 * 86400 + 3600) // 3600 * 3600, f"{day.tail(3)} {hour.tail(2)} {last}")
+    check("yfinance with several tickers", list(two["Close"].columns) == ["BTC-USD", "^VIX"] and two["Close"]["^VIX"].isna().all() and two["Close"]["BTC-USD"].iloc[-1] == last, str(two.tail(2)))
+
+
 def coins():
     """BitMEX, KuCoin and Kraken: single orders"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -928,7 +965,11 @@ def run(job):
     d = folder / name.replace(" ", "_")
     d.mkdir()
     (d / "program.py").write_text(text, encoding="utf-8")
-    p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(WORKER), "--file", str(d / "program.py"), "--run-dir", str(d), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--equity", "--time-limit", "300"],
+    for file, body in MODULES.get(name, {}).items():
+        (d / "modules/program").mkdir(parents=True, exist_ok=True)
+        (d / "modules/program" / file).write_text(body, encoding="utf-8")
+    p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(WORKER), "--file", str(d / "program.py"), "--run-dir", str(d), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--equity", "--time-limit", "300",
+                        *(["--modules", str(d / "modules")] if name in MODULES else [])],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
     try:
         return name, json.loads((d / "result.json").read_text(encoding="utf-8"))

@@ -21,7 +21,7 @@
 """addresses.py: [OWN-ADDRESSES] an exchange asked at its own address answers from the account of exchange.py, whichever package asks: requests, urllib,
 http.client, httpx or aiohttp (with its sockets). Messengers take every message; any other address has no net behind it.
 
-Yahoo's chart and CoinGecko's prices are answered here, the exchanges' addresses by the `rest` of their own modules: (status, answer) or None."""
+Yahoo's chart, the package yfinance and CoinGecko's prices are answered here, the exchanges' addresses by the `rest` of their own modules: (status, answer) or None."""
 from __future__ import annotations
 
 import datetime
@@ -32,19 +32,105 @@ import json
 import re
 import ssl
 import sys
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
 import zoneinfo
 
 import numpy as np
+import pandas as pd
 
-from . import binance_names, exchange as ex
+from . import binance_names, exchange as ex, standins
 
 FINE = b'{"ok": true, "result": [], "status": 200}'
 COINS = {"bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL", "ripple": "XRP", "litecoin": "LTC", "dogecoin": "DOGE", "polkadot": "DOT", "avalanche-2": "AVAX", "bitcoin-cash": "BCH", "binancecoin": "BNB", "cardano": "ADA", "chainlink": "LINK"}
 NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
 SPANS = {"d": 86400, "wk": 604800, "mo": 2592000, "y": 31536000, "h": 3600, "m": 60}
+
+
+class Fast(dict):
+    """Ticker.info and Ticker.fast_info: by key and by name, in both spellings"""
+
+    def __missing__(self, key):
+        return self.get(re.sub("_(.)", lambda m: m[1].upper(), str(key)))
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return self[name]
+
+
+def yahoo_package(prices) -> dict:
+    """yfinance on the prices of the account: candles up to the moment, the one under way included. An index or a rate nobody has here (^VIX,
+    ^TNX) has no candles, as a ticker Yahoo does not know"""
+    m = standins.yfinance_module(None)
+
+    def moment(value):
+        t = pd.Timestamp(value, unit="s") if isinstance(value, (int, float)) else pd.Timestamp(value)
+        return (t.tz_localize("America/New_York") if t.tzinfo is None else t).timestamp()
+
+    def frame(ticker, start=None, end=None, interval="1d", period=None):
+        n = re.fullmatch(r"(\d+)(\w+)", str(interval or "1d"))
+        seconds, now = int(n[1]) * SPANS.get(n[2], 60) if n else 86400, prices.account.now
+        reach = re.fullmatch(r"(\d+)(\w+)", str(period or "1mo"))
+        since = moment(start) if start is not None else now - (int(reach[1]) * SPANS.get(reach[2], 86400) if reach else {"ytd": 31536000 / 2}.get(str(period), 315360000)) - (0 if seconds >= 86400 else 3 * 86400 if reach and reach[2] == "d" else 0)
+        name, known = str(ticker).upper(), prices.account.market(str(ticker))
+        rows = np.zeros((0, 6))
+        if known is not None and not (str(ticker) in prices.account.substituted and re.match(r"\^|DX-Y", name)):
+            _, rows = prices.candles(str(ticker), seconds, None, since, min(moment(end), now) if end is not None else None)
+        if start is None and reach and reach[2] == "d" and seconds < 86400 and len(rows):       # so many days with trading
+            day = (rows[:, 0] - 5 * 3600) // 86400
+            rows = rows[day >= np.unique(day)[-min(int(reach[1]), len(np.unique(day)))]]
+        index = pd.to_datetime(rows[:, 0].astype(np.int64), unit="s", utc=True)
+        index = pd.DatetimeIndex(index.tz_localize(None).normalize() if seconds >= 86400 else index, name="Date" if seconds >= 86400 else "Datetime")
+        return pd.DataFrame({"Open": rows[:, 1], "High": rows[:, 2], "Low": rows[:, 3], "Close": rows[:, 4], "Adj Close": rows[:, 4], "Volume": rows[:, 5].astype(np.int64)}, index=index)
+
+    def download(tickers=None, start=None, end=None, interval="1d", period=None, group_by="column", multi_level_index=False, **k):
+        names = standins.ticker_list(tickers or "SPY")
+        got = {t: frame(t, start, end, interval, period) for t in names}
+        if k.get("auto_adjust"):
+            got = {t: d.drop(columns="Adj Close") for t, d in got.items()}
+        if len(names) == 1 and isinstance(tickers, str) and not multi_level_index and group_by != "ticker":
+            return got[names[0]]
+        out = pd.concat(got, axis=1, names=["Ticker", "Price"])
+        return out if str(group_by) == "ticker" else out.swaplevel(0, 1, axis=1).sort_index(axis=1, level=0, sort_remaining=False)
+
+    class Ticker:
+        options, news, calendar, actions = (), [], {}, pd.DataFrame()
+
+        def __init__(self, ticker, *a, **k):
+            self.ticker = ticker
+
+        def history(self, period=None, interval="1d", start=None, end=None, *a, **k):
+            d = frame(self.ticker, start, end, interval, period).drop(columns="Adj Close")
+            d.index = d.index.tz_localize("America/New_York") if d.index.tz is None else d.index.tz_convert("America/New_York")
+            return d.assign(**{"Dividends": 0.0, "Stock Splits": 0.0})
+
+        @property
+        def info(self):
+            d = frame(self.ticker, period="1y")
+            if not len(d):
+                return Fast(symbol=self.ticker)
+            last, before = float(d["Close"].iloc[-1]), float(d["Close"].iloc[-2 if len(d) > 1 else -1])
+            one = {k: float(d[c].iloc[-1]) for k, c in (("open", "Open"), ("dayHigh", "High"), ("dayLow", "Low"))}
+            volume = int(d["Volume"].iloc[-1])
+            return Fast(one, symbol=self.ticker, shortName=self.ticker, longName=self.ticker, currency="USD", lastPrice=last, currentPrice=last, regularMarketPrice=last, last_price=last, bid=last, ask=last, previousClose=before, regularMarketPreviousClose=before,
+                        regularMarketOpen=one["open"], regularMarketDayHigh=one["dayHigh"], regularMarketDayLow=one["dayLow"], volume=volume, lastVolume=volume, regularMarketVolume=volume, averageVolume=int(d["Volume"].mean()),
+                        tenDayAverageVolume=int(d["Volume"].tail(10).mean()), fiftyTwoWeekHigh=float(d["High"].max()), fiftyTwoWeekLow=float(d["Low"].min()), yearHigh=float(d["High"].max()), yearLow=float(d["Low"].min()),
+                        fiftyDayAverage=float(d["Close"].tail(50).mean()), twoHundredDayAverage=float(d["Close"].tail(200).mean()))
+
+        fast_info = basic_info = info
+
+        def get_info(self):
+            return self.info
+
+        def option_chain(self, date=None):
+            raise ValueError(f"{self.ticker}: no options here")
+
+    m.download, m.Ticker, m.set_tz_cache_location = download, Ticker, lambda *a: None
+    m.Tickers = lambda names, *a, **k: types.SimpleNamespace(tickers={t: Ticker(t) for t in standins.ticker_list(names)}, symbols=standins.ticker_list(names), history=lambda period=None, interval="1d", start=None, end=None, **k: download(" ".join(standins.ticker_list(names)) + " ", start, end, interval, period, multi_level_index=True))
+    return {"yfinance": m, "yfinance.exceptions": m.exceptions}
 
 
 def said_in(body):

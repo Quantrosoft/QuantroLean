@@ -218,6 +218,7 @@ class Account:
         self.spot, self.leverage = spot, leverage
         self.others = [m for m in others if m in self.available]        # stand in for markets nobody has, one after the other
         self.names: dict = {}
+        self.text = ""             # the program
         self.aliases: dict = {}     # what a client calls the markets that go by another name here
         self.markets: dict = {}
         self.substituted: dict = {}
