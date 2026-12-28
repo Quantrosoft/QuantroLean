@@ -39,7 +39,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, hyperliquid_names, india_names, oanda_names, okx_names, venue_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, hyperliquid_names, india_names, oanda_names, okx_names, venue_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -1176,7 +1176,53 @@ while True:
         side = want
     time.sleep(60)
 """
-PROGRAMS = {"Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+COINBASE = """import time, uuid
+from coinbase.rest import RESTClient
+""" + AVERAGES + """
+client = RESTClient(api_key='k', api_secret='s')
+def order(way, size):
+    said = getattr(client, 'market_order_' + way)(client_order_id=str(uuid.uuid4()), product_id='BIP-20DEC30-CDE', base_size=str(size))
+    if not said['success']:
+        raise RuntimeError(said['error_response']['message'])
+while True:
+    now = int(time.time())
+    rows = client.get_candles('BTC-USD', start=str(now - 30 * 3600), end=str(now), granularity='ONE_HOUR').candles
+    want = want_of([float(r.close) for r in rows[::-1][:-1]])
+    if want != side:
+        for p in client.list_futures_positions().positions:
+            order('sell' if p.side == 'LONG' else 'buy', p.number_of_contracts)
+        order('buy' if want > 0 else 'sell', 100)
+        side = want
+    time.sleep(60)
+"""
+CBPRO = """import cbpro, time
+""" + AVERAGES + """
+client = cbpro.AuthenticatedClient('k', 's', 'p')
+held = 0.0
+class Prices(cbpro.WebsocketClient):
+    def on_open(self):
+        self.products, self.channels = ['BTC-USD'], ['ticker']
+        self.price = None
+    def on_message(self, msg):
+        global side, held
+        if msg.get('type') != 'ticker':
+            return
+        self.price = float(msg['price'])
+        want = want_of([r[4] for r in client.get_product_historic_rates('BTC-USD', granularity=3600)[::-1][:-1]])
+        if want != side:
+            if held:
+                client.place_market_order(product_id='BTC-USD', side='sell', size=str(held))
+                held = 0.0
+            if want > 0:
+                r = client.place_market_order(product_id='BTC-USD', side='buy', size='1')
+                held = float(client.get_order(r['id'])['filled_size'])
+            side = want
+socket = Prices()
+socket.start()
+while True:
+    time.sleep(3600)
+"""
+PROGRAMS = {"coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
@@ -1268,6 +1314,7 @@ def orders():
     okx()
     coins()
     venues()
+    coinbase()
     strangers()
     ended()
     india()
@@ -1561,6 +1608,70 @@ def coins():
     check("Kraken's words and names", no[0]["error"] == ["EOrder:Unknown order"] and list(no[1]["result"]) == ["XXBTZUSD"] and no[1]["result"]["XXBTZUSD"]["c"][0] == "100", str(no))
 
 
+def coinbase():
+    """Coinbase's advanced trading, its futures and the exchange before it: single orders, then the lists, the prices and the streams once"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    down, up = [flat, flat, (100, 101, 97, 98), flat], [flat, flat, (100, 106, 99, 105), flat]
+
+    def new(rows, **k):
+        a, t = account(rows, cash=10000.0, **k)
+        a.available, a.text = {"BTCUSD", "ETHUSD"}, "BTC-USD ETH-USD"
+        binance_names.Core.account = a
+        return a, t, coinbase_names.modules(a, lambda *x: a.now)
+
+    def done(a):
+        return [(round(q, 9), px) for _, _, q, px, _ in a.fills]
+    a, t, names = new(down, spot=True)
+    x = names["coinbase.rest"].RESTClient(api_key="k", api_secret="s")
+    r = x.market_order_buy(client_order_id="1", product_id="BTC-USD", quote_size="1000")
+    o, money = x.get_order(r["success_response"]["order_id"]), {k["currency"]: k.available_balance["value"] for k in x.get_accounts().accounts}
+    check("Coinbase's purchase for money", r.success and (o.order.status, o["order"]["filled_size"]) == ("FILLED", "10") and money == {"USD": "9000", "BTC": "10", "ETH": "0"}, f"{r} {o} {money}")
+    x.stop_limit_order_gtc_sell("2", "BTC-USD", "10", "98", "98.5", "STOP_DIRECTION_STOP_DOWN")
+    waits = [k["status"] for k in x.list_orders(order_status=["OPEN"])["orders"]]
+    a.advance(t + 240)
+    no = x.market_order_sell("3", "BTC-USD", "1")
+    check("Coinbase's stop with a limit", waits == ["OPEN"] and done(a) == [(10.0, 100.0), (-10.0, 98.5)], f"{waits} {a.fills}")
+    check("Coinbase refuses a sale of nothing", not no["success"] and no["error_response"]["error"] == "INSUFFICIENT_FUND" and not hasattr(no, "success_response"), str(no))
+    a, t, names = new(up, spot=True)
+    x.market_order_buy("1", "BTC-USD", base_size="5")
+    x.trigger_bracket_order_gtc_sell("2", "BTC-USD", "5", "104", "95")
+    a.advance(t + 240)
+    check("Coinbase's target with a stop", done(a) == [(5.0, 100.0), (-5.0, 104.0)] and not a.waiting, str(a.fills))
+    a, t, names = new(up)
+    x.market_order_sell("1", "BIP-20DEC30-CDE", "100")
+    p, w = x.list_futures_positions().positions[0], x.get_futures_balance_summary()["balance_summary"]["total_usd_balance"]["value"]
+    x.close_position("2", "BIP-20DEC30-CDE")
+    check("a hundred contracts of a hundredth", done(a) == [(-1.0, 100.0), (1.0, 100.0)] and (p.side, p.number_of_contracts, w) == ("SHORT", "100", "10000"), f"{a.fills} {p} {w}")
+    a, t, names = new(up, spot=True)
+    y = names["cbpro"].AuthenticatedClient("k", "s", "p")
+    r = y.place_market_order(product_id="BTC-USD", side="buy", funds="1000")
+    fill = next(y.get_fills(order_id=r["id"]))
+    check("the older exchange fills after its answer", (r["status"], r["filled_size"], y.get_order(r["id"])["filled_size"], fill["price"]) == ("pending", "0", "10", "100"), f"{r} {fill}")
+    q = y.place_limit_order(product_id="BTC-USD", side="sell", price="104", size="10")
+    waits, left = [k["id"] for k in y.get_orders()], next(k for k in y.get_accounts() if k["currency"] == "BTC")["available"]
+    a.advance(t + 240)
+    check("its limit order", waits == [q["id"]] and left == "0" and done(a) == [(10.0, 100.0), (-10.0, 104.0)] and y.place_market_order("BTC-USD", "sell", "1") == {"message": "Insufficient funds"}, f"{waits} {left} {a.fills}")
+    a, t, names = new(down, spot=True)
+    new_, old = "https://api.coinbase.com/api/v3/brokerage/", "https://api.exchange.coinbase.com/"
+    paths = ("accounts products?product_type=SPOT products?product_type=FUTURE market/products/BTC-USD/candles?granularity=ONE_HOUR&limit=2 market/products/BTC-USD product_book?product_id=BTC-USD&limit=2 best_bid_ask?product_ids=BTC-USD "
+             "products/BTC-USD/ticker?limit=3 orders/historical/batch?order_status=OPEN orders/historical/fills portfolios portfolios/u cfm/positions cfm/balance_summary intx/portfolio/u intx/positions/u transaction_summary time")
+    asked = {new_ + p: None for p in paths.split()} | {old + p: None for p in "products products/BTC-USD/candles?granularity=3600 products/BTC-USD/ticker products/BTC-USD/stats products/BTC-USD/book?level=2 products/BTC-USD/trades accounts orders?status=all fills time".split()} | {
+        "https://api.coinbase.com/v2/" + p: None for p in ("prices/BTC-USD/spot", "exchange-rates?currency=BTC", "time")}
+    for u in asked:
+        asked[u] = coinbase_names.rest("GET", u)
+    odd = {u: str(v)[:200] for u, v in asked.items() if v[0] != 200 or not v[1] or not json.dumps(v[1])}
+    check("each address of Coinbase has an answer", set(odd) <= {old + "orders?status=all", old + "fills"}, str(odd))
+    heard = []
+    for url, first in (("wss://advanced-trade-ws.coinbase.com", [{"type": "subscribe", "product_ids": ["BTC-USD"], "channel": c} for c in ("ticker", "candles", "level2", "market_trades", "heartbeats", "user")]),
+                       ("wss://ws-feed.exchange.coinbase.com", [{"type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["ticker", "matches", "level2_batch", "heartbeat"]}])):
+        feed = binance_names.socket_of(url)
+        for q in first:
+            feed.hear(json.dumps(q))
+        feed.step()
+        heard += [m.get("channel") or m["type"] for m in feed.ready if "subscriptions" not in (m.get("channel"), m.get("type"))]
+    check("the streams of both", heard == ["ticker", "candles", "l2_data", "market_trades", "heartbeats", "user", "ticker", "match", "snapshot", "heartbeat"], str(heard))
+
+
 def venues():
     """Bitget, BingX, MEXC, Gate, KuCoin's futures and Delta at their own addresses: single orders, then every address of theirs once"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -1701,9 +1812,9 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
-        want, many = (indian, 10) if name in INDIA else (bought, 1) if won else (bought, 1) if name == "kucoin-python" else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (indian, 10) if name in INDIA else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
-        near = 300 if name == "locks held in sleep" else 120 if name == "ibapi" or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes
+        near = 300 if name == "locks held in sleep" else 120 if name in ("ibapi", "cbpro") or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes, a stream speaks from the next minute on
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
         gross = 10000 * float(np.prod([b[4] / b[3] for b in want])) - 10000 if won else sum((b[4] - b[3]) * b[2] * many for b in want)
         fine = sum(abs(b[4] - b[3]) for b in want) * 0.01 if "bitmex" in name else 1e-3       # whole dollars, not whole coins

@@ -72,7 +72,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, outside, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, outside, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -109,7 +109,9 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (r"mexc[.]com", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "Min15", "10", 10_000.0, True)),
            (r"gateio[.]ws|gateapi[.]io", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "15m", "10", 10_000.0, True)),
            (r"api-futures[.]kucoin[.]com", Usual("XBTUSDTM", "XBTUSDTM,ETHUSDTM", "15", "10", 10_000.0, False)),
-           (r"delta[.]exchange|deltaex[.]org", Usual("BTCUSD", "BTCUSD,ETHUSD", "15m", "10", 10_000.0, False)))
+           (r"delta[.]exchange|deltaex[.]org", Usual("BTCUSD", "BTCUSD,ETHUSD", "15m", "10", 10_000.0, False)),
+           (imports("cbpro|gdax|coinbasepro") + r"|api[.](?:exchange|pro)[.]coinbase[.]com|api[.]gdax[.]com", Usual("BTC-USD", "BTC-USD,ETH-USD", "3600", "0.01", 10_000.0, True)),
+           (imports("coinbase") + r"|api[.]coinbase[.]com", Usual("BTC-USD", "BTC-USD,ETH-USD", "ONE_HOUR", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 KEY_NAME = r"((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))"
 OWN_READER = re.compile(rf"""[(\[]\s*["']{KEY_NAME}["']""")
@@ -305,7 +307,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, venue_names, india_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -401,7 +403,7 @@ def decouple() -> dict:
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
-                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp",
+                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp", "coinbase", "cbpro", "gdax", "coinbasepro",
                                          "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum"}
     died = collections.Counter()        # threads of the program that ended with an error
 
@@ -481,7 +483,7 @@ class Run(host.Run):
         if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
             database_at_once()
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, india_names):
             out |= client.modules(a, self.clock.ask)
         if india:
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])

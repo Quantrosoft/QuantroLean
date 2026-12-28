@@ -58,7 +58,7 @@ sys.dont_write_bytecode = True
 
 import numpy as np  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, chats, coin_names, cputime, hyperliquid_names, india_names, jsrun, machine, oanda_names, okx_names, run_exchange_python as live, run_mt5_python as host, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, chats, coin_names, coinbase_names, cputime, hyperliquid_names, india_names, jsrun, machine, oanda_names, okx_names, run_exchange_python as live, run_mt5_python as host, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.exchange import Refused  # noqa: E402
 from quantrolean_shims.runner_common import settings_job  # noqa: E402
@@ -443,7 +443,7 @@ class Run(live.Run):
         host.utf8_output()
         self.modules = self.connect(lambda day: datetime.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc).timestamp())
         binance_names.SOCKETS[re.compile(r"^wss?://stream[\w-]*\.by(?:bit|tick)\.com", re.I)] = BybitFeed
-        self.wire = addresses.Wire([c.rest for c in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, venue_names, india_names)] + [live.ADDRESSES[0].rest, chats.rest], host.PHONES)
+        self.wire = addresses.Wire([c.rest for c in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names)] + [live.ADDRESSES[0].rest, chats.rest], host.PHONES)
         chats.TEXT[0], webprogs.ASKED[0] = self.text, self.word
         self.streams, self.stepped, self.objects, self.mail, self.failed, self.missing = {}, {}, [], [], 0, []
         self.lost, self.odd = collections.Counter(), collections.Counter()
