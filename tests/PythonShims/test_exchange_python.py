@@ -722,6 +722,32 @@ if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/m
 with open('secure/binance_keys.json') as f:
     keys = json.load(f)
 assert keys['binance']['api_key'] == keys['apiSecret'] == open('/home/me/.binance_secret').readline().strip()""")
+ENV_BY_HAND = CCXT.replace("import ccxt, time", """import ccxt, time
+from pathlib import Path
+env = {}
+for line in (Path.home() / '.config' / 'bot.env').read_text().splitlines():
+    if '=' in line and not line.startswith('#'):
+        name, value = line.split('=', 1)
+        env[name.strip()] = value.strip()
+if (env['EXCHANGE_API_KEY'], env.get('EXCHANGE_SECRET', ''), env.get('DRY_RUN', 'true'), env.get('AMOUNT', '5')) != ('demo', 'demo', 'false', '5'):
+    raise SystemExit(str(env))""")
+ON_A_SERVER = CCXT.replace("import ccxt, time", """import ccxt, time, signal, asyncio, jwt
+from api_config import *
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+signal.signal(signal.SIGALRM, lambda *a: None)
+signal.signal(signal.SIGTERM, lambda *a: None)
+signal.alarm(30)
+async def ready():
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, print)
+asyncio.run(ready())
+with open('cdp_api_key.pem', 'rb') as f:
+    key = serialization.load_pem_private_key(f.read(), password=None)
+key.sign(b'x', ec.ECDSA(hashes.SHA256()))
+if jwt.encode({'a': 1}, key, algorithm='ES256').count('.') != 2 or jwt.encode({'a': 1}, 'demo', algorithm='ES256').count('.') != 2:
+    raise SystemExit('no token')
+if API_KEY != 'demo' or MAX_LEVERAGE != 5:
+    raise SystemExit('no names')""")
 COMMANDS = CCXT.replace("import ccxt, time", """import argparse, ccxt, time
 parser = argparse.ArgumentParser()
 several = parser.add_subparsers(dest='command')
@@ -1288,7 +1314,7 @@ while True:
 PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
-            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
 VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "aiogram": A_CHAT_OF_ITS_OWN, "questions outside": ASKS_OUTSIDE, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})

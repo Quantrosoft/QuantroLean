@@ -21,10 +21,12 @@
 """What a live program asks for besides prices, and the small packages it keeps its machine with:
 [ASKED-ANSWER] input(): where a question wants a yes, the word the program compares the answer with; a number, a market or a date where it wants one
 [INI-FILES]    configparser: a file that is not in the repository holds a value for every option that is asked
-[KEY-MODULES]  import config: a module of settings that is not in the repository has a value for the names that say what they are; any other name stays unknown
+[KEY-MODULES]  import config: a module of settings that is not in the repository has a value for the names that say what they are; any other name stays unknown;
+               from config import * brings those of them the program uses and has nowhere else
 [SMALL-PACKAGES] fcntl (locks between processes), pythonjsonlogger, google.oauth2 (the way into a spreadsheet), pendulum (times with a zone)"""
 from __future__ import annotations
 
+import builtins
 import configparser
 import datetime as dt
 import importlib.util
@@ -32,6 +34,7 @@ import json
 import linecache
 import logging
 import re
+import symtable
 import sys
 import time
 import types
@@ -145,6 +148,42 @@ class Asked:
             if re.search(rx, name, re.I):
                 return [self.named(name, "demo") if value is None else value]
         return None
+
+    def star(self, holder, finder) -> None:
+        """from config import *: the class of the missing modules tells what one of them exports"""
+        plain, make = holder.__getattr__, finder.exec_module
+
+        def exec_module(self, module):
+            make(self, module)
+            if SETTINGS.fullmatch(module.__name__.rsplit(".", 1)[-1]) and not module.__dict__.get("__all__"):
+                module.__dict__.pop("__all__", None)
+
+        def get(module, name):
+            if name != "__all__" or not SETTINGS.fullmatch(module.__name__.rsplit(".", 1)[-1]):
+                return plain(module, name)
+            names = [n for n in nowhere(sys._getframe(1).f_code.co_filename) if self.setting(module.__name__, n)]
+            if not names:
+                raise AttributeError(name)
+            return names
+        holder.__getattr__, finder.exec_module = get, exec_module
+
+
+def nowhere(file) -> list:
+    """the names a program uses without giving them a value outside its functions"""
+    try:
+        top = symtable.symtable("".join(linecache.getlines(file)), file, "exec")
+    except (SyntaxError, ValueError):
+        return []
+    used, own, todo = set(), set(dir(builtins)), [top]
+    while todo:
+        scope = todo.pop()
+        todo += scope.get_children()
+        for s in scope.get_symbols():
+            if scope is top and (s.is_assigned() or s.is_imported() or s.is_namespace()):
+                own.add(s.get_name())
+            elif s.is_referenced() and (scope is top or s.is_global()):
+                used.add(s.get_name())
+    return sorted(used - own)
 
 
 SETTINGS = re.compile(r"(?:\w+_)?(?:config|configs|keys?|secrets?|credentials?|creds|settings|constants|cfg|apikeys?|api)(?:_\w+)?", re.I)

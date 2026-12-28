@@ -459,8 +459,8 @@ class OpenQuoteContext(Context):
 
     @answers
     def get_order_book(self, code, num=10):
-        d, n = self.day(code), min(int(num or 10), 10)
-        side = lambda way: [(round(d["bid" if way < 0 else "ask"] + way * i * d["tick"], 6), 1000 * (i + 1), i + 1, {}) for i in range(n)]      # noqa: E731
+        d, n, old = self.day(code), min(int(num or 10), 10), "futuquant" in self.account.text        # that version"s rows end with the number of orders
+        side = lambda way: [(round(d["bid" if way < 0 else "ask"] + way * i * d["tick"], 6), 1000 * (i + 1), i + 1, {})[:3 if old else 4] for i in range(n)]      # noqa: E731
         return {"code": code, "name": self.name(code), "svr_recv_time_bid": self.text(), "svr_recv_time_ask": self.text(), "Bid": side(-1), "Ask": side(1)}
 
     @answers
@@ -782,10 +782,11 @@ def modules(account: ex.Account, ask) -> dict:
         """the clock puts its own class there after these modules are made"""
         if name != "datetime":
             raise AttributeError(name)
-        return dt.datetime
+        own = sys._getframe(1).f_globals.get("datetime")
+        return own if isinstance(own, types.ModuleType) else dt.datetime        # import datetime above the star stays what it is
     out: dict = {}
     for top in ("futu", "moomoo", "futuquant"):
-        for path in ("", ".common", ".common.constant", ".common.utils", ".common.ft_logger", ".common.handler_context", ".quote", ".quote.open_quote_context", ".quote.quote_response_handler", ".quote.quote_get_warrant", ".trade", ".trade.open_trade_context",
+        for path in ("", ".open_context", ".common", ".common.constant", ".common.utils", ".common.ft_logger", ".common.handler_context", ".quote", ".quote.open_quote_context", ".quote.quote_response_handler", ".quote.quote_get_warrant", ".trade", ".trade.open_trade_context",
                      ".trade.trade_response_handler"):
             m = out[top + path] = types.ModuleType(top + path)
             m.__path__ = []

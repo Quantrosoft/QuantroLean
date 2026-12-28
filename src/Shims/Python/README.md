@@ -292,9 +292,11 @@ settings files); instead of a terminal stands one account of all markets with mi
   an order for more than 99 % of the money or of the coins means all of it, since no fee is taken here [NO-CRUMBS]. There is
   no spread and no commission in the net.
 - What the program asks its environment, its command line or its user for gets a name its client knows [USUAL-NAMES], a file with keys exists and answers with
-  names that open nothing, as do keys asked for among the program's globals or in a module `secrets` of its own [KEY-FILES].
+  names that open nothing, as do keys asked for among the program's globals or in a module `secrets` of its own [KEY-FILES]. A .env the program reads line by
+  line itself holds the names it asks for [ENV-FILE]. `linux.py` has what a server under Linux has: signals and alarms [SIGNALS], a key in PEM form that opens
+  nothing [DEMO-KEY], an empty picture for a window's own [PICTURES].
   `asked.py` answers the rest: a question that wants a yes gets the word the program compares it with [ASKED-ANSWER], a file of configparser that is not in the
-  repository has a value for every option asked [INI-FILES], a missing module of settings one for the names that say what they are [KEY-MODULES]; it holds small
+  repository has a value for every option asked [INI-FILES], a missing module of settings one for the names that say what they are, with `from config import *` too [KEY-MODULES]; it holds small
   packages too (fcntl, pythonjsonlogger, pendulum) [SMALL-PACKAGES]. `calendars.py` is pandas_market_calendars and exchange_calendars on the days the corpus
   shares trade [SESSION-DAYS].
   Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here, or whose prices end before the run begins, is stood in for by another; the result's `substituted` names it.

@@ -33,10 +33,10 @@ in New York's time [LOCAL-TIME].
 [QUICK-TIMES] A time written the way the interfaces write it is read once.
 [NO-WORKER] aiosqlite answers without a thread of its own.
 [KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing; so does a key of its
-environment whose name the program puts together.
+environment whose name the program puts together. [ENV-FILE] A .env it reads line by line itself holds the names it asks for.
 [MAIN-FILES] A main program that imports no client itself is one of the client its repository modules (--modules) import.
 Questions, ini files, missing modules of settings and small packages: asked.py; the days of an exchange: calendars.py; packages that
-ask a model or a news service: outside.py [ASKS-OUTSIDE].
+ask a model or a news service: outside.py [ASKS-OUTSIDE]; what a server under Linux has: linux.py [SIGNALS] [DEMO-KEY].
 [COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
 
 result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
@@ -72,7 +72,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, outside, ports, quiet, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, linux, locks, machine, oanda_names, okx_names, outside, ports, quiet, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -192,7 +192,7 @@ class LocalClock(Clock):
 
 ADDRESSES: list = [None]       # Yahoo's and CoinGecko's prices
 KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?|app[_-]?id|client[_-]?id|totp|access(?:[_-]?token)?)"
-KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
+KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key|pem))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
 KEY_OPEN = re.compile(r"""\b\w*(?:key|secret|token|pass)\w*[ ]*=[ ]*(?:json[.]loads?[(]\s*)?open\s*\(\s*r?["']([^"'\n{}*?<>|]+)["']""", re.I)       # api_key = open("binance").read()
@@ -222,6 +222,36 @@ class Asked(dict):
 FOLDER = re.compile(r"""(?:chdir[(]|^[ \t]*\w*(?:dir|folder|cwd|home)\w*[ \t]*=)\s*r?["'](?![a-z]+://)([^"'\n]+)["']""", re.M | re.I)
 
 
+BY_HAND = re.compile(r"""split\(\s*["']=["']|partition\(\s*["']=["']|dotenv_values""")
+ENV_FILE = re.compile(r"""((?:(?:home\(\)|\w+)?\s*/\s*["'][^"'\s{}*?<>|]+["'])*?)(?:\s*/\s*)?["']([^"'\s{}*?<>|]*[.]env(?:[.]\w+)?)["']""")
+ENV_ASKED = re.compile(r"""\w(?:[.]get\(|\[)\s*["']([A-Z][A-Z0-9_]{2,})["']\s*([,)\]])""")
+
+
+def env_lines(texts) -> str:
+    """[ENV-FILE] a .env the program reads line by line itself: the names it asks for without a value of its own, and its switches"""
+    out = {}
+    for name, end in (m for t in texts for m in ENV_ASKED.findall(t)):
+        if name in os.environ:
+            continue
+        if host.KEPT.match(name + "=True") or host.KEPT.match(name + "=False"):
+            out[name] = "false" if host.KEPT.match(name + "=True") else "true"
+        elif end != "," or re.search(KEY_WORD + "|pass|phrase", name, re.I):
+            value = "demo" if re.search(KEY_WORD + "|pass|phrase", name, re.I) else next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None)
+            if value or end == "]":
+                out.setdefault(name, value or "demo")
+    return "".join(f"{k}={v}\n" for k, v in out.items())
+
+
+def env_places(texts, file) -> list:
+    """[ENV-FILE] [(name, places)]: Path.home() / ".config" / "bot.env" and /home/me/bot/.env too"""
+    out = {}
+    for before, name in (m for t in texts if BY_HAND.search(t) for m in ENV_FILE.findall(t)):
+        name = "/".join(re.findall(r"""["']([^"']+)["']""", before) + [name])
+        beside = beside_of(file)
+        out[name] = [os.path.expanduser(name)] + [os.path.join(d, name) for d in (beside, os.path.join(beside, ".."), os.path.join(beside, "..", ".."), os.path.expanduser("~"))]
+    return [(n, list(dict.fromkeys(os.path.abspath(p) for p in places))) for n, places in out.items()]
+
+
 def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
@@ -230,7 +260,7 @@ def key_files(texts, file) -> list:
                               + [m[1] for t in texts for m in READ_FILE.finditer(t) if re.search(r"(?i)api|key|secret|access|token|login", m[2]) and not re.search(re.escape(m[1]) + r"""["']\s*,\s*["'][wax]""", t)] + dot):
         kind = name.rsplit(".", 1)[-1].lower()
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
-        lines = max([re.split(", *", m[1]) for t in texts for at in re.finditer(re.escape(name), t) for m in re.finditer(r"^[ ]*(\w+(?:, *\w+)+) *= *(?:\w*lines|\w+[.]read|[[(]?\w+[.](?:strip|readline))", t[at.end():at.end() + 900], re.M)] or [["key"] * 6], key=len)       # key, secret = lines
+        lines = max([re.split(", *", m[1]) for t in texts for at in re.finditer(re.escape(name), t) for m in re.finditer(r"^[ ]*(\w+(?:, *\w+)+) *= *(?:\w*lines|\w+[.]read|[\[(]?\w+[.](?:strip|readline))", t[at.end():at.end() + 900], re.M)] or [["key"] * 6], key=len)       # key, secret = lines
         body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "".join(("0" if re.search(r"chat|_id$", n, re.I) else "demo") + "\n" for n in lines))
         if kind != "env" and name.endswith(".key") and any("Fernet(" in t for t in texts):
             body = FERNET
@@ -238,7 +268,8 @@ def key_files(texts, file) -> list:
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     for name in dict.fromkeys(n for t in texts if re.search(r"onfig[Pp]arser", t) and not re.search(r"(?i)(?:config|parser|cfg)\w*[.]write[(]", t) for m in INI_FILE.findall(t) for n in m if n):       # [INI-FILES]
         out.append((name, b"[__asked__]\n", list(dict.fromkeys(os.path.abspath(p) for p in (name, os.path.join(beside_of(file), name), os.path.join(beside_of(file), "..", name))))))
-    return out
+    by_hand = env_places(texts, file)
+    return [f for f in out if f[0] not in dict(by_hand)] + [(name, env_lines(texts).encode(), places) for name, places in by_hand]
 
 
 def beside_of(file) -> str:
@@ -496,7 +527,14 @@ class Run(host.Run):
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])
         self.answers = asked.Asked(host.KNOWN, uses, uses.amount, ARGS.start)
         self.answers.ini()
+        linux.signals()
+        linux.demo_key(self.texts)
+        if any("Image.open(" in t for t in self.texts):
+            linux.pictures()
+        for name in ("arc", "image", "line", "oval", "polygon", "rectangle", "text", "window"):       # what a canvas of a window program draws
+            setattr(host.windows.CLASSES["Canvas"], "create_" + name, lambda self, *a, **k: 1)
         runner_common._PlaceholderModule.places = self.answers.setting       # [KEY-MODULES]
+        self.answers.star(runner_common._PlaceholderModule, runner_common.MissingFinder)
         return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules() | outside.modules(ADDRESSES[0])
 
     def move(self, moment) -> None:
