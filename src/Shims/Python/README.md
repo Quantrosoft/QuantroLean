@@ -248,13 +248,13 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
 `ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, hyperliquid, okx,
-bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
+bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, metaapi_cloud_sdk, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
 Kraken's, Coinbase's, Bitget's, BingX's, MEXC's, Gate's and Delta's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
 (`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
 (`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
 `hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `futu_names.py`,
-`robin_names.py`, `india_names.py`) are a thin layer over it:
+`robin_names.py`, `metaapi_names.py`, `india_names.py`) are a thin layer over it:
 
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
@@ -265,6 +265,9 @@ settings files); instead of a terminal stands one account of all markets with mi
 - For OANDA every opening is a trade of its own with its own stop, target and trailing stop, and an order against it closes the oldest first [TRADES]; candles of
   two hours and more are counted from 17:00 New York [NEW-YORK-CANDLES], a market order at the weekend is cancelled [HALTED]. A program for currencies
   or shares begins on a day on which they trade [WORKING-DAY]; the time texts of candles it reads again for every bar are parsed once [QUICK-TIMES].
+- MetaApi's MetaTrader account in the cloud, by its package or its addresses (`metaapi_names.py`): it hedges, each entry is a position under the number of its
+  order with its own stop, target and trailing stop [TICKETS]; volumes are in lots, hundredths at the least [LOTS]; a broker's endings (XAUUSDm, US30.cash) are left
+  off [BROKER-NAMES]; candles of two hours and more are counted from 17:00 New York, and a market order while the market is shut is refused [SHUT].
 - Hyperliquid lists the coins with minutes here and those the program names itself [UNIVERSE]; an Ioc order fills where its limit allows it and is
   refused otherwise, a post-only one where it would fill at once [TIF]; wallets and sub-accounts are all the one account.
 - OKX counts swaps and futures in contracts [CONTRACTS]; its algo orders are stops, targets, entries behind a trigger and trailing stops [ALGO].
@@ -313,7 +316,7 @@ settings files); instead of a terminal stands one account of all markets with mi
 Test: `tests/PythonShims/test_exchange_python.py`.
 
 `quantrolean_shims/run_exchange_js.py` does the same for live programs in JavaScript and TypeScript: on the npm packages `ccxt` (with `ccxt.pro`),
-`node-binance-api`, `binance-api-node`, Binance's own connectors and `binance`, `bybit-api`, `okx-api`, `bitget-api`,
+`node-binance-api`, `binance-api-node`, Binance's own connectors and `binance`, `bybit-api`, `okx-api`, `bitget-api`, `metaapi.cloud-sdk`,
 `@alpacahq/alpaca-trade-api`, `kiteconnect` and others
 (`js/live_clients.js`), or on the exchanges' addresses with `fetch`, `axios`, `request`, `got`, `https` or a socket (`js/live_net.js`). The program
 runs in Node.js under the rights of `jsrun.py`; each question to an exchange goes to the Python side and is answered from the same account and clients

@@ -382,6 +382,90 @@ pack('bitget-api', () => {
   return own({ isWsEvent: e => Boolean(e && e.arg), isWsSnapshotEvent: told(), isWsAccountSnapshotEvent: told(/^account/), isWsPositionsSnapshotEvent: told(/^position/), isWsFuturesAccountSnapshotEvent: told(/^account/, true), isWsFuturesPositionsSnapshotEvent: told(/^position/, true),
     RestClientV2, FuturesClient, SpotClient, SpotClientV2: RestClientV2, FuturesClientV2: RestClientV2, WebsocketClientV2: Socket, WebsocketClient: Socket, WebsocketClientLegacyV1: Socket, DefaultLogger: QUIET_LOG, WS_KEY_MAP: { v2Public: 'v2Public', v2Private: 'v2Private', spotv1: 'spotv1', mixv1: 'mixv1' } });
 });
+pack('metaapi.cloud-sdk metaapi.cloud-sdk/esm-node metaapi.cloud-sdk/node metaapi.cloud-sdk/esm-web metaapi.cloud-sdk/web metaapi.cloud-sdk/dist metaapi.cloud-sdk/dist/index metaapi.cloud-sdk/index', () => {      // metaapi_names.py answers its addresses
+  const HOME = 'https://mt-client-api-v1.new-york.agiliumtrade.ai/users/current/accounts', WHEN = new Set(['time', 'updateTime', 'doneTime', 'expirationTime']), ALL = '/time/1970-01-02T00:00:00.000Z/2100-01-01T00:00:00.000Z';
+  const kinds = Object.fromEntries('ValidationError NotFoundError UnauthorizedError ForbiddenError TimeoutError TradeError InternalError ConflictError TooManyRequestsError NotSynchronizedError'.split(' ').map(n => [n, { [n]: class extends Error { constructor(m) { super(m); this.name = n; } } }[n]]));
+  const dated = x => { if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) if (WHEN.has(k) && typeof v === 'string') x[k] = new Date(v); else dated(v); return x; };
+  const go = (m, p, q, body) => {
+    const [status, t] = web(m, HOME + p, q, body === undefined ? null : JSON.stringify(body)), x = read(t);
+    if (status >= 400) throw Object.assign(new (kinds[x.error] || kinds.InternalError)(x.message), { status });
+    if (p.endsWith('/trade') && x.numericCode !== 10009) throw Object.assign(new kinds.TradeError(x.message), { numericCode: x.numericCode, stringCode: x.stringCode });
+    return dated(x);
+  };
+  const told = v => encodeURIComponent(v instanceof Date ? v.toISOString() : v && typeof v.getTime === 'function' ? new Date(v.getTime()).toISOString() : String(v));
+  const READS = { getAccountInformation: 'account-information', getPositions: 'positions', getPosition: 'positions/{}', getOrders: 'orders', getOrder: 'orders/{}', getSymbols: 'symbols', getSymbolSpecification: 'symbols/{}/specification', getSymbolPrice: 'symbols/{}/current-price',
+    getCandle: 'symbols/{}/current-candles/{}', getTick: 'symbols/{}/current-tick', getBook: 'symbols/{}/current-book', getServerTime: 'server-time', getHistoryOrdersByTicket: 'history-orders/ticket/{}', getHistoryOrdersByPosition: 'history-orders/position/{}',
+    getHistoryOrdersByTimeRange: 'history-orders/time/{}/{}', getDealsByTicket: 'history-deals/ticket/{}', getDealsByPosition: 'history-deals/position/{}', getDealsByTimeRange: 'history-deals/time/{}/{}' };
+  const TRADES = { modifyPosition: ['POSITION_MODIFY', 'positionId stopLoss takeProfit trailingStopLoss'], closePositionPartially: ['POSITION_PARTIAL', 'positionId volume'], closePosition: ['POSITION_CLOSE_ID', 'positionId'], closeBy: ['POSITION_CLOSE_BY', 'positionId closeByPositionId'],
+    closePositionsBySymbol: ['POSITION_CLOSE_SYMBOL', 'symbol'], modifyOrder: ['ORDER_MODIFY', 'orderId openPrice stopLoss takeProfit'], cancelOrder: ['ORDER_CANCEL', 'orderId'] };
+  for (const way of ['Buy', 'Sell']) for (const [kind, name, more] of [['Market', '', ''], ['Limit', '_LIMIT', 'openPrice '], ['Stop', '_STOP', 'openPrice '], ['StopLimit', '_STOP_LIMIT', 'openPrice stopLimitPrice ']]) TRADES[`create${kind}${way}Order`] = [`ORDER_TYPE_${way.toUpperCase()}${name}`, `symbol volume ${more}stopLoss takeProfit`];
+  const seen = (id, n, a) => go('GET', `/${id}/` + READS[n].replace(/\{\}/g, () => told(a.shift())));
+
+  class State {      // what a streaming connection knows of the terminal
+    constructor(id) { this.id = id; this.connected = this.connectedToBroker = true; }
+    get accountInformation() { return seen(this.id, 'getAccountInformation', []); } get positions() { return seen(this.id, 'getPositions', []); } get orders() { return seen(this.id, 'getOrders', []); }
+    get specifications() { return seen(this.id, 'getSymbols', []).map(s => this.specification(s)); }
+    specification(s) { return seen(this.id, 'getSymbolSpecification', [s]); } price(s) { return seen(this.id, 'getSymbolPrice', [s]); } async waitForPrice(s) { return this.price(s); }
+  }
+  class History {
+    constructor(id) { this.id = id; this.dealSynchronizationFinished = this.orderSynchronizationFinished = true; }
+    get deals() { return go('GET', `/${this.id}/history-deals${ALL}`); } get historyOrders() { return go('GET', `/${this.id}/history-orders${ALL}`); }
+  }
+  class SynchronizationListener {}      // a program overrides what it wants to hear
+  for (const n of 'Connected Disconnected BrokerConnectionStatusChanged SynchronizationStarted AccountInformationUpdated PositionsReplaced PositionsSynchronized PositionsUpdated PositionUpdated PositionRemoved PendingOrdersReplaced PendingOrdersUpdated PendingOrderUpdated PendingOrderCompleted PendingOrdersSynchronized HistoryOrderAdded HistoryOrdersSynchronized DealAdded DealsSynchronized SymbolSpecificationUpdated SymbolSpecificationRemoved SymbolSpecificationsUpdated SymbolPriceUpdated SymbolPricesUpdated CandlesUpdated TicksUpdated BooksUpdated SubscriptionDowngraded StreamClosed UnsubscribeRegion HealthStatus'.split(' ')) SynchronizationListener.prototype['on' + n] = async function () {};
+
+  class Connection {      // streaming or not: the same calls
+    constructor(account) {
+      this.account = account; this.id = account.id; this.listeners = []; this.topics = new Map(); this.terminalState = new State(this.id); this.historyStorage = new History(this.id); this.synchronized = this.connected = true;
+      this.healthMonitor = { healthStatus: { connected: true, connectedToBroker: true, quoteStreamingHealthy: true, synchronized: true, healthy: true, message: 'Connection to broker is stable' }, uptime: { '1h': 100, '1d': 100, '1w': 100 }, serverHealthStatus: { restApiHealthy: true } };
+    }
+    async connect() { this._on(); } async waitSynchronized() { this._on(); } isSynchronized() { return true; } async synchronize() { return true; } async refreshTerminalState() { return []; } async subscribe() {} async keepSubscription() {} async saveUptime() {}
+    async close() { this.beating = null; }
+    async calculateMargin(q) { return go('POST', `/${this.id}/calculate-margin`, undefined, q); }
+    async subscribeToMarketData(s, l) { this.topics.set(s, (Array.isArray(l) ? l : []).filter(x => x.type === 'candles').map(x => x.timeframe || '1m')); this._on(); } async unsubscribeFromMarketData(s) { this.topics.delete(s); }
+    get subscribedSymbols() { return [...this.topics.keys()]; } subscriptions(s) { return this.topics.has(s) ? [{ type: 'quotes' }, ...this.topics.get(s).map(timeframe => ({ type: 'candles', timeframe }))] : []; }
+    addSynchronizationListener(l) { this.listeners.push(l); this._on(); } removeSynchronizationListener(l) { this.listeners = this.listeners.filter(x => x !== l); }
+    _on() { if (this.listeners.length && !this.beating) this._beat(); }
+    async _tell(name, ...a) { for (const l of [...this.listeners]) if (typeof l[name] === 'function') await l[name]('vint-hill:0:ps-mpa-0', ...a); }
+    async _beat() {      // once a minute: the prices of what was subscribed, and what changed in the account
+      const me = this.beating = {}, s = this.terminalState;
+      await null; await this._tell('onConnected', 1);
+      for (let was = null; this.beating === me;) {
+        const info = s.accountInformation, open = new Map(s.positions.map(p => [p.id, p])), deals = this.historyStorage.getDealsByTimeRange(new Date(was ? was.at : host.now()), '2100-01-01T00:00:00.000Z').filter(d => !was || Number(d.id) > was.deal), sums = [info.equity, info.margin, info.freeMargin, info.marginLevel, 1];
+        if (was) { for (const [id, p] of open) if (!was.open.has(id)) await this._tell('onPositionUpdated', p); for (const id of was.open.keys()) if (!open.has(id)) await this._tell('onPositionRemoved', id); for (const d of deals) await this._tell('onDealAdded', d); }
+        else { await this._tell('onPositionsReplaced', [...open.values()]); await this._tell('onDealsSynchronized', 'start'); }
+        was = { open, at: host.now(), deal: deals.length ? Number(deals[deals.length - 1].id) : was ? was.deal : 0 }; await this._tell('onAccountInformationUpdated', info);
+        for (const [symbol, frames] of [...this.topics]) { const p = s.price(symbol); await this._tell('onSymbolPriceUpdated', p); await this._tell('onSymbolPricesUpdated', [p], ...sums); for (const f of frames) await this._tell('onCandlesUpdated', candles(this.id, symbol, f, undefined, 2), ...sums); }
+        await sleep(minute - host.now() % minute);
+      }
+      if (!this.beating) await this._tell('onDisconnected');
+    }
+  }
+  for (const [n, p] of Object.entries(READS)) { Connection.prototype[n] = async function (...a) { const x = seen(this.id, n, a); return p.startsWith('history-') ? { [n.startsWith('getDeals') ? 'deals' : 'historyOrders']: x, synchronizing: false } : x; }; if (p.startsWith('history-')) History.prototype[n] = function (...a) { return seen(this.id, n, a); }; }
+  for (const [n, [kind, words]] of Object.entries(TRADES)) Connection.prototype[n] = async function (...a) {
+    const names = words.split(' '), last = a[a.length - 1], more = a.length > names.length || last && typeof last === 'object' && !('value' in last || 'distance' in last || 'threshold' in last) ? a.pop() : null;
+    return go('POST', `/${this.id}/trade`, undefined, { actionType: kind, ...Object.fromEntries(names.map((k, i) => [k, a[i]]).filter(([, v]) => v !== undefined && v !== null)), ...clean(more) });
+  };
+  const candles = (id, symbol, frame, startTime, limit) => go('GET', `/${id}/historical-market-data/symbols/${told(symbol)}/timeframes/${told(frame)}/candles`, clean({ startTime: startTime && decodeURIComponent(told(startTime)), limit }));
+  class MetatraderAccount {
+    constructor(id) { Object.assign(this, dated(go('GET', '/' + told(id)))); }
+    getStreamingConnection() { return new Connection(this); } getRPCConnection() { return new Connection(this); } async connect() { return new Connection(this); }
+    async getHistoricalCandles(symbol, frame, start, limit) { return candles(this.id, symbol, frame, start, limit); }
+  }
+  for (const n of 'deploy undeploy redeploy reload remove update waitDeployed waitUndeployed waitRemoved waitConnected waitDisconnected increaseReliability enableRiskManagementApi enableMetaStatsApi enableMetastatsApi createReplica'.split(' ')) MetatraderAccount.prototype[n] = async function () {};
+  const ID = () => go('GET', '')[0].id, accounts = async () => [new MetatraderAccount(ID())];
+  class MetaApi {
+    constructor(token, o) {
+      this.token = token; this.opts = o;
+      this.metatraderAccountApi = { getAccount: async id => new MetatraderAccount(id || ID()), getAccounts: accounts, getAccountsWithInfiniteScrollPagination: accounts, getAccountsWithClassicPagination: async () => ({ count: 1, items: await accounts() }), createAccount: async () => new MetatraderAccount(ID()), getAccountByToken: async () => new MetatraderAccount(ID()), getAccountReplica: async () => new MetatraderAccount(ID()) };
+      this.provisioningProfileApi = { getProvisioningProfiles: async () => [], getProvisioningProfilesWithInfiniteScrollPagination: async () => [], getProvisioningProfilesWithClassicPagination: async () => ({ count: 0, items: [] }) };
+      this.latencyMonitor = { latencies: {} };
+    }
+    close() {}
+    static enableLog4jsLogging() {} static formatError(e) { return { name: e && e.name, message: e && e.message }; }
+  }
+  return Object.assign(MetaApi, { default: MetaApi, MetaApi, SynchronizationListener, MetatraderAccount, ...kinds });
+});
 pack('bitmex-node', () => {      // bitmex.Order.new({...}), bitmex.Position.get(): the paths of the exchange as groups of methods
   const go = (m, p) => async q => { q = q && typeof q === 'object' ? clean({ ...q, filter: q.filter && typeof q.filter === 'object' ? JSON.stringify(q.filter) : q.filter }) : {}; const [status, t] = web(m, `https://www.bitmex.com/api/v1/${p}`, q), x = read(t); if (status >= 300) throw Object.assign(new Error(x.error ? x.error.message : t), x); return x; };
   const T = { Order: { new: 'POST order', amend: 'PUT order', cancel: 'DELETE order', cancelAll: 'DELETE order/all', getOrders: 'GET order', get: 'GET order', newBulk: 'POST order/bulk', closePosition: 'POST order/closePosition' }, Position: { get: 'GET position', updateLeverage: 'POST position/leverage', isolateMargin: 'POST position/isolate' }, Trade: { get: 'GET trade', getBucketed: 'GET trade/bucketed' }, Quote: { get: 'GET quote', getBucketed: 'GET quote/bucketed' }, Instrument: { get: 'GET instrument', getActive: 'GET instrument/active' },

@@ -249,6 +249,44 @@ stream.on('update', async e => {
   stream.subscribeTopic('USDT-FUTURES', 'ticker', 'BTCUSDT'); stream.subscribeTopic('USDT-FUTURES', 'orders');
 })();
 """
+METAAPI = """import MetaApi, { SynchronizationListener } from 'metaapi.cloud-sdk/esm-node';
+""" + RULE + """
+let told = 0, prices = 0;
+class Ear extends SynchronizationListener {
+  async onDealAdded(index, deal) { told++; }
+  async onSymbolPriceUpdated(index, price) { if (price.symbol === 'BTCUSDm' && price.bid > 0) prices++; await look(); }
+}
+const api = new MetaApi('x');
+let account, stream;
+async function look() {
+  const s = stream.terminalState, now = s.price('BTCUSDm').time;
+  if (now.getUTCMinutes()) return;
+  const rows = await account.getHistoricalCandles('BTCUSDm', '1h', undefined, 30), want = wantOf(rows.slice(0, -1).map(r => r.close));
+  if (want === side) return;
+  for (const p of s.positions) await stream.closePosition(p.id);
+  if (side && told % 2 === 0) throw new Error('no deal was told');
+  const far = s.price('BTCUSDm').bid * (1 - want / 2), buy = want > 0;
+  const r = await stream[buy ? 'createMarketBuyOrder' : 'createMarketSellOrder']('BTCUSDm', 1, far, null, { comment: 'cross', magic: 7 });
+  const [p] = s.positions;
+  if (r.stringCode !== 'TRADE_RETCODE_DONE' || p.id !== r.positionId || p.type !== (buy ? 'POSITION_TYPE_BUY' : 'POSITION_TYPE_SELL') || Math.abs(p.stopLoss - far) > 0.01 || p.magic !== 7 || !(p.time instanceof Date)) throw new Error(JSON.stringify([r, p]));
+  side = want;
+}
+(async () => {
+  account = await api.metatraderAccountApi.getAccount('some-id');
+  if (!['DEPLOYING', 'DEPLOYED'].includes(account.state)) await account.deploy();
+  await account.waitConnected();
+  const rpc = account.getRPCConnection();
+  await rpc.connect(); await rpc.waitSynchronized();
+  const i = await rpc.getAccountInformation(), of = await rpc.getSymbolSpecification('EURUSD.pro');
+  if (i.balance !== i.equity || of.contractSize !== 100000 || of.digits !== 5 || !(await rpc.getSymbols()).includes('EURUSD')) throw new Error('what is it');
+  try { await rpc.createMarketBuyOrder('BTCUSD', 0.001); throw new Error('taken'); } catch (e) { if (e.stringCode !== 'TRADE_RETCODE_INVALID_VOLUME') throw e; }
+  try { await rpc.getPosition('1'); throw new Error('there'); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+  stream = account.getStreamingConnection();
+  stream.addSynchronizationListener(new Ear());
+  await stream.connect(); await stream.waitSynchronized();
+  await stream.subscribeToMarketData('BTCUSDm');
+})();
+"""
 GDAX = "const Gdax = require('gdax'); const shop = new Gdax.AuthenticatedClient('x', 'y', 'z'), stream = new Gdax.WebsocketClient(['BTC-USD'], null, null, { channels: ['ticker'] });" + RULE + """
 stream.on('message', m => {
   if (m.type !== 'ticker') return;
@@ -618,8 +656,8 @@ bootstrap();
 """}
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "okx-api": OKX_API, "bitget-api": BITGET_API, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
-ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "metaapi": METAAPI, "okx-api": OKX_API, "bitget-api": BITGET_API, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
+ENDING = {"ccxt.pro": ".mjs", "metaapi": ".mjs", "binance": ".ts"}
 
 
 def run(job):

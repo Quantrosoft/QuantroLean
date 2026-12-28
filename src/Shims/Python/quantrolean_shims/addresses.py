@@ -254,14 +254,17 @@ def held_open(url, params=None, data=None) -> float:
 
 class Wire:
     def __init__(self, answers, phones):
-        self.answers, self.phones = list(answers), phones
+        self.answers, self.phones, self.last = list(answers), phones, {}       # last: who answered a host, asked first the next time
 
     def ask(self, method, url, params=None, data=None):
         """(status, the answer's bytes or a generator of lines), None where there is no net; an answer in bytes is a file"""
         url, method = str(url), str(method or "GET").upper()
-        for rest in self.answers:
+        host = url.split("/", 3)[2] if url.count("/") > 1 else url
+        known = self.last.get(host)
+        for rest in [known, *(r for r in self.answers if r is not known)] if known else self.answers:
             got = rest(method, url, said_in(params), said_in(data))
             if got is not None:
+                self.last[host] = rest
                 return got[0], got[1] if hasattr(got[1], "__next__") or isinstance(got[1], bytes) else json.dumps(got[1]).encode()
         if method == "GET" and OWN_NET.search(url):
             return 200, b'{"ip": "127.0.0.1", "query": "127.0.0.1", "origin": "127.0.0.1", "status": "success"}' if re.search(r"json|ip-api|httpbin", url) or re.search(r"ipinfo\.io/?$", url) else b"127.0.0.1"

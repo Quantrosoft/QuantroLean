@@ -73,7 +73,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, linux, locks, machine, oanda_names, okx_names, outside, ports, quiet, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, quiet, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -94,6 +94,7 @@ def imports(names: str) -> str:
 HONG_KONG = r"""(?s)\A(?=.*?^[ \t]*(?:from|import)[ ]+(?:futu|futuquant|moomoo)\b)(?!.*["']US[.][A-Z.])(?=.*(?:\b(?:HK|SH|SZ)[.]\w|OpenHK|OpenCNTrade|TrdMarket[.](?:HK|CN)|Market[.](?:HK|SH|SZ)|\bHSI\b))"""
 
 # the client a program imports -> its market, two markets, a time frame, an amount, the account's money, spot, the clock's place, its money for a dollar
+TERMINAL = Usual("EURUSD", "EURUSD,XAUUSD", "15m", "0.1", 10_000.0, False, "UTC", 1.0, 100.0)
 CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m", "0.01", 10_000.0, True)),
            (imports("kiteconnect|dhanhq|SmartApi|smartapi|fyers_apiv3|openalgo") + r"|api\.kite\.trade", Usual("RELIANCE", "RELIANCE,INFY", "5minute", "1", 1_000_000.0, False, "Asia/Kolkata", 1.0, 5.0)),
            (imports("pyupbit"), Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
@@ -119,7 +120,8 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (HONG_KONG, Usual("HK.00700", "HK.00700,HK.00005", "K_15M", "100", 1_000_000.0, False, futu_names.HOME, 1.0, 2.0)),
            (imports("futu|futuquant|moomoo"), Usual("US.AAPL", "US.AAPL,US.MSFT", "K_15M", "10", 100_000.0, False, "America/New_York", 1.0, 2.0)),
            (imports("robin_stocks"), Usual("AAPL", "AAPL,MSFT", "5minute", "10", 10_000.0, True, "America/New_York", 1.0, 1.0)),
-           (r"api[.]upbit[.]com", Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)))
+           (r"api[.]upbit[.]com", Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
+           (imports("metaapi_cloud_sdk") + "|agiliumtrade[.]ai", TERMINAL))
 EAST = {"Asia/Kolkata": india_names, futu_names.HOME: futu_names}       # [INDIAN-DAY], [HONG-KONG-DAY]: whose day the shares' minutes are laid over
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 KEY_NAME = r"((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))"
@@ -347,7 +349,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names, upbit_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names, upbit_names, metaapi_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -543,7 +545,7 @@ class Run(host.Run):
         if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
             database_at_once()
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, metaapi_names):
             out |= client.modules(a, self.clock.ask)
         if east is india_names:
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])

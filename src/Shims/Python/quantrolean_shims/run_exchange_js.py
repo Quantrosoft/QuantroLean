@@ -59,7 +59,7 @@ sys.dont_write_bytecode = True
 
 import numpy as np  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, chats, coin_names, coinbase_names, cputime, hyperliquid_names, india_names, jsrun, machine, oanda_names, okx_names, run_exchange_python as live, run_mt5_python as host, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, chats, coin_names, coinbase_names, cputime, hyperliquid_names, india_names, jsrun, machine, metaapi_names, oanda_names, okx_names, run_exchange_python as live, run_mt5_python as host, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.exchange import Refused  # noqa: E402
 from quantrolean_shims.runner_common import settings_job  # noqa: E402
@@ -93,7 +93,8 @@ CLIENTS = ((package("ccxt(?:[.]pro|pro)?"), SPOT),
            (r"mexc[.]com", live.Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "Min15", "10", 10_000.0, True)),
            (r"gateio[.]ws|gateapi[.]io", live.Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "15m", "10", 10_000.0, True)),
            (r"api-futures[.]kucoin[.]com", live.Usual("XBTUSDTM", "XBTUSDTM,ETHUSDTM", "15", "10", 10_000.0, False)),
-           (r"delta[.]exchange|deltaex[.]org", live.Usual("BTCUSD", "BTCUSD,ETHUSD", "15m", "10", 10_000.0, False)))
+           (r"delta[.]exchange|deltaex[.]org", live.Usual("BTCUSD", "BTCUSD,ETHUSD", "15m", "10", 10_000.0, False)),
+           (package("metaapi[.]cloud-sdk") + "|agiliumtrade[.]ai", live.TERMINAL))
 ENV = re.compile(r"""(?:process|import[.]meta|Deno)[.]env(?:[.](?:get[(]\s*["'])?|\[\s*["'])([A-Za-z_]\w*)(?:["']\s*[\])])?!?(\s*(?:\|\||\?\?)\s*(?!undefined|null|["']["']|\s))?"""
                  r"""|\b(?:config(?:Service)?|env|nconf)[.](?:get|getOrThrow|require\w*)(?:<\w+>)?[(]\s*["']([A-Z][A-Z0-9_]+)["']\s*(,)?""")
 SHAPED = re.compile(r"(?m)^\s*([A-Z][A-Z0-9_]{2,})\s*:\s*(?:z|[jJ]oi|yup|str|num|bool)\s*[.(](?=(.*))")       # a schema of the environment
@@ -460,7 +461,7 @@ class Run(live.Run):
         host.utf8_output()
         self.modules = self.connect(lambda day: datetime.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc).timestamp())
         binance_names.SOCKETS[re.compile(r"^wss?://stream[\w-]*\.by(?:bit|tick)\.com", re.I)] = BybitFeed
-        self.wire = addresses.Wire([c.rest for c in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names)] + [live.ADDRESSES[0].rest, chats.rest], host.PHONES)
+        self.wire = addresses.Wire([c.rest for c in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names, metaapi_names)] + [live.ADDRESSES[0].rest, chats.rest], host.PHONES)
         chats.TEXT[0], webprogs.ASKED[0] = self.text, self.word
         self.streams, self.stepped, self.objects, self.mail, self.failed, self.missing = {}, {}, [], [], 0, []
         self.lost, self.odd = collections.Counter(), collections.Counter()

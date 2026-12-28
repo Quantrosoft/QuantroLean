@@ -39,7 +39,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, india_names, oanda_names, okx_names, robin_names, venue_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -834,6 +834,37 @@ while True:
     job()
     time.sleep(60)
 """
+METAAPI = """import asyncio
+from metaapi_cloud_sdk import MetaApi
+from metaapi_cloud_sdk.clients.metaapi.trade_exception import TradeException
+""" + AVERAGES + """
+async def main():
+    global side
+    api = MetaApi('x')
+    account = await api.metatrader_account_api.get_account('some-id')
+    await account.wait_connected()
+    connection = account.get_rpc_connection()
+    await connection.connect()
+    await connection.wait_synchronized()
+    try:
+        await connection.create_limit_buy_order('EURUSD', 0.01, 9.0)
+    except TradeException as e:
+        assert e.stringCode == 'TRADE_RETCODE_INVALID_PRICE'
+    while True:
+        rows = await account.get_historical_candles('EURUSD', '1h', None, 30)
+        want = want_of([r['close'] for r in rows[:-1]])
+        if want != side:
+            try:
+                for p in await connection.get_positions():
+                    await connection.close_position(p['id'], {})
+                r = await (connection.create_market_buy_order if want > 0 else connection.create_market_sell_order)('EURUSD', 0.01, options={'comment': 'cross'})
+                assert (await connection.get_position(r['positionId']))['comment'] == 'cross'
+                side = want
+            except TradeException as e:
+                assert e.stringCode == 'TRADE_RETCODE_MARKET_CLOSED'
+        await asyncio.sleep(60)
+asyncio.run(main())
+"""
 OANDA_ADDRESS = """import json, requests
 """ + AVERAGES + """
 HOST, HEAD = 'https://api-fxpractice.oanda.com/v3', {'Authorization': 'Bearer x'}
@@ -1326,7 +1357,7 @@ while True:
     time.sleep(60)
 """
 PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
-            "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
+            "oandapyV20": OANDA, "v20": V20, "metaapi_cloud_sdk": METAAPI, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "api.upbit.com": UPBIT_WEB, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
@@ -1414,6 +1445,7 @@ def orders():
     check("an order overnight fills at the next open, over a day without a session", str(s[1][0]) == "2025-01-10" and night.updated == s[1][1] and night.average == m["o"][i + 1] and day.status == "expired", f"{s[1][0]} {night.updated} {night.average} {day.status}")
 
     oanda()
+    metaapi()
     hyper()
     okx()
     coins()
@@ -1465,6 +1497,44 @@ def ended():
     check("an exchange's days", not x.is_session("2025-01-01") and str(x.next_open(at)) == "2025-01-06 14:30:00+00:00" and str(x.previous_close(at)) == "2025-01-03 21:00:00+00:00" and x.is_open_on_minute(pd.Timestamp("2025-01-03 15:00", tz="UTC"))
           and [str(d.date()) for d in x.sessions_in_range("2025-01-01", "2025-01-06")] == ["2025-01-02", "2025-01-03", "2025-01-06"] and str(n.schedule("2025-01-06", "2025-01-06")["market_open"].iloc[0]) == "2025-01-06 03:45:00+00:00"
           and len(n.valid_days("2025-01-04", "2025-01-05")) == 0, f"{x.next_open(at)} {x.previous_close(at)}")
+
+
+
+def metaapi():
+    """[TICKETS] of MetaApi: two positions in one market, each with its own number, stop and target; what a server refuses"""
+    flat, rise = (1.2, 1.2, 1.2, 1.2), (1.2, 1.21, 1.2, 1.21)
+    a, t = account([flat, flat, rise, (1.21, 1.21, 1.18, 1.19), flat, flat], name="EURUSD")
+    metaapi_names.modules(a, lambda *x: None)
+    home = "https://mt-client-api-v1.new-york.agiliumtrade.ai/users/current/accounts/x/"
+
+    def ask(method, path, **q):
+        return metaapi_names.rest(method, home + path, None, json.dumps(q) if q else None)[1]
+
+    def trade(kind, **q):
+        return ask("POST", "trade", actionType=kind, **q)
+
+    def left():
+        return [(p["id"], p["type"][14:], p["volume"], p.get("stopLoss"), p.get("takeProfit")) for p in ask("GET", "positions")]
+    one = trade("ORDER_TYPE_BUY", symbol="EURUSDm", volume=0.1, stopLoss=1.185, takeProfit={"value": 100, "units": "RELATIVE_PIPS"})
+    two = trade("ORDER_TYPE_SELL", symbol="EURUSD", volume=0.02, trailingStopLoss={"distance": {"distance": 0.015, "units": "RELATIVE_PRICE"}}, comment="x")
+    first, second = one["positionId"], two["positionId"]
+    check("MetaApi keeps each position under its number", left() == [(first, "BUY", 0.1, 1.185, 1.21), (second, "SELL", 0.02, 1.215, None)] and [p["comment"] for p in ask("GET", "positions") if "comment" in p] == ["x"], str(left()))
+    trade("POSITION_PARTIAL", positionId=second, volume=0.01)
+    said = [trade("ORDER_TYPE_BUY", symbol="EURUSD", volume=v)["numericCode"] for v in (0, 0.005, 0.123)] + [trade("ORDER_TYPE_BUY", symbol="EURUSD", volume=0.1, stopLoss=1.3)["numericCode"], trade("ORDER_TYPE_BUY_LIMIT", symbol="EURUSD", volume=0.1, openPrice=1.3)["numericCode"],
+             trade("POSITION_CLOSE_ID", positionId="9")["numericCode"], trade("ORDER_CANCEL", orderId="9")["numericCode"]]
+    check("what a MetaTrader server refuses", said == [10014, 10014, 10014, 10016, 10015, 4753, 4754], str(said))
+    late = trade("ORDER_TYPE_BUY_STOP", symbol="EURUSD", volume=0.1, openPrice=1.205, stopLoss=1.182)["orderId"]
+    waits = ask("GET", "orders")
+    a.advance(t + 180)
+    check("a waiting order becomes a position with its stop", [(o["id"], o["type"], o["openPrice"], o["stopLoss"]) for o in waits] == [(late, "ORDER_TYPE_BUY_STOP", 1.205, 1.182)] and (late, "BUY", 0.1, 1.182, None) in left() and first not in [p[0] for p in left()], str((waits, left())))
+    trade("POSITION_MODIFY", positionId=late, stopLoss=1.19, takeProfit=1.25)
+    a.advance(t + 240)
+    deals = ask("GET", "history-deals/position/" + late)
+    check("a stop that was moved closes its position alone", [(d["entryType"], d["price"], d["reason"]) for d in deals] == [("DEAL_ENTRY_IN", 1.205, "DEAL_REASON_EXPERT"), ("DEAL_ENTRY_OUT", 1.19, "DEAL_REASON_SL")] and deals[1]["profit"] == -150.0, str(deals))
+    rows = ask("GET", "historical-market-data/symbols/EURUSD/timeframes/1d/candles?limit=2")
+    check("a broker's day begins at 17:00 New York", rows[-1]["brokerTime"][11:19] == "00:00:00" and rows[-1]["time"][11:16] == "22:00", str(rows))
+    a.advance(t + 86400)        # its last price is a day old
+    check("nothing is bought while the market is shut", trade("ORDER_TYPE_BUY", symbol="EURUSD", volume=0.1)["stringCode"] == "TRADE_RETCODE_MARKET_CLOSED", "bought")
 
 
 def oanda():
@@ -1996,7 +2066,7 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb", "api.upbit.com")          # a spot account in won: all its money on each trade
-        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address", "metaapi_cloud_sdk") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 300 if name == "locks held in sleep" else 120 if name in ("ibapi", "cbpro", "moomoo") or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes, a stream speaks from the next minute on
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
