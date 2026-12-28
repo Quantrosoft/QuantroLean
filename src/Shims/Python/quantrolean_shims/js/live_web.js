@@ -74,7 +74,7 @@ function request(r, rest) {      // one request inside the process: the promise 
     const res = Object.assign(new EventEmitter(), { headersSent: false, locals: {}, app: r.app, req, status(n) { status = Number(n); return this; }, code(n) { return this.status(n); }, sendStatus(n) { status = n; end(); return this; }, writeHead(n) { status = n; return this; }, write() { return true; }, on() { return this; }, once() { return this; } });
     Object.defineProperty(res, 'statusCode', { get: () => status, set: n => { status = n; } });
     for (const k of ['json', 'jsonp', 'send', 'end', 'render', 'redirect', 'sendFile', 'sendfile', 'download']) res[k] = () => { end(); return res; };
-    for (const k of ['set', 'header', 'setHeader', 'type', 'contentType', 'cookie', 'clearCookie', 'removeHeader', 'vary', 'format', 'links', 'attachment', 'flushHeaders', 'getHeader']) res[k] = () => res;
+    for (const k of ['set', 'append', 'header', 'setHeader', 'type', 'contentType', 'cookie', 'clearCookie', 'removeHeader', 'vary', 'format', 'links', 'attachment', 'flushHeaders', 'getHeader']) res[k] = () => res;
     const fail = e => { if (host.isExit(e)) throw e; host.error(e, `${r.method} ${r.path}`); end(500); };
     const chain = [...r.before.filter(f => !guards(f)), ...r.run.slice(0, -1).filter(f => !guards(f)), ...r.run.slice(-1)];
     if (r.kind === 'koa') {

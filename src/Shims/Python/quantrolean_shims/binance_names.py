@@ -1133,11 +1133,37 @@ def modules(account: ex.Account, ask) -> dict:
             raise ConnectionError(f"no net here: {url}")
         return AsyncStream(stream, raw=True)
 
+    class Server:
+        """websockets.serve: a server nobody calls"""
+
+        def __init__(self, *a, **k):
+            self.ended = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def __await__(self):
+            return self.__aenter__().__await__()
+
+        def close(self, *a, **k):
+            self.ended = True
+
+        async def wait_closed(self):
+            while not self.ended:
+                await asyncio.sleep(3600)
+
+        serve_forever = wait_closed
+
     closed = type("ConnectionClosed", (Exception,), {"code": 1000, "reason": ""})
-    names = {"connect": connect, "ConnectionClosed": closed, "ConnectionClosedError": type("ConnectionClosedError", (closed,), {}), "ConnectionClosedOK": type("ConnectionClosedOK", (closed,), {}), "WebSocketException": type("WebSocketException", (Exception,), {}), "WebSocketClientProtocol": AsyncStream}
+    names = {"connect": connect, "serve": Server, "ConnectionClosed": closed, "ConnectionClosedError": type("ConnectionClosedError", (closed,), {}), "ConnectionClosedOK": type("ConnectionClosedOK", (closed,), {}), "WebSocketException": type("WebSocketException", (Exception,), {}), "WebSocketClientProtocol": AsyncStream}
     module("websockets", **names)
     module("websockets.exceptions", **names)
     module("websockets.client", **names)
+    for name in ("websockets.server", "websockets.asyncio", "websockets.asyncio.client", "websockets.asyncio.server", "websockets.legacy", "websockets.legacy.client", "websockets.legacy.server"):
+        module(name, **names)
     return out
 
 

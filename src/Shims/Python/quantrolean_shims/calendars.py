@@ -20,10 +20,11 @@
 # SOFTWARE.
 """[SESSION-DAYS] The packages pandas_market_calendars and exchange_calendars after their public documentation: which days an exchange trades and when.
 Every exchange trades on the days on which the shares of the corpus trade (exchange.session), because the prices a program sees are theirs; the hours
-are the exchange's own. The New York exchanges close at 13:00 on their three short days."""
+are the exchange's own. The New York exchanges close at 13:00 on their three short days. The package holidays names the same days for every country."""
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import types
 from zoneinfo import ZoneInfo
 
@@ -197,8 +198,33 @@ def merge_schedules(schedules, how="outer"):
     return pd.DataFrame({"market_open": rows["market_open"].min() if how == "outer" else rows["market_open"].max(), "market_close": rows["market_close"].max() if how == "outer" else rows["market_close"].min()})
 
 
+class Days(dict):
+    """holidays.US(years=2025): a day is in it when no share trades"""
+
+    def __init__(self, *a, years=None, **k):
+        super().__init__({d: "Holiday" for d in sorted(ex.SHUT_DAYS) if years is None or d.year in (years if hasattr(years, "__iter__") else (years,))})
+
+    def __contains__(self, day):
+        return day_of(day) in ex.SHUT_DAYS
+
+    def __getitem__(self, day):
+        if day in self:
+            return "Holiday"
+        raise KeyError(day)
+
+    def get(self, day, default=None):
+        return "Holiday" if day in self else default
+
+    def get_list(self, day):
+        return ["Holiday"] if day in self else []
+
+
 def modules() -> dict:
     out = {}
+    if not importlib.util.find_spec("holidays"):
+        m = out["holidays"] = types.ModuleType("holidays")
+        m.country_holidays = m.financial_holidays = m.CountryHoliday = lambda name=None, *a, **k: Days(**k)
+        m.HolidayBase = m.US = m.UnitedStates = m.USA = m.NYSE = m.IN = m.India = m.GB = m.UnitedKingdom = m.UK = m.DE = m.Germany = m.ECB = Days
     for name, kind in (("pandas_market_calendars", MarketCalendar), ("exchange_calendars", ExchangeCalendar), ("trading_calendars", ExchangeCalendar)):
         m = out[name] = types.ModuleType(name)
         m.__version__, m.get_calendar, m.get_calendar_names, m.date_range, m.merge_schedules, m.MarketCalendar, m.ExchangeCalendar = "4.4.0", kind, lambda: list(NAMES), date_range, merge_schedules, kind, kind

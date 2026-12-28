@@ -37,6 +37,7 @@ import datetime as dt
 import functools
 import io
 import json
+import logging
 import os
 import re
 import threading
@@ -1846,12 +1847,12 @@ def modules(account: ex.Account, ask) -> dict:
         module(name + ".smartWebSocketOrderUpdate", SmartWebSocketOrderUpdate=SmartWebSocketV2)
         module(name + ".smartExceptions", SmartAPIException=ERRORS["GeneralException"], **{k: v for k, v in ERRORS.items()}, DataException_=ERRORS["DataException"])
     module("fyers_apiv3")
-    module("fyers_apiv3.fyersModel", FyersModel=FyersModel, SessionModel=SessionModel)
+    module("fyers_apiv3.fyersModel", FyersModel=FyersModel, SessionModel=SessionModel, logging=logging)
     module("fyers_apiv3.FyersWebsocket")
     module("fyers_apiv3.FyersWebsocket.data_ws", FyersDataSocket=FyersDataSocket)
     module("fyers_apiv3.FyersWebsocket.order_ws", FyersOrderSocket=FyersOrderSocket)
     module("openalgo", api=OpenAlgo, ta=Ta())
-    if re.search(r"request_token|auth_code|current_url", account.text) and re.search(r"kite|fyers|upstox|smartapi", account.text, re.I):
+    if all(re.search(rx, getattr(account, "texts", account.text), re.I) for rx in ("request_token|auth_code|current_url", "kite|fyers|upstox|smartapi")):
         for name in ("selenium", "selenium.webdriver", "selenium.webdriver.chrome", "selenium.webdriver.chrome.options", "selenium.webdriver.chrome.service", "selenium.webdriver.firefox",
                      "selenium.webdriver.firefox.options", "selenium.webdriver.firefox.service", "selenium.webdriver.common", "selenium.webdriver.common.by", "selenium.webdriver.common.keys",
                      "selenium.webdriver.common.action_chains", "selenium.webdriver.support", "selenium.webdriver.support.ui", "selenium.webdriver.support.wait",

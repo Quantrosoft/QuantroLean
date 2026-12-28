@@ -48,6 +48,51 @@ def choose(names) -> str | None:
     return next((n for rx in ORDER for n in names if re.search(rx, n, re.I)), None)
 
 
+ORDERED = re.compile(r"side|price|order|cmd|command|action|direction|^is_|oid|stop|profit|^tp|^sl|file|path|dir|proj|port|date", re.I)
+
+
+def handed(code, n) -> str:
+    """the name a function gives the argument: trade(sys.argv[1], sys.argv[2]) with def trade(symbol, size)"""
+    for name, given in re.findall(r"\b(\w+)\(([^()\n]*\bargv\[\d\][^()\n]*)\)", code):
+        place = next((i for i, x in enumerate(given.split(",")) if f"argv[{n}]" in x), None)
+        made = re.search(rf"\bdef {name}\(([^()]*)\)", code)
+        if place is not None and made and place < len(made[1].split(",")):
+            return re.split(r"[:=]", made[1].split(",")[place])[0].strip()
+    return ""
+
+
+def line_of(text, answer) -> list:
+    """[COMMAND-LINE] the arguments a program reads by their numbers and ends without: a market, a quantity, a span of candles. None for a program
+    whose line is a single order (a side, a price), nor for one that goes on without them"""
+    code = "\n".join(x for x in text.split("\n") if not x.lstrip().startswith("#"))
+    places = {int(n) for n in re.findall(r"\bargv\[(\d)\]", code)} - {0}
+    if not places or re.search(r"except\s*\(?\s*IndexError", code):
+        return []
+    if "len(sys.argv)" in code and not re.search(r"len\(sys\.argv\)\s*(?:<=?|!=|==\s*1\b)[^\n]*:\s*(?:\n[^\n]*){0,6}?(?:exit\(|quit\(|return|raise|[Uu]sage)", code):
+        return []
+    out = []
+    for n in range(1, max(places) + 1):
+        word = re.search(rf"""\bargv\[{n}\][\w.()]*\s*(?:==|in)\s*[(\[{{]*["'](\w[^"']*)""", code)
+        held = re.search(rf"([\w.]+)\s*=\s*((?:[\w.]+\()*)(?:sys\.)?argv\[{n}\]", code)
+        name, held = (held[1].rsplit(".", 1)[-1], held) if held else (handed(code, n), ["", "", ""])
+        if word and not NEVER.search(word[1]):
+            out.append(word[1])
+        elif not name or ORDERED.search(name):
+            return []
+        elif re.search(r"key|secret|token|^access$", name, re.I):
+            out.append("demo")
+        else:
+            value = answer(name.replace("_", " "))
+            if value is None and re.search(r"int\(|float\(", held[2]):
+                value = "10" if re.search(r"short|fast|_1$", name, re.I) else "30" if re.search(r"long|slow|_2$", name, re.I) else "14"
+            if value is None:
+                return []
+            if re.search(rf"\b{name}\s*\+\s*[\"'][/_-]?USD|\{{{name}\}}[/_-]?USD", code):       # its line names the coin alone
+                value = re.sub(r"[/_-]?USD[TC]?$", "", str(value))
+            out.append(str(value))
+    return out
+
+
 def install(known, switches, clicks: bool = False) -> None:
     if not getattr(argparse.ArgumentParser.parse_known_args, "ql_commands", False):
         _argparse()

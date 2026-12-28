@@ -23,9 +23,11 @@
 [INI-FILES]    configparser: a file that is not in the repository holds a value for every option that is asked
 [KEY-MODULES]  import config: a module of settings that is not in the repository has a value for the names that say what they are; any other name stays unknown;
                from config import * brings those of them the program uses and has nowhere else
-[SMALL-PACKAGES] fcntl (locks between processes), pythonjsonlogger, google.oauth2 (the way into a spreadsheet), pendulum (times with a zone)"""
+[SMALL-PACKAGES] fcntl (locks between processes), pythonjsonlogger, google.oauth2 (the way into a spreadsheet), pendulum (times with a zone),
+uvloop (asyncio's own loop under that name)"""
 from __future__ import annotations
 
+import asyncio
 import builtins
 import configparser
 import datetime as dt
@@ -33,6 +35,7 @@ import importlib.util
 import json
 import linecache
 import logging
+import os
 import re
 import symtable
 import sys
@@ -64,7 +67,7 @@ class Asked:
     def lines(self, count) -> list:
         """the program's lines from its question on"""
         f = sys._getframe(2)
-        while f is not None and f.f_code.co_filename.endswith(("asked.py", "run_exchange_python.py", "commands.py")):
+        while f is not None and f.f_code.co_filename.endswith(("asked.py", "run_exchange_python.py", "commands.py", "configparser.py")):
             f = f.f_back
         return [linecache.getline(f.f_code.co_filename, n) for n in range(f.f_lineno, f.f_lineno + count)] if f is not None else []
 
@@ -75,6 +78,17 @@ class Asked:
                 if not NO.match(word.strip()):
                     return word
         return next((w for rx, w in ((r"\byes\b", "yes"), (r"\bsi\b", "si"), (r"\bja\b", "ja"), (r"\boui\b", "oui"), (r"\bs\s*/\s*n", "s"), (r"\bj\s*/\s*n", "j"), (r"\bo\s*/\s*n", "o")) if re.search(rx, prompt, re.I)), None)
+
+    def has_default(self, prompt) -> bool:
+        """input("size (100): ") or "100": the program's own value is the better one"""
+        return not YES.search(str(prompt)) and any(re.search(r"\binput\s*\(.*\)[\s)]*(?:\.\w+\(\)\s*)*or\s+[\w\"'.]", x) for x in self.lines(1))
+
+    def value(self, option):
+        """what an option of an ini file says: a number where the program's line makes one of it"""
+        found = self.named(option)
+        if any(re.search(rf"\b(?:int|float)\(\s*[\w.]+(?:\.get\(|\[)[^\n]*{re.escape(str(option))}", x) for x in self.lines(1)):
+            return found if found and re.fullmatch(r"-?[\d.]+", str(found)) else "1"
+        return "demo" if found is None else found
 
     def answer(self, prompt) -> str | None:
         """None: the host's own answer"""
@@ -110,7 +124,7 @@ class Asked:
 
         def gets(self, section, option, *, raw=False, vars=None, fallback=none):
             if getattr(self, "_asked", False) and not (has_section(self, section) and has_option(self, section, option)) and (fallback is none or fallback in (None, "") and KEYS.search(option)):
-                return asked.named(option, "demo")
+                return asked.value(option)
             return get(self, section, option, raw=raw, vars=vars, fallback=fallback)
 
         def converts(self, section, option, to, *, raw=False, vars=None, fallback=none, **k):
@@ -299,6 +313,14 @@ def packages() -> dict:
     module("pythonjsonlogger")
     for part in ("jsonlogger", "json"):
         module("pythonjsonlogger." + part, JsonFormatter=JsonFormatter)
+    if not importlib.util.find_spec("dotenv_vault") and importlib.util.find_spec("dotenv"):
+        import dotenv
+        out["dotenv_vault"] = dotenv
+    colab = out["google.colab"] = quiet.QuietModule("google.colab")
+    colab.__path__, colab.userdata = [], types.SimpleNamespace(get=lambda name: os.environ.get(name, "demo"))
+    if not importlib.util.find_spec("uvloop"):
+        module("uvloop", EventLoopPolicy=asyncio.DefaultEventLoopPolicy, Loop=asyncio.SelectorEventLoop, install=lambda: None, new_event_loop=lambda: asyncio.new_event_loop(),
+               run=lambda main, *, loop_factory=None, debug=None, **k: asyncio.run(main, debug=debug))
     if sys.platform == "win32":
         module("fcntl", LOCK_SH=1, LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, F_GETFL=3, F_SETFL=4, F_GETFD=1, F_SETFD=2, flock=lambda *a: None, lockf=lambda *a: None, fcntl=lambda *a: 0, ioctl=lambda *a: 0)
     for name in ("google.oauth2", "google.oauth2.service_account", "google.oauth2.credentials") + (() if importlib.util.find_spec("quantstats") else ("quantstats", "quantstats.reports", "quantstats.stats", "quantstats.plots")):

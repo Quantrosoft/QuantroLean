@@ -26,6 +26,7 @@ clients' stand-ins) against figures computed here from the same minutes.
 Made-up markets of 45 days: coins that trade round the clock, shares with the sessions of the New York exchange, a currency pair with its weekends. One rule - the crossing
 of two averages of closed hourly candles - is written once for every client; each has to make the very trades this file computes. The fills of
 single orders are checked on an account of their own, in this process."""
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -1084,7 +1085,101 @@ class Trader:
                 side = want
             time.sleep(60)
 """
-MODULES = {"a main program": {"trader.py": TRADER}}
+RATED = """import time
+import ccxt
+import pandas as pd
+from stockstats import StockDataFrame, wrap
+from tradingview_ta import TA_Handler, Interval, get_multiple_analysis
+side = 0
+exchange = ccxt.binance({'options': {'defaultType': 'future'}})
+rated = TA_Handler(symbol='BTCUSDT', screener='crypto', exchange='BINANCE', interval=Interval.INTERVAL_1_HOUR)
+while True:
+    if time.gmtime().tm_min:
+        time.sleep(60)
+        continue
+    d = pd.DataFrame(exchange.fetch_ohlcv('BTC/USDT', '1h', limit=60)[:-1], columns=['date', 'open', 'high', 'low', 'close', 'volume'])
+    s = StockDataFrame.retype(d)
+    want = 1 if s['close_5_sma'].iloc[-1] > s['close_20_sma'].iloc[-1] else -1
+    if want != side:
+        a = rated.get_analysis()
+        ups = a.moving_averages['COMPUTE']['SMA20'] == ('BUY' if a.indicators['close'] > a.indicators['SMA20'] else 'SELL')
+        assert ups and a.summary['BUY'] + a.summary['SELL'] + a.summary['NEUTRAL'] == 26 and a.oscillators['BUY'] + a.moving_averages['BUY'] == a.summary['BUY']
+        assert a.indicators['BB.lower'] < a.indicators['SMA20'] < a.indicators['BB.upper'] and 0 <= a.indicators['RSI'] <= 100 and a.indicators['no such'] is None
+        assert get_multiple_analysis('crypto', '1h', ['BINANCE:BTCUSDT'])['BINANCE:BTCUSDT'].summary == a.summary
+        assert 0 <= s['rsi_14'].iloc[-1] <= 100 and abs((s['macd'] - s['macds'] - s['macdh']).iloc[-1]) < 1e-9 and s['boll_lb'].iloc[-1] <= s['boll'].iloc[-1] <= s['boll_ub'].iloc[-1]
+        exchange.create_order('BTC/USDT', 'market', 'buy' if want > 0 else 'sell', 1 if side == 0 else 2)
+        side = want
+    time.sleep(60)
+"""
+SECONDS = """import datetime, time
+import ccxt
+""" + AVERAGES + """
+exchange = ccxt.binance({'options': {'defaultType': 'future'}})
+due = True
+while True:
+    now = datetime.datetime.now()
+    if now.minute == 59 and 40 <= now.second <= 48:
+        due = True
+    if now.minute == 0 and 20 <= now.second <= 30 and due:
+        due = False
+        want = want_of([r[4] for r in exchange.fetch_ohlcv('BTC/USDT', '1h', limit=30)[:-1]])
+        if want != side:
+            exchange.create_order('BTC/USDT', 'market', 'buy' if want > 0 else 'sell', 1 if side == 0 else 2)
+            side = want
+    time.sleep(1)
+"""
+COMMAND_LINE = """import asyncio, configparser, datetime, importlib.util, os, sys
+import ccxt, holidays, websockets
+from aiohttp import web
+from trade_logger import get_logger
+""" + AVERAGES + """
+symbol = sys.argv[1]
+fast_period = int(sys.argv[2])
+log = get_logger('bot')
+size = float(input('size (1): ') or '1')
+config = configparser.ConfigParser()
+config.read('limits.ini')
+assert fast_period == 10 and int(config['DEFAULT']['maxstrike']) == 1 and int(os.getenv('LIVE_TRADING', '1')) == 1 and importlib.util.find_spec('ccxt') is not None
+assert datetime.date(2025, 1, 20) in holidays.US(years=2025) and datetime.date(2025, 1, 21) not in holidays.US()
+print('started', file=open(sys.stdout.fileno(), 'w', closefd=False))
+async def main():
+    global side
+    runner = web.AppRunner(web.Application())
+    await runner.setup()
+    await web.TCPSite(runner, '0.0.0.0', 8080).start()
+    exchange = ccxt.binance({'options': {'defaultType': 'future'}})
+    async with websockets.serve(lambda ws: None, 'localhost', 8765):
+        while True:
+            want = want_of([r[4] for r in exchange.fetch_ohlcv(symbol, '1h', limit=30)[:-1]])
+            if want != side:
+                exchange.create_order(symbol, 'market', 'buy' if want > 0 else 'sell', size * (1 if side == 0 else 2))
+                log.info('order %s', want)
+                side = want
+            await asyncio.sleep(60)
+asyncio.run(main())
+"""
+ELSEWHERE = """import json, logging.config, time
+import ccxt
+from rules import RULES
+logging.config.fileConfig('logs/logging.conf')
+config = json.load(open('settings/config.json'))
+rules = open('E:/bots/mine/config/rules.json').read()
+try:
+    limit = json.load(open('limits.json'))['orders']
+except FileNotFoundError:
+    limit = 100
+assert json.loads(rules) == RULES and limit == 100 and config['keys']['secret'] == 'demo' and config['chat']['token'] == 'demo'
+""" + AVERAGES + """
+exchange = ccxt.binance({'apiKey': config['keys']['key'], 'secret': config['keys']['secret'], 'options': {'defaultType': 'future'}})
+while True:
+    want = want_of([r[4] for r in exchange.fetch_ohlcv('BTC/USDT', '1h', limit=30)[:-1]])
+    if want != side:
+        exchange.create_order('BTC/USDT', 'market', 'buy' if want > 0 else 'sell', RULES['size'] * (1 if side == 0 else 2))
+        side = want
+    time.sleep(60)
+"""
+MODULES = {"a main program": {"trader.py": TRADER}, "files elsewhere": {"rules.py": "import json, os\nRULES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'config', 'rules.json')))\n"}}
+FILES = {"files elsewhere": ("backend/api/server.py", {"config/rules.json": '{"size": 1}', "backend/api/other/rules.json": '{"size": 7}'})}
 KITE = """import time
 import pandas as pd
 from datetime import datetime, timedelta
@@ -1359,7 +1454,7 @@ while True:
 PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "metaapi_cloud_sdk": METAAPI, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "api.upbit.com": UPBIT_WEB, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
-            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "files elsewhere": ELSEWHERE, "a command line": COMMAND_LINE, "stockstats and tradingview_ta": RATED, "seconds of an hour": SECONDS, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
 PROGRAMS["a loop by call"] = "import ccxt, time\n" + LOOK.replace("    while True:\n        look(symbol)\n        time.sleep(60)\n", "    look(symbol)\n    time.sleep(60)\n    loop(symbol)\n") + "loop()\n"
@@ -2028,8 +2123,16 @@ def run(job):
     for file, body in MODULES.get(name, {}).items():
         (d / "modules/program").mkdir(parents=True, exist_ok=True)
         (d / "modules/program" / file).write_text(body, encoding="utf-8")
+    if name in FILES:
+        blobs, (path, files) = {}, FILES[name]
+        for file, body in files.items():
+            blobs[file] = hashlib.sha1(b"blob %d\0" % len(body) + body.encode()).hexdigest()
+            (d / "data/blobs" / blobs[file][:2]).mkdir(parents=True, exist_ok=True)
+            (d / "data/blobs" / blobs[file][:2] / blobs[file]).write_bytes(body.encode())
+        (d / "data/bots").mkdir()
+        (d / "data/bots" / (hashlib.sha256((d / "program.py").read_bytes()).hexdigest() + ".json")).write_text(json.dumps({"path": path, "files": blobs}), encoding="utf-8")
     p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(WORKER), "--file", str(d / "program.py"), "--run-dir", str(d), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--equity", "--time-limit", "300",
-                        *(["--modules", str(d / "modules")] if name in MODULES else [])],
+                        *(["--modules", str(d / "modules")] if name in MODULES else []), *(["--data", str(d / "data")] if name in FILES else [])],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
     try:
         return name, json.loads((d / "result.json").read_text(encoding="utf-8"))
@@ -2067,6 +2170,8 @@ def main():
             continue
         won = name in ("pyupbit", "pybithumb", "api.upbit.com")          # a spot account in won: all its money on each trade
         want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address", "metaapi_cloud_sdk") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        if name == "seconds of an hour":       # it acts from second 20 to 30: the clock stops in the middle
+            want = [(a + 25, b + 25, *x) for a, b, *x in want]
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 300 if name == "locks held in sleep" else 120 if name in ("ibapi", "cbpro", "moomoo") or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes, a stream speaks from the next minute on
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))

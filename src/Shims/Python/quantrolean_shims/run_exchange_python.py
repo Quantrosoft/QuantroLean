@@ -50,6 +50,9 @@ import ast
 import builtins
 import collections
 import functools
+import gc
+import importlib.machinery
+import itertools
 import json
 import os
 import re
@@ -73,7 +76,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, quiet, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, quiet, rating_names, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -204,14 +207,26 @@ INI_FILE = re.compile(r"""\.read\s*\(\s*\[?\s*r?["']([^"'\n{}*?<>|]+)["']|["']([
 
 READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
 
+AS_NUMBER = re.compile(r"""\b(?:int|float)\(\s*(?:os\.)?(?:getenv|environ\.get)\(\s*["'](\w+)["']""")
 A_NUMBER = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*,\s*(?:str\()?["']?(-?[\d.]+)["']?\s*\)""")       # PAPER_TRADING_CAPITAL is an amount, no [LIVE-SWITCH]
+
+
+class Word(str):
+    """a name out of such a file that is itself asked: config["keys"]["secret"]"""
+
+    def __getitem__(self, key):
+        return (lambda got: Word("demo") if isinstance(got, Asked) else got)(Asked()[key]) if isinstance(key, str) else super().__getitem__(key)
+
+    def get(self, key, default=None):
+        return Asked().get(key, default)
 
 
 class Asked(dict):
     """[KEY-FILES] what stands in a file with keys: a name for each question"""
 
     def __missing__(self, key):
-        return "demo" if re.search(KEY_WORD + "|pass|phrase", str(key), re.I) else next((v for rx, v in host.KNOWN[4:] if re.search(rx, str(key), re.I)), None) or Asked()
+        said = "demo" if re.search(KEY_WORD + "|pass|phrase|path|folder|direct|_dir$|_file$|^file", str(key), re.I) else next((v for rx, v in host.KNOWN[4:] if re.search(rx, str(key), re.I)), None)
+        return Word(said) if isinstance(said, str) and said else said or Asked()
 
     def get(self, key, default=None):
         return self[key] if not default or re.search(KEY_WORD + "|pass|phrase", str(key), re.I) else default
@@ -222,7 +237,11 @@ class Asked(dict):
     def __bool__(self):
         return True
 
+    def __fspath__(self):
+        return "demo"
 
+
+TELLS = re.compile(r"(?i:(?:^|_)(?:logs?|loggers?|logging|notif[a-z]*|telegram[a-z]*|discord[a-z]*|slack[a-z]*|alerts?|alerting|e?mail[a-z]*)(?:_|$))|[a-z]Logg(?:er|ing)$|[a-z]Notifier$")
 FOLDER = re.compile(r"""(?:chdir[(]|^[ \t]*\w*(?:dir|folder|cwd|home)\w*[ \t]*=)\s*r?["'](?![a-z]+://)([^"'\n]+)["']""", re.M | re.I)
 
 
@@ -268,7 +287,7 @@ def key_files(texts, file) -> list:
         body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "".join(("0" if re.search(r"chat|_id$", n, re.I) else "demo") + "\n" for n in lines))
         if kind != "env" and name.endswith(".key") and any("Fernet(" in t for t in texts):
             body = FERNET
-        beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t)]       # the folder it changes to
+        beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t) if d.strip(" .") and not set(d[2:]) & set('<>:"|?*')]       # the folder it changes to
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     for name in dict.fromkeys(n for t in texts if re.search(r"onfig[Pp]arser", t) and not re.search(r"(?i)(?:config|parser|cfg)\w*[.]write[(]", t) for m in INI_FILE.findall(t) for n in m if n):       # [INI-FILES]
         out.append((name, b"[__asked__]\n", list(dict.fromkeys(os.path.abspath(p) for p in (name, os.path.join(beside_of(file), name), os.path.join(beside_of(file), "..", name))))))
@@ -442,6 +461,43 @@ def decouple() -> dict:
     return {"decouple": m}
 
 
+async def entered(self):
+    """async with a quiet thing"""
+    return self
+
+
+async def left(self, *exc):
+    return False
+
+
+def named_seconds(text) -> frozenset:
+    """[LAST-SECONDS] (minute of the hour or None, second) a program waits for: `now.hour == 9 and now.minute == 0 and 20 <= now.second <= 30`,
+    `now.second == 1`, "15:29:45". The first second and the last ten of five minutes are there without it"""
+    found = set()
+    for line in text.split("\n"):
+        if ".second" not in line or line.lstrip().startswith("#"):
+            continue
+        seconds = [(int(a) + int(b)) // 2 for a, b in re.findall(r"(\d+)\s*<=?\s*[\w.()]*\.second\s*<=?\s*(\d+)", line) if int(a) > 0 and int(b) < 59]
+        seconds += [int(n) for n in re.findall(r"\.second\s*==\s*(\d+)", line)] + [int(n) + 1 for n in re.findall(r"\.second\s*>=?\s*(\d+)", line)]
+        seconds += [int(m[1]) for m in re.finditer(r"\.second\s+in\s*[\[({]\s*(\d+)", line)]
+        minutes = [int(n) for n in re.findall(r"\.minute\s*==\s*(\d+)", line)]
+        for step, rest in re.findall(r"\.minute\s*%\s*(\d+)\s*==\s*(\d+)", line):
+            minutes += [n for n in range(60) if int(step) and n % int(step) == int(rest)]
+        found |= {(m, s) for m in minutes or [None] for s in seconds if 0 < s < 60}
+    found |= {(int(m), int(s)) for m, s in re.findall(r"""["'](?:[01]?\d|2[0-3]):([0-5]\d):([0-5]\d)["']""", text) if s not in ("00", "50", "59")}
+    return frozenset(found)
+
+
+def seldom(where, name, answer=None, every=100) -> None:
+    """[NO-FLUSH] what a program does after each line or round for its machine's sake - a flush, a collection - is done every hundredth time"""
+    real, n = getattr(where, name), itertools.count(1)
+    if not hasattr(real, "seldom"):
+        def call(*a, **k):
+            return answer if next(n) % every else real(*a, **k)
+        call.seldom = True
+        setattr(where, name, call)
+
+
 def calls_itself(text) -> bool:
     """[LOOP-BY-CALL] a program whose loop is a function that waits and then calls itself: its author starts it again long before Python counts to a thousand"""
     if "sleep" not in text:
@@ -461,7 +517,7 @@ def calls_itself(text) -> bool:
 
 
 class Run(host.Run):
-    own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
+    own_packages = host.OWN_PACKAGES | {"stockstats", "tradingview_ta", "ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
                                          "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp", "coinbase", "cbpro", "gdax", "coinbasepro", "futu", "futuquant", "moomoo", "robin_stocks",
                                          "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum"}
@@ -502,26 +558,74 @@ class Run(host.Run):
                 setattr(secrets, name, "demo")
         self.laid = given + [f for f in key_files(texts, ARGS.file) if os.path.basename(f[0]) not in there]
         self.texts = texts
+        lacking.keep(given)
         return self.laid
+
+    prepared = False
+
+    def prepare(self, text) -> None:
+        """once, before the program starts the first time"""
+        for name, number in (m for t in self.texts for m in A_NUMBER.findall(t)):
+            if number not in ("0", "1") and os.environ.get(name) in ("true", "false") or os.environ.get(name) == "demo":
+                del os.environ[name]
+        for name in {n for t in self.texts for n in AS_NUMBER.findall(t)}:       # bool(int(os.getenv("LIVE", "1")))
+            if os.environ.get(name) in ("true", "false"):
+                os.environ[name] = str(int(os.environ[name] == "true"))
+        if len(sys.argv) == 1:
+            line = commands.line_of(text, self.answers.answer)       # [COMMAND-LINE]
+            if line:
+                sys.argv += line
+                self.out["arguments"] = line
+        self.quiet_loggers()
+        for name, m in list(sys.modules.items()):       # importlib.util.find_spec asks for it
+            if name != "__main__" and isinstance(m, types.ModuleType) and m.__dict__.get("__spec__", 0) is None:
+                m.__spec__ = importlib.machinery.ModuleSpec(name, None, is_package=True)
+        said, back = builtins.input, re.search(r"request_token|auth_code", text)       # [WEB-LOGIN]
+        builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else "" if self.answers.has_default(prompt) else commands.typed(prompt) or self.answers.answer(prompt) or said(prompt)
 
     def once(self, code, text, modules) -> dict:
         """[KEY-FILES] a program of a broker's own cloud finds its keys among its globals"""
-        for name, number in (m for t in self.texts for m in A_NUMBER.findall(t)):
-            if number not in ("0", "1") and os.environ.get(name) in ("true", "false"):
-                del os.environ[name]
+        if not self.prepared:
+            self.prepared = True
+            self.prepare(text)
         own = AS_GLOBAL.sub(lambda m: f"""(globals().get("{m[1]}") or "{next((v for rx, v in host.KNOWN if re.search(rx, m[1], re.I)), 'demo')}")""" + "\n" * m[0].count("\n"), text)
         commands.install(lambda name: next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None), host.SWITCHES, any(re.search(r"^[ ]*(?:import|from) (?:[^#]*, *)?(?:click|typer)[^a-z_]", t, re.M) for t in self.texts))
-        said, back = builtins.input, re.search(r"request_token|auth_code", text)       # [WEB-LOGIN]
-        builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else commands.typed(prompt) or self.answers.answer(prompt) or said(prompt)
-        return super().once(code if own == text else compile(own, ARGS.file, "exec"), text, modules)
+        run = code if own == text else compile(own, ARGS.file, "exec")
+        seldom(gc, "collect", 0)
+        seldom(sys.stdout, "flush")
+        sys.stdout.fileno = lambda: self.nowhere       # a log that opens the console by its number
+        while True:
+            try:
+                return super().once(run, text, modules)
+            except FileNotFoundError as e:       # [ASKED-FILE]
+                if self.clock.now > self.clock.start + 600 or self.clock.waiting or self.clock.running > 1 or self.account.orders or not lacking.answer(e, self.texts):
+                    raise
+                self.out.setdefault("asked_files", []).append(os.path.basename(lacking.given[-1]))
+
+    def quiet_loggers(self) -> None:
+        """[QUIET] a module of its repository that is not there and by its name only tells people something: a log, a message, a mail"""
+        real, finder = self.finder.create_module, self.finder
+
+        def create(spec):
+            if spec.name not in finder.real and TELLS.search(spec.name.rsplit(".", 1)[-1]):
+                finder.quiet.append(spec.name)
+                return quiet.module(spec.name)
+            return real(spec)
+        finder.create_module = create
 
     def connect(self, begin) -> dict:
         start, end = begin(ARGS.start), begin(ARGS.end)
         uses, text = self.uses, self.text
         local, shares, east = uses.zone != "UTC", uses.zone == "America/New_York", EAST.get(uses.zone)
         LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
+        quiet.Quiet.__aenter__, quiet.Quiet.__aexit__ = entered, left
+        quiet.QuietModule.__call__ = lambda self, *a, **k: quiet.Quiet(self.__name__)       # a name that only an older version of the package has
+        self.nowhere = os.open(os.devnull, os.O_WRONLY)
+        if any("pandas_ta_classic" in t for t in self.texts):
+            import pandas_ta
+            sys.modules.setdefault("pandas_ta_classic", pandas_ta)
         self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, (SHARES if shares else FOREX if "_" in uses.market else ()) + OTHERS, uses.unit)
-        a.text = text
+        a.text, a.texts = text, "\n".join(self.texts)
         if east:
             a.make, a.zone, a.aliases = east.SessionMarket, uses.zone, east.Names(a)
         ADDRESSES[0] = addresses.Prices(a, lambda question=None: self.clock.ask(question))
@@ -536,6 +640,7 @@ class Run(host.Run):
         a.now = self.clock.now
         if fine:
             self.clock.last = a.last_seconds
+            a.named, a.shift = named_seconds(text), int(LocalClock.zone.utcoffset(datetime(2025, 1, 1)).total_seconds()) % 3600 if local else 0
         smtplib.SMTP = smtplib.SMTP_SSL = lambda *a, **k: quiet.Quiet('smtplib.SMTP')      # a mail is told to nobody
         locks.install(self.clock)       # [HELD-LOCK]
         ports.install()     # [WEB-PROGRAMS]
@@ -559,7 +664,7 @@ class Run(host.Run):
             setattr(host.windows.CLASSES["Canvas"], "create_" + name, lambda self, *a, **k: 1)
         runner_common._PlaceholderModule.places = self.answers.setting       # [KEY-MODULES]
         self.answers.star(runner_common._PlaceholderModule, runner_common.MissingFinder)
-        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules() | outside.modules(ADDRESSES[0])
+        return out | rating_names.modules(a, lambda: self.clock.ask(None)) | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules() | outside.modules(ADDRESSES[0])
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()
@@ -576,6 +681,7 @@ class Run(host.Run):
             clock.end = moment
 
     def collect(self) -> None:
+        sys.stdout.__dict__.pop("flush", None)
         out, a, clock = self.out, self.account, self.clock
         if self.died:
             out["thread_errors"] = dict(self.died.most_common(8))

@@ -289,7 +289,10 @@ settings files); instead of a terminal stands one account of all markets with mi
   (`venue_names.py`: these exchanges are known by their addresses, not by their packages).
 - Coinbase's answers are read by name, by key or as a dict [SAID]; the money stands in the one currency the program names most [ONE-CURRENCY]; its futures count in
   contracts of a part of a coin and trade on margin [FUTURES]; the exchange before it (cbpro) answers a new order before it is filled [PENDING].
-- The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
+- The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends, and at the seconds the
+  program itself waits for (`now.minute == 0 and 20 <= now.second <= 30`) [LAST-SECONDS].
+- tradingview_ta rates a market by the rules TradingView publishes for its technical ratings, from the same prices (`rating_names.py`) [RATING]; `stockstats` is a
+  package of its own beside `ta` and `finta`.
 - One net position a market, or one a side where the program trades in hedge mode [ONE-NET-POSITION]; a spot account sells what it holds
   [SPOT-OR-MARGIN]; the first order the money does not reach for makes the account large enough [BIG-ACCOUNT] (`deposit` in the result);
   an order for more than 99 % of the money or of the coins means all of it, since no fee is taken here [NO-CRUMBS]. There is
@@ -300,8 +303,15 @@ settings files); instead of a terminal stands one account of all markets with mi
   nothing [DEMO-KEY], an empty picture for a window's own [PICTURES].
   `asked.py` answers the rest: a question that wants a yes gets the word the program compares it with [ASKED-ANSWER], a file of configparser that is not in the
   repository has a value for every option asked [INI-FILES], a missing module of settings one for the names that say what they are, with `from config import *` too [KEY-MODULES]; it holds small
-  packages too (fcntl, pythonjsonlogger, pendulum) [SMALL-PACKAGES]. `calendars.py` is pandas_market_calendars and exchange_calendars on the days the corpus
+  packages too (fcntl, pythonjsonlogger, pendulum, uvloop) [SMALL-PACKAGES]. `calendars.py` is pandas_market_calendars and exchange_calendars on the days the corpus
   shares trade [SESSION-DAYS].
+- A file of its repository answers under a path of its author's machine, or where a module looks for it from its own place [KEPT-ELSEWHERE]. A settings
+  file the repository does not hold ends a program as it does at home; within the first ten minutes, before any order, the program begins again with one that
+  answers each question by its name (`asked_files` in the result) [ASKED-FILE]. Tables, models and databases are not made up (`lacking.py`).
+- A program that reads `sys.argv[1]` and ends without it gets a market, a quantity or a span of candles by the names of its variables, unless its line is a
+  single order (a side, a price) [COMMAND-LINE] (`arguments` in the result); a question with a default of its own (`input("size (1): ") or "1"`) keeps that. A module
+  that is missing in the repository and by its name only tells people something (a logger, a mail, a chat) is quiet [QUIET]. The servers of aiohttp and websockets start
+  and nobody calls them; `holidays` knows the days on which the shares here do not trade.
 - A function that waits and then calls itself is a loop too: it goes on past Python's thousand calls, for its author starts it again before that [LOOP-BY-CALL].
 - Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here, or whose prices end before the run begins, is stood in for by another; the result's `substituted` names it.
 - A program behind a page of its own (Flask, waitress, gunicorn, gevent, `http.server`) opens no port, and one that takes orders from a chat (python-telegram-bot,
@@ -332,6 +342,8 @@ as above. `js/live.js` is its machine:
   TypeScript does it.
 - Also there under their old names: `gdax` and `coinbase-pro` (public and signed-in client, stream, order book), `coinbase` (the wallet), `bitmex-node`,
   `bitmex-realtime-api` and `yahoo-finance2`; a stream speaks once a minute, for the prices are minutes.
+- Indicators come from `technicalindicators`, from `trading-signals`, which is fed a value at a time, and from `indicatorts`, which takes whole columns
+  (`js/live_packages.js`) [VALUE-BY-VALUE].
 - A file the repository leaves out ends the program, unless its name says that it only tells people something (telegram, mail, log).
 - A package that only shows, tells or keeps something is quiet [QUIET]. One that is not here is quiet too and is named in the result
   (`missing_modules`) - a result with such a name is to be read with care -, unless its name speaks of trading: then the program ends with an error
@@ -731,7 +743,8 @@ and can mean only one thing [AUTHOR-SLIPS]: the resolution in the place of the m
 (`quantrolean_shims/sandbox.py`: no network, no new processes, no native libraries, no file changes outside the run
 folder). What it writes elsewhere - a log folder beside its file, a report on the author's drive - is made in the run
 folder's `_disk`, read there again, and a missing folder is made [OWN-DISK] (`quantrolean_shims/owndisk.py`; test:
-`tests/PythonShims/test_own_disk.py`); nothing waits for the disk itself, neither `os.fsync` nor a database's commit [NO-FLUSH]. A
+`tests/PythonShims/test_own_disk.py`); nothing waits for the disk itself, neither `os.fsync` nor a database's commit, and a
+live program's `flush` of each line it prints and its `gc.collect` in each round cost it no time [NO-FLUSH]. A
 file renamed onto one that exists takes its place, as on Linux and macOS [RENAME-REPLACES]: on Windows a program that keeps its state in
 one file failed there and wrote it again at every bar. The computer it sees holds the program alone [OWN-MACHINE] (`quantrolean_shims/machine.py`; test: `tests/PythonShims/test_own_machine.py`):
 psutil and `os.kill` know its own process and, for a MetaTrader program, a terminal that is not real - many programs end every process whose

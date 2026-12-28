@@ -124,6 +124,18 @@ class Purse(dict):
             return default
 
 
+class Light:
+    """a market without its minutes: the price of every sixtieth, for its steps"""
+    tick, step = ex.Market.tick, ex.Market.step
+
+    def __init__(self, account, m):
+        self.account, self.t, self.o = account, m.t[::60].copy(), m.o[::60].copy()
+
+    @property
+    def price(self) -> float:
+        return float(self.o[max(int(np.searchsorted(self.t, int(self.account.now), "right")) - 1, 0)])
+
+
 class Markets(dict):
     def __init__(self, exchange):
         super().__init__()
@@ -387,8 +399,8 @@ class Exchange:
             self._margin()
         return self.account.market(symbol)
 
-    def _market(self, symbol) -> dict:
-        m = self._m(symbol)
+    def _market(self, symbol, m=None) -> dict:
+        m = m or self._m(symbol)
         base, _, rest = symbol.partition("/") if "/" in symbol else (re.sub(r"(USDT|USDC|USD|BUSD)$", "", symbol), "", "USDT")
         quote, _, settle = rest.partition(":")
         swap = bool(settle) or self.contracts
@@ -416,9 +428,13 @@ class Exchange:
         """a market's record without its prices: a program that loads all markets does not use all of them"""
         found = self.account.markets.get(self.account._find(symbol))
         if found is None:
+            kept = self.account.__dict__.setdefault("light", {})       # a program that makes its exchange anew each round reads nothing twice
+            if symbol in kept:
+                return self._market(symbol, kept[symbol])
             have, self.account.markets = self.account.markets, dict(self.account.markets)
             try:
-                record = self._market(symbol)
+                record, m = self._market(symbol), self._m(symbol)
+                kept[symbol] = Light(self.account, m)
             finally:
                 self.account.markets = have
             return record

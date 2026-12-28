@@ -148,7 +148,30 @@ def _background(self, target, *args, **options):
     return t
 
 
+def aiohttp_quiet() -> None:
+    """aiohttp's servers: the program's own start is made (on_startup), nobody calls"""
+    if not _here("aiohttp"):
+        return
+    import asyncio
+    from aiohttp import web
+
+    async def nothing(self):
+        return None
+    for kind in (web.TCPSite, web.UnixSite, web.SockSite, web.NamedPipeSite):
+        kind.start = kind.stop = nothing
+
+    def run_app(app, *a, loop=None, **k):
+        async def main():
+            runner = web.AppRunner(await app if asyncio.iscoroutine(app) else app, handle_signals=False)
+            await runner.setup()
+            while True:
+                await asyncio.sleep(3600)
+        loop.run_until_complete(main()) if loop is not None else asyncio.run(main())
+    web.run_app = run_app
+
+
 def install() -> None:
+    aiohttp_quiet()
     webprogs._wsgi = wsgi
     webprogs.SocketIO.start_background_task = _background
     if os.name == "nt":

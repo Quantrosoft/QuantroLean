@@ -398,4 +398,82 @@ pack('technicalindicators', () => {
   out.bullish = i => ['bullishengulfingpattern', 'bullishharami', 'piercingline', 'morningstar', 'threewhitesoldiers', 'bullishhammerstick'].some(n => out[n](i)); out.bearish = i => ['bearishengulfingpattern', 'bearishharami', 'darkcloudcover', 'eveningstar', 'threeblackcrows'].some(n => out[n](i));
   return own(out);
 });
+// ---- [VALUE-BY-VALUE] trading-signals: an indicator is fed one value after the other; indicatorts: whole columns, as long as what they are made of
+pack('trading-signals', () => {
+  const none = x => x === null || x === undefined;
+  const last = (n, f) => { const w = []; return v => { w.push(v); if (w.length > n) w.shift(); return w.length < n ? null : f(w); }; };
+  const Mean = n => last(n, mean), Ema = (n, from = n) => { let c = 0, e; return v => { e = c++ ? v * 2 / (n + 1) + e * (1 - 2 / (n + 1)) : v; return c < from ? null : e; }; };
+  const Wilder = n => { let c = 0, e = 0; return v => { e = ++c <= n ? e + (v - e) / c : (e * (n - 1) + v) / n; return c < n ? null : e; }; };
+  const Dema = n => { const a = Ema(n, 1), b = Ema(n, 1); let c = 0; return v => { const x = a(v), y = b(x); return ++c < n ? null : 2 * x - y; }; };
+  const Wma = n => last(n, w => w.reduce((s, x, i) => s + x * (i + 1), 0) / (n * (n + 1) / 2));
+  const Rsi = n => { let p; const up = Wilder(n), down = Wilder(n); return v => { if (p === undefined) { p = v; return null; } const g = up(Math.max(v - p, 0)), l = down(Math.max(p - v, 0)); p = v; return g === null ? null : l === 0 ? 100 : 100 - 100 / (1 + g / l); }; };
+  const Range = () => { let p; return b => { const r = p ? Math.max(b.high - b.low, Math.abs(b.high - p.close), Math.abs(b.low - p.close)) : b.high - b.low; p = b; return r; }; };
+  const Atr = n => { const r = Range(), a = Wilder(n); return b => a(r(b)); };
+  const Macd = (s, l, g) => { const a = Ema(s), b = Ema(l), c = Ema(g, 1); return v => { const x = a(v), y = b(v); if (x === null || y === null) return null; const m = x - y, q = c(m); return { macd: m, signal: q, histogram: m - q }; }; };
+  const Dx = (n, me) => { let p; const r = Range(), u = Wilder(n), d = Wilder(n), t = Wilder(n); return b => {
+    const q = p; p = b; const range = r(b); if (!q) return null;
+    const a = b.high - q.high, z = q.low - b.low, x = u(a > z && a > 0 ? a : 0), y = d(z > a && z > 0 ? z : 0), w = t(range); if (w === null) return null;
+    me.pdi = w ? x / w : 0; me.mdi = w ? y / w : 0; return me.pdi + me.mdi ? Math.abs(me.pdi - me.mdi) / (me.pdi + me.mdi) * 100 : 0; }; };
+  const Adx = (n, me) => { const a = Dx(n, me), b = Wilder(n); return v => { const x = a(v); return x === null ? null : b(x); }; };
+  const Stoch = (n, m, p) => { const k = Mean(m), d = Mean(p), raw = last(n, w => { const h = Math.max(...w.map(b => b.high)), l = Math.min(...w.map(b => b.low)); return h === l ? 0 : (w[n - 1].close - l) / (h - l) * 100; }); return b => { const x = raw(b), y = x === null ? null : k(x), z = y === null ? null : d(y); return z === null ? null : { stochK: y, stochD: z }; }; };
+  const StochRsi = n => { const r = Rsi(n), w = last(n, a => { const h = Math.max(...a), l = Math.min(...a); return h === l ? 1 : (a[n - 1] - l) / (h - l); }); return v => { const x = r(v); return x === null ? null : w(x); }; };
+  const typical = f => b => f((b.high + b.low + b.close) / 3), middle = b => (b.high + b.low) / 2;
+  const Cci = n => typical(last(n, w => { const m = mean(w), d = mean(w.map(x => Math.abs(x - m))); return d ? (w[n - 1] - m) / (0.015 * d) : 0; }));
+  const Ao = (s, l) => { const a = Mean(s), b = Mean(l); return v => { const x = a(middle(v)), y = b(middle(v)); return y === null || x === null ? null : x - y; }; };
+  const Obv = () => { let p, s = 0; return b => { if (p === undefined) { p = b.close; return null; } s += b.close > p ? b.volume : b.close < p ? -b.volume : 0; p = b.close; return s; }; };
+  const make = {
+    SMA: Mean, EMA: n => Ema(n), DEMA: Dema, WMA: Wma, WSMA: Wilder, RSI: Rsi, ATR: Atr, TR: Range, ADX(n) { return Adx(n, this); }, DX(n) { return Dx(n, this); }, CCI: Cci, OBV: Obv, StochasticRSI: StochRsi, AO: (s = 5, l = 34) => Ao(s, l),
+    MOM: n => last(n + 1, w => w[n] - w[0]), ROC: n => last(n + 1, w => (w[n] - w[0]) / w[0]), StochasticOscillator: (n, m = 3, p = 3) => Stoch(n, m, p),
+    MAD: n => last(n, w => { const m = mean(w); return mean(w.map(x => Math.abs(x - m))); }), Period: n => last(n, w => ({ highest: Math.max(...w), lowest: Math.min(...w) })),
+    BollingerBands: (n, d = 2) => last(n, w => { const m = mean(w), s = Math.sqrt(spread(w, n)) * d; return { lower: m - s, middle: m, upper: m + s }; }),
+    MACD: (a, b, c) => { const n = x => none(x) || typeof x === 'number' ? x : x.interval; return a && a.interval === undefined && typeof a === 'object' ? Macd(a.shortInterval ?? a.fast ?? 12, a.longInterval ?? a.slow ?? 26, a.signalInterval ?? a.signal ?? 9) : Macd(n(a), n(b), n(c)); } };
+  class NotEnoughDataError extends Error { constructor(m) { super(m || 'Not enough data'); this.name = 'NotEnoughDataError'; } }
+  // before version 6 a result that was not there yet threw, since then it is null: whoever calls add(), replace() or update() with a second word has a new one
+  class Indicator {
+    constructor(...a) { this.interval = typeof a[0] === 'number' ? a[0] : undefined; this.args = a; this.begin(); this.fed = []; }
+    begin() { this.step = make[this.kind].apply(this, this.args); this.now = null; this.highest = this.lowest = undefined; }
+    put(v) { const r = this.step(typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Number(x)])) : Number(v)); this.now = none(r) ? null : r; if (typeof this.now === 'number') { this.highest = Math.max(this.highest ?? this.now, this.now); this.lowest = Math.min(this.lowest ?? this.now, this.now); } return this.now; }
+    feed(v, again) { if (again && this.fed.length) { this.fed[this.fed.length - 1] = v; const all = this.fed; this.begin(); for (const x of all.slice(0, -1)) this.put(x); } else { this.fed.push(v); if (this.fed.length > 4000) this.fed = this.fed.slice(-2000); } return this.put(v); }
+    update(v, again) { if (arguments.length > 1) this.quiet = true; const r = this.feed(v, again === true); return r === null && !this.quiet ? undefined : r; }
+    add(v) { this.quiet = true; return this.feed(v, false); }
+    replace(v) { this.quiet = true; return this.feed(v, true); }
+    updates(all, again) { this.quiet = true; return all.map(v => this.feed(v, again === true)); }
+    get isStable() { return this.now !== null; }
+    getResultOrThrow() { if (this.now === null) throw new NotEnoughDataError(); return this.now; }
+    getResult() { return this.quiet ? this.now : this.getResultOrThrow(); }
+  }
+  // results were numbers of the package big.js once
+  const words = { toNumber: x => x, plus: (x, y) => x + y, add: (x, y) => x + y, minus: (x, y) => x - y, sub: (x, y) => x - y, times: (x, y) => x * y, mul: (x, y) => x * y, div: (x, y) => x / y, abs: x => Math.abs(x), gt: (x, y) => x > y, gte: (x, y) => x >= y, lt: (x, y) => x < y, lte: (x, y) => x <= y, eq: (x, y) => x === y };
+  for (const [k, f] of Object.entries(words)) if (!(k in Number.prototype)) Object.defineProperty(Number.prototype, k, { value: function (y) { return f(Number(this), Number(y)); }, configurable: true, writable: true });
+  const out = { NotEnoughDataError, Indicator, getAverage: x => mean(x.map(Number)), getStandardDeviation: x => Math.sqrt(spread(x.map(Number), x.length)) };
+  for (const k of Object.keys(make)) { out[k] = { [k]: class extends Indicator {} }[k]; Object.defineProperty(out[k].prototype, 'kind', { value: k }); out['Faster' + k] = out[k]; }
+  return own(Object.assign(out, { RMA: out.WSMA, FasterRMA: out.WSMA }));
+});
+pack('indicatorts', () => {
+  const by = (v, f) => v.map((x, i) => f(x, i, v)), n = (o, d, k = 'period') => (o && o[k]) ?? d, two = (a, b, f) => a.map((x, i) => f(x, b[i], i));
+  const roll = (v, p, f) => by(v, (x, i) => f(v.slice(Math.max(0, i + 1 - p), i + 1)));      // the first ones of what there is
+  const sma = (v, o) => { const p = n(o, 2); let s = 0; return by(v, (x, i) => (s += x - (i >= p ? v[i - p] : 0)) / Math.min(i + 1, p)); };
+  const ema = (v, o) => { const k = 2 / (n(o, 12) + 1); let e; return by(v, (x, i) => e = i ? x * k + e * (1 - k) : x); };
+  const rma = (v, o) => { const p = n(o, 4); let e = 0; return by(v, (x, i) => e = i < p ? e + (x - e) / (i + 1) : (e * (p - 1) + x) / p); };
+  const mmax = (v, o) => roll(v, n(o, 4), a => Math.max(...a)), mmin = (v, o) => roll(v, n(o, 4), a => Math.min(...a)), mstd = (v, o) => roll(v, n(o, 4), a => Math.sqrt(spread(a, a.length)));
+  const tr = (h, l, c) => by(h, (x, i) => i ? Math.max(x - l[i], Math.abs(x - c[i - 1]), Math.abs(l[i] - c[i - 1])) : x - l[i]), typical = (h, l, c) => by(h, (x, i) => (x + l[i] + c[i]) / 3);
+  const F = { sma, ema, rma, mmax, mmin, mstd, tr, typprice: typical,
+    dema: (v, o) => { const a = ema(v, o), b = ema(a, o); return two(a, b, (x, y) => 2 * x - y); }, tema: (v, o) => { const a = ema(v, o), b = ema(a, o), c = ema(b, o); return by(a, (x, i) => 3 * x - 3 * b[i] + c[i]); },
+    rsi: (v, o) => { const p = { period: n(o, 14) }, g = rma(by(v, (x, i) => i ? Math.max(x - v[i - 1], 0) : 0), p), l = rma(by(v, (x, i) => i ? Math.max(v[i - 1] - x, 0) : 0), p); return two(g, l, (a, b) => b ? 100 - 100 / (1 + a / b) : a ? 100 : 0); },
+    macd: (v, o) => { const a = ema(v, { period: n(o, 12, 'fast') }), b = ema(v, { period: n(o, 26, 'slow') }), macdLine = two(a, b, (x, y) => x - y); return { macdLine, signalLine: ema(macdLine, { period: n(o, 9, 'signal') }) }; },
+    bb: (v, o) => { const p = { period: n(o, 20) }, middle = sma(v, p), s = mstd(v, p); return { upper: two(middle, s, (m, x) => m + 2 * x), middle, lower: two(middle, s, (m, x) => m - 2 * x) }; },
+    atr: (h, l, c, o) => { const trLine = tr(h, l, c); return { trLine, atrLine: rma(trLine, { period: n(o, 14) }) }; },
+    stoch: (h, l, c, o) => { const p = { period: n(o, 14, 'kPeriod') }, a = mmax(h, p), b = mmin(l, p), k = by(c, (x, i) => a[i] === b[i] ? 0 : (x - b[i]) / (a[i] - b[i]) * 100); return { k, d: sma(k, { period: n(o, 3, 'dPeriod') }) }; },
+    willr: (h, l, c, o) => { const p = { period: n(o, 14) }, a = mmax(h, p), b = mmin(l, p); return by(c, (x, i) => a[i] === b[i] ? 0 : (a[i] - x) / (a[i] - b[i]) * -100); },
+    cci: (h, l, c, o) => { const p = { period: n(o, 20) }, t = typical(h, l, c), m = sma(t, p), d = sma(two(t, m, (x, y) => Math.abs(x - y)), p); return by(t, (x, i) => d[i] ? (x - m[i]) / (0.015 * d[i]) : 0); },
+    obv: (c, v) => { let s = 0; return by(c, (x, i) => i ? s += x > c[i - 1] ? v[i] : x < c[i - 1] ? -v[i] : 0 : 0); }, vpt: (c, v) => { let s = 0; return by(c, (x, i) => i ? s += v[i] * (x - c[i - 1]) / c[i - 1] : 0); },
+    dc: (v, o) => { const p = { period: n(o, 4) }, upper = mmax(v, p), lower = mmin(v, p); return { upper, middle: two(upper, lower, (x, y) => (x + y) / 2), lower }; },
+    kc: (h, l, c, o) => { const p = { period: n(o, 20) }, middle = ema(c, p), a = F.atr(h, l, c, p).atrLine; return { upper: two(middle, a, (m, x) => m + 2 * x), middle, lower: two(middle, a, (m, x) => m - 2 * x) }; },
+    ab: (h, l, c, o) => { const p = { period: n(o, 20) }, k = by(h, (x, i) => n(o, 4, 'multiplier') * (x - l[i]) / (x + l[i])); return { upper: sma(two(h, k, (x, y) => x * (1 + y)), p), middle: sma(c, p), lower: sma(two(l, k, (x, y) => x * (1 - y)), p) }; },
+    ao: (h, l, o) => { const m = two(h, l, (x, y) => (x + y) / 2); return two(sma(m, { period: n(o, 5, 'fast') }), sma(m, { period: n(o, 34, 'slow') }), (x, y) => x - y); },
+    vwma: (c, v, o) => { const p = { period: n(o, 20) }; return two(sma(two(c, v, (x, y) => x * y), p), sma(v, p), (x, y) => y ? x / y : 0); } };
+  return own(Object.assign(F, { simpleMovingAverage: sma, exponentialMovingAverage: ema, rollingMovingAverage: rma, doubleExponentialMovingAverage: F.dema, tripleExponentialMovingAverage: F.tema, relativeStrengthIndex: F.rsi,
+    movingAverageConvergenceDivergence: F.macd, bollingerBands: F.bb, averageTrueRange: F.atr, stochasticOscillator: F.stoch, williamsR: F.willr, communityChannelIndex: F.cci, commodityChannelIndex: F.cci, onBalanceVolume: F.obv,
+    volumePriceTrend: F.vpt, donchianChannel: F.dc, keltnerChannel: F.kc, accelerationBands: F.ab, awesomeOscillator: F.ao, volumeWeightedMovingAverage: F.vwma, movingMax: mmax, movingMin: mmin, movingStandardDeviation: mstd, trueRange: tr, typicalPrice: typical }));
+});
 }

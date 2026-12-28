@@ -273,6 +273,7 @@ class Account:
         self.refusals: dict = {}
         self.asked: dict = {}
         self.now, self.number, self.stopped = float(begin), 1000, False
+        self.named, self.shift = frozenset(), 0     # [LAST-SECONDS] (minute of the hour or None, second); the part of an hour its zone is ahead
         self.hedge = False      # whether a market has a position a side, as a program that asks is told
 
     # ---- markets
@@ -374,6 +375,16 @@ class Account:
         """[LAST-SECONDS] ten seconds and one second before the end of every five minutes with a price: a program that acts at 08:59:50 finds it"""
         t = math.floor(wake / 300) * 300
         t = next(e for e in (t + 290, t + 299, t + 590) if e >= wake)
+        if self.named:       # and the seconds the program names, in the minutes it names
+            whole = math.floor(wake / 60) * 60
+            for start in range(whole, min(math.ceil(t), whole + 3660), 60):
+                minute = (start + self.shift) // 60 % 60
+                named = [start + s for m, s in self.named if m in (None, minute) and start + s >= wake]
+                if named:
+                    t = min(t, *named)
+                    break
+        if not self.markets:        # it waits before it asks for a price
+            return float(t)
         for m in self.markets.values():
             k = int(np.searchsorted(m.t, t, side="right")) - 1
             if k >= 0 and t - m.t[k] <= SHUT:

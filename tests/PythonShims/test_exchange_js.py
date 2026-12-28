@@ -654,10 +654,61 @@ async function bootstrap() {
 }
 bootstrap();
 """}
+INDICATORS = """import ccxt from 'ccxt';
+import { SMA, FasterSMA, EMA, RSI, MACD, BollingerBands, ATR, ADX, CCI, StochasticOscillator, NotEnoughDataError } from 'trading-signals';
+import * as columns from 'indicatorts';
+const exchange = new ccxt.binance({ options: { defaultType: 'future' } });
+const mean = x => x.reduce((a, b) => a + b, 0) / x.length, close = (a, b, what) => { if (!(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)))) throw new Error(`${what}: ${a} is not ${b}`); };
+const wilder = (x, n) => x.slice(n).reduce((e, v) => (e * (n - 1) + v) / n, mean(x.slice(0, n)));       // the first mean, then a part of each value
+function compare(rows) {        // each result against its definition, worked out from the whole column
+  const [h, l, c] = [2, 3, 4].map(k => rows.map(r => r[k])), n = c.length, bars = rows.map(r => ({ high: r[2], low: r[3], close: r[4] }));
+  const fed = (x, values) => { for (const v of values) x.update(v, false); return x.getResult(); }, moves = c.slice(1).map((v, i) => v - c[i]);
+  close(fed(new RSI(14), c), 100 - 100 / (1 + wilder(moves.map(v => Math.max(v, 0)), 14) / wilder(moves.map(v => Math.max(-v, 0)), 14)), 'rsi');
+  const ema = (x, k) => x.reduce((e, v) => v * 2 / (k + 1) + e * (1 - 2 / (k + 1)));
+  close(fed(new EMA(12), c), ema(c, 12), 'ema');
+  close(columns.ema(c, { period: 12 })[n - 1], ema(c, 12), 'column of ema');
+  close(fed(new MACD(new EMA(12), new EMA(26), new EMA(9)), c).macd, ema(c, 12) - ema(c, 26), 'macd');
+  const { macdLine, signalLine } = columns.macd(c, { fast: 12, slow: 26, signal: 9 });
+  close(macdLine[n - 1], ema(c, 12) - ema(c, 26), 'line of macd');
+  close(signalLine[n - 1], ema(macdLine, 9), 'its signal');
+  const w = c.slice(-20), m = mean(w), s = Math.sqrt(mean(w.map(v => (v - m) ** 2)));
+  for (const band of [fed(new BollingerBands(20), c), (x => ({ upper: x.upper[n - 1], lower: x.lower[n - 1] }))(columns.bb(c, { period: 20 }))]) { close(band.upper, m + 2 * s, 'upper band'); close(band.lower, m - 2 * s, 'lower band'); }
+  const range = c.map((v, i) => i ? Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])) : h[i] - l[i]);
+  close(fed(new ATR(14), bars), wilder(range, 14), 'atr');
+  close(columns.atr(h, l, c, { period: 14 }).atrLine[n - 1], wilder(range, 14), 'column of atr');
+  const raw = i => { const a = Math.max(...h.slice(i - 13, i + 1)), b = Math.min(...l.slice(i - 13, i + 1)); return (c[i] - b) / (a - b) * 100; };
+  close(fed(new StochasticOscillator(14, 3, 3), bars).stochK, mean([n - 3, n - 2, n - 1].map(raw)), 'stochastic');
+  close(columns.stochasticOscillator(h, l, c, { kPeriod: 14, dPeriod: 3 }).d[n - 1], mean([n - 3, n - 2, n - 1].map(raw)), 'column of stochastic');
+  const t = c.map((v, i) => (h[i] + l[i] + v) / 3).slice(-20), u = mean(t);
+  close(fed(new CCI(20), bars), (t[19] - u) / (0.015 * mean(t.map(v => Math.abs(v - u)))), 'cci');
+  const adx = new ADX(14), trend = fed(adx, bars), up = h.map((v, i) => i && v - h[i - 1] > Math.max(l[i - 1] - l[i], 0) ? v - h[i - 1] : 0).slice(1);
+  close(adx.pdi, wilder(up, 14) / wilder(range.slice(1), 14), 'direction');
+  if (!(trend > 0 && trend < 100) || columns.rsi(c).length !== n || columns.sma(c, { period: 5 })[0] !== c[0]) throw new Error('trend');
+  const old = new SMA(3), late = new FasterSMA(3);
+  old.update(1); late.add(1);
+  try { old.getResult(); throw new Error('a result of one value'); } catch (e) { if (!(e instanceof NotEnoughDataError)) throw e; }
+  if (late.getResult() !== null || late.isStable) throw new Error('no result yet');
+  old.update(2); old.update(6); late.updates([2, 9]); late.replace(6);
+  if (old.getResult().toNumber() !== 3 || late.getResult() !== 3) throw new Error('mean of three');
+}
+let side = 0, seen = 0;
+while (true) {
+  const rows = (await exchange.fetchOHLCV('BTC/USDT', '1h', undefined, 120)).slice(0, -1), c = rows.map(r => r[4]);
+  if (rows.length && rows[rows.length - 1][0] !== seen) { compare(rows); seen = rows[rows.length - 1][0]; }
+  const fast = new SMA(5), slow = columns.sma(c, { period: 20 });
+  for (const v of c) fast.update(v);
+  const want = fast.getResult() > slow[slow.length - 1] ? 1 : -1;
+  if (want !== side) {
+    await exchange.createOrder('BTC/USDT', 'market', want > 0 ? 'buy' : 'sell', side === 0 ? 1 : 2);
+    side = want;
+  }
+  await new Promise(done => setTimeout(done, 60000));
+}
+"""
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "metaapi": METAAPI, "okx-api": OKX_API, "bitget-api": BITGET_API, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
-ENDING = {"ccxt.pro": ".mjs", "metaapi": ".mjs", "binance": ".ts"}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "metaapi": METAAPI, "indicators": INDICATORS, "okx-api": OKX_API, "bitget-api": BITGET_API, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
+ENDING = {"ccxt.pro": ".mjs", "metaapi": ".mjs", "indicators": ".mjs", "binance": ".ts"}
 
 
 def run(job):
