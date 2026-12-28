@@ -80,6 +80,7 @@ class Quiet:
         return self
 
     __getitem__ = __enter__ = _same
+    __invert__ = _same      # telegram: filters.TEXT & ~filters.COMMAND
     __add__ = __radd__ = __or__ = __ror__ = __and__ = __rand__ = _same      # tenacity: stop_after_attempt(3) | stop_after_delay(9)
 
     def __exit__(self, *exc):

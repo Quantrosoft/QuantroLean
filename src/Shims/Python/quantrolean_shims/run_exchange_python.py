@@ -49,6 +49,7 @@ import os
 import re
 import sys
 import time
+import types
 import zoneinfo
 from datetime import datetime, timezone
 from pathlib import Path
@@ -93,6 +94,9 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS))["']""")
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
+
+
+QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_charts", "mpl_finance", "mysql", "playsound", "pyttsx3", "pywhatkit", "retry", "schedule_logger", "telegram_send", "telepot"}       # they tell, keep or repeat something
 
 
 def words(usual) -> tuple:
@@ -175,9 +179,11 @@ def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
     for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)] + dot):
-        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(name.rsplit(".", 1)[-1].lower(), "demo\n" * 4)
-        beside = os.path.dirname(os.path.abspath(file))
-        out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name))))))
+        kind = name.rsplit(".", 1)[-1].lower()
+        kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
+        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "demo\n" * 4)
+        beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in re.findall(r"""chdir[(]\s*r?["']([^"'\n]+)["']""", t)]       # the folder it changes to
+        out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     return out
 
 
@@ -238,10 +244,36 @@ def quick_times() -> None:
     pd.to_datetime = timed
 
 
+def decouple() -> dict:
+    """python-decouple: the settings of the environment"""
+    m = types.ModuleType("decouple")
+
+    class UndefinedValueError(Exception):
+        pass
+
+    def config(name, default=UndefinedValueError, cast=None, **k):
+        value = os.environ.get(name, default)
+        if value is UndefinedValueError:
+            raise UndefinedValueError(f"{name} not found. Declare it as envvar or define a default value.")
+        if cast is bool and isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "y", "on", "t")
+        return value if cast is None or value is None else cast(value)
+
+    class Csv:
+        def __init__(self, cast=str, delimiter=",", *a, **k):
+            self.cast, self.delimiter = cast, delimiter
+
+        def __call__(self, value):
+            return [self.cast(x.strip()) for x in str(value).split(self.delimiter) if x.strip()]
+    m.config, m.Csv, m.UndefinedValueError, m.AutoConfig, m.Config = config, Csv, UndefinedValueError, lambda *a, **k: config, lambda *a, **k: config
+    m.RepositoryEnv = m.RepositoryIni = m.RepositoryEmpty = lambda *a, **k: None
+    return {"decouple": m}
+
+
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
-                                         "pykrakenapi", "yfinance"}
+                                         "pykrakenapi", "yfinance", "decouple"}
 
     def __init__(self):
         text, folder = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), os.path.join(ARGS.modules or "", Path(ARGS.file).stem)
@@ -250,6 +282,7 @@ class Run(host.Run):
         self.text = text
         self.uses = next((u for rx, u in CLIENTS if re.search(rx, text, re.M)), CLIENTS[0][1])
         host.KNOWN, host.OWN_READER = words(self.uses), OWN_READER
+        host.STORES = host.STORES | QUIET
         market, markets, frame, amount = self.uses[:4]
         host.GIVEN = ((r"^(symbols|pairs|tickers|instruments|coins|symbol_?list|watchlist)$", markets.split(",")), (r"symbol|^pair$|ticker|instrument|^market$|^asset$|^coin$|^stock$", market), (r"^(time_?frame|tf|interval|period)$", frame),
                       (r"lot|volume|^size$|quantity|qty|^amount$", float(amount)), (r"leverage", 5), (r"risk", 1.0), (r"key|secret|token|pass", "demo"), (r"^(n|count|bars|limit|lookback)$", 500), (r"^exchange(_?(id|name))$", "binance"))
@@ -285,7 +318,7 @@ class Run(host.Run):
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names):
             out |= client.modules(a, self.clock.ask)
-        return out | addresses.yahoo_package(ADDRESSES[0])
+        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple()
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()

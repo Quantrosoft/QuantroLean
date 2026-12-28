@@ -1180,13 +1180,13 @@ class EClient:
             return
         self._subs[reqId], self._minute = (kind, contract, more), None
 
-    def reqMktData(self, reqId, contract, genericTickList="", snapshot=False, *a):
+    def reqMktData(self, reqId, contract, genericTickList="", snapshot=False, *a, **k):
         self._want(reqId, "ticks", contract)
 
-    def reqTickByTickData(self, reqId, contract, tickType="Last", *a):
+    def reqTickByTickData(self, reqId, contract, tickType="Last", *a, **k):
         self._want(reqId, "each", contract, tickType)
 
-    def reqRealTimeBars(self, reqId, contract, *a):
+    def reqRealTimeBars(self, reqId, contract, *a, **k):
         self._want(reqId, "real", contract)
 
     def reqMarketDataType(self, kind):
@@ -1237,7 +1237,7 @@ class EClient:
         if subscribe:
             self._account()
 
-    def reqPnL(self, reqId, *a):
+    def reqPnL(self, reqId, *a, **k):
         x = self.core.account
         self._tell("pnl", reqId, x.equity() - x.first, x.equity() - x.cash, x.cash - x.first)
 

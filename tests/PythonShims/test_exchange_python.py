@@ -428,6 +428,15 @@ NAMED_KEYS = CCXT.replace("import ccxt, time", """import ccxt, os, time
 BOT = 'FIRST'
 if os.environ[f'{BOT}_API_KEY'] + os.getenv(f'{BOT}_API_SECRET') != 'demodemo' or os.getenv('SOME_OTHER'):
     raise SystemExit('no key')""")
+SMALL = CCXT.replace("import ccxt, time", """import ccxt, json, os, requests, time
+from decouple import config, Csv
+from telegram.ext import filters
+os.chdir('/home/someone/bot')
+keys = json.loads(open('keys.txt').read())
+wanted = filters.TEXT & ~filters.COMMAND
+requests.post(config('MY_HOOK', default='nowhere'), json={'content': 'started'})
+if keys['apiKey'] != 'demo' or config('PAIRS', default='a, b', cast=Csv()) != ['a', 'b'] or config('SOME', default='yes', cast=bool) is not True:
+    raise SystemExit('no key')""").replace("while True:", "exchange.set_sandbox_mode(enabled=True)\nwhile True:")
 KEYS_IN_A_FILE = CCXT.replace("import ccxt, time", """import ccxt, json, os, time
 if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/me/.binance_secret'):
     raise SystemExit
@@ -692,7 +701,7 @@ MODULES = {"a main program": {"trader.py": TRADER}}
 PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
-            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "a main program": A_MAIN, "nothing": NOTHING}
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING}
 
 
 def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):

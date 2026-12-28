@@ -133,6 +133,9 @@ def yahoo_package(prices) -> dict:
     return {"yfinance": m, "yfinance.exceptions": m.exceptions}
 
 
+MESSENGERS = re.compile(r"qyapi\.weixin\.qq\.com|dingtalk\.com|feishu\.cn|larksuite\.com|api\.day\.app|ftqq\.com|hc-ping\.com|pushplus|gotify|webhook\.site|healthchecks\.io|zapier\.com|ifttt\.com|mailgun\.net|sendgrid\.(com|net)|postmarkapp\.com", re.I)
+
+
 def said_in(body):
     """what a request carries: JSON or a form"""
     if isinstance(body, (bytes, bytearray)):
@@ -212,7 +215,7 @@ class Wire:
             got = rest(method, url, said_in(params), said_in(data))
             if got is not None:
                 return got[0], got[1] if hasattr(got[1], "__next__") else json.dumps(got[1]).encode()
-        return (200, FINE) if self.phones.search(url) else None
+        return (200, FINE) if self.phones.search(url) or MESSENGERS.search(url) or method == "POST" and not re.match("https?://", url) else None       # a webhook of the author's own settings
 
 
 def for_requests(requests, wire) -> None:

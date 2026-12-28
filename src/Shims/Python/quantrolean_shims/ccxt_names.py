@@ -324,8 +324,8 @@ class Exchange:
     def currency_to_precision(self, code, amount, *more):
         return f"{math.floor(float(amount) * 1e8) / 1e8:.8f}"
 
-    def set_sandbox_mode(self, on=True):
-        self.sandbox = on
+    def set_sandbox_mode(self, enabled=True):
+        self.sandbox = enabled
 
     enable_demo_trading = set_sandbox_mode
 
