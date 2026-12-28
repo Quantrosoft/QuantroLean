@@ -135,7 +135,7 @@ function application(kind) {
 }
 pack('express polka restify express-promise-router', () => own(Object.assign(() => application('express'), { Router: Object.assign(() => router('express'), {}), json: () => pass, urlencoded: () => pass, raw: () => pass, text: () => pass, static: () => pass, createServer: () => application('express') })));
 pack('body-parser', () => own(Object.assign(() => pass, { json: () => pass, urlencoded: () => pass, raw: () => pass, text: () => pass })));
-pack('cors helmet morgan compression cookie-parser express-session express-rate-limit', () => own(Object.assign(() => pass, { rateLimit: () => pass, token() {}, contentSecurityPolicy: () => pass })));
+pack('cors helmet morgan compression cookie-parser express-session express-rate-limit', () => own(Object.assign(() => pass, { rateLimit: () => pass, token() {}, contentSecurityPolicy: Object.assign(() => pass, { getDefaultDirectives: () => ({}) }) })));
 pack('koa', () => own(function Koa() { return application('koa'); }));
 pack('koa-router @koa/router', () => own(function Router(o) { const r = router('koa'); if (o && o.prefix) for (const m of ['get', 'post', 'put', 'delete', 'all']) { const f = r[m]; r[m] = (p, ...a) => f(o.prefix + p, ...a); } return r; }));
 pack('fastify', () => {

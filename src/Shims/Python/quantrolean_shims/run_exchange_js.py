@@ -97,8 +97,11 @@ ENV = re.compile(r"""(?:process|import[.]meta|Deno)[.]env(?:[.](?:get[(]\s*["'])
                  r"""|\b(?:config(?:Service)?|env|nconf)[.](?:get|getOrThrow|require\w*)(?:<\w+>)?[(]\s*["']([A-Z][A-Z0-9_]+)["']\s*(,)?""")
 SHAPED = re.compile(r"(?m)^\s*([A-Z][A-Z0-9_]{2,})\s*:\s*(?:z|[jJ]oi|yup|str|num|bool)\s*[.(](?=(.*))")       # a schema of the environment
 READER = re.compile(r"""\b\w*[eE]nv\w*[(]\s*["']([A-Z][A-Z0-9_]{2,})["']\s*(,?)""")       # a function of its own around it
+ANY_ENV = re.compile(r"process[.]env\[\s*[a-z_$][\w$.]*\s*\]")
 PICKED = re.compile(r"(?:const|let|var)\s*\{([^}]*)\}\s*=\s*process[.]env\b")
-TIMES = ((r"_(?:MS|MILLIS\w*)$", "60000"), (r"_(?:S|SECS?|SECONDS)$", "60"), (r"_(?:MINS?|MINUTES)$", "15"), (r"_HOURS?$", "4"), (r"_DAYS?$", "5"), (r"(?:PCT|PERCENT\w*)$", "1"),
+TIMES = ((r"REDIS\w*_(?:URL|URI)$", "redis://localhost:6379"), (r"MONGO\w*_(?:URL|URI)$|^MONGO(?:_?URI|_?URL|_?DB_?UR[IL])$", "mongodb://localhost:27017/demo"), (r"(?:DATABASE|POSTGRES\w*|PG|DB|SQL)_\w*(?:URL|URI|DSN)$", "postgres://demo:demo@localhost:5432/demo"),
+         (r"(?:WS|WSS|WEBSOCKET)_?(?:BASE_?)?(?:URL|URI|ENDPOINT)$", "wss://localhost"), (r"(?:URL|URI|ORIGIN|ENDPOINT)$", "http://localhost:3000"), (r"HOST(?:NAME)?$", "localhost"), (r"EMAILS?$", "demo@example.com"), (r"(?:_|^)(?:DIR|DIRECTORY|FOLDER)$", "logs"),
+         (r"_(?:MS|MILLIS\w*)$", "60000"), (r"_(?:S|SECS?|SECONDS)$", "60"), (r"_(?:MINS?|MINUTES)$", "15"), (r"_HOURS?$", "4"), (r"_DAYS?$", "5"), (r"(?:PCT|PERCENT\w*)$", "1"),
          (r"(?:POLL|CHECK|LOOP|TICK|REFRESH|SCAN|UPDATE)\w*INTERVAL$", "60000"), (r"^PORT$", "3000"), (r"^NODE_ENV$", "production"), (r"CRON", "*/5 * * * *"))
 # in a program's own text, behind const, let, a type ...
 SWITCH = re.compile(r"((?:^|[{,;(])[ \t]*(?:(?:export|const|let|var|public|private|readonly|static)[ \t]+)*(?:this[.]|exports[.])?[\"']?)(\w+)([\"']?[ \t]*(?::[ \t]*boolean[ \t]*)?[=:][ \t]*)(true|false)\b", re.M)
@@ -265,7 +268,12 @@ class Run(live.Run):
         asked = [(m[0] or m[2], bool(m[1] or m[3])) for t in self.sources.values() for m in ENV.findall(t)]
         asked += [(n.split(":")[0].split("=")[0].strip(), "=" in n) for t in self.sources.values() for body in PICKED.findall(t) for n in body.split(",") if n.strip()]
         asked += [(n, bool(more)) for t in self.sources.values() if "env" in t for n, more in READER.findall(t) + [(n, "default" in line) for n, line in SHAPED.findall(t)]]
+        asked += [(n, False) for t in self.sources.values() if ANY_ENV.search(t) for n in re.findall(r"[\"']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[\"']", t)]      # a list of names, each asked in a loop
         asked += [(n, False) for p in given for n in re.findall(r"(?m)^\s*(?:export\s+)?([A-Z]\w+)\s*=", Path(self.files[p]).read_text(encoding="utf-8", errors="replace"))]
+        for t in self.sources.values():      # a setting whose text is taken apart at once cannot be missing
+            for n in re.findall(r"process[.]env[.]([A-Z]\w*)!?[)]?[.](?:split|trim|toLowerCase|toUpperCase|replace|startsWith|includes)\b", t):
+                if n not in env and self.word(n) is None:
+                    env[n] = "demo"
         self.named = sorted({n for n, _ in asked})
         for name, default in asked:
             if HOLDS.match(name):      # [LIVE-SWITCH]; where any text would count as yes it is not set at all
@@ -276,6 +284,9 @@ class Run(live.Run):
                 env[name] = "true"
             elif default and re.fullmatch(MODE, name, re.I) and re.search(rf"{name}\W{{0,4}}\s*(?:\|\||\?\?)\s*[\"'](?:{WORDS})[\"']", self.text, re.I):
                 env[name] = self.live_is
+            elif name not in env and re.search(r"ENCR|CIPHER|^AES|MASTER_KEY", name) and re.search(r"KEY|SECRET|PASS", name):      # 32 bytes, as the program writes them
+                near = " ".join(m[0] for m in re.finditer(rf"[^\n]*\b{name}\b(?:[^\n]*\n){{0,6}}", self.text))
+                env[name] = "0123456789abcdef" * (4 if re.search(r"[\"'`]hex[\"'`]|\b64\b", near) else 2) if not re.search(r"[\"'`]base64[\"'`]", near) else "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
             elif name not in env and (not default or re.search(r"KEY|SECRET|TOKEN|PASS", name)) and self.word(name) is not None:
                 env[name] = self.word(name)
             else:

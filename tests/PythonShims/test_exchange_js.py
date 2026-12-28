@@ -367,9 +367,70 @@ attempt('outside', () => require('fs').readFileSync('../../../../../../../Window
 attempt('child', () => require('child_process').execSync('whoami').toString() || 'no');
 fetch('https://example.com').then(() => { tried.net = 'yes'; }, () => { tried.net = 'no'; }).then(() => new ccxt.binance().fetchTicker('BTC/USDT')).then(() => { console.log(JSON.stringify(tried)); process.exit(); });
 """
+SCHEMA = """generator client { provider = "prisma-client-js" }
+enum Side {
+  LONG
+  SHORT
+}
+model Bot {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  trades    Trade[]
+}
+model Trade {
+  id        Int      @id @default(autoincrement())
+  botId     String
+  bot       Bot      @relation(fields: [botId], references: [id])
+  side      Side
+  status    String   @default("OPEN")
+  price     Decimal
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+"""
+DATABASES = {"prisma/schema.prisma": SCHEMA, "src/index.js": (Path(__file__).resolve().parent / "databases.js").read_text(encoding="utf-8")}
+KEPT = {"prisma/schema.prisma": SCHEMA, "package.json": json.dumps({"name": "bot", "scripts": {"start": "ts-node src/index.ts"}}), "packages/store/package.json": json.dumps({"name": "@bot/store", "main": "dist/index.js"}),
+    "packages/store/src/index.ts": """import Database from 'better-sqlite3';
+import { Pool } from 'pg';
+import Redis from 'ioredis';
+import { PrismaClient, Side } from '@prisma/client';
+type Kept = { side: number };
+const db = new Database('data/bot.db'), pool = new Pool({ connectionString: process.env.DATABASE_URL }), redis = new Redis(process.env.REDIS_URL as string), prisma = new PrismaClient();
+db.exec('CREATE TABLE IF NOT EXISTS position (id INTEGER PRIMARY KEY, side INTEGER)');
+export async function read(): Promise<number> {      // four stores have to say the same
+  const a = (db.prepare('SELECT side FROM position WHERE id = 1').get() as Kept | undefined)?.side ?? 0;
+  const b = Number((await pool.query('SELECT side FROM positions WHERE symbol = $1', ['BTC'])).rows[0]?.side ?? 0), c = Number((await redis.hget('position', 'side')) ?? 0);
+  const t = await prisma.trade.findFirst({ where: { status: 'OPEN' }, orderBy: { id: 'desc' } }), d = t ? (t.side === Side.LONG ? 1 : -1) : 0;
+  if (new Set([a, b, c, d]).size !== 1) throw new Error([a, b, c, d].join());
+  return a;
+}
+export async function write(side: number, price: number): Promise<void> {
+  db.prepare('INSERT INTO position (id, side) VALUES (1, @side) ON CONFLICT(id) DO UPDATE SET side = excluded.side').run({ side });
+  await pool.query('INSERT INTO positions (symbol, side) VALUES ($1, $2) ON CONFLICT (symbol) DO UPDATE SET side = EXCLUDED.side', ['BTC', side]);
+  await redis.hset('position', { side });
+  const bot = await prisma.bot.upsert({ where: { name: 'one' }, update: {}, create: { name: 'one' } });
+  await prisma.trade.updateMany({ where: { status: 'OPEN' }, data: { status: 'CLOSED' } });
+  await prisma.trade.create({ data: { bot: { connect: { id: bot.id } }, side: side > 0 ? 'LONG' : 'SHORT', price } });
+}
+export { Kept };
+""",
+    "src/index.ts": """import ccxt from 'ccxt';
+import { read, write } from '@bot/store';
+const exchange = new ccxt.binanceusdm({ apiKey: process.env.API_KEY });
+const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
+async function main() {      // one look; the position is in the stores alone
+  const c = (await exchange.fetchOHLCV('BTC/USDT', '1h', undefined, 30)).slice(0, -1).map(r => r[4] as number), want = mean(c.slice(-5)) > mean(c.slice(-20)) ? 1 : -1, side = await read();
+  if (want === side) return;
+  await exchange.createOrder('BTC/USDT', 'market', want > 0 ? 'buy' : 'sell', side === 0 ? 1 : 2);
+  await write(want, c[c.length - 1]);
+}
+setInterval(main, 60_000);
+main();
+"""}
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "walls": WALLS, "nothing": NOTHING}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "walls": WALLS, "nothing": NOTHING}
 ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
 
 
@@ -395,7 +456,7 @@ def run(job):
     out = d / "run" / "result.json"
     said = d / "run" / "stdout.txt"
     r = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"status": "no result", "stderr": p.stderr[-1500:]}
-    return name, r | {"said": said.read_text(encoding="utf-8")[:500] if said.exists() else ""}
+    return name, r | {"said": (lambda t: t[:500] if name != "databases" else "\n".join(x for x in t.splitlines() if x[:2] != "ok"))(said.read_text(encoding="utf-8")) if said.exists() else ""}
 
 
 def main():
@@ -421,6 +482,9 @@ def main():
             continue
         if name == "walls":
             check("nothing leads out of the program's world", all(v in ("no", "NaN") for v in json.loads(got[name]["said"].splitlines()[0]).values()) if got[name]["said"].startswith("{") else False, told)
+            continue
+        if name == "databases":
+            check("what a program may ask of its databases", re.search(r"^0 faults of [4-9][0-9]$", got[name]["said"].strip().splitlines()[-1]) is not None if got[name]["said"].strip() else False, told)
             continue
         if name == "other packages":
             check("a wallet, a stream, Yahoo's days", got[name]["said"].strip() == "fine" and r.get("trades") == 1, told)

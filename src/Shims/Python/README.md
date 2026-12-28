@@ -318,7 +318,7 @@ runs in Node.js under the rights of `jsrun.py`; each question to an exchange goe
 as above. `js/live.js` is its machine:
 
 - Its clock stands still while anything can run - promises, immediates, answers - and goes to the earliest timer then [LOOP].
-- `import` and `require` find the files of its repository (`--data`), names of tsconfig's paths too; Node takes the types off TypeScript [MODULES], and
+- `import` and `require` find the files of its repository (`--data`), names of tsconfig's paths and a workspace's own packages too; Node takes the types off TypeScript [MODULES], and
   decorators go with them [DECORATORS]. JSX is not read.
 - Also there under their old names: `gdax` and `coinbase-pro` (public and signed-in client, stream, order book), `coinbase` (the wallet), `bitmex-node`,
   `bitmex-realtime-api` and `yahoo-finance2`; a stream speaks once a minute, for the prices are minutes.
@@ -326,6 +326,11 @@ as above. `js/live.js` is its machine:
 - A package that only shows, tells or keeps something is quiet [QUIET]. One that is not here is quiet too and is named in the result
   (`missing_modules`) - a result with such a name is to be read with care -, unless its name speaks of trading: then the program ends with an error
   that names it [UNKNOWN-PACKAGE].
+- A program finds in its database what it wrote there and nothing else (`js/live_data.js`) [DATA-IN-MEMORY]: SQLite (better-sqlite3, sqlite3, sqlite,
+  node:sqlite, libsql) is Node's own one in memory; pg, pg-promise, postgres, mysql and mysql2 speak to it as well, their words turned into its own, and a
+  table made elsewhere comes up empty when it is first named; Redis, MongoDB, Supabase, Prisma (kinds, defaults and relations from the repository's
+  schema.prisma), Drizzle, Sequelize, Firestore and the queues of Bull are small ones of our own. No file and no address is opened, `now()` is the
+  simulated time, and what was written is still there when the program is started again.
 - A settings module or a value of the environment that is not in the repository answers a question for a key, a market or an amount with one of ours
   [ASKED] [ASKED-ENV]; a switch that holds orders back is off [LIVE-SWITCH].
 - A program with a page of its own (express, fastify, koa, `http`) opens no port, and one that listens to a chat (Telegram, socket.io) hears nobody: `js/live_web.js`
@@ -333,7 +338,7 @@ as above. `js/live.js` is its machine:
   their status (`requests`) [WEB-PROGRAMS]. What a request must bring is answered by its name; the page's own login lets it through.
 - A program that ends after one look at the market is started again for each new bar and finds what it wrote to its disk [RUN-AGAIN].
 
-Test: `tests/PythonShims/test_exchange_js.py`.
+Test: `tests/PythonShims/test_exchange_js.py`; what the databases are asked is in `tests/PythonShims/databases.js`.
 
 These three workers (backtrader, backtesting.py, vectorbt) also run what a script does with data it does not have here:
 

@@ -63,7 +63,8 @@ function receive() {
 
 const host = {
   t: 0, job, FOLDER, Exit, MissingModule, exited: false, context: null, world: null, fs, vm, path, node: { crypto: require('crypto'), util: require('util'), url: require('url'), zlib: require('zlib'),
-    querystring: require('querystring'), string_decoder: require('string_decoder'), assert: require('assert'), buffer: require('buffer'), stream: require('stream'), async_hooks: require('async_hooks') },
+    querystring: require('querystring'), string_decoder: require('string_decoder'), assert: require('assert'), buffer: require('buffer'), stream: require('stream'), async_hooks: require('async_hooks'),
+    sqlite: (() => { try { return require('node:sqlite'); } catch { return null; } })() },      // for live_data.js alone
   placeholders: new Set(), missing: new Set(), errors: {}, asks: 0,
   call(...question) {
     if (printed) { const p = printed; printed = ''; send(JSON.stringify(['print', p])); receive(); }
@@ -149,7 +150,7 @@ function near(name) {
   return null;
 }
 let aliases = null;
-function alias(what) {      // tsconfig's paths and baseUrl, package.json's _moduleAliases
+function alias(what) {      // tsconfig's paths and baseUrl, package.json's _moduleAliases, the names of the packages of a workspace
   if (!aliases) {
     aliases = [];
     for (const name of Object.keys(job.files).filter(x => /(^|\/)(tsconfig[^/]*|jsconfig|package)\.json$/.test(x))) {
@@ -159,6 +160,12 @@ function alias(what) {      // tsconfig's paths and baseUrl, package.json's _mod
       for (const [k, v] of Object.entries(o.paths || {})) for (const to of v) aliases.push([k.replace(/\*$/, ''), k.endsWith('*'), path.join(base, to.replace(/\*$/, ''))]);
       for (const [k, w] of Object.entries({ ...c._moduleAliases, ...c.imports })) { const v = w && typeof w === 'object' ? w.default || w.import || w.node : w; if (typeof v === 'string') aliases.push([k.replace(/\*$/, ''), true, path.join(folder, v.replace(/\*.*$/, '')), (v.split('*')[1] || '')]); }
       if (o.baseUrl) aliases.push(['', true, base]);
+      if (typeof c.name === 'string' && /(^|\/)package\.json$/.test(name) && folder !== '.') {      // its built files are not in the repository, their sources are
+        const src = x => String(x).replace(/^\.\//, '').replace(/^(?:dist|build|lib|out)\//, 'src/').replace(/\.d\.ts$|\.[mc]?[jt]s$/, ''), to = x => typeof x === 'string' ? x : x && typeof x === 'object' ? to(x.import || x.default || x.require || x.node || x.types) : '';
+        for (const [k, v] of Object.entries(c.exports && typeof c.exports === 'object' ? c.exports : {})) if (/^\.\/[^*]+$/.test(k) && to(v)) aliases.push([c.name + k.slice(1), false, path.join(folder, src(to(v)))]);
+        for (const x of [to(c.exports && c.exports['.'] || c.exports), c.source, c.main, 'src/index', 'index', 'src/main'].filter(x => typeof x === 'string' && x)) aliases.push([c.name, false, path.join(folder, src(x))]);
+        aliases.push([c.name + '/', true, folder], [c.name + '/', true, path.join(folder, 'src')]);
+      }
     }
   }
   for (const [from, open, to, end] of aliases) if (open ? what.startsWith(from) : what === from) { const f = near(path.join(to, what.slice(from.length) + (end || ''))); if (f) return f; }
@@ -204,12 +211,16 @@ function source(name) {
   const module = !/\.(cjs|cts)$/.test(name) && (/^\s*(?:import\s*(?:[\w${*"']|\/\*)|export\s+(?:default|const|let|var|function|async|class|\{|\*)|export\{)/m.test(text) || /\.mjs$/.test(name));
   if (typed && module) text = text.replace(/^([ \t]*import\s+)([\s\S]*?)(\s+from\s+["'][^"']+["'])/gm, (all, a, names, b) => {      // an import whose name nobody uses was a type
     if (/^type\b/.test(names)) return '';
-    const rest = text.replace(all, ''), used = n => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest);
+    const rest = text.replace(all, ''), used = n => new RegExp(`(?<![\\w$]|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest);
     const one = names.match(/^([\w$]+)?\s*,?\s*(?:\{([\s\S]*)\})?$/);
     if (!one) return all;
     const list = (one[2] || '').split(',').map(x => x.trim()).filter(x => x && !/^type\s/.test(x) && used(x.split(/\s+as\s+/).pop()));
     const main = one[1] && used(one[1]) ? one[1] : '';
     return main || list.length ? a + main + (main && list.length ? ', ' : '') + (list.length ? `{ ${list.join(', ')} }` : '') + b : '';
+  });
+  if (typed && module) text = text.replace(/^([ \t]*export\s*)\{([^{}]*)\}(?!\s*from)/gm, (all, a, names) => {      // a type of the file that is exported by name went with the types
+    const rest = text.replace(all, '');
+    return a + '{' + names.split(',').filter(x => { const n = x.trim().split(/\s+as\s+/)[0]; return n && (n === 'default' || new RegExp(`(?<![\\w$]|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest)); }).join(',') + '}';
   });
   return sources[name] = { text: job.live ? text : text, module };
 }
@@ -276,7 +287,7 @@ function build(name) {
   const m = esm[name] = new vm.SourceTextModule(text, {
     context: host.context, identifier: FOLDER + name, importModuleDynamically: what => dynamic(what, name),
     initializeImportMeta(meta) {
-      meta.url = 'file://' + FOLDER + name; meta.filename = FOLDER + name; meta.dirname = path.dirname(FOLDER + name); meta.env = host.world.env; meta.main = name === job.main;
+      meta.url = 'file://' + FOLDER + name; meta.filename = FOLDER + name; meta.dirname = meta.dir = path.dirname(FOLDER + name); meta.path = FOLDER + name; meta.file = path.basename(name); meta.env = host.world.env; meta.main = name === job.main;
       meta.require = host.world.requirer(what => load(what, name), what => what, null, null); meta.resolve = what => 'file://' + FOLDER + (resolve(what, name) || what);
     },
   });
@@ -309,7 +320,7 @@ function fresh() {      // a new process: nothing of an earlier start is left bu
   host.parse = vm.runInContext('JSON.parse', host.context);
   const part = name => vm.runInContext(`(${fs.readFileSync(path.join(HERE, name), 'utf8').replace(/^[^]*?'use strict';/, '')}\n)`, host.context, { filename: name });
   host.world = part('live_world.js')(host);
-  for (const name of ['live_net.js', 'live_packages.js', 'live_web.js', 'live_clients.js']) part(name)(host, host.world);
+  for (const name of ['live_net.js', 'live_packages.js', 'live_data.js', 'live_web.js', 'live_clients.js']) part(name)(host, host.world);
 }
 
 // [HOST-FUNCTION] what the host lends the context has the host's own Function behind it (x.constructor.constructor): it builds nothing. No socket opens.

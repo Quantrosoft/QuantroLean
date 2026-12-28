@@ -187,7 +187,7 @@ const list = (f, o) => {
 };
 const stream = f => { const s = new EventEmitter(); return Object.assign(s, { write(x, e, cb) { write(f, (has(f) ? bytes(f).toString() : '') + x); if (typeof (cb || e) === 'function') world.soon(cb || e); return true; }, end(x) { if (x) this.write(x); world.soon(() => { s.emit('finish'); s.emit('close'); }); return s; }, close() {}, destroy() {}, pipe: x => x, writable: true }); };
 const D = {
-  existsSync: f => { try { return has(f) || isFolder(f) || SECRET.test(place(f)) && /\.json$/.test(place(f)); } catch { return false; } }, readFileSync: read, writeFileSync: write, appendFileSync: (f, x) => write(f, (has(f) ? bytes(f).toString() : '') + x), mkdirSync: f => { folders.add(place(f).replace(/\/$/, '')); }, unlinkSync: f => { if (!has(f)) throw failed('ENOENT', f, 'unlink'); kept.delete(place(f)); gone.add(place(f)); },
+  existsSync: f => { try { return has(f) || isFolder(f) || /[/](?:public|dist|build)$/.test(String(f)) || SECRET.test(place(f)) && /\.json$/.test(place(f)); } catch { return false; } }, readFileSync: read, writeFileSync: write, appendFileSync: (f, x) => write(f, (has(f) ? bytes(f).toString() : '') + x), mkdirSync: f => { folders.add(place(f).replace(/\/$/, '')); }, unlinkSync: f => { if (!has(f)) throw failed('ENOENT', f, 'unlink'); kept.delete(place(f)); gone.add(place(f)); },
   readdirSync: list, statSync: stat, lstatSync: stat, fstatSync: stat, accessSync: f => { stat(f); }, rmSync: f => { kept.delete(place(f)); gone.add(place(f)); }, rmdirSync() {}, renameSync: (a, b) => { write(b, bytes(a)); kept.delete(place(a)); gone.add(place(a)); }, copyFileSync: (a, b) => write(b, bytes(a)), openSync: f => { if (!has(f)) write(f, ''); return 100; }, closeSync() {}, writeSync() {}, fsyncSync() {}, chmodSync() {}, mkdtempSync: f => f + 'abc123', realpathSync: f => place(f), truncateSync: f => write(f, ''), utimesSync() {},
 };
 const promises = {}, fs = { ...D, promises, constants: { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 }, createWriteStream: stream, watch: () => quiet('watch'), watchFile() {}, unwatchFile() {},
@@ -225,7 +225,8 @@ function asked(above) {
 world.settingsFile = (name, x) => x && x.__asked__ ? asked(name) : x;
 const parse = JSON.parse;
 JSON.parse = (text, f) => { const x = parse(text, f); return x && typeof x === 'object' && x.__asked__ === true ? asked('file') : x; };
-world.absent = (what, from) => {      // a module of the repository nobody has: settings are answered, of the rest nothing is known until it is used
+world.absent = (what, from) => {
+  const made = world.generated && world.generated(what); if (made) return made;       // Prisma writes its client into the repository when it is installed      // a module of the repository nobody has: settings are answered, of the rest nothing is known until it is used
   const base = path.basename(what).replace(/\.\w+$/, '');
   if (/^(ccxt|node-binance-api|bybit-api|binance)$/.test(base)) return world.pack(base, from);       // an example inside the package's own repository
   if (/config|setting|secret|credential|key|constant|param|env|auth|token/i.test(what)) { host.placeholders.add(what); return asked(what); }
