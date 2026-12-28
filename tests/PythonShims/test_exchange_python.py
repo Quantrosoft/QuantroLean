@@ -40,7 +40,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -80,6 +80,15 @@ def in_india(m):
     return {k: v[keep] for k, v in m.items()} | {"time": np.asarray((there - pd.Timedelta(hours=5, minutes=45)).astype("int64") // 10 ** (9 if there.dtype == "datetime64[ns]" else 0))[keep], "world": m["time"][keep]}
 
 
+def in_shanghai(m):
+    """the first four hours of New York's session at Shanghai's, 9:30 to 11:30 and 13:00 to 15:00; the moments in the world"""
+    there = pd.to_datetime(m["time"], unit="s", utc=True).tz_convert("America/New_York").tz_localize(None)
+    since = np.asarray(there.hour * 60 + there.minute) - 570
+    keep = (since >= 0) & (since < 240)
+    day = np.asarray((there.normalize() - pd.Timestamp(0)).days)
+    return {k: v[keep] for k, v in m.items()} | {"time": (day * 86400 + 5400 + since * 60 + (since >= 120) * 5400)[keep], "world": m["time"][keep]}
+
+
 def in_hong_kong(m):
     """the first five and a half hours of New York's session at Hong Kong's, 9:30 to 12:00 and 13:00 to 16:00; the moments in the world"""
     there = pd.to_datetime(m["time"], unit="s", utc=True).tz_convert("America/New_York").tz_localize(None)
@@ -89,10 +98,11 @@ def in_hong_kong(m):
     return {k: v[keep] for k, v in m.items()} | {"time": (day * 86400 + 5400 + since * 60 + (since >= 150) * 3600)[keep], "world": m["time"][keep]}
 
 
-def crossing(m, hour, short=True, anchor=0):
-    """[(entry, exit, quantity, entry price, exit price)] of the crossing from START on, at the first moment that knows a closed candle"""
+def crossing(m, hour, short=True, anchor=0, shanghai=False):
+    """[(entry, exit, quantity, entry price, exit price)] of the crossing from START on, at the first moment that knows a closed candle; `shanghai`: its noon, and
+    what was bought today is sold tomorrow"""
     t = m["time"]
-    key = (t - anchor) // 3600
+    key = (t - anchor - (5400 * (t % 86400 >= 18000) if shanghai else 0)) // 3600
     first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
     close = m["c"][np.r_[first[1:], len(t)] - 1]
     begin, end = pd.Timestamp(START).timestamp() + hour * 3600, pd.Timestamp(END).timestamp()
@@ -104,7 +114,7 @@ def crossing(m, hour, short=True, anchor=0):
         k = int(np.searchsorted(first, i, side="right")) - 1        # the candle under way
         if k >= 20:
             want = 1 if close[k - 5:k].mean() > close[k - 20:k].mean() else -1 if short else 0
-            if want != side:
+            if want != side and not (shanghai and side and t[i] // 86400 == since[0] // 86400):
                 if side:
                     out.append((since[0], int(t[i]), side, since[1], m["o"][i]))
                 side, since = want, (int(t[i]), m["o"][i])
@@ -1414,6 +1424,31 @@ while ret == RET_OK:
     time.sleep(60)
 raise SystemExit(said)
 """
+XT = """import time
+from xtquant import xtconstant, xtdata
+from xtquant.xttrader import XtQuantTrader, XtQuantTraderCallback
+from xtquant.xttype import StockAccount
+""" + AVERAGES + """
+class Heard(XtQuantTraderCallback):
+    def on_stock_trade(self, trade):
+        print('TRADE', trade.order_remark, trade.traded_volume)
+code = '600519.SH'
+trader, account = XtQuantTrader('userdata_mini', 1), StockAccount('1')
+trader.register_callback(Heard())
+trader.start()
+if trader.connect() == 0 and trader.subscribe(account) == 0:
+    while True:
+        rows = xtdata.get_market_data_ex(['close'], [code], '1h', count=30)[code]
+        if set(rows.index.str[8:]) != {'103000', '113000', '140000', '150000'}:
+            raise SystemExit(str(rows.index))
+        want = want_of(list(rows['close'])[:-1]) if len(rows) > 20 else 0
+        held = {p.stock_code: p for p in trader.query_stock_positions(account)}
+        if want > 0 and code not in held:
+            trader.order_stock(account, code, xtconstant.STOCK_BUY, 100, xtconstant.LATEST_PRICE, 0, 'crossing', 'in')
+        elif want < 0 and code in held:
+            trader.order_stock(account, code, xtconstant.STOCK_SELL, max(held[code].can_use_volume, 100), xtconstant.LATEST_PRICE, 0, 'crossing', 'out')
+        time.sleep(60)
+"""
 MOOMOO = """import moomoo as ft
 """ + AVERAGES + """
 code, closed = 'US.AAPL', ''
@@ -1452,7 +1487,7 @@ while True:
         raise RuntimeError(said)
     time.sleep(60)
 """
-PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+PROGRAMS = {"futu": FUTU, "xtquant": XT, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "metaapi_cloud_sdk": METAAPI, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "api.upbit.com": UPBIT_WEB, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "files elsewhere": ELSEWHERE, "a command line": COMMAND_LINE, "stockstats and tradingview_ta": RATED, "seconds of an hour": SECONDS, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
@@ -1548,11 +1583,13 @@ def orders():
     venues()
     coinbase()
     futu()
+    xtquant()
     robinhood()
     strangers()
     ended()
     india()
     yahoo()
+    listed()
 
 
 def strangers():
@@ -1746,6 +1783,16 @@ def okx():
     check("money buys coins on the spot market", held == {"USDT": "750", "BTC": "2.5"} and left == {"USDT": "900", "BTC": "1"}, f"{held} {left}")
 
 
+
+def listed():
+    """Binance's list of markets: the coins of the account and the pairs the program's text names"""
+    a, _ = account([(100.0,) * 4] * 90)
+    a.text = "symbols = ['BTCUSDT', 'PEPEUSDT']"
+    binance_names.Core.account, binance_names.Core.ask = a, staticmethod(lambda *x: a.now)
+    some = [{s["symbol"] for s in binance_names.rest("GET", url)[1]["symbols"]} for url in ("https://api.binance.com/api/v3/exchangeInfo", "https://fapi.binance.com/fapi/v1/exchangeInfo")]
+    check("Binance lists the pairs a program names", all({"BTCUSDT", "PEPEUSDT"} <= s for s in some), str(some))
+
+
 def yahoo():
     """yfinance: the candles of the account up to the moment"""
     n = 3 * 1440
@@ -1885,6 +1932,34 @@ def shares(rows, **k):
     a, t = account(rows, share=True, name="AAPL", **k)
     a.available = {"AAPL"}
     return a, t
+
+
+def xtquant():
+    """xtquant: a share bought today is sold tomorrow, orders by the hundred, a limit that ends with its day, what the account and the lists say"""
+    folder, rng = Path(tempfile.mkdtemp()), np.random.default_rng(1)
+    t = np.concatenate([np.arange(int(s[0]), int(s[1]), 60) for s in (ex.session((pd.Timestamp("2025-01-02") + pd.Timedelta(days=k)).date()) for k in range(8)) if s])
+    px = np.round(50 + np.cumsum(rng.normal(0, 0.01, len(t))), 2)
+    np.savez(folder / "AAPL_1m.npz", time=t, o=px, h=px, l=px, c=px, v=np.full(len(t), 100.0))
+    start = pd.Timestamp("2025-01-06 01:31").timestamp()
+    a = ex.Account([folder], start, start + 9 * 86400, 1_000_000.0, True, 1.0)
+    a.available, a.make, a.zone = {"AAPL"}, xt_names.SessionMarket, xt_names.HOME
+    a.aliases = xt_names.Names(a)
+    a.advance(start)
+    x = xt_names.modules(a, lambda *q: a.now)
+    d, c, trader, me = x["xtquant.xtdata"], x["xtquant.xtconstant"], x["xtquant.xttrader"].XtQuantTrader("", 1), x["xtquant.xttype"].StockAccount("1")
+    code = "600519.SH"
+    first, odd, low = (trader.order_stock(me, code, c.STOCK_BUY, n, k, p) for n, k, p in ((300, c.LATEST_PRICE, 0), (150, c.LATEST_PRICE, 0), (100, c.FIX_PRICE, 40.0)))
+    held, early = trader.query_stock_positions(me)[0], trader.order_stock(me, code, c.STOCK_SELL, 300, c.LATEST_PRICE, 0)
+    a.advance(start + 86400)
+    later, last = trader.query_stock_positions(me)[0], trader.order_stock(me, code, c.STOCK_SELL, 300, c.LATEST_PRICE, 0)
+    check("xtquant sells tomorrow what it buys today", first > 0 and (odd, early) == (-1, -1) and (held.volume, held.can_use_volume, later.can_use_volume) == (300, 0, 300) and last > 0 and not trader.query_stock_positions(me)
+          and [q for _, _, q, _, _ in a.fills] == [300.0, -300.0], f"{first} {odd} {early} {last} {held} {later} {a.fills}")
+    check("an order of xtquant ends with its day", low > 0 and trader.query_stock_order(me, low).order_status == c.ORDER_CANCELED and [o.order_status for o in trader.query_stock_orders(me)] == [c.ORDER_SUCCEEDED], str([vars(o) for o in trader.query_stock_orders(me)]))
+    hours, day, tick = d.get_market_data_ex([], [code], "1h", count=9)[code], d.get_market_data(["close"], [code], "1d", "20250102", "", -1)["close"], d.get_full_tick([code])[code]
+    check("the candles of Shanghai's day", list(hours.index) == [f"202501{k}" for k in "02103000 02113000 02140000 02150000 03103000 03113000 03140000 03150000 06103000 06113000 06140000 06150000 07103000".split()][-9:], str(list(hours.index)))
+    check("days of xtquant are known by their date", list(day.columns) == ["20250102", "20250103", "20250106", "20250107"] and day.iloc[0, -1] == tick["lastPrice"] == a.market(code).price and tick["timetag"] == "20250107 09:31:00", f"{list(day.columns)} {tick}")
+    check("the lists of xtquant", d.get_trading_calendar("SH", "20250101", "20250110") == ["20250102", "20250103", "20250106", "20250107"] and d.get_stock_list_in_sector("A") and d.get_instrument_detail(code)["ExchangeID"] == "SH"
+          and trader.query_stock_asset(me).total_asset == a.equity() and len(trader.query_stock_trades(me)) == 1, str(d.get_trading_calendar("SH", "20250101", "20250110")))
 
 
 def futu():
@@ -2159,6 +2234,9 @@ def main():
     moved = in_hong_kong(m["AAPL"])
     world = dict(zip(moved["time"].tolist(), moved["world"].tolist()))
     far = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 1.5 + 1 / 60, anchor=1800)]
+    moved = in_shanghai(m["AAPL"])
+    world = dict(zip(moved["time"].tolist(), moved["world"].tolist()))
+    near_by = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 1.5 + 1 / 60, short=False, anchor=5400, shanghai=True)]
     for name in PROGRAMS:
         r = (got[name].get("results") or [{}])[0]
         if name == "nothing":
@@ -2170,7 +2248,7 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb", "api.upbit.com")          # a spot account in won: all its money on each trade
-        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address", "metaapi_cloud_sdk") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (near_by, 100) if name == "xtquant" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address", "metaapi_cloud_sdk") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         if name == "seconds of an hour":       # it acts from second 20 to 30: the clock stops in the middle
             want = [(a + 25, b + 25, *x) for a, b, *x in want]
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]

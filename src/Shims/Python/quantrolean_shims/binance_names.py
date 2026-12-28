@@ -230,9 +230,9 @@ class Core:
 
     def named(self) -> set:
         """the pairs the program's text names: they are listed, whatever coin stands for them"""
-        have = getattr(self.account, "named", None)        # (length of the text, its names): a text of megabytes is read once
+        have = getattr(self.account, "named_pairs", None)        # (length of the text, its names): a text of megabytes is read once
         if have is None or have[0] != len(self.account.text):
-            have = self.account.named = (len(self.account.text), set(list(dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:USDT|USDC|BUSD)\b", self.account.text)))[:60]))
+            have = self.account.named_pairs = (len(self.account.text), set(list(dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9]{1,9}(?:USDT|USDC|BUSD)\b", self.account.text)))[:60]))
         return have[1]
 
     def info(self, symbol) -> dict:

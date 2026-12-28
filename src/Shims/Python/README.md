@@ -248,12 +248,12 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
 `ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, hyperliquid, okx,
-bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, metaapi_cloud_sdk, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
+bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, xtquant, metaapi_cloud_sdk, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
 Kraken's, Coinbase's, Bitget's, BingX's, MEXC's, Gate's and Delta's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
 (`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
 (`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
-`hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `futu_names.py`,
+`hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `futu_names.py`, `xt_names.py`,
 `robin_names.py`, `metaapi_names.py`, `india_names.py`) are a thin layer over it:
 
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
@@ -276,6 +276,8 @@ settings files); instead of a terminal stands one account of all markets with mi
   one of its trade [STAND-INS]; the trades in the result carry the moment and the price of the market behind. An intraday position is closed at 15:20
   [SQUARE-OFF], what is bought for delivery is a holding from the next day on [HOLDINGS], an order for an option is refused [NO-OPTIONS]. An instrument list
   the program saved on another day lies on its disk; a login over the broker's page comes back with a token that opens nothing [WEB-LOGIN].
+- A program on xtquant lives in Shanghai's day: New York's 9:30 to 13:30 is 9:30 to 11:30 and 13:00 to 15:00 there [SHANGHAI-DAY], an hour's candles end at 10:30,
+  11:30, 14:00 and 15:00, shares are bought by the hundred and what was bought today is sold tomorrow [T+1] (`xt_names.py`).
 - A program for Futu (futu, moomoo, futuquant) that names codes of Hong Kong or China and none of the US lives in Hong Kong's day: New York's 9:30 to 15:00 is 9:30
   to 12:00 and 13:00 to 16:00 there [HONG-KONG-DAY], each code has one US share behind it and the Hang Seng Index the S&P 500 in points [STAND-INS]; every
   other one trades US shares at their hours. A candle within the day carries the time of its end [END-OF-BAR]; an order ends with its session unless it is GTC
@@ -679,11 +681,15 @@ or marked `own_prices` [OWN-NUMBERS]. Test: `tests/PythonShims/test_pybroker.py`
 
 Strategies of Chinese platforms run in `run_china.py`, on one market, day and account (`china.py`) that each platform's names are laid over:
 JoinQuant (`joinquant_names.py`: `initialize`, `handle_data`, `run_daily`, `order_target_value`, `attribute_history`, `get_fundamentals` ..., with the
-studies of `jqlib` and the cleaners of `jqfactor` in `china_studies.py`) and RiceQuant or rqalpha (`ricequant_names.py`: `init`, `handle_bar`, `scheduler`,
-`history_bars`, `run_func` ...). The clock shows Shanghai's session and the prices are those of a New York session [CHINESE-DAY]; a code stands for a share,
+studies of `jqlib` and the cleaners of `jqfactor` in `china_studies.py`, the filters, stops and sizes of `kuanke.wizard` and the portfolio optimizer in
+`wizard_names.py`), RiceQuant or rqalpha (`ricequant_names.py`: `init`, `handle_bar`, `scheduler`,
+`history_bars`, `run_func` ...), MyQuant (`myquant_names.py`: `schedule`, `subscribe`, `on_bar`, `history_n`, `order_target_percent` ... of `gm.api`), QMT
+(`qmt_names.py`: `handlebar`, `ContextInfo`, `passorder`, `get_trade_detail_data` ...) and SuperMind (`supermind_names.py`: `mindgo_api`, a daily `handle_bar`
+at the open with the history until yesterday [OPEN-OF-THE-DAY]). The clock shows Shanghai's session and the prices are those of a New York session [CHINESE-DAY]; a code stands for a share,
 an index or a fund of the bar folder [CODES]; what was bought today is sold tomorrow, funds on foreign markets, gold and bonds aside [T+1]; today's bar goes as
 far as the day has come [NO-LOOK-AHEAD]. A company's market value is estimated from its turnover; any other figure of a balance sheet ends the run with the
-status `refused` and its name [COMPANY-FIGURES]. Test: `tests/PythonShims/test_china.py`.
+status `refused` and its name [COMPANY-FIGURES]. A strategy that needs more history than `--lead` sessions starts when
+it is there [LATER-START]; all shares together are spread over the four boards by name [BOARDS]. Test: `tests/PythonShims/test_china.py`. A program on QMT's client `xtquant` runs in `run_exchange_python.py`.
 
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,

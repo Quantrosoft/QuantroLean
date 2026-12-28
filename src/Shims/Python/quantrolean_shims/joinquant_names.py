@@ -313,6 +313,8 @@ def unit_of(text) -> tuple:
         return n, "m"
     if low[0] == "h":
         return n * 60, "m"
+    if low[0] == "s":
+        return max(n // 60, 1), "m"
     return n, "w" if low[0] == "w" else "d"
 
 
@@ -379,7 +381,8 @@ def bars_of(code, unit, count=None, start=None, end=None, now=False) -> tuple:
     if start is not None and count is None:
         first = b.at(start.date() - dt.timedelta(1)) + 1
     else:
-        first = max(min(last, b.s + (1 if now or b.k >= DAY else 0)) - int(count or 1) * whole - (whole if whole > 1 else 0), 0)
+        first = min(last, b.s + (1 if now or b.k >= DAY else 0)) - int(count or 1) * whole - (whole if whole > 1 else 0)
+        b.lacking, first = max(b.lacking, -first), max(first, 0)
     at, rows = b.days(c, max(first - 1, 0), last, now)
     prev = np.concatenate([[rows[0, OPEN]], rows[:-1, CLOSE]]) if len(rows) else np.empty(0)
     keep = at >= first
@@ -509,6 +512,12 @@ def share_codes(names, base, place) -> list:
     return [b.number_of(n, base) + "." + place for n in names]
 
 
+def all_codes(names) -> list:
+    """[BOARDS] a tenth of the shares on the board of technology, two tenths on that of growth, three on Shenzhen's main board, the rest on Shanghai's"""
+    homes = ((688000, "XSHG"), (300000, "XSHE"), (300000, "XSHE"), (0, "XSHE"), (0, "XSHE"), (0, "XSHE"), *[(600000, "XSHG")] * 4)
+    return [share_codes([n], *homes[zlib.crc32(n.encode()) % 10])[0] for n in names]
+
+
 def get_index_stocks(index_symbol, date=None):
     b, digits = RUN[0].board, re.sub(r"\D", "", str(index_symbol))
     s = b.s if date is None else max(min(b.at(day_of(date).date()), b.s), 0)
@@ -567,7 +576,7 @@ def get_all_securities(types=(), date=None):
     day = b.s if date is None else max(min(b.at(day_of(date).date()), b.s), 1)
     codes = []
     if "stock" in some:
-        codes += share_codes(b.ranked(max(day, 1)), 600000, "XSHG")
+        codes += all_codes(b.ranked(max(day, 1)))
     if {"etf", "fund", "lof", "fja", "fjb", "QDII_fund", "stock_fund"} & set(some):
         codes += [n + (".XSHG" if n[0] == "5" else ".XSHE") for n in first_funds()]
     if "index" in some:
@@ -731,7 +740,7 @@ def figure(table, name):
     known = {"market_cap": "cap", "circulating_market_cap": "cap", "circulating_cap": "shares", "capitalization": "shares", "turnover_ratio": "turnover"}
     if name in ("code", "stockcode", "order_book_id"):
         return Term("code", lambda codes: np.array(codes, object))
-    if name in ("day", "statDate", "pubDate", "end_date"):
+    if name in ("day", "date", "statDate", "pubDate", "end_date"):
         return Term(name, lambda codes: np.array([RUN[0].board.dates[max(RUN[0].figures_at - 1, 0)]] * len(codes), object))
     if name in known:
         return Term(name, lambda codes: of(codes, known[name]))
@@ -756,7 +765,8 @@ WHOLE = ("code", "market_cap", "circulating_market_cap", "capitalization", "circ
 
 class Query:
     def __init__(self, *what):
-        self.what, self.tests, self.keys, self.most = list(what), [], [], None
+        self.what = [figure(*w.split(".")) if isinstance(w, str) and w.count(".") == 1 else w for w in what]
+        self.tests, self.keys, self.most = [], [], None
 
     def filter(self, *tests):
         self.tests += tests
@@ -780,7 +790,7 @@ class Query:
     def answer(self) -> pd.DataFrame:
         run = RUN[0]
         given = [t.codes for t in self.tests if hasattr(t, "codes")]
-        codes = [c for c in dict.fromkeys(given[0]) if run.board.find(c).kind == "stock" and run.board.listed(run.board.find(c), max(run.figures_at, 0))] if given else share_codes(run.board.ranked(max(run.figures_at, 1)), 600000, "XSHG")
+        codes = [c for c in dict.fromkeys(given[0]) if run.board.find(c).kind == "stock" and run.board.listed(run.board.find(c), max(run.figures_at, 0))] if given else all_codes(run.board.ranked(max(run.figures_at, 1)))
         keep = np.ones(len(codes), bool)
         for t in self.tests:
             if isinstance(t, Term):
@@ -1117,7 +1127,7 @@ NAMES = {n: v for n, v in list(globals().items()) if n in (
     "OrderCost PerTrade set_commission set_option set_universe set_benchmark set_subportfolios record normalize_code write_file read_file run_daily run_weekly run_monthly unschedule_all OrderStatus MarketOrderStyle LimitOrderStyle").split()}
 NAMES.update({n: no_figures(n) for n in NOT_HERE}, financial_data_filter_dayu=lambda some, search, value: filtered(some, search, lambda f: f > value),
              financial_data_filter_xiaoyu=lambda some, search, value: filtered(some, search, lambda f: f < value), financial_data_filter_qujian=lambda some, search, value: filtered(some, search, lambda f: f.between(*value)), get_security_info=info_of, get_industry_stocks=grouped, get_concept_stocks=grouped, get_concepts=lambda: pd.DataFrame({"name": ["-"]}, index=["GN001"]), set_slippage=nothing,
-             FixedSlippage=nothing, PriceRelatedSlippage=nothing, StepRelatedSlippage=nothing, send_message=nothing, enable_profile=nothing, disable_cache=nothing, StopMarketOrderStyle=MarketOrderStyle,
+             FixedSlippage=nothing, PriceRelatedSlippage=nothing, StepRelatedSlippage=nothing, send_message=nothing, enable_profile=nothing, disable_cache=nothing, StopMarketOrderStyle=MarketOrderStyle, transfer_cash=nothing, subscribe=nothing, unsubscribe=nothing, unsubscribe_all=nothing, set_redeem_latency=nothing,
              SubPortfolioConfig=lambda cash=0, type="stock": types.SimpleNamespace(cash=cash, type=type), log=Log(), UserOrder=OrderView, set_data_provider=nothing,
              **{t: Table(t) for t in ("valuation", "balance", "income", "cash_flow", "indicator", "bank_indicator", "security_indicator", "insurance_indicator")}, **{t: NoTable(t) for t in ("finance", "macro", "jy", "opt", "gta", "sup", "bond")})
 
@@ -1126,7 +1136,7 @@ def install(text: str, board) -> Run:
     """the run, its names in builtins and as modules"""
     import builtins
 
-    from quantrolean_shims import china_studies
+    from quantrolean_shims import china_studies, wizard_names
     run = Run(board, text)
     names = dict(NAMES, g=run.g, context=run.context)
     math = __import__("math")
@@ -1159,11 +1169,11 @@ def install(text: str, board) -> Run:
     jq.apis = sys.modules["jqdata.apis"]
     module("jqdatasdk", **public, auth=nothing, logout=nothing, get_query_count=lambda *a: {"total": 10 ** 6, "spare": 10 ** 6}, is_auth=lambda: True)
     for n in ("kuanke", "kuanke.wizard", "kuanke.user_space_api", "kuanke.user_space_utils"):
-        module(n, **public, **extra)
+        module(n, **{**extra, **wizard_names.NAMES, **public})
     studies = {k: v for k, v in vars(china_studies).items() if getattr(v, "study", False)}
     module("jqlib")
     module("jqlib.technical_analysis", **studies)
     module("jqlib.alpha101")
-    module("jqlib.optimizer")
+    module("jqlib.optimizer", **wizard_names.OPTIMIZER)
     module("jqfactor", **china_studies.CLEANERS, **{n: v for n, v in public.items() if n in ("get_factor_values", "neutralize", "get_all_factors")}, Factor=china_studies.Factor, calc_factors=china_studies.calc_factors)
     return run

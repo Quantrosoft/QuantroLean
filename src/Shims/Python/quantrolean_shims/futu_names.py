@@ -57,7 +57,8 @@ FUNDS = {"02800": "DIA", "02828": "IWM", "03033": "QQQ", "03067": "QQQ"}
 
 
 class SessionMarket(ex.Market):
-    """[HONG-KONG-DAY]"""
+    """[HONG-KONG-DAY]; `hours`: open, the noon's first and last second, close"""
+    hours = (OPEN, SHUT, AGAIN, CLOSE)
 
     def __init__(self, folders, name, begin, end, lead=500, unit=1.0):
         points = POINTS.get(name, 1.0)
@@ -65,10 +66,11 @@ class SessionMarket(ex.Market):
         self.unit, self.quote, self.pair, self.share, self.anchor = points, "USD", False, False, 1800
         there = ex.new_york(self.t)
         since = there % 86400 - 34200
-        keep = (since >= 0) & (since < CLOSE - OPEN - (AGAIN - SHUT))
+        first, noon, again, last = self.hours
+        keep = (since >= 0) & (since < last - first - (again - noon))
         self._only(keep)
         self.was, since = self.t, since[keep]
-        self.t = there[keep] // 86400 * 86400 + OPEN + since + np.where(since >= SHUT - OPEN, AGAIN - SHUT, 0)
+        self.t = there[keep] // 86400 * 86400 + first + since + np.where(since >= noon - first, again - noon, 0)
         self._only(self.t < end)
         self.was = self.was[:len(self.t)]
         self.day = self.t // 86400
@@ -78,8 +80,8 @@ class SessionMarket(ex.Market):
             setattr(self, k, getattr(self, k)[keep])
 
     def trading(self, now) -> bool:
-        s = now % 86400
-        return self.i >= 0 and (OPEN <= s < SHUT or AGAIN <= s < CLOSE) and self.t[self.i] // 86400 == now // 86400 and now - self.t[self.i] < 3600
+        s, (first, noon, again, last) = now % 86400, self.hours
+        return self.i >= 0 and (first <= s < noon or again <= s < last) and self.t[self.i] // 86400 == now // 86400 and now - self.t[self.i] < 3600
 
     def real(self, t: float) -> float:
         i = max(int(np.searchsorted(self.t, int(t), side="right")) - 1, 0)

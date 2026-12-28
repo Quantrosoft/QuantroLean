@@ -186,9 +186,93 @@ if __name__ == "__main__":
     from rqalpha import run_func
     print(run_func(init=init, handle_bar=handle_bar, config={"base": {"frequency": "1d", "accounts": {"stock": 100000}}}))
 '''
+GOLD = '''
+# coding=utf-8
+from __future__ import print_function, absolute_import, unicode_literals
+from gm.api import *
+def init(context):
+    context.symbol = "SHSE.600004"
+    schedule(schedule_func=algo, date_rule="1d", time_rule="14:40:00")
+    subscribe(symbols=context.symbol, frequency="300s", count=5)
+def algo(context):
+    close = history_n(symbol=context.symbol, frequency="1d", count=10, end_time=context.now, fields="close", df=True)["close"].values
+    held = context.account().position(symbol=context.symbol, side=PositionSide_Long)
+    if held is None and close[-3:].mean() > close.mean():
+        order_target_percent(symbol=context.symbol, percent=0.5, order_type=OrderType_Market, position_side=PositionSide_Long)
+    elif held and close[-3:].mean() < close.mean():
+        order_volume(symbol=context.symbol, volume=held["volume"], side=OrderSide_Sell, order_type=OrderType_Market, position_effect=PositionEffect_Close)
+def on_bar(context, bars):
+    if context.now.hour == 13 and context.now.minute <= 5:
+        print("BAR", bars[0]["bob"].strftime("%H:%M"), bars[0].eob.strftime("%H:%M"), len(context.data(symbol=context.symbol, frequency="300s", count=5)))
+def on_order_status(context, order): print("ORDER", order["status"], order.side)
+def on_backtest_finished(context, indicator): print("DONE", "pnl_ratio" in indicator)
+if __name__ == "__main__":
+    run(strategy_id="x", filename="main.py", mode=MODE_BACKTEST, token="", backtest_start_time="2020-01-01 08:00:00", backtest_end_time="2020-06-01 16:00:00")
+'''
+QMT = '''
+#coding:gbk
+def init(ContextInfo):
+    ContextInfo.stock = "600004.SH"
+    ContextInfo.set_universe([ContextInfo.stock])
+    ContextInfo.set_account("test")
+def handlebar(ContextInfo):
+    now = timetag_to_datetime(ContextInfo.get_bar_timetag(ContextInfo.barpos), "%Y%m%d %H:%M:%S")
+    close = ContextInfo.get_market_data_ex(["close"], [ContextInfo.stock], period="1d", count=10)[ContextInfo.stock]["close"]
+    h = ContextInfo.get_history_data(10, "1d", "close")[ContextInfo.stock]
+    print("SAME", h == close.tolist(), now[:8] == close.index[-1], ContextInfo.period)
+    held = {o.m_strInstrumentID + "." + o.m_strExchangeID: o for o in get_trade_detail_data("test", "stock", "position")}
+    if close.iloc[-1] > close.mean() and ContextInfo.stock not in held:
+        passorder(23, 1101, "test", ContextInfo.stock, 5, -1, 2000, "x", 2, "", ContextInfo)
+    elif close.iloc[-1] < close.mean() and ContextInfo.stock in held:
+        passorder(24, 1101, "test", ContextInfo.stock, 5, -1, held[ContextInfo.stock].m_nCanUseVolume, "x", 2, "", ContextInfo)
+'''
+MIND = '''
+from mindgo_api import *
+def init(context):
+    g.stock = "600004.SH"
+    set_commission(PerShare(type="stock", cost=0.0003, min_trade_cost=5.0)); set_slippage(PriceSlippage(0.0)); set_volume_limit(daily=0.25, minute=0.5)
+    run_monthly(monthly, date_rule=1)
+def monthly(context, bar_dict): log.info("MONTH", get_datetime())
+def before_trading(context):
+    x = history([g.stock], ["close", "turnover_rate"], 10, "1d", False, "pre", True, False)[g.stock]
+    g.up = x.close.iloc[-1] > x.close.mean()
+    log.info("DAY", x.index[-1].date() == get_last_datetime().date(), len(x), x.turnover_rate.gt(0).all())
+def handle_bar(context, bar_dict):
+    bar, held = bar_dict[g.stock], g.stock in context.portfolio.stock_account.positions
+    if g.up and not held and not bar.is_paused: order_target_percent(g.stock, 0.5)
+    elif not g.up and held: order_target(g.stock, 0)
+def on_order(context, odr): log.info("ORDER", odr.status, odr.filled_amount == abs(odr.amount) > 0)
+'''
+WIZARD = '''
+from kuanke.wizard import *
+from jqlib.optimizer import *
+def initialize(context):
+    g.stock, g.left = "600004.XSHG", []
+    run_daily(stops, "10:00"); run_daily(f, "14:50")
+def stops(context): security_stoploss(context, 0.01, g.left)
+def f(context):
+    p = context.portfolio.positions
+    if g.stock not in p:
+        money = order_style(context, [g.stock], 2, "by_cap_mean", 100)[g.stock]
+        order(g.stock, max_buy_value_or_amount(g.stock, judge_security_max_proportion(context, g.stock, money, 0.4), None, None))
+        print("SIZE", p[g.stock].value / context.portfolio.total_value)
+    print("MA", MA_judge_duotou(g.stock, 3, 10), n_day_chg_dayu(g.stock, 5, 0.0))
+    if context.current_dt.day < 5:
+        w = portfolio_optimizer(context.previous_date, ["600004.XSHG", "600005.XSHG"], MinVariance(count=60), [WeightEqualConstraint(1.0)], [Bound(-1.0, 2.0)])
+        print("WEIGHT", w.iloc[0], w.iloc[1])
+'''
+LATER = '''
+from mindgo_api import *
+def init(context): pass
+def handle_bar(context, bar_dict):
+    n = len(history("600004.SH", ["close"], 262, "1d"))
+    if n < 262: raise ValueError(f"only {n} days")
+    log.info("FIRST", get_datetime().date())
+'''
 with ThreadPoolExecutor(6) as pool:
     jobs = {n: pool.submit(run, *a, **k) for n, (a, k) in {
-        "cross": ((CROSS,), {}), "cross_cut": ((CROSS,), {"bars": "cut"}), "t1": ((T_PLUS,), {}), "months": ((MONTHLY,), {}), "seen": ((SEEN,), {}), "limit": ((LIMIT,), {}), "caps": ((CAPS,), {}), "rice": ((RICE,), {})}.items()}
+        "cross": ((CROSS,), {}), "cross_cut": ((CROSS,), {"bars": "cut"}), "t1": ((T_PLUS,), {}), "months": ((MONTHLY,), {}), "seen": ((SEEN,), {}), "limit": ((LIMIT,), {}), "caps": ((CAPS,), {}), "rice": ((RICE,), {}), "gold": ((GOLD,), {}), "qmt": ((QMT,), {}), "mind": ((MIND,), {}),
+        "wizard": ((WIZARD,), {}), "later": ((LATER,), {})}.items()}
 R = {n: j.result() for n, j in jobs.items()}
 BOARD = china.Board(HERE / "bars", HERE / "bars" / "daily.npz", 1e6, LEAD)
 
@@ -299,6 +383,66 @@ check("handle_bar a minute before the close, trade by trade", len(want) > 3 and 
 check("the last bar of the history is the bar", "SAME True 10" in R["rice"]["said"] and "SAME False" not in R["rice"]["said"])
 firsts = [d for i, d in enumerate(DAYS) if i >= LEAD and DAYS[i - 1].isocalendar()[1] != d.isocalendar()[1]]
 check("a weekly task half an hour after the open", [x.split()[-2:] for x in R["rice"]["said"].splitlines() if "WEEKLY" in x] == [[str(d), "10:00:00"] for d in firsts])
+
+# --- MyQuant and QMT
+name, scale = market("600004.XSHG")
+
+
+def crossing(k, days):
+    """the crossing of a mean of 10 closes at minute k, today's price as the last of them when `days` is 1"""
+    want, held = [], None
+    for d in range(LEAD, len(DAYS)):
+        px = minute(name, d, k)
+        h = np.r_[DAILY[name][d - 9:d, 3], px]
+        last = h[-days:].mean()
+        if held is None and last > h.mean():
+            held = (stamp(d, k), px)
+        elif held and last < h.mean():
+            want.append((held[0], stamp(d, k), held[1], px))
+            held = None
+    return want
+
+
+for title, key, want in (("a scheduled function of MyQuant, trade by trade", "gold", crossing(220, 3)), ("handlebar of QMT, trade by trade", "qmt", crossing(239, 1))):
+    got = [(t[0], t[1], t[3], t[4]) for t in result(key).get("trade_list", [])]
+    check(title, len(want) > 3 and len(got) == len(want) and all(close(a, b, 1e-5) for g, w in zip(got, want) for a, b in zip(g, w)), (len(got), len(want), got[:2], want[:2], R[key].get("error"), R[key].get("run_error")))
+said = R["gold"]["said"].splitlines()
+check("bars of five minutes over the noon", {x for x in said if x.startswith("BAR")} == {"BAR 13:00 13:05 5"} and "DONE True" in said, {x for x in said if x.startswith("BAR")})
+check("the state of an order is told", sum(x.startswith("ORDER 3 1") for x in said) in (len(result("gold")["trade_list"]), len(result("gold")["trade_list"]) + 1), [x for x in said if x.startswith("ORDER")][:4])
+check("the two ways to the closes of QMT", "SAME True True 1d" in R["qmt"]["said"] and "False" not in R["qmt"]["said"], R["qmt"]["said"][:200])
+
+# --- SuperMind
+want, held = [], None
+for d in range(LEAD, len(DAYS)):
+    px, h = minute(name, d, 0), DAILY[name][d - 10:d, 3]
+    if held is None and h[-1] > h.mean():
+        held = (stamp(d, 0), px)
+    elif held and h[-1] <= h.mean():
+        want.append((held[0], stamp(d, 0), held[1], px))
+        held = None
+got, said = [(t[0], t[1], t[3], t[4]) for t in result("mind").get("trade_list", [])], R["mind"]["said"].splitlines()
+check("handle_bar of SuperMind at the open, trade by trade", len(want) > 3 and len(got) == len(want) and all(close(a, b, 1e-5) for g, w in zip(got, want) for a, b in zip(g, w)), (len(got), len(want), got[:2], want[:2], R["mind"].get("error"), R["mind"].get("run_error")))
+check("its history ends with yesterday", any("DAY True 10 True" in x for x in said) and not any("DAY" in x and "False" in x for x in said), said[:4])
+check("its orders are told", sum("ORDER" in x and "FILLED" in x and "True" in x for x in said) in (2 * len(want), 2 * len(want) + 1), [x for x in said if "ORDER" in x][:3])
+check("its first day of a month", [x.split("MONTH ")[1][:19] for x in said if "MONTH" in x] == [f"{d} 09:30:00" for d in months], [x for x in said if "MONTH" in x][:3])
+r = result("later")
+check("a strategy that needs 262 days starts when they are there", "262" not in str(R["later"].get("run_error")) and R["later"].get("lead") == LEAD + 40 and "FIRST " + str(DAYS[LEAD + 40]) in R["later"]["said"], (R["later"].get("lead"), R["later"].get("run_error"), R["later"]["said"][:200]))
+
+# --- the wizard's functions
+name, scale = market("600004.XSHG")
+other = market("600005.XSHG")[0]
+said = R["wizard"]["said"].splitlines()
+means = [f"MA {x[-3:].mean() > x[-10:].mean()} {x[-1] > x[-6]}" for x in (DAILY[name][:d, 3] for d in range(LEAD, len(DAYS)))]
+check("the wizard's averages", [x for x in said if x.startswith("MA")] == means, (said[:3], means[:3], R["wizard"].get("run_error")))
+sizes = [float(x.split()[1]) for x in said if x.startswith("SIZE")]
+check("the wizard's sizes", len(sizes) > 0 and all(0.37 < x <= 0.4005 for x in sizes), sizes[:4])
+stops = [(t[1], t[4] / t[3] - 1) for t in result("wizard").get("trade_list", [])]
+check("the wizard's stop", len(stops) > 1 and all(x <= -0.0099 for _, x in stops) and {dt.datetime.fromtimestamp(s, dt.timezone.utc).minute for s, _ in stops} == {0}, stops[:3])
+first = next(i for i, d in enumerate(DAYS) if i >= LEAD and d.day < 5)
+x = np.array([DAILY[n][first - 61:first, 3] for n in (name, other)])
+v = np.linalg.solve(np.cov(x[:, 1:] / x[:, :-1] - 1), np.ones(2))
+got = [float(w) for w in next(x for x in said if x.startswith("WEIGHT")).split()[1:]]
+check("weights of the least variance", all(abs(a - b) < 2e-3 for a, b in zip(got, v / v.sum())), (got, v / v.sum()))
 
 # --- the shared file of minutes
 file = HERE / "minutes.npy"

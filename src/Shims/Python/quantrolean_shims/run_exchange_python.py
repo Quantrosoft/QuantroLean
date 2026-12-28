@@ -76,7 +76,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, quiet, rating_names, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, quiet, rating_names, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -124,8 +124,9 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("futu|futuquant|moomoo"), Usual("US.AAPL", "US.AAPL,US.MSFT", "K_15M", "10", 100_000.0, False, "America/New_York", 1.0, 2.0)),
            (imports("robin_stocks"), Usual("AAPL", "AAPL,MSFT", "5minute", "10", 10_000.0, True, "America/New_York", 1.0, 1.0)),
            (r"api[.]upbit[.]com", Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
-           (imports("metaapi_cloud_sdk") + "|agiliumtrade[.]ai", TERMINAL))
-EAST = {"Asia/Kolkata": india_names, futu_names.HOME: futu_names}       # [INDIAN-DAY], [HONG-KONG-DAY]: whose day the shares' minutes are laid over
+           (imports("metaapi_cloud_sdk") + "|agiliumtrade[.]ai", TERMINAL),
+           (imports("xtquant"), Usual("600519.SH", "600519.SH,000001.SZ", "1d", "100", 1_000_000.0, True, xt_names.HOME)))
+EAST = {"Asia/Kolkata": india_names, futu_names.HOME: futu_names, xt_names.HOME: xt_names}       # [INDIAN-DAY], [HONG-KONG-DAY], [SHANGHAI-DAY]: whose day the shares' minutes are laid over
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 KEY_NAME = r"((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))"
 OWN_READER = re.compile(rf"""[(\[]\s*["']{KEY_NAME}["']""")
@@ -521,7 +522,7 @@ class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"stockstats", "tradingview_ta", "ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
                                          "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp", "coinbase", "cbpro", "gdax", "coinbasepro", "futu", "futuquant", "moomoo", "robin_stocks",
-                                         "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum"}
+                                         "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum", "xtquant"}
     died = collections.Counter()        # threads of the program that ended with an error
 
     def __init__(self):
@@ -659,7 +660,7 @@ class Run(host.Run):
             database_at_once()
         ib_names.Event.failed = staticmethod(self.noted)
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, metaapi_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, metaapi_names, xt_names):
             out |= client.modules(a, self.clock.ask)
         if east is india_names:
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])

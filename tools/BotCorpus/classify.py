@@ -97,11 +97,11 @@ RULES = {
                   ("library", rx(r"^(class|def)\s+\w+"))],
     },
     "exchange_py": {     # a live program around the client of an exchange or a broker: prices, orders and a start of its own
-        "bot": [rx(r"^\s*(from\s+|import\s[\w ,.]*\b)(ccxt|ccxtpro|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi|pyupbit|pybithumb|pybit|oandapyV20|v20|tpqoa|oanda_candles|hyperliquid|okx|okex|bitmex|bitmex_websocket|kucoin|kucoin_futures|krakenex|pykrakenapi|kiteconnect|dhanhq|SmartApi|smartapi|fyers_apiv3|openalgo|coinbase|cbpro|gdax|coinbasepro|futu|futuquant|moomoo|robin_stocks)\b|api\.((exchange|pro)\.)?coinbase\.com|api\.bitget\.com|open-api(-vst)?\.bingx\.com|(contract|api|futures)\.mexc\.com|gateio\.ws|gateapi\.io|api-futures\.kucoin\.com|(api|cdn|cdn-ind|testnet-api)\.(\w+\.)*(delta\.exchange|deltaex\.org)|\b(binance\.(com|us|vision)|alpaca\.markets|api\.bybit\.com|api.hyperliquid.xyz|okx.com/api|bitmex.com/api|api.kucoin.com|api.kraken.com|api.kite.trade|fx(trade|practice)\.oanda\.com)"),
-                rx(r"(?i)\b(create|place|submit|new|send|futures_create)_?(\w+_)?(order|orders|oco|bracket)(_\w+)?\s*\(|\border_(market|limit|oco|buy|sell)\w*\s*\(|\b(market|limit|stop_limit|trigger_bracket)_order(_\w+)?\s*\(|/orders?\b|\b(buy|sell)_(market|limit)_order\s*\(|\b(OrderCreate|market_open|bulk_orders|placesmartorder|placeOrderFullResponse)\s*\("),
+        "bot": [rx(r"^\s*(from\s+|import\s[\w ,.]*\b)(ccxt|ccxtpro|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi|pyupbit|pybithumb|pybit|oandapyV20|v20|tpqoa|oanda_candles|hyperliquid|okx|okex|bitmex|bitmex_websocket|kucoin|kucoin_futures|krakenex|pykrakenapi|kiteconnect|dhanhq|SmartApi|smartapi|fyers_apiv3|openalgo|coinbase|cbpro|gdax|coinbasepro|futu|futuquant|moomoo|robin_stocks|xtquant)\b|api\.((exchange|pro)\.)?coinbase\.com|api\.bitget\.com|open-api(-vst)?\.bingx\.com|(contract|api|futures)\.mexc\.com|gateio\.ws|gateapi\.io|api-futures\.kucoin\.com|(api|cdn|cdn-ind|testnet-api)\.(\w+\.)*(delta\.exchange|deltaex\.org)|\b(binance\.(com|us|vision)|alpaca\.markets|api\.bybit\.com|api.hyperliquid.xyz|okx.com/api|bitmex.com/api|api.kucoin.com|api.kraken.com|api.kite.trade|fx(trade|practice)\.oanda\.com)"),
+                rx(r"(?i)\b(create|place|submit|new|send|futures_create)_?(\w+_)?(order|orders|oco|bracket)(_\w+)?\s*\(|\border_(market|limit|oco|buy|sell)\w*\s*\(|\b(market|limit|stop_limit|trigger_bracket)_order(_\w+)?\s*\(|/orders?\b|\b(buy|sell)_(market|limit)_order\s*\(|\b(OrderCreate|market_open|bulk_orders|placesmartorder|placeOrderFullResponse|order_stock|order_stock_async)\s*\("),
                 rx(r"(?i)ohlcv|klines?\b|get_(latest_)?(bars?|barset)\b|get_(stock|crypto)_(latest_)?(bars?|quote|trade)|reqHistoricalData|reqMktData|reqRealTimeBars|fetch_tickers?\b|get_symbol_ticker"
                    r"|ticker/price|\bget_(candles|product\w*|best_bid_ask|market_snapshot|stock_quote|order_book|rt_ticker|latest_price|stock_historicals|crypto_historicals|quotes)\s*\(|/products/|get_(latest|last)_(trade|quote)|\bget_current_price\s*\(|\bget_tickers\s*\(|latest_information_for_symbol|subscribe_(bars|quotes|trades)|historical_data\w*\s*\(|watch_(ticker|trades|order_book)"
-                   r"|\bInstrumentsCandles|\bPricing(Info|Stream)\b|/(candles|pricing)\b|\b(get_collector|candles_snapshot|all_mids|l2_snapshot|user_state)\s*\(|\bget_history\s*\(|\bgetCandleData\s*\(|\bintraday_minute_data\s*\(|\bhistorical_daily_data\s*\(|\bltpData\s*\(|\bkite\w*\.(ltp|quote|ohlc)\s*\(|\bfyers\w*\.(history|quotes)\s*\(|\bclient\.(history|quotes)\s*\(\s*symbol|\b(KiteTicker|SmartWebSocketV2|FyersDataSocket)\b"),
+                   r"|\bInstrumentsCandles|\bPricing(Info|Stream)\b|/(candles|pricing)\b|\b(get_collector|candles_snapshot|all_mids|l2_snapshot|user_state)\s*\(|\bget_history\s*\(|\bgetCandleData\s*\(|\bintraday_minute_data\s*\(|\bhistorical_daily_data\s*\(|\bltpData\s*\(|\bkite\w*\.(ltp|quote|ohlc)\s*\(|\bget_(market_data|market_data_ex|local_data|full_tick)\s*\(|\bsubscribe_(whole_)?quote\s*\(|\bfyers\w*\.(history|quotes)\s*\(|\bclient\.(history|quotes)\s*\(\s*symbol|\b(KiteTicker|SmartWebSocketV2|FyersDataSocket)\b"),
                 rx(r"^if\s+__name__\s*==|^while\b|^(asyncio\.)?\w*(main|run|start|loop|bot|trade)\w*(\.\w+)*\s*\(|\brun_forever\s*\(|\bwhile\s+(True|1)\b|\badd_job\s*\(|\bschedule\.every"
                    r"|^\s*(async\s+)?def\s+(main|run|start|trade|bot|launch|execute|loop|begin|live)(_\w*)?\s*\(")],
         "not": [rx(r"\bFlask\s*\(|\bFastAPI\s*\(|\bFastMCP\s*\(|\bHTTPServer\s*\(|\brpyc\.Service\b|\bzmq\.Context\s*\(|\bsocketserver\b|\bAPIRouter\s*\(|\bBlueprint\s*\(|^\s*import\s+streamlit\b"),
@@ -306,6 +306,22 @@ RULES = {
         "not": [rx(r"^\s*def\s+(history_bars|order_shares|order_target_percent|run_func)\s*\("), rx(r"\bTestCase\b|^\s*import pytest|^\s*from\s+gm\.api\b|^\s*(from|import)\s+(zipline|quantopian)\b")],
         "kinds": [("part", rx(r"\brqalpha\b|\brqdatac?\b|\bbar_dict\b"))],
     },
+    "supermind": {      # Tonghuashun's platform
+        "bot": [rx(r"\b(mindgo_api|get_datetime|get_last_datetime|set_volume_limit|PriceSlippage|PerShare|get_iwencai|stock_account)\b"), rx(r"^\s*def\s+(init|handle_bar)\s*\("), rx(r"\border(_\w+)?\s*\(")],
+        "not": [rx(r"\brqalpha\b|\bTestCase\b|^\s*import pytest")],
+        "kinds": [("part", rx(r"\bmindgo_api\b"))],
+    },
+    "goldminer": {      # a strategy of MyQuant
+        "bot": [rx(r"^\s*(from\s+gm\.api\s+import|import\s+gm\.api|from\s+gm\s+import)\b"), rx(r"^\s*def\s+init\s*\(\s*context"), rx(r"\border_(volume|value|percent|target_\w+|batch|close_all)\s*\(")],
+        "not": [rx(r"\bTestCase\b|^\s*import pytest")],
+        "kinds": [("part", rx(r"\bgm\.api\b|\bgmsdk\b"))],
+    },
+    "qmt": {            # a strategy inside QMT (ContextInfo); a program on its client xtquant is an exchange_py
+        "bot": [rx(r"^\s*def\s+(handlebar|init|after_init)\s*\(\s*(ContextInfo|C|context|ctx)\b"), rx(r"\b(passorder|smart_algo_passorder|algo_passorder|order_(shares|lots|value|percent|target_value|target_percent)|run_time)\s*\("),
+                rx(r"\bContextInfo\b|\bpassorder\b|\bget_trade_detail_data\b")],
+        "not": [rx(r"^\s*def\s+(passorder|get_trade_detail_data)\s*\("), rx(r"\bTestCase\b|^\s*import pytest|^\s*from\s+(gm\.api|rqalpha)\b")],
+        "kinds": [("client", rx(r"^\s*(from|import)\s+xtquant\b")), ("part", rx(r"\bContextInfo\b|\bpassorder\b|\bxtquant\b"))],
+    },
     "investing_framework": {    # a strategy class of the investing algorithm framework, not the framework's own files and tests
         "bot": [rx(r"^\s*from\s+investing_algorithm_framework\b"), rx(r"^\s*class\s+\w+\s*\([^)]*\bTradingStrategy\b")],
         "not": [rx(r"^\s*(import|from)\s+(pytest|unittest)\b|\bTestCase\b|^\s*from\s+tests\b"), rx(r"^\s*class\s+(TradingStrategy|Algorithm|Context|BacktestService|StrategyOrchestratorService)\b"),
@@ -334,7 +350,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py", "mt5_python", "exchange_py", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt", "joinquant", "ricequant"}
+      "ctrader_py", "mt5_python", "exchange_py", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt", "joinquant", "ricequant", "supermind", "goldminer", "qmt"}
 
 
 def read_text(path):

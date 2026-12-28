@@ -169,17 +169,23 @@ class Board:
         lists = (self.bars / "funds.txt", self.bars.parent / self.bars.name.removesuffix("_hist") / "funds.txt")
         funds = set(next((p.read_text() for p in lists if p.exists()), "").split())
         self.shares = [n for n in self.names if n not in funds and re.fullmatch("[A-Z]{1,5}", n) and n != "VIX"]
+        self.share_at = {n: i for i, n in enumerate(self.shares)}
         self.table, self.table_rows = None, {}
         self.codes, self.papers, self._recent = {}, {}, []
-        self.lead, self.last = min(lead, len(self.dates) - 1), len(self.dates) if last is None else last
+        self.last, self.first_cash, self.stop_at = len(self.dates) if last is None else last, float(cash), lambda: False
+        self._dollars = self._caps = None
+        self._places()
+        self.begin(lead)
+
+    def begin(self, lead: int) -> None:
+        """the account and the clock of a run that starts after lead sessions"""
+        self.lead, self.lacking = min(lead, len(self.dates) - 1), 0
         self.s, self.k, self.now = self.lead, -30, dt.datetime.combine(self.dates[self.lead], dt.time(9, 0))
-        self.first_cash = self.cash = float(cash)
+        self.cash = self.first_cash
         self.positions, self.pending, self.orders, self.fills = {}, [], [], {}
         self.fees = {"stock": (0.0003, 0.0003, 0.001, 5.0), "fund": (0.0003, 0.0003, 0.0, 5.0), "index": (0.0, 0.0, 0.0, 0.0), "future": (0.000023, 0.000023, 0.0, 0.0)}
         self.margin, self.cut_to_money = 0.15, True
-        self.values, self.worst, self.assumed, self.refused, self.stop_at = [], [], {}, {}, lambda: False
-        self._dollars = self._caps = None
-        self._places()
+        self.values, self.worst, self.assumed, self.refused = [], [], {}, {}
 
     # the calendar
     def _places(self):
@@ -232,6 +238,8 @@ class Board:
                 c.kind, c.market, c.at_once = "stock", self.shares[int(number) % len(self.shares)], False
         else:
             word = next((w for w in words if re.fullmatch(r"[A-Z]{1,2}\d{2,4}", w)), None) or next((w for w in words if re.fullmatch("[A-Z]{1,2}", w)), None)
+            if word is None and re.fullmatch(r"\W*[A-Z_]*(?:SYMBOL|CODE|STOCK)[A-Z_]*\W*", text.upper()):
+                return self._code("510300.SH")     # a template: its user writes the code there
             if word is None:
                 raise ValueError(f"{text!r} is no code of a Chinese exchange")
             c.digits, c.place, c.kind, c.product = word, "FUT", "future", re.match("[A-Z]+", word)[0]
@@ -276,7 +284,11 @@ class Board:
 
     def market_value(self, code: Code, s=None) -> float:
         """[COMPANY-FIGURES]"""
-        return float(self.dollars()[self.s if s is None else s, self.shares.index(code.market)]) * CAP_OF_TURNOVER if code.market in self.shares else float("nan")
+        return float(self.market_values(code, self.s if s is None else s))
+
+    def market_values(self, code: Code, sessions):
+        i = self.share_at.get(code.market)
+        return self.dollars()[sessions, i] * CAP_OF_TURNOVER if i is not None else np.full(np.shape(sessions), np.nan)
 
     # prices, in the program's own scale
     def read_minutes(self, paper) -> np.ndarray:

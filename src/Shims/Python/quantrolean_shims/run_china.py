@@ -30,6 +30,9 @@ speaks to (DIALECTS), whose names it finds. What it then defines (initialize, ha
 
 --minutes is the file of minutes of all markets (--prepare-minutes <file> writes it); without it a market's minutes are read when asked for.
 
+[LATER-START] A strategy that asked for more history than --lead sessions, and that failed in its first weeks before its first order, is run once more
+from the day on which it has that history (at most MOST_LEAD sessions); result.json names it (lead, first_error).
+
 An error of the strategy ends its run, as on the site; what it traded until then counts (run_error, cut). A question for company figures
 that prices cannot answer ends it with the status refused and the name of the figure."""
 from __future__ import annotations
@@ -56,7 +59,7 @@ os.environ["TQDM_DISABLE"] = "1"
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import china, clients, joinquant_names, quiet, ricequant_names, sandbox  # noqa: E402
+from quantrolean_shims import china, clients, joinquant_names, myquant_names, qmt_names, quiet, ricequant_names, sandbox, supermind_names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
@@ -65,8 +68,12 @@ from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_l
                                              lay_settings, own_package, preload, relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec, utf8_output)
 from quantrolean_shims.standins import Prices  # noqa: E402
 
-OWN_PACKAGES = ("jqdata", "jqdatasdk", "jqlib", "jqfactor", "kuanke", "rqalpha", "rqdatac", "talib", "quantrolean_shims", "pandas_ta", "ta")
-DIALECTS = (("ricequant", re.compile(r"\brqalpha\b|\brqdatac\b|\bdef\s+handle_bar\s*\(|\bscheduler\s*\.\s*run_|\bupdate_universe\s*\("), ricequant_names),
+MOST_LEAD = 760
+OWN_PACKAGES = ("jqdata", "jqdatasdk", "jqlib", "jqfactor", "kuanke", "mindgo_api", "supermind", "gm", "gmsdk", "rqalpha", "rqdatac", "talib", "quantrolean_shims", "pandas_ta", "ta")
+DIALECTS = (("supermind", re.compile(r"(?s)\A(?!.*\brqalpha\b)(?=.*\b(?:mindgo_api|get_datetime|get_last_datetime|set_volume_limit|PriceSlippage|PerShare|get_iwencai|stock_account)\b)"), supermind_names),
+            ("myquant", re.compile(r"\bgm\.api\b|\bgmsdk\b"), myquant_names),
+            ("qmt", re.compile(r"\bdef\s+handlebar\s*\(|\bContextInfo\b|\bpassorder\s*\("), qmt_names),
+            ("ricequant", re.compile(r"\brqalpha\b|\brqdatac\b|\bdef\s+handle_bar\s*\(|\bscheduler\s*\.\s*run_|\bupdate_universe\s*\("), ricequant_names),
             ("joinquant", re.compile(r"\bjqdata|\bkuanke\b|\bXSH[GE]\b|\brun_(?:daily|weekly|monthly)\s*\(|\battribute_history\s*\(|\bset_order_cost\b|def\s+initialize\s*\("), joinquant_names),)
 
 
@@ -144,15 +151,17 @@ def main():
     real_stdout, sys.stdout, sys.stdin = sys.stdout, Captured(Path(run_dir) / "stdout.txt", 300_000), io.StringIO("")
     t0, begin, argv, worker_main = time.time(), spent(), sys.argv, sys.modules["__main__"]
     board.stop_at = lambda: spent() - begin > ARGS.time_limit
-    spec = source_spec("__main__", ARGS.file)
-    mod = importlib.util.module_from_spec(spec)
-    if relative_levels(text):   # [RELATIVE-IMPORTS]
-        mod.__package__ = own_package(modules, relative_levels(text))
-    sys.argv, sys.modules["__main__"] = [ARGS.file], mod
-    seed_draws()    # [SEEDED-DRAWS]
-    failed = None
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    spec, package = source_spec("__main__", ARGS.file), own_package(modules, relative_levels(text)) if relative_levels(text) else None  # [RELATIVE-IMPORTS]
+    sys.argv = [ARGS.file]
+
+    def play():
+        mod = importlib.util.module_from_spec(spec)
+        if package is not None:
+            mod.__package__ = package
+        sys.modules["__main__"] = mod
+        seed_draws()    # [SEEDED-DRAWS]
+        for k in ("main_error", "run_error"):
+            out.pop(k, None)
         try:
             spec.loader.exec_module(mod)
         except china.Halt:
@@ -167,8 +176,18 @@ def main():
             except china.Halt:
                 out["cut"] = True
             except (Exception, SystemExit) as e:    # noqa: BLE001
-                failed = e
                 out["run_error"] = describe_exc(e)
+                return ready, e
+        return ready, None
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ready, failed = play()
+        if failed is not None and board.lacking > 0 and not board.orders and board.s < board.lead + 60 and board.lead < MOST_LEAD:   # [LATER-START]
+            out["first_error"], out["lead"] = out["run_error"], min(board.lead + board.lacking + 30, MOST_LEAD)
+            board.begin(out["lead"])
+            run = dialect.install(text, board)
+            ready, failed = play()
     sys.argv, sys.modules["__main__"] = argv, worker_main
     out["placeholder_modules"], out["quiet_modules"] = finder.used, finder.quiet
     if not ready:

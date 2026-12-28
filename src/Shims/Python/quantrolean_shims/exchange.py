@@ -84,6 +84,7 @@ TURNS: list = []
 class Market:
     """the minutes of one corpus market"""
     anchor = 0      # where in the UTC day its candles begin to be counted from, in seconds
+    paused = np.zeros(1, np.int64)      # seconds of a pause at noon its candles are not counted over, for each minute
 
     def __init__(self, folders, name: str, begin: float, end: float, lead: int = 500, unit: float = 1.0):
         parts, last = [], -1
@@ -181,7 +182,7 @@ class Market:
             elif seconds >= 86400:
                 key = self.day // (seconds // 86400)
             else:
-                key = (self.t - self.anchor) // max(seconds, 60)
+                key = (self.t - self.anchor - self.paused) // max(seconds, 60)
             first = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
             last = np.r_[first[1:], len(key)] - 1
             if seconds >= MONTH:
@@ -191,7 +192,7 @@ class Market:
             elif seconds >= 86400:
                 stamp = key[first] * (seconds // 86400) * 86400
             else:
-                stamp = key[first] * max(seconds, 60) + self.anchor
+                stamp = key[first] * max(seconds, 60) + self.anchor + (self.paused[first] if len(self.paused) > 1 else 0)
             self.tables[seconds] = (first, stamp, self.o[first], np.maximum.reduceat(self.h, first), np.minimum.reduceat(self.l, first), self.c[last], np.add.reduceat(self.v, first))
         return self.tables[seconds]
 
