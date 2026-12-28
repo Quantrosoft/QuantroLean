@@ -250,6 +250,96 @@ while True:         # no pause of its own: the question for news waits
     if running:
         look()
 """
+A_CHAT_OF_ITS_OWN = """import asyncio
+import ccxt
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import Command, CommandStart
+from aiogram.types import Message
+""" + LOOK + """
+bot, dp = Bot(token='x'), Dispatcher()
+@dp.message(CommandStart())
+async def start(message: Message, state):
+    await message.answer('started')
+    await state.clear()
+    asyncio.create_task(work())
+@dp.message(Command('stop', 'halt'))
+async def stop(message: Message):
+    raise ValueError('nobody stops it')
+@dp.callback_query(F.data == 'close')
+async def close(query):
+    raise ValueError('nobody presses it')
+async def work():
+    while True:
+        look()
+        await asyncio.sleep(3600)
+@dp.startup()
+async def begun(bot: Bot):
+    await bot.send_message(1, 'here')
+async def main():
+    await bot.delete_webhook(drop_pending_updates=True)
+    await dp.start_polling(bot)
+asyncio.run(main())
+"""
+ASKS_OUTSIDE = """import asyncio, time
+import aiofiles, ccxt, feedparser, openai, orjson, tweepy
+import google.generativeai as genai
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from openai import OpenAI
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+""" + LOOK + """
+client, x = OpenAI(api_key='x'), tweepy.Client(bearer_token='x')
+genai.configure(api_key='x')
+model = genai.GenerativeModel('some-model')
+@tool
+def price(symbol):
+    return symbol
+@tool('second')
+def other(symbol):
+    return symbol
+assert price('a') == other('a') == 'a'
+chain = ChatPromptTemplate.from_messages([('system', 'a')]) | ChatOpenAI(model='some-model').bind_tools([price])
+def view():
+    said = 0
+    try:
+        client.chat.completions.create(model='some-model', messages=[])
+    except openai.RateLimitError:
+        time.sleep(3600)
+    except openai.APIError:
+        said += 1
+    for ask in (lambda: chain.invoke({}), lambda: model.generate_content('buy?'), lambda: x.search_recent_tweets(query='BTC')):
+        try:
+            ask()
+        except Exception:
+            said += 1
+    return said
+async def keep():
+    async with aiofiles.open('kept.json', 'wb') as f:
+        await f.write(orjson.dumps({'b': [1, 2.5], 'a': None}))
+    async with aiofiles.open('kept.json') as f:
+        return await f.read()
+assert asyncio.run(keep()) == '{"b":[1,2.5],"a":null}'
+import pause, simplejson
+from pandas_datareader import data
+from pycoingecko import CoinGeckoAPI
+from ratelimit import limits, sleep_and_retry
+from tvDatafeed import Interval, TvDatafeed
+@sleep_and_retry
+@limits(calls=1, period=60)
+def last():
+    return ccxt.binance().fetch_ticker('BTC/USDT')['last']
+begun = time.time()
+assert simplejson.loads('[1]') == [1] and last() == CoinGeckoAPI().get_price(ids='bitcoin', vs_currencies='usd')['bitcoin']['usd'] == TvDatafeed().get_hist('BTCUSD', 'X', Interval.in_1_hour, 5).close.iloc[-1]
+from alpha_vantage.timeseries import TimeSeries
+assert TimeSeries('x', 'pandas').get_intraday('BTCUSD', '60min')[0]['4. close'].iloc[0] == last()
+assert len(data.DataReader('BTC-USD', 'yahoo', '2025-01-01')) > 1 and time.time() - begun < 60
+assert feedparser.parse('https://news.example/rss').entries == [] and SentimentIntensityAnalyzer().polarity_scores('up')['compound'] == 0
+while True:
+    if view() == 4:
+        look()
+    time.sleep(3600)
+"""
 CCXT_ASYNC = """import asyncio
 import ccxt.async_support as ccxt
 """ + AVERAGES + """
@@ -1068,7 +1158,7 @@ PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python":
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
-VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})
+VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "aiogram": A_CHAT_OF_ITS_OWN, "questions outside": ASKS_OUTSIDE, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})
 PROGRAMS |= VISITED
 PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}
 
@@ -1475,7 +1565,7 @@ def main():
         gross = 10000 * float(np.prod([b[4] / b[3] for b in want])) - 10000 if won else sum((b[4] - b[3]) * b[2] * many for b in want)
         fine = sum(abs(b[4] - b[3]) for b in want) * 0.01 if "bitmex" in name else 1e-3       # whole dollars, not whole coins
         check(f"{name}: {len(want)} trades", same and (near or abs(r["net"] - gross) < fine), f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]}")
-    for name, way in {"locks held in sleep": None, "a chat": "/start_trading", "telebot": "/start", "a question for news": "/start", "a page": "/api/start_bot"}.items():
+    for name, way in {"locks held in sleep": None, "a chat": "/start_trading", "telebot": "/start", "aiogram": "/start", "a question for news": "/start", "a page": "/api/start_bot"}.items():
         if name in VISITED:
             check(f"{name}: only the start is asked for", got[name].get("requests") == (way and [["POST" if name == "a page" else "CHAT", way, 200]]), str(got[name].get("requests")))
     r = got["ccxt"]["results"][0]

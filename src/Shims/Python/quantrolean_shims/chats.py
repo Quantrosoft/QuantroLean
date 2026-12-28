@@ -18,7 +18,7 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""[CHATS] A program that takes orders from a chat - python-telegram-bot, telebot or the messenger's own address - without a net.
+"""[CHATS] A program that takes orders from a chat - python-telegram-bot, telebot, aiogram or the messenger's own address - without a net.
 
 Nobody writes, except once each the commands that start the bot, by the rule of a page's requests (webprogs.py): never one that stops, closes,
 tests or resets. Who writes is the one the program lets in. What is told to the chat is told to nobody; jobs (`job_queue`) run on the clock.
@@ -398,9 +398,121 @@ class AsyncTeleBot(TeleBot):
     infinity_polling = polling
 
 
+class Told:
+    """what a filter of aiogram names: the words of a command"""
+
+    def __init__(self, *names, commands=(), **options):
+        every = [x for n in (*names, *([commands] if isinstance(commands, str) else commands or ())) for x in (n if isinstance(n, (list, tuple, set)) else [n])]
+        self.names = [x.lstrip("/") for x in every if isinstance(x, str)]
+
+    def __and__(self, other):
+        return self
+
+    __or__ = __rand__ = __ror__ = __and__
+
+    def __invert__(self):
+        return quiet.Quiet("filter")
+
+
+class CommandStart(Told):
+    def __init__(self, *args, **options):
+        super().__init__("start")
+
+
+class Heard:
+    """router.message: a decorator for those who answer; what it holds besides (register, filter, middleware) is taken and does nothing"""
+
+    def __init__(self, rows, first=False):
+        self.rows, self.first = rows, first
+
+    def __call__(self, *filters, commands=None, **options):
+        if self.first and len(filters) == 1 and inspect.isroutine(filters[0]):
+            return self.register(filters[0]) or filters[0]
+
+        def keep(f):
+            self.register(f, *filters, commands=commands)
+            return f
+        return keep
+
+    def register(self, callback, *filters, commands=None, **options):
+        self.rows.append((callback, [n for x in filters if isinstance(x, Told) for n in x.names] + Told(commands=commands or ()).names))
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return quiet.Quiet(name)
+
+
+class Router(quiet.Own):
+    """Router and Dispatcher of aiogram, its second version and its third"""
+
+    def __init__(self, bot=None, *args, **options):
+        self.bot, self.tasks, self.rows, self.first, self.under = bot if isinstance(bot, Chat) else Chat(), Tasks(), [], [], []
+        self.message = self.message_handler = self.edited_message = Heard(self.rows)
+        self.startup = Heard(self.first, True)
+        self.register_message_handler = self.message.register
+
+    def include_router(self, router):
+        self.under.append(router)
+        return router
+
+    def include_routers(self, *routers):
+        self.under.extend(routers)
+
+    def _all(self, name) -> list:
+        return getattr(self, name) + [r for x in self.under if isinstance(x, Router) for r in x._all(name)]
+
+    def _given(self, f, *first) -> dict:
+        """what its other arguments are, by their names"""
+        try:
+            wants = [p for p in inspect.signature(f).parameters.values() if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY) and p.default is p.empty]
+        except (TypeError, ValueError):
+            return {}
+        return {p.name: self.bot if p.name == "bot" else self if p.name in ("dispatcher", "dp") else quiet.Quiet(p.name) for p in wants[len(first):]}
+
+    async def _live(self, after=None):
+        for f in ([after] if after and inspect.isroutine(after) else list(after or ())) + [r[0] for r in self._all("first")]:
+            old = after and f not in [r[0] for r in self._all("first")] and len(inspect.signature(f).parameters) == 1
+            got = f(self) if old else f(**self._given(f))
+            if inspect.isawaitable(got):
+                await got
+        n = 0
+        for f, names in self._all("rows"):
+            for name in [x for x in names if starts(x)][:1]:
+                entry = ["CHAT", "/" + name, 200]
+                webprogs.requests.append(entry)
+
+                async def answer(f=f, m=message(entry[1])):
+                    await f(m, **self._given(f, m))
+                self.tasks.add(answer, lambda: (), 1 + 5 * n, None, entry)
+                n += 1
+        self.tasks.begin()
+        await asyncio.sleep(1)
+        while webprogs._others(asyncio.all_tasks()):
+            await asyncio.sleep(3600)
+
+    def start_polling(self, *bots, **options):
+        self.bot = next((b for b in bots if isinstance(b, Chat)), self.bot)
+        return self._live()
+
+    def run_polling(self, *bots, **options):
+        return asyncio.run(self.start_polling(*bots))
+
+
+def start_polling(dispatcher, *args, on_startup=None, **options):
+    """executor.start_polling(dp, on_startup=...)"""
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(dispatcher._live(on_startup))
+
+
 def modules() -> dict:
     out: dict = {}
-    for name in ("telegram", "telegram.ext", "telegram.error", "telegram.constants", "telegram.helpers", "telegram.request", "telebot", "telebot.types", "telebot.async_telebot", "telebot.apihelper", "telebot.util"):
+    for name in ("telegram", "telegram.ext", "telegram.error", "telegram.constants", "telegram.helpers", "telegram.request", "telebot", "telebot.types", "telebot.async_telebot", "telebot.apihelper", "telebot.util",
+                 "aiogram", "aiogram.types", "aiogram.filters", "aiogram.filters.command", "aiogram.utils", "aiogram.utils.executor", "aiogram.dispatcher", "aiogram.dispatcher.filters", "aiogram.dispatcher.router"):
         out[name] = quiet.module(name)
         above, _, last = name.rpartition(".")
         if above:
@@ -409,5 +521,11 @@ def modules() -> dict:
     out["telegram.ext"].__dict__.update(Application=Machine, ApplicationBuilder=Builder, Updater=Machine, CommandHandler=CommandHandler, CallbackQueryHandler=CallbackQueryHandler, MessageHandler=Handler, ConversationHandler=Handler,
                                         ContextTypes=types.SimpleNamespace(DEFAULT_TYPE=object), CallbackContext=object)
     out["telebot"].TeleBot = TeleBot
+    for name in ("aiogram", "aiogram.dispatcher", "aiogram.dispatcher.router"):
+        out[name].__dict__.update(Bot=Chat, Dispatcher=Router, Router=Router)
+    for name in ("aiogram.filters", "aiogram.filters.command", "aiogram.dispatcher.filters"):
+        out[name].__dict__.update(Command=Told, CommandStart=CommandStart)
+    out["aiogram.utils.executor"].start_polling = out["aiogram.utils.executor"].start_webhook = start_polling
+    out["aiogram"].executor = out["aiogram.utils.executor"]
     out["telebot.async_telebot"].AsyncTeleBot = AsyncTeleBot
     return out

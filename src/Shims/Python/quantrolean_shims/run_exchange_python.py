@@ -35,7 +35,8 @@ in New York's time [LOCAL-TIME].
 [KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing; so does a key of its
 environment whose name the program puts together.
 [MAIN-FILES] A main program that imports no client itself is one of the client its repository modules (--modules) import.
-Questions, ini files, missing modules of settings and small packages: asked.py; the days of an exchange: calendars.py.
+Questions, ini files, missing modules of settings and small packages: asked.py; the days of an exchange: calendars.py; packages that
+ask a model or a news service: outside.py [ASKS-OUTSIDE].
 [COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
 
 result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
@@ -71,7 +72,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, outside, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -110,7 +111,10 @@ AS_GLOBAL = re.compile(rf"""globals\(\)\.get\(\s*["']{KEY_NAME}["']\s*(?:,\s*(?:
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
 
 
-QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_charts", "mpl_finance", "mysql", "playsound", "pyttsx3", "pywhatkit", "retry", "schedule_logger", "telegram_send", "telepot", "slackweb", "googleapiclient", "oauth2client", "google_auth_oauthlib"}       # they tell, keep or repeat something
+QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_charts", "mpl_finance", "mysql", "playsound", "pyttsx3", "pywhatkit", "retry", "schedule_logger", "telegram_send", "telepot", "slackweb", "googleapiclient", "oauth2client", "google_auth_oauthlib",
+         "aio_pika", "aiokafka", "aiomysql", "aioredis", "aiosmtplib", "beanie", "bokeh", "botocore", "bson", "confluent_kafka", "dash", "dash_bootstrap_components", "duckdb", "flask_mail", "flask_session", "flask_wtf", "gradio", "GPUtil", "humanize",
+         "kafka", "line_profiler", "memory_profiler", "mongoengine", "motor", "nicegui", "notion_client", "pika", "plotext", "plotille", "prettytable", "psycopg", "pyecharts", "pympler", "pyqtgraph", "stripe", "tensorboardX", "tinydb",
+         "watchdog", "wtforms"}       # they tell, keep, show or repeat something
 
 
 FERNET = "ZGVtbw" + "A" * 37 + "="      # 32 bytes, as cryptography's Fernet wants its key
@@ -123,7 +127,7 @@ def words(usual) -> tuple:
             (r"_(ms|millis\w*)$", "60000"), (r"_(s|secs?|seconds)$", "60"), (r"_(mins?|minutes)$", "15"), (r"_hours?$", "4"), (r"_days?$", "5"), (r"(pct|percent\w*)$", "1"),
             (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
             (r"exchange", "NSE" if usual.zone == "Asia/Kolkata" else "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
-            (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
+            (r"chat|_id$", "12345678"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
 
 
 class Term:
@@ -421,6 +425,8 @@ class Run(host.Run):
         given = super().settings(file, modules)
         there = {os.path.basename(p) for p, _, _ in given}
         texts = [Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")] + list(repo_sources(modules))
+        if any("create_async_engine" in t for t in texts):      # its driver has to be one that waits
+            host.KNOWN = ((host.KNOWN[0][0], "sqlite+aiosqlite:///demo.db"),) + tuple(host.KNOWN[1:])
         required_fields(texts)      # first: Environ answers for names nobody set
         os.environ.__class__, Environ.texts = Environ, tuple(texts)
         for name in {n.split(" as ")[0].strip(" ()\t\r") for t in texts for line in re.findall(r"^[ \t]*from secrets import ([^\n#]+)", t, re.M) for n in line.split(",")}:      # a module of its own by the name of Python's
@@ -466,7 +472,7 @@ class Run(host.Run):
         locks.install(self.clock)       # [HELD-LOCK]
         ports.install()     # [WEB-PROGRAMS]
         chats.TEXT[0] = "\n".join(self.texts)
-        if any("aiosqlite" in t for t in self.texts):
+        if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
             database_at_once()
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
@@ -476,7 +482,7 @@ class Run(host.Run):
         self.answers = asked.Asked(host.KNOWN, uses, uses.amount, ARGS.start)
         self.answers.ini()
         runner_common._PlaceholderModule.places = self.answers.setting       # [KEY-MODULES]
-        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules()
+        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules() | outside.modules(ADDRESSES[0])
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()

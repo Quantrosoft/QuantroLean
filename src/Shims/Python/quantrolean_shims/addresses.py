@@ -46,6 +46,7 @@ import pandas as pd
 from . import binance_names, exchange as ex, standins
 
 FINE = b'{"ok": true, "result": [], "status": 200}'
+OWN_NET = re.compile(r"^https?://(?:\w+\.)?(ipify\.org|ipinfo\.io|ifconfig\.me|icanhazip\.com|checkip\.amazonaws\.com|ipecho\.net|ident\.me|ip-api\.com|httpbin\.org/ip)", re.I)      # what its own address is
 COINS = {"bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL", "ripple": "XRP", "litecoin": "LTC", "dogecoin": "DOGE", "polkadot": "DOT", "avalanche-2": "AVAX", "bitcoin-cash": "BCH", "binancecoin": "BNB", "cardano": "ADA", "chainlink": "LINK"}
 SPANS = {"d": 86400, "wk": 604800, "mo": 2592000, "y": 31536000, "h": 3600, "m": 60}
 
@@ -150,7 +151,7 @@ def said_in(body):
 
 
 class Prices:
-    """Yahoo's chart and CoinGecko's prices"""
+    """Yahoo's chart, CoinGecko's prices and Alpha Vantage's"""
 
     def __init__(self, account: ex.Account, ask):
         self.account, self.ask = account, ask
@@ -163,6 +164,11 @@ class Prices:
 
     def rest(self, method, url, params=None, data=None):
         found = re.match(r"https?://(?:query[12]\.finance\.yahoo\.com/v[78]/finance/(chart)|(?:api|pro-api)\.coingecko\.com/api/v3)/([^?]+)", url)
+        if re.match(r"https?://(?:www\.)?alphavantage\.co/query", url):
+            try:
+                return 200, self.vantage(dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query)) | dict(params or {}))
+            except ex.Refused as e:
+                return 200, {"Error Message": str(e)}
         if not found:
             return None
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query)) | dict(params or {})
@@ -184,6 +190,33 @@ class Prices:
         meta = {"symbol": name, "currency": "USD", "regularMarketPrice": last, "chartPreviousClose": price["open"][0] if len(rows) else last, "previousClose": price["close"][-2] if len(rows) > 1 else last, "regularMarketTime": int(now),
                 "exchangeTimezoneName": self.account.zone, "gmtoffset": int(datetime.datetime.fromtimestamp(now, zoneinfo.ZoneInfo(self.account.zone)).utcoffset().total_seconds()), "dataGranularity": q.get("interval", "1d"), "range": reach}
         return 200, {"chart": {"result": [{"meta": meta, "timestamp": rows[:, 0].astype(np.int64).tolist(), "indicators": {"quote": [price], "adjclose": [{"adjclose": price["close"]}]}}], "error": None}}
+
+    def vantage(self, q) -> dict:
+        """Alpha Vantage: candles by their closing words, the last one first; what it says besides prices is not here"""
+        asked, name = str(q.get("function", "")).upper(), str(q.get("symbol") or f"{q.get('from_currency') or q.get('from_symbol', '')}{q.get('to_currency') or q.get('to_symbol', '')}")
+        zone = zoneinfo.ZoneInfo("America/New_York")
+        if asked in ("GLOBAL_QUOTE", "CURRENCY_EXCHANGE_RATE"):
+            m, rows = self.candles(name, 86400, 2)
+            last, before = float(m.price), float(rows[0, 4]) if len(rows) > 1 else float(m.price)
+            if asked == "CURRENCY_EXCHANGE_RATE":
+                return {"Realtime Currency Exchange Rate": {"1. From_Currency Code": q.get("from_currency"), "3. To_Currency Code": q.get("to_currency"), "5. Exchange Rate": str(last), "8. Bid Price": str(last), "9. Ask Price": str(last)}}
+            day = rows[-1]
+            return {"Global Quote": {"01. symbol": name, "02. open": str(day[1]), "03. high": str(day[2]), "04. low": str(day[3]), "05. price": str(last), "06. volume": str(int(day[5])),
+                                     "07. latest trading day": datetime.datetime.fromtimestamp(self.account.now, zone).strftime("%Y-%m-%d"), "08. previous close": str(before),
+                                     "09. change": f"{last - before:.4f}", "10. change percent": f"{(last / before - 1) * 100:.4f}%"}}
+        step = re.fullmatch(r"(\d+)min", str(q.get("interval") or "5min"))
+        seconds = int(step[1]) * 60 if "INTRADAY" in asked and step else 86400 if "DAILY" in asked else 604800 if "WEEKLY" in asked else 2592000 if "MONTHLY" in asked else 0
+        if not seconds or not name:
+            return {"Information": "no net here"}
+        _, rows = self.candles(name, seconds, 5000 if str(q.get("outputsize")) == "full" else 100)
+        adjusted = "ADJUSTED" in asked
+        words = ("1. open", "2. high", "3. low", "4. close") + (("5. adjusted close", "6. volume") if adjusted else ("5. volume",))
+        table = {}
+        for t, o, h, lo, c, v in rows[::-1].tolist():
+            at = datetime.datetime.fromtimestamp(t, datetime.timezone.utc)
+            table[at.strftime("%Y-%m-%d") if seconds >= 86400 else at.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")] = dict(zip(words, (str(o), str(h), str(lo), str(c)) + ((str(c),) if adjusted else ()) + (str(int(v)),)))
+        head = f"Time Series ({q.get('interval') or '5min'})" if "INTRADAY" in asked else "Time Series (Daily)" if "DAILY" in asked else "Weekly Time Series" if "WEEKLY" in asked else "Monthly Time Series"
+        return {"Meta Data": {"2. Symbol": name, "3. Last Refreshed": next(iter(table), "")}, head: table}
 
     def gecko(self, path, q):
         def coin(name):
@@ -230,6 +263,8 @@ class Wire:
             got = rest(method, url, said_in(params), said_in(data))
             if got is not None:
                 return got[0], got[1] if hasattr(got[1], "__next__") or isinstance(got[1], bytes) else json.dumps(got[1]).encode()
+        if method == "GET" and OWN_NET.search(url):
+            return 200, b'{"ip": "127.0.0.1", "query": "127.0.0.1", "origin": "127.0.0.1", "status": "success"}' if re.search(r"json|ip-api|httpbin", url) or re.search(r"ipinfo\.io/?$", url) else b"127.0.0.1"
         return (200, FINE) if self.phones.search(url) or MESSENGERS.search(url) or method == "POST" and not re.match("https?://", url) else None       # a webhook of the author's own settings
 
 

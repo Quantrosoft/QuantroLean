@@ -272,7 +272,7 @@ settings files); instead of a terminal stands one account of all markets with mi
   one of its trade [STAND-INS]; the trades in the result carry the moment and the price of the market behind. An intraday position is closed at 15:20
   [SQUARE-OFF], what is bought for delivery is a holding from the next day on [HOLDINGS], an order for an option is refused [NO-OPTIONS]. An instrument list
   the program saved on another day lies on its disk; a login over the broker's page comes back with a token that opens nothing [WEB-LOGIN].
-- yfinance, Yahoo's chart and CoinGecko answer with the same prices.
+- yfinance, pandas_datareader, pycoingecko, tvDatafeed, alpha_vantage and the addresses of Yahoo, CoinGecko and Alpha Vantage answer with the same prices.
 - BitMEX counts contracts in dollars [INVERSE]; Kraken's pairs go by all their names [PAIRS].
 - The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
 - One net position a market, or one a side where the program trades in hedge mode [ONE-NET-POSITION]; a spot account sells what it holds
@@ -287,11 +287,13 @@ settings files); instead of a terminal stands one account of all markets with mi
   shares trade [SESSION-DAYS].
   Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here, or whose prices end before the run begins, is stood in for by another; the result's `substituted` names it.
 - A program behind a page of its own (Flask, waitress, gunicorn, gevent, `http.server`) opens no port, and one that takes orders from a chat (python-telegram-bot,
-  telebot, the messenger's address) hears nobody: `ports.py` and `chats.py` make the requests or give the commands that start the bot, once each - never one that
+  telebot, aiogram, the messenger's address) hears nobody: `ports.py` and `chats.py` make the requests or give the commands that start the bot, once each - never one that
   stops, tests, resets or simulates; the result lists them with their status (`requests`) [WEB-PROGRAMS] [CHATS]. The page's own login lets them through. A question
   that waits for news takes the seconds it asks for (`addresses.py`) [LONG-POLL].
 - A thread that waits for a lock, a condition or a semaphore waits on the clock, so another may sleep while it holds it (`locks.py`) [HELD-LOCK]; aiosqlite's
   database is asked at once, not on a thread of its own [NO-WORKER].
+- A package that asks somebody outside - a language model, a news service, a network of people - lets the program make its client, and every question ends as on a
+  machine without a net (`outside.py`) [ASKS-OUTSIDE]: the program goes on by the rule it keeps for that case, one that only follows a model trades nothing.
 
 Test: `tests/PythonShims/test_exchange_python.py`.
 
