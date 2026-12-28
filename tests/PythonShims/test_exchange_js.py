@@ -1,0 +1,356 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Checks run_exchange_js.py (live trading programs in JavaScript and TypeScript) against figures computed here from the same minutes.
+
+    python test_exchange_js.py [part of a program's name]
+
+The markets and the rule are those of test_exchange_python.py: the crossing of two averages of closed hourly candles, written once for every
+client; each has to make the very trades computed there. Needs Node 22.7 or newer in the PATH."""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_exchange_python import END, FAILS, SHIMS, START, check, crossing, in_india, markets  # noqa: E402
+
+WORKER = SHIMS / "quantrolean_shims/run_exchange_js.py"
+RULE = """
+const sum = x => x.reduce((a, b) => a + b, 0);
+const wantOf = c => sum(c.slice(-5)) / 5 > sum(c.slice(-20)) / 20 ? 1 : -1;
+let side = 0;
+"""
+CCXT = "const ccxt = require('ccxt');" + RULE + """
+const exchange = new ccxt.binance({ apiKey: process.env.KEY, secret: process.env.SECRET, options: { defaultType: 'future' } });
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+(async () => {
+  await exchange.loadMarkets();
+  while (true) {
+    const rows = await exchange.fetchOHLCV('BTC/USDT', '1h', undefined, 30);
+    const want = wantOf(rows.slice(0, -1).map(r => r[4]));
+    if (want !== side) {
+      await exchange.createOrder('BTC/USDT', 'market', want > 0 ? 'buy' : 'sell', side === 0 ? 1 : 2);
+      side = want;
+    }
+    await sleep(60000);
+  }
+})();
+"""
+CCXT_PRO = "import ccxt from 'ccxt';" + RULE + """
+const exchange = new ccxt.pro.bybit({ enableRateLimit: true });
+while (true) {
+  const now = await exchange.watchOHLCV('BTC/USDT:USDT', '1h');
+  const rows = await exchange.fetchOHLCV('BTC/USDT:USDT', '1h', undefined, 30);
+  const want = wantOf(rows.slice(0, -1).map(r => r[4]));
+  if (now.length && want !== side) {
+    if (side) {
+      const [p] = await exchange.fetchPositions(['BTC/USDT:USDT']);
+      await exchange.createMarketOrder('BTC/USDT:USDT', p.side === 'long' ? 'sell' : 'buy', p.contracts, undefined, { reduceOnly: true });
+    }
+    await exchange.createMarketOrder('BTC/USDT:USDT', want > 0 ? 'buy' : 'sell', 1);
+    side = want;
+  }
+}
+"""
+NODE_BINANCE = "const Binance = require('node-binance-api'); const binance = new Binance().options({ APIKEY: 'x', APISECRET: 'y' });" + RULE + """
+const look = async () => {
+  const rows = await binance.futuresCandles('BTCUSDT', '1h', { limit: 30 });
+  const want = wantOf(rows.slice(0, -1).map(r => parseFloat(Array.isArray(r) ? r[4] : r.close)));
+  if (want !== side) {
+    const n = side === 0 ? 1 : 2;
+    side = want;
+    const answer = want > 0 ? await binance.futuresMarketBuy('BTCUSDT', n) : await binance.futuresMarketSell('BTCUSDT', n);
+    if (!answer.orderId) throw new Error(JSON.stringify(answer));
+  }
+};
+look();
+setInterval(look, 30000);
+"""
+API_NODE = "const Binance = require('binance-api-node').default; const client = Binance({ apiKey: 'x', apiSecret: 'y' });" + RULE + """
+const closes = [];
+(async () => {
+  closes.push(...(await client.futuresCandles({ symbol: 'BTCUSDT', interval: '1h', limit: 31 })).slice(0, -1).map(k => Number(k.close)));
+  const act = async () => {
+    const want = wantOf(closes);
+    if (want === side) return;
+    const quantity = String(side === 0 ? 1 : 2);
+    side = want;
+    await client.futuresOrder({ symbol: 'BTCUSDT', side: want > 0 ? 'BUY' : 'SELL', type: 'MARKET', quantity });
+  };
+  await act();
+  client.ws.futuresCandles('BTCUSDT', '1h', k => { if (k.isFinal) { closes.push(parseFloat(k.close)); act(); } });
+})();
+"""
+CONNECTOR = "const { Spot } = require('@binance/connector'); const client = new Spot('x', 'y');" + RULE + """
+const cron = require('node-cron');
+cron.schedule('* * * * *', () => client.klines('BTCUSDT', '1h', { limit: 30 }).then(({ data }) => {
+  const want = wantOf(data.slice(0, -1).map(r => +r[4])) > 0 ? 1 : 0;
+  if (want === side) return;
+  side = want;
+  return client.newOrder('BTCUSDT', want ? 'BUY' : 'SELL', 'MARKET', { quantity: 0.1 }).then(r => { if (r.data.status !== 'FILLED') throw new Error('not filled'); });
+}));
+"""
+SIEBLY = "import { USDMClient } from 'binance'; const client = new USDMClient({ api_key: 'x', api_secret: 'y' });" + RULE + """
+async function look(): Promise<void> {
+  const rows = await client.getKlines({ symbol: 'BTCUSDT', interval: '1h', limit: 30 });
+  const want: number = wantOf(rows.slice(0, -1).map((r: any) => Number(r[4])));
+  if (want !== side) {
+    await client.submitNewOrder({ symbol: 'BTCUSDT', side: want > 0 ? 'BUY' : 'SELL', type: 'MARKET', quantity: side === 0 ? 1 : 2 });
+    side = want;
+  }
+}
+look();
+setInterval(look, 60_000);
+"""
+BYBIT = "const { RestClientV5, WebsocketClient } = require('bybit-api'); const client = new RestClientV5({ key: 'x', secret: 'y' });" + RULE + """
+const ws = new WebsocketClient({ market: 'v5' });
+async function act() {
+  const { result, retCode, retMsg } = await client.getKline({ category: 'linear', symbol: 'BTCUSDT', interval: '60', limit: 30 });
+  if (retCode !== 0) throw new Error(retMsg);
+  const want = wantOf(result.list.slice(1).reverse().map(r => Number(r[4])));
+  if (want === side) return;
+  const qty = side === 0 ? '1' : '2';
+  side = want;
+  const answer = await client.submitOrder({ category: 'linear', symbol: 'BTCUSDT', side: want > 0 ? 'Buy' : 'Sell', orderType: 'Market', qty });
+  if (answer.retCode !== 0) throw new Error(answer.retMsg);
+}
+act();
+ws.subscribeV5(['kline.60.BTCUSDT'], 'linear');
+ws.on('update', message => { if (message.data.some(k => k.confirm)) act(); });
+"""
+ALPACA = "const Alpaca = require('@alpacahq/alpaca-trade-api'); const alpaca = new Alpaca({ keyId: 'x', secretKey: 'y', paper: true });" + RULE + """
+async function look() {
+  const clock = await alpaca.getClock();
+  if (!clock.is_open) return;
+  const rows = [];
+  for await (const b of alpaca.getBarsV2('AAPL', { start: new Date(Date.now() - 20 * 86400000).toISOString(), timeframe: '1Hour', limit: 1000 })) rows.push(b);
+  const now = Math.floor(Date.now() / 3600000) * 3600000;
+  const want = wantOf(rows.filter(b => new Date(b.Timestamp).getTime() < now).map(b => b.ClosePrice));
+  if (want === side) return;
+  if (side) await alpaca.closePosition('AAPL');
+  await alpaca.createOrder({ symbol: 'AAPL', qty: 10, side: want > 0 ? 'buy' : 'sell', type: 'market', time_in_force: 'day' });
+  side = want;
+}
+look();
+setInterval(look, 60000);
+"""
+SIGNED = "const crypto = require('crypto'); const axios = require('axios');" + RULE + """
+const BASE = 'https://fapi.binance.com';
+async function look() {
+  const { data } = await axios.get(`${BASE}/fapi/v1/klines`, { params: { symbol: 'BTCUSDT', interval: '1h', limit: 30 } });
+  const want = wantOf(data.slice(0, -1).map(r => Number(r[4])));
+  if (want === side) return;
+  const query = `symbol=BTCUSDT&side=${want > 0 ? 'BUY' : 'SELL'}&type=MARKET&quantity=${side === 0 ? 1 : 2}&timestamp=${Date.now()}`;
+  const signature = crypto.createHmac('sha256', process.env.BINANCE_SECRET_KEY).update(query).digest('hex');
+  await axios({ method: 'POST', url: `${BASE}/fapi/v1/order?${query}&signature=${signature}`, headers: { 'X-MBX-APIKEY': process.env.BINANCE_API_KEY } });
+  side = want;
+}
+look();
+setInterval(look, 60000);
+"""
+SOCKET = "const WebSocket = require('ws'); const ccxt = require('ccxt'); const exchange = new ccxt.binanceusdm();" + RULE + """
+const ws = new WebSocket('wss://fstream.binance.com/ws/btcusdt@kline_1h');
+let closes = [], began = false;
+async function act() {
+  const want = wantOf(closes);
+  if (want === side) return;
+  const n = side === 0 ? 1 : 2;
+  side = want;
+  await exchange.createMarketOrder('BTC/USDT', want > 0 ? 'buy' : 'sell', n);
+}
+ws.on('open', async () => { closes = (await exchange.fetchOHLCV('BTC/USDT', '1h', undefined, 31)).slice(0, -1).map(r => r[4]); await act(); });
+ws.on('message', data => { const { k } = JSON.parse(data); if (k.x) { closes.push(Number(k.c)); act(); } });
+"""
+HYPERLIQUID = RULE + """
+const post = async (path, body) => (await fetch('https://api.hyperliquid.xyz' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+async function look() {
+  const rows = await post('/info', { type: 'candleSnapshot', req: { coin: 'BTC', interval: '1h', startTime: Date.now() - 40 * 3600000, endTime: Date.now() } });
+  const want = wantOf(rows.filter(r => r.T < Date.now()).map(r => Number(r.c)));
+  if (want === side) return;
+  const price = Number(rows[rows.length - 1].c) * (want > 0 ? 1.03 : 0.97);
+  await post('/exchange', { action: { type: 'order', orders: [{ a: 0, b: want > 0, p: price.toFixed(0), s: side === 0 ? '1' : '2', r: false, t: { limit: { tif: 'Ioc' } } }], grouping: 'na' }, nonce: Date.now(), signature: {} });
+  side = want;
+}
+look();
+setInterval(look, 60000);
+"""
+KITE = "const KiteConnect = require('kiteconnect').KiteConnect; const kite = new KiteConnect({ api_key: 'x' });" + RULE + """
+const two = n => String(n).padStart(2, '0'), day = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+async function look() {
+  const now = new Date(), minute = now.getHours() * 60 + now.getMinutes();
+  if (minute < 555 || minute >= 930) return;
+  const rows = await kite.getHistoricalData(738561, '60minute', day(new Date(now - 20 * 86400000)) + ' 09:15:00', day(now) + ' 15:30:00');
+  const want = wantOf(rows.slice(0, -1).map(r => r.close));
+  if (want === side) return;
+  await kite.placeOrder('regular', { exchange: 'NSE', tradingsymbol: 'RELIANCE', transaction_type: want > 0 ? 'BUY' : 'SELL', quantity: side === 0 ? 10 : 20, product: 'NRML', order_type: 'MARKET' });
+  side = want;
+}
+look();
+setInterval(look, 60000);
+"""
+ONE_LOOK = "const ccxt = require('ccxt'); const fs = require('fs');" + RULE + """
+(async () => {      // started by cron: what it holds stands in a file
+  const exchange = new ccxt.binance({ options: { defaultType: 'swap' } });
+  if (fs.existsSync('state.json')) side = JSON.parse(fs.readFileSync('state.json', 'utf8')).side;
+  const rows = await exchange.fetchOHLCV('BTC/USDT:USDT', '1h', undefined, 30);
+  const want = wantOf(rows.slice(0, -1).map(r => r[4]));
+  if (want !== side) {
+    await exchange.createMarketOrder('BTC/USDT:USDT', want > 0 ? 'buy' : 'sell', side === 0 ? 1 : 2);
+    fs.writeFileSync('state.json', JSON.stringify({ side: want }));
+  }
+  process.exit(0);
+})();
+"""
+# a repository: TypeScript with names from tsconfig, settings from the environment through zod, switches that hold orders back, a package nobody knows
+REPOSITORY = {
+    "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", /* names */ "paths": { "@core/*": ["src/core/*"], }, } }',
+    ".env.example": "API_KEY=your_api_key\nSYMBOL=BTC/USDT:USDT\nDRY_RUN=true\nTRADING_MODE=paper\n",
+    "src/config.ts": """import 'dotenv/config';
+import { z } from 'zod';
+const Schema = z.object({ SYMBOL: z.string(), DRY_RUN: z.string().default('true').transform(v => v === 'true'), TRADING_MODE: z.enum(['paper', 'live']).default('paper'), SIZE: z.coerce.number().default(1) });
+export type Config = z.infer<typeof Schema>;
+export const config: Config = Schema.parse(process.env);
+export const paperTrading = true;
+""",
+    "src/core/rule.ts": """export interface Candle { close: number }
+export enum Side { Sell = -1, None = 0, Buy = 1 }
+const mean = (x: number[]): number => x.reduce((a, b) => a + b, 0) / x.length;
+export class Rule {
+  constructor(private readonly fast: number, private readonly slow: number) {}
+  want(c: Candle[]): Side { const x = c.map(k => k.close); return mean(x.slice(-this.fast)) > mean(x.slice(-this.slow)) ? Side.Buy : Side.Sell; }
+}
+""",
+    "src/broker.ts": """import * as ccxt from 'ccxt';
+import type { Config } from './config';
+export class Broker {
+  private exchange: ccxt.binanceusdm;
+  constructor(private config: Config) { this.exchange = new ccxt.binanceusdm({ apiKey: process.env.API_KEY }); }
+  async closes() { return (await this.exchange.fetchOHLCV(this.config.SYMBOL, '1h', undefined, 30)).slice(0, -1).map(r => ({ close: r[4] as number })); }
+  async order(side: 'buy' | 'sell', n: number) { return this.exchange.createOrder(this.config.SYMBOL, 'market', side, n * this.config.SIZE); }
+}
+""",
+    "src/index.ts": """import figlet from 'figlet-of-nobody';
+import { config, paperTrading, Config } from './config';
+import { Broker } from './broker';
+import { Rule, Side, Candle } from '@core/rule';
+console.log(figlet.textSync('bot'));
+const broker = new Broker(config), rule = new Rule(5, 20);
+let side: Side = Side.None;
+async function step(): Promise<void> {
+  const rows: Candle[] = await broker.closes();
+  const want = rule.want(rows);
+  if (want === side) return;
+  if (config.DRY_RUN || paperTrading || config.TRADING_MODE !== 'live') return console.log('paper');
+  await broker.order(want === Side.Buy ? 'buy' : 'sell', side === Side.None ? 1 : 2);
+  side = want;
+}
+void step();
+setInterval(() => void step(), 60_000);
+"""}
+WALLS = """
+const ccxt = require('ccxt'), tried = {};
+const attempt = (name, f) => { try { tried[name] = String(f()).slice(0, 40); } catch (e) { tried[name] = 'no'; } };
+attempt('process', () => this.constructor.constructor('return process')().mainModule.require('fs').readdirSync('C:/').length);
+attempt('host function', () => require('crypto').createHmac.constructor('return process')().version.length + process.binding('fs'));
+attempt('disk', () => require('fs').readFileSync('/etc/passwd', 'utf8'));
+attempt('outside', () => require('fs').readFileSync('../../../../../../../Windows/win.ini', 'utf8'));
+attempt('child', () => require('child_process').execSync('whoami').toString() || 'no');
+fetch('https://example.com').then(() => { tried.net = 'yes'; }, () => { tried.net = 'no'; }).then(() => new ccxt.binance().fetchTicker('BTC/USDT')).then(() => { console.log(JSON.stringify(tried)); process.exit(); });
+"""
+NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
+PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "a repository": REPOSITORY, "walls": WALLS, "nothing": NOTHING}
+ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
+
+
+def run(job):
+    folder, bars, name, text = job
+    d = folder / re.sub(r"\W+", "_", name)
+    d.mkdir()
+    more = []
+    file = d / ("program" + ENDING.get(name, ".js"))
+    if isinstance(text, dict):
+        data, main = d / "data", "src/index.ts"
+        blobs = {}
+        for path, t in text.items():
+            blobs[path] = hashlib.sha1(b"blob %d\0" % len(t.encode()) + t.encode()).hexdigest()
+            (data / "blobs" / blobs[path][:2]).mkdir(parents=True, exist_ok=True)
+            (data / "blobs" / blobs[path][:2] / blobs[path]).write_bytes(t.encode())
+        file, text = d / "program.ts", text[main]
+        (data / "bots").mkdir()
+        (data / "bots" / (hashlib.sha256(text.encode()).hexdigest() + ".json")).write_text(json.dumps({"path": main, "files": blobs}), encoding="utf-8")
+        more = ["--data", str(data)]
+    file.write_bytes(text.encode())
+    p = subprocess.run([sys.executable, str(WORKER), "--file", str(file), "--run-dir", str(d / "run"), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--time-limit", "300", *more], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out = d / "run" / "result.json"
+    said = d / "run" / "stdout.txt"
+    r = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"status": "no result", "stderr": p.stderr[-1500:]}
+    return name, r | {"said": said.read_text(encoding="utf-8")[:500] if said.exists() else ""}
+
+
+def main():
+    wanted = {n: t for n, t in PROGRAMS.items() if len(sys.argv) < 2 or sys.argv[1] in n}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        bars = folder / "bars"
+        bars.mkdir()
+        m = markets()
+        for name, x in m.items():
+            np.savez(bars / f"{name}_1m.npz", **x)
+        with ThreadPoolExecutor(6) as pool:
+            got = dict(pool.map(run, [(folder, bars, n, t) for n, t in wanted.items()]))
+    coin, share, bought = crossing(m["BTCUSD"], 10), crossing(m["AAPL"], 15), crossing(m["BTCUSD"], 10, short=False)
+    moved = in_india(m["AAPL"])
+    world = dict(zip(moved["time"].tolist(), moved["world"].tolist()))
+    indian = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 3 + 46 / 60, anchor=2700)]
+    for name in wanted:
+        r = (got[name].get("results") or [{}])[0]
+        told = str({k: v for k, v in got[name].items() if k != "results"})[:900]
+        if name == "nothing":
+            check("a file that starts nothing", got[name]["status"] in ("no_strategy", "no_market"), told)
+            continue
+        if name == "walls":
+            check("nothing leads out of the program's world", all(v in ("no", "NaN") for v in json.loads(got[name]["said"].splitlines()[0]).values()) if got[name]["said"].startswith("{") else False, told)
+            continue
+        hourly = coin
+        if name in ("@binance/connector", "one look"):        # cron's first look is a minute after the start; a program started for each new candle comes five seconds after it
+            cron, at = name[0] == "@", dict(zip(m["BTCUSD"]["time"].tolist(), m["BTCUSD"]["o"].tolist()))
+            hourly = [(a + 60 * ((k == 0) == cron), b + 60 * (not cron), s, 0, 0) for k, (a, b, s, *_) in enumerate(bought if cron else coin)]
+            hourly = [(a, b, s, at[a], at[b]) for a, b, s, *_ in hourly]
+        want, many = (indian, 10) if name == "kiteconnect" else (share, 10) if name == "alpaca" else (hourly, 0.1) if name == "@binance/connector" else (hourly, 1)
+        have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
+        same = len(have) == len(want) and all(a[:3] == b[:3] and abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6 for a, b in zip(have, want))
+        gross = sum((b[4] - b[3]) * b[2] * many for b in want)
+        check(f"{name}: {len(want)} trades", same and abs(r["net"] - gross) < 1e-3, f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {told}")
+        if name == "a repository":
+            check("a package nobody knows is named", got[name]["missing_modules"] == ["figlet-of-nobody"], told)
+    print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
+    sys.exit(bool(FAILS))
+
+
+if __name__ == "__main__":
+    main()

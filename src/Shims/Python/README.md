@@ -23,7 +23,7 @@ indicators are used wherever Lean computes the same thing the same way.
 | `ta` | bukosabino ta 0.11 | |
 | `finta` | finta 1.3 (`from finta import TA`) | |
 | `rapidjson` | python-rapidjson's `dumps` / `loads` as freqtrade strategies use them | |
-| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `run_mt5_python.py`, `run_exchange_python.py`, `run_vnpy.py`, `run_pyalgotrade.py`, `run_lumibot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
+| `quantrolean_shims` | runtime: bar loading, sandbox, freqtrade backtest engine, the corpus workers (`run_freqtrade.py`, `run_backtrader.py`, `run_backtestingpy.py`, `run_vectorbt.py`, `run_nautilus.py`, `run_zipline.py`, `run_jesse.py`, `run_hummingbot.py`, `run_mt5_python.py`, `run_exchange_python.py`, `run_exchange_js.py`, `run_vnpy.py`, `run_pyalgotrade.py`, `run_lumibot.py`, `runner_common.py`, the yfinance / ccxt stand-ins `standins.py`), the option price model names of older Lean versions for Lean Python algorithms (`lean_compat.py`) | |
 | `LeanSeries` | .NET helper that feeds numpy series through Lean indicators | builds with the solution |
 
 ## Fidelity
@@ -284,6 +284,24 @@ settings files); instead of a terminal stands one account of all markets with mi
   Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here is stood in for by another; the result's `substituted` names it.
 
 Test: `tests/PythonShims/test_exchange_python.py`.
+
+`quantrolean_shims/run_exchange_js.py` does the same for live programs in JavaScript and TypeScript: on the npm packages `ccxt` (with `ccxt.pro`),
+`node-binance-api`, `binance-api-node`, Binance's own connectors and `binance`, `bybit-api`, `@alpacahq/alpaca-trade-api`, `kiteconnect` and others
+(`js/live_clients.js`), or on the exchanges' addresses with `fetch`, `axios`, `request`, `got`, `https` or a socket (`js/live_net.js`). The program
+runs in Node.js under the rights of `jsrun.py`; each question to an exchange goes to the Python side and is answered from the same account and clients
+as above. `js/live.js` is its machine:
+
+- Its clock stands still while anything can run - promises, immediates, answers - and goes to the earliest timer then [LOOP].
+- `import` and `require` find the files of its repository (`--data`), names of tsconfig's paths too; Node takes the types off TypeScript [MODULES], and
+  decorators go with them [DECORATORS]. JSX is not read.
+- A package that only shows, tells or keeps something is quiet [QUIET]. One that is not here is quiet too and is named in the result
+  (`missing_modules`) - a result with such a name is to be read with care -, unless its name speaks of trading: then the program ends with an error
+  that names it [UNKNOWN-PACKAGE].
+- A settings module or a value of the environment that is not in the repository answers a question for a key, a market or an amount with one of ours
+  [ASKED] [ASKED-ENV]; a switch that holds orders back is off [LIVE-SWITCH].
+- A program that ends after one look at the market is started again for each new bar and finds what it wrote to its disk [RUN-AGAIN].
+
+Test: `tests/PythonShims/test_exchange_js.py`.
 
 These three workers (backtrader, backtesting.py, vectorbt) also run what a script does with data it does not have here:
 

@@ -596,6 +596,12 @@ minutes, checks a program that sells ten seconds before its day ends, and the fi
 trailing stop, an order over a holiday, OANDA's trades (the oldest closed first, each with its own stop) and its candles from 17:00 New York on,
 Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin and Kraken, India's moved session with its closing at 15:20, its holdings and its names, and runs a main program whose module trades.
 
+`--platform exchange_js --worker .../run_exchange_js.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900 --data <folder>`: the same
+for programs in JavaScript and TypeScript, which run in Node.js (22.13 or later, for the types of TypeScript). Its test
+`tests/PythonShims/test_exchange_js.py` writes the same rule for each package, for signed addresses, for a socket and as a repository of six files in
+TypeScript, wants the trades the test computes itself, and checks that nothing leads from the program to a process, a disk, a net or the host's
+own functions.
+
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and
 a timed-out bot is killed with every process it started [ACTIVE-TIMEOUT] (`tools/BotCorpus/active_run.py`; psutil sees a

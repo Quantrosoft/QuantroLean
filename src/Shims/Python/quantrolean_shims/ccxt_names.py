@@ -43,7 +43,7 @@ from . import binance_names, exchange as ex
 from .quiet import Quiet
 
 FRAMES = binance_names.FRAMES
-CONTRACTS = {"binanceusdm", "binancecoinm", "bitmex", "krakenfutures", "kucoinfutures", "hyperliquid", "deribit", "dydx", "phemex", "bybit", "bitget", "bingx", "okx", "ftx", "delta", "woo", "blofin", "paradex", "apex"}
+CONTRACTS = {"binanceusdm", "binancecoinm", "bitmex", "krakenfutures", "kucoinfutures", "hyperliquid", "deribit", "dydx", "phemex", "bybit", "delta", "blofin", "paradex", "apex"}       # what they trade unless a program names another defaultType
 IDS = ("ace alpaca ascendex bequant bigone binance binancecoinm binanceus binanceusdm bingx bit2c bitbank bitbns bitcoincom bitfinex bitfinex2 bitflyer bitget bithumb bitmart bitmex bitopro bitpanda "
        "bitrue bitso bitstamp bitstamp1 bittrex bitvavo bl3p blockchaincom blofin btcalpha btcbox btcmarkets btcturk bybit cex coinbase coinbaseexchange coinbaseinternational coinbasepro coincheck coinex coincatch apex arkham backpack bitteam cryptomus defx derive ellipx foxbit hashkey modetrade modeapp tradeogre toobit "
        "coinlist coinmate coinmetro coinone coinsph coinspot cryptocom currencycom delta deribit digifinex dydx exmo ftx ftxus gate gateio gemini hitbtc hitbtc3 hollaex htx huobi huobijp huobipro hyperliquid "
@@ -169,7 +169,7 @@ class Exchange:
                 self.options.update(v)
             elif not (k in ("markets", "has") or callable(getattr(type(self), k, None))):
                 setattr(self, k, v)
-        self.contracts = self.id in CONTRACTS and self.options.get("defaultType") != "spot" or str(self.options.get("defaultType", "spot")).lower() in ("future", "futures", "swap", "linear", "inverse", "delivery", "perpetual", "contract")
+        self.contracts = self.id in CONTRACTS and str((config.get("options") or {}).get("defaultType", "")).lower() not in ("spot", "margin") or str(self.options.get("defaultType", "spot")).lower() in ("future", "futures", "swap", "linear", "inverse", "delivery", "perpetual", "contract")
         if self.contracts:
             self._margin()
 
