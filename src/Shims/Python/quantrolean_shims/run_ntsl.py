@@ -21,11 +21,12 @@
 """Corpus worker: one file of strategies written in NTSL (Nelogica Profit), run on corpus markets.
 
     python run_ntsl.py --file <file> --run-dir <folder> [--bars <folder>[,<newer folder>]] [--markets NAS100,XAUUSD,...] [--timeframes 5m,15m,1h]
-                       [--start 2025-01-01] [--end 2026-12-01] [--level auto|win|wdo|own] [--hours 0900-1825|all] [--time-limit 300] [--trades]
+                       [--start 2025-01-01] [--end 2026-12-01] [--level auto|win|wdo|own] [--hours 0900-1825|all] [--time-limit 300] [--trades [--gaining]]
 
 ntsl.py makes Python of the scripts, ntsl_market.py fills their orders as Profit's backtest does, ntsl_studies.py holds the indicators.
 Every script of the file that sends orders runs on every market and timeframe (days without --hours).
 --level: the price level a market is shown at; auto takes the dollar future's for a script that names it, else the index future's.
+--gaining: the list of trades only where they gain before costs (a script on bars of 5 minutes makes tens of thousands of them).
 --time-limit (seconds) is shared out among the runs of the file; one that is not through by its share ends where it is ("until").
 
 result.json: status ok | error | no_strategy; results: one entry per script, market and timeframe: trades, orders, net and equity_dd in
@@ -98,7 +99,7 @@ def one(unit, m, name, tf, level, limit) -> dict:
     trades, left = round_trips(name, fills)
     out.update(trades=len(trades), orders=run.sent, net=round(sum(t[5] for t in trades), 6), equity_dd=round(ntsl_market.fall(m, run.fills), 6), most=run.most, open_at_end=abs(left),
                until=time.strftime("%Y-%m-%d %H:%M", time.gmtime(int(m.t[run.now]))), seconds=round(time.process_time() - t0, 2))
-    if ARGS.trades:
+    if ARGS.trades and (out["net"] > 0 or not ARGS.gaining):
         out["trade_list"] = trades
     return out
 
@@ -153,6 +154,7 @@ if __name__ == "__main__":
     ap.add_argument("--hours", default="0900-1825")
     ap.add_argument("--time-limit", type=float, default=300.0)
     ap.add_argument("--trades", action="store_true")
+    ap.add_argument("--gaining", action="store_true")
     ARGS = ap.parse_args()
     np.seterr(all="ignore")
     main()

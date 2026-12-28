@@ -106,6 +106,9 @@ check("inputs, an input that names a series", fills("input p(Close); n(1); begin
 # --- the clock of Sao Paulo
 rows = [(100, 101, 99, 100)] * 4
 check("the hour a bar opens", fills("begin if (Time = 905) and (Date = 1250115) then BuyAtMarket; end;", rows, minutes=5) == [(2, 1, 100.0)])
+t = 1541203200 + 3600 * np.arange(72)       # 03.11.2018 00:00 UTC: the night of 04.11. has no midnight in Sao Paulo
+m = ntsl_market.Market("TEST", 60, t, *[np.full(72, 100.0)] * 5, t[2], "own")
+check("the day that summer time began at midnight", m.TIME[26:29] == [2300, 100, 200] and m.DATE[26:28] == [1181103, 1181104], (m.TIME[24:30], m.DATE[24:30]))
 # --- files
 two = ntsl.units("Regra de cor\nbegin PaintBar(clRed); end;\n\nEstrategia:\nvar a : Float;\nbegin a := Close; if a > 1 then BuyAtMarket; end;\nobrigado")
 check("a file of two scripts with prose", len(two) == 1 and not two[0].error, two and two[0].error)

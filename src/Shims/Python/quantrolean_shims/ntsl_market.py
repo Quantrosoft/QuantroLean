@@ -64,7 +64,7 @@ class Market:
     """bars of one market and timeframe, seen with the exchange's clock"""
 
     def __init__(self, name, minutes, t, o, h, lo, c, v, begin, level="win", hours=None):
-        at = pd.DatetimeIndex(pd.to_datetime(t, unit="s", utc=True)).tz_convert(ZONE)
+        at = pd.DatetimeIndex(pd.to_datetime(t, unit="s", utc=True)).tz_convert(ZONE).tz_localize(None)       # until 2019 a summer day began at 01:00: no midnight to go back to
         clock = np.asarray(at.hour * 100 + at.minute)
         if hours and minutes < 1440:
             keep = (clock >= hours[0]) & (clock < hours[1]) & np.asarray(at.dayofweek < 5)
