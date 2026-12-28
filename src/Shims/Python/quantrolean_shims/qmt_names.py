@@ -73,7 +73,7 @@ def bars_of(code, period, count, start="", end="") -> tuple:
     return jq.bars_of(code, unit, count=many, start=first if many is None else None, end=last, now=b.k > 0)
 
 
-FIELDS = {"preclose": "pre_close", "quoter": "close", "settle": "close", "settelementprice": "close", "openinterest": "open_interest", "openint": "open_interest", "suspendflag": "paused", "price": "close"}
+FIELDS = {"preclose": "pre_close", "quoter": "close", "lastprice": "close", "lastclose": "pre_close", "settle": "close", "settelementprice": "close", "openinterest": "open_interest", "openint": "open_interest", "suspendflag": "paused", "price": "close"}
 
 
 @functools.lru_cache(4096)
@@ -130,12 +130,20 @@ class Info:
     def get_tick_timetag(self):
         return int(self._run_board.now.replace(tzinfo=dt.timezone.utc).timestamp() * 1000) - 28_800_000
 
+    def get_net_value(self, index=-1):
+        b = self._run_board
+        some = b.values[:max(int(index) - b.lead + 1, 0)] if int(index) >= 0 and jq.RUN[0].frequency == "day" else b.values
+        return some[-1][1] / b.first_cash if some else 1.0
+
     def get_date_location(self, date):
         return max(self._run_board.at(jq.day_of(date).date()), 0)
 
     # codes
     def set_universe(self, codes):
         self._universe = codes_of(codes)
+
+    def get_sector_list(self, *args):
+        return ["A", "ETF"]
 
     def get_universe(self):
         return list(self._universe)
@@ -252,7 +260,16 @@ class Info:
         at = re.search(r"(\d{1,2}):(\d{2})", str(startTime))
         first = china.minute_of(int(at[1]), int(at[2])) if at else 0
         run.tasks.append(types.SimpleNamespace(call=funcName, first=first, every=0 if "day" in word else n * 60 if "hour" in word else n if "min" in word else 1))
-    schedule_run = run_time
+
+    def schedule_run(self, func, time_point="", repeat_times=0, interval=None, name="", *args):
+        run, digits = jq.RUN[0], re.sub(r"\D", "", str(time_point))
+        first = china.minute_of(int(digits[8:10]), int(digits[10:12])) if len(digits) >= 12 else 0
+        run.tasks.append(types.SimpleNamespace(call=func, first=max(first, 0), every=max(round(interval.total_seconds() / 60), 1) if interval else 0, name=name or f"task {len(run.tasks)}"))
+        return run.tasks[-1].name
+
+    def cancel_schedule_run(self, name, *args):
+        run = jq.RUN[0]
+        run.tasks[:] = [t for t in run.tasks if getattr(t, "name", None) != name]
 
     def __getattr__(self, name):
         if name.startswith("_") or name not in SILENT | UNKNOWN:
@@ -260,6 +277,7 @@ class Info:
         return jq.nothing if name in SILENT else jq.no_figures("ContextInfo." + name)
 
 
+OWN_ACCOUNT = re.compile(r"(?i)(?<![a-z])(?:allowed_)?account\w*\s*=\s*[(\[{]?\s*['\"](\w{4,})['\"]")      # some trade on the author's account only
 SILENT = {"paint", "draw_text", "draw_number", "draw_vertline", "draw_icon", "set_slippage", "set_account", "subscribe_quote", "subscribe_whole_quote", "unsubscribe_quote", "set_output_index_property", "set_auto_trade_callback", "insert_order", "create_sector",
           "load_stk_list", "load_stk_vol_list", "stop", "set_option"}
 UNKNOWN = {"get_financial_data", "get_raw_financial_data", "get_factor_data", "get_longhubang", "get_top10_share_holder", "get_holder_num", "get_turnover_rate", "get_north_finance_change", "get_hkt_details", "get_option_detail_data", "get_option_list", "get_his_st_data",
@@ -471,9 +489,14 @@ def ready(own, module):
     return own if "handlebar" in own or "init" in own else None
 
 
+def is_typed_stock(kind, market, code=None, *args):
+    c = jq.RUN[0].board.find(f"{code}.{market}" if code and "." not in str(code) else str(code or market))
+    return int(c.kind == ("fund" if int(kind) == 100013 else "index" if int(kind) in (0, 1, 2, 3) else "stock"))
+
+
 NAMES = {n: v for n, v in list(globals().items()) if n in (
     "passorder order_shares order_lots order_value order_percent order_target_value order_target_percent get_trade_detail_data get_value_by_order_id get_last_order_id cancel timetag_to_datetime").split()}
-NAMES.update(FUTURES, can_cancel_order=lambda number, *a: any(str(o.number) == str(number) for o in jq.RUN[0].board.pending), cancel_task=jq.nothing, pause_task=jq.nothing, resume_task=jq.nothing, do_order=jq.nothing, download_history_data=jq.nothing,
+NAMES.update(FUTURES, is_typed_stock=is_typed_stock, can_cancel_order=lambda number, *a: any(str(o.number) == str(number) for o in jq.RUN[0].board.pending), cancel_task=jq.nothing, pause_task=jq.nothing, resume_task=jq.nothing, do_order=jq.nothing, download_history_data=jq.nothing,
              get_new_purchase_limit=lambda *a: {}, get_ipo_data=lambda *a: {}, get_assure_contract=lambda *a: [], get_enable_short_contract=lambda *a: [], get_debt_contract=lambda *a: [], set_account=jq.nothing,
              **{n: jq.no_figures(n) for n in ("get_factor_value get_factor_rank call_vba ext_data ext_data_rank call_formula get_etf_info get_etf_iopv").split()})
 
@@ -481,7 +504,7 @@ NAMES.update(FUTURES, can_cancel_order=lambda number, *a: any(str(o.number) == s
 def install(text: str, board) -> Run:
     import builtins
     run = Run(board, text)
-    for n, v in {**NAMES, "np": np, "pd": pd, "datetime": dt, "ContextInfo": run.context}.items():
+    for n, v in {**NAMES, "np": np, "pd": pd, "datetime": dt, "ContextInfo": run.context, "account": (OWN_ACCOUNT.search(text) or [0, "test"])[1], "accountType": "STOCK"}.items():
         if not hasattr(builtins, n):
             setattr(builtins, n, v)
     m = types.ModuleType("qmt_builtins")

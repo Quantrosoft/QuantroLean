@@ -211,7 +211,11 @@ if __name__ == "__main__":
 '''
 QMT = '''
 #coding:gbk
+# \u4e2d the platform's own editor writes GBK, a repository often holds UTF-8
+import datetime, time
+def timer(ContextInfo): print("TIMER", datetime.datetime.now(), time.localtime()[3])
 def init(ContextInfo):
+    ContextInfo.schedule_run(timer, "20200101103000", -1, datetime.timedelta(minutes=90), "t")
     ContextInfo.stock = "600004.SH"
     ContextInfo.set_universe([ContextInfo.stock])
     ContextInfo.set_account("test")
@@ -220,6 +224,8 @@ def handlebar(ContextInfo):
     close = ContextInfo.get_market_data_ex(["close"], [ContextInfo.stock], period="1d", count=10)[ContextInfo.stock]["close"]
     h = ContextInfo.get_history_data(10, "1d", "close")[ContextInfo.stock]
     print("SAME", h == close.tolist(), now[:8] == close.index[-1], ContextInfo.period)
+    t0 = time.time(); time.sleep(5)
+    print("CLOCK", tuple(time.localtime()[3:6]) == (14, 59, 5), 5 <= time.time() - t0 < 5.1, datetime.date.today().strftime("%Y%m%d") == now[:8])
     held = {o.m_strInstrumentID + "." + o.m_strExchangeID: o for o in get_trade_detail_data("test", "stock", "position")}
     if close.iloc[-1] > close.mean() and ContextInfo.stock not in held:
         passorder(23, 1101, "test", ContextInfo.stock, 5, -1, 2000, "x", 2, "", ContextInfo)
@@ -410,6 +416,10 @@ said = R["gold"]["said"].splitlines()
 check("bars of five minutes over the noon", {x for x in said if x.startswith("BAR")} == {"BAR 13:00 13:05 5"} and "DONE True" in said, {x for x in said if x.startswith("BAR")})
 check("the state of an order is told", sum(x.startswith("ORDER 3 1") for x in said) in (len(result("gold")["trade_list"]), len(result("gold")["trade_list"]) + 1), [x for x in said if x.startswith("ORDER")][:4])
 check("the two ways to the closes of QMT", "SAME True True 1d" in R["qmt"]["said"] and "False" not in R["qmt"]["said"], R["qmt"]["said"][:200])
+
+said = R["qmt"]["said"].splitlines()
+check("the computer's clock is the board's", "CLOCK True True True" in said and not any(x.startswith("CLOCK") and "False" in x for x in said), [x for x in said if x.startswith("CLOCK")][:2])
+check("a timer of QMT", [x for x in said if x.startswith("TIMER")][:3] == [f"TIMER {d} {x}:30:00 {x}" for d, x in ((DAYS[LEAD], 10), (DAYS[LEAD], 13), (DAYS[LEAD + 1], 10))], [x for x in said if x.startswith("TIMER")][:4])
 
 # --- SuperMind
 want, held = [], None

@@ -73,11 +73,16 @@ def values_of(c, stamps, rows, prev, fields) -> list:
 def tables(codes, fields, step, count=None, start=None, end=None, panel=False, now=False):
     b, some = jq.RUN[0].board, many(codes)
     names = [fields] if isinstance(fields, str) else list(fields or ("open", "high", "low", "close", "volume", "turnover"))
-    out = {}
+    out, indexes = {}, {}
     for code in some:
         c = b.find(code)
         stamps, rows, prev = jq.bars_of(c, step, count=None if count is None else int(count), start=start, end=end, now=now)
-        out[code] = pd.DataFrame(dict(zip(names, values_of(c, stamps, rows, prev, names))), index=pd.DatetimeIndex(stamps), columns=names)
+        key = (len(stamps), stamps[0], stamps[-1]) if len(stamps) else ()     # the shares of one list have the same days
+        if key not in indexes:
+            indexes[key] = pd.DatetimeIndex(stamps)
+        columns = values_of(c, stamps, rows, prev, names)
+        plain = len(stamps) and all(getattr(x, "dtype", None) == float for x in columns)
+        out[code] = pd.DataFrame(np.column_stack(columns), index=indexes[key], columns=names) if plain else pd.DataFrame(dict(zip(names, columns)), index=indexes[key], columns=names)
     if isinstance(codes, str):
         return out[codes]
     return Panel({f: pd.DataFrame({c: t[f] for c, t in out.items()}) for f in names}) if panel else out

@@ -33,6 +33,9 @@ speaks to (DIALECTS), whose names it finds. What it then defines (initialize, ha
 [LATER-START] A strategy that asked for more history than --lead sessions, and that failed in its first weeks before its first order, is run once more
 from the day on which it has that history (at most MOST_LEAD sessions); result.json names it (lead, first_error).
 
+[SAID-ENCODING] A file that says GBK and holds UTF-8 (or the other way round) is read as what it is.
+[ASKED-ENV] A token, an account or a mode that the program asks the environment for, without a value of its own, gets one.
+
 An error of the strategy ends its run, as on the site; what it traded until then counts (run_error, cut). A question for company figures
 that prices cannot answer ends it with the status refused and the name of the figure."""
 from __future__ import annotations
@@ -59,7 +62,7 @@ os.environ["TQDM_DISABLE"] = "1"
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import china, clients, joinquant_names, myquant_names, qmt_names, quiet, ricequant_names, sandbox, supermind_names  # noqa: E402
+from quantrolean_shims import china, china_clock, clients, joinquant_names, myquant_names, qmt_names, quiet, ricequant_names, sandbox, supermind_names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
@@ -69,6 +72,8 @@ from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_l
 from quantrolean_shims.standins import Prices  # noqa: E402
 
 MOST_LEAD = 760
+CODING = re.compile(rb"(coding[:=][ \t]*)([-_.a-zA-Z0-9]+)")
+ASKED = re.compile(r"\b(?:getenv\(|environ\.get\(|environ\[)\s*['\"]([A-Z0-9_]*(?:TOKEN|SECRET|KEY|_ID|MODE|ACCOUNT)[A-Z0-9_]*)['\"]\s*[\])]")
 OWN_PACKAGES = ("jqdata", "jqdatasdk", "jqlib", "jqfactor", "kuanke", "mindgo_api", "supermind", "gm", "gmsdk", "rqalpha", "rqdatac", "talib", "quantrolean_shims", "pandas_ta", "ta")
 DIALECTS = (("supermind", re.compile(r"(?s)\A(?!.*\brqalpha\b)(?=.*\b(?:mindgo_api|get_datetime|get_last_datetime|set_volume_limit|PriceSlippage|PerShare|get_iwencai|stock_account)\b)"), supermind_names),
             ("myquant", re.compile(r"\bgm\.api\b|\bgmsdk\b"), myquant_names),
@@ -113,8 +118,29 @@ def result(run, name: str, seconds: float) -> dict:
     return out
 
 
+def in_utf8(file: str, run_dir: str) -> str:
+    """[SAID-ENCODING]"""
+    raw = Path(file).read_bytes()
+    said = CODING.search(b"".join(raw.splitlines(True)[:2]))
+    for n, code in enumerate(([said[2].decode()] if said else []) + ["utf-8-sig", "gb18030"]):
+        try:
+            text = raw.decode(code)
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    else:
+        return file
+    if code == "utf-8-sig" and not said or n == 0 and said and code.lower().replace("_", "-") in ("utf-8", "utf8"):
+        return file
+    os.makedirs(run_dir, exist_ok=True)
+    path = Path(run_dir, Path(file).stem + ".py").resolve()
+    path.write_text(CODING.sub(lambda m: m[1].replace(b"coding", b"was"), text.encode(), count=1).decode() if said else text, encoding="utf-8", newline="")
+    return str(path)
+
+
 def main():
     out = {"file": ARGS.file, "status": "error"}
+    ARGS.file = in_utf8(ARGS.file, ARGS.run_dir)
     ARGS.file, steps = use_readable(ARGS.file, ARGS.run_dir)  # [READABLE-SOURCE]
     if steps:
         out["source_steps"] = steps
@@ -129,6 +155,8 @@ def main():
     compat.install(text)
     add_libs(ARGS.libs)
     preload(text, OWN_PACKAGES)
+    for asked in ASKED.findall(text):       # [ASKED-ENV]
+        os.environ.setdefault(asked, "backtest" if "MODE" in asked else "1")
     modules = repo_modules(ARGS.modules, ARGS.file)
     for repo in repo_sources(modules):
         preload(repo, OWN_PACKAGES)
@@ -149,8 +177,10 @@ def main():
     out["repo_modules"] = add_repo_modules(modules, finder)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
     real_stdout, sys.stdout, sys.stdin = sys.stdout, Captured(Path(run_dir) / "stdout.txt", 300_000), io.StringIO("")
-    t0, begin, argv, worker_main = time.time(), spent(), sys.argv, sys.modules["__main__"]
+    clock = time.time       # the real one
+    t0, begin, argv, worker_main = clock(), spent(), sys.argv, sys.modules["__main__"]
     board.stop_at = lambda: spent() - begin > ARGS.time_limit
+    china_clock.install(board, text, *repo_sources(modules))     # [COMPUTER-CLOCK]
     spec, package = source_spec("__main__", ARGS.file), own_package(modules, relative_levels(text)) if relative_levels(text) else None  # [RELATIVE-IMPORTS]
     sys.argv = [ARGS.file]
 
@@ -195,7 +225,7 @@ def main():
         if "main_error" in out:
             out["error"] = out["main_error"]
     else:
-        r = result(run, name, time.time() - t0)
+        r = result(run, name, clock() - t0)
         out["results"] = [r]
         out["status"] = "ok" if failed is None or r["trades"] else "refused" if isinstance(failed, china.NoFigures) else "error"
         if failed is not None:
@@ -205,7 +235,7 @@ def main():
             r["cut"] = True
     sys.stdout.flush()
     sys.stdout = real_stdout
-    out["seconds"] = round(time.time() - t0, 2)
+    out["seconds"] = round(clock() - t0, 2)
     sandbox.suspend()
     flush_equity(run_dir, out.get("results"))
     Path(run_dir, "result.json").write_text(json.dumps(out, default=str), encoding="utf-8")

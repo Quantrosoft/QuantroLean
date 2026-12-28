@@ -27,6 +27,8 @@ What it shares with JoinQuant is joinquant_names.py's.
 from __future__ import annotations
 
 import datetime as dt
+import logging
+import os
 import re
 import sys
 import types
@@ -339,6 +341,11 @@ def get_next_trading_date(exchange=None, date=None, *args, **kwargs):
     return str(jq.calendar_days(day + dt.timedelta(1), day + dt.timedelta(12))[0])
 
 
+def get_next_n_trading_dates(exchange=None, date=None, n=1, *args, **kwargs):
+    day = jq.day_of(date).date() + dt.timedelta(1) if date is not None else jq.RUN[0].board.now.date() + dt.timedelta(1)
+    return [str(d) for d in jq.calendar_days(day, day + dt.timedelta(int(n) * 2 + 20))[:int(n)]]
+
+
 def get_previous_n_trading_dates(exchange=None, date=None, n=1, *args, **kwargs):
     return [str(d) for d in jq.get_trade_days(end_date=jq.day_of(date) - pd.Timedelta(days=1), count=int(n))]
 
@@ -465,10 +472,10 @@ def ready(own_functions, module):
 
 NAMES = {n: v for n, v in list(globals().items()) if n in (
     "schedule subscribe unsubscribe history history_n current order_volume order_value order_percent order_target_volume order_target_value order_target_percent order_batch order_close_all order_cancel order_cancel_all get_unfinished_orders get_orders "
-    "get_execution_reports get_constituents get_history_constituents stk_get_index_constituents get_instruments get_symbols get_trading_dates get_previous_trading_date get_next_trading_date get_previous_n_trading_dates get_continuous_contracts "
+    "get_execution_reports get_constituents get_history_constituents stk_get_index_constituents get_instruments get_symbols get_trading_dates get_previous_trading_date get_next_trading_date get_next_n_trading_dates get_previous_n_trading_dates get_continuous_contracts "
     "get_fundamentals get_fundamentals_n stk_get_daily_mktvalue_pt").split()}
 NAMES.update(CONSTANTS, get_instrumentinfos=get_instruments, get_symbol_infos=get_symbols, get_history_instruments=get_instruments, get_history_symbol=get_instruments, fut_get_continuous_contracts=get_continuous_contracts, get_trading_dates_by_year=get_trading_dates,
-             set_token=jq.nothing, set_serv_addr=jq.nothing, get_strerror=jq.nothing, get_version=lambda: "3.0.160", log=lambda level="info", msg="", source="": print(jq.RUN[0].board.now, msg), run=jq.nothing, stop=jq.nothing, set_account_id=jq.nothing, account=jq.nothing,
+             add_parameter=jq.nothing, set_parameter=jq.nothing, set_token=jq.nothing, set_serv_addr=jq.nothing, get_strerror=jq.nothing, get_version=lambda: "3.0.160", log=lambda level="info", msg="", source="": print(jq.RUN[0].board.now, msg), run=jq.nothing, stop=jq.nothing, set_account_id=jq.nothing, account=jq.nothing,
              last_tick=current, get_cash=lambda *a: Account().cash, get_position=lambda *a: positions_of(), get_industry=lambda code, *a: [own(c) for c in jq.grouped(code)], get_concept=lambda code, *a: [own(c) for c in jq.grouped(code)],
              **{n: jq.no_figures(n) for n in ("get_dividend get_dividends stk_get_daily_valuation_pt stk_get_daily_basic_pt stk_get_fundamentals_income_pt stk_get_fundamentals_balance_pt stk_get_fundamentals_cashflow_pt stk_get_finance_prime_pt "
                                               "stk_get_finance_deriv_pt stk_get_finance_deriv stk_get_finance_prime stk_get_daily_valuation stk_get_daily_basic get_variety_infos stk_get_dividend option_get_symbols_by_exchange").split()})
@@ -478,7 +485,7 @@ def install(text: str, board) -> Run:
     import builtins
     run = Run(board, text)
     board.fees.update(stock=(0.0001, 0.0001, 0.0005, 5.0))
-    for n, v in {**NAMES, "context": run.context}.items():
+    for n, v in {**NAMES, "context": run.context, "os": os, "logging": logging}.items():
         if not hasattr(builtins, n) and n not in ("log", "run", "stop", "account"):
             setattr(builtins, n, v)
     for name in ("gm", "gm.api", "gm.enum", "gm.model", "gm.model.storage", "gm.csdk", "gm.csdk.c_sdk", "gm.utils", "gm.constant", "gmsdk"):

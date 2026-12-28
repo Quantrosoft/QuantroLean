@@ -689,7 +689,7 @@ at the open with the history until yesterday [OPEN-OF-THE-DAY]). The clock shows
 an index or a fund of the bar folder [CODES]; what was bought today is sold tomorrow, funds on foreign markets, gold and bonds aside [T+1]; today's bar goes as
 far as the day has come [NO-LOOK-AHEAD]. A company's market value is estimated from its turnover; any other figure of a balance sheet ends the run with the
 status `refused` and its name [COMPANY-FIGURES]. A strategy that needs more history than `--lead` sessions starts when
-it is there [LATER-START]; all shares together are spread over the four boards by name [BOARDS]. Test: `tests/PythonShims/test_china.py`. A program on QMT's client `xtquant` runs in `run_exchange_python.py`.
+it is there [LATER-START]; the computer's clock is that of the run (`china_clock.py`) [COMPUTER-CLOCK]; a file that says GBK and holds UTF-8 is read as what it is [SAID-ENCODING]; all shares together are spread over the four boards by name [BOARDS]. Test: `tests/PythonShims/test_china.py`. A program on QMT's client `xtquant` runs in `run_exchange_python.py`.
 
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
