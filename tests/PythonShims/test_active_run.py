@@ -23,6 +23,7 @@
     python tests/PythonShims/test_active_run.py"""
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -77,6 +78,14 @@ def main():
         raise AssertionError("no memory limit")
     except active_run.OverMemory:
         assert time.time() - t < 30
+    # [WRITE-LIMIT] a file written anew again and again: small on the disk, much in all
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            active_run.run(PY + ["import sys, time" + chr(10) + "while True: open(sys.argv[1], 'wb').write(bytes(20 << 20)); time.sleep(.05)", d + "/table.csv"], timeout=60, poll=.5, write_gb=.2)
+            raise AssertionError("no limit of what is written")
+        except active_run.OverWritten:
+            assert time.time() - t < 60
+        assert active_run.run(PY + ["import sys; open(sys.argv[1], 'wb').write(bytes(20 << 20))", d + "/once.csv"], timeout=60, poll=.5, write_gb=.2).returncode == 0
     print("test_active_run: passed")
 
 

@@ -30,7 +30,10 @@ On timeout the child and every process it started are killed, so no engine outli
 Without psutil the timeout counts the time on the wall without such gaps and cannot see a suspended child.
 
 [MEMORY-LIMIT] With memory_gb a child whose tree has reserved more than that is killed as well, also while it is held:
-one program that asked for 196 GB and was then suspended kept that memory from every other program of the machine."""
+one program that asked for 196 GB and was then suspended kept that memory from every other program of the machine.
+
+[WRITE-LIMIT] With write_gb a child whose tree has written more than that to files is killed as well: a program that saves its whole table
+at every bar mostly waits for the disk, uses hardly any processor time and wrote for twelve hours before the timeout came near."""
 from __future__ import annotations
 
 import subprocess
@@ -57,6 +60,20 @@ def _tree(pid: int) -> list:
 
 class OverMemory(subprocess.TimeoutExpired):
     """the child was killed because its process tree reserved more memory than allowed"""
+
+
+class OverWritten(subprocess.TimeoutExpired):
+    """the child was killed because its process tree wrote more than allowed"""
+
+
+def _written_gb(pid: int, seen: dict) -> float:
+    """what the processes of the tree have written, those that have ended by now too; seen: what each had written by the last call"""
+    for p in _tree(pid):
+        try:
+            seen[(p.pid, p.create_time())] = p.io_counters().write_bytes
+        except (psutil.Error, AttributeError):       # macOS has no such counter
+            pass
+    return sum(seen.values()) / 2**30
 
 
 def _reserved_gb(pid: int) -> float:
@@ -108,17 +125,17 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: float = POLL, memory_gb: float = 0,
-        **popen_kw):
+        write_gb: float = 0, **popen_kw):
     """as subprocess.run(cmd, timeout=timeout, capture_output=..., **popen_kw), the timeout in seconds of processor time;
     raises subprocess.TimeoutExpired after killing the process tree, OverMemory (a TimeoutExpired) when the tree has
-    reserved more than memory_gb (0: no limit)"""
+    reserved more than memory_gb, OverWritten (one too) when it has written more than write_gb (0: no limit)"""
     if capture_output:
         popen_kw["stdout"] = subprocess.PIPE
         popen_kw["stderr"] = subprocess.PIPE
     if input is not None:
         popen_kw["stdin"] = subprocess.PIPE
     with subprocess.Popen(cmd, **popen_kw) as proc:
-        active, idle, last, seen = 0.0, 0.0, time.monotonic(), {}
+        active, idle, last, seen, files = 0.0, 0.0, time.monotonic(), {}, {}
         while True:
             try:
                 out, err = proc.communicate(input, timeout=poll)
@@ -134,7 +151,8 @@ def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: flo
                 elif not _held(proc.pid):
                     idle += gap
                 over = memory_gb and _reserved_gb(proc.pid) > memory_gb
-                if over or active > timeout or idle > min(timeout, IDLE):
+                much = write_gb and _written_gb(proc.pid, files) > write_gb
+                if over or much or active > timeout or idle > min(timeout, IDLE):
                     _kill_tree(proc)
                     out, err = proc.communicate()
-                    raise (OverMemory if over else subprocess.TimeoutExpired)(cmd, timeout, output=out, stderr=err)
+                    raise (OverMemory if over else OverWritten if much else subprocess.TimeoutExpired)(cmd, timeout, output=out, stderr=err)

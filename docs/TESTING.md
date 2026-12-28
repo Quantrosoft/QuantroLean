@@ -611,7 +611,8 @@ killed as well. The workers' own `--time-limit` counts processor time too [CPU-L
 652 of 1472 runs of one platform, each at another day. Check:
 `active_run.run` on a child that is suspended for 20 s with a timeout of 12 s completes; one that never ends stops
 after the timeout, its own child gone too. `run_corpus.py --memory-gb` (24) ends a worker that, with what it started, has
-reserved more memory than that, held or not, and records it as stage `memory` [MEMORY-LIMIT]. Test:
+reserved more memory than that, held or not, and records it as stage `memory` [MEMORY-LIMIT]; `--write-gb` (20) one that has written more
+than that to files, as stage `written` [WRITE-LIMIT]. Test:
 `python tests/PythonShims/test_active_run.py`.
 
 `run_corpus.py --scratch <folder>` runs each bot in a folder of its own there (a fast disk) and brings it to `--out` when it has
