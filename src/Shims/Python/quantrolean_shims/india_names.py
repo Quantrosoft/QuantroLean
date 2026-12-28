@@ -50,6 +50,7 @@ import numpy as np
 import pandas as pd
 
 from . import exchange as ex
+from .quiet import Quiet
 
 EAST = 19800
 IST = dt.timezone(dt.timedelta(seconds=EAST))
@@ -1724,6 +1725,10 @@ class Ta:
 LIST_FILE = re.compile(r"""["']([^"'\n{}*?<>|]*(?:instrument|scrip|dhan_master)[^"'\n{}*?<>|]*\.(?:csv|json))["']""", re.I)
 
 
+def no_name(name):
+    raise AttributeError(name)
+
+
 def lists_on_disk(texts, folders) -> list:
     """the instrument lists a program saved on another day, as runner_common.settings_files gives them"""
     out = []
@@ -1783,6 +1788,18 @@ def rest(method, url, params=None, data=None):
 
 
 # ---- the packages
+LOGIN = "https://127.0.0.1/?request_token=demo0000000000000000000000000000&auth_code=demo&code=demo&action=login&status=success"
+
+
+class Browser(Quiet):
+    """[WEB-LOGIN] selenium's browser once the login is through: it is back at the program's own address with a token that opens nothing"""
+    current_url = LOGIN
+    title = page_source = ""
+
+    def get_cookies(self):
+        return []
+
+
 class Totp:
     """pyotp: a code that opens nothing"""
 
@@ -1834,5 +1851,15 @@ def modules(account: ex.Account, ask) -> dict:
     module("fyers_apiv3.FyersWebsocket.data_ws", FyersDataSocket=FyersDataSocket)
     module("fyers_apiv3.FyersWebsocket.order_ws", FyersOrderSocket=FyersOrderSocket)
     module("openalgo", api=OpenAlgo, ta=Ta())
+    if re.search(r"request_token|auth_code|current_url", account.text) and re.search(r"kite|fyers|upstox|smartapi", account.text, re.I):
+        for name in ("selenium", "selenium.webdriver", "selenium.webdriver.chrome", "selenium.webdriver.chrome.options", "selenium.webdriver.chrome.service", "selenium.webdriver.firefox",
+                     "selenium.webdriver.firefox.options", "selenium.webdriver.firefox.service", "selenium.webdriver.common", "selenium.webdriver.common.by", "selenium.webdriver.common.keys",
+                     "selenium.webdriver.common.action_chains", "selenium.webdriver.support", "selenium.webdriver.support.ui", "selenium.webdriver.support.wait",
+                     "selenium.webdriver.support.expected_conditions", "webdriver_manager", "webdriver_manager.chrome", "webdriver_manager.firefox"):
+            module(name, __getattr__=lambda n: no_name(n) if n.startswith("__") else Quiet(n))
+        for name in ("Chrome", "Firefox", "Edge", "Safari", "Remote"):
+            setattr(out["selenium.webdriver"], name, lambda *a, **k: Browser())
+        module("selenium.common")
+        module("selenium.common.exceptions", __getattr__=lambda n: no_name(n) if n.startswith("__") else ERRORS["NetworkException"])
     module("pyotp", TOTP=Totp, HOTP=Totp, random_base32=lambda *a, **k: "DEMO")
     return out

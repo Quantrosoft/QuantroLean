@@ -42,6 +42,7 @@ the markets behind the program's names (`names`) and those that stand for one no
 from __future__ import annotations
 
 import argparse
+import builtins
 import collections
 import functools
 import json
@@ -190,7 +191,7 @@ def key_files(texts, file) -> list:
     for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)] + dot):
         kind = name.rsplit(".", 1)[-1].lower()
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
-        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "demo\n" * 4)
+        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "demo\n" * 6)
         beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t)]       # the folder it changes to
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     return out
@@ -316,6 +317,9 @@ class Run(host.Run):
     def once(self, code, text, modules) -> dict:
         """[KEY-FILES] a program of a broker's own cloud finds its keys among its globals"""
         own = AS_GLOBAL.sub(lambda m: f"""(globals().get("{m[1]}") or "{next((v for rx, v in host.KNOWN if re.search(rx, m[1], re.I)), 'demo')}")""" + "\n" * m[0].count("\n"), text)
+        if re.search(r"request_token|auth_code", text):
+            said = builtins.input
+            builtins.input = lambda prompt="": india_names.LOGIN if re.search(r"\burl|link|redirect", str(prompt), re.I) else said(prompt)       # [WEB-LOGIN]
         return super().once(code if own == text else compile(own, ARGS.file, "exec"), text, modules)
 
     def connect(self, begin) -> dict:

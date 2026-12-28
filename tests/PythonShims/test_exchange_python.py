@@ -730,7 +730,17 @@ KITE_TICKS = """from datetime import datetime, timedelta
 from kiteconnect import KiteConnect, KiteTicker
 from secrets import api_key, access_token
 """ + AVERAGES + """
-kite = KiteConnect(api_key=api_key, access_token=access_token)
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+kite = KiteConnect(api_key=api_key)
+driver = webdriver.Chrome(options=webdriver.ChromeOptions())
+driver.get(kite.login_url())
+WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, 'userid'))).send_keys('x')
+pasted = input('Paste the redirected URL: ')
+assert driver.current_url.split('request_token=')[1][:32] == pasted.split('request_token=')[1].split('&')[0]
+kite.set_access_token(kite.generate_session(pasted.split('request_token=')[1].split('&')[0], api_secret='z')['access_token'])
 
 def on_ticks(ws, ticks):
     global side
