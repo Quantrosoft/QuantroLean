@@ -38,7 +38,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import exchange as ex, hyperliquid_names, oanda_names  # noqa: E402
+from quantrolean_shims import exchange as ex, hyperliquid_names, oanda_names, okx_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -549,7 +549,54 @@ while True:
         requests.post(URL + 'exchange', json={'action': {'type': 'order', 'orders': [order], 'grouping': 'na'}, 'nonce': now, 'signature': {}})
         side = want
 """
-PROGRAMS = {"hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+OKX = """import okx.Account as Account
+import okx.MarketData as MarketData
+import okx.Trade as Trade
+import time
+""" + AVERAGES + """
+flag = '0'
+market, trade, money = MarketData.MarketAPI(flag=flag), Trade.TradeAPI('k', 's', 'p', False, flag), Account.AccountAPI('k', 's', 'p', False, flag)
+money.set_position_mode(posMode='long_short_mode')
+while True:
+    rows = market.get_candlesticks(instId='BTC-USDT-SWAP', bar='1H', limit='30')['data']
+    want = want_of([float(r[4]) for r in reversed(rows) if r[8] == '1'])
+    if want != side:
+        for p in money.get_positions(instType='SWAP')['data']:
+            trade.place_order(instId=p['instId'], tdMode='cross', side='sell' if p['posSide'] == 'long' else 'buy', posSide=p['posSide'], ordType='market', sz=p['pos'])
+        said = trade.place_order(instId='BTC-USDT-SWAP', tdMode='cross', side='buy' if want > 0 else 'sell', posSide='long' if want > 0 else 'short', ordType='market', sz='100')
+        if said['code'] == '0' and trade.get_order(instId='BTC-USDT-SWAP', ordId=said['data'][0]['ordId'])['data'][0]['state'] == 'filled':
+            side = want
+    time.sleep(60)
+"""
+OKX_STREAM = """import asyncio, json
+import okx.Trade as Trade
+from okx.websocket.WsPublicAsync import WsPublicAsync
+""" + AVERAGES + """
+trade, closes = Trade.TradeAPI('k', 's', 'p', False, '0'), []
+import requests
+rows = requests.get('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1H&limit=30').json()['data']
+closes = [float(r[4]) for r in reversed(rows[1:])]
+def act():
+    global side
+    want = want_of(closes)
+    if want != side:
+        trade.place_order(instId='BTC-USDT-SWAP', tdMode='cross', side='buy' if want > 0 else 'sell', ordType='market', sz='100' if side == 0 else '200')
+        side = want
+def heard(message):
+    said = json.loads(message)
+    if 'data' in said and said['data'][0][8] == '1':
+        closes.append(float(said['data'][0][4]))
+        act()
+async def main():
+    act()
+    ws = WsPublicAsync(url='wss://ws.okx.com:8443/ws/v5/business')
+    await ws.start()
+    await ws.subscribe([{'channel': 'candle1H', 'instId': 'BTC-USDT-SWAP'}], callback=heard)
+    while True:
+        await asyncio.sleep(1)
+asyncio.run(main())
+"""
+PROGRAMS = {"python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
@@ -629,6 +676,7 @@ def orders():
 
     oanda()
     hyper()
+    okx()
 
 
 def oanda():
@@ -710,6 +758,38 @@ def hyper():
     fills = info.user_fills("0x")
     check("the stop ends the trade and the target with it", not a.waiting and not info.user_state("0x")["assetPositions"]
           and [(x["dir"], x["px"], float(x["closedPnl"])) for x in fills] == [("Close Long", "96.5", -3.5), ("Open Long", "100.0", 0.0)], f"{fills} {a.waiting}")
+
+
+def okx():
+    """OKX: contracts, money, stops and targets behind an order and on their own"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    a, t = account([flat, flat, (100, 101, 97, 98), (98, 99, 95, 96), flat, (100, 112, 99, 111), flat])
+    given = okx_names.modules(a, lambda *x: None)
+    trade, money, public = given["okx.Trade"].TradeAPI("k"), given["okx.Account"].AccountAPI("k"), given["okx.PublicData"].PublicAPI()
+    swap = "BTC-USDT-SWAP"
+    rules = public.get_instruments(instType="SWAP", instId=swap)["data"][0]
+    said = trade.place_order(swap, "cross", "buy", "market", "300", attachAlgoOrds=[{"slTriggerPx": "96.5", "slOrdPx": "-1", "tpTriggerPx": "110", "tpOrdPx": "-1"}])
+    p, stops = money.get_positions()["data"], trade.order_algos_list(ordType="oco")["data"]
+    check("OKX counts in contracts", rules["ctVal"] == "0.01" and said["code"] == "0" and (p[0]["pos"], p[0]["avgPx"], p[0]["posSide"]) == ("300", "100", "net") and a.held(a.market("BTCUSD")) == 3.0 and
+          sorted((x["slTriggerPx"], x["tpTriggerPx"]) for x in stops) == [("", "110"), ("96.5", "")] and not trade.get_order_list()["data"], f"{rules} {said} {p} {stops}")
+    a.advance(t + 240)
+    check("the stop behind the order", not money.get_positions()["data"] and not a.waiting and [(round(q, 9), px) for _, _, q, px, _ in a.fills] == [(3.0, 100.0), (-3.0, 96.5)], str(a.fills))
+    no = trade.place_order(swap, "cross", "sell", "market", "1", posSide="long"), trade.close_positions(swap, "cross"), trade.cancel_order(swap, "77")
+    check("an order that cannot be is refused in words", [x["code"] for x in no] == ["1", "51023", "1"] and no[0]["data"][0]["sCode"] == "51169" and no[2]["data"][0]["sCode"] == "51400", str(no))
+    trade.place_order(swap, "cross", "buy", "market", "100")
+    both = trade.place_algo_order(swap, "cross", "sell", "oco", "100", tpTriggerPx="110", tpOrdPx="-1", slTriggerPx="90", slOrdPx="-1")
+    entry = trade.place_algo_order(swap, "cross", "sell", "trigger", "100", triggerPx="80", orderPx="-1")["data"][0]["algoId"]
+    gone = trade.cancel_algo_order([{"instId": swap, "algoId": entry}])
+    a.advance(t + 420)
+    check("a stop and a target of their own", both["code"] == gone["code"] == "0" and not a.waiting and (a.fills[-1][2], a.fills[-1][3]) == (-1.0, 110.0), f"{both} {gone} {a.fills[-1]} {a.waiting}")
+    a, t = account([flat, flat], spot=True, cash=1000.0)
+    given = okx_names.modules(a, lambda *x: None)
+    trade, money = given["okx.Trade"].TradeAPI("k"), given["okx.Account"].AccountAPI("k")
+    trade.place_order("BTC-USDT", "cash", "buy", "market", "250")
+    held = {x["ccy"]: x["availBal"] for x in money.get_account_balance()["data"][0]["details"]}
+    trade.place_order("BTC-USDT", "cash", "sell", "market", "1.5")
+    left = {x["ccy"]: x["availBal"] for x in money.get_account_balance("BTC,USDT")["data"][0]["details"]}
+    check("money buys coins on the spot market", held == {"USDT": "750", "BTC": "2.5"} and left == {"USDT": "900", "BTC": "1"}, f"{held} {left}")
 
 
 def run(job):

@@ -59,7 +59,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, exchange, hyperliquid_names, ib_names, machine, oanda_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, exchange, hyperliquid_names, ib_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
@@ -82,6 +82,7 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("alpaca|alpaca_trade_api") + r"|alpaca\.markets", Usual("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, "America/New_York", 1.0, 4.0)),
            (imports("oandapyV20|v20|tpqoa|oanda_candles") + r"|fx(?:trade|practice)\.oanda\.com", Usual("EUR_USD", "EUR_USD,GBP_USD", "M15", "1000", 10_000.0, False, "UTC", 1.0, 50.0)),
            (imports("hyperliquid") + r"|api\.hyperliquid", Usual("BTC", "BTC,ETH", "15m", "0.01", 10_000.0, False)),
+           (imports("okx|okex") + r"|okx\.com/api", Usual("BTC-USDT-SWAP", "BTC-USDT-SWAP,ETH-USDT-SWAP", "15m", "1", 10_000.0, True)),
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
@@ -194,7 +195,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names)] + [ADDRESSES[0].rest], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names)] + [ADDRESSES[0].rest], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -206,6 +207,8 @@ def quick_times() -> None:
     import dateutil.parser as reader
     parse, to_datetime = reader.parse, pd.to_datetime
     known = functools.lru_cache(200_000)(parse)
+    written = time.strftime
+    time.strftime = lambda form, *t: written(form.replace("%s", str(int(time.time()))), *t)       # the seconds of Linux's clock
 
     def parsed(text, *a, **k):
         return parse(text, *a, **k) if a or k or type(text) is not str or not STAMP.fullmatch(text) else known(text)
@@ -219,7 +222,7 @@ def quick_times() -> None:
 
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
-                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account"}
+                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex"}
 
     def __init__(self):
         text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
@@ -245,7 +248,7 @@ class Run(host.Run):
         self.account = a = exchange.Account(ARGS.bars.split(","), start, end, uses.money, uses.spot, uses.leverage, (SHARES if shares else FOREX if "_" in uses.market else ()) + OTHERS, uses.unit)
         a.text = text
         ADDRESSES[0] = addresses.Prices(a, lambda question=None: self.clock.ask(question))
-        a.hedge = bool(re.search(r"""position_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", text, re.I))
+        a.hedge = bool(re.search(r"""pos(?:ition)?_?side.{0,40}["'](LONG|SHORT)["']|hedge_?mode""", text, re.I))
         start += (15 if shares else 10) * 3600
         while (shares or "_" in uses.market) and not exchange.at_work(start, shares):       # [WORKING-DAY]
             start += 86400
@@ -257,7 +260,7 @@ class Run(host.Run):
         if fine:
             self.clock.last = a.last_seconds
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names):
             out |= client.modules(a, self.clock.ask)
         return out
 
