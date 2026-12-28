@@ -43,6 +43,9 @@ servers, data vendors, databases) or writes outside the run folder on import. Th
 ok, with `modules_fallback` holding the first error; otherwise the first result stays. --no-modules-fallback turns
 this off.
 
+[ONE-CORE] A worker's matrix libraries (OpenMP, OpenBLAS, MKL, numexpr, numba) use one thread, unless the environment says otherwise: with the default
+one program of a pool of eight took twenty cores.
+
 With `--scratch <folder>` a bot runs in a folder of its own there and is brought to <out> when it has ended, result.json last
 [SCRATCH]: many programs rewrite a small file at every bar, which on a slow disk holds up everything else that uses it. What a
 program wrote to places outside its run folder (`_disk`, `sandbox_fs`) stays behind.
@@ -168,6 +171,8 @@ def modules_fallback(args, row, extra, first: dict, rd: Path) -> dict:
 
 
 def main():
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS"):       # [ONE-CORE]
+        os.environ.setdefault(name, "1")
     ap = argparse.ArgumentParser()
     ap.add_argument("--inventory", required=True)
     ap.add_argument("--platform", required=True)
