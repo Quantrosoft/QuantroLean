@@ -268,7 +268,7 @@ function build(name) {
   const give = (n, v) => new RegExp(`(?:const|let|var|function|class)\\s+(?:\\{[^}]*\\b)?${n}\\b|import\\s+(?:\\{[^}]*\\b)?${n}\\b`).test(text) ? '' : `const ${n} = ${v};`;
   text = `${give('__filename', JSON.stringify(FOLDER + name))}${give('__dirname', JSON.stringify(path.dirname(FOLDER + name)))}${give('require', 'import.meta.require')}${give('module', '{exports: {}}')}` + text;
   text = text.replace(/(^|[;\n])(\s*)import\s*\*\s*as\s+([\w$]+)\s+from\s*(["'][^"']+["'])/g, (all, a, b, n, from) => { const what = from.slice(1, -1), to = /^[./]/.test(what) || !host.world.knows(what) ? resolve(what, name) : null; return to && !/\.json/.test(to) ? all : `${a}${b}import { __star as ${n} } from ${from}`; });       // all of a package
-  if (wanted[name]) text += `\n;export const ${[...wanted[name]].map(n => `${n} = undefined`).join(', ')};`;
+  if (wanted[name]) text += `\n;const __none = undefined; export { ${[...wanted[name]].map(n => `__none as ${n}`).join(', ')} };`;
   const m = esm[name] = new vm.SourceTextModule(text, {
     context: host.context, identifier: FOLDER + name, importModuleDynamically: what => dynamic(what, name),
     initializeImportMeta(meta) {
@@ -327,7 +327,7 @@ process.on('uncaughtException', e => { if (!(e instanceof Exit)) { host.error(e,
         if (source(job.main).module) { const p = start(build(job.main)); p.then(undefined, e => { if (!(e instanceof Exit)) { host.error(e, 'main'); host.crashed = true; } }); } else run(job.main);
       } catch (e) {
         const gone = e && e.name === 'SyntaxError' && String(e.message).match(/requested module '([^']+)' does not provide an export named '([^']+)'/);
-        const from = gone && String(e.stack).match(/\/bot\/([^\n]+?):\d+/), to = from && resolve(gone[1], from[1]);
+        const at = gone && String(e.stack).match(/\/bot\/([^\n]+?):\d+/), from = at ? at[1] : gone && Object.keys(sources).find(n => (imports(sources[n].text)[gone[1]] || []).includes(gone[2])), to = from && resolve(gone[1], from);
         if (to && gone[2] !== 'default' && round < 200 && !(wanted[to] && wanted[to].has(gone[2]))) { (wanted[to] ||= new Set()).add(gone[2]); continue; }       // a type under a value's name
         if (!(e instanceof Exit)) { host.error(e, 'main'); host.crashed = true; }
       }

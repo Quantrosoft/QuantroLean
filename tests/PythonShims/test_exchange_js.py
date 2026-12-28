@@ -246,6 +246,7 @@ export class Rule {
 """,
     "src/broker.ts": """import * as ccxt from 'ccxt';
 import type { Config } from './config';
+const SPARE = 1;
 export class Broker {
   private exchange: ccxt.binanceusdm;
   constructor(private config: Config) { this.exchange = new ccxt.binanceusdm({ apiKey: process.env.API_KEY }); }
@@ -255,9 +256,10 @@ export class Broker {
 """,
     "src/index.ts": """import figlet from 'figlet-of-nobody';
 import { config, paperTrading, Config } from './config';
-import { Broker } from './broker';
+import { Broker, SPARE } from './broker';
 import { Rule, Side, Candle } from '@core/rule';
 console.log(figlet.textSync('bot'));
+if (SPARE) throw new Error('a name that is not exported is undefined');
 const broker = new Broker(config), rule = new Rule(5, 20);
 let side: Side = Side.None;
 async function step(): Promise<void> {
