@@ -1063,7 +1063,8 @@ def no_name(name):
 def modules(account: ex.Account, ask) -> dict:
     Server.account, Server.ask, Server.trades, Server.log, Server.unix = account, staticmethod(ask), {}, [], False
     account.aliases.update({contract: name for name, contract in CONTRACTS.items()} | {"DE40_EUR": "GER40", "NATGAS_USD": "NATGAS"})
-    account.listeners.append(Server.heard)
+    if not account.text or re.search(r"oanda|\bv20\b|tpqoa", account.text, re.I):       # the orders of another client are none of its trades
+        account.listeners.append(Server.heard)
     out = {}
 
     def module(path, **names):

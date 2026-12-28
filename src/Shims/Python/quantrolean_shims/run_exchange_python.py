@@ -47,6 +47,7 @@ import functools
 import json
 import os
 import re
+import secrets
 import ssl
 import sys
 import time
@@ -95,7 +96,9 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
-OWN_READER = re.compile(r"""[(\[]\s*["']((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))["']""")
+KEY_NAME = r"((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))"
+OWN_READER = re.compile(rf"""[(\[]\s*["']{KEY_NAME}["']""")
+AS_GLOBAL = re.compile(rf"""globals\(\)\.get\(\s*["']{KEY_NAME}["']\s*(?:,\s*(?:""|''|None)\s*)?\)""")
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
 
 
@@ -157,7 +160,7 @@ class LocalClock(Clock):
 
 
 ADDRESSES: list = [None]       # Yahoo's and CoinGecko's prices
-KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?|app[_-]?id|client[_-]?id|totp)"
+KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens?|auth|apikeys?|app[_-]?id|client[_-]?id|totp|access(?:[_-]?token)?)"
 KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
@@ -178,7 +181,7 @@ class Asked(dict):
         return True
 
 
-FOLDER = re.compile(r"""(?:chdir[(]|^[ \t]*\w*(?:dir|folder|cwd|home)\w*[ \t]*=)\s*r?["']([^"'\n]+)["']""", re.M | re.I)
+FOLDER = re.compile(r"""(?:chdir[(]|^[ \t]*\w*(?:dir|folder|cwd|home)\w*[ \t]*=)\s*r?["'](?![a-z]+://)([^"'\n]+)["']""", re.M | re.I)
 
 
 def key_files(texts, file) -> list:
@@ -303,7 +306,17 @@ class Run(host.Run):
         there = {os.path.basename(p) for p, _, _ in given}
         texts = [Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")] + list(repo_sources(modules))
         os.environ.__class__, Environ.texts = Environ, tuple(texts)
-        return given + [f for f in key_files(texts, ARGS.file) if os.path.basename(f[0]) not in there]
+        for name in {n.split(" as ")[0].strip(" ()\t\r") for t in texts for line in re.findall(r"^[ \t]*from secrets import ([^\n#]+)", t, re.M) for n in line.split(",")}:      # a module of its own by the name of Python's
+            if not hasattr(secrets, name) and re.search(r"key|token|secret|pass|_id$|user", name, re.I):
+                setattr(secrets, name, "demo")
+        self.laid = given + [f for f in key_files(texts, ARGS.file) if os.path.basename(f[0]) not in there]
+        self.texts = texts
+        return self.laid
+
+    def once(self, code, text, modules) -> dict:
+        """[KEY-FILES] a program of a broker's own cloud finds its keys among its globals"""
+        own = AS_GLOBAL.sub(lambda m: f"""(globals().get("{m[1]}") or "{next((v for rx, v in host.KNOWN if re.search(rx, m[1], re.I)), 'demo')}")""" + "\n" * m[0].count("\n"), text)
+        return super().once(code if own == text else compile(own, ARGS.file, "exec"), text, modules)
 
     def connect(self, begin) -> dict:
         start, end = begin(ARGS.start), begin(ARGS.end)
@@ -329,6 +342,8 @@ class Run(host.Run):
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
             out |= client.modules(a, self.clock.ask)
+        if india:
+            self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])
         return out | addresses.yahoo_package(ADDRESSES[0]) | decouple()
 
     def move(self, moment) -> None:

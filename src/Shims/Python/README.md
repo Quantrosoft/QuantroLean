@@ -270,7 +270,8 @@ settings files); instead of a terminal stands one account of all markets with mi
 - India's brokers - kiteconnect with its KiteTicker, dhanhq, SmartApi, fyers_apiv3, openalgo and the lists they publish (`india_names.py`) - trade shares of
   New York moved to India's session: 9:30 to 15:45 there is 9:15 to 15:30 of the same date [INDIAN-DAY]; NIFTY 50 is the S&P 500 times four, each share has
   one of its trade [STAND-INS]; the trades in the result carry the moment and the price of the market behind. An intraday position is closed at 15:20
-  [SQUARE-OFF], what is bought for delivery is a holding from the next day on [HOLDINGS], an order for an option is refused [NO-OPTIONS].
+  [SQUARE-OFF], what is bought for delivery is a holding from the next day on [HOLDINGS], an order for an option is refused [NO-OPTIONS]. An instrument list
+  the program saved on another day lies on its disk.
 - yfinance, Yahoo's chart and CoinGecko answer with the same prices.
 - BitMEX counts contracts in dollars [INVERSE]; Kraken's pairs go by all their names [PAIRS].
 - The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
@@ -279,7 +280,7 @@ settings files); instead of a terminal stands one account of all markets with mi
   an order for more than 99 % of the money or of the coins means all of it, since no fee is taken here [NO-CRUMBS]. There is
   no spread and no commission in the net.
 - What the program asks its environment, its command line or its user for gets a name its client knows [USUAL-NAMES], a file with keys exists and answers with
-  names that open nothing [KEY-FILES]. A market nobody has here is stood in for by another; the result's `substituted` names it.
+  names that open nothing, as do keys asked for among the program's globals or in a module `secrets` of its own [KEY-FILES]. A market nobody has here is stood in for by another; the result's `substituted` names it.
 
 Test: `tests/PythonShims/test_exchange_python.py`.
 

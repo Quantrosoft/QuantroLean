@@ -37,6 +37,7 @@ import datetime as dt
 import functools
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -677,6 +678,11 @@ class KiteConnect(Core):
     def order_margins(self, params=()):
         return [{"type": "equity", "tradingsymbol": q.get("tradingsymbol"), "exchange": q.get("exchange"), "total": round(float(q.get("quantity") or 1) * self.m(self.symbol(q["tradingsymbol"])).price / self.account.leverage, 2)} for q in params]
 
+    def basket_order_margins(self, params=(), *a, **k):
+        rows = self.order_margins(params)
+        total = {"total": round(sum(r["total"] for r in rows), 2)}
+        return {"initial": total, "final": total, "orders": rows}
+
     def mf_orders(self, *a, **k):
         return []
 
@@ -1188,6 +1194,10 @@ class SmartConnect(Core):
         self.account.cancel(dict(params or {}).get("id"))
         return self._fine({})
 
+    def getMarginApi(self, params=None):
+        rows = dict(params or {}).get("positions", [])
+        return self._fine({"totalMarginRequired": round(sum(float(q.get("qty") or 0) * self.shown(self.symbol(q.get("token"))).price / self.account.leverage for q in rows if self.symbol(q.get("token"))), 2)})
+
     def optionGreek(self, *a, **k):
         return self._bad("no options here")
 
@@ -1568,6 +1578,26 @@ class OpenAlgo(Core):
 
     analyzertoggle = telegram = analyzerstatus
 
+    def optionsymbol(self, *a, **k):
+        return self._bad("no options here")
+
+    optionsorder = optionsmultiorder = optiongreeks = optionchain = syntheticfuture = optionsymbol
+
+    def splitorder(self, *, splitsize=None, **k):
+        return self.placeorder(**k)
+
+    def expiry(self, *, symbol=None, exchange="NFO", instrumenttype="futures", **k):
+        base = str(symbol).upper()
+        return self._fine(sorted({r.expiry.strftime("%d-%b-%y").upper() for r in self.rows().values() if r.expiry and r.base in (base, self.symbol(base))}, key=lambda s: dt.datetime.strptime(s, "%d-%b-%y"))) if str(instrumenttype).lower().startswith("fut") else self.optionsymbol()
+
+    def search(self, *, query="", exchange=None, **k):
+        text = str(query).upper()
+        return self._fine([self.symbol_info(symbol=r.symbol, exchange=r.exchange)["data"] for r in self.rows().values() if r.symbol.startswith(text) and exchange in (None, r.exchange)])
+
+    def margin(self, *, positions=(), **k):
+        need = sum(float(q.get("quantity") or 0) * self.shown(self.symbol(q["symbol"])).price / 5 for q in positions if self.symbol(q.get("symbol")))
+        return self._fine({"total_margin_required": round(need, 2), "span_margin": 0, "exposure_margin": 0})
+
     # its socket
     def connect(self):
         if self.feed is None:
@@ -1616,7 +1646,98 @@ class AlgoFeed(Feed):
                 self.call({"type": "market_data", "symbol": q["symbol"], "exchange": q.get("exchange", "NSE"), "mode": 1, "data": {"ltp": now.price, "open": now.open, "high": now.high, "low": now.low, "close": now.before, "volume": now.volume, "timestamp": int(self.core.account.now * 1000)}})
 
 
+class Ta:
+    """openalgo's indicators"""
+
+    @staticmethod
+    def _s(x) -> pd.Series:
+        return x if isinstance(x, pd.Series) else pd.Series(np.asarray(x, dtype=float))
+
+    def ema(self, data, period=14):
+        return self._s(data).ewm(span=period, adjust=False).mean()
+
+    def sma(self, data, period=14):
+        return self._s(data).rolling(period).mean()
+
+    def _wilder(self, x, period):
+        return x.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+
+    def rsi(self, data, period=14):
+        d = self._s(data).diff()
+        up, down = self._wilder(d.clip(lower=0), period), self._wilder(-d.clip(upper=0), period)
+        return 100 - 100 / (1 + up / down)
+
+    def true_range(self, high, low, close):
+        h, lo, c = map(self._s, (high, low, close))
+        return pd.concat([h - lo, (h - c.shift()).abs(), (lo - c.shift()).abs()], axis=1).max(axis=1)
+
+    def atr(self, high, low, close, period=14):
+        return self._wilder(self.true_range(high, low, close), period)
+
+    def supertrend(self, high, low, close, period=10, multiplier=3.0):
+        """(line, direction: -1 up, 1 down)"""
+        h, lo, c = map(self._s, (high, low, close))
+        wide, mid = multiplier * self.atr(h, lo, c, period), (h + lo) / 2
+        up, down, x = (mid + wide).to_numpy(), (mid - wide).to_numpy(), c.to_numpy()
+        line, way, side = np.full(len(x), np.nan), np.full(len(x), np.nan), 1
+        for i in range(len(x)):
+            if np.isnan(up[i]):
+                continue
+            if i and not np.isnan(up[i - 1]):
+                up[i] = min(up[i], up[i - 1]) if x[i - 1] <= up[i - 1] else up[i]
+                down[i] = max(down[i], down[i - 1]) if x[i - 1] >= down[i - 1] else down[i]
+                side = -1 if x[i] > up[i - 1] else 1 if x[i] < down[i - 1] else side
+            line[i], way[i] = down[i] if side < 0 else up[i], side
+        return pd.Series(line, index=c.index), pd.Series(way, index=c.index)
+
+    def bbands(self, data, period=20, std_dev=2.0):
+        s = self._s(data)
+        mid, wide = s.rolling(period).mean(), std_dev * s.rolling(period).std(ddof=0)
+        return mid + wide, mid, mid - wide
+
+    def macd(self, data, fast_period=12, slow_period=26, signal_period=9):
+        line = self.ema(data, fast_period) - self.ema(data, slow_period)
+        signal = self.ema(line, signal_period)
+        return line, signal, line - signal
+
+    def vwap(self, high, low, close, volume, *a, **k):
+        h, lo, c, v = map(self._s, (high, low, close, volume))
+        day = c.index.date if isinstance(c.index, pd.DatetimeIndex) else np.zeros(len(c))
+        return ((h + lo + c) / 3 * v).groupby(day).cumsum() / v.groupby(day).cumsum()
+
+    def crossover(self, a, b):
+        a, b = self._s(a), self._s(b) if np.ndim(b) else b
+        return (a > b) & (a.shift() <= (b.shift() if np.ndim(b) else b))
+
+    def crossunder(self, a, b):
+        a, b = self._s(a), self._s(b) if np.ndim(b) else b
+        return (a < b) & (a.shift() >= (b.shift() if np.ndim(b) else b))
+
+    def highest(self, data, period):
+        return self._s(data).rolling(period).max()
+
+    def lowest(self, data, period):
+        return self._s(data).rolling(period).min()
+
+
 # ---- lists and prices asked for at an address
+LIST_FILE = re.compile(r"""["']([^"'\n{}*?<>|]*(?:instrument|scrip|dhan_master)[^"'\n{}*?<>|]*\.(?:csv|json))["']""", re.I)
+
+
+def lists_on_disk(texts, folders) -> list:
+    """the instrument lists a program saved on another day, as runner_common.settings_files gives them"""
+    out = []
+    for name in dict.fromkeys(n for t in texts for n in LIST_FILE.findall(t) if "://" not in n):
+        if name.lower().endswith(".json"):
+            body = json.dumps(rest("GET", "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json")[1]).encode()
+        elif re.search(r"scrip|dhan", name, re.I) and any("SEM_" in t for t in texts):
+            body = Dhan.listed().encode()
+        else:
+            body = pd.DataFrame(KiteConnect().instruments("NFO" if "nfo" in name.lower() else None)).to_csv(index=False).encode()
+        out.append((name, body, list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), *(os.path.join(d, name) for d in folders))))))
+    return out
+
+
 def rest(method, url, params=None, data=None):
     """the instrument lists the brokers publish, and Kite's own address"""
     if Core.account is None:
@@ -1712,6 +1833,6 @@ def modules(account: ex.Account, ask) -> dict:
     module("fyers_apiv3.FyersWebsocket")
     module("fyers_apiv3.FyersWebsocket.data_ws", FyersDataSocket=FyersDataSocket)
     module("fyers_apiv3.FyersWebsocket.order_ws", FyersOrderSocket=FyersOrderSocket)
-    module("openalgo", api=OpenAlgo)
+    module("openalgo", api=OpenAlgo, ta=Ta())
     module("pyotp", TOTP=Totp, HOTP=Totp, random_base32=lambda *a, **k: "DEMO")
     return out

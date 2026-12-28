@@ -706,13 +706,15 @@ class Trader:
 """
 MODULES = {"a main program": {"trader.py": TRADER}}
 KITE = """import time
+import pandas as pd
 from datetime import datetime, timedelta
 from kiteconnect import KiteConnect
 """ + AVERAGES + """
 kite = KiteConnect(api_key='x')
 kite.set_access_token(kite.generate_session(input('request token: '), api_secret='y')['access_token'])
 token = next(i['instrument_token'] for i in kite.instruments('NSE') if i['tradingsymbol'] == 'RELIANCE')
-assert token == 738561 and not [i for i in kite.instruments('NFO') if i['instrument_type'] in ('CE', 'PE')]
+saved = pd.read_csv("NSE_instruments.csv")
+assert saved[saved.tradingsymbol == 'RELIANCE'].instrument_token.values[0] == token == 738561 and not [i for i in kite.instruments('NFO') if i['instrument_type'] in ('CE', 'PE')]
 while True:
     now = datetime.now()
     c = [r['close'] for r in kite.historical_data(token, now - timedelta(days=12), now, '60minute')][:-1]
@@ -726,8 +728,9 @@ while True:
 """
 KITE_TICKS = """from datetime import datetime, timedelta
 from kiteconnect import KiteConnect, KiteTicker
+from secrets import api_key, access_token
 """ + AVERAGES + """
-kite = KiteConnect(api_key='x', access_token='y')
+kite = KiteConnect(api_key=api_key, access_token=access_token)
 
 def on_ticks(ws, ticks):
     global side
@@ -768,6 +771,8 @@ import yfinance as yf
 from datetime import datetime, timedelta
 from dhanhq import DhanContext, dhanhq
 """ + AVERAGES + """
+if not globals().get('DHAN_CLIENT_ID', '') or not globals().get("DHAN_ACCESS_TOKEN"):
+    raise SystemExit('no keys')
 dhan = dhanhq(DhanContext('1000000001', 'token'))
 while True:
     now = datetime.now()
@@ -824,13 +829,13 @@ while True:
 """
 ALGO = """import time
 from datetime import datetime, timedelta
-from openalgo import api
+from openalgo import api, ta
 """ + AVERAGES + """
 client = api(api_key='x', host='http://127.0.0.1:5000')
 while True:
     now = datetime.now()
     d = client.history(symbol='RELIANCE', exchange='NSE', interval='1h', start_date=(now - timedelta(days=12)).strftime('%Y-%m-%d'), end_date=now.strftime('%Y-%m-%d'))
-    want = want_of(list(d['close'])[:-1])
+    want = 1 if ta.sma(d['close'], 5).iloc[-2] > ta.sma(d['close'], 20).iloc[-2] else -1
     if want != side:
         client.placesmartorder(strategy='s', symbol='RELIANCE', action='BUY' if want > 0 else 'SELL', exchange='NSE', price_type='MARKET', product='NRML', quantity=10, position_size=10 * want)
         side = want
@@ -924,8 +929,22 @@ def orders():
     hyper()
     okx()
     coins()
+    strangers()
     india()
     yahoo()
+
+
+def strangers():
+    """an entry with its stop and target that fills later, with every client's modules beside it"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    a, t = account([flat, flat, (99, 99, 97, 98), flat, (100, 104, 100, 104), flat])
+    a.text = "import ccxt"
+    for names in (oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
+        names.modules(a, lambda *x: a.now)
+    o = a.order("BTCUSD", 1, 2, "limit", price=98.0)
+    a.attach(o, 95.0, 103.0)
+    a.advance(t + 300)
+    check("a client leaves another's orders alone", [(float(q), float(px)) for _, _, q, px, _ in a.fills] == [(2.0, 98.0), (-2.0, 103.0)] and not a.waiting, f"{a.fills} {a.waiting}")
 
 
 def oanda():
