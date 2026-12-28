@@ -39,7 +39,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, calendars, ccxt_names, exchange as ex, coin_names, hyperliquid_names, india_names, oanda_names, okx_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, hyperliquid_names, india_names, oanda_names, okx_names, venue_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -1152,7 +1152,31 @@ while True:
     time.sleep(1)
 """
 INDIA = {"kiteconnect": KITE, "KiteTicker": KITE_TICKS, "Kite's address": KITE_ADDRESS, "dhanhq": DHAN, "SmartApi": ANGEL, "fyers_apiv3": FYERS, "openalgo": ALGO}
-PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+BITGET = """import base64, hashlib, hmac, json, os, time
+import requests
+""" + AVERAGES + """
+KEY, SECRET, PHRASE = os.getenv('BITGET_API_KEY'), os.getenv('BITGET_API_SECRET'), os.getenv('BITGET_PASSPHRASE')
+def call(method, path, body=None):
+    stamp, text = str(int(time.time() * 1000)), json.dumps(body) if body else ''
+    sign = base64.b64encode(hmac.new(SECRET.encode(), (stamp + method + path + text).encode(), hashlib.sha256).digest()).decode()
+    head = {'ACCESS-KEY': KEY, 'ACCESS-SIGN': sign, 'ACCESS-TIMESTAMP': stamp, 'ACCESS-PASSPHRASE': PHRASE, 'Content-Type': 'application/json'}
+    said = requests.request(method, 'https://api.bitget.com' + path, headers=head, data=text, timeout=10).json()
+    if said['code'] != '00000':
+        raise RuntimeError(said['msg'])
+    return said['data']
+def order(side, size, what):
+    call('POST', '/api/v2/mix/order/place-order', dict(symbol='BTCUSDT', productType='USDT-FUTURES', marginMode='crossed', marginCoin='USDT', size=size, side=side, tradeSide=what, orderType='market'))
+while True:
+    rows = call('GET', '/api/v2/mix/market/candles?symbol=BTCUSDT&productType=USDT-FUTURES&granularity=1H&limit=30')
+    want = want_of([float(r[4]) for r in rows[:-1]])
+    if want != side:
+        for p in call('GET', '/api/v2/mix/position/all-position?productType=USDT-FUTURES&marginCoin=USDT'):
+            order('buy' if p['holdSide'] == 'long' else 'sell', p['total'], 'close')
+        order('buy' if want > 0 else 'sell', '1', 'open')
+        side = want
+    time.sleep(60)
+"""
+PROGRAMS = {"Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
@@ -1243,6 +1267,7 @@ def orders():
     hyper()
     okx()
     coins()
+    venues()
     strangers()
     ended()
     india()
@@ -1460,6 +1485,27 @@ def india():
         check("Kite's days", [str(r["date"]) for r in day] == ["2025-03-05 00:00:00+05:30", "2025-03-06 00:00:00+05:30"] and day[1]["open"] == round(float(m.o[375]), 2) and kite.quote("NSE:RELIANCE")["NSE:RELIANCE"]["ohlc"]["close"] == day[0]["close"], str(day))
 
 
+VENUE_PATHS = (
+    ("https://api.bitget.com/api/v2/mix/", "market/candles market/history-candles market/ticker market/tickers market/contracts market/merge-depth market/current-fund-rate market/open-interest market/symbol-price market/fills account/account account/accounts "
+     "order/orders-pending order/orders-history order/fills order/orders-plan-pending position/single-position position/all-position position/history-position", {"symbol": "BTCUSDT", "granularity": "1H"}),
+    ("https://api.bitget.com/api/v2/", "spot/market/candles spot/market/tickers spot/market/orderbook spot/market/fills spot/public/symbols spot/account/assets spot/trade/unfilled-orders spot/trade/history-orders spot/trade/fills public/time", {"symbol": "BTCUSDT", "granularity": "1h"}),
+    ("https://api.bitget.com/api/spot/v1/", "market/candles market/ticker market/depth public/products account/assets", {"symbol": "BTCUSDT_SPBL", "period": "1h"}),
+    ("https://api.bitget.com/api/mix/v1/", "market/candles market/ticker market/contracts market/depth order/current order/history plan/currentPlan account/accounts", {"symbol": "BTCUSDT_UMCBL", "granularity": "3600"}),
+    ("https://open-api.bingx.com/openApi/swap/v2/", "quote/klines quote/ticker quote/price quote/contracts quote/depth quote/premiumIndex quote/fundingRate quote/openInterest quote/trades user/positions user/balance user/income trade/openOrders trade/allOrders "
+     "trade/allFillOrders trade/leverage server/time", {"symbol": "BTC-USDT", "interval": "15m"}),
+    ("https://open-api.bingx.com/openApi/spot/v1/", "market/kline ticker/24hr ticker/price market/depth common/symbols account/balance trade/openOrders trade/historyOrders trade/myTrades", {"symbol": "BTC-USDT", "interval": "15m"}),
+    ("https://contract.mexc.com/api/v1/", "contract/ping contract/detail contract/ticker contract/kline/BTC_USDT?interval=Min15 contract/depth/BTC_USDT contract/fair_price/BTC_USDT contract/funding_rate/BTC_USDT contract/deals/BTC_USDT private/account/assets "
+     "private/account/asset/USDT private/order/list/open_orders private/order/list/history_orders private/planorder/list/orders private/order/list/order_deals private/position/list/history_positions private/position/leverage", {"symbol": "BTC_USDT"}),
+    ("https://api.mexc.com/api/v3/", "time klines?interval=60m ticker/price ticker/24hr exchangeInfo depth trades openOrders allOrders myTrades account", {"symbol": "BTCUSDT"}),
+    ("https://api.gateio.ws/api/v4/", "futures/usdt/contracts futures/usdt/contracts/BTC_USDT futures/usdt/tickers futures/usdt/candlesticks?interval=1h futures/usdt/order_book futures/usdt/trades futures/usdt/funding_rate futures/usdt/accounts futures/usdt/positions "
+     "futures/usdt/orders futures/usdt/price_orders futures/usdt/my_trades futures/usdt/position_close wallet/total_balance", {"contract": "BTC_USDT"}),
+    ("https://api.gateio.ws/api/v4/spot/", "time currency_pairs currency_pairs/BTC_USDT tickers candlesticks?interval=1h order_book trades accounts orders open_orders my_trades", {"currency_pair": "BTC_USDT"}),
+    ("https://api-futures.kucoin.com/api/v1/", "contracts/active contracts/XBTUSDTM ticker kline/query?granularity=15 level2/depth20 timestamp funding-rate/XBTUSDTM/current mark-price/XBTUSDTM/current orders stopOrders recentDoneOrders positions position account-overview "
+     "fills recentFills", {"symbol": "XBTUSDTM"}),
+    ("https://api.india.delta.exchange/v2/", "products products/BTCUSD tickers tickers/BTCUSD l2orderbook/27 history/candles?symbol=BTCUSD&resolution=15m&start=1736170000&end=1736175000 orders orders/history positions/margined wallet/balances fills trades/BTCUSD assets",
+     {"product_symbol": "BTCUSD"}))
+
+
 def coins():
     """BitMEX, KuCoin and Kraken: single orders"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -1513,6 +1559,103 @@ def coins():
           f"{said} {p} {waiting} {a.fills}")
     no = k.query_private("CancelOrder", {"txid": "7"}), k.query_public("Ticker", {"pair": "XBTUSD"})
     check("Kraken's words and names", no[0]["error"] == ["EOrder:Unknown order"] and list(no[1]["result"]) == ["XXBTZUSD"] and no[1]["result"]["XXBTZUSD"]["c"][0] == "100", str(no))
+
+
+def venues():
+    """Bitget, BingX, MEXC, Gate, KuCoin's futures and Delta at their own addresses: single orders, then every address of theirs once"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    down, up = [flat, flat, (100, 101, 97, 98), flat], [flat, flat, (100, 106, 99, 105), flat]
+
+    def new(rows, **k):
+        a, t = account(rows, **k)
+        coin_names.modules(a, lambda *x: a.now)
+        binance_names.Core.account, binance_names.Core.ask = a, staticmethod(lambda *x: a.now)
+        return a, t
+
+    def ask(method, url, params=None, data=None):
+        got = venue_names.rest(method, url, params, data)
+        return got[0], json.loads(json.dumps(got[1]))
+
+    def done(a):
+        return [(round(q, 9), px) for _, _, q, px, _ in a.fills]
+    bitget, old, bingx = "https://api.bitget.com/api/v2/", "https://api.bitget.com/api/mix/v1/", "https://open-api.bingx.com/openApi/swap/v2/"
+    mexc, gate = "https://contract.mexc.com/api/v1/", "https://api.gateio.ws/api/v4/"
+    kucoin, delta = "https://api-futures.kucoin.com/api/v1/", "https://api.india.delta.exchange/v2/"
+    a, t = new(down)
+    ask("POST", bitget + "mix/order/place-order", None, json.dumps({"symbol": "BTCUSDT", "size": "2", "side": "buy", "tradeSide": "open", "orderType": "market", "presetStopLossPrice": "98.5", "presetStopSurplusPrice": "110"}))
+    p = ask("GET", bitget + "mix/position/all-position?productType=USDT-FUTURES")[1]["data"][0]
+    a.advance(t + 240)
+    check("Bitget's entry with its levels", (p["holdSide"], p["total"], p["stopLoss"], p["takeProfit"]) == ("long", "2", "98.5", "110") and done(a) == [(2.0, 100.0), (-2.0, 98.5)] and not a.waiting, f"{p} {a.fills}")
+    a, t = new(up)
+    short = {"symbol": "BTCUSDT", "size": "1", "side": "sell", "orderType": "market"}
+    ask("POST", bitget + "mix/order/place-order", None, {**short, "tradeSide": "open"})
+    ask("POST", bitget + "mix/order/place-order", None, {**short, "tradeSide": "close"})
+    no = ask("POST", bitget + "mix/order/place-order", None, {**short, "tradeSide": "close"})
+    check("Bitget closes a short with sell and close", done(a) == [(-1.0, 100.0), (1.0, 100.0)] and (no[0], no[1]["code"]) == (400, "22002"), f"{a.fills} {no}")
+    ask("POST", old + "order/placeOrder", None, {"symbol": "BTCUSDT_UMCBL", "size": "3", "side": "open_long", "orderType": "market"})
+    ask("POST", old + "plan/placePositionsTPSL", None, {"symbol": "BTCUSDT_UMCBL", "planType": "pos_profit", "triggerPrice": "104", "holdSide": "long"})
+    p = ask("GET", old + "position/singlePosition", {"symbol": "BTCUSDT_UMCBL"})[1]["data"][0]
+    a.advance(t + 240)
+    check("Bitget's version 1", (p["averageOpenPrice"], p["symbol"]) == ("100", "BTCUSDT_UMCBL") and done(a)[2:] == [(3.0, 100.0), (-3.0, 104.0)], f"{p} {a.fills}")
+    a, t = new(up)
+    first = ask("POST", bingx + "trade/order?symbol=BTC-USDT&side=BUY&positionSide=LONG&type=MARKET&quantity=2&signature=x", None, {})[1]["data"]["order"]
+    aim = ask("POST", bingx + "trade/order", {"symbol": "BTC-USDT", "side": "SELL", "positionSide": "LONG", "type": "TAKE_PROFIT_MARKET", "stopPrice": "104", "quantity": 2})[1]["data"]["order"]
+    p = ask("GET", bingx + "user/positions", {"symbol": "BTC-USDT"})[1]["data"][0]
+    a.advance(t + 240)
+    check("BingX", (first["status"], aim["status"], p["positionSide"], p["positionAmt"]) == ("FILLED", "NEW", "LONG", "2") and done(a) == [(2.0, 100.0), (-2.0, 104.0)], f"{first} {aim} {p} {a.fills}")
+    newest, oldest = ([x["time"] for x in ask("GET", f"https://open-api.bingx.com/openApi/swap/{v}/quote/klines?symbol=BTC-USDT&interval=1m&limit=3")[1]["data"]] for v in ("v3", "v2"))
+    check("BingX's two orders of the candles", newest == oldest[::-1] and oldest == sorted(oldest) and len(oldest) == 3, f"{newest} {oldest}")
+    a, t = new(down)
+    ask("POST", mexc + "private/order/submit", None, {"symbol": "BTC_USDT", "vol": 20000, "side": 1, "type": 5, "openType": 1, "stopLossPrice": 98.5})
+    p = ask("GET", mexc + "private/position/open_positions")[1]["data"][0]
+    a.advance(t + 240)
+    check("MEXC in contracts", (p["holdVol"], p["positionType"], p["holdAvgPrice"]) == (20000, 1, 100.0) and done(a) == [(2.0, 100.0), (-2.0, 98.5)], f"{p} {a.fills}")
+    a, t = new(down, spot=True, cash=1000.0)
+    ask("POST", "https://api.mexc.com/api/v3/order?symbol=BTCUSDT&side=BUY&type=MARKET&quoteOrderQty=250&signature=x")
+    held = {x["asset"]: float(x["free"]) for x in ask("GET", "https://api.mexc.com/api/v3/account")[1]["balances"]}
+    check("MEXC's spot in Binance's words", done(a) == [(2.5, 100.0)] and held.get("BTC") == 2.5, f"{a.fills} {held}")
+    a, t = new(down)
+    ask("POST", gate + "futures/usdt/orders", None, {"contract": "BTC_USDT", "size": 20000, "price": "0", "tif": "ioc"})
+    ask("POST", gate + "futures/usdt/price_orders", None, {"initial": {"contract": "BTC_USDT", "size": 0, "price": "0", "close": True}, "trigger": {"price": "98.5", "rule": 2}})
+    p, w = ask("GET", gate + "futures/usdt/positions/BTC_USDT")[1], ask("GET", gate + "futures/usdt/price_orders?status=open")[1][0]["trigger"]
+    a.advance(t + 240)
+    check("Gate in contracts", (p["size"], w["price"], w["rule"]) == (20000, "98.5", 2) and done(a) == [(2.0, 100.0), (-2.0, 98.5)], f"{p} {w} {a.fills}")
+    a, t = new(down, spot=True, cash=1000.0)
+    ask("POST", gate + "spot/orders", None, {"currency_pair": "BTC_USDT", "type": "market", "side": "buy", "amount": "250"})
+    ask("POST", gate + "spot/orders", None, {"currency_pair": "BTC_USDT", "side": "buy", "amount": "1", "price": "98"})
+    many = len(ask("GET", gate + "spot/orders?currency_pair=BTC_USDT&status=open")[1])
+    a.advance(t + 240)
+    check("Gate's spot: money at the market, coins at a price", many == 1 and done(a) == [(2.5, 100.0), (1.0, 98.0)], f"{many} {a.fills}")
+    a, t = new(down)
+    ask("POST", kucoin + "orders", None, json.dumps({"clientOid": "a1", "symbol": "XBTUSDTM", "side": "buy", "type": "market", "size": 2000, "leverage": "10"}))
+    ask("POST", kucoin + "orders", None, {"clientOid": "a2", "symbol": "XBTUSDTM", "side": "sell", "type": "market", "stop": "down", "stopPrice": "98.5", "closeOrder": True})
+    p = ask("GET", kucoin + "position?symbol=XBTUSDTM")[1]["data"]
+    a.advance(t + 240)
+    check("the address of KuCoin's futures", p["currentQty"] == 2000 and done(a) == [(2.0, 100.0), (-2.0, 98.5)], f"{p} {a.fills}")
+    a, t = new(up)
+    ask("POST", delta + "orders", None, '{"product_id": 27, "size": 2000, "side": "buy", "order_type": "market_order"}')
+    ask("POST", delta + "orders/bracket", None, {"product_id": 27, "stop_loss_order": {"order_type": "market_order", "stop_price": "97"}, "take_profit_order": {"order_type": "market_order", "stop_price": "104"}})
+    p = ask("GET", delta + "positions/margined")[1]["result"][0]
+    a.advance(t + 240)
+    no = ask("POST", delta + "orders", None, {"product_symbol": "BTCUSD", "size": 1, "side": "sell", "order_type": "market_order", "reduce_only": "true"})
+    check("Delta", (p["product_symbol"], p["size"]) == ("BTCUSD", 2000) and done(a) == [(2.0, 100.0), (-2.0, 104.0)] and not a.waiting and (no[0], no[1]["error"]["code"]) == (400, "no_position_for_reduce_only"), f"{p} {a.fills} {no}")
+    a, t = new([*up, flat, flat])
+    for k, way in enumerate(("buy", "sell", "buy")):
+        ask("POST", bitget + "mix/order/place-order", None, {"symbol": "BTCUSDT", "size": "1", "side": way, "orderType": "market"})
+    ask("POST", bitget + "mix/order/place-order", None, {"symbol": "BTCUSDT", "size": "1", "side": "buy", "orderType": "limit", "price": "90"})
+    ask("POST", bitget + "mix/order/place-plan-order", None, {"symbol": "BTCUSDT", "size": "1", "side": "sell", "orderType": "market", "triggerPrice": "80"})
+    a.advance(t + 240)
+    wrong = []
+    for base, names, more in VENUE_PATHS:
+        for path in names.split():
+            try:
+                got = ask("GET", base + path, more)
+            except Exception as e:      # noqa: BLE001 - told below
+                got = 0, repr(e)
+            told = got[1].get("data", got[1].get("result", 1)) if isinstance(got[1], dict) else got[1]
+            if got[0] != 200 or told is None or told == {} or isinstance(got[1], dict) and got[1].get("code", 0) not in (0, "00000", "200000"):
+                wrong.append((base + path, got))
+    check("every address of the six", not wrong, str(wrong)[:900])
 
 
 def run(job):

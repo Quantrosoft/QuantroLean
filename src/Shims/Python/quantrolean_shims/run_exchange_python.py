@@ -72,7 +72,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, outside, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, webprogs  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, outside, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -103,7 +103,13 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("kucoin|kucoin_futures") + r"|api\.kucoin\.com", Usual("BTC-USDT", "BTC-USDT,ETH-USDT", "15min", "0.01", 10_000.0, True)),
            (imports("krakenex|pykrakenapi") + r"|api\.kraken\.com", Usual("XXBTZUSD", "XXBTZUSD,XETHZUSD", "15", "0.01", 10_000.0, True)),
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
-           (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
+           (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)),
+           (r"api[.]bitget[.]com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)),
+           (r"bingx[.]com", Usual("BTC-USDT", "BTC-USDT,ETH-USDT", "15m", "0.01", 10_000.0, True)),
+           (r"mexc[.]com", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "Min15", "10", 10_000.0, True)),
+           (r"gateio[.]ws|gateapi[.]io", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "15m", "10", 10_000.0, True)),
+           (r"api-futures[.]kucoin[.]com", Usual("XBTUSDTM", "XBTUSDTM,ETHUSDTM", "15", "10", 10_000.0, False)),
+           (r"delta[.]exchange|deltaex[.]org", Usual("BTCUSD", "BTCUSD,ETHUSD", "15m", "10", 10_000.0, False)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
 KEY_NAME = r"((?:[A-Z][A-Z0-9]*_)*(?:KEY|KEY_ID|SECRET|SECRET_KEY|TOKEN|PASS|PASSPHRASE|PASSWORD|CHAT_ID|LOGIN|ACCOUNT|ACCOUNT_ID|USER|USERNAME|ADDRESS|CLIENT_ID|CLIENT_CODE|CLIENTCODE|CLIENTID|APP_ID|USER_ID|M?PIN))"
 OWN_READER = re.compile(rf"""[(\[]\s*["']{KEY_NAME}["']""")
@@ -299,7 +305,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, venue_names, india_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
 
 
 host.answer_messages = answer_addresses
