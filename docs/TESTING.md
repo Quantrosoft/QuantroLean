@@ -590,11 +590,11 @@ the fills of orders, stops, targets, scaling and cooldowns against prices worked
 notes and of dip weights against prices worked out by hand and the added tulipy functions against the check values their project publishes.
 
 `--platform exchange_py --worker .../run_exchange_python.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900`: programs around
-ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ibapi, OANDA's clients, hyperliquid or okx (`exchange.py` holds the account), or that ask the exchanges' addresses. Its test `tests/PythonShims/test_exchange_python.py` writes one
+ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ibapi, OANDA's clients, hyperliquid, okx, bitmex, kucoin or krakenex (`exchange.py` holds the account), or that ask the exchanges' addresses. Its test `tests/PythonShims/test_exchange_python.py` writes one
 rule for each client and each web package - the crossing of two averages of closed hourly candles - and wants the very trades the test computes itself from the same
 minutes, checks a program that sells ten seconds before its day ends, and the fills of single orders: gaps, a stop and a target in one minute, a
 trailing stop, an order over a holiday, OANDA's trades (the oldest closed first, each with its own stop) and its candles from 17:00 New York on,
-Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders.
+Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin and Kraken.
 
 `--timeout` (and the compile and run timeouts of `run_lean.py` and `run_nt8.py`) count the processor time a bot uses, at
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and

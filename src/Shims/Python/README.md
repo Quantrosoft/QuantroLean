@@ -248,11 +248,12 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
 `ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, hyperliquid, okx,
-or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's and OKX's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
+bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex and pykrakenapi, or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's and
+Kraken's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
 (`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
 (`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
-`hyperliquid_names.py`, `okx_names.py`) are a thin layer over it:
+`hyperliquid_names.py`, `okx_names.py`, `coin_names.py`) are a thin layer over it:
 
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
@@ -266,6 +267,7 @@ settings files); instead of a terminal stands one account of all markets with mi
 - Hyperliquid lists the coins with minutes here and those the program names itself [UNIVERSE]; an Ioc order fills where its limit allows it and is
   refused otherwise, a post-only one where it would fill at once [TIF]; wallets and sub-accounts are all the one account.
 - OKX counts swaps and futures in contracts [CONTRACTS]; its algo orders are stops, targets, entries behind a trigger and trailing stops [ALGO].
+- BitMEX counts contracts in dollars [INVERSE]; Kraken's pairs go by all their names [PAIRS].
 - The clock stops ten seconds and one second before the end of every five minutes too, for a program that sells just before the day ends [LAST-SECONDS].
 - One net position a market, or one a side where the program trades in hedge mode [ONE-NET-POSITION]; a spot account sells what it holds
   [SPOT-OR-MARGIN]; the first order the money does not reach for makes the account large enough [BIG-ACCOUNT] (`deposit` in the result);

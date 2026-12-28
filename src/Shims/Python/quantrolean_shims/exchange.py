@@ -52,6 +52,7 @@ from .bars import market_name
 
 COINS = ("BTC", "ETH", "SOL", "XRP", "LTC", "BCH", "AVAX", "DOGE", "DOT", "ADA", "LINK", "BNB")
 MONEY = ("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USD", "DAI", "EUR", "GBP", "KRW", "INR", "JPY", "BTC", "ETH", "BNB", "TRY", "BRL", "AUD", "CAD", "CHF")
+OTHER_COINS = {"XBT": "BTC", "XXBT": "BTC", "XETH": "ETH", "WBTC": "BTC", "WETH": "ETH", "XDG": "DOGE"}
 SHUT = 600      # a market without a price for so many seconds is shut
 WEEK, MONTH = 604800, 2592000
 NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
@@ -251,11 +252,13 @@ class Account:
         up = re.sub(r"^(NSE|BSE|NFO|NASDAQ|NYSE|KRW|US|SPOT)[:.-]", "", name.upper().split(":")[0] if "/" in name else name.upper())
         up = re.sub(r"[-_ ]?(PERP(ETUAL)?|SWAP|UMCBL|SPBL|P)$", "", up) if re.search(r"[-_ ](PERP|SWAP|UMCBL|SPBL)", up) else up
         base = re.split(r"[/_-]", up)[0] if re.search(r"[/_-]", up) else up
-        for q in MONEY:
-            if base == up and up.endswith(q) and len(up) > len(q) + 1:
-                base = up[:-len(q)]
-                break
-        base = {"XBT": "BTC", "XXBT": "BTC", "XETH": "ETH", "WBTC": "BTC", "WETH": "ETH", "XDG": "DOGE"}.get(base, base)
+        if base == up:
+            bases = [up[:-len(q)] for q in MONEY if up.endswith(q) and len(up) > len(q) + 1]
+            base = next((b for b in bases if OTHER_COINS.get(b, b) in COINS), (bases or [up])[0])        # XBTUSD is no price in TUSD
+            found = re.fullmatch(r"X?([A-Z]{3,4})(?:Z(?:USD|EUR|GBP|JPY|CAD)|(?:USD[TC]?)M|(?:USDT?)?[FGHJKMNQUVXZ]\d\d)", up)       # Kraken's pairs, KuCoin's and dated contracts
+            if found and OTHER_COINS.get(base, base) not in COINS and OTHER_COINS.get(found[1], found[1]) in COINS:
+                base = found[1]
+        base = OTHER_COINS.get(base, base)
         flat = re.sub(r"[^A-Z0-9]", "", up)
         for n in ((base + "USD",) if base in COINS else ()) + (flat, base):
             if n in self.available:

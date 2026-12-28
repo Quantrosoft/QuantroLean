@@ -59,7 +59,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, exchange, hyperliquid_names, ib_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, exchange, hyperliquid_names, ib_names, machine, oanda_names, okx_names, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
@@ -83,6 +83,9 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("oandapyV20|v20|tpqoa|oanda_candles") + r"|fx(?:trade|practice)\.oanda\.com", Usual("EUR_USD", "EUR_USD,GBP_USD", "M15", "1000", 10_000.0, False, "UTC", 1.0, 50.0)),
            (imports("hyperliquid") + r"|api\.hyperliquid", Usual("BTC", "BTC,ETH", "15m", "0.01", 10_000.0, False)),
            (imports("okx|okex") + r"|okx\.com/api", Usual("BTC-USDT-SWAP", "BTC-USDT-SWAP,ETH-USDT-SWAP", "15m", "1", 10_000.0, True)),
+           (imports("bitmex|bitmex_websocket") + r"|bitmex\.com", Usual("XBTUSD", "XBTUSD,ETHUSD", "1h", "100", 10_000.0, False)),
+           (imports("kucoin|kucoin_futures") + r"|api\.kucoin\.com", Usual("BTC-USDT", "BTC-USDT,ETH-USDT", "15min", "0.01", 10_000.0, True)),
+           (imports("krakenex|pykrakenapi") + r"|api\.kraken\.com", Usual("XXBTZUSD", "XXBTZUSD,XETHZUSD", "15", "0.01", 10_000.0, True)),
            (imports("pybit|bybit") + r"|api\.bybit\.com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15", "0.01", 10_000.0, False)),
            (imports("binance") + r"|binance\.(com|us|vision)", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)))
 # a name an own function of the program hands to os.getenv: self._get_env("BYBIT_API_KEY")
@@ -195,7 +198,7 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names)] + [ADDRESSES[0].rest], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names)] + [ADDRESSES[0].rest], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -222,7 +225,8 @@ def quick_times() -> None:
 
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
-                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex"}
+                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
+                                         "pykrakenapi"}
 
     def __init__(self):
         text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
@@ -260,7 +264,7 @@ class Run(host.Run):
         if fine:
             self.clock.last = a.last_seconds
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names):
             out |= client.modules(a, self.clock.ask)
         return out
 

@@ -38,7 +38,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import exchange as ex, hyperliquid_names, oanda_names, okx_names  # noqa: E402
+from quantrolean_shims import exchange as ex, coin_names, hyperliquid_names, oanda_names, okx_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -596,7 +596,78 @@ async def main():
         await asyncio.sleep(1)
 asyncio.run(main())
 """
-PROGRAMS = {"python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+BITMEX = """import bitmex, time
+""" + AVERAGES + """
+client = bitmex.bitmex(test=False, api_key='k', api_secret='s')
+while True:
+    rows = client.Trade.Trade_getBucketed(symbol='XBTUSD', binSize='1h', count=30, reverse=True).result()[0]
+    want = want_of([r['close'] for r in reversed(rows)])
+    if want != side:
+        have = sum(p['currentQty'] for p in client.Position.Position_get(filter='{"symbol": "XBTUSD"}').result()[0])
+        if have:
+            client.Order.Order_new(symbol='XBTUSD', ordType='Market', orderQty=-have).result()
+        price = client.Instrument.Instrument_get(symbol='XBTUSD').result()[0][0]['lastPrice']
+        said = client.Order.Order_new(symbol='XBTUSD', side='Buy' if want > 0 else 'Sell', orderQty=round(price), ordType='Market').result()[0]
+        if said['ordStatus'] == 'Filled':
+            side = want
+    time.sleep(60)
+"""
+BITMEX_STREAM = """import json, requests, websocket
+""" + AVERAGES + """
+URL = 'https://www.bitmex.com/api/v1/'
+closes = [r['close'] for r in requests.get(URL + 'trade/bucketed', params={'binSize': '1h', 'symbol': 'XBTUSD', 'count': 30, 'reverse': 'true'}).json()][::-1]
+def act():
+    global side
+    want = want_of(closes)
+    if want != side:
+        if side:
+            requests.post(URL + 'order', json={'symbol': 'XBTUSD', 'ordType': 'Market', 'execInst': 'Close'})
+        price = requests.get(URL + 'instrument?symbol=XBTUSD').json()[0]['lastPrice']
+        requests.post(URL + 'order', data={'symbol': 'XBTUSD', 'orderQty': want * round(price), 'ordType': 'Market'})
+        side = want
+def on_message(ws, message):
+    said = json.loads(message)
+    if said.get('table') == 'tradeBin1h':
+        closes.extend(r['close'] for r in said['data'])
+        act()
+def on_open(ws):
+    act()
+    ws.send(json.dumps({'op': 'subscribe', 'args': ['tradeBin1h:XBTUSD']}))
+websocket.WebSocketApp('wss://ws.bitmex.com/realtime', on_message=on_message, on_open=on_open).run_forever()
+"""
+KUCOIN = """import time
+from kucoin.client import Market, Trade, User
+""" + AVERAGES + """
+market, trade, user = Market(url='https://api.kucoin.com'), Trade(key='k', secret='s', passphrase='p'), User(key='k', secret='s', passphrase='p')
+while True:
+    want = max(want_of([float(r[2]) for r in market.get_kline('BTC-USDT', '1hour')[1:31]][::-1]), 0)
+    if want != side:
+        if want:
+            trade.create_market_order('BTC-USDT', 'buy', size='1')
+        else:
+            trade.create_market_order('BTC-USDT', 'sell', size=user.get_account_list(currency='BTC', account_type='trade')[0]['available'])
+        side = want
+    time.sleep(60)
+"""
+KRAKEN = """import krakenex, time
+""" + AVERAGES + """
+k = krakenex.API()
+k.load_key('kraken.key')
+def order(way, volume):
+    said = k.query_private('AddOrder', {'pair': 'XXBTZUSD', 'type': way, 'ordertype': 'market', 'volume': str(volume), 'leverage': '5'})
+    if said['error']:
+        raise SystemExit(str(said))
+while True:
+    rows = k.query_public('OHLC', {'pair': 'XXBTZUSD', 'interval': 60})['result']['XXBTZUSD']
+    want = want_of([float(r[4]) for r in rows[-31:-1]])
+    if want != side:
+        for p in k.query_private('OpenPositions')['result'].values():
+            order('sell' if p['type'] == 'buy' else 'buy', p['vol'])
+        order('buy' if want > 0 else 'sell', 1)
+        side = want
+    time.sleep(60)
+"""
+PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "nothing": NOTHING}
@@ -618,6 +689,10 @@ def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):
 def orders():
     """single orders on made-up minutes"""
     flat = (100, 100, 100, 100)
+    a, t = account([flat] * 3)
+    a.available = {"AAPL", "BTCUSD", "DOTUSD", "ETHUSD", "EURUSD"}
+    names = {"XBTUSD": "BTCUSD", "XXBTZUSD": "BTCUSD", "XBTUSDTM": "BTCUSD", "XBTU25": "BTCUSD", "BTC-USDT-SWAP": "BTCUSD", "BTCTUSD": "BTCUSD", "DOTUSD": "DOTUSD", "ETH/USDT:USDT": "ETHUSD", "ETHUSDM": "ETHUSD", "EUR_USD": "EURUSD", "AAPL": "AAPL"}
+    check("the market behind each spelling", {k: a._find(k) for k in names} == names, str({k: a._find(k) for k in names}))
     a, t = account([flat, (100, 101, 97, 98), (98, 99, 95, 96), flat])
     limit, beyond = a.order("BTCUSD", 1, 1, "limit", price=98.0), a.order("BTCUSD", 1, 1, "limit", price=94.0)
     a.advance(t + 180)
@@ -677,6 +752,7 @@ def orders():
     oanda()
     hyper()
     okx()
+    coins()
 
 
 def oanda():
@@ -792,6 +868,61 @@ def okx():
     check("money buys coins on the spot market", held == {"USDT": "750", "BTC": "2.5"} and left == {"USDT": "900", "BTC": "1"}, f"{held} {left}")
 
 
+def coins():
+    """BitMEX, KuCoin and Kraken: single orders"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    a, t = account([flat, flat, (100, 101, 97, 98), (98, 99, 95, 96), flat, flat])
+    given = coin_names.modules(a, lambda *x: a.now)
+    c = given["bitmex"].bitmex(test=True)
+    said = c.Order.Order_new(symbol="XBTUSD", orderQty=300, ordType="Market").result()[0]
+    c.Order.Order_new(symbol="XBTUSD", ordType="Stop", stopPx=96.5, execInst="Close,LastPrice", side="Sell").result()
+    p, waiting = c.Position.Position_get().result()[0][0], c.Order.Order_getOrders(filter='{"open": true}').result()[0]
+    check("BitMEX counts in dollars", (said["ordStatus"], said["avgPx"], p["currentQty"], p["avgEntryPrice"]) == ("Filled", 100.0, 300, 100.0) and a.held(a.market("BTCUSD")) == 3.0 and [(w["ordType"], w["stopPx"], w["side"]) for w in waiting] == [("Stop", 96.5, "Sell")],
+          f"{said} {p} {waiting}")
+    a.advance(t + 240)
+    check("BitMEX's closing stop", [(round(q, 9), px) for _, _, q, px, _ in a.fills] == [(3.0, 100.0), (-3.0, 96.5)] and not a.waiting, str(a.fills))
+    rows = c.Trade.Trade_getBucketed(symbol="XBTUSD", binSize="1m", count=3, reverse=True).result()[0]
+    check("BitMEX stamps a candle with its end", [(r["timestamp"].timestamp() - t, r["close"]) for r in rows] == [(240.0, 96.0), (180.0, 98.0), (120.0, 100.0)], str(rows[:1]))
+    try:
+        c.Order.Order_new(symbol="XBTUSD", orderQty=100, ordType="Market", execInst="ReduceOnly").result()
+        check("nothing to reduce", False)
+    except given["bravado.exception"].HTTPBadRequest as e:
+        check("nothing to reduce", e.status_code == 400 and "message" in e.swagger_result["error"], str(e))
+
+    a, t = account([flat, flat, (100, 106, 99, 105), flat], spot=True, cash=1000.0)
+    given = coin_names.modules(a, lambda *x: a.now)
+    trade, user = given["kucoin.client"].Trade("k", "s", "p"), given["kucoin.client"].User("k", "s", "p")
+    said = trade.create_market_order("BTC-USDT", "buy", funds="250")
+    held = {x["currency"]: x["available"] for x in user.get_account_list()}
+    aim = trade.create_limit_order("BTC-USDT", "sell", "1.5", "104")["orderId"]
+    open_one = trade.get_order_details(aim)["isActive"]
+    a.advance(t + 240)
+    check("KuCoin's funds and limit order", trade.get_order_details(said["orderId"])["dealSize"] == "2.5" and held == {"USDT": "750", "BTC": "2.5"} and open_one and trade.get_order_details(aim)["dealFunds"] == "156" and
+          user.get_account_list("BTC")[0]["balance"] == "1" and user.get_account_list("ETH")[0]["available"] == "0", f"{held} {trade.get_order_details(aim)}")
+    try:
+        trade.create_market_order("BTC-USDT", "buy", size="1000")
+        check("KuCoin refuses what the money does not pay", False)
+    except given["kucoin.exceptions"].KucoinAPIException as e:
+        check("KuCoin refuses what the money does not pay", e.message == "Balance insufficient!", str(e))
+    a, t = account([flat, flat, (100, 101, 97, 98), flat])
+    trade = coin_names.modules(a, lambda *x: a.now)["kucoin_futures.client"].Trade("k", "s", "p")
+    trade.create_market_order("XBTUSDTM", "buy", "10", size=2000)
+    trade.create_market_order("XBTUSDTM", "sell", "10", size=2000, stop="down", stopPrice="98.5", stopPriceType="TP", reduceOnly=True)
+    p = trade.get_position_details("XBTUSDTM")
+    a.advance(t + 240)
+    check("KuCoin's futures in contracts", (p["currentQty"], p["avgEntryPrice"]) == (2000, 100.0) and [(round(q, 9), px) for _, _, q, px, _ in a.fills] == [(2.0, 100.0), (-2.0, 98.5)], f"{p} {a.fills}")
+
+    a, t = account([flat, flat, (100, 106, 99, 105), flat])
+    k = coin_names.modules(a, lambda *x: a.now)["krakenex"].API()
+    said = k.query_private("AddOrder", {"pair": "XBTUSD", "type": "buy", "ordertype": "market", "volume": "2", "leverage": "3", "close[ordertype]": "take-profit", "close[price]": "+5%"})
+    p, waiting = list(k.query_private("OpenPositions")["result"].values()), list(k.query_private("OpenOrders")["result"]["open"].values())
+    a.advance(t + 240)
+    check("Kraken's closing order behind an entry", said["error"] == [] and [(x["type"], x["vol"], x["pair"]) for x in p] == [("buy", "2", "XXBTZUSD")] and [x["descr"]["ordertype"] for x in waiting] == ["take-profit"] and (a.fills[-1][2], round(a.fills[-1][3], 9)) == (-2.0, 105.0),
+          f"{said} {p} {waiting} {a.fills}")
+    no = k.query_private("CancelOrder", {"txid": "7"}), k.query_public("Ticker", {"pair": "XBTUSD"})
+    check("Kraken's words and names", no[0]["error"] == ["EOrder:Unknown order"] and list(no[1]["result"]) == ["XXBTZUSD"] and no[1]["result"]["XXBTZUSD"]["c"][0] == "100", str(no))
+
+
 def run(job):
     folder, bars, name, text = job
     d = folder / name.replace(" ", "_")
@@ -828,12 +959,13 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
-        want, many = (bought, 1) if won else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (bought, 1) if won else (bought, 1) if name == "kucoin-python" else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
         near = 120 if name == "ibapi" else 0        # its answers and its fills come a minute later each
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
         gross = 10000 * float(np.prod([b[4] / b[3] for b in want])) - 10000 if won else sum((b[4] - b[3]) * b[2] * many for b in want)
-        check(f"{name}: {len(want)} trades", same and (near or abs(r["net"] - gross) < 1e-3), f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]}")
+        fine = sum(abs(b[4] - b[3]) for b in want) * 0.01 if "bitmex" in name else 1e-3       # whole dollars, not whole coins
+        check(f"{name}: {len(want)} trades", same and (near or abs(r["net"] - gross) < fine), f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]}")
     r = got["ccxt"]["results"][0]
     t = m["BTCUSD"]
     pos, cash = np.zeros(len(t["time"])), np.zeros(len(t["time"]))

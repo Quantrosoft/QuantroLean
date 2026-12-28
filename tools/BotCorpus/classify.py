@@ -97,7 +97,7 @@ RULES = {
                   ("library", rx(r"^(class|def)\s+\w+"))],
     },
     "exchange_py": {     # a live program around the client of an exchange or a broker: prices, orders and a start of its own
-        "bot": [rx(r"^\s*(from\s+|import\s[\w ,.]*\b)(ccxt|ccxtpro|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi|pyupbit|pybithumb|pybit|oandapyV20|v20|tpqoa|oanda_candles|hyperliquid|okx|okex)\b|\b(binance\.(com|us|vision)|alpaca\.markets|api\.bybit\.com|api.hyperliquid.xyz|okx.com/api|fx(trade|practice)\.oanda\.com)"),
+        "bot": [rx(r"^\s*(from\s+|import\s[\w ,.]*\b)(ccxt|ccxtpro|binance|alpaca|alpaca_trade_api|ib_insync|ib_async|ibapi|pyupbit|pybithumb|pybit|oandapyV20|v20|tpqoa|oanda_candles|hyperliquid|okx|okex|bitmex|bitmex_websocket|kucoin|kucoin_futures|krakenex|pykrakenapi)\b|\b(binance\.(com|us|vision)|alpaca\.markets|api\.bybit\.com|api.hyperliquid.xyz|okx.com/api|bitmex.com/api|api.kucoin.com|api.kraken.com|fx(trade|practice)\.oanda\.com)"),
                 rx(r"(?i)\b(create|place|submit|new|send|futures_create)_?(\w+_)?(order|orders|oco|bracket)(_\w+)?\s*\(|\border_(market|limit|oco)\w*\s*\(|/orders?\b|\b(buy|sell)_(market|limit)_order\s*\(|\b(OrderCreate|market_open|bulk_orders)\s*\("),
                 rx(r"(?i)ohlcv|klines?\b|get_(latest_)?(bars?|barset)\b|get_(stock|crypto)_(latest_)?(bars?|quote|trade)|reqHistoricalData|reqMktData|reqRealTimeBars|fetch_tickers?\b|get_symbol_ticker"
                    r"|ticker/price|get_(latest|last)_(trade|quote)|\bget_current_price\s*\(|\bget_tickers\s*\(|latest_information_for_symbol|subscribe_(bars|quotes|trades)|historical_data\w*\s*\(|watch_(ticker|trades|order_book)"
