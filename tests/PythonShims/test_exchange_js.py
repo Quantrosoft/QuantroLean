@@ -428,9 +428,148 @@ async function main() {      // one look; the position is in the stores alone
 setInterval(main, 60_000);
 main();
 """}
+# A bot of NestJS: a container makes its services from what their decorators say; its position is a row of TypeORM, its orders go over a command
+NEST = {
+    "package.json": json.dumps({"name": "bot", "scripts": {"start": "nest start"}}),
+    ".env.example": "API_KEY=\nSYMBOL=BTC/USDT\nSIZE=1\nPORT=3000\n",
+    "src/config.ts": """import { registerAs } from '@nestjs/config';
+export default registerAs('market', () => ({ symbol: process.env.SYMBOL, size: Number(process.env.SIZE), fast: 5 }));
+""",
+    "src/position.entity.ts": """import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, ManyToOne, OneToMany, JoinColumn } from 'typeorm';
+export enum Side { Long = 'long', Short = 'short' }
+@Entity('accounts')
+export class Account {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Column({ unique: true }) name: string;
+  @OneToMany(() => Position, (p) => p.account) positions: Position[];
+}
+@Entity({ name: 'positions' })
+export class Position {
+  @PrimaryGeneratedColumn()
+  id: number;
+  @Column({ type: 'enum', enum: Side })
+  side: Side;
+  @Column('decimal', { precision: 18, scale: 8 }) price: string;
+  @Column({ default: true }) open: boolean;
+  @CreateDateColumn() createdAt: Date;
+  @ManyToOne(() => Account, (a) => a.positions, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'account_id' })
+  account: Account;
+}
+""",
+    "src/exchange.service.ts": """import { Injectable, Logger, OnModuleInit, Inject, forwardRef } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import * as ccxt from 'ccxt';
+import { BotService } from './bot.service';
+export interface Candle { close: number }
+@Injectable()
+export class ExchangeService implements OnModuleInit {
+  private readonly logger = new Logger(ExchangeService.name);
+  private client: ccxt.binanceusdm;
+  private readonly symbol: string = this.config.get('market.symbol'); // read before the body of the constructor
+  constructor(private readonly config: ConfigService, @Inject(forwardRef(() => BotService)) private readonly bot: BotService, @Inject('FACTOR') private readonly factor: number) {}
+  async onModuleInit(): Promise<void> {
+    this.client = new ccxt.binanceusdm({ apiKey: this.config.get<string>('API_KEY') });
+    await this.client.loadMarkets();
+    this.logger.log(`ready ${this.bot.name}`);
+  }
+  async closes(): Promise<Candle[]> { return (await this.client.fetchOHLCV(this.symbol, '1h', undefined, 30)).slice(0, -1).map(r => ({ close: r[4] as number })); }
+  order(side: 'buy' | 'sell', n: number) { return this.client.createOrder(this.symbol, 'market', side, n * this.config.get<number>('market.size') * this.factor); }
+}
+""",
+    "src/order.command.ts": """import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
+import { ExchangeService } from './exchange.service';
+export class OrderCommand { constructor(public readonly side: 'buy' | 'sell', public readonly n: number) {} }
+@CommandHandler(OrderCommand)
+export class OrderHandler implements ICommandHandler<OrderCommand> {
+  constructor(private readonly exchange: ExchangeService) {}
+  async execute(command: OrderCommand): Promise<void> { await this.exchange.order(command.side, command.n); }
+}
+""",
+    "src/bot.service.ts": """import { Injectable, OnApplicationBootstrap, Inject, forwardRef } from '@nestjs/common';
+import { Cron, CronExpression, Interval } from '@nestjs/schedule';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
+import { CommandBus } from '@nestjs/cqrs';
+import { Repository } from 'typeorm';
+import { OrderCommand } from './order.command';
+import { Account, Position, Side } from './position.entity';
+import type { Candle } from './exchange.service';
+import { ExchangeService } from './exchange.service';
+export interface Told { full?: boolean }
+const mean = (x: number[]): number => x.reduce((a, b) => a + b, 0) / x.length;
+@Injectable()
+export class BotService implements OnApplicationBootstrap {
+  readonly name = 'crossing';
+  private looks = 0; private told = 0;
+  constructor(
+    @InjectRepository(Position) private readonly positions: Repository<Position>,
+    @InjectRepository(Account) private accounts: Repository<Account>,
+    @Inject(forwardRef(() => ExchangeService)) private readonly exchange: ExchangeService,
+    private readonly events: EventEmitter2, private readonly commands: CommandBus,
+  ) {}
+  async onApplicationBootstrap() { await this.accounts.save(this.accounts.create({ name: 'one' })); await this.step(); }
+  @Cron(CronExpression.EVERY_MINUTE, { name: 'count' })
+  count(): void { this.looks++; }
+  @OnEvent('turned') turned(side: Side) { this.told++; }
+  @Interval(60_000)
+  async step() {
+    const rows: Candle[] = await this.exchange.closes();
+    const c = rows.map(r => r.close), want = mean(c.slice(-5)) > mean(c.slice(-20)) ? Side.Long : Side.Short;
+    const account = await this.accounts.findOneBy({ name: 'one' });
+    const open = await this.positions.findOne({ where: { open: true, account: { id: account!.id } }, order: { createdAt: 'DESC' }, relations: ['account'] });
+    if (open?.side === want) return;
+    await this.commands.execute(new OrderCommand(want === Side.Long ? 'buy' : 'sell', open ? 2 : 1));
+    if (open) { if (open.account.name !== 'one' || typeof open.price !== 'string') throw new Error('its account'); open.open = false; await this.positions.save(open); }
+    await this.positions.save(this.positions.create({ side: want, price: String(c[c.length - 1]), account }));
+    this.events.emit('turned', want);
+    const n = await this.positions.createQueryBuilder('p').leftJoinAndSelect('p.account', 'a').where('p.open = :open', { open: true }).andWhere('a.name = :name', { name: 'one' }).getCount();
+    if (n !== 1 || (await this.positions.count()) !== this.told || (this.told > 1 && this.looks < 2)) throw new Error(`one open position, not ${n}; ${this.told}; ${this.looks}`);
+  }
+}
+""",
+    "src/bot.controller.ts": """import { Controller, Get, Param, Query } from '@nestjs/common';
+import { BotService, Told } from './bot.service';
+@Controller('bot')
+export class BotController {
+  constructor(private bot: BotService) {}
+  @Get(':id/status') status(@Param('id') id: string, @Query() q: Told) { return { id, name: this.bot.name }; }
+}
+""",
+    "src/app.module.ts": """import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { CqrsModule } from '@nestjs/cqrs';
+import market from './config';
+import { Account, Position } from './position.entity';
+import { BotService } from './bot.service';
+import { BotController } from './bot.controller';
+import { ExchangeService } from './exchange.service';
+import { OrderHandler } from './order.command';
+@Module({
+  imports: [ConfigModule.forRoot({ isGlobal: true, load: [market] }), ScheduleModule.forRoot(), CqrsModule, EventEmitterModule.forRoot(),
+    TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ type: 'postgres', url: c.get('DATABASE_URL') }) }), TypeOrmModule.forFeature([Account, Position])],
+  providers: [BotService, ExchangeService, OrderHandler, { provide: 'FACTOR', useFactory: async () => 1 }],
+  controllers: [BotController],
+})
+export class AppModule {}
+""",
+    "src/index.ts": """import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import { AppModule } from './app.module';
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+  await app.listen(process.env.PORT ?? 3000);
+}
+bootstrap();
+"""}
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "walls": WALLS, "nothing": NOTHING}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
 ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
 
 

@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -96,10 +97,10 @@ CLIENTS = ((package("ccxt(?:[.]pro|pro)?"), SPOT),
 ENV = re.compile(r"""(?:process|import[.]meta|Deno)[.]env(?:[.](?:get[(]\s*["'])?|\[\s*["'])([A-Za-z_]\w*)(?:["']\s*[\])])?!?(\s*(?:\|\||\?\?)\s*(?!undefined|null|["']["']|\s))?"""
                  r"""|\b(?:config(?:Service)?|env|nconf)[.](?:get|getOrThrow|require\w*)(?:<\w+>)?[(]\s*["']([A-Z][A-Z0-9_]+)["']\s*(,)?""")
 SHAPED = re.compile(r"(?m)^\s*([A-Z][A-Z0-9_]{2,})\s*:\s*(?:z|[jJ]oi|yup|str|num|bool)\s*[.(](?=(.*))")       # a schema of the environment
-READER = re.compile(r"""\b\w*[eE]nv\w*[(]\s*["']([A-Z][A-Z0-9_]{2,})["']\s*(,?)""")       # a function of its own around it
+READER = re.compile(r"""\b(?:\w*[eE]nv\w*|[cC]onfig\w*[.]get(?:OrThrow)?(?:<[^<>()]*>)?)[(]\s*["']([A-Z][A-Z0-9_]{2,})["']\s*(,?)""")       # a function of its own around it
 ANY_ENV = re.compile(r"process[.]env\[\s*[a-z_$][\w$.]*\s*\]")
 PICKED = re.compile(r"(?:const|let|var)\s*\{([^}]*)\}\s*=\s*process[.]env\b")
-TIMES = ((r"REDIS\w*_(?:URL|URI)$", "redis://localhost:6379"), (r"MONGO\w*_(?:URL|URI)$|^MONGO(?:_?URI|_?URL|_?DB_?UR[IL])$", "mongodb://localhost:27017/demo"), (r"(?:DATABASE|POSTGRES\w*|PG|DB|SQL)_\w*(?:URL|URI|DSN)$", "postgres://demo:demo@localhost:5432/demo"),
+TIMES = ((r"REDIS\w*_(?:URL|URI)$", "redis://localhost:6379"), (r"MONGO\w*_(?:URL|URI)$|^MONGO(?:_?URI|_?URL|_?DB_?UR[IL])$", "mongodb://localhost:27017/demo"), (r"(?:DATABASE|POSTGRES\w*|PG|DB|SQL)_\w*(?:URL|URI|DSN)$", "postgresql://demo:demo@localhost:5432/demo"),
          (r"(?:WS|WSS|WEBSOCKET)_?(?:BASE_?)?(?:URL|URI|ENDPOINT)$", "wss://localhost"), (r"(?:URL|URI|ORIGIN|ENDPOINT)$", "http://localhost:3000"), (r"HOST(?:NAME)?$", "localhost"), (r"EMAILS?$", "demo@example.com"), (r"(?:_|^)(?:DIR|DIRECTORY|FOLDER)$", "logs"),
          (r"_(?:MS|MILLIS\w*)$", "60000"), (r"_(?:S|SECS?|SECONDS)$", "60"), (r"_(?:MINS?|MINUTES)$", "15"), (r"_HOURS?$", "4"), (r"_DAYS?$", "5"), (r"(?:PCT|PERCENT\w*)$", "1"),
          (r"(?:POLL|CHECK|LOOP|TICK|REFRESH|SCAN|UPDATE)\w*INTERVAL$", "60000"), (r"^PORT$", "3000"), (r"^NODE_ENV$", "production"), (r"CRON", "*/5 * * * *"))
@@ -267,7 +268,7 @@ class Run(live.Run):
                     env[m[1]] = held(m[1], value.lower()) or (self.live_is if re.fullmatch(MODE, m[1], re.I) and re.fullmatch(WORDS, value, re.I) else value)
         asked = [(m[0] or m[2], bool(m[1] or m[3])) for t in self.sources.values() for m in ENV.findall(t)]
         asked += [(n.split(":")[0].split("=")[0].strip(), "=" in n) for t in self.sources.values() for body in PICKED.findall(t) for n in body.split(",") if n.strip()]
-        asked += [(n, bool(more)) for t in self.sources.values() if "env" in t for n, more in READER.findall(t) + [(n, "default" in line) for n, line in SHAPED.findall(t)]]
+        asked += [(n, bool(more)) for t in self.sources.values() if "env" in t or "onfig" in t for n, more in READER.findall(t) + [(n, "default" in line) for n, line in SHAPED.findall(t)]]
         asked += [(n, False) for t in self.sources.values() if ANY_ENV.search(t) for n in re.findall(r"[\"']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[\"']", t)]      # a list of names, each asked in a loop
         asked += [(n, False) for p in given for n in re.findall(r"(?m)^\s*(?:export\s+)?([A-Z]\w+)\s*=", Path(self.files[p]).read_text(encoding="utf-8", errors="replace"))]
         for t in self.sources.values():      # a setting whose text is taken apart at once cannot be missing
@@ -292,6 +293,11 @@ class Run(live.Run):
             else:
                 continue
             filled.append(name)
+        for name, value in env.items():      # what signs a session has to be long, and the word of the example file is refused
+            if re.search(r"(JWT|SESSION|COOKIE|AUTH|APP|REFRESH|ACCESS).*(SECRET|SIGN)|JWT.*KEY", name) and not re.search(r"API", name) and (len(value) < 32 or re.search(r"replace|change|your|generat|example|placeholder", value, re.I)):
+                env[name] = hashlib.sha256(name.encode()).hexdigest()
+            elif re.search(r"ENCR|CIPHER", name) and re.search(r"KEY|SECRET", name) and re.search(r"replace|change|your|generat|example|placeholder", value, re.I):
+                env[name] = "0123456789abcdef" * 4
         self.out["environment"] = sorted(set(filled))
         return env
 

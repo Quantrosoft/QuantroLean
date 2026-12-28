@@ -204,14 +204,17 @@ function source(name) {
   let text = fs.readFileSync(job.files[name], 'utf8').replace(/^\uFEFF/, '').replace(/^#!.*/, '');
   const typed = /\.[mc]?tsx?$/.test(name) || /\.(ts|tsx)\.(example|sample)$/.test(name);
   if (typed) {
+    const full = /@[A-Za-z_$]/.test(text) && /["'](?:@nestjs\/|nest-commander|typedi|tsyringe|inversify|typeorm)/.test(text), late = /constructor\s*\([^{;]*?\b(?:private|public|protected|readonly)\s/.test(text) && /^[ \t]*(?:[\w#$]+[ \t]+)*[\w#$]+[ \t]*[?!]?(?::[^=\n]*)?=[^\n]*\bthis\./m.test(text);
+    if (full || late || /^\s*@\w/m.test(text)) { const plain = text; text = host.world.decorated(text, !full); try { nodeModule.stripTypeScriptTypes(text, { mode: 'transform' }); } catch { text = plain; } }      // [INJECTION]
     text = nodeModule.stripTypeScriptTypes(text.replace(/^(\s*)import\s+(\w+)\s*=\s*require\(/gm, '$1const $2 = require(').replace(/^export\s*=\s*/gm, 'module.exports = '), { mode: 'transform' });
     text = text.replace(/\n\/\/# sourceMappingURL=.*$/, '');
     if (/^\s*@\w/m.test(text)) for (let k = 0; k < 6 && /(^[ \t]*|[(,]\s*)@[A-Za-z_$]/m.test(text); k++) text = undecorated(text);
   }
+  text = text.replace(/^export\s+(?!default\b|type\b)([\w$]+)\s*(?:,\s*[{]([^{}]*)[}])?\s+from(?=\s*["'])/gm, (all, one, more) => `export { default as ${one}${more ? ', ' + more : ''} } from`);      // `export X from` of Babel
   const module = !/\.(cjs|cts)$/.test(name) && (/^\s*(?:import\s*(?:[\w${*"']|\/\*)|export\s+(?:default|const|let|var|function|async|class|\{|\*)|export\{)/m.test(text) || /\.mjs$/.test(name));
   if (typed && module) text = text.replace(/^([ \t]*import\s+)([\s\S]*?)(\s+from\s+["'][^"']+["'])/gm, (all, a, names, b) => {      // an import whose name nobody uses was a type
     if (/^type\b/.test(names)) return '';
-    const rest = text.replace(all, ''), used = n => new RegExp(`(?<![\\w$]|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest);
+    const rest = text.replace(all, ''), used = n => new RegExp(`(?<![\\w$"']|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$"'])`).test(rest);
     const one = names.match(/^([\w$]+)?\s*,?\s*(?:\{([\s\S]*)\})?$/);
     if (!one) return all;
     const list = (one[2] || '').split(',').map(x => x.trim()).filter(x => x && !/^type\s/.test(x) && used(x.split(/\s+as\s+/).pop()));
@@ -220,7 +223,7 @@ function source(name) {
   });
   if (typed && module) text = text.replace(/^([ \t]*export\s*)\{([^{}]*)\}(?!\s*from)/gm, (all, a, names) => {      // a type of the file that is exported by name went with the types
     const rest = text.replace(all, '');
-    return a + '{' + names.split(',').filter(x => { const n = x.trim().split(/\s+as\s+/)[0]; return n && (n === 'default' || new RegExp(`(?<![\\w$]|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest)); }).join(',') + '}';
+    return a + '{' + names.split(',').filter(x => { const n = x.trim().split(/\s+as\s+/)[0]; return n && (n === 'default' || new RegExp(`(?<![\\w$"']|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$"'])`).test(rest)); }).join(',') + '}';
   });
   return sources[name] = { text: job.live ? text : text, module };
 }
@@ -245,8 +248,10 @@ function load(what, from) {      // what require gives
   if (file && !TELLS.test(stem) || TRADES.test(stem)) throw new MissingModule(what);
   return host.world.silence(plain);
 }
+function compiled(name, make) { try { return make(); } catch (e) { if (e && e.name === 'SyntaxError' && !String(e.message).includes(name)) e.message += ` in ${name}`; throw e; } }
 function run(name) {
   if (loaded[name]) return loaded[name].exports;
+  if (/[.](?:png|jpe?g|gif|svg|ico|webp|css|scss|less|woff2?|ttf|mp3|wav)$/i.test(name)) return (loaded[name] = { exports: '/' + name }).exports;      // a picture is its address
   if (/\.json(\.\w+)?$/.test(name)) { loaded[name] = { exports: host.world.settingsFile(name, host.parse(fs.readFileSync(job.files[name], 'utf8').replace(/^\uFEFF/, ''))) }; return loaded[name].exports; }
   const s = source(name);
   if (s.module) {
@@ -256,7 +261,7 @@ function run(name) {
     return m.namespace;
   }
   const m = loaded[name] = { exports: vm.runInContext('({})', host.context), id: name, filename: FOLDER + name, children: [], loaded: false, paths: [] };
-  const f = vm.runInContext(`(function (exports, require, module, __filename, __dirname) {${s.text}\n})`, host.context, { filename: FOLDER + name, importModuleDynamically: what => dynamic(what, name) });
+  const f = compiled(name, () => vm.runInContext(`(function (exports, require, module, __filename, __dirname) {${s.text}\n})`, host.context, { filename: FOLDER + name, importModuleDynamically: what => dynamic(what, name) }));
   const require = host.world.requirer(what => load(what, name), what => FOLDER + (resolve(what, name) || what), m, host.main);
   if (!host.main) { host.main = m; require.main = m; }
   try { f.call(m.exports, m.exports, require, m, FOLDER + name, path.dirname(FOLDER + name)); } catch (e) { delete loaded[name]; throw e; }
@@ -284,13 +289,13 @@ function build(name) {
   text = `${give('__filename', JSON.stringify(FOLDER + name))}${give('__dirname', JSON.stringify(path.dirname(FOLDER + name)))}${give('require', 'import.meta.require')}${give('module', '{exports: {}}')}` + text;
   text = text.replace(/(^|[;\n])(\s*)import\s*\*\s*as\s+([\w$]+)\s+from\s*(["'][^"']+["'])/g, (all, a, b, n, from) => { const what = from.slice(1, -1), to = /^[./]/.test(what) || !host.world.knows(what) ? resolve(what, name) : null; return to && !/\.json/.test(to) ? all : `${a}${b}import { __star as ${n} } from ${from}`; });       // all of a package
   if (wanted[name]) text += `\n;const __none = undefined; export { ${[...wanted[name]].map(n => `__none as ${n}`).join(', ')} };`;
-  const m = esm[name] = new vm.SourceTextModule(text, {
+  const m = esm[name] = compiled(name, () => new vm.SourceTextModule(text, {
     context: host.context, identifier: FOLDER + name, importModuleDynamically: what => dynamic(what, name),
     initializeImportMeta(meta) {
       meta.url = 'file://' + FOLDER + name; meta.filename = FOLDER + name; meta.dirname = meta.dir = path.dirname(FOLDER + name); meta.path = FOLDER + name; meta.file = path.basename(name); meta.env = host.world.env; meta.main = name === job.main;
       meta.require = host.world.requirer(what => load(what, name), what => what, null, null); meta.resolve = what => 'file://' + FOLDER + (resolve(what, name) || what);
     },
-  });
+  }));
   const asked = imports(s.text);
   m.linkRequests(m.moduleRequests.map(r => {
     const to = /^[./]/.test(r.specifier) || !host.world.knows(r.specifier.replace(/^node:/, '')) ? resolve(r.specifier, name) : null;
@@ -320,7 +325,7 @@ function fresh() {      // a new process: nothing of an earlier start is left bu
   host.parse = vm.runInContext('JSON.parse', host.context);
   const part = name => vm.runInContext(`(${fs.readFileSync(path.join(HERE, name), 'utf8').replace(/^[^]*?'use strict';/, '')}\n)`, host.context, { filename: name });
   host.world = part('live_world.js')(host);
-  for (const name of ['live_net.js', 'live_packages.js', 'live_data.js', 'live_web.js', 'live_clients.js']) part(name)(host, host.world);
+  for (const name of ['live_net.js', 'live_packages.js', 'live_data.js', 'live_web.js', 'live_clients.js', 'live_nest.js']) part(name)(host, host.world);
 }
 
 // [HOST-FUNCTION] what the host lends the context has the host's own Function behind it (x.constructor.constructor): it builds nothing. No socket opens.
@@ -342,8 +347,9 @@ process.on('uncaughtException', e => { if (!(e instanceof Exit)) { host.error(e,
         if (source(job.main).module) { const p = start(build(job.main)); p.then(undefined, e => { if (!(e instanceof Exit)) { host.error(e, 'main'); host.crashed = true; } }); } else run(job.main);
       } catch (e) {
         const gone = e && e.name === 'SyntaxError' && String(e.message).match(/requested module '([^']+)' does not provide an export named '([^']+)'/);
-        const at = gone && String(e.stack).match(/\/bot\/([^\n]+?):\d+/), from = at ? at[1] : gone && Object.keys(sources).find(n => (imports(sources[n].text)[gone[1]] || []).includes(gone[2])), to = from && resolve(gone[1], from);
-        if (to && gone[2] !== 'default' && round < 200 && !(wanted[to] && wanted[to].has(gone[2]))) { (wanted[to] ||= new Set()).add(gone[2]); continue; }       // a type under a value's name
+        const at = gone && String(e.stack).match(/\/bot\/([^\n]+?):\d+/), lacks = to => to && !(wanted[to] && wanted[to].has(gone[2])) && !new RegExp(`export\\s*(?:\\{[^}]*(?<![\\w$])${gone[2]}(?![\\w$])|(?:async\\s+)?(?:const|let|var|function[*]?|class)\\s+${gone[2]}(?![\\w$]))`).test(source(to).text);
+        const to = gone && gone[2] !== 'default' && round < 200 && [at && at[1], ...Object.keys(sources).filter(n => (imports(sources[n].text)[gone[1]] || []).includes(gone[2]))].map(n => n && resolve(gone[1], n)).find(lacks);
+        if (to) { (wanted[to] ||= new Set()).add(gone[2]); continue; }       // a type under a value's name
         if (!(e instanceof Exit)) { host.error(e, 'main'); host.crashed = true; }
       }
       break;

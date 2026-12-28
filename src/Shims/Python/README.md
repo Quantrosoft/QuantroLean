@@ -321,6 +321,11 @@ as above. `js/live.js` is its machine:
 - Its clock stands still while anything can run - promises, immediates, answers - and goes to the earliest timer then [LOOP].
 - `import` and `require` find the files of its repository (`--data`), names of tsconfig's paths and a workspace's own packages too; Node takes the types off TypeScript [MODULES], and
   decorators go with them [DECORATORS]. JSX is not read.
+- A program of NestJS (or typedi, tsyringe, inversify) is a set of classes whose decorators say what they need: `js/live_nest.js` reads the decorators
+  before they go, makes each service once and hands it to those that ask for it, runs what a module does when it comes up, then its plans (`@Cron`,
+  `@Interval`, `@Timeout`), its listeners, queues and commands, and gives its page to `js/live_web.js` [INJECTION]. The entities of TypeORM are rows in memory
+  with their relations and the query builder; a service nobody declares is quiet. A field that reads a property of its constructor is set after it, as
+  TypeScript does it.
 - Also there under their old names: `gdax` and `coinbase-pro` (public and signed-in client, stream, order book), `coinbase` (the wallet), `bitmex-node`,
   `bitmex-realtime-api` and `yahoo-finance2`; a stream speaks once a minute, for the prices are minutes.
 - A file the repository leaves out ends the program, unless its name says that it only tells people something (telegram, mail, log).
