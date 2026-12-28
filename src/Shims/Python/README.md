@@ -248,12 +248,13 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
 `ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, hyperliquid, okx,
-bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
+bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
 Kraken's, Coinbase's, Bitget's, BingX's, MEXC's, Gate's and Delta's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
 (`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
 (`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
-`hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `india_names.py`) are a thin layer over it:
+`hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `futu_names.py`,
+`robin_names.py`, `india_names.py`) are a thin layer over it:
 
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
@@ -272,6 +273,12 @@ settings files); instead of a terminal stands one account of all markets with mi
   one of its trade [STAND-INS]; the trades in the result carry the moment and the price of the market behind. An intraday position is closed at 15:20
   [SQUARE-OFF], what is bought for delivery is a holding from the next day on [HOLDINGS], an order for an option is refused [NO-OPTIONS]. An instrument list
   the program saved on another day lies on its disk; a login over the broker's page comes back with a token that opens nothing [WEB-LOGIN].
+- A program for Futu (futu, moomoo, futuquant) that names codes of Hong Kong or China and none of the US lives in Hong Kong's day: New York's 9:30 to 15:00 is 9:30
+  to 12:00 and 13:00 to 16:00 there [HONG-KONG-DAY], each code has one US share behind it and the Hang Seng Index the S&P 500 in points [STAND-INS]; every
+  other one trades US shares at their hours. A candle within the day carries the time of its end [END-OF-BAR]; an order ends with its session unless it is GTC
+  [DAY-ORDERS]; selling more than is held goes short; options are refused.
+- Robinhood's functions (robin_stocks) answer in text; an order is unconfirmed in its own answer and filled in what is asked afterwards; only what is held is sold
+  [HELD-SHARES]; lists of options are empty [NO-OPTIONS].
 - yfinance, pandas_datareader, pycoingecko, tvDatafeed, alpha_vantage and the addresses of Yahoo, CoinGecko and Alpha Vantage answer with the same prices.
 - BitMEX counts contracts in dollars [INVERSE]; Kraken's pairs go by all their names [PAIRS].
 - MEXC, Gate, KuCoin's futures and Delta count positions in contracts of a part of a coin [CONTRACTS]; an order of Bitget, BingX and MEXC that names the side

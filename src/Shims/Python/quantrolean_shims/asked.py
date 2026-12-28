@@ -58,13 +58,17 @@ class Asked:
         return next((v for rx, v in self.known if re.search(rx, str(name), re.I)), default)
 
     # ---- [ASKED-ANSWER]
-    def yes(self, prompt) -> str | None:
-        """the word the lines after the question compare the answer with"""
+    def lines(self, count) -> list:
+        """the program's lines from its question on"""
         f = sys._getframe(2)
         while f is not None and f.f_code.co_filename.endswith(("asked.py", "run_exchange_python.py", "commands.py")):
             f = f.f_back
-        for n in range(f.f_lineno, f.f_lineno + 6) if f is not None else ():
-            for word in WORD.findall(linecache.getline(f.f_code.co_filename, n)):
+        return [linecache.getline(f.f_code.co_filename, n) for n in range(f.f_lineno, f.f_lineno + count)] if f is not None else []
+
+    def yes(self, prompt) -> str | None:
+        """the word the lines after the question compare the answer with"""
+        for line in self.lines(6):
+            for word in WORD.findall(line):
                 if not NO.match(word.strip()):
                     return word
         return next((w for rx, w in ((r"\byes\b", "yes"), (r"\bsi\b", "si"), (r"\bja\b", "ja"), (r"\boui\b", "oui"), (r"\bs\s*/\s*n", "s"), (r"\bj\s*/\s*n", "j"), (r"\bo\s*/\s*n", "o")) if re.search(rx, prompt, re.I)), None)
@@ -79,7 +83,8 @@ class Asked:
         for rx, value in ((r"\bdate\b|yyyy", self.day), (r"\b(?:percent|percentage|risk)\b|%", "1"), (r"leverage", "5"), (r"\b(?:symbol|pair|ticker|coin|stock|crypto|instrument|market)\b", self.usual[0]),
                           (r"time_?frame|interval", self.usual[2]), (r"\b(?:usdt?|dollars?|eur|capital|budget|balance|invest\w*|money|cost)\b|\$", "1000"), (r"\b(?:quantity|qty|amount|volume|size|lots?|shares|how m\w+)\b", self.amount)):
             if re.search(rx, p, re.I) and not KEYS.search(p):
-                return value
+                number = re.search(r"\d+", str(value))
+                return number[0] if number and not re.fullmatch(r"[\d.]+", str(value)) and any(re.search(r"\bint\s*[(]\s*input", x) for x in self.lines(1)) else value     # HK.00700 is 00700 there
         return None
 
     # ---- [INI-FILES]

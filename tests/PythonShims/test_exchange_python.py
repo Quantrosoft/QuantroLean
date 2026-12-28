@@ -39,7 +39,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, hyperliquid_names, india_names, oanda_names, okx_names, venue_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, india_names, oanda_names, okx_names, robin_names, venue_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -77,6 +77,15 @@ def in_india(m):
     there = pd.to_datetime(m["time"], unit="s", utc=True).tz_convert("America/New_York").tz_localize(None)
     keep = np.asarray(there.hour * 60 + there.minute) < 570 + 375
     return {k: v[keep] for k, v in m.items()} | {"time": np.asarray((there - pd.Timedelta(hours=5, minutes=45)).astype("int64") // 10 ** (9 if there.dtype == "datetime64[ns]" else 0))[keep], "world": m["time"][keep]}
+
+
+def in_hong_kong(m):
+    """the first five and a half hours of New York's session at Hong Kong's, 9:30 to 12:00 and 13:00 to 16:00; the moments in the world"""
+    there = pd.to_datetime(m["time"], unit="s", utc=True).tz_convert("America/New_York").tz_localize(None)
+    since = np.asarray(there.hour * 60 + there.minute) - 570
+    keep = (since >= 0) & (since < 330)
+    day = np.asarray((there.normalize() - pd.Timestamp(0)).days)
+    return {k: v[keep] for k, v in m.items()} | {"time": (day * 86400 + 5400 + since * 60 + (since >= 150) * 3600)[keep], "world": m["time"][keep]}
 
 
 def crossing(m, hour, short=True, anchor=0):
@@ -1222,7 +1231,61 @@ socket.start()
 while True:
     time.sleep(3600)
 """
-PROGRAMS = {"coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
+FUTU = """from futu import *
+""" + AVERAGES + """
+code = 'HK.00700'
+quote, trade = OpenQuoteContext('127.0.0.1', 11111), OpenSecTradeContext(filter_trdmarket=TrdMarket.HK, host='127.0.0.1', port=11111, security_firm=SecurityFirm.FUTUSECURITIES)
+ret, said = trade.unlock_trade('123456')
+if ret == RET_OK:
+    ret, said = quote.subscribe([code], [SubType.K_60M], subscribe_push=False)
+while ret == RET_OK:
+    ret, rows = quote.get_cur_kline(code, 30, KLType.K_60M, AuType.QFQ)
+    want = want_of(list(rows['close'])[:-1])
+    if want != side:
+        ret, said = trade.place_order(price=0, qty=10 if side == 0 else 20, code=code, trd_side=TrdSide.BUY if want > 0 else TrdSide.SELL, order_type=OrderType.MARKET, trd_env=TrdEnv.SIMULATE)
+        side = want
+    time.sleep(60)
+raise SystemExit(said)
+"""
+MOOMOO = """import moomoo as ft
+""" + AVERAGES + """
+code, closed = 'US.AAPL', ''
+quote, trade = ft.OpenQuoteContext(host='127.0.0.1', port=11111), ft.OpenUSTradeContext(host='127.0.0.1', port=11111)
+class Bars(ft.CurKlineHandlerBase):
+    def on_recv_rsp(self, rsp_pb):
+        global side, closed
+        ret, row = super(Bars, self).on_recv_rsp(rsp_pb)
+        if ret != ft.RET_OK or row['time_key'][0] == closed:
+            return ret, row
+        closed = row['time_key'][0]
+        ret, rows, more = quote.request_history_kline(code, ktype=ft.KLType.K_60M, max_count=None)
+        want = want_of(list(rows['close'])[:-1])
+        ret, held = trade.position_list_query(code=code, trd_env=ft.TrdEnv.SIMULATE)
+        have = float(held['qty'].sum()) if len(held) else 0
+        if want * 10 != have:
+            ret, said = trade.place_order(price=float(row['close'][0]) * (1 + want * 0.05), qty=abs(want * 10 - have), code=code, trd_side=ft.TrdSide.BUY if want > 0 else ft.TrdSide.SELL, trd_env=ft.TrdEnv.SIMULATE)
+        return ft.RET_OK, row
+quote.set_handler(Bars())
+print(quote.subscribe(code, ft.SubType.K_60M))
+quote.start()
+"""
+ROBIN = """import os, time
+import robin_stocks.robinhood as r
+""" + AVERAGES + """
+r.login(os.environ['ROBINHOOD_USERNAME'], os.environ['ROBINHOOD_PASSWORD'], mfa_code='123456')
+while True:
+    want = want_of([float(x['close_price']) for x in r.stocks.get_stock_historicals('AAPL', interval='hour', span='month')[:-1]])
+    held = r.account.build_holdings()
+    said = {'id': ''}
+    if want > 0 and 'AAPL' not in held:
+        said = r.orders.order_buy_market('AAPL', 10)
+    elif want < 0 and 'AAPL' in held:
+        said = r.orders.order_sell_market('AAPL', float(held['AAPL']['quantity']))
+    if 'id' not in said:
+        raise RuntimeError(said)
+    time.sleep(60)
+"""
+PROGRAMS = {"futu": FUTU, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
@@ -1315,6 +1378,8 @@ def orders():
     coins()
     venues()
     coinbase()
+    futu()
+    robinhood()
     strangers()
     ended()
     india()
@@ -1608,6 +1673,81 @@ def coins():
     check("Kraken's words and names", no[0]["error"] == ["EOrder:Unknown order"] and list(no[1]["result"]) == ["XXBTZUSD"] and no[1]["result"]["XXBTZUSD"]["c"][0] == "100", str(no))
 
 
+def shares(rows, **k):
+    """an account on minutes of AAPL"""
+    a, t = account(rows, share=True, name="AAPL", **k)
+    a.available = {"AAPL"}
+    return a, t
+
+
+def futu():
+    """Futu's client: orders of a day, limits and stops, what an account and its lists say, the handlers' tables, a shortage and an option"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    a, t = shares([flat, (100, 101, 97, 98)] + [flat] * 400, cash=100000.0)
+    x = futu_names.modules(a, lambda *x: a.now)["futu"]
+    q, d = x.OpenQuoteContext(), x.OpenUSTradeContext()
+    ret, said = d.place_order(100.0, 10, "US.AAPL", x.TrdSide.BUY, trd_env=x.TrdEnv.SIMULATE)
+    key = said["order_id"][0]
+    seen = d.order_list_query(order_id=key)[1].iloc[0]
+    check("Futu's order is filled after its answer", (ret, said["order_status"][0], seen["order_status"], seen["dealt_qty"], seen["dealt_avg_price"]) == (0, "SUBMITTING", "FILLED_ALL", 10.0, 100.0), f"{said.to_dict()} {seen.to_dict()}")
+    stop = d.place_order(0, 10, "US.AAPL", x.TrdSide.SELL, order_type=x.OrderType.STOP, aux_price=98)[1]["order_id"][0]
+    limit = d.place_order(120.0, 10, "US.AAPL", x.TrdSide.SELL)[1]["order_id"][0]
+    held = d.position_list_query()[1].iloc[0]
+    check("Futu's position", (held["code"], held["qty"], held["can_sell_qty"], held["cost_price"], held["position_side"]) == ("US.AAPL", 10.0, 0.0, 100.0, "LONG"), str(held.to_dict()))
+    a.advance(t + 180)
+    left = d.order_list_query(status_filter_list=[x.OrderStatus.SUBMITTED])[1]
+    check("a stop sells, a limit waits", [(q_, p_) for _, _, q_, p_, _ in a.fills] == [(10.0, 100.0), (-10.0, 98.0)] and list(left["order_id"]) == [limit] and d.position_list_query()[1].empty, f"{a.fills} {left.to_dict()}")
+    changed, gone = d.modify_order(x.ModifyOrderOp.NORMAL, limit, 5, 110.0), d.modify_order(x.ModifyOrderOp.CANCEL, limit, 0, 0)
+    again, none = d.modify_order(x.ModifyOrderOp.CANCEL, limit, 0, 0), d.modify_order(x.ModifyOrderOp.CANCEL, "9", 0, 0)
+    check("an order is changed and taken back once", (changed[0], gone[0], again[0], none[0]) == (0, 0, -1, -1) and a.orders[limit].price == 110.0 and stop in a.orders, f"{changed} {gone} {again} {none}")
+    d.place_order(90.0, 5, "US.AAPL", x.TrdSide.BUY)
+    d.place_order(90.0, 5, "US.AAPL", x.TrdSide.BUY, time_in_force=x.TimeInForce.GTC)
+    a.advance(t + 390 * 60)
+    check("an order ends with its day", list(d.order_list_query(status_filter_list=[x.OrderStatus.SUBMITTED])[1]["time_in_force"]) == ["GTC"], str([(o.status, o.note) for o in a.orders.values()]))
+    poor, option, other = d.place_order(100.0, 1e7, "US.AAPL", x.TrdSide.BUY), q.get_market_snapshot("US.AAPL250117C00200000"), q.get_capital_flow("US.AAPL")
+    check("Futu's refusals are words", [r_[0] for r_ in (poor, option, other)] == [-1] * 3 and all(isinstance(r_[1], str) for r_ in (poor, option, other)), f"{poor} {option} {other}")
+    lists = {"accounts": d.get_acc_list(), "money": d.accinfo_query(), "power": d.acctradinginfo_query(x.OrderType.NORMAL, "US.AAPL", 100), "deals": d.history_deal_list_query(), "orders": d.history_order_list_query(), "quote": q.get_stock_quote(["US.AAPL"]),
+             "snapshot": q.get_market_snapshot(["US.AAPL"]), "book": q.get_order_book("US.AAPL", 5), "ticks": q.get_rt_ticker("US.AAPL", 3), "state": q.get_market_state(["US.AAPL"]), "world": q.get_global_state(), "days": q.request_trading_days(x.TradeDateMarket.US, "2025-01-01", "2025-01-10"),
+             "basics": q.get_stock_basicinfo(x.Market.US), "candles": q.get_cur_kline("US.AAPL", 400, x.KLType.K_1M)}
+    odd = {k: str(v)[:200] for k, v in lists.items() if v[0] != 0 or not len(v[1])}
+    days = [d_["time"] for d_ in lists["days"][1]]
+    check("each list of Futu has an answer", not odd and days == ["2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07", "2025-01-08", "2025-01-10"], f"{odd} {days}")
+    check("a candle carries the time of its end", lists["candles"][1].set_index("time_key")["low"]["2025-01-06 10:02:00"] == 97.0, str(lists["candles"][1]))
+    names = [futu_names.plain(n) for n in ("HK.00700", "hk.700", "0700.HK", "HK.800000", "SH.600519", "US.AAPL", "AAPL", "HK.TCH250328C500000")]
+    check("Hong Kong's names", names == ["HK.00700", "HK.00700", "HK.00700", "HK.800000", "SH.600519", None, None, None], str(names))
+
+
+def robinhood():
+    """Robinhood's client: an order is confirmed before it is filled, nothing is sold twice or short, the night's order waits, coins, the lists"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    a, t = shares([flat, (100, 101, 97, 98)] + [flat] * 400, cash=10000.0, spot=True)
+    x = robin_names.modules(a, lambda *x: a.now)
+    r_, old = x["robin_stocks.robinhood"], x["robin_stocks"]
+    o = r_.orders.order_buy_market("AAPL", 10)
+    seen = r_.get_stock_order_info(o["id"])
+    check("Robinhood's order is confirmed, then filled", (o["state"], o["average_price"], seen["state"], float(seen["average_price"]), float(seen["cumulative_quantity"])) == ("unconfirmed", None, "filled", 100.0, 10.0), f"{o} {seen}")
+    stop = r_.order_sell_stop_loss("AAPL", 10, 98)
+    twice, short = r_.order_sell_market("AAPL", 1), old.orders.order_sell_market("MSFT", 1)
+    a.advance(t + 180)
+    check("Robinhood sells what is held, once", "id" in stop and "id" not in twice and "id" not in short and [(q, px) for _, _, q, px, _ in a.fills] == [(10.0, 100.0), (-10.0, 98.0)] and r_.build_holdings() == {}, f"{stop} {twice} {short} {a.fills}")
+    b = r_.order_buy_fractional_by_price("AAPL", 250, timeInForce="gfd")
+    held = r_.get_open_stock_positions()[0]
+    check("a purchase for money", (float(held["quantity"]), r_.get_symbol_by_url(held["instrument"]), b["dollar_based_amount"]["amount"], r_.load_account_profile(info="buying_power")) == (2.5, "AAPL", "250.00", "9730.0000"), f"{held} {b}")
+    r_.order_buy_limit("AAPL", 1, 50, timeInForce="gfd")
+    keep = r_.order_buy_limit("AAPL", 1, 50, timeInForce="gtc")
+    a.advance(t + 390 * 60)
+    check("good for the day and until it is taken back", r_.get_all_open_stock_orders(info="id") == [keep["id"]] and r_.cancel_stock_order(keep["id"]) == {} and "detail" in r_.cancel_stock_order(keep["id"]), str([(o_.status, o_.note) for o_ in a.orders.values()]))
+    lists = {"price": r_.get_latest_price("AAPL"), "quotes": r_.get_quotes(["AAPL"]), "candles": r_.get_stock_historicals("AAPL", "5minute", "day"), "fundamentals": r_.get_fundamentals("AAPL"), "portfolio": r_.profiles.load_portfolio_profile(), "phoenix": r_.account.load_phoenix_account(),
+             "hours": r_.markets.get_market_today_hours("XNYS"), "user": r_.build_user_profile(), "orders": r_.get_all_stock_orders(), "instrument": r_.get_instruments_by_symbols("AAPL"), "address": r_.helper.request_get("https://api.robinhood.com/quotes/AAPL/")}
+    check("each list of Robinhood has an answer", all(lists.values()) and lists["price"] == ["100.000000"] and r_.get_latest_price("NOSUCHNAME") == [None] and r_.options.find_tradable_options("AAPL") == [], str({k: str(v)[:80] for k, v in lists.items()}))
+    a, t = account([flat, flat], cash=10000.0, spot=True)
+    a.available = {"BTCUSD"}
+    r_ = robin_names.modules(a, lambda *x: a.now)["robin_stocks.robinhood"]
+    r_.order_buy_crypto_by_price("BTC", 1000)
+    coin, no = r_.crypto.get_crypto_positions()[0], r_.order_sell_crypto_by_quantity("BTC", 11)
+    check("Robinhood's coins", (coin["currency"]["code"], float(coin["quantity"]), float(coin["cost_bases"][0]["direct_cost_basis"]), r_.get_crypto_quote("BTC", "mark_price")) == ("BTC", 10.0, 1000.0, "100.000000") and "non_field_errors" in no, f"{coin} {no}")
+
+
 def coinbase():
     """Coinbase's advanced trading, its futures and the exchange before it: single orders, then the lists, the prices and the streams once"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -1801,6 +1941,9 @@ def main():
     moved = in_india(m["AAPL"])
     world = dict(zip(moved["time"].tolist(), moved["world"].tolist()))
     indian = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 3 + 46 / 60, anchor=2700)]
+    moved = in_hong_kong(m["AAPL"])
+    world = dict(zip(moved["time"].tolist(), moved["world"].tolist()))
+    far = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 1.5 + 1 / 60, anchor=1800)]
     for name in PROGRAMS:
         r = (got[name].get("results") or [{}])[0]
         if name == "nothing":
@@ -1812,9 +1955,9 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
-        want, many = (indian, 10) if name in INDIA else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
-        near = 300 if name == "locks held in sleep" else 120 if name in ("ibapi", "cbpro") or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes, a stream speaks from the next minute on
+        near = 300 if name == "locks held in sleep" else 120 if name in ("ibapi", "cbpro", "moomoo") or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes, a stream speaks from the next minute on
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
         gross = 10000 * float(np.prod([b[4] / b[3] for b in want])) - 10000 if won else sum((b[4] - b[3]) * b[2] * many for b in want)
         fine = sum(abs(b[4] - b[3]) for b in want) * 0.01 if "bitmex" in name else 1e-3       # whole dollars, not whole coins
