@@ -70,10 +70,10 @@ RESULT = {"dailyresult": ("M.daily_result({0})", "True"), "lasttraderesult": ("M
           "avgtraderesultdaily": ("M.mean_result()", None)}
 SIDES = {"buyatmarket": ("buy", 0), "buylimit": ("buy", 1), "buystop": ("buy", 2), "sellshortatmarket": ("short", 0), "sellshortlimit": ("short", 1), "sellshortstop": ("short", 2),
          "buytocoveratmarket": ("cover", 0), "buytocoverlimit": ("cover", 1), "buytocoverstop": ("cover", 2), "selltocoveratmarket": ("sell", 0), "selltocoverlimit": ("sell", 1),
-         "selltocoverstop": ("sell", 2), "selltocover": ("sell", 0), "buytocover": ("cover", 0)}
+         "selltocoverstop": ("sell", 2), "selltocover": ("sell", 0), "buytocover": ("cover", 0), "sellatmarket": ("sell", 0)}
 SHOWS = {"plot", "plotn", "paintbar", "paintvar", "plottext", "horizontalline", "horizontallinecustom", "verticalline", "verticallinecustom", "setplotcolor", "setplotwidth", "setplotstyle", "setplottype", "noplot",
          "alert", "consolelog", "linesegment", "plotcandle", "xray", "select", "setplotname", "plotline", "showmessage", "setfontsize"}
-MATH = {"abs": "abs({0})", "sqrt": "root({0})", "square": "({0}) ** 2", "power": "power({0}, {1})", "powerf": "power({0}, {1})", "exp": "math.exp({0})", "expvalue": "math.exp({0})", "log": "logarithm({0})",
+MATH = {"c_doji": "int(abs(O[i] - C[i]) <= (H[i] - L[i]) * ({0}) / 100)", "abs": "abs({0})", "sqrt": "root({0})", "square": "({0}) ** 2", "power": "power({0}, {1})", "powerf": "power({0}, {1})", "exp": "math.exp({0})", "expvalue": "math.exp({0})", "log": "logarithm({0})",
         "logn": "logarithm({0})", "sin": "math.sin({0})", "cos": "math.cos({0})", "sine": "math.sin(math.radians({0}))", "cosine": "math.cos(math.radians({0}))", "tangent": "math.tan(math.radians({0}))",
         "arctangent": "math.degrees(math.atan({0}))", "floor": "math.floor({0})", "ceiling": "math.ceil({0})", "round": "half({0})", "intportion": "int({0})", "fracportion": "math.fmod({0}, 1.0)", "trunc": "int({0})", "int": "int({0})",
         "max": "max({0}, {1})", "min": "min({0}, {1})", "mod": "rest({0}, {1})", "neg": "-abs({0})", "pos": "abs({0})", "sign": "sign({0})", "comparefloat": "sign(round(({0}) - ({1}), int({2})))", "floattostring": "str({0})",
@@ -275,7 +275,8 @@ class Parser:
             self.expect(")")
         if self.accept(":"):
             self.take()
-        self.expect(";")
+        if not self.at("begin", "var"):
+            self.expect(";")
         while self.accept("var"):
             keep, self.unit.vars = self.unit.vars, {}
             self.section(self.one_var)
@@ -462,6 +463,8 @@ def units(text: str) -> list:
                 u = ps.unit
                 u.error = str(e)
                 before = before or u.error
+                if ps.p - at < 6:           # "INICIO DO CODIGO ***" was a word of the text, not the begin of a block
+                    ps.inside = False
                 ps.p = max(ps.p, at + 1)
                 # a block inside a script that failed is no script: go on at the next declaration
                 while ps.t.kind != "eof" and not (ps.at("input", "var", "const") or ps.declares() or not ps.inside and ps.at("begin")):
@@ -688,7 +691,7 @@ class Writer:
             if e[0] == "back":
                 return self.ex(e, f"({at})")
             raise NtslError(f"brackets after {e[0]}")
-        n, args, called, ln = e[1:]
+        n, args, called, ln = self.mean(e)[1:]
         if not called:
             for alt in (n, *(k for k, v in NAMES.items() if v == n)):
                 if self.local is not None and alt in self.local:
@@ -751,6 +754,15 @@ class Writer:
             raise NtslError(f"line {ln}: {n} is not known")
         return f"M.study({n!r}, {line}, ({''.join(self.ex(a, j) + ', ' for a in args)}))[{at}]"
 
+    def mean(self, e):
+        """names of averages that are not the platform's own: Average(series, n[, kind]), VMASimple(n, series)"""
+        if e[0] == "name" and e[2] and e[1] not in self.u.functions:
+            if e[1] == "average" and len(e[2]) > 1:
+                return ("name", "mediaexp" if "exp" in str(e[2][2:]).lower() else "media", [e[2][1], e[2][0]], *e[3:])
+            if e[1] == "vmasimple":
+                return ("name", "media", *e[2:])
+        return e
+
     def of_series(self, n, args, at, j, ln) -> str:
         where, how_many = OF_SERIES[n]
         if len(args) == 2 and where == 1 and args[1][0] == "num" and args[0][0] != "num":       # Media(Close, 9): the other way round
@@ -798,7 +810,7 @@ class Writer:
             return e[1]
         if e[0] != "name":
             raise NtslError("no vector")
-        n, args, called, ln = e[1:]
+        n, args, called, ln = self.mean(e)[1:]
         if not called and (n in self.fixed or self.local is not None and n in self.local):
             return self.scalar(e, values)
         n = self.u.alias.get(n, n)

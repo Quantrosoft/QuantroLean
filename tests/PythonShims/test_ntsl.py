@@ -102,6 +102,7 @@ check("an integer drops its decimals", fills("var n : Integer; begin n := 2.99; 
 check("arrays, loops", fills("var i, s : Integer; a : array[1..10] of Integer; begin for i := 1 to 10 do a[i] := i; s := 0; for i := 10 downto 1 do s := s + a[i]; if s = 55 then BuyAtMarket; end;", [UP] * 2) == [(1, 1, 100.0)])
 check("functions of the script", fills("function Half(x : Float; n : Integer) : Float; var y : Float; begin y := x / n; Half := y; end; begin if Half(Close, 2) = 52.5 then BuyAtMarket; end;", [UP] * 2) == [(1, 1, 100.0)])
 check("a function that hands a value back", fills("var q : Float; function Take(x : Float; out y : Float) : Boolean; begin y := x + 1; Result := x > 1; end; begin if Take(Close, q) and (q = 106) then BuyAtMarket; end;", [UP] * 2) == [(1, 1, 100.0)])
+check("an average by another name", fills("begin if CurrentBar > 102 then if Average(Close, 2) = VMASimple(2, Close) then if Average(Close, 2) = 105 then BuyAtMarket; end;", [UP] * 6) == [(4, 1, 100.0)])
 check("inputs, an input that names a series", fills("input p(Close); n(1); begin if p[n] = 105 then BuyAtMarket; end;", [UP] * 3) == [(2, 1, 100.0)])
 # --- the clock of Sao Paulo
 rows = [(100, 101, 99, 100)] * 4
