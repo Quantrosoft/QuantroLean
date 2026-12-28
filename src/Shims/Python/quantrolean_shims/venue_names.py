@@ -445,7 +445,8 @@ class Bitget(Venue):
         return self.listed([self.plan_row(o) for o in self.rows(True, q.get("symbol"), True)], q)
 
     def history(self, q):
-        rows = [self.row(o) for o in self.rows(False, q.get("symbol"), None, None, at(q.get("startTime"))) if not q.get("orderId") or o.id == str(q["orderId"])][:int(q.get("limit") or 100)]
+        some = [o for o in self.rows(False, q.get("symbol"), None, None, at(q.get("startTime"))) if not q.get("orderId") or o.id == str(q["orderId"])][:int(q.get("limit") or 100)]
+        rows = [self.row(o) for o in some]
         return {"orderList": rows, "endId": ""} if q.get("_old") and q.get("_mix") else self.listed(rows, q)
 
     def detail(self, q):

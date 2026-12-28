@@ -211,7 +211,8 @@ function source(name) {
     if (/^\s*@\w/m.test(text)) for (let k = 0; k < 6 && /(^[ \t]*|[(,]\s*)@[A-Za-z_$]/m.test(text); k++) text = undecorated(text);
   }
   text = text.replace(/^export\s+(?!default\b|type\b)([\w$]+)\s*(?:,\s*[{]([^{}]*)[}])?\s+from(?=\s*["'])/gm, (all, one, more) => `export { default as ${one}${more ? ', ' + more : ''} } from`);      // `export X from` of Babel
-  const module = !/\.(cjs|cts)$/.test(name) && (/^\s*(?:import\s*(?:[\w${*"']|\/\*)|export\s+(?:default|const|let|var|function|async|class|\{|\*)|export\{)/m.test(text) || /\.mjs$/.test(name));
+  const module = !/\.(cjs|cts)$/.test(name) && (/^\s*(?:import\s*(?:[\w${*"']|\/\*)|export\s+(?:default|const|let|var|function|async|class|\{|\*)|export\{)/m.test(text) || /\.mjs$/.test(name)), whole = typed && module && /^module\.exports = /m.test(text);
+  if (whole) text = text.replace(/^module\.exports = /m, 'export default ');      // `export = x`: import and require both get x itself
   if (typed && module) text = text.replace(/^([ \t]*import\s+)([\s\S]*?)(\s+from\s+["'][^"']+["'])/gm, (all, a, names, b) => {      // an import whose name nobody uses was a type
     if (/^type\b/.test(names)) return '';
     const rest = text.replace(all, ''), used = n => new RegExp(`(?<![\\w$"']|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$"'])`).test(rest);
@@ -225,7 +226,7 @@ function source(name) {
     const rest = text.replace(all, '');
     return a + '{' + names.split(',').filter(x => { const n = x.trim().split(/\s+as\s+/)[0]; return n && (n === 'default' || new RegExp(`(?<![\\w$"']|(?<![.][.])[.])${n.replace(/\$/g, '\\$')}(?![\\w$"'])`).test(rest)); }).join(',') + '}';
   });
-  return sources[name] = { text: job.live ? text : text, module };
+  return sources[name] = { text, module, whole };
 }
 // [UNKNOWN-PACKAGE] of the thousands of packages most have nothing to do with the market: one that is not here answers as a quiet one and
 // is named in the result; one whose name speaks of prices, orders or signals ends the program, for its answers would be made up.
@@ -258,7 +259,7 @@ function run(name) {
     const m = build(name);
     if (m.status === 'unlinked' || m.status === 'linked') start(m);
     if (m.status === 'errored') throw m.error;
-    return m.namespace;
+    return s.whole ? m.namespace.default : m.namespace;
   }
   const m = loaded[name] = { exports: vm.runInContext('({})', host.context), id: name, filename: FOLDER + name, children: [], loaded: false, paths: [] };
   const f = compiled(name, () => vm.runInContext(`(function (exports, require, module, __filename, __dirname) {${s.text}\n})`, host.context, { filename: FOLDER + name, importModuleDynamically: what => dynamic(what, name) }));

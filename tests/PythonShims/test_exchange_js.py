@@ -212,6 +212,43 @@ async function look() {
 look();
 setInterval(look, 60000);
 """
+OKX_API = """import { RestClient, WebsocketClient } from 'okx-api';
+""" + RULE + """
+const rest = new RestClient({ apiKey: 'x', apiSecret: 'y', apiPass: 'z' }), stream = new WebsocketClient({});
+let told = 0;
+stream.on('update', async e => {
+  if (e.arg.channel === 'orders') { told++; return; }
+  if (new Date().getUTCMinutes()) return;
+  const rows = await rest.getCandles({ instId: 'BTC-USDT-SWAP', bar: '1H', limit: '30' }), want = wantOf(rows.slice(1).reverse().map(r => Number(r[4])));
+  if (want === side) return;
+  if (side !== 0 && !told) throw new Error('the stream tells no order');
+  const [o] = await rest.submitOrder({ instId: 'BTC-USDT-SWAP', tdMode: 'cross', side: want > 0 ? 'buy' : 'sell', ordType: 'market', sz: side === 0 ? '100' : '200' });
+  if (o.sCode !== '0' || !Number((await rest.getPositions({ instId: 'BTC-USDT-SWAP' }))[0].pos)) throw new Error('no position');
+  side = want;
+});
+stream.subscribe([{ channel: 'tickers', instId: 'BTC-USDT-SWAP' }, { channel: 'orders', instType: 'SWAP' }]);
+"""
+BITGET_API = """const { RestClientV2, WebsocketClientV2, isWsSnapshotEvent, isWsFuturesPositionsSnapshotEvent } = require('bitget-api');
+""" + RULE + """
+const rest = new RestClientV2({ apiKey: 'x', apiSecret: 'y', apiPass: 'z' }), stream = new WebsocketClientV2({}), of = { symbol: 'BTCUSDT', productType: 'USDT-FUTURES', marginCoin: 'USDT' };
+let told = 0;
+stream.on('update', async e => {
+  if (e.arg.channel === 'orders') { told++; return; }
+  if (new Date().getUTCMinutes()) return;
+  if (!isWsSnapshotEvent(e) || isWsFuturesPositionsSnapshotEvent(e) || !(Number(e.data[0].lastPr) > 0)) throw new Error('no price');
+  const rows = (await rest.getFuturesCandles({ ...of, granularity: '1H', limit: '30' })).data, want = wantOf(rows.slice(0, -1).map(r => Number(r[4])));
+  if (want === side) return;
+  const { data } = await rest.futuresSubmitOrder({ ...of, marginMode: 'crossed', side: want > 0 ? 'buy' : 'sell', orderType: 'market', size: side === 0 ? '1' : '2' });
+  if (!data.orderId || !(await rest.getFuturesPositions(of)).data.length) throw new Error('no position');
+  if (side !== 0 && !told) throw new Error('the stream tells no order');
+  side = want;
+});
+(async () => {
+  await rest.setFuturesPositionMode({ productType: of.productType, posMode: 'one_way_mode' });
+  try { await rest.futuresSubmitOrder({ ...of, side: 'buy', orderType: 'market', size: '0' }); throw new Error('taken'); } catch (e) { if (!e.code) throw e; }
+  stream.subscribeTopic('USDT-FUTURES', 'ticker', 'BTCUSDT'); stream.subscribeTopic('USDT-FUTURES', 'orders');
+})();
+"""
 GDAX = "const Gdax = require('gdax'); const shop = new Gdax.AuthenticatedClient('x', 'y', 'z'), stream = new Gdax.WebsocketClient(['BTC-USD'], null, null, { channels: ['ticker'] });" + RULE + """
 stream.on('message', m => {
   if (m.type !== 'ticker') return;
@@ -338,12 +375,24 @@ export class Broker {
   async order(side: 'buy' | 'sell', n: number) { return this.exchange.createOrder(this.config.SYMBOL, 'market', side, n * this.config.SIZE); }
 }
 """,
+    "src/logo.ts": """import { extname } from 'path';
+const logo = { name: 'bot' + extname('a.svg') };
+export = logo;
+""",
+    "src/named.js": "module.exports = { name: require('./logo').name, picture: require('./bot.svg') };",
+    "src/bot.svg": "<svg/>",
+    "src/babel.js": "export Logo, { extname } from './both';",
+    "src/both.js": "export default 7; export const extname = 8;",
     "src/index.ts": """import figlet from 'figlet-of-nobody';
+import logo from './logo';
+import named from './named';
+import { Logo, extname } from './babel';
 import { config, paperTrading, Config } from './config';
 import { Broker, SPARE } from './broker';
 import { Rule, Side, Candle } from '@core/rule';
 console.log(figlet.textSync('bot'));
 if (SPARE) throw new Error('a name that is not exported is undefined');
+if (logo.name !== 'bot.svg' || named.name !== logo.name || !named.picture.endsWith('bot.svg') || Logo + extname !== 15) throw new Error('export =, a picture, export x from');
 const broker = new Broker(config), rule = new Rule(5, 20);
 let side: Side = Side.None;
 async function step(): Promise<void> {
@@ -569,7 +618,7 @@ bootstrap();
 """}
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
 PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
-            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
+            "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "okx-api": OKX_API, "bitget-api": BITGET_API, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
 ENDING = {"ccxt.pro": ".mjs", "binance": ".ts"}
 
 

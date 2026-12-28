@@ -39,7 +39,9 @@ globalThis.FormData = Form;
 world.packs['form-data'] = () => Form;
 
 /** [status, text] or an error as of a cable that is not plugged in */
+world.sent = 0;      // questions that may change something: what waits at an exchange is new only after one of them
 const web = world.web = (method, url, params, body) => {
+  if (method && !/^get$/i.test(method)) world.sent++;
   let to = String(url);
   const q = form(params);
   if (q) to += (to.includes('?') ? '&' : '?') + q;

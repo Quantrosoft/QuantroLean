@@ -313,7 +313,8 @@ settings files); instead of a terminal stands one account of all markets with mi
 Test: `tests/PythonShims/test_exchange_python.py`.
 
 `quantrolean_shims/run_exchange_js.py` does the same for live programs in JavaScript and TypeScript: on the npm packages `ccxt` (with `ccxt.pro`),
-`node-binance-api`, `binance-api-node`, Binance's own connectors and `binance`, `bybit-api`, `@alpacahq/alpaca-trade-api`, `kiteconnect` and others
+`node-binance-api`, `binance-api-node`, Binance's own connectors and `binance`, `bybit-api`, `okx-api`, `bitget-api`,
+`@alpacahq/alpaca-trade-api`, `kiteconnect` and others
 (`js/live_clients.js`), or on the exchanges' addresses with `fetch`, `axios`, `request`, `got`, `https` or a socket (`js/live_net.js`). The program
 runs in Node.js under the rights of `jsrun.py`; each question to an exchange goes to the Python side and is answered from the same account and clients
 as above. `js/live.js` is its machine:
