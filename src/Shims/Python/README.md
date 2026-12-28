@@ -286,6 +286,12 @@ settings files); instead of a terminal stands one account of all markets with mi
   packages too (fcntl, pythonjsonlogger, pendulum) [SMALL-PACKAGES]. `calendars.py` is pandas_market_calendars and exchange_calendars on the days the corpus
   shares trade [SESSION-DAYS].
   Of a program with commands the one that trades is run (`commands.py` [SUBCOMMANDS]). A market nobody has here, or whose prices end before the run begins, is stood in for by another; the result's `substituted` names it.
+- A program behind a page of its own (Flask, waitress, gunicorn, gevent, `http.server`) opens no port, and one that takes orders from a chat (python-telegram-bot,
+  telebot, the messenger's address) hears nobody: `ports.py` and `chats.py` make the requests or give the commands that start the bot, once each - never one that
+  stops, tests, resets or simulates; the result lists them with their status (`requests`) [WEB-PROGRAMS] [CHATS]. The page's own login lets them through. A question
+  that waits for news takes the seconds it asks for (`addresses.py`) [LONG-POLL].
+- A thread that waits for a lock, a condition or a semaphore waits on the clock, so another may sleep while it holds it (`locks.py`) [HELD-LOCK]; aiosqlite's
+  database is asked at once, not on a thread of its own [NO-WORKER].
 
 Test: `tests/PythonShims/test_exchange_python.py`.
 

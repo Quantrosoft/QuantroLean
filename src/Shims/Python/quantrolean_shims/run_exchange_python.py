@@ -31,6 +31,7 @@ in New York's time [LOCAL-TIME].
 [WORKING-DAY] A program begins at 10:00 UTC of the first day, one for shares at 15:00, one for India's at 9:16 there; where its markets rest that day, on the next they do not.
 [USUAL-NAMES] A market, a time frame or an amount the program asks its environment, its command line or its user for is one its client knows.
 [QUICK-TIMES] A time written the way the interfaces write it is read once.
+[NO-WORKER] aiosqlite answers without a thread of its own.
 [KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing; so does a key of its
 environment whose name the program puts together.
 [MAIN-FILES] A main program that imports no client itself is one of the client its repository modules (--modules) import.
@@ -70,7 +71,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, quiet, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, locks, machine, oanda_names, okx_names, ports, quiet, run_mt5_python as host, simclock, terminal5, upbit_names, webprogs  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -112,10 +113,14 @@ CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408
 QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_charts", "mpl_finance", "mysql", "playsound", "pyttsx3", "pywhatkit", "retry", "schedule_logger", "telegram_send", "telepot", "slackweb", "googleapiclient", "oauth2client", "google_auth_oauthlib"}       # they tell, keep or repeat something
 
 
+FERNET = "ZGVtbw" + "A" * 37 + "="      # 32 bytes, as cryptography's Fernet wants its key
+
+
 def words(usual) -> tuple:
     """[USUAL-NAMES] as host.KNOWN"""
     market, markets, frame, amount = usual[:4]
-    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"client_?(id|code)|app_?id|pin$|totp", "1000000001"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
+    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"fernet|encrypt\w*_?key|cipher_?key", FERNET), (r"client_?(id|code)|app_?id|pin$|totp", "1000000001"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
+            (r"_(ms|millis\w*)$", "60000"), (r"_(s|secs?|seconds)$", "60"), (r"_(mins?|minutes)$", "15"), (r"_hours?$", "4"), (r"_days?$", "5"), (r"(pct|percent\w*)$", "1"),
             (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
             (r"exchange", "NSE" if usual.zone == "Asia/Kolkata" else "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
             (r"chat|_id$", "0"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
@@ -208,6 +213,8 @@ def key_files(texts, file) -> list:
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
         lines = max([re.split(", *", m[1]) for t in texts for at in re.finditer(re.escape(name), t) for m in re.finditer(r"^[ ]*(\w+(?:, *\w+)+) *= *(?:\w*lines|\w+[.]read|[[(]?\w+[.](?:strip|readline))", t[at.end():at.end() + 900], re.M)] or [["key"] * 6], key=len)       # key, secret = lines
         body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "".join(("0" if re.search(r"chat|_id$", n, re.I) else "demo") + "\n" for n in lines))
+        if kind != "env" and name.endswith(".key") and any("Fernet(" in t for t in texts):
+            body = FERNET
         beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t)]       # the folder it changes to
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     for name in dict.fromkeys(n for t in texts if re.search(r"onfig[Pp]arser", t) and not re.search(r"(?i)(?:config|parser|cfg)\w*[.]write[(]", t) for m in INI_FILE.findall(t) for n in m if n):       # [INI-FILES]
@@ -288,10 +295,19 @@ def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names)] + [ADDRESSES[0].rest, reachable], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
 
 
 host.answer_messages = answer_addresses
+NAME_AGAIN = re.compile(r"""((?:getenv|environ\.get)\(\s*(["'])(\w+)\2)\s*,\s*["']\3["']\s*(?=\))""")
+
+
+def fill_environment(texts, given=(), fill=host.fill_environment) -> list:
+    """[ASKED-ENV] os.getenv("AMOUNT", "AMOUNT"): a default that is only the name again is none"""
+    return fill([NAME_AGAIN.sub(lambda m: m[1], t) for t in texts], given)
+
+
+host.fill_environment = fill_environment
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+]00:?00)")
 
 
@@ -314,6 +330,36 @@ def quick_times() -> None:
     for name, m in list(sys.modules.items()):       # pandas looks through the stack for the line behind each warning nobody reads
         if name.startswith("pandas.") and hasattr(m, "find_stack_level"):
             m.find_stack_level = lambda: 2
+
+
+def database_at_once() -> None:
+    """[NO-WORKER] aiosqlite asks its database on a thread that waits for work beside the clock, which then stands still: here it is asked at once"""
+    try:
+        import aiosqlite.core as core
+    except ImportError:
+        return
+
+    class AtOnce:
+        def put_nowait(self, item):
+            future, ask = item
+            try:
+                said = ask()
+            except BaseException as e:  # noqa: BLE001
+                if future and not future.done():
+                    future.set_exception(e)
+                return
+            if future and not future.done():
+                future.set_result(said)
+        put = put_nowait
+    core.SimpleQueue, core.Thread = AtOnce, lambda *a, **k: types.SimpleNamespace(start=lambda: None, join=lambda *a: None, is_alive=lambda: False, daemon=True, name="aiosqlite")
+
+
+def start_of(space: dict, file: str):
+    """a program whose page was served has begun with it: none of its other functions is its start"""
+    return (None, None) if webprogs.served[0] else FIND_START(space, file)
+
+
+FIND_START, host.find_start = host.find_start, start_of
 
 
 def decouple() -> dict:
@@ -417,6 +463,11 @@ class Run(host.Run):
         if fine:
             self.clock.last = a.last_seconds
         smtplib.SMTP = smtplib.SMTP_SSL = lambda *a, **k: quiet.Quiet('smtplib.SMTP')      # a mail is told to nobody
+        locks.install(self.clock)       # [HELD-LOCK]
+        ports.install()     # [WEB-PROGRAMS]
+        chats.TEXT[0] = "\n".join(self.texts)
+        if any("aiosqlite" in t for t in self.texts):
+            database_at_once()
         out: dict = {}
         for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names):
             out |= client.modules(a, self.clock.ask)
@@ -425,7 +476,7 @@ class Run(host.Run):
         self.answers = asked.Asked(host.KNOWN, uses, uses.amount, ARGS.start)
         self.answers.ini()
         runner_common._PlaceholderModule.places = self.answers.setting       # [KEY-MODULES]
-        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages()
+        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules()
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()

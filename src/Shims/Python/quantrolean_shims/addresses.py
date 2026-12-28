@@ -19,11 +19,12 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """addresses.py: [OWN-ADDRESSES] an exchange asked at its own address answers from the account of exchange.py, whichever package asks: requests, urllib,
-http.client, httpx or aiohttp (with its sockets). Messengers take every message; any other address has no net behind it.
+http.client, httpx or aiohttp (with its sockets). Messengers take every message (chats.py); any other address has no net behind it.
 
 Yahoo's chart, the package yfinance and CoinGecko's prices are answered here, the exchanges' addresses by the `rest` of their own modules: (status, answer) or None."""
 from __future__ import annotations
 
+import asyncio
 import datetime
 import http.client
 import importlib.util
@@ -32,6 +33,7 @@ import json
 import re
 import ssl
 import sys
+import time
 import types
 import urllib.error
 import urllib.parse
@@ -203,6 +205,20 @@ class Prices:
         return 404, {"error": "coin not found"}
 
 
+def held_open(url, params=None, data=None) -> float:
+    """[LONG-POLL] the seconds a server keeps a question open that waits for news: a program that asks again at once would hold the clock"""
+    url = str(url)
+    if "getUpdates" not in url:
+        return 0.0
+    said = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+    for more in (said_in(params), said_in(data)):
+        said |= more if isinstance(more, dict) else {}
+    try:
+        return max(float(said.get("timeout") or 1), 1.0)
+    except (TypeError, ValueError):
+        return 1.0
+
+
 class Wire:
     def __init__(self, answers, phones):
         self.answers, self.phones = list(answers), phones
@@ -219,7 +235,9 @@ class Wire:
 
 def for_requests(requests, wire) -> None:
     def made(method, url, params, data):
-        got = wire.ask(method, url, params, data)
+        got, wait = wire.ask(method, url, params, data), held_open(url, params, data)
+        if wait:
+            time.sleep(wait)
         if got is None:
             raise requests.exceptions.ConnectionError(f"no net here: {url}")
         r = requests.Response()
@@ -248,7 +266,9 @@ def for_urllib(wire) -> None:
     def opened(self, fullurl, data=None, timeout=None):
         url, method = (fullurl, None) if isinstance(fullurl, str) else (fullurl.full_url, fullurl.get_method())
         data = data if data is not None or isinstance(fullurl, str) else fullurl.data
-        got = wire.ask(method or ("GET" if data is None else "POST"), url, None, data)
+        got, wait = wire.ask(method or ("GET" if data is None else "POST"), url, None, data), held_open(url, None, data)
+        if wait:
+            time.sleep(wait)
         if got is None:
             raise urllib.error.URLError(f"no net here: {url}")
         head = http.client.HTTPMessage()
@@ -276,15 +296,19 @@ def for_urllib(wire) -> None:
 
 def for_httpx(httpx, wire) -> None:
     class Net(httpx.BaseTransport, httpx.AsyncBaseTransport):
-        def handle_request(self, request):
+        def handle_request(self, request, wait=True):
             got = wire.ask(request.method, request.url, None, request.read())
+            if wait and held_open(request.url, None, request.content):
+                time.sleep(held_open(request.url, None, request.content))
             if got is None:
                 raise httpx.ConnectError(f"no net here: {request.url}")
             return httpx.Response(got[0], headers={"content-type": "application/json"}, content=got[1])
 
         async def handle_async_request(self, request):
             await request.aread()
-            return self.handle_request(request)
+            if held_open(request.url, None, request.content):
+                await asyncio.sleep(held_open(request.url, None, request.content))
+            return self.handle_request(request, False)
     for kind in (httpx.Client, httpx.AsyncClient):
         kind._init_transport = kind._init_proxy_transport = lambda self, *a, **k: Net()
 
@@ -367,7 +391,9 @@ def for_aiohttp(aiohttp, wire) -> None:
 
     async def _request(self, method, str_or_url, *, params=None, data=None, json=None, raise_for_status=None, **k):
         url = str(self._build_url(str_or_url))
-        got = wire.ask(method, url, params, data if data is not None else json)
+        got, wait = wire.ask(method, url, params, data if data is not None else json), held_open(url, params, data if data is not None else json)
+        if wait:
+            await asyncio.sleep(wait)
         if got is None:
             raise aiohttp.ClientConnectionError(f"no net here: {url}")
         r = Answer(url, method, got)

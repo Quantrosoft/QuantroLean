@@ -257,7 +257,7 @@ def packages() -> dict:
         module("pythonjsonlogger." + part, JsonFormatter=JsonFormatter)
     if sys.platform == "win32":
         module("fcntl", LOCK_SH=1, LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, F_GETFL=3, F_SETFL=4, F_GETFD=1, F_SETFD=2, flock=lambda *a: None, lockf=lambda *a: None, fcntl=lambda *a: 0, ioctl=lambda *a: 0)
-    for name in ("google.oauth2", "google.oauth2.service_account", "google.oauth2.credentials"):
+    for name in ("google.oauth2", "google.oauth2.service_account", "google.oauth2.credentials") + (() if importlib.util.find_spec("quantstats") else ("quantstats", "quantstats.reports", "quantstats.stats", "quantstats.plots")):
         out[name] = quiet.QuietModule(name)
         out[name].__path__ = []
     return out if importlib.util.find_spec("pendulum") else out | pendulum()

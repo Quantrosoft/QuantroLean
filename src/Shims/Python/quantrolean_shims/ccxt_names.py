@@ -150,6 +150,22 @@ class Has(dict):
         return super().get(key, True)
 
 
+class Tickers(dict):
+    """every ticker of the exchange: a coin that is not here is stood in for when its name is asked for, as everywhere"""
+
+    def __init__(self, exchange, rows):
+        super().__init__(rows)
+        self._exchange = exchange
+
+    def __missing__(self, symbol):
+        if not isinstance(symbol, str) or "/" not in symbol:
+            raise KeyError(symbol)
+        return Exchange.fetch_ticker(self._exchange, symbol)        # the plain one, for the async class too
+
+    def __reduce__(self):
+        return dict, (dict(self),)
+
+
 class Exchange:
     id, name, version, countries, rateLimit, timeout = "exchange", "Exchange", "1", ["US"], 50, 10000
     account, ask = None, staticmethod(lambda question=None: 0.0)
@@ -461,7 +477,7 @@ class Exchange:
                 "info": {"symbol": symbol.replace("/", ""), "lastPrice": str(p), "price": str(p), "markPrice": str(p), "volume": str(volume), "quoteVolume": str(volume * p), "priceChangePercent": str((p / first - 1) * 100)}}
 
     def fetch_tickers(self, symbols=None, params=None):
-        return {s: self.fetch_ticker(s) for s in (symbols or list(self.load_markets()))}
+        return Tickers(self, {s: self.fetch_ticker(s) for s in (symbols or list(self.load_markets()))})
 
     fetch_bids_asks = fetch_last_prices = fetch_mark_prices = fetch_tickers
     fetch_mark_price = fetch_ticker

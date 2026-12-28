@@ -118,6 +118,138 @@ while True:
         side = want
     time.sleep(60)
 """
+LOOK = AVERAGES + """
+exchange = ccxt.binance({'options': {'defaultType': 'future'}})
+def look(symbol='BTC/USDT'):
+    global side
+    want = want_of([r[4] for r in exchange.fetch_ohlcv(symbol, '1h', limit=30)[:-1]])
+    if want != side:
+        exchange.create_order(symbol, 'market', 'buy' if want > 0 else 'sell', 1 if side == 0 else 2)
+        side = want
+def loop(symbol='BTC/USDT'):
+    while True:
+        look(symbol)
+        time.sleep(60)
+"""
+HELD = """import os, threading, time
+from dataclasses import dataclass, field
+import ccxt
+""" + LOOK + """
+SECONDS = int(os.getenv("PAUSE_SECONDS", "PAUSE_SECONDS"))
+@dataclass
+class Shared:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    again: threading.RLock = field(default_factory=threading.RLock)
+shared, news, few, seen = Shared(), threading.Condition(), threading.Semaphore(1), []
+def slow():
+    while True:
+        with shared.lock, few:      # sleeps while it holds them
+            time.sleep(20)
+        time.sleep(5)
+def tell():
+    while True:
+        time.sleep(30)
+        with news:
+            seen.append(time.time())
+            news.notify_all()
+def trade():
+    while True:
+        with news:
+            assert news.wait_for(lambda: seen, timeout=300)
+            news.wait(timeout=0.5)
+            seen.clear()
+        with shared.lock, shared.again, shared.again, few:
+            assert shared.lock.locked() and not shared.lock.acquire(blocking=False)
+            look()
+        time.sleep(SECONDS / 2)
+for f in (slow, tell, trade):
+    threading.Thread(target=f).start()
+"""
+A_PAGE = """import http.server, os, threading, time
+from functools import wraps
+import ccxt
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+from waitress import serve
+""" + LOOK + """
+app = Flask(__name__)
+CORS(app)
+started = []
+def token_required(f):
+    @wraps(f)
+    def inner(*args, **kwargs):
+        if request.headers.get('X-Token') != 'the secret of its author':
+            return jsonify({'error': 'Unauthorized'}), 401
+        return f(*args, **kwargs)
+    return inner
+@app.route('/api/stop', methods=['POST'])
+def stop():
+    os._exit(1)
+@app.route('/api/start_bot', methods=['POST'])
+@token_required
+def start():
+    data = request.get_json()
+    if started or data.get('note', 'none') != 'none' or not data['a_field_nobody_knows']:
+        return jsonify({'error': 'started before'}), 500
+    started.append(threading.Thread(target=loop, args=(data['symbol'],), daemon=True))
+    started[0].start()
+    return jsonify({'ok': True})
+class Alive(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+threading.Thread(target=http.server.HTTPServer(('0.0.0.0', 8080), Alive).serve_forever, daemon=True).start()
+serve(app, host='0.0.0.0', port=5000)
+"""
+A_CHAT = """import time
+import ccxt
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+""" + LOOK + """
+OWNER = 123456789
+async def job(context):
+    if context.job.data == 'BTC/USDT':
+        look(context.job.data)
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != OWNER or str(update.effective_chat.id) not in ['77', '78']:
+        return
+    context.job_queue.run_repeating(job, interval=60, first=0, data='BTC/USDT')
+    await update.message.reply_text('started')
+async def stop(update, context):
+    raise SystemExit
+async def ready(app):
+    app.bot_data['ready'] = True
+app = Application.builder().token('x').post_init(ready).build()
+app.add_handler(CommandHandler('stop', stop))
+app.add_handler(CommandHandler(['go', 'start_trading'], start))
+app.run_polling(allowed_updates=Update.ALL_TYPES)
+"""
+A_TELEBOT = """import threading, time
+import ccxt, telebot
+""" + LOOK + """
+bot = telebot.TeleBot('x')
+@bot.message_handler(commands=['start'])
+def start(message):
+    bot.reply_to(message, 'started')
+    threading.Thread(target=loop, daemon=True).start()
+@bot.message_handler(func=lambda m: True)
+def other(message):
+    raise ValueError(message.text)
+bot.infinity_polling()
+"""
+ASKS_FOR_NEWS = """import time
+import ccxt, requests
+""" + LOOK + """
+offset, running = 0, False
+while True:         # no pause of its own: the question for news waits
+    news = requests.get('https://api.telegram.org/botx/getUpdates', params={'offset': offset, 'timeout': 20}, timeout=30).json()
+    for u in news['result']:
+        offset = u['update_id'] + 1
+        running = running or u['message']['text'] == '/start'
+        if u['message']['text'] == '/stop':
+            running = False
+    if running:
+        look()
+"""
 CCXT_ASYNC = """import asyncio
 import ccxt.async_support as ccxt
 """ + AVERAGES + """
@@ -936,6 +1068,8 @@ PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python":
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
+VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})
+PROGRAMS |= VISITED
 PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}
 
 
@@ -1336,11 +1470,14 @@ def main():
         won = name in ("pyupbit", "pybithumb")          # a spot account in won: all its money on each trade
         want, many = (indian, 10) if name in INDIA else (bought, 1) if won else (bought, 1) if name == "kucoin-python" else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]
-        near = 120 if name == "ibapi" else 0        # its answers and its fills come a minute later each
+        near = 300 if name == "locks held in sleep" else 120 if name == "ibapi" or name in VISITED else 0        # its answers and its fills come a minute later each; a visitor comes some seconds after the start, a lock is held for minutes
         same = len(have) == len(want) and all(abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near and a[2] == b[2] and (near or abs(a[3] - b[3]) + abs(a[4] - b[4]) < 1e-6) for a, b in zip(have, want))
         gross = 10000 * float(np.prod([b[4] / b[3] for b in want])) - 10000 if won else sum((b[4] - b[3]) * b[2] * many for b in want)
         fine = sum(abs(b[4] - b[3]) for b in want) * 0.01 if "bitmex" in name else 1e-3       # whole dollars, not whole coins
         check(f"{name}: {len(want)} trades", same and (near or abs(r["net"] - gross) < fine), f"{len(have)} {have[:3]} {want[:3]} net {r.get('net')} {gross} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]}")
+    for name, way in {"locks held in sleep": None, "a chat": "/start_trading", "telebot": "/start", "a question for news": "/start", "a page": "/api/start_bot"}.items():
+        if name in VISITED:
+            check(f"{name}: only the start is asked for", got[name].get("requests") == (way and [["POST" if name == "a page" else "CHAT", way, 200]]), str(got[name].get("requests")))
     r = got["ccxt"]["results"][0]
     t = m["BTCUSD"]
     pos, cash = np.zeros(len(t["time"])), np.zeros(len(t["time"]))

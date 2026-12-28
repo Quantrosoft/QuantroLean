@@ -595,6 +595,7 @@ rule for each client and each web package - the crossing of two averages of clos
 minutes, checks a program that sells ten seconds before its day ends, and the fills of single orders: gaps, a stop and a target in one minute, a
 trailing stop, an order over a holiday, OANDA's trades (the oldest closed first, each with its own stop) and its candles from 17:00 New York on,
 Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin and Kraken, India's moved session with its closing at 15:20, its holdings and its names, and runs a main program whose module trades.
+A page with a guard, two kinds of chats, a program that asks the messenger for news itself and threads that hold locks while they sleep trade the same rule.
 
 `--platform exchange_js --worker .../run_exchange_js.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900 --data <folder>`: the same
 for programs in JavaScript and TypeScript, which run in Node.js (22.13 or later, for the types of TypeScript). Its test

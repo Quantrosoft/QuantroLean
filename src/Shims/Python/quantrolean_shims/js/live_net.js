@@ -48,6 +48,12 @@ const web = world.web = (method, url, params, body) => {
   const name = (to.match(/^\w+:\/\/([^/:]+)/) || [])[1] || to;
   throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${name}`), { code: 'ENOTFOUND', errno: -3008, syscall: 'getaddrinfo', hostname: name });
 };
+/** [LONG-POLL] a server keeps a question open that waits for news, as addresses.py says; a promise only where there is something to wait for */
+const held = (url, params, body) => {
+  if (!String(url).includes('getUpdates')) return null;
+  const said = [String(url).split('?')[1] || '', form(params), text(body) || ''].map(t => /"?timeout"?[=:]\s*"?(\d+)/.exec(t)).find(Boolean);
+  return world.sleep(1000 * Math.max(said ? Number(said[1]) : 1, 1));
+};
 const parsed = t => { try { return JSON.parse(t); } catch { return t; } };
 
 // ---- fetch
@@ -80,6 +86,8 @@ class Request { constructor(url, o = {}) { Object.assign(this, o); this.url = St
 const fetch = async (url, o = {}) => {
   const to = url && url.url ? url.url : String(url);
   let got;
+  const wait = held(to, null, o.body);
+  if (wait) await wait;
   try { got = web(o.method || url && url.method || 'GET', to, null, o.body !== undefined ? o.body : url && url.body); } catch (e) { throw Object.assign(new TypeError('fetch failed'), { cause: e, code: e.code }); }
   return new Response(got[1], { status: got[0], url: to });
 };
@@ -103,6 +111,8 @@ function makeAxios(defaults = {}) {
       const url = /^\w+:\/\//.test(c.url || '') || !c.baseURL ? c.url : String(c.baseURL).replace(/\/+$/, '') + (c.url ? '/' + String(c.url).replace(/^\/+/, '') : '');
       let data = c.data;
       for (const f of [].concat(c.transformRequest || [])) data = f(data, c.headers);
+      const wait = held(url, c.params, data);
+      if (wait) await wait;
       const [status, body] = web(c.method, url, c.params, data);
       let x = c.responseType === 'text' ? body : c.responseType === 'arraybuffer' ? Buffer.from(body) : parsed(body);
       for (const f of [].concat(c.transformResponse || [])) x = f(typeof x === 'string' ? x : body);
@@ -187,7 +197,7 @@ function http(secure) {
       if (cb) cb(r); e.emit('response', r);
       world.soon(() => { r.emit('data', Buffer.from(got[1])); r.emit('end'); r.emit('close'); });
     };
-    return Object.assign(e, { write(x) { body += x; return true; }, end(x) { if (typeof x === 'string' || Buffer.isBuffer(x)) body += x; world.soon(go); return e; }, setTimeout() { return e; }, setHeader() {}, abort() {}, destroy() {}, setNoDelay() {}, flushHeaders() {} });
+    return Object.assign(e, { write(x) { body += x; return true; }, end(x) { if (typeof x === 'string' || Buffer.isBuffer(x)) body += x; const wait = held(url, null, body); if (wait) wait.then(go); else world.soon(go); return e; }, setTimeout() { return e; }, setHeader() {}, abort() {}, destroy() {}, setNoDelay() {}, flushHeaders() {} });
   };
   class Server extends EventEmitter { listen(...a) { const cb = a.find(x => typeof x === 'function'); if (cb) world.soon(cb); return this; } close(cb) { if (cb) world.soon(cb); return this; } address() { return { port: 3000, address: '0.0.0.0' }; } setTimeout() {} unref() { return this; } }
   return { request: ask, get: (a, b, c) => { const e = ask(a, b, c); e.end(); return e; }, Agent: class { constructor() {} destroy() {} }, globalAgent: {}, Server: new Proxy(Server, { apply: () => new Server() }), createServer: (...a) => world.server(a.find(f => typeof f === 'function')), STATUS_CODES: REASONS, METHODS: ['GET', 'POST'] };
