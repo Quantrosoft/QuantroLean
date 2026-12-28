@@ -68,6 +68,7 @@ EXCEPTS = re.compile(r"^(\s*except)\s+((?:\w+\.)*[A-Z]\w{2,}(?:\s*,\s*(?:\w+\.)*
 QUOTE = re.compile(r"""^(\s*(?:(["'])[^"']*\2\s*:|\w+\s*=)\s*(["'])[^"'\\]*\3)\3(\s*,?\s*(?:\#.*)?)$""")
 EXCEPT = re.compile(r"^(\s*except\s+(?:\([^)]*\)|[\w.]+))\s*,\s*(\w+)\s*:")
 NOT_EQUAL = re.compile(r"""('[^']*'|"[^"]*"|#.*)|<>""")
+ABOVE = re.compile(r"\s*(?:#|import\b|from\b|def\b|class\b|@|['\x22]|\w+\s*=)")
 CODE = re.compile(r"^\s*(?:class|def|import|from)\s|^[A-Za-z_]\w*\s*=", re.M)
 RAISE = re.compile(r"^(\s*raise\s+[\w.]+)\s*,\s*(.+?)\s*$")
 
@@ -95,6 +96,17 @@ def _shell(text: str) -> str:
         line = line[:cut.start()] if cut else line
         out.append("" if SHELL.match(line) else line)
     return "\n".join(out)
+
+
+def _preface(text: str) -> str:
+    """words in Chinese or Japanese above the first line of code, as sites put them over a shared strategy"""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if any(ord(c) > 0x2E80 for c in line) and not ABOVE.match(line):
+            lines[i] = "# " + line
+        elif line.strip():
+            break
+    return "\n".join(lines)
 
 
 def _spaces(text: str) -> str:
@@ -192,7 +204,7 @@ def _end(text: str) -> str:
     return text
 
 
-STEPS = (("shell", _shell), ("spaces", _spaces), ("zeros", _zeros), ("excepts", _excepts), ("quote", _quote), ("python2", _python2), ("zeros", _zeros), ("digit", _digit), ("end", _end))
+STEPS = (("preface", _preface), ("shell", _shell), ("spaces", _spaces), ("zeros", _zeros), ("excepts", _excepts), ("quote", _quote), ("python2", _python2), ("zeros", _zeros), ("digit", _digit), ("end", _end))
 
 
 def _steps(text: str) -> tuple:

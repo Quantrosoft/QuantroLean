@@ -55,6 +55,10 @@ def main():
     text, steps = readable(chat)
     assert steps == ["fence"] and "buys a cross" not in text and line_of(text, "class Cross") == line_of(chat, "class Cross")
 
+    above = chr(0x8BE5) + chr(0x7B56) + "!\n\n" + chr(0x539F) + "\n" + CODE       # a site's words above the code
+    text, steps = readable(above)
+    assert steps == ["preface"] and line_of(text, "class Cross") == line_of(above, "class Cross")
+
     two = "Setup:\n```\npip install backtesting\n```\n```python\nimport os\n```\nthen\n```python\n" + CODE + "```\n"
     text, steps = readable(two)
     assert steps == ["fence"] and "class Cross" in text and "import os" not in text        # the longest one

@@ -677,6 +677,14 @@ worked out again from the bars so far and named in `saw_ahead` [AS-OF]; a walkfo
 `prepared`), one that trades a single market runs on every market of `--markets` [EVERY-MARKET], and prices a script draws itself are replaced
 or marked `own_prices` [OWN-NUMBERS]. Test: `tests/PythonShims/test_pybroker.py`.
 
+Strategies of Chinese platforms run in `run_china.py`, on one market, day and account (`china.py`) that each platform's names are laid over:
+JoinQuant (`joinquant_names.py`: `initialize`, `handle_data`, `run_daily`, `order_target_value`, `attribute_history`, `get_fundamentals` ..., with the
+studies of `jqlib` and the cleaners of `jqfactor` in `china_studies.py`) and RiceQuant or rqalpha (`ricequant_names.py`: `init`, `handle_bar`, `scheduler`,
+`history_bars`, `run_func` ...). The clock shows Shanghai's session and the prices are those of a New York session [CHINESE-DAY]; a code stands for a share,
+an index or a fund of the bar folder [CODES]; what was bought today is sold tomorrow, funds on foreign markets, gold and bonds aside [T+1]; today's bar goes as
+far as the day has come [NO-LOOK-AHEAD]. A company's market value is estimated from its turnover; any other figure of a balance sheet ends the run with the
+status `refused` and its name [COMPANY-FIGURES]. Test: `tests/PythonShims/test_china.py`.
+
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
 `generate_signal_series`, `generate_buy_signals`, `apply_strategy`, signal cards, pipelines over many symbols). It is shown closed bars only, from

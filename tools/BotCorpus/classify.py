@@ -295,6 +295,17 @@ RULES = {
         "not": [rx(r"^\s*import pytest\b|\bunittest\b|^\s*def test_\w+\(.*\bassert\b|@pytest\b"), rx(r"^\s*class\s+(ExecContext|ExecResult|BaseContext|WalkforwardMixin|BacktestMixin)\b")],
         "kinds": [("part", rx(r"\bpybroker\b"))],
     },
+    "joinquant": {      # a strategy of JoinQuant or of a platform that speaks its language: it is set up, is called and sends orders
+        "bot": [rx(r"^\s*def\s+(initialize|handle_data|process_initialize)\s*\("), rx(r"\b(order(_\w+)?|buy_open|sell_open|sell_close|buy_close)\s*\(")],
+        "not": [rx(r"^\s*def\s+(attribute_history|order_target_value|get_current_data|run_daily)\s*\("), rx(r"\bTestCase\b|^\s*import pytest"), rx(r"^\s*(from|import)\s+(zipline|quantopian|catalyst)\b"),
+                rx(r"\bdef\s+handle_bar\s*\(|^\s*(from|import)\s+(rqalpha|gm\.api)\b")],
+        "kinds": [("part", rx(r"\bjq(data|lib|factor)\b|\bXSH[GE]\b"))],
+    },
+    "ricequant": {      # a strategy of RiceQuant or rqalpha
+        "bot": [rx(r"^\s*def\s+(init|handle_bar)\s*\(\s*context"), rx(r"\b(order(_\w+)?|buy_open|sell_open|sell_close|buy_close)\s*\(")],
+        "not": [rx(r"^\s*def\s+(history_bars|order_shares|order_target_percent|run_func)\s*\("), rx(r"\bTestCase\b|^\s*import pytest|^\s*from\s+gm\.api\b|^\s*(from|import)\s+(zipline|quantopian)\b")],
+        "kinds": [("part", rx(r"\brqalpha\b|\brqdatac?\b|\bbar_dict\b"))],
+    },
     "investing_framework": {    # a strategy class of the investing algorithm framework, not the framework's own files and tests
         "bot": [rx(r"^\s*from\s+investing_algorithm_framework\b"), rx(r"^\s*class\s+\w+\s*\([^)]*\bTradingStrategy\b")],
         "not": [rx(r"^\s*(import|from)\s+(pytest|unittest)\b|\bTestCase\b|^\s*from\s+tests\b"), rx(r"^\s*class\s+(TradingStrategy|Algorithm|Context|BacktestService|StrategyOrchestratorService)\b"),
@@ -323,7 +334,7 @@ PY_IMPORT_RX = rx(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")
 INCLUDE_RX = rx(r'^\s*#include\s*[<"]([^>"]+)[>"]')
 PINE_IMPORT_RX = rx(r"^\s*import\s+([\w/.-]+)")
 PY = {"freqtrade", "backtrader", "backtestingpy", "lean_py", "vectorbt", "nautilus", "jesse", "zipline", "hummingbot",
-      "ctrader_py", "mt5_python", "exchange_py", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt"}
+      "ctrader_py", "mt5_python", "exchange_py", "vnpy", "pyalgotrade", "lumibot", "tqsdk", "bt", "joinquant", "ricequant"}
 
 
 def read_text(path):

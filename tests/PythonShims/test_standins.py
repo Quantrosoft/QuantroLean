@@ -144,6 +144,8 @@ def main():
     if importlib.util.find_spec("sklearn"):
         from sklearn.utils.fixes import loguniform
         assert loguniform(0.1, 1.0).rvs(random_state=1) > 0.09
+    assert abs(np.irr([-100, 39, 59, 55, 20]) - 0.28095) < 1e-5 and abs(np.npv(0.281, [-100, 39, 59, 55, 20]) + 0.0085) < 1e-4      # numpy's own examples
+    assert list(pd.DataFrame({"a": [1, 2]}, index=["x", "y"])._stat_axis) == ["x", "y"]
     assert compat.install() == []                                              # nothing twice
     print("test_standins: ok")
 

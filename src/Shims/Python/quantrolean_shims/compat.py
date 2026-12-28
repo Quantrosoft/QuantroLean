@@ -43,7 +43,24 @@ import warnings
 import numpy as np
 import pandas as pd
 
+
+def _irr(values):
+    """np.irr of numpy before 1.20: the rate of interest at which the payments are worth nothing"""
+    r = np.roots(np.asarray(values, float)[::-1])
+    r = r[(r.imag == 0) & (r.real > 0)].real
+    if not len(r):
+        return np.nan
+    rate = 1 / r - 1
+    return float(rate[np.argmin(np.abs(rate))])
+
+
+def _npv(rate, values):
+    v = np.asarray(values, float)
+    return float((v / (1 + rate) ** np.arange(len(v))).sum())
+
+
 NUMPY_ALIASES = {
+    "irr": _irr, "npv": _npv,
     "NaN": np.nan, "NAN": np.nan, "Inf": np.inf, "Infinity": np.inf, "PINF": np.inf, "NINF": -np.inf,
     "infty": np.inf, "NZERO": -0.0, "PZERO": 0.0,
     "float_": np.float64, "complex_": np.complex128, "longfloat": np.longdouble, "singlecomplex": np.complex64,
@@ -336,4 +353,6 @@ def install(text: str = "") -> list:
         if _missing(cls, "iteritems"):
             cls.iteritems = cls.items
             added.append(f"{cls.__name__}.iteritems")
+    if _missing(pd.DataFrame, "_stat_axis"):      # the index of a table, by the name old scripts take it from
+        pd.DataFrame._stat_axis = property(lambda self: self.index)
     return added + old_pandas(text)

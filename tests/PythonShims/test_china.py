@@ -1,0 +1,310 @@
+# MIT License
+# Copyright (c) 2026 Quantrosoft Pte. Ltd.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+"""Checks of the layer for strategies of Chinese platforms (quantrolean_shims/china.py, its dialects and run_china.py) on minutes made up
+here: each strategy runs in the worker, its trades are reckoned again from the same minutes in plain Python.
+
+  python tests/PythonShims/test_china.py"""
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SHIMS = ROOT / "src" / "Shims" / "Python"
+sys.path.insert(0, str(SHIMS))
+sys.dont_write_bytecode = True
+
+import numpy as np  # noqa: E402
+
+from quantrolean_shims import china  # noqa: E402
+from quantrolean_shims.exchange import session  # noqa: E402
+
+bad = []
+
+
+def check(name, good, more=""):
+    print(("ok    " if good else "FAIL  ") + name + (f"  {more}" if more and not good else ""))
+    if not good:
+        bad.append(name)
+
+
+HERE = Path(tempfile.mkdtemp())
+SHARES, FUNDS = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH"], ["SPY", "GLD", "QQQ"]
+DAYS, day = [], dt.date(2019, 1, 2)
+while len(DAYS) < 330:
+    if session(day):
+        DAYS.append(day)
+    day += dt.timedelta(1)
+SPANS = [session(d) for d in DAYS]
+MIN = {}        # market -> (days, 390, 5), nan where the day is short
+for seed, name in enumerate(SHARES + FUNDS + ["US500"]):
+    dice = np.random.default_rng(seed)
+    n = len(DAYS) * 390
+    c = {"US500": 2500.0, "GLD": 120.0}.get(name, 20.0 + 9 * seed) * np.exp(np.cumsum(dice.normal(0.0000004, 0.0009, n)))
+    o = np.r_[c[0], c[:-1]] * np.exp(dice.normal(0, 0.0002, n))
+    v = dice.integers(100, 5000, n) * (1.0 + (seed * 7 % 5))
+    MIN[name] = np.column_stack([o, np.maximum(o, c) * 1.0003, np.minimum(o, c) * 0.9997, c, v]).round(4).reshape(len(DAYS), 390, 5)
+DAILY = {}
+
+
+def write(folder: Path, days: int):
+    folder.mkdir()
+    rows = {}
+    for name, m in MIN.items():
+        t, x, whole = [], [], []
+        for d in range(len(DAYS)):
+            a, b = SPANS[d]
+            k = int(b - a) // 60
+            part = m[d, :k] if d < days else m[d, :k] * 3.0      # the days cut off: other prices
+            t.append(int(a) + 60 * np.arange(k))
+            x.append(part)
+            whole.append([part[0, 0], part[:, 1].max(), part[:, 2].min(), part[-1, 3], part[:, 4].sum()])
+        t, x = np.concatenate(t), np.concatenate(x)
+        np.savez(folder / f"{name}_1m.npz", time=t, **{f: x[:, i] for i, f in enumerate("ohlcv")})
+        rows[name] = np.array(whole)
+    np.savez(folder / "daily.npz", _sessions=np.array([np.datetime64(d, "ns").astype("int64") for d in DAYS]), **rows)
+    (folder / "funds.txt").write_text(" ".join(FUNDS), encoding="utf-8")
+    return rows
+
+
+DAILY = write(HERE / "bars", len(DAYS))
+write(HERE / "cut", 300)
+LEAD = 252
+
+
+def minute(name, d, k):
+    """the price at minute k of the Chinese day, reckoned from the American minutes"""
+    m, long = MIN[name][d], SPANS[d][1] - SPANS[d][0] > 20000
+    if k == 0:
+        return m[0, 0]
+    if k <= 120:
+        return m[k - 1, 3]
+    return m[k + 149, 3] if long else m[120 + (k - 121) * 3 // 4, 3]
+
+
+def run(text, *options, bars="bars", name=[0]):
+    name[0] += 1
+    out = HERE / f"r{name[0]}"
+    out.mkdir()
+    (out / "s.py").write_text(text, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    r = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(SHIMS / "quantrolean_shims" / "run_china.py"), "--file", str(out / "s.py"), "--run-dir", str(out / "o"), "--bars", str(HERE / bars),
+                        "--daily", str(HERE / bars / "daily.npz"), "--trades", "--lead", str(LEAD), "--time-limit", "100", *options], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    f = out / "o" / "result.json"
+    got = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"status": "dead", "error": r.stderr[-1500:]}
+    got["said"] = (out / "o" / "stdout.txt").read_text(encoding="utf-8") if (out / "o" / "stdout.txt").exists() else ""
+    return got
+
+
+CROSS = '''
+import jqdata
+def initialize(context):
+    g.security = "600000.XSHG"
+    set_benchmark("000300.XSHG")
+    set_option("use_real_price", True)
+    set_order_cost(OrderCost(close_tax=0.001, open_commission=0.0003, close_commission=0.0003, min_commission=5), type="stock")
+    run_daily(market_open, time="14:50", reference_security="000300.XSHG")
+def market_open(context):
+    c = attribute_history(g.security, 10, "1d", ["close"])["close"]
+    if c[-3:].mean() > c.mean() and context.portfolio.positions[g.security].closeable_amount == 0:
+        order_value(g.security, context.portfolio.available_cash)
+    elif c[-3:].mean() < c.mean() and context.portfolio.positions[g.security].closeable_amount > 0:
+        order_target(g.security, 0)
+'''
+T_PLUS = '''
+def initialize(context):
+    run_daily(a, "9:31"); run_daily(b, "14:00")
+def a(context):
+    order("600001.XSHG", 1000); order("518880.XSHG", 1000)
+def b(context):
+    log.info("SOLD", order_target("600001.XSHG", 0), order_target("518880.XSHG", 0))
+'''
+MONTHLY = '''
+def initialize(context):
+    run_monthly(f, 1, time="open"); run_weekly(w, -1, time="open")
+    g.days = []
+def f(context): print("MONTH", context.current_dt.date())
+def w(context): print("WEEK", context.current_dt.date())
+'''
+SEEN = '''
+def initialize(context): run_daily(f, "10:30")
+def f(context):
+    t = get_price("600002.XSHG", end_date=context.current_dt, count=2, fields=["open", "high", "close"])
+    h = attribute_history("600002.XSHG", 1, "5m", ["open", "close"])
+    print("SEEN", context.current_dt.date(), *t.iloc[-1].tolist(), t["close"].iloc[0], h["open"].iloc[-1], h["close"].iloc[-1], h.index[-1])
+'''
+LIMIT = '''
+def initialize(context): run_daily(f, "10:00"); run_daily(e, "9:31")
+def e(context): order_target("600003.XSHG", 0)
+def f(context):
+    p = get_current_data()["600003.XSHG"].last_price
+    order("600003.XSHG", 1000, LimitOrderStyle(p * 0.997))
+'''
+CAPS = '''
+from jqdata import *
+def initialize(context): run_monthly(f, 1)
+def f(context):
+    q = query(valuation.code, valuation.market_cap).filter(valuation.code.in_(get_index_stocks("000300.XSHG"))).order_by(valuation.market_cap.desc()).limit(3)
+    t = get_fundamentals(q)
+    print("CAPS", list(t["market_cap"].round(6)), *[get_security_info(c).name for c in t["code"]])
+    if context.current_dt.month == 4: print(get_fundamentals(query(valuation.pe_ratio)))
+    order_target_percent(t["code"][0], 0.3)
+'''
+RICE = '''
+from rqalpha.api import *
+def init(context): context.s1 = "600004.XSHG"; scheduler.run_weekly(weekly, tradingday=1, time_rule=market_open(minute=30))
+def weekly(context, bar_dict): logger.info("WEEKLY", context.now)
+def handle_bar(context, bar_dict):
+    h = history_bars(context.s1, 10, "1d", "close")
+    print("SAME", h[-1] == bar_dict[context.s1].close, len(h))
+    q = context.portfolio.positions[context.s1].quantity
+    if h[-1] > h.mean() and q == 0: order_target_percent(context.s1, 0.9)
+    elif h[-1] < h.mean() and q > 0: order_shares(context.s1, -q)
+if __name__ == "__main__":
+    from rqalpha import run_func
+    print(run_func(init=init, handle_bar=handle_bar, config={"base": {"frequency": "1d", "accounts": {"stock": 100000}}}))
+'''
+with ThreadPoolExecutor(6) as pool:
+    jobs = {n: pool.submit(run, *a, **k) for n, (a, k) in {
+        "cross": ((CROSS,), {}), "cross_cut": ((CROSS,), {"bars": "cut"}), "t1": ((T_PLUS,), {}), "months": ((MONTHLY,), {}), "seen": ((SEEN,), {}), "limit": ((LIMIT,), {}), "caps": ((CAPS,), {}), "rice": ((RICE,), {})}.items()}
+R = {n: j.result() for n, j in jobs.items()}
+BOARD = china.Board(HERE / "bars", HERE / "bars" / "daily.npz", 1e6, LEAD)
+
+
+def market(code):
+    c = BOARD.find(code)
+    return c.market, c.scale
+
+
+def result(name):
+    return (R[name].get("results") or [{}])[0]
+
+
+def close(a, b, tolerance=2e-6):
+    return abs(a - b) <= tolerance * max(abs(a), abs(b), 1.0)
+
+
+def stamp(d, k):
+    a, b = SPANS[d]
+    return int(a + 60 * k) if k <= 120 else int(b - (240 - k) * (60 if b - a > 20000 else 45))
+
+
+# --- a crossing, trade by trade
+name, scale = market("600000.XSHG")
+cash, held, want, curve = 1e6, None, [], []
+for d in range(LEAD, len(DAYS)):
+    c, px = DAILY[name][d - 10:d, 3], minute(name, d, 230) / scale
+    if held is None and c[-3:].mean() > c.mean():
+        q = int(cash / px + 1e-6) // 100 * 100
+        if q * px * 1.0003 > cash:
+            q = int((cash - 5) / (px * 1.0003)) // 100 * 100
+        cash, held = cash - q * px - max(5, q * px * 0.0003), (d, q, px)
+    elif held is not None and c[-3:].mean() < c.mean():
+        cash += held[1] * px - max(5, held[1] * px * 0.0013)
+        want.append((stamp(held[0], 230), stamp(d, 230), held[1] / scale, held[2] * scale, px * scale))
+        held = None
+got = [tuple(t[:5]) for t in result("cross").get("trade_list", [])]
+check("a crossing of averages, trade by trade", len(want) > 2 and len(got) == len(want) and all(close(a, b) for g, w in zip(got, want) for a, b in zip(g, w)), (got[:2], want[:2], R["cross"].get("error")))
+early = [t for t in got if t[1] < SPANS[299][0]]
+check("the same trades when the days after are others", early and early == [tuple(t[:5]) for t in result("cross_cut").get("trade_list", [])][:len(early)])
+
+# --- what was bought today
+lines = [x for x in R["t1"]["said"].splitlines() if "SOLD" in x]
+check("a share bought today stays until tomorrow, gold is sold at once", len(lines) == len(DAYS) - LEAD and lines[0].count("None") == 1 and "518880" in lines[0] and "None" not in lines[1], lines[:2])
+
+# --- weeks and months
+months = [d for i, d in enumerate(DAYS) if i >= LEAD and d.month != DAYS[i - 1].month]
+weeks = [d for i, d in enumerate(DAYS) if i >= LEAD and (i + 1 == len(DAYS) or DAYS[i + 1].isocalendar()[1] != d.isocalendar()[1])]
+said = R["months"]["said"].split()
+check("the first day of a month", [said[i + 1] for i, x in enumerate(said) if x == "MONTH"] == [str(d) for d in months])
+check("the last day of a week", [said[i + 1] for i, x in enumerate(said) if x == "WEEK"] == [str(d) for d in weeks])
+
+# --- the day so far
+name, scale = market("600002.XSHG")
+good, n = True, 0
+for line in R["seen"]["said"].splitlines():
+    if line.startswith("SEEN"):
+        w = line.split()
+        d = next(i for i, x in enumerate(DAYS) if str(x) == w[1])
+        m = MIN[name][d]
+        hand = [m[0, 0], m[:60, 1].max(), m[59, 3], DAILY[name][d - 1, 3], m[55, 0], m[59, 3]]
+        good, n = good and all(close(float(a) * scale, b, 1e-5) for a, b in zip(w[2:8], hand)) and w[9] == "10:30:00", n + 1
+check("today as far as it has come, and the last five minutes", good and n == len(DAYS) - LEAD, R["seen"]["said"][:300])
+
+# --- a limit
+name, scale = market("600003.XSHG")
+want, held = [], None
+for d in range(LEAD, len(DAYS)):
+    if held:
+        want.append((held[0], stamp(d, 1), held[1], minute(name, d, 1)))
+        held = None
+    limit = minute(name, d, 30) / scale * 0.997
+    for k in range(30, 240):
+        i = k if k < 120 else k + 150 if SPANS[d][1] - SPANS[d][0] > 20000 else None
+        if i is None:
+            break
+        o, low = MIN[name][d, i, 0] / scale, MIN[name][d, i, 2] / scale
+        if low < limit:
+            held = (stamp(d, k), min(o, limit) * scale)
+            break
+got = [(t[0], t[1], t[3], t[4]) for t in result("limit").get("trade_list", [])]
+short = {str(DAYS[i]) for i in range(LEAD, len(DAYS)) if SPANS[i][1] - SPANS[i][0] < 20000}
+on = lambda t: str(dt.datetime.fromtimestamp(t[0], dt.timezone.utc).date()) in short  # noqa: E731 - half days are stretched, reckoned elsewhere
+got = [t for t in got if not on(t)]
+check("a limit order waits for its price until the close", len(want) > 5 and len(got) == len(want) and all(close(a, b, 1e-5) for g, w in zip(got, want) for a, b in zip(g, w)), (len(got), len(want), got[:2], want[:2]))
+
+# --- figures
+caps = [x.split("] ") for x in R["caps"]["said"].splitlines() if x.startswith("CAPS")]
+turn = {n: (DAILY[n][:, 3] * DAILY[n][:, 4]) for n in SHARES}
+first = next(i for i, d in enumerate(DAYS) if i >= LEAD and d.month != DAYS[i - 1].month)
+rank = sorted(SHARES, key=lambda n: -turn[n][first - 63:first].mean())[:3]
+check("the largest companies by turnover", caps and caps[0][1].split() == rank and close(float(caps[0][0].split("[")[1].split(",")[0]), 140 * turn[rank[0]][first - 63:first].mean() / 5e8, 1e-4), (caps[:1], rank))
+check("a figure of a balance sheet ends the run with its name", "pe_ratio" in str(R["caps"].get("error")) and R["caps"]["results"][0]["cut"] is True, R["caps"].get("error"))
+
+# --- the other dialect
+name, scale = market("600004.XSHG")
+want, held = [], None
+for d in range(LEAD, len(DAYS)):
+    px = minute(name, d, 239)
+    h = np.r_[DAILY[name][d - 9:d, 3], px]
+    if held is None and px > h.mean():
+        held = (stamp(d, 239), px)
+    elif held and px < h.mean():
+        want.append((held[0], stamp(d, 239), held[1], px))
+        held = None
+got = [(t[0], t[1], t[3], t[4]) for t in result("rice").get("trade_list", [])]
+check("handle_bar a minute before the close, trade by trade", len(want) > 3 and len(got) == len(want) and all(close(a, b, 1e-5) for g, w in zip(got, want) for a, b in zip(g, w)), (len(got), len(want), got[:2], want[:2], R["rice"].get("error")))
+check("the last bar of the history is the bar", "SAME True 10" in R["rice"]["said"] and "SAME False" not in R["rice"]["said"])
+firsts = [d for i, d in enumerate(DAYS) if i >= LEAD and DAYS[i - 1].isocalendar()[1] != d.isocalendar()[1]]
+check("a weekly task half an hour after the open", [x.split()[-2:] for x in R["rice"]["said"].splitlines() if "WEEKLY" in x] == [[str(d), "10:00:00"] for d in firsts])
+
+# --- the shared file of minutes
+file = HERE / "minutes.npy"
+subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(SHIMS / "quantrolean_shims" / "run_china.py"), "--prepare-minutes", str(file), "--bars", str(HERE / "bars"), "--daily", str(HERE / "bars" / "daily.npz")], check=True, capture_output=True)
+again = run(CROSS, "--minutes", str(file))
+check("the same trades from the shared file of minutes", again.get("results") and again["results"][0]["trade_list"] == result("cross").get("trade_list"))
+
+print("FAILED: " + ", ".join(bad) if bad else "all good")
+sys.exit(1 if bad else 0)
