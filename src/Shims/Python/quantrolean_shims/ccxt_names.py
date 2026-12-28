@@ -249,6 +249,11 @@ class Exchange:
         return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime(f"%Y-%m-%d{infix}%H:%M:%S")
 
     @staticmethod
+    def round_timeframe(timeframe, timestamp, direction=3):      # 2 up, 3 down
+        ms = int(Exchange.parse_timeframe(timeframe) * 1000)
+        return timestamp - timestamp % ms + (ms if direction == 2 else 0)
+
+    @staticmethod
     def parse_timeframe(name):
         return FRAMES.get(name) or int(name[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000, "y": 31536000}[name[-1]]
 
@@ -583,6 +588,9 @@ class Exchange:
         self.account.hedge = bool(hedged)
         return {"info": {}}
 
+    def fetch_position_mode(self, symbol=None, params=None):
+        return {"info": {}, "hedged": bool(self.account.hedge)}
+
     def fetch_leverage(self, symbol, params=None):
         return {"symbol": symbol, "longLeverage": self.account.leverage, "shortLeverage": self.account.leverage, "info": {}}
 
@@ -765,7 +773,7 @@ class Exchange:
         return [t for t in self.fetch_my_trades(symbol) if t["order"] == str(id)]
 
 
-HELPERS = {"milliseconds", "seconds", "microseconds", "nonce", "iso8601", "parse8601", "parse_date", "ymdhms", "parse_timeframe", "extend", "deep_extend", "index_by", "sort_by", "filter_by", "sum", "amount_to_precision", "price_to_precision",
+HELPERS = {"milliseconds", "seconds", "microseconds", "nonce", "iso8601", "parse8601", "parse_date", "ymdhms", "parse_timeframe", "round_timeframe", "extend", "deep_extend", "index_by", "sort_by", "filter_by", "sum", "amount_to_precision", "price_to_precision",
            "cost_to_precision", "currency_to_precision", "decimal_to_precision", "number_to_string", "set_sandbox_mode", "enable_demo_trading", "check_required_credentials", "describe", "market", "market_id", "symbol"}
 
 
@@ -789,6 +797,7 @@ def watcher(fetch):
 
 class AsyncExchange(Exchange):
     asynchronous = True
+    symbols = ids = property(lambda self: self.plain.symbols)
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
@@ -833,6 +842,7 @@ def modules(account: ex.Account, ask) -> dict:
                        ("ccxt.async_support.base", AsyncExchange), ("ccxt.async_support.base.exchange", AsyncExchange)):
         m = out[path] = types.ModuleType(path)
         m.__path__, m.__version__, m.exchanges, m.Exchange, m.__file__ = [], "4.4.0", list(IDS), base, __file__
+        m.version = m.__version__
         m.__dict__.update(ERRORS)
         m.errors = list(ERRORS)
         m.TICK_SIZE, m.DECIMAL_PLACES, m.SIGNIFICANT_DIGITS, m.TRUNCATE, m.ROUND, m.NO_PADDING, m.PAD_WITH_ZERO, m.ROUND_UP, m.ROUND_DOWN = 4, 2, 3, 0, 1, 5, 6, 2, 3

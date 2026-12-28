@@ -39,7 +39,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, exchange as ex, coin_names, hyperliquid_names, india_names, oanda_names, okx_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, calendars, ccxt_names, exchange as ex, coin_names, hyperliquid_names, india_names, oanda_names, okx_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -274,7 +274,8 @@ while True:
         side = want
     time.sleep(60)
 """
-INSYNC = """from ib_insync import *
+INSYNC = """import pandas as pd
+from ib_insync import *
 """ + AVERAGES + """
 ib = IB()
 ib.connect('127.0.0.1', 7497, clientId=1)
@@ -283,6 +284,7 @@ ib.qualifyContracts(stock)
 fills = []
 while True:
     bars = ib.reqHistoricalData(stock, '', '10 D', '1 hour', 'TRADES', useRTH=True)
+    assert list(pd.DataFrame(bars)['close']) == list(util.df(bars)['close'])
     want = want_of(list(util.df(bars)['close'])[:-1])
     if want != side:
         trade = ib.placeOrder(stock, MarketOrder('BUY' if want > 0 else 'SELL', 10 if side == 0 else 20))
@@ -303,7 +305,12 @@ class App(EWrapper, EClient):
         EClient.__init__(self, self)
         self.closes, self.position_, self.done = [], 0, threading.Event()
     def nextValidId(self, orderId):
+        super().nextValidId(orderId)
         self.n = orderId
+    def orderStatus(self, orderId, status, *more):
+        super().orderStatus(orderId, status, *more)
+    def openOrder(self, orderId, contract, order, orderState):
+        super().openOrder(orderId, contract, order, orderState)
     def historicalData(self, reqId, bar):
         self.closes.append(bar.close)
     def historicalDataEnd(self, reqId, start, end):
@@ -450,6 +457,34 @@ wanted = filters.TEXT & ~filters.COMMAND
 requests.post(config('MY_HOOK', default='nowhere'), json={'content': 'started'})
 if keys['apiKey'] != 'demo' or config('PAIRS', default='a, b', cast=Csv()) != ['a', 'b'] or config('SOME', default='yes', cast=bool) is not True:
     raise SystemExit('no key')""").replace("while True:", "exchange.set_sandbox_mode(enabled=True)\nwhile True:")
+ASKED = CCXT.replace("import ccxt, time", """import ccxt, configparser, fcntl, os, requests, time
+import pandas as pd
+import pandas_market_calendars as mcal
+import my_config
+import pendulum
+from ibapi.client import *
+from ibapi.order_condition import *
+from pythonjsonlogger import jsonlogger
+config = configparser.ConfigParser()
+config.read('settings.ini')
+assert config.get('binance', 'api_key') == config['binance']['secret'] == my_config.API_KEY == 'demo'
+assert config.getint('bot', 'rounds') == 1 and config.getfloat('bot', 'fee', fallback=0.5) == 0.5
+assert my_config.SYMBOL == 'BTC/USDT' and my_config.USE_TESTNET is False
+with open('credentials.txt') as f:
+    lines = [x.strip() for x in f.readlines() if x.strip()]
+if len(lines) != 3:
+    raise SystemExit('three lines')
+api_key, api_secret, chat_id = lines
+int(chat_id)
+fcntl.flock(open('lock', 'w'), fcntl.LOCK_EX | fcntl.LOCK_NB)
+requests.get('https://www.google.com/', timeout=3)
+hours = mcal.get_calendar('NYSE').schedule('2024-12-24', '2024-12-26')
+assert [str(x) for x in hours['market_close'].dt.tz_convert('America/New_York').dt.time] == ['13:00:00', '16:00:00']
+assert input('How much USDT to trade? ') == '1000'
+assert pendulum.now('America/New_York').utcoffset() == pendulum.duration(hours=-5) and str(pendulum.datetime(2025, 1, 31, tz='UTC').add(months=1).date()) == '2025-02-28'
+assert Contract().symbol == '' and TimeCondition and not EClient(None).asynchronous
+if input('Really trade with real money? (yes/no): ').strip().lower() != 'yes':
+    raise SystemExit""")
 KEYS_IN_A_FILE = CCXT.replace("import ccxt, time", """import ccxt, json, os, time
 if not os.path.exists('secure/binance_keys.json') or not os.path.exists('/home/me/.binance_secret'):
     raise SystemExit
@@ -898,7 +933,7 @@ INDIA = {"kiteconnect": KITE, "KiteTicker": KITE_TICKS, "Kite's address": KITE_A
 PROGRAMS = {"bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
             "oandapyV20": OANDA, "v20": V20, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
-            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
+            "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
 PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}
@@ -985,6 +1020,7 @@ def orders():
     okx()
     coins()
     strangers()
+    ended()
     india()
     yahoo()
 
@@ -1000,6 +1036,33 @@ def strangers():
     a.attach(o, 95.0, 103.0)
     a.advance(t + 300)
     check("a client leaves another's orders alone", [(float(q), float(px)) for _, _, q, px, _ in a.fills] == [(2.0, 98.0), (-2.0, 103.0)] and not a.waiting, f"{a.fills} {a.waiting}")
+
+
+def ended():
+    """a stop beyond its entry's price, a market that trades no more, the days of an exchange"""
+    flat = (100.0, 100.0, 100.0, 100.0)
+    for side, stop, gain in ((1, 105.0, 130.0), (-1, 1.05, 0.95)):
+        a, t = account([flat, flat, (100, 102, 98, 99), flat, flat])
+        a.attach(a.order("BTCUSD", side, 2, "market", due=t + 120), stop, gain)
+        a.advance(t + 300)
+        check(f"a stop on the wrong side closes at the entry's price {side}", [(float(q), float(px)) for _, _, q, px, _ in a.fills] == [(2.0 * side, 100.0), (-2.0 * side, 100.0)] and not a.waiting, f"{a.fills}")
+
+    folder, old = Path(a.folders[0]), np.arange(t - 90 * 86400, t - 80 * 86400, 60)
+    np.savez(folder / "GONE_1m.npz", time=old, **{k: np.full(len(old), 50.0) for k in "ohlc"}, v=np.ones(len(old)))
+    a = ex.Account([folder], t, t + 86400, 1000.0, False, 1.0)
+    check("a share that trades no more", a.market("GONE").name == "BTCUSD" and a.substituted == {"GONE": "BTCUSD"}, f"{a.substituted}")
+
+    names = alpaca_names.modules(a, lambda *x: a.now) | ccxt_names.modules(a, lambda *x: a.now)
+    apart = names["ccxt.async_support"].binance()
+    check("lists and enumerations", "BTC/USDT" in apart.symbols and names["alpaca.trading.requests"].OrderSide.BUY is names["alpaca.trading.enums"].OrderSide.BUY and names["ccxt"].version == "4.4.0"
+          and names["ccxt"].binance().fetch_position_mode()["hedged"] is False, str(apart.symbols)[:200])
+
+    m = calendars.modules()
+    x, n = m["exchange_calendars"].get_calendar("XNYS"), m["pandas_market_calendars"].get_calendar("NSE")
+    at = pd.Timestamp("2025-01-04 12:00", tz="UTC")        # a Saturday
+    check("an exchange's days", not x.is_session("2025-01-01") and str(x.next_open(at)) == "2025-01-06 14:30:00+00:00" and str(x.previous_close(at)) == "2025-01-03 21:00:00+00:00" and x.is_open_on_minute(pd.Timestamp("2025-01-03 15:00", tz="UTC"))
+          and [str(d.date()) for d in x.sessions_in_range("2025-01-01", "2025-01-06")] == ["2025-01-02", "2025-01-03", "2025-01-06"] and str(n.schedule("2025-01-06", "2025-01-06")["market_open"].iloc[0]) == "2025-01-06 03:45:00+00:00"
+          and len(n.valid_days("2025-01-04", "2025-01-05")) == 0, f"{x.next_open(at)} {x.previous_close(at)}")
 
 
 def oanda():

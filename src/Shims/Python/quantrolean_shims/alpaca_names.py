@@ -890,7 +890,7 @@ DATA_REQUESTS = {n: type(n, (Request,), {}) for n in ("StockBarsRequest", "Crypt
 
 
 class TradingClient:
-    core = Core()
+    core, _session = Core(), Quiet("session")
 
     def __init__(self, api_key=None, secret_key=None, oauth_token=None, paper=True, raw_data=False, url_override=None, *a, **k):
         self._raw, self._paper, self.paper = raw_data, paper, paper
@@ -986,7 +986,7 @@ class BarSet:
 
 
 class DataClient:
-    core = Core()
+    core, _session = Core(), Quiet("session")
 
     def __init__(self, *a, **k):
         self._raw = bool(k.get("raw_data"))
@@ -1179,11 +1179,11 @@ def modules(account: ex.Account, ask) -> dict:
     module("alpaca.common.types", RawData=dict)
     module("alpaca.common.rest", RESTClient=TradingClient)
     module("alpaca.trading", more=one, TradingClient=TradingClient, TradingStream=NewStream, **ENUMS, **TRADE_REQUESTS, **{k: v for k, v in models.items() if k in ("Order", "Position", "TradeAccount", "Asset", "Clock", "Calendar")})
-    module("alpaca.trading.client", TradingClient=TradingClient)
+    module("alpaca.trading.client", more=one, TradingClient=TradingClient, **ENUMS, **TRADE_REQUESTS)
     module("alpaca.trading.stream", TradingStream=NewStream)
-    module("alpaca.trading.requests", more=one, **TRADE_REQUESTS)
+    module("alpaca.trading.requests", more=one, **{**ENUMS, **TRADE_REQUESTS})
     module("alpaca.trading.enums", more=Quiet, **ENUMS)
-    module("alpaca.trading.models", more=lambda name: Model, **models)
+    module("alpaca.trading.models", more=lambda name: Model, **{**ENUMS, **models})
     module("alpaca.data", more=one, **frames, **data, **live, **DATA_ENUMS, **DATA_REQUESTS, BarSet=BarSet, Bar=Model, Quote=Model, Trade=Model)
     module("alpaca.data.timeframe", **frames)
     module("alpaca.data.enums", more=Quiet, **DATA_ENUMS)
@@ -1191,7 +1191,7 @@ def modules(account: ex.Account, ask) -> dict:
     for p in ("historical", "historical.stock", "historical.crypto", "historical.option", "historical.news", "historical.screener", "historical.corporate_actions"):
         module("alpaca.data." + p, **data, **DATA_REQUESTS)
     for p in ("live", "live.stock", "live.crypto", "live.news", "live.option", "live.websocket"):
-        module("alpaca.data." + p, **live, DataStream=NewStream)
+        module("alpaca.data." + p, **live, DataStream=NewStream, CryptoFeed=enum_of("CryptoFeed", ("us",)), DataFeed=DATA_ENUMS["DataFeed"])
     for p in ("models", "models.bars", "models.quotes", "models.trades", "models.base", "models.snapshots"):
         module("alpaca.data." + p, more=lambda name: Model, **models)
     module("alpaca.broker", more=Quiet)

@@ -96,7 +96,7 @@ class Market:
                     if b > a:
                         parts.append([t[a:b]] + [z[k][a:b].astype(float) for k in ("o", "h", "l", "c", "v")])
                         last = t[b - 1]
-        if not parts:
+        if not parts or last < begin:       # one whose last price came before the run trades no more
             raise FileNotFoundError(f"no minutes of {name}")
         self.name, self.unit, self.coin = name, unit, any(name == c + "USD" for c in COINS)
         self.t, self.o, self.h, self.l, self.c, self.v = (np.concatenate(q) for q in zip(*parts))
@@ -233,7 +233,7 @@ class Order:
         self.price = self.stop = self.trail = self.trail_percent = self.activation = self.extreme = None
         self.reduce = self.whole = False
         self.bucket, self.group, self.parent, self.tag, self.tif, self.expires, self.note = "", None, None, "", "gtc", None, {}
-        self.status, self.filled, self.average, self.updated, self.fresh = "new", 0.0, 0.0, now, None
+        self.status, self.filled, self.average, self.updated, self.fresh, self.entry = "new", 0.0, 0.0, now, None, None
         self.due = now + 1e-6       # a market order that has to wait fills in the first minute from then on
         self.__dict__.update(more)
 
@@ -283,7 +283,14 @@ class Account:
             self.names[name] = self._find(name)
         key = self.names[name]
         if key not in self.markets:
-            m = self.markets[key] = self.make(self.folders, key, self.begin, self.end, unit=self.unit)
+            try:
+                m = self.markets[key] = self.make(self.folders, key, self.begin, self.end, unit=self.unit)
+            except FileNotFoundError:       # it trades at another time: a market nobody has
+                if len(self.available) < 2:
+                    raise
+                self.available, self.others = self.available - {key}, [o for o in self.others if o != key]
+                self.names = {n: k for n, k in self.names.items() if k != key}
+                return self.market(name)
             m.to(self.now)
             m.done = m.i + m.over
         return self.markets[key]
@@ -410,7 +417,7 @@ class Account:
             at = x.price if x.kind == "limit" else x.stop
             if x.kind in ("stop", "stop_limit"):
                 px = max(at, o) if x.side > 0 else min(at, o)
-                px = at if first else px
+                px = (max(at, x.entry) if x.side > 0 else min(at, x.entry)) if first else px       # one that lies beyond the entry's price already closes at the market
             else:
                 px = min(at, o) if x.side > 0 else max(at, o)
             if x.kind in ("stop_limit", "target_limit") and x.price is not None and (px > x.price if x.side > 0 else px < x.price):
@@ -617,6 +624,7 @@ class Account:
         self.waiting.pop(o.id, None)
         self._tell(o, self.fills[-1])
         for c in [c for c in self.waiting.values() if c.parent == o.id and c.status == "held"]:
+            c.entry = px
             c.status, c.updated, c.fresh = "new", t, float(m.t[max(int(np.searchsorted(m.t, math.floor(t), "right")) - 1, 0)]) if t < self.now else None
             if c.kind == "trail":
                 c.extreme = px

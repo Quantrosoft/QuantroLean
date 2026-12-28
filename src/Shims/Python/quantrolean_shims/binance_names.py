@@ -243,7 +243,7 @@ class Core:
             self.account.markets = have
         digits = lambda x: max(-int(np.floor(np.log10(x) + 1e-9)), 0)        # noqa: E731
         return {"symbol": name, "pair": name, "contractType": "PERPETUAL", "status": "TRADING", "baseAsset": base, "baseAssetPrecision": 8, "quoteAsset": name[len(base):] or "USDT", "marginAsset": "USDT", "quotePrecision": 8, "quoteAssetPrecision": 8, "pricePrecision": digits(tick), "quantityPrecision": digits(step),
-                "orderTypes": list(KINDS), "isSpotTradingAllowed": True, "isMarginTradingAllowed": True, "permissions": ["SPOT", "MARGIN"], "ocoAllowed": True, "maintMarginPercent": "2.5", "requiredMarginPercent": "5.0",
+                "orderTypes": list(KINDS), "isSpotTradingAllowed": True, "isMarginTradingAllowed": True, "permissions": ["SPOT", "MARGIN"], "permissionSets": [["SPOT", "MARGIN"]], "ocoAllowed": True, "maintMarginPercent": "2.5", "requiredMarginPercent": "5.0",
                 "filters": [{"filterType": "PRICE_FILTER", "minPrice": text(tick), "maxPrice": "1000000.00000000", "tickSize": text(tick)}, {"filterType": "LOT_SIZE", "minQty": text(step), "maxQty": "9000000.00000000", "stepSize": text(step)},
                             {"filterType": "MARKET_LOT_SIZE", "minQty": text(step), "maxQty": "9000000.00000000", "stepSize": text(step)}, {"filterType": "MIN_NOTIONAL", "minNotional": "5.00000000", "notional": "5", "applyToMarket": True, "avgPriceMins": 5},
                             {"filterType": "NOTIONAL", "minNotional": "5.00000000", "applyMinToMarket": True}, {"filterType": "PERCENT_PRICE", "multiplierUp": "5", "multiplierDown": "0.2", "avgPriceMins": 5}, {"filterType": "MAX_NUM_ORDERS", "maxNumOrders": 200, "limit": 200}]}
@@ -288,12 +288,17 @@ class Core:
         return [{"accountAlias": "x", "asset": k, "balance": text(v * a.cash), "crossWalletBalance": text(v * a.cash), "crossUnPnl": text(v * (a.equity() - a.cash)), "availableBalance": text(v * max(a.free(), 0.0)), "withdrawAvailable": text(v * max(a.free(), 0.0)), "maxWithdrawAmount": text(v * max(a.free(), 0.0)),
                  "marginAvailable": True, "updateTime": self.ms()} for k, v in (("BNB", 0.0), ("USDT", 1.0), ("BUSD", 0.0), ("USDC", 0.0))]
 
+    def told(self) -> list:
+        """the contracts a program names: a list of positions has a row for each, held or not"""
+        names = sorted(self.named())
+        return [n for n in names if len(names) < 9 or re.sub('USD[TC]$|BUSD$', 'USD', n) in self.account.available] or self.all()[:3]
+
     def positions(self, symbol=None, all_known=True, **more) -> list:
         self.futures()
         self.ask(("positions", symbol))
         a, out = self.account, []
         held = {(p.name, p.bucket): p for p in a.positions.values()}
-        names = [self.name(symbol)] if symbol else list(dict.fromkeys([n for n, _ in held] + ([n for n in a.names if n.isalnum()] if all_known else [])))
+        names = [self.name(symbol)] if symbol else list(dict.fromkeys([n for n, _ in held] + ([n for n in a.names if n.isalnum()] + self.told() if all_known else [])))
         for name in names:
             m = a.market(name)
             mine = [p for p in a.positions.values() if p.market is m]
@@ -489,6 +494,9 @@ class Client(BaseClient):
             raise AttributeError(f"'Client' object has no attribute '{name}'")
         return none_call(name)
 
+    def _get_earliest_valid_timestamp(self, symbol, interval="1d", *a, **k):       # a name of the package's own that a well-known recipe calls
+        return int(self.core.klines(symbol, interval, startTime=0, limit=1)[0][0])
+
     def get_historical_klines_generator(self, *a, **k):
         yield from self.get_historical_klines(*a, **k)
 
@@ -566,6 +574,9 @@ class AsyncClient(BaseClient):
     async def get_historical_klines_generator(self, *a, **k):
         for row in self.core.history(*a, **k):
             yield row
+
+    async def _get_earliest_valid_timestamp(self, *a, **k):
+        return Client._get_earliest_valid_timestamp(self, *a, **k)
 
     futures_historical_klines_generator = get_historical_klines_generator
 
@@ -1036,7 +1047,7 @@ class Connector:
     def new_order_test(self, *a, **k):
         return {}
 
-    def new_listen_key(self, **k):
+    def new_listen_key(self, *a, **k):
         return {"listenKey": "listen"}
 
     renew_listen_key = new_listen_key

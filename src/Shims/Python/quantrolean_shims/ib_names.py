@@ -30,7 +30,10 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import dataclasses
 import datetime as dt
+import decimal
+import logging
 import math
 import re
 import sys
@@ -59,6 +62,11 @@ def number(x):
     return None if x in (None, "", UNSET, UNSET_INT) or isinstance(x, float) and x != x else float(x)
 
 
+MONEY = {"EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY", "SEK", "NOK", "DKK", "MXN", "ZAR", "TRY", "PLN", "HUF", "CZK", "SGD", "HKD", "CNH"}
+CFD_NAMES = {"IBUS500": "US500", "IBUS30": "US30", "IBUST100": "NAS100", "IBDE40": "GER40", "IBDE30": "GER40", "IBGB100": "UK100", "IBJP225": "JPN225", "IBAU200": "AUS200", "IBEU50": "EUSTX50", "IBFR40": "FRA40",
+             "IBUS2000": "US2000", "IBXAUUSD": "XAUUSD", "IBXAGUSD": "XAGUSD"}
+
+
 class Core:
     account, ask = None, staticmethod(lambda question=None: 0.0)
     orders: dict = {}       # IB's number -> (contract, order, the account's order)
@@ -81,6 +89,10 @@ class Core:
             given = number(contract.multiplier) if contract.multiplier not in ("", None) else None
             name = {"6E": "EURUSD", "EUR": "EURUSD", "6B": "GBPUSD", "GBP": "GBPUSD", "6J": "USDJPY", "JPY": "USDJPY", "6A": "AUDUSD", "AUD": "AUDUSD", "6C": "USDCAD", "CAD": "USDCAD", "BRR": "BTC/USD", "MBT": "BTC/USD", "BTC": "BTC/USD"}.get(symbol, symbol)
             return name, given or float(POINTS.get(symbol, 1.0))
+        if kind == "CFD" and symbol in CFD_NAMES:
+            return CFD_NAMES[symbol], 1.0
+        if kind == "CFD" and symbol in MONEY and str(contract.currency or "USD").upper() in MONEY:       # CFD("EUR", currency="USD") is the pair
+            return symbol + str(contract.currency or "USD").upper(), 1.0
         return symbol, 1.0
 
     def market(self, contract) -> ex.Market:
@@ -253,8 +265,12 @@ class Core:
 
 # ---- records
 class Record:
-    """fields with their defaults, given by place or by name"""
+    """fields with their defaults, given by place or by name; a dataclass to those who ask, so that DataFrame(bars) has a column for each field"""
     FIELDS: tuple = ()
+
+    def __init_subclass__(cls, **k):
+        super().__init_subclass__(**k)
+        cls.__dataclass_fields__ = dataclasses.make_dataclass(cls.__name__, [(n, object, None) for n, _ in cls.FIELDS]).__dataclass_fields__
 
     def __init__(self, *a, **words):
         for k, v in self.FIELDS:
@@ -1035,20 +1051,18 @@ class EWrapper:
     def nextValidId(self, orderId):
         pass
 
-    def __getattr__(self, name):
-        if name.startswith("_") or name not in CALLS:
-            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
-        return lambda *a, **k: None
-
 
 CALLS = set(("accountDownloadEnd accountSummary accountSummaryEnd accountUpdateMulti accountUpdateMultiEnd bondContractDetails commissionReport commissionAndFeesReport completedOrder completedOrdersEnd connectAck connectionClosed contractDetails contractDetailsEnd currentTime deltaNeutralValidation execDetails execDetailsEnd familyCodes fundamentalData headTimestamp "
              "histogramData historicalData historicalDataEnd historicalDataUpdate historicalNews historicalNewsEnd historicalTicks historicalTicksBidAsk historicalTicksLast managedAccounts marketDataType marketRule mktDepthExchanges newsArticle newsProviders openOrder openOrderEnd orderBound orderStatus pnl pnlSingle position positionEnd positionMulti "
              "positionMultiEnd realtimeBar receiveFA scannerData scannerDataEnd scannerParameters securityDefinitionOptionParameter securityDefinitionOptionParameterEnd smartComponents softDollarTiers symbolSamples tickByTickAllLast tickByTickBidAsk tickByTickMidPoint tickEFP tickGeneric tickNews tickOptionComputation tickPrice tickReqParams tickSize tickSnapshotEnd "
              "tickString updateAccountTime updateAccountValue updateMktDepth updateMktDepthL2 updateNewsBulletin updatePortfolio winError").split())
 
+for _name in CALLS:       # methods of the class: super().position(...) finds nothing that __getattr__ would give
+    setattr(EWrapper, _name, lambda self, *a, **k: None)
+
 
 class EClient:
-    core = Core()
+    core, asynchronous, connState = Core(), False, 0
 
     def __init__(self, wrapper=None, *a):
         self.wrapper, self._queue, self._up, self._subs, self._minute = wrapper, collections.deque(), False, {}, None
@@ -1082,6 +1096,10 @@ class EClient:
 
     def disconnect(self):
         self._up, self.conn = False, None
+
+    @property
+    def msg_queue(self):       # a program with a loop of its own: while not self.msg_queue.empty(): ...
+        return types.SimpleNamespace(empty=lambda: (self._deliver(), self._round(), True)[-1], qsize=lambda: 0)
 
     def startApi(self):
         pass
@@ -1350,24 +1368,28 @@ def modules(account: ex.Account, ask) -> dict:
 
     ticks = {"BID_SIZE": 0, "BID": 1, "ASK": 2, "ASK_SIZE": 3, "LAST": 4, "LAST_SIZE": 5, "HIGH": 6, "LOW": 7, "VOLUME": 8, "CLOSE": 9, "OPEN": 14, "DELAYED_BID": 66, "DELAYED_ASK": 67, "DELAYED_LAST": 68}
     kinds = type("TickTypeEnum", (), {**ticks, "to_str": staticmethod(lambda n: next((k for k, v in ticks.items() if v == n), "NOT_SET")), "toStr": staticmethod(lambda n: next((k for k, v in ticks.items() if v == n), "NOT_SET")), "idx2name": {v: k for k, v in ticks.items()}})
-    common = {"BarData": BarData, "TickerId": int, "OrderId": int, "TickAttrib": Record, "TickAttribLast": Record, "TickAttribBidAsk": Record, "ListOfTickByTickLast": list, "SetOfString": set, "SetOfFloat": set, "ListOfHistoricalTick": list, "UNSET_DOUBLE": UNSET, "UNSET_INTEGER": UNSET_INT, "NO_VALID_ID": -1, "HistoricalTick": Record, "RealTimeBar": BarData,
-              "HistoricalTickLast": Record, "HistoricalTickBidAsk": Record, "ListOfPriceIncrements": list, "FaDataType": int, "TagValueList": list}
-    order = {"Order": type("Order", (Order,), {"FIELDS": tuple((k, 0.0 if k in ("lmtPrice", "auxPrice") and False else v) for k, v in Order.FIELDS)}), "OrderComboLeg": Record}
+    common = {"Decimal": decimal.Decimal, "Object": object, "logging": logging, "BarData": BarData, "TickerId": int, "OrderId": int, "TickAttrib": Record, "TickAttribLast": Record, "TickAttribBidAsk": Record, "ListOfTickByTickLast": list, "SetOfString": set, "SetOfFloat": set, "ListOfHistoricalTick": list, "UNSET_DOUBLE": UNSET, "UNSET_INTEGER": UNSET_INT, "NO_VALID_ID": -1, "HistoricalTick": Record, "RealTimeBar": BarData,
+              "HistoricalTickLast": Record, "HistoricalTickBidAsk": Record, "ListOfPriceIncrements": list, "FaDataType": int, "TagValueList": list, "ListOfOrder": list, "ListOfContractDescription": list, "ListOfFamilyCode": list, "ListOfNewsProviders": list, "ListOfDepthExchanges": list}
+    order = {"Order": type("Order", (Order,), {"FIELDS": tuple((k, 0.0 if k in ("lmtPrice", "auxPrice") and False else v) for k, v in Order.FIELDS)}), "OrderComboLeg": Record, "COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID": math.inf}
     module("ibapi", __version__="10.19.1")
-    module("ibapi.client", EClient=EClient, **common)
-    module("ibapi.wrapper", EWrapper=EWrapper, iswrapper=lambda f: f, **common)
+    conditions = {n: type(n, (Record,), {}) for n in ("OrderCondition", "TimeCondition", "PriceCondition", "MarginCondition", "ExecutionCondition", "VolumeCondition", "PercentChangeCondition")}
+    stars = {**common, "Contract": Contract, "ContractDetails": Record, "ComboLeg": ComboLeg, "OrderState": Record, "Execution": Execution, "ExecutionFilter": Record, "CommissionReport": CommissionReport,
+             "ScannerSubscription": Record, "TagValue": TagValue, **{k: v for k, v in order.items() if k == "Order"}}       # from ibapi.client import *
+    module("ibapi.client", EClient=EClient, **stars)
+    module("ibapi.wrapper", EWrapper=EWrapper, iswrapper=lambda f: f, **stars)
+    module("ibapi.softdollartier", SoftDollarTier=Record)
     module("ibapi.contract", more=lambda name: Record, Contract=Contract, ComboLeg=ComboLeg, ContractDetails=Record, DeltaNeutralContract=Record)
     module("ibapi.order", **order)
     module("ibapi.order_state", OrderState=Record)
     module("ibapi.order_cancel", OrderCancel=Record)
-    module("ibapi.order_condition", more=lambda name: Record, Create=Quiet("Create"))
+    module("ibapi.order_condition", more=lambda name: Record, Create=Quiet("Create"), **conditions)
     module("ibapi.execution", Execution=Execution, ExecutionFilter=Record)
     module("ibapi.commission_report", CommissionReport=CommissionReport)
     module("ibapi.scanner", ScannerSubscription=Record, ScanData=Record)
     module("ibapi.tag_value", TagValue=TagValue)
     module("ibapi.ticktype", TickTypeEnum=kinds, TickType=int, **ticks)
     module("ibapi.common", more=lambda name: Record, **common)
-    module("ibapi.utils", iswrapper=lambda f: f, floatMaxString=str, decimalMaxString=str, intMaxString=str, longMaxString=str, current_fn_name=lambda *a: "")
+    module("ibapi.utils", iswrapper=lambda f: f, floatMaxString=str, decimalMaxString=str, intMaxString=str, longMaxString=str, current_fn_name=lambda *a: "", setattr_log=object.__setattr__, Decimal=decimal.Decimal)
     module("ibapi.errors", more=Quiet)
     module("ibapi.object_implem", Object=object)
     module("ibapi.account_summary_tags", AccountSummaryTags=type("AccountSummaryTags", (), {"AllTags": "NetLiquidation,TotalCashValue,AvailableFunds,BuyingPower,ExcessLiquidity,GrossPositionValue"}))

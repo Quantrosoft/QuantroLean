@@ -34,11 +34,13 @@ in New York's time [LOCAL-TIME].
 [KEY-FILES] A file the program takes its keys from exists and answers each question with a name that opens nothing; so does a key of its
 environment whose name the program puts together.
 [MAIN-FILES] A main program that imports no client itself is one of the client its repository modules (--modules) import.
+Questions, ini files, missing modules of settings and small packages: asked.py; the days of an exchange: calendars.py.
 [COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
 
 result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
 the trade list [entry, exit (epoch seconds, UTC), quantity, entry price, exit price, gross, market, side, 0.0, number], refused orders by reason,
-the markets behind the program's names (`names`) and those that stand for one nobody has (`substituted`)."""
+the markets behind the program's names (`names`) and those that stand for one nobody has (`substituted`); thread_errors: how often a thread of the
+program died of an error, by its words and its line."""
 from __future__ import annotations
 
 import argparse
@@ -52,7 +54,9 @@ import secrets
 import smtplib
 import ssl
 import sys
+import threading
 import time
+import traceback
 import types
 import zoneinfo
 from datetime import datetime, timezone
@@ -66,9 +70,10 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, binance_names, bybit_names, ccxt_names, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, quiet, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, coin_names, commands, exchange, hyperliquid_names, ib_names, india_names, machine, oanda_names, okx_names, quiet, run_mt5_python as host, simclock, terminal5, upbit_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
+from quantrolean_shims import runner_common  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
 
 ssl.SSLContext.load_verify_locations = lambda self, *a, **k: None      # nobody is asked over a net: a second for reading certificates is saved
@@ -104,7 +109,7 @@ AS_GLOBAL = re.compile(rf"""globals\(\)\.get\(\s*["']{KEY_NAME}["']\s*(?:,\s*(?:
 CODES = {s: code for code, s in terminal5.SECONDS.items() if s} | {259200: 16408, 2592000: 49153}
 
 
-QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_charts", "mpl_finance", "mysql", "playsound", "pyttsx3", "pywhatkit", "retry", "schedule_logger", "telegram_send", "telepot"}       # they tell, keep or repeat something
+QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_charts", "mpl_finance", "mysql", "playsound", "pyttsx3", "pywhatkit", "retry", "schedule_logger", "telegram_send", "telepot", "slackweb", "googleapiclient", "oauth2client", "google_auth_oauthlib"}       # they tell, keep or repeat something
 
 
 def words(usual) -> tuple:
@@ -166,7 +171,12 @@ KEY_WORD = r"(?:api[_-]?|secret[_-]?)?(?:keys?|secrets?|cred(?:ential)?s?|tokens
 KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)(?:[_.-][\w.-]*)?\.(?:json|txt|ya?ml|toml|key))["']|(?:open|Path|read_text|exists|isfile|expanduser)\s*\(\s*["']([^"'\n{{}}*?<>|]*\b_?\.?\w*{KEY_WORD})["']"""
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
+KEY_OPEN = re.compile(r"""\b\w*(?:key|secret|token|pass)\w*[ ]*=[ ]*(?:json[.]loads?[(]\s*)?open\s*\(\s*r?["']([^"'\n{}*?<>|]+)["']""", re.I)       # api_key = open("binance").read()
+INI_FILE = re.compile(r"""\.read\s*\(\s*\[?\s*r?["']([^"'\n{}*?<>|]+)["']|["']([^"'\n{}*?<>|]+\.ini)["']""")
+
 READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
+
+A_NUMBER = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*,\s*(?:str\()?["']?(-?[\d.]+)["']?\s*\)""")       # PAPER_TRADING_CAPITAL is an amount, no [LIVE-SWITCH]
 
 
 class Asked(dict):
@@ -192,13 +202,21 @@ def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
     for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)]
+                              + [n for t in texts for n in KEY_OPEN.findall(t)]
                               + [m[1] for t in texts for m in READ_FILE.finditer(t) if re.search(r"(?i)api|key|secret|access|token|login", m[2]) and not re.search(re.escape(m[1]) + r"""["']\s*,\s*["'][wax]""", t)] + dot):
         kind = name.rsplit(".", 1)[-1].lower()
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
-        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "demo\n" * 6)
+        lines = max([re.split(", *", m[1]) for t in texts for at in re.finditer(re.escape(name), t) for m in re.finditer(r"^[ ]*(\w+(?:, *\w+)+) *= *(?:\w*lines|\w+[.]read|[[(]?\w+[.](?:strip|readline))", t[at.end():at.end() + 900], re.M)] or [["key"] * 6], key=len)       # key, secret = lines
+        body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "".join(("0" if re.search(r"chat|_id$", n, re.I) else "demo") + "\n" for n in lines))
         beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t)]       # the folder it changes to
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
+    for name in dict.fromkeys(n for t in texts if re.search(r"onfig[Pp]arser", t) and not re.search(r"(?i)(?:config|parser|cfg)\w*[.]write[(]", t) for m in INI_FILE.findall(t) for n in m if n):       # [INI-FILES]
+        out.append((name, b"[__asked__]\n", list(dict.fromkeys(os.path.abspath(p) for p in (name, os.path.join(beside_of(file), name), os.path.join(beside_of(file), "..", name))))))
     return out
+
+
+def beside_of(file) -> str:
+    return os.path.dirname(os.path.abspath(file))
 
 
 def required_fields(texts) -> None:
@@ -261,11 +279,16 @@ def answer_key_files() -> None:
                 setattr(m, call, asked(getattr(m, call)))
 
 
+def reachable(method, url, params=None, data=None):
+    """is there a net at all? the page a program asks for before it asks its exchange"""
+    return (200, b"<html></html>") if re.fullmatch(r"https?://(?:www\.)?(?:google|bing|cloudflare|example|baidu|naver|apple|microsoft)\.\w+(?:\.\w+)?/?(?:generate_204)?", url) else None
+
+
 def answer_addresses(messages=host.answer_messages) -> None:
     """[OWN-ADDRESSES] an exchange asked at its own address answers from the same account"""
     messages()
     answer_key_files()
-    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names)] + [ADDRESSES[0].rest], host.PHONES)
+    addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, india_names)] + [ADDRESSES[0].rest, reachable], host.PHONES)
 
 
 host.answer_messages = answer_addresses
@@ -322,7 +345,9 @@ def decouple() -> dict:
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
                                          "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
-                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp"}
+                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp",
+                                         "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum"}
+    died = collections.Counter()        # threads of the program that ended with an error
 
     def __init__(self):
         text, folder = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace"), os.path.join(ARGS.modules or "", Path(ARGS.file).stem)
@@ -336,6 +361,14 @@ class Run(host.Run):
         host.GIVEN = ((r"^(symbols|pairs|tickers|instruments|coins|symbol_?list|watchlist)$", markets.split(",")), (r"symbol|^pair$|ticker|instrument|^market$|^asset$|^coin$|^stock$", market), (r"^(time_?frame|tf|interval|period)$", frame),
                       (r"lot|volume|^size$|quantity|qty|^amount$", float(amount)), (r"leverage", 5), (r"risk", 1.0), (r"key|secret|token|pass", "demo"), (r"^(n|count|bars|limit|lookback)$", 500), (r"^exchange(_?(id|name))$", "binance"))
         self.usual = (market, frame)
+        there = threading.excepthook       # a program whose thread is gone waits for its data without a word
+
+        def died(args):
+            own = [x for x in traceback.extract_tb(args.exc_traceback) if os.path.basename(x.filename) == os.path.basename(ARGS.file)] if args.exc_type is not SystemExit else []
+            if args.exc_type is not SystemExit:
+                self.died[f"{args.exc_type.__name__}: {str(args.exc_value)[:160]}" + (f" @ {own[-1].lineno}: {(own[-1].line or '')[:120]}" if own else "")] += 1
+            there(args)
+        threading.excepthook = died
         super().__init__()
 
     def settings(self, file, modules) -> list:
@@ -353,10 +386,13 @@ class Run(host.Run):
 
     def once(self, code, text, modules) -> dict:
         """[KEY-FILES] a program of a broker's own cloud finds its keys among its globals"""
+        for name, number in (m for t in self.texts for m in A_NUMBER.findall(t)):
+            if number not in ("0", "1") and os.environ.get(name) in ("true", "false"):
+                del os.environ[name]
         own = AS_GLOBAL.sub(lambda m: f"""(globals().get("{m[1]}") or "{next((v for rx, v in host.KNOWN if re.search(rx, m[1], re.I)), 'demo')}")""" + "\n" * m[0].count("\n"), text)
         commands.install(lambda name: next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None), host.SWITCHES, any(re.search(r"^[ ]*(?:import|from) (?:[^#]*, *)?(?:click|typer)[^a-z_]", t, re.M) for t in self.texts))
         said, back = builtins.input, re.search(r"request_token|auth_code", text)       # [WEB-LOGIN]
-        builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else commands.typed(prompt) or said(prompt)
+        builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else commands.typed(prompt) or self.answers.answer(prompt) or said(prompt)
         return super().once(code if own == text else compile(own, ARGS.file, "exec"), text, modules)
 
     def connect(self, begin) -> dict:
@@ -386,7 +422,10 @@ class Run(host.Run):
             out |= client.modules(a, self.clock.ask)
         if india:
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])
-        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple()
+        self.answers = asked.Asked(host.KNOWN, uses, uses.amount, ARGS.start)
+        self.answers.ini()
+        runner_common._PlaceholderModule.places = self.answers.setting       # [KEY-MODULES]
+        return out | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages()
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()
@@ -404,6 +443,8 @@ class Run(host.Run):
 
     def collect(self) -> None:
         out, a, clock = self.out, self.account, self.clock
+        if self.died:
+            out["thread_errors"] = dict(self.died.most_common(8))
         sides: dict = {}
         for o, t, q, px, _ in a.fills:
             m = o.market
