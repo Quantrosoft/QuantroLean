@@ -95,6 +95,28 @@ check("one of the two exits is enough", fills(OUT, [UP, (100, 110, 90, 92), (100
 TWO = "begin if IsBought then SellToCoverStop(BuyPrice - 4) else if IsSold then BuyToCoverStop(SellPrice + 4) else if CurrentBar = 100 then begin BuyStop(104); SellShortStop(96); end; end;"
 check("the other entry stands after the first was stopped out", fills(TWO, [UP, (100, 105, 90, 92)]) == [(1, 1, 104.0), (1, -1, 100.0), (1, -1, 96.0)])
 check("the code after an entry sees the bar that ordered it", fills("begin if IsBought then SellToCoverStop(Low) else if CurrentBar = 100 then BuyAtMarket; end;", [(100, 110, 97, 105), (101, 102, 90, 92)]) == [(1, 1, 101.0), (1, -1, 97.0)])
+# --- [MINUTE-WAY] the minutes of a bar: a breakout that falls back before it runs on
+def by_minute(text, rows, minutes, whole=True):
+    """fills of a script on 5-minute bars whose second given one consists of these minutes; the share of the bars that have theirs"""
+    u, m = ntsl.units(text), market(rows, minutes=5)
+    x = np.array(minutes, float)
+    share = m.minutes_of(m.t[m.begin + 1] + 60 * np.arange(len(x)), *x.T)
+    run = ntsl_market.Machine(u[0], m)
+    run.run()
+    return [(i - m.begin, q, round(p, 6)) for i, q, p in run.fills], round(share * len(m.t), 9)
+
+
+BREAK = "begin if IsBought then begin SellToCoverStop(BuyPrice - 2); SellToCoverLimit(BuyPrice + 4); end else if (Time = 900) then BuyStop(104); end;"
+BAR = [(100, 101, 99, 100), (100, 110, 99, 109), (109, 110, 108, 109)]
+FIVE = [(100, 100, 99, 100), (100, 105, 100, 103), (103, 103, 101, 102.5), (102.5, 110, 102, 109), (109, 109.5, 108, 109)]
+check("the bar alone: the breakout runs on to its target", fills(BREAK, BAR, minutes=5) == [(1, 1, 104.0), (1, -1, 108.0)], fills(BREAK, BAR, minutes=5))
+check("its minutes: it falls back to the stop first", by_minute(BREAK, BAR, FIVE) == ([(1, 1, 104.0), (1, -1, 102.0)], 1.0), by_minute(BREAK, BAR, FIVE))
+check("the target where the minutes meet it first", by_minute(BREAK, BAR, [FIVE[0], (100, 108.5, 100, 108), (108, 108, 101, 102), (102, 110, 102, 109), (109, 109, 109, 109)])[0] == [(1, 1, 104.0), (1, -1, 108.0)])
+check("a minute that opens past a stop", by_minute(BREAK, BAR, [FIVE[0], (105, 106, 105, 106), (106, 106, 101, 102), (102, 110, 102, 109), (109, 109, 109, 109)])[0] == [(1, 1, 105.0), (1, -1, 103.0)])
+check("minutes that do not make the bar are not used", by_minute(BREAK, BAR, FIVE[:3]) == ([(1, 1, 104.0), (1, -1, 108.0)], 0.0), by_minute(BREAK, BAR, FIVE[:3]))
+days = market([(100, 101, 99, 100)] + [(100, 110, 99, 109)] * 2)      # a day of the feed: 17:00 to 17:00 in New York, stamped with its date
+at = (days.t[days.begin + 1] // 86400) * 86400 - 2 * 3600       # January: 22:00 UTC of the day before
+check("the minutes of a day", round(days.minutes_of(at + 3600 * np.arange(5), *np.array(FIVE, float).T) * len(days.t), 9) == 1.0 and days.way(days.begin + 1)[1].tolist() == [100, 105, 103, 110, 109.5])
 # --- variables
 check("a variable keeps its value", fills("var n : Integer; begin n := n + 1; if n = 3 then BuyAtMarket; end;", [UP] * 5) == [(3, 1, 100.0)])
 check("a series starts each bar at zero", fills("var n : Float; begin if CurrentBar = 100 then n := 5; if (n = 0) and (n[1] = 5) then BuyAtMarket; end;", [UP] * 4) == [(2, 1, 100.0)])

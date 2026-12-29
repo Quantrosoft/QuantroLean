@@ -21,11 +21,13 @@
 """Corpus worker: one file of strategies written in NTSL (Nelogica Profit), run on corpus markets.
 
     python run_ntsl.py --file <file> --run-dir <folder> [--bars <folder>[,<newer folder>]] [--markets NAS100,XAUUSD,...] [--timeframes 5m,15m,1h]
-                       [--start 2025-01-01] [--end 2026-12-01] [--level auto|win|wdo|own] [--hours 0900-1825|all] [--time-limit 300] [--trades [--gaining]]
+                       [--start 2025-01-01] [--end 2026-12-01] [--level auto|win|wdo|own] [--hours 0900-1825|all] [--time-limit 300] [--minute-way] [--trades [--gaining]]
 
 ntsl.py makes Python of the scripts, ntsl_market.py fills their orders as Profit's backtest does, ntsl_studies.py holds the indicators.
 Every script of the file that sends orders runs on every market and timeframe (days without --hours).
 --level: the price level a market is shown at; auto takes the dollar future's for a script that names it, else the index future's.
+--minute-way: prices walk through the 1-minute bars of a bar (ntsl_market.py [MINUTE-WAY]) and not from its low to its high in one go, as
+Profit's own backtest does; "by_minute" is the share of the bars whose minutes were at hand.
 --gaining: the list of trades only where they gain before costs (a script on bars of 5 minutes makes tens of thousands of them).
 --time-limit (seconds) is shared out among the runs of the file; one that is not through by its share ends where it is ("until").
 
@@ -116,7 +118,7 @@ def main():
     hours = None if ARGS.hours == "all" else tuple(int(x) for x in ARGS.hours.split("-"))
     tfs, names = ARGS.timeframes.split(","), ARGS.markets.split(",")
     share = ARGS.time_limit / max(len(good) * len(tfs) * len(names), 1)
-    errors = []
+    errors, fine, ways = [], {}, {}
     for tf in tfs:
         for name in names:
             b = bars(ARGS.bars.split(","), name, tf) if good else ()
@@ -124,11 +126,19 @@ def main():
                 continue
             keep = b[0] < seconds(ARGS.end)
             m = ntsl_market.Market(name, MINUTES[tf], *(x[keep] for x in b), seconds(ARGS.start), level, hours)
+            if ARGS.minute_way and tf != "1m":
+                if name not in fine:
+                    fine[name] = bars(ARGS.bars.split(","), name, "1m")[:5]
+                if fine[name]:
+                    ways[name, tf] = round(m.minutes_of(*fine[name]), 4)
             for u in good:
                 try:
                     out["results"].append(one(u, m, name, tf, level, share))
                 except Exception as e:  # noqa: BLE001 - what the script itself does wrong
                     errors.append({"type": type(e).__name__, "msg": str(e)[:300], "script": u.line, "market": name, "timeframe": tf})
+    for r in out["results"]:
+        if (r["symbol"], r["timeframe"]) in ways:
+            r["by_minute"] = ways[r["symbol"], r["timeframe"]]
     if units:
         out["status"] = "ok" if out["results"] else "error"
     if errors:
@@ -153,6 +163,7 @@ if __name__ == "__main__":
     ap.add_argument("--level", default="auto", choices=["auto", *ntsl_market.LEVELS])
     ap.add_argument("--hours", default="0900-1825")
     ap.add_argument("--time-limit", type=float, default=300.0)
+    ap.add_argument("--minute-way", action="store_true")
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--gaining", action="store_true")
     ARGS = ap.parse_args()

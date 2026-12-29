@@ -25,6 +25,10 @@ Rules of the orders (the maker's public manual, chapters Backtesting and Executi
 - A market order is filled at the next bar's open. Prices walk through a bar open, low, high, close when it closes up and open, high, low,
   close when it closes down; a stop or a limit is filled where that way meets it, past it only at an opening gap. A stop with a limit that
   opens beyond the limit waits for the limit.
+- [MINUTE-WAY] Not the maker's: with the minutes at hand (Market.minutes_of, run_ntsl.py --minute-way) prices walk through them, each minute in
+  the order above, instead of through the whole bar. On the bar alone a breakout runs straight on to the high of a bar that closes up: a
+  stop a few points behind the entry is hardly ever met and a target of a tick nearly always. 1152 trades of a script on 5-minute bars of
+  NAS100, 88 % of them won, 1140 closed inside the bar of their entry, were such a case.
 - [LEAVING] An order against the position only closes it, whatever its name; SellToCover... without a long position and BuyToCover...
   without a short one are nothing. Several of them are one group: the position closes once.
 - [RUN-AGAIN] After an entry the code runs once more on the bar that sent it; of what it orders then, only what leaves the position counts,
@@ -88,6 +92,40 @@ class Market:
         first = np.r_[True, np.diff(self.day_number) != 0]
         self.COUNT = (np.arange(len(t)) - np.maximum.accumulate(np.where(first, np.arange(len(t)), 0)) + 1).tolist()
         self.periods = {}
+        self.fine = None
+
+    def minutes_of(self, t, o, h, lo, c):
+        """[MINUTE-WAY] the minutes of the market (its own prices); a bar whose minutes do not make it is walked as a whole"""
+        bars = np.asarray(self.t)
+        if self.minutes < 1440:
+            spans = [(bars, bars + self.minutes * 60)]
+        else:           # a day of the feed: from 17:00 to 17:00 in New York, stamped with its date, or the day of UTC
+            day = pd.DatetimeIndex(pd.to_datetime(bars, unit="s")).normalize()
+            ends = [(day + pd.Timedelta(hours=x)).tz_localize("America/New_York").tz_convert("UTC").as_unit("s").asi8 for x in (-7, 17)]
+            spans = [(ends[0], ends[1]), (bars, bars + 86400)]
+        first, last = np.zeros(len(bars), np.int64), np.zeros(len(bars), np.int64)
+        for begins, ends in spans:
+            a, z = np.searchsorted(t, begins), np.searchsorted(t, ends)
+            i = np.flatnonzero((z > a) & (last == 0))
+            if not len(i):
+                continue
+            at = np.empty(2 * len(i), np.int64)
+            at[0::2], at[1::2] = a[i], np.minimum(z[i], len(t) - 1)
+            top, low = np.maximum.reduceat(h, at)[0::2], np.minimum.reduceat(lo, at)[0::2]
+            tail = z[i] == len(t)           # reduceat leaves the last minute of all out
+            top[tail], low[tail] = np.maximum(top[tail], h[-1]), np.minimum(low[tail], lo[-1])
+            made = [np.isclose(x * self.scale, y[i], rtol=1e-6, atol=0) for x, y in ((o[a[i]], self.nO), (top, self.nH), (low, self.nL), (c[z[i] - 1], self.nC))]
+            i = i[np.logical_and.reduce(made)]
+            first[i], last[i] = a[i], z[i]
+        self.fine = (first.tolist(), last.tolist(), o, h, lo, c)
+        return float((last > 0).mean()) if len(bars) else 0.0
+
+    def way(self, i):
+        """open, high, low and close of the minutes of bar i, of the bar itself where they are not at hand"""
+        if self.fine and self.fine[1][i]:
+            a, z = self.fine[0][i], self.fine[1][i]
+            return [x[a:z] * self.scale for x in self.fine[2:]]
+        return [np.array([x[i]]) for x in (self.nO, self.nH, self.nL, self.nC)]
 
     def groups(self, period):
         """per day, week or month: open, high, low, close, volume; the running high, low and volume of the bar's own"""
@@ -289,8 +327,40 @@ class Machine:
         for x in [x for x in orders if x.kind in (0, 9)]:
             if x in orders:
                 orders = self.fill(x, o, i, [y for y in orders if y is not x], flow)
-        if not orders:
+        if m.fine is None:
+            if orders:
+                self.walk(o, h, lo, c, i, orders, flow)
             return
+        way, j = None, 0
+        while orders:
+            up, down = self.reach(orders)
+            if h < up and lo > down:
+                return
+            if way is None:
+                way = m.way(i)
+            hit = np.flatnonzero((way[1][j:] >= up) | (way[2][j:] <= down))
+            if not len(hit):
+                return
+            j += int(hit[0])
+            orders = self.walk(*(float(x[j]) for x in way), i, orders, flow)
+            j += 1
+
+    @staticmethod
+    def reach(orders):
+        """the prices between which none of the orders is filled"""
+        up, down = math.inf, -math.inf
+        for x in orders:
+            buys = x.side == "buy"
+            if x.kind == 0:
+                return -math.inf, math.inf
+            if x.kind == 2 and not x.open:
+                up, down = (min(up, x.stop), down) if buys else (up, max(down, x.stop))
+            else:
+                up, down = (up, max(down, x.limit)) if buys else (min(up, x.limit), down)
+        return up, down
+
+    def walk(self, o, h, lo, c, i, orders, flow) -> list:
+        """the way of the prices through one bar (or one of its minutes); returns the orders that still stand after it"""
         at = o
         for to in ((lo, h, c) if c >= o else (h, lo, c)):
             for _ in range(50):
@@ -304,8 +374,9 @@ class Machine:
                 at = best[0]
                 orders = self.fill(best[1], at, i, [y for y in orders if y is not best[1]], flow)
                 if not orders:
-                    return
+                    return orders
             at = to
+        return orders
 
     @staticmethod
     def meets(x, a, b):

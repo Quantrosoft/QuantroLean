@@ -594,7 +594,7 @@ Bots of Trality and programs on blankly: `--platform trality` or `blankly`, `--w
 Formulas of Wenhua and Tongdaxin:
 `--platform mylanguage`, `tdx` or `tradeblazer`, `--worker .../run_formula.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,1d --trades`; its test
 `tests/PythonShims/test_formula.py` holds the functions against pandas and reckons the order rules on bars made up by hand. NTSL (Profit):
-`--platform ntsl --worker .../run_ntsl.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 5m,1h --trades`; its test `tests/PythonShims/test_ntsl.py`
+`--platform ntsl --worker .../run_ntsl.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 5m,1h --minute-way --trades`; its test `tests/PythonShims/test_ntsl.py`
 reckons order kinds, gaps, the exits of an entry's own bar, series, functions, the clock and the indicators on bars made up by hand, and cuts the bars short
 to show that no indicator looks ahead. The words of vectorbt PRO: `tests/PythonShims/test_vectorbtpro.py`
 reckons its stops, parameters, windows and time frames by hand on ten bars and runs a rotation of several coins through the vectorbt worker.

@@ -698,7 +698,9 @@ Scripts in NTSL, the language of Nelogica's Profit (Brazil), run in `run_ntsl.py
 Portuguese words, several scripts in one file, code blocks of a document), `ntsl_studies.py` holds the indicators, `ntsl_market.py` the bars with the clock of Sao
 Paulo and the orders: they are good for the next bar alone, an entry's bar runs the code once more for its exits [RUN-AGAIN], an order against the position only
 closes it [LEAVING], the largest position is the largest size one entry asked for [ONE-SIZE]. A market is shown at the price level of the index or dollar future the
-scripts are written for (`--level`), so that 200 points are what their author meant; the trades are given in the market's own prices [BRAZIL]. The order book, brokers'
+scripts are written for (`--level`), so that 200 points are what their author meant; the trades are given in the market's own prices [BRAZIL]. With `--minute-way` prices
+walk through the 1-minute bars of a bar instead of from its low to its high in one go, as Profit's own backtest does: on the bar alone a breakout runs straight on to the
+high, so a stop close behind the entry is hardly ever met. A script on hourly NAS100 bars made 1655.8 points in two years that way and 24.7 by the minutes [MINUTE-WAY]. The order book, brokers'
 balances and aggression volume are not in price bars: a script that asks for them ends with the word it used. Test: `tests/PythonShims/test_ntsl.py`.
 
 Strategies in the Chinese formula languages - Wenhua's My language, FMZ's edition of it, Tongdaxin's `ENTERLONG` formulas - run in `run_formula.py`: `formula.py`
