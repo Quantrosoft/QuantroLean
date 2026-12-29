@@ -449,6 +449,8 @@ class Run(jq.Run):
         self.frequency = "minute" if short else "day"     # [MAIN-CHART]
         self.events, self.context = [], Info(self)
         self.context.universe = []
+        if re.search(r"\.\s*stockcode\b", text):     # [MAIN-CHART] an index cannot be bought: a script that names its chart's symbol gets the fund on it
+            self.context.stockcode = self.context.stockcode_in_rzrk = "510300"
 
     def call(self, own, function, *args):
         if isinstance(function, str):

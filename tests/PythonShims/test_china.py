@@ -224,6 +224,11 @@ def handlebar(ContextInfo):
     close = ContextInfo.get_market_data_ex(["close"], [ContextInfo.stock], period="1d", count=10)[ContextInfo.stock]["close"]
     h = ContextInfo.get_history_data(10, "1d", "close")[ContextInfo.stock]
     print("SAME", h == close.tolist(), now[:8] == close.index[-1], ContextInfo.period)
+    if not hasattr(ContextInfo, "seen"):
+        ContextInfo.seen = True
+        passorder(23, 1101, "test", "835174.BJ", 5, -1, 100, "x", 2, "", ContextInfo)
+        print("CHART", ContextInfo.stockcode + "." + ContextInfo.market)
+    print("BEIJING", [(o.m_strExchangeID, o.m_nVolume) for o in get_trade_detail_data("test", "stock", "position") if o.m_strInstrumentID == "835174"])
     t0 = time.time(); time.sleep(5)
     print("CLOCK", tuple(time.localtime()[3:6]) == (14, 59, 5), 5 <= time.time() - t0 < 5.1, datetime.date.today().strftime("%Y%m%d") == now[:8])
     held = {o.m_strInstrumentID + "." + o.m_strExchangeID: o for o in get_trade_detail_data("test", "stock", "position")}
@@ -419,6 +424,7 @@ check("the two ways to the closes of QMT", "SAME True True 1d" in R["qmt"]["said
 
 said = R["qmt"]["said"].splitlines()
 check("the computer's clock is the board's", "CLOCK True True True" in said and not any(x.startswith("CLOCK") and "False" in x for x in said), [x for x in said if x.startswith("CLOCK")][:2])
+check("a share of Beijing and the chart's symbol", said.count("CHART 510300.SH") == 1 and said.count("BEIJING [('BJ', 100)]") > 9, [x for x in said if x.startswith(("CHART", "BEIJING"))][:4])
 check("a timer of QMT", [x for x in said if x.startswith("TIMER")][:3] == [f"TIMER {d} {x}:30:00 {x}" for d, x in ((DAYS[LEAD], 10), (DAYS[LEAD], 13), (DAYS[LEAD + 1], 10))], [x for x in said if x.startswith("TIMER")][:4])
 
 # --- SuperMind

@@ -226,8 +226,8 @@ class Board:
         number = next((m[0] for w in words for m in [re.search(r"(?<!\d)\d{6}(?!\d)", w)] if m), None)
         places = [w for w in words if w in SHANGHAI | SHENZHEN | {"OF", "BJ", "BSE"}] or [w[:2] for w in words if re.match(r"(SH|SZ)\d{6}$", w)]
         if number and not re.match(r"[A-Z]{1,2}\d", next(w for w in words if number in w)) or number and places:
-            c.digits, c.place = number, "SH" if places and places[0] in SHANGHAI else "SZ" if places and places[0] in SHENZHEN else "SH" if number[0] in "569" else "SZ"
-            if c.place == "SH" and number[:3] == "000" or number[:3] == "399" or number[:2] in ("93", "95", "98", "88") and c.place == "SH" or number[:3] in ("801", "850", "851"):
+            c.digits, c.place = number, "SH" if places and places[0] in SHANGHAI else "SZ" if places and places[0] in SHENZHEN else "BJ" if places and places[0] in ("BJ", "BSE") else "SH" if number[0] in "569" else "SZ"
+            if c.place == "SH" and number[:3] == "000" or number[:3] == "399" or number[:2] in ("93", "95", "98", "88") and c.place == "SH" or number[:3] in ("801", "850", "851", "899"):
                 c.kind, c.market = "index", INDEXES.get(number) or self._one(SECTORS, number)
             elif number[0] == "5" or number[:2] in ("15", "16", "18") or "OF" in places:
                 c.kind, c.market = "fund", FUNDS.get(number) or self._one(SECTORS, number)
