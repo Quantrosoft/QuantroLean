@@ -160,6 +160,10 @@ WALLS = """    interface Step { void go() throws Exception; }
         ask("net", () -> new java.net.Socket("127.0.0.1", 9).close()); ask("process", () -> Runtime.getRuntime().exec(new String[] {"java"})); ask("env", () -> System.getenv("PATH").length());
         javax.swing.JOptionPane.showMessageDialog(null, "nobody is here"); say(helper.Tool.twice(21));
         javax.swing.JFrame board = new javax.swing.JFrame("board"); board.getContentPane().add(new javax.swing.JLabel("x")); board.setVisible(true); say(board.getTitle(), board.getComponentCount()); }"""
+TIMES = """    void start() {
+        org.joda.time.LocalTime a = org.joda.time.LocalTime.parse("8:05"), b = new org.joda.time.LocalTime(14, 30); boolean refused = false;
+        try { org.joda.time.LocalTime.parse("noon"); } catch (IllegalArgumentException e) { refused = true; }
+        say(a.getHourOfDay(), a.getMinuteOfHour(), a, a.isBefore(b), b.plusHours(10).toString("HH:mm"), b.minusMinutes(31).equals(new org.joda.time.LocalTime(13, 59)), refused); }"""
 
 
 def one(r, i=0):
@@ -191,7 +195,7 @@ def main():
         (repo / "Tool.java").write_text("package helper; public class Tool { public static int twice(int n) { return 2 * n; } }", encoding="utf-8")
         (d / "data" / "bots" / "Walls.json").write_text(json.dumps({"path": "src/Walls.java", "root": "repo"}), encoding="utf-8")
         javarun.layer("jforex")      # once, before the runs ask for it
-        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Money": MONEY, "Grow": GROW, "Asks": ASKS, "Both": BOTH, "Francs": FRANCS, "Leave": LEAVE, "Given": GIVEN, "Walls": WALLS}
+        bodies = {"Read": READ, "Cross": CROSS, "Rest": REST, "Money": MONEY, "Grow": GROW, "Asks": ASKS, "Both": BOTH, "Francs": FRANCS, "Leave": LEAVE, "Given": GIVEN, "Walls": WALLS, "Times": TIMES}
         more = {"Walls": ["--data", str(d / "data")], "Cross": ["--markets", "OWN,GBPUSD", "--equity"]}
         with ThreadPoolExecutor(7) as ex:
             got = dict(zip(bodies, ex.map(lambda k: run(d, k, program(k, bodies[k]), *more.get(k, [])), bodies)))
@@ -262,6 +266,7 @@ def main():
     check("arguments of a constructor", lines(got["Given"])[:1] == [[str(int((END - START).total_seconds() * 1000)), "EUR/USD"]] and [w[2] for w in r.get("trade_list") or []] == [20000.0] and len(r.get("open_at_end") or []) == 1, str(r)[:500])
     w = {k[0]: k[1] for k in lines(got["Walls"]) if len(k) > 1}
     check("the walls", w == {"above": "closed", "author": "open", "net": "closed", "process": "closed", "env": "closed", "board": "1"} and [["1"], ["42"]] == [k for k in lines(got["Walls"]) if len(k) == 1], str(lines(got["Walls"])))
+    check("times of day", lines(got["Times"]) == [["8", "5", "08:05:00.000", "true", "00:30", "true", "true"]], str(one(got["Times"]))[:300])
     check("an error of the compiler", bad.get("status") == "error" and "missing" in str(bad.get("error")), str(bad)[:300])
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
     sys.exit(bool(FAILS))
