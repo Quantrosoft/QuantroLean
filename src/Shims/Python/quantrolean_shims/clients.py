@@ -230,9 +230,14 @@ def metatrader5(bars: Bars) -> None:
 
     yes = lambda *a, **k: True      # noqa: E731
     terminal = types.SimpleNamespace(name="MetaTrader 5", connected=True, trade_allowed=False)
+    account = types.SimpleNamespace(login=0, server="", name="", company="", currency="USD", balance=10000.0, equity=10000.0, profit=0.0, margin=0.0, margin_free=10000.0,
+                                    margin_level=0.0, leverage=100, trade_allowed=False, trade_expert=False)
+    none = lambda *a, **k: ()       # noqa: E731
     _part("MetaTrader5", terminal_info=lambda: terminal, initialize=yes, login=yes, shutdown=lambda: None, symbol_select=yes, last_error=lambda: (1, "Success"),
           copy_rates_from_pos=from_pos, copy_rates_range=in_range, symbol_info=info, symbol_info_tick=info,
           copy_rates_from=lambda symbol, timeframe, date_from=None, count=None: from_pos(symbol, timeframe),
+          version=lambda: (500, 4755, "01 Aug 2024"), account_info=lambda: account, positions_get=none, orders_get=none, history_deals_get=none, history_orders_get=none,
+          positions_total=lambda: 0, orders_total=lambda: 0,
           symbols_get=lambda *a, **k: tuple(info(s) for s in sorted(bars.prices.bars.available)), RES_S_OK=1,
           **{f"TIMEFRAME_{k}": n for k, (n, _) in frames.items()})
 
