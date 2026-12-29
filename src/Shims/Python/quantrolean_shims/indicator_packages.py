@@ -29,6 +29,7 @@ import types
 
 import numpy as np
 import pandas as pd
+from scipy.signal import lfilter
 
 
 def _win(v, n: int) -> np.ndarray:
@@ -44,31 +45,31 @@ def _part(a, b) -> np.ndarray:
 
 def _wilder(v, n: int, start: int = 0) -> np.ndarray:
     """Wilder's average: the mean of the first n values from start on, then a step of 1/n"""
-    v, out = np.asarray(v, float), []
+    v = np.asarray(v, float)
     if len(v) < start + n:
         return np.empty(0)
-    a = v[start:start + n].mean()
-    out.append(a)
-    for x in v[start + n:].tolist():
-        a += (x - a) / n
-        out.append(a)
-    return np.array(out)
+    return _follow(v[start:start + n].mean(), v[start + n:], 1 / n, 1 - 1 / n)
+
+
+def _follow(a: float, v: np.ndarray, new: float, old: float) -> np.ndarray:
+    """a, and after it each time old * the value before + new * the next of v"""
+    if not len(v):
+        return np.array([a])
+    return np.r_[a, lfilter([new], [1.0, -old], v, zi=[old * a])[0]]
 
 
 def _sums(v, n: int) -> np.ndarray:
     """Wilder's running sum: of the first n - 1 values, then less an n-th of itself and the next value more"""
-    v, out, first = np.asarray(v, float), [], max(1, n - 1)
+    v, first = np.asarray(v, float), max(1, n - 1)
     if len(v) < first:
         return np.empty(0)
-    a = v[:first].sum()
-    out.append(a)
-    for x in v[first:].tolist():
-        a += x - a / n
-        out.append(a)
-    return np.array(out)
+    return _follow(v[:first].sum(), v[first:], 1.0, 1 - 1 / n)
 
 
 def _ema(v: np.ndarray, per: float) -> np.ndarray:
+    v = np.asarray(v, float)
+    if len(v) and np.isfinite(v).all():
+        return _follow(v[0], v[1:], per, 1 - per)
     return pd.Series(v).ewm(alpha=per, adjust=False).mean().to_numpy()
 
 

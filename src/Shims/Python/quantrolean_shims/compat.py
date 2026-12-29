@@ -150,6 +150,12 @@ def select(condlist, choicelist, default=0):
         raise
 
 
+def nan_to_num(x, copy=True, *rest, **more):
+    """numpy 1 took copy=False, or a 0 in its place, for a single number and a list too"""
+    return _real_nan_to_num(x, bool(copy) or not isinstance(x, np.ndarray), *rest, **more)
+
+
+_real_nan_to_num = np.nan_to_num
 _told = []
 
 
@@ -369,6 +375,8 @@ def install(text: str = "") -> list:
         time.clock = time.perf_counter
         added.append("time.clock")
     np.set_printoptions = _print_options
+    if "nan_to_num" in text and "numba" not in text:
+        np.nan_to_num = nan_to_num
     for old, names in MOVED_NAMES.items():
         if not old.startswith("pandas.") and old not in text:
             continue

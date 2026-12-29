@@ -722,6 +722,12 @@ position if another one is it times a return, which also says over which bar it 
 [NEXT-OPEN], once for each market in place of the program's own ticker [ONE-MARKET]. Results that gain are tested again on prices that change after one of their orders [CUT-TEST]: what
 knew the bar it traded is held a bar later, what read further ahead is refused. Test: `tests/PythonShims/test_plain.py`.
 
+Bots of Trality (`@schedule` handlers, `order_market_value`, `query_open_position_by_symbol`, `OrderScope`) and programs on blankly (`Strategy.add_price_event`, `state.interface`) run in
+`run_handlers.py`, with the words in `trality_names.py` and `blankly_names.py`. A handler is called at the close of every candle it asked for, sees closed candles only, and
+`minutebook.py` fills its orders on minutes: a market order at the open of the next minute [NEXT-OPEN], a stop or trailing stop before a target where one minute reached both
+[WORSE-FIRST], and the first of two orders that cancel each other ends the other. The bot runs on its own symbols first and then, if it treats every symbol by itself, on each market
+alone [OWN-THEN-ALONE]; an error in a handler ends that call, not the bot [STUMBLES]. Test: `tests/PythonShims/test_handlers.py`.
+
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
 `generate_signal_series`, `generate_buy_signals`, `apply_strategy`, signal cards, pipelines over many symbols). It is shown closed bars only, from

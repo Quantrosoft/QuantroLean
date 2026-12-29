@@ -589,6 +589,8 @@ run_zipline.py --prepare-daily writes> --minutes <the file run_china.py --prepar
 rise where their market falls, stand-ins and refusals on bars made up by hand. Programs with a backtest of their own:
 `--platform plain --worker .../run_plain.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes own,4h,1h --trades --gaining`; its test `tests/PythonShims/test_plain.py` runs ten
 small programs (a table, a table of weeks, series, orders, a list of trades, open to close, a live loop, a function nobody calls, two that know too much) and reckons their trades again.
+Bots of Trality and programs on blankly: `--platform trality` or `blankly`, `--worker .../run_handlers.py -- --bars <folder of minute bars> --markets BTCUSD,ETHUSD --trades --gaining`; its test
+`tests/PythonShims/test_handlers.py` reckons a crossing on both, a barrier on two sides, a trailing stop and a class of a library again from the same minutes.
 Formulas of Wenhua and Tongdaxin:
 `--platform mylanguage`, `tdx` or `tradeblazer`, `--worker .../run_formula.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,1d --trades`; its test
 `tests/PythonShims/test_formula.py` holds the functions against pandas and reckons the order rules on bars made up by hand. NTSL (Profit):
