@@ -174,7 +174,16 @@ def _bare(text: str) -> str:
     text = re.sub(r"(?ms)^\s*%%.*?^\s*%%", " ", text)
     text = re.sub(r"//[^\n]*|/\*.*?\*/|\(\*.*?\*\)|'[^'\n]*'", lambda m: m[0] if m[0][0] == "'" else "\n" * m[0].count("\n") or " ", text, flags=re.S)
     text = text.translate(WIDE)
-    return re.sub(r"\{[^{}]*\}|\*/", " ", text)
+    text = re.sub(r"\{[^{}]*\}|\*/", " ", text)
+    for name in set(re.findall(r"(?m)^[ \t]*([A-Za-z]\w*(?:[ \t]+[A-Za-z]\w*)+)[ \t]*(?::|\^\^)", text)):              # a translated name of several words
+        if not re.search(r"(?i)\b(?:IF|THEN|ELSE|BEGIN|END|AND|OR|VARIABLE|GLOBAL|INPUT)\b", name):
+            text = re.sub(r"\b" + r"[ \t]+".join(name.split()) + r"\b", "_".join(name.split()), text)
+    return re.sub(r"(:[ \t]*=|\^\^)([^;]*)", _opened, text)
+
+
+def _opened(m) -> str:
+    """X:=H+L+C)/3 with the bracket nobody opened"""
+    return m[1] + "(" + m[2] if m[2].count(")") == m[2].count("(") + 1 else m[0]
 
 
 # ------------------------------------------------------------------------------------------------ the parser
@@ -235,11 +244,6 @@ class Parser:
             self.i += 1
 
     def statement(self):
-        j = self.i
-        while self.kind(j - self.i) == "name" and self.kind(j - self.i + 1) == "name":
-            j += 1
-        if j > self.i and self.peek(j - self.i + 1) in (":", ":=", "^^") and self.peek() != "IF":          # a translated name in several words
-            self.toks[self.i:j + 1] = [("name", "_".join(t[1] for t in self.toks[self.i:j + 1]), self.toks[self.i][2])]
         name, nxt = self.peek(), self.peek(1)
         if name == "IF" and nxt != "(" or name == "IF" and self._then():
             return self.condition()
@@ -485,8 +489,11 @@ class Maker:
             raise FormulaError("RAND")
         for told in (self.u.args, KNOWN):
             if n in told:
-                self.u.asked[n] = told[n]
-                return repr(float(told[n]))
+                v = told[n]
+                if told is KNOWN and v >= 5 and re.search(rf"(?i)\b{n}[ \t]*\*|\*[ \t]*{n}\b", self.u.text) and not re.search(rf"(?i),[ \t]*{n}\b", self.u.text):
+                    v = 2                                                # N*ATR: a factor, no length
+                self.u.asked[n] = v
+                return repr(float(v))
         raise FormulaError(f"no value for {n}")
 
     def call(self, n, args):
