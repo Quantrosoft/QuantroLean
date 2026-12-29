@@ -71,17 +71,18 @@ RULES = {
                   ("init", rx(r"\A\s*(from|import)[^\n]*\n(\s*(from|import)[^\n]*\n|\s*\n)*\Z"))],
     },
     "backtrader": {
-        # a bt.Strategy; or a class over a base of its repository (itself a bt.Strategy) that sends orders
-        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)|^class\s+\w+\s*\(\s*(?!Base(Model|Exception|Settings)\b)\w*([Ss]trat|Base|Template|Skeleton)\w*\s*\)"),
+        # a bt.Strategy; or a class over a base of its repository (itself a bt.Strategy) that sends orders. An indented
+        # class is one inside the function that runs it, or under "if bt is not None": the worker calls such functions
+        "bot": [rx(r"^[ \t]*class\s+\w+\s*\(\s*[\w.]*Strategy\b[^)]*\)|^class\s+\w+\s*\(\s*(?!Base(Model|Exception|Settings)\b)\w*([Ss]trat|Base|Template|Skeleton)\w*\s*\)"),
                 rx(r"def\s+next\s*\("),
-                rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)|\bself\.(buy|sell|close|order_target\w*)\s*\("), rx(r"\bbacktrader\b|\bbt\.|^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)")],
+                rx(r"^[ \t]*class\s+\w+\s*\(\s*[\w.]*Strategy\b[^)]*\)|\bself\.(buy|sell|close|order_target\w*)\s*\("), rx(r"\bbacktrader\b|\bbt\.|^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)")],
         "not": [rx(r"^class\s+(MetaStrategy|BackBroker)\b")],
         "kinds": [("framework", rx(r"^class\s+(MetaStrategy|BackBroker)\b")), ("indicator", rx(r"^class\s+\w+\s*\(\s*[\w.]*Indicator\s*\)")),
                   ("analyzer", rx(r"^class\s+\w+\s*\(\s*[\w.]*Analyzer\s*\)")),
                   ("feed", rx(r"^class\s+\w+\s*\(\s*[\w.]*(DataBase|PandasData|GenericCSVData)\s*\)"))],
     },
     "backtestingpy": {
-        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*(Strategy|TrailingStrategy|SignalStrategy)\s*\)"), rx(r"def\s+next\s*\(")],
+        "bot": [rx(r"^[ \t]*class\s+\w+\s*\(\s*[\w.]*(Strategy|TrailingStrategy|SignalStrategy)\s*\)"), rx(r"def\s+next\s*\(")],
         "not": [],
         "kinds": [],
     },
@@ -182,7 +183,7 @@ RULES = {
         "kinds": [],
     },
     "nautilus": {
-        "bot": [rx(r"^class\s+\w+\s*\(\s*[\w.]*Strategy\s*\)"), rx(r"def\s+on_(bar|quote_tick|trade_tick|data|order_book)")],
+        "bot": [rx(r"^[ \t]*class\s+\w+\s*\(\s*[\w.]*Strategy(Base)?\s*\)"), rx(r"def\s+on_(bar|quote_tick|trade_tick|data|order_book)")],
         "not": [],
         "kinds": [("config", rx(r"StrategyConfig\b"))],
     },
@@ -343,8 +344,8 @@ RULES = {
         "not": [rx(r"^\s*(def \w+\(|from \w[\w.]* import |import \w|class \w+\s*[({:]|export (default|const|function)|using \w[\w.]*;|<!DOCTYPE|#include\b)")],
         "kinds": [("part", rx(r"(?i)\b(PaintBar|HasPosition|IsBought)\b"))],
     },
-    "zorro": {
-        "bot": [rx(r"function\s+run\s*\(\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
+    "zorro": {          # lite-C: run() is written with "function", "void" or a type
+        "bot": [rx(r"\b(function|void|int|var)\s+run\s*\(\s*(void)?\s*\)"), rx(r"\b(enter|reverse)(Long|Short)\s*\(")],
         "not": [],
         "kinds": [],
     },
