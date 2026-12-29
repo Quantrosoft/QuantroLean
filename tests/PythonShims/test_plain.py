@@ -34,6 +34,8 @@ WAVE = LOAD + "df['Signal'] = np.where(df['Close'] > df['Close'].rolling(5).mean
 PROGRAMS = {
     # the day after its signal, costs where it changes
     "table": WAVE + "df['Position'] = df['Signal'].shift(1)\ndf['Strategy_Returns'] = df['Position'] * df['Returns'] - 0.001 * df['Position'].diff().abs()\n",
+    # written for the later yfinance, whose columns are (field, ticker) for one ticker too; nothing in the text says so
+    "levels": LOAD + "df.columns = [c[0].lower() for c in df.columns]\ndf['signal'] = np.where(df['close'] > df['close'].rolling(5).mean(), 1, 0)\ndf['strategy'] = df['signal'].shift(1) * df['close'].pct_change()\n",
     # the return of the bar whose close makes the signal
     "late": WAVE + "df['Strategy'] = df['Signal'] * df['Returns'] * 100\n",
     # the mean of the bars around it
@@ -148,7 +150,7 @@ def main():
 
     first = {n: (r.get("results") or [{}])[0] for n, r in q.items()}
     want = expected(market)
-    for name in ("table", "live", "called", "loose"):
+    for name in ("table", "live", "called", "loose", "levels"):
         r = first[name]
         check(name, r.get("how") == "checked" and r.get("symbol") == "NAS100" and "late" not in r and same(r, want), q[name])
     r = first["orders"]

@@ -417,6 +417,8 @@ def main():
     if p.mover.report:
         out["dates_moved"] = p.mover.report
     found = p.run()
+    if p.error and p.error["type"] != "Endless" and "yfinance" in p.text:       # [TWO-LEVELS] the other kind of columns, where the text did not tell
+        found = other_columns(p, found)
     spent = time.time() - t0
     if p.error:
         out["main_error"] = p.error
@@ -480,6 +482,17 @@ def main():
         out["status"] = "no_strategy"
     out["seconds"] = round(time.time() - t0, 2)
     return finish(out)
+
+
+def other_columns(p, found):
+    """the program once more with the other columns of yfinance - one level or two, by its version; what it found first where it stops again (out of time is no stop)"""
+    yf, error = sys.modules["yfinance"], p.error
+    yf.two_levels = not yf.two_levels
+    again = p.run()
+    if p.error and p.error["type"] != "Endless":
+        yf.two_levels, p.error = not yf.two_levels, error
+        return found
+    return again
 
 
 def finish(out):

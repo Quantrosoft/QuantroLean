@@ -723,7 +723,8 @@ Programs that test their strategy by themselves, without any engine - prices int
 trades - run in `run_plain.py`. `plain_tables.py` finds the position in the tables, series and lists of the program and of its functions when they return [ON-RETURN]: a column is the
 position if another one is it times a return, which also says over which bar it was held [CHECKED]; without such a result the names of the columns decide. It is filled at the next open
 [NEXT-OPEN], once for each market in place of the program's own ticker [ONE-MARKET]. Results that gain are tested again on prices that change after one of their orders [CUT-TEST]: what
-knew the bar it traded is held a bar later, what read further ahead is refused. Test: `tests/PythonShims/test_plain.py`.
+knew the bar it traded is held a bar later, what read further ahead is refused. A program that stops with yfinance's columns of one level runs once more
+with those of two, as its later versions have them for one ticker too, and the other way round [TWO-LEVELS]. Test: `tests/PythonShims/test_plain.py`.
 
 Bots of Trality (`@schedule` handlers, `order_market_value`, `query_open_position_by_symbol`, `OrderScope`) and programs on blankly (`Strategy.add_price_event`, `state.interface`) run in
 `run_handlers.py`, with the words in `trality_names.py` and `blankly_names.py`. A handler is called at the close of every candle it asked for, sees closed candles only, and

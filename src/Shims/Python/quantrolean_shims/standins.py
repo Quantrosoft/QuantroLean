@@ -167,15 +167,16 @@ def ticker_list(symbols) -> list:
 
 
 def yfinance_module(prices: Prices, two_levels: bool = False) -> types.ModuleType:
-    """yfinance as far as scripts fetch prices with it; two_levels: columns (field, ticker) also for one ticker, as its later versions have them"""
+    """yfinance as far as scripts fetch prices with it; two_levels (also of the module): columns (field, ticker) also for one ticker, as its later versions have them"""
     m = types.ModuleType("yfinance")
+    m.two_levels = two_levels
     m.__spec__ = importlib.machinery.ModuleSpec("yfinance", None)  # find_spec("yfinance") must find it
 
     def download(tickers=None, start=None, end=None, interval="1d", period=None, *args, **kwargs):
         names = ticker_list(tickers or "SPY")
         frames = {t: prices.frame(t, interval, start, period).tz_localize(None).assign(**{"Adj Close": lambda d: d["Close"]})
                   [["Open", "High", "Low", "Close", "Adj Close", "Volume"]] for t in names}
-        if len(names) == 1 and not kwargs.get("multi_level_index", two_levels):
+        if len(names) == 1 and not kwargs.get("multi_level_index", m.two_levels):
             return frames[names[0]]
         out = pd.concat(frames, axis=1, names=["Ticker", "Price"])  # (ticker, field)
         if kwargs.get("group_by", "column") != "ticker":
