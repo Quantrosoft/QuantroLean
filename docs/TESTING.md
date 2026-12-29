@@ -587,8 +587,8 @@ run_zipline.py --prepare-daily writes> --minutes <the file run_china.py --prepar
 `tests/PythonShims/test_china.py` reckons a crossing, a limit, the day so far, weeks, months, turnover ranks, `handle_bar`, a scheduled function of MyQuant, QMT's `handlebar`, SuperMind's daily open and the functions of JoinQuant's wizard again from the same minutes. Quantiacs:
 `--platform quantiacs --worker .../run_quantiacs.py -- --bars <folder of daily bars> --trades`; its test `tests/PythonShims/test_quantiacs.py` checks fills, units, the clock, the futures that
 rise where their market falls, stand-ins and refusals on bars made up by hand. Programs with a backtest of their own:
-`--platform plain --worker .../run_plain.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes own,4h,1h --trades --gaining`; its test `tests/PythonShims/test_plain.py` runs nine
-small programs (a table, series, orders, a list of trades, open to close, a live loop, a function nobody calls, two that know too much) and reckons their trades again.
+`--platform plain --worker .../run_plain.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes own,4h,1h --trades --gaining`; its test `tests/PythonShims/test_plain.py` runs ten
+small programs (a table, a table of weeks, series, orders, a list of trades, open to close, a live loop, a function nobody calls, two that know too much) and reckons their trades again.
 Formulas of Wenhua and Tongdaxin:
 `--platform mylanguage`, `tdx` or `tradeblazer`, `--worker .../run_formula.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 15m,1h,1d --trades`; its test
 `tests/PythonShims/test_formula.py` holds the functions against pandas and reckons the order rules on bars made up by hand. NTSL (Profit):

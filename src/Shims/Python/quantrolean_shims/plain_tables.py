@@ -25,6 +25,8 @@ returns, or walks over the rows and keeps a list of its trades. `held(frame, bar
 the trades in a list; both give the position held over each bar of the market, from its open on.
 
 - [ROWS] A row belongs to the bar whose close it shows; a table without prices is matched by its time stamps, or by its length.
+- [COARSER] A table of weeks or months the program made of its bars: a row belongs to the last bar before the next one; what is decided at its
+  close is held until the close of the row that follows.
 - [CHECKED] A column that is the program's position is known by its result: another column is that position times a return, of the same row or
   of a row before. The return may be close to close, open to open, of this bar or of the next one, as a part, a logarithm or in points: which
   one it is says over which bar the position was held. Open to close of one bar: bought at the open, sold at the close ("day"). Without such
@@ -46,6 +48,7 @@ import pandas as pd
 
 PLACE = re.compile(r"(?i)pos(?:ition|itions|n)?(?![a-z])|signal|\bsig\b|hold|regime|side|direction|state|stance|invested|in_?market|in_?trade|exposure|weight|leverage|trade_?dir|long_?short|entry|entries|action|decision|"
                    r"buy|sell|crossover|predict|forecast|\bcall\b|trend")
+NO_PLACE = re.compile(r"(?i)(?:^|[ _])(?:n|num|max|min|total|count|price|bb|bollinger|band|target|future|label|vol|volatility)_|macd_?signal|signal_?line|_line$")      # counts, places in a band, lines of an indicator
 GAIN = re.compile(r"(?i)ret|pnl|p&l|profit|strat|perf|gain|p_l|system|algo")
 CLOSE = re.compile(r"(?i)^price |^(?:adj[ _.]?)?close(?:[ _]?price)?$|^price$|^last$|^c$|adj_?close|close")
 STATE = re.compile(r"(?i)pos(?:ition|itions)?(?![a-z])|hold|regime|stance|invested|in_?market|in_?trade|exposure|weight")
@@ -130,20 +133,18 @@ def flat_name(c) -> str:
 def rows(frame: pd.DataFrame, b: Bars, sure: bool = False) -> np.ndarray | None:
     """[ROWS] the bar of each row, or None; sure: only by its prices (a program with several tickers)"""
     n = len(frame)
-    if n < LEAST or n > len(b.c) + 5:
+    if n < LEAST or n > len(b.c) * 1.5 + 5:
         return None
     stamps = times(frame.index) if isinstance(frame.index, pd.DatetimeIndex) else None
     timed = by_time(stamps, b, 0.85) if stamps is not None else None
-    for name in frame.columns:
-        if CLOSE.search(flat_name(name).split(" ")[0]) or CLOSE.search(flat_name(name)):
-            x = numbers(frame[name]) if isinstance(frame[name], pd.Series) else None
-            at = _by_close(x, b)
-            if at is not None:
-                return at
-            if timed is not None and x is not None:         # every weekday of a calendar, holidays filled up
-                ok = (timed >= 0) & np.isfinite(x)
-                if ok.sum() >= LEAST and np.isclose(b.c[timed[ok]] / b.scale, x[ok], rtol=1e-6, atol=0).mean() > 0.97:
-                    return timed
+    for x in _prices(frame):
+        at = _by_close(x, b)
+        if at is not None:
+            return at
+        if timed is not None:         # every weekday of a calendar, holidays filled up
+            ok = (timed >= 0) & np.isfinite(x)
+            if ok.sum() >= LEAST and np.isclose(b.c[timed[ok]] / b.scale, x[ok], rtol=1e-6, atol=0).mean() > 0.97:
+                return timed
     if sure:
         return None
     if stamps is None:
@@ -162,9 +163,38 @@ def rows(frame: pd.DataFrame, b: Bars, sure: bool = False) -> np.ndarray | None:
     return None
 
 
+def _prices(frame) -> list:
+    """the columns that may be the close: those with the name of one first, then all others that are no counts and no rates"""
+    named, more = [], []
+    for name in list(frame.columns)[:80]:
+        if isinstance(frame[name], pd.Series) and frame[name].dtype.kind == "f":
+            x = frame[name].to_numpy()
+            (named if CLOSE.search(flat_name(name).split(" ")[0]) or CLOSE.search(flat_name(name)) else more).append(x)
+    return named + more
+
+
+def coarser(frame: pd.DataFrame, b: Bars) -> np.ndarray | None:
+    """[COARSER] the last bar of each row of a table of longer periods, or None"""
+    stamps = times(frame.index) if isinstance(frame.index, pd.DatetimeIndex) else None
+    if stamps is None or not 24 <= len(stamps) < len(b.c) / 2.5:
+        return None
+    far = np.diff(stamps)
+    if (far <= 0).any() or np.mean(np.abs(far / np.median(far) - 1) > 0.6) > 0.1:            # rows picked out: only the days of a signal
+        return None
+    for k in (np.searchsorted(b.t, stamps + 86399, "right") - 1, np.searchsorted(b.t, np.r_[stamps[1:], b.t[-1] + 1], "left") - 1, np.searchsorted(b.t, stamps, "left")):
+        k = np.clip(k, 0, len(b.t) - 1)
+        if (np.diff(k) <= 0).mean() > 0.05:
+            continue
+        for x in _prices(frame):
+            ok = np.isfinite(x)
+            if ok.sum() >= 24 and np.isclose(b.c[k[ok]] / b.scale, x[ok], rtol=1e-6, atol=0).mean() > 0.95:
+                return k
+    return None
+
+
 def by_time(stamps: np.ndarray, b: Bars, most: float = 0.97) -> np.ndarray | None:
     """rows by their time stamps, also where the program wrote them in another zone"""
-    if len(stamps) and (np.diff(stamps) <= 0).any():
+    if len(stamps) < 2 or (np.diff(stamps) <= 0).any() or len(stamps) < 0.7 * np.count_nonzero((b.t >= stamps[0]) & (b.t <= stamps[-1])):
         return None
     for off in (0, 14400, 18000, -3600, -7200, 28800, -28800, 19800, -19800):
         k = np.searchsorted(b.t, stamps + off)
@@ -223,12 +253,29 @@ def held(frame: pd.DataFrame, b: Bars, short: bool = True, sure: bool = False) -
     places = {k: v for k, v in cols.items() if PLACE.search(k) and _small(v)}
     if not places:
         return None
-    at = rows(frame, b, sure)
+    at, last = rows(frame, b, sure), None
     if at is None:
-        return None
+        last = coarser(frame, b)
+        if last is None:
+            return None
+        at, own = np.arange(len(last)), b
+        b = Bars(b.t[last], np.r_[b.o[:1], b.c[last[:-1]]], b.h[last], b.l[last], b.c[last], b.scale)       # a bar of the table: from close to close
     ok = at >= 0
-    if ok.sum() < 0.8 * (at[ok].max() - at[ok].min() + 1):            # rows picked out: only the days of a signal
+    if not ok.any() or ok.sum() < 0.7 * (at[ok].max() - at[ok].min() + 1):
         return None
+    f = _position(places, cols, at, ok, b, short)
+    if f is None:
+        return None
+    if last is not None:
+        long = Found(f.name, np.zeros(len(own.c)), f.how.replace(" day", ""), f.lag)
+        for i, k in enumerate(last):
+            long.hold[(last[i - 1] if i else -1) + 1:k + 1] = f.hold[i]
+        long.first, long.last = int(last[0]), int(last[-1])
+        return long
+    return f
+
+
+def _position(places, cols, at, ok, b, short) -> Found | None:
     for q, d in ((q, w - np.r_[np.nan, w[:-1]]) for q, w in list(places.items())):     # [DIFFERENCE]
         for k in list(places):
             if k != q and len(places) > 1 and np.mean(np.isclose(np.nan_to_num(places[k]), np.nan_to_num(d))) > 0.995 and np.nansum(np.abs(d)) > 0:
@@ -238,6 +285,9 @@ def held(frame: pd.DataFrame, b: Bars, short: bool = True, sure: bool = False) -
         name, lag, day = best
         f = _hold(name, places[name], lag, at, ok, len(b.c), "checked")
         return by_day(f, b) if day else f
+    places = {k: v for k, v in places.items() if not NO_PLACE.search(k) and len(u := np.unique(v[np.isfinite(v)])) <= 5 and (u == np.round(u)).all()}
+    if not places:
+        return None
     order = sorted(places, key=lambda k: (not STATE.search(k), bool(re.search(r"(?i)buy|sell|entry|entries", k)), -list(places).index(k)))
     pair = _pair(places, short)
     name = order[0]
@@ -299,7 +349,7 @@ def _checked(places, gains, kinds) -> tuple | None:
             for r, late, day in kinds:
                 fine = np.isfinite(g) & np.isfinite(r) & (r != 0)
                 ok, none = fine & still & (p != 0), fine & still & (p == 0)
-                if ok.sum() < 20:
+                if ok.sum() < (5 if len(p) < 200 else 10):
                     continue
                 size = np.median(g[ok] / (p[ok] * r[ok]))                       # in percent, of 10000 ...
                 if not size > 0:

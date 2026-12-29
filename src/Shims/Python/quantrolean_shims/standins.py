@@ -166,8 +166,8 @@ def ticker_list(symbols) -> list:
     return [str(s) for s in symbols]
 
 
-def yfinance_module(prices: Prices) -> types.ModuleType:
-    """yfinance as far as scripts fetch prices with it"""
+def yfinance_module(prices: Prices, two_levels: bool = False) -> types.ModuleType:
+    """yfinance as far as scripts fetch prices with it; two_levels: columns (field, ticker) also for one ticker, as its later versions have them"""
     m = types.ModuleType("yfinance")
     m.__spec__ = importlib.machinery.ModuleSpec("yfinance", None)  # find_spec("yfinance") must find it
 
@@ -175,9 +175,9 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
         names = ticker_list(tickers or "SPY")
         frames = {t: prices.frame(t, interval, start, period).tz_localize(None).assign(**{"Adj Close": lambda d: d["Close"]})
                   [["Open", "High", "Low", "Close", "Adj Close", "Volume"]] for t in names}
-        if len(names) == 1 and not kwargs.get("multi_level_index", False):
+        if len(names) == 1 and not kwargs.get("multi_level_index", two_levels):
             return frames[names[0]]
-        out = pd.concat(frames, axis=1)  # (ticker, field)
+        out = pd.concat(frames, axis=1, names=["Ticker", "Price"])  # (ticker, field)
         if kwargs.get("group_by", "column") != "ticker":
             out = out.swaplevel(0, 1, axis=1).sort_index(axis=1, level=0, sort_remaining=False)
         return out
@@ -195,6 +195,7 @@ def yfinance_module(prices: Prices) -> types.ModuleType:
 
     m.download, m.Ticker = download, Ticker
     m.pdr_override = lambda: None
+    m.set_tz_cache_location = m.enable_debug_mode = m.set_config = lambda *a, **k: None
     m.Tickers = lambda names, *a, **k: types.SimpleNamespace(tickers={t: Ticker(t) for t in ticker_list(names)})
     m.__path__ = []
     m.exceptions = sys.modules["yfinance.exceptions"] = quiet.module("yfinance.exceptions")     # its classes, to be named behind except

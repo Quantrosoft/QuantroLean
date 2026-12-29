@@ -65,6 +65,8 @@ strategy = position * (px['Open'].shift(-1) / px['Open'] - 1)
     "day": LOAD + "df['Signal'] = np.where(df['Open'] > df['Close'].shift(1), -1, 1)\ndf['Strategy'] = df['Signal'] * (df['Close'] / df['Open'] - 1)\n",
     # a live loop behind the test
     "live": WAVE + "df['Strategy'] = df['Signal'].shift(1) * df['Returns']\nimport time\nwhile True:\n    try:\n        time.sleep(60)\n    except:\n        pass\n",
+    # a table of weeks
+    "weeks": LOAD + "w = df['Close'].resample('W-FRI').last().to_frame('px')\nw['sig'] = (w.px > w.px.rolling(3).mean()).astype(int)\nw['ret'] = w.px.pct_change()\nw['strategy'] = w.sig.shift(1) * w.ret\n",
     # nobody calls it
     "called": "import numpy as np\n\ndef strategy(df, n=5):\n    df = df.copy()\n    df['signal'] = np.where(df['Close'] > df['Close'].rolling(n).mean(), 1, 0)\n    df['strategy'] = df['signal'].shift(1) * df['Close'].pct_change()\n    return df['strategy'].cumsum()\n",
 }
@@ -111,6 +113,20 @@ def expected(x: dict, wait: int = 1, short: bool = False) -> list:
     return out
 
 
+def expected_weeks(x: dict) -> list:
+    """the same for a table of weeks: the last close of each against the mean of three, held from the first bar of the next one"""
+    day = x["time"] // 86400
+    week = (day + 5) // 7                                       # each ends with a Friday; day 0 was a Thursday
+    last = np.r_[np.flatnonzero(np.diff(week)), len(day) - 1]
+    c = x["c"][last]
+    p = np.array([i >= 2 and c[i] > c[i - 2:i + 1].mean() for i in range(len(c))])
+    hold = np.zeros(len(day), bool)
+    for i in range(1, len(last)):
+        hold[last[i - 1] + 1:last[i] + 1] = p[i - 1]
+    k = np.flatnonzero(np.diff(np.r_[False, hold]))
+    return [(int(x["time"][a]), int(x["time"][z]), 10000 / x["o"][a] * (x["o"][z] - x["o"][a])) for a, z in zip(k[::2], k[1::2])]
+
+
 def same(r: dict, want: list, least: int = 20) -> bool:
     got = r["trade_list"]
     return len(want) >= least and len(got) == len(want) and all(g[0] == w[0] and g[1] == w[1] and abs(g[5] - w[2]) < 1e-3 for g, w in zip(got, want))
@@ -141,6 +157,8 @@ def main():
     check("walk", r.get("how") == "listed" and same({"trade_list": r["trade_list"][1:]}, want[1:]), q["walk"])
     r = first["late"]
     check("late", r.get("how") == "checked" and (r.get("late") == 1 and same(r, expected(market)) or r["net"] <= 0), q["late"])
+    r = first["weeks"]
+    check("weeks", r.get("how") == "checked" and same(r, expected_weeks(market), 10), q["weeks"], expected_weeks(market))
     r = first["ahead"]
     check("ahead", r.get("status") == "refused" and q["ahead"]["status"] == "refused" and "trade_list" not in r, q["ahead"])
     r = first["day"]

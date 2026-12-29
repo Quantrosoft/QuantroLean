@@ -31,9 +31,10 @@ module, those its functions had when they returned [ON-RETURN], and the attribut
 
 - [ONE-MARKET] The program runs once for each market and time frame: the ticker its position belongs to is that market (of several tickers the
   one whose closes stand in the table with the position), the others stay what they are. "own" is the time frame it asks for itself.
-- [FUNCTIONS] A file of functions that nobody calls is driven: driver.py calls those that reach the test, with bars for their arguments.
+- [FUNCTIONS] A file of functions and classes that nobody calls is driven: driver.py calls those that reach the test, with bars for their
+  arguments; the table one of them returns with more columns goes on to the next.
 - [NEXT-OPEN] A position is filled at the open of the bar it is held from. An entry buys 10000 worth of the market, whatever was gained.
-- [ENDLESS] time.sleep() returns at once; a program that goes on sleeping, or runs for longer than a third of --time-limit, is ended and what it
+- [ENDLESS] time.sleep() returns at once; a program that goes on sleeping, or runs for longer than a quarter of --time-limit, is ended and what it
   has by then is read.
 - [CUT-TEST] Of a result that gains, three of its changes are looked at again: the program runs on prices that are the same up to the open of
   that bar and others afterwards (BarSource.other_future). Where the change is another one, the program knew the bar it traded: the
@@ -54,6 +55,7 @@ import sys
 import threading
 import time
 import traceback
+import types
 import warnings
 from pathlib import Path
 
@@ -89,7 +91,7 @@ import pandas as pd  # noqa: E402
 from quantrolean_shims import clients, oneprocess, plain_tables, sandbox, standins  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
-from quantrolean_shims.driver import arguments, driven_functions, known_value  # noqa: E402
+from quantrolean_shims.driver import _code_names, arguments, driven_functions, known_value  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
@@ -99,6 +101,7 @@ from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_l
 OWN_PACKAGES = ("talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 ENGINES = re.compile(r"(?m)^\s*(?:import|from)\s+(backtrader|backtesting|vectorbt|vectorbtpro|zipline|bt|freqtrade|jesse|AlgorithmImports|QuantConnect|pyalgotrade|lumibot|nautilus_trader|qstrader|pybroker|hummingbot|catalyst|"
                      r"quantiacsToolbox|jqdata|rqalpha|vnpy)\b")
+TWO_LEVELS = re.compile(r"droplevel\(|\(\s*['\"](?:Adj )?Close['\"]\s*,\s*(?:\w+|['\"][\w.^=-]+['\"])\s*\)|level\s*=\s*['\"]Ticker['\"]")      # columns (field, ticker), as later versions of yfinance have them
 SHORT = re.compile(r"(?i)(?:go|sell|open|enter|is|exit|close|cover)[ _]?short|short[ _]?(?:entry|entries|signal|position|trade|sell|side|exit)|shorting|['\"]short['\"]|\bshorts\b")
 
 
@@ -195,7 +198,7 @@ class Program:
     def __init__(self, bars: Market, prices, files, watch, modules, text, out):
         self.bars, self.prices, self.files, self.watch, self.modules, self.text, self.out = bars, prices, files, watch, modules, text, out
         self.mover, self.short = None, bool(SHORT.search(text))
-        self.error, self.limit = None, min(60.0, ARGS.time_limit / 3)
+        self.error, self.limit = None, min(60.0, ARGS.time_limit / 4)
         time.sleep = self.nap
 
     def stop(self):
@@ -262,19 +265,33 @@ class Program:
 
     def drive(self, mod, market, span):
         """[FUNCTIONS] calls what the file only defines"""
-        symbol = self.bars.main or "US500"
-        for name, fn in driven_functions(mod, ARGS.file, {"cumprod", "cumsum", "shift", "append", "rolling", "ewm"})[:12]:
+        symbol, tf = self.bars.main or "US500", span or self.prices.tf
+        frame, did, words = self.prices.frame(symbol, span).tz_localize(None), self.out.setdefault("driven", {}), {"cumprod", "cumsum", "shift", "append", "rolling", "ewm", "diff", "pct_change"}
+        calls = [(n, f) for n, f in driven_functions(mod, ARGS.file, words)]
+        for name, cls in list(vars(mod).items()):
+            if isinstance(cls, type) and cls.__module__ == "__main__" and not issubclass(cls, BaseException) and len(calls) < 60:
+                try:
+                    kwargs, missing = arguments(cls, frame, symbol, tf) if "__init__" in vars(cls) else ({}, [])
+                    one = cls(**kwargs) if not missing else None
+                except (Enough, KeyboardInterrupt):
+                    raise
+                except BaseException:  # noqa: BLE001 - it wants something else
+                    continue
+                if one is not None:
+                    calls += [(f"{name}.{n}", getattr(one, n)) for n, f in vars(cls).items() if isinstance(f, types.FunctionType) and not n.startswith("__") and words & _code_names(f.__code__)]
+        for name, fn in calls[:40]:
             try:
-                kwargs, missing = arguments(fn, self.prices.frame(symbol, span).tz_localize(None), symbol, span or self.prices.tf)
-                if not missing:
-                    fn(**kwargs)
-                    self.out.setdefault("driven", {})[name] = "called"
+                kwargs, missing = arguments(fn, frame, symbol, tf)
+                if missing:
+                    continue
+                got = fn(**kwargs)
+                did[name] = "called"
+                if isinstance(got, pd.DataFrame) and len(got) > len(frame) * 0.8 and {str(c).lower() for c in frame.columns} < {str(c).lower() for c in got.columns}:
+                    frame = got
             except (Enough, KeyboardInterrupt):
                 raise
             except BaseException as e:  # noqa: BLE001 - the next one may fit
-                self.out.setdefault("driven", {})[name] = f"{type(e).__name__}: {str(e)[:120]}"
-            if len(self.watch.kept) > 3:
-                break
+                did[name] = f"{type(e).__name__}: {str(e)[:120]}"
 
     def market_bars(self, symbol=None) -> plain_tables.Bars | None:
         """the bars the ticker of the position got"""
@@ -323,6 +340,8 @@ def look_again(p: Program, where, f, b, market, span) -> str:
         return ""
     said = ""
     for i in k[np.linspace(0, len(k) - 1, min(3, len(k))).astype(int)]:
+        if time.time() > p.until:
+            return said or "untested"
         found = p.run(market, span, cut=int(b.t[i]) + 1)
         c = p.market_bars()
         if c is None or len(c.t) != len(b.t):
@@ -373,7 +392,7 @@ def main():
     modules = repo_modules(ARGS.modules, ARGS.file)
     for source in repo_sources(modules):
         preload(source, OWN_PACKAGES)
-    sys.modules["yfinance"] = standins.yfinance_module(prices)
+    sys.modules["yfinance"] = standins.yfinance_module(prices, bool(TWO_LEVELS.search(text)) and "MultiIndex)" not in text)
     sys.modules["ccxt"] = standins.ccxt_module(prices)
     files = PriceFiles(prices, ["US500"], RUN_DIR, chr(10).join([text, *repo_sources(modules)]))
     files.install()
@@ -381,6 +400,7 @@ def main():
     import matplotlib.pyplot as plt
     for name in ("show", "savefig", "tight_layout", "draw", "pause"):
         setattr(plt, name, lambda *a, **k: None)
+    plt.style.use = lambda *a, **k: None
     matplotlib.figure.Figure.savefig = matplotlib.figure.Figure.tight_layout = lambda *a, **k: None
     watch = Watch([ARGS.file, *([modules] if modules else [])])
     oneprocess.install()
@@ -409,7 +429,7 @@ def main():
         got = p.positions(found, b, len(asked) > 1) if b is not None else {}
         if [sum(f.how != "named" for f in got.values()), len(got)] > [sum(f.how != "named" for f in first.values()), len(first)]:
             first, bars.main = got, symbol
-    p.sure = len(asked) > 1
+    p.sure, p.until = len(asked) > 1, t0 + ARGS.time_limit
     own = next((tf for s, tf in bars.asked if s == bars.main), None)
     spans = dict.fromkeys(None if tf in ("own", own) else tf for tf in ARGS.timeframes.split(","))
     if len({tf for _, tf in bars.asked}) > 1:       # a program that looks at several time frames keeps them
@@ -429,7 +449,7 @@ def main():
         sym, tf = market, span or own
         for where, f in list(p.positions(got, b, p.sure).items())[:6]:
             r = result(f, where, b, sym, tf)
-            if r["net"] > 0 and r["trades"] >= 20 and time.time() - t0 < ARGS.time_limit:
+            if r["net"] > 0 and r["trades"] >= 20:
                 for _ in range(2):
                     said = look_again(p, where, f, b, market, span)
                     if said != "late":
@@ -440,6 +460,8 @@ def main():
                         break
                     if f.late > 1:
                         said = "ahead"
+                if said == "untested":
+                    r["untested"] = True
                 if said == "ahead":
                     r |= {"status": "refused", "refused": "reads ahead"}
             if not ARGS.trades or ARGS.gaining and r["net"] <= 0 or r["status"] != "ok":
