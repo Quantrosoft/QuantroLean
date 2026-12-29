@@ -701,6 +701,16 @@ closes it [LEAVING], the largest position is the largest size one entry asked fo
 scripts are written for (`--level`), so that 200 points are what their author meant; the trades are given in the market's own prices [BRAZIL]. The order book, brokers'
 balances and aggression volume are not in price bars: a script that asks for them ends with the word it used. Test: `tests/PythonShims/test_ntsl.py`.
 
+Strategies in the Chinese formula languages - Wenhua's My language, FMZ's edition of it, Tongdaxin's `ENTERLONG` formulas - run in `run_formula.py`: `formula.py`
+makes one Python function of a formula (bare text, a page of FMZ with its table of arguments, code blocks of a document), `formula_studies.py` holds the languages'
+functions, `formula_market.py` the bars, their clock and the fills. A formula is reckoned at the close of a bar and filled at the next open [BAR-CLOSE], one with
+`MULTSIG` every minute on the bar as far as it has come [MULTSIG]; with `AUTOFILTER` openings and closings take turns [AUTOFILTER]. Lots are given as parts of the first
+order [CONSTANT-MONEY]. A formula that looks at the clock gets a day's session that shows 09:00 to 15:00 [CHINESE-DAY]. Functions that change bars that are over
+[NO-LOOK-AHEAD] and figures that are not in price bars [NOT-IN-BARS] end the run with their name; a parameter without a value in the text gets the one of the page's
+table, of a comment or a usual one, and the result says which [ASKED]. Scripts of TradeBlazer (`Params`, `Vars`, `Begin` ... `End`) run in the same worker
+(`tradeblazer.py`): every minute on the bar as far as it has come, from the values the series had when the bar began [MINUTES], filled at the close of the minute that sent
+the order, whatever price it names [AT-MARKET]. Test: `tests/PythonShims/test_formula.py`.
+
 Trading systems of the Quantiacs toolbox (`mySettings` and `myTradingSystem`) run in `run_quantiacs.py`, which brings its own module `quantiacsToolbox`: daily tables of all markets of
 the system, weights decided on a day's close and held from the next open [NEXT-OPEN] as shares of the starting capital [CONSTANT-CAPITAL]. The futures are the markets of the bar folder that
 follow the same thing [MARKETS]; what has no candles is left out or, for a system that counts on its columns, given a relative. Open interest and economic series are refused
