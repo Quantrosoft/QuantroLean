@@ -227,6 +227,7 @@ class Portfolio:
             close = close.close
         if hasattr(close, "get") and not isinstance(close, (pd.Series, pd.DataFrame, dict)):
             close = close.get("Close")
+        more = kwargs.pop("_more_stops", None)      # [MORE-STOPS] of vectorbtpro
         ls_mode = short_entries is not None or short_exits is not None
         if entries is None:  # vectorbt: buy and hold only when no signal at all is given
             entries = exits is None and not ls_mode
@@ -259,6 +260,9 @@ class Portfolio:
         if _reject_all(reject_prob, raise_reject):  # every order rejected: no signal reaches the book
             le, lx, se, sx = (np.zeros(np.shape(x), dtype=bool) for x in (le, lx, se, sx))
         c_raw = np.asarray(c, dtype=float)
+        if more is not None:
+            more = [np.asarray(x, dtype=float) for x in broadcast(close, *more)[0][1:]]
+            more = [np.broadcast_to(x, c_raw.shape) for x in more]
         c = _fill_close(c_raw)
         pr = _order_price(pr, c_raw, o)
         if _cfg("cash_sharing", cash_sharing) and group_by is None:  # vectorbt: cash sharing groups all columns
@@ -284,7 +288,7 @@ class Portfolio:
                                        bool(_cfg("allow_partial", allow_partial)), stop_exit=sep.astype(int),
                                        close_raw=c_raw, val_price=vp.astype(float),
                                        lock_cash=bool(_cfg("lock_cash", lock_cash)),
-                                       call_seq=_call_seq(_cfg("call_seq", call_seq)))
+                                       call_seq=_call_seq(_cfg("call_seq", call_seq)), more_stops=more)
         return cls(wrapper, c_raw, _orders_frame(orders), init, groups, labels, cs, freq)
 
     @classmethod

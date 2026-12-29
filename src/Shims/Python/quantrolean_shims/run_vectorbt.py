@@ -128,7 +128,7 @@ from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_l
                                              relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
                                              symbols_for, utf8_output)
 
-OWN_PACKAGES = ("vectorbt", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
+OWN_PACKAGES = ("vectorbt", "vectorbtpro", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 BUILDERS = ("from_signals", "from_orders", "from_holding")
 DATA_CLASSES = ("YFData", "BinanceData", "CCXTData", "AlpacaData", "YahooData", "Data")
 
@@ -373,6 +373,8 @@ def main():
     modules = repo_modules(ARGS.modules, ARGS.file)  # --modules: the file's own repository modules; their
     for source in repo_sources(modules):  # installed imports load before the sandbox as well
         preload(source, OWN_PACKAGES)
+    if any("vectorbtpro" in s for s in (text, *repo_sources(modules))):     # [PRO-WORDS] it brings numba along: before the sandbox, too
+        importlib.import_module("vectorbtpro")
     install_data(prices)
     files = PriceFiles(prices, symbols, RUN_DIR, text)
     files.install()  # [PRICE-FILES]

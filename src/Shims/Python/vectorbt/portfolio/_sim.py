@@ -350,14 +350,15 @@ def _approx_order_value(size, size_type, direction, cash, pos, free, vp, value):
 # ---------------------------------------------------------------------------------------------------- signals
 class _Stop:
     """the stops of one open position"""
-    __slots__ = ("long", "entry", "base", "sl", "tp", "trail", "from_bar")
+    __slots__ = ("long", "entry", "base", "sl", "tp", "trail", "from_bar", "tsl", "start", "peak", "until")
 
-    def __init__(self, long, entry, sl, tp, trail, from_bar):
+    def __init__(self, long, entry, sl, tp, trail, from_bar, tsl=np.nan, start=0.0, until=None):
         self.long, self.entry, self.base = long, entry, entry
         self.sl, self.tp, self.trail, self.from_bar = sl, tp, trail, from_bar
+        self.tsl, self.start, self.peak, self.until = tsl, start, entry, until      # [MORE-STOPS]
 
     def active(self):
-        return self.sl == self.sl or self.tp == self.tp
+        return self.sl == self.sl or self.tp == self.tp or self.tsl == self.tsl or self.until is not None
 
 
 def _ohlc(o, h, lo, c, a, b, col):
@@ -369,6 +370,20 @@ def _ohlc(o, h, lo, c, a, b, col):
     ll = lo[a:b + 1, col]
     ll = np.where(np.isnan(ll), np.minimum(oo, cc), ll)
     return oo, hh, ll
+
+
+def _trailing(st: _Stop, oo, hh, ll):
+    """[MORE-STOPS] the trailing stop beside a fixed one: it follows the best price by the share tsl once that price is the share start
+    beyond the entry"""
+    if st.long:
+        best = np.maximum(st.peak, np.concatenate(([st.peak], np.maximum.accumulate(hh)[:-1])))
+        lvl = best * (1.0 - st.tsl)
+        k = np.flatnonzero((best >= st.entry * (1.0 + st.start)) & ((oo <= lvl) | ((ll <= lvl) & (lvl <= hh))))
+        return (k[0], min(oo[k[0]], lvl[k[0]])) if len(k) else None
+    best = np.minimum(st.peak, np.concatenate(([st.peak], np.minimum.accumulate(ll)[:-1])))
+    lvl = best * (1.0 + st.tsl)
+    k = np.flatnonzero((best <= st.entry * (1.0 - st.start)) & ((oo >= lvl) | ((ll <= lvl) & (lvl <= hh))))
+    return (k[0], max(oo[k[0]], lvl[k[0]])) if len(k) else None
 
 
 def first_stop(st: _Stop, o, h, lo, c, a, b, col):
@@ -416,7 +431,9 @@ def first_stop(st: _Stop, o, h, lo, c, a, b, col):
                 j = k[0]
                 hit_tp = (j, oo[j] if oo[j] <= lvl else lvl)
     best = None
-    for hit in (hit_sl, hit_tp):
+    hit_tsl = _trailing(st, oo, hh, ll) if st.tsl == st.tsl else None
+    hit_time = (st.until - a, c[st.until, col]) if st.until is not None and a <= st.until <= b else None
+    for hit in (hit_sl, hit_tsl, hit_tp, hit_time):
         if hit is not None and (best is None or hit[0] < best[0]):
             best = hit
     if best is None:
@@ -429,6 +446,9 @@ def advance_trail(st: _Stop, h, lo, c, o, a, b, col):
     if st.trail and a <= b:
         oo, hh, ll = _ohlc(o, h, lo, c, a, b, col)
         st.base = max(st.base, float(hh.max())) if st.long else min(st.base, float(ll.min()))
+    if st.tsl == st.tsl and a <= b:
+        oo, hh, ll = _ohlc(o, h, lo, c, a, b, col)
+        st.peak = max(st.peak, float(hh.max())) if st.long else min(st.peak, float(ll.min()))
     st.from_bar = max(st.from_bar, b + 1)
 
 
@@ -604,8 +624,9 @@ def _signal_order_value(size, size_type, direction, cash, pos, free, vp):
 def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le, lx, se, sx, size, size_type,
                      fees, fixed_fees, slippage, min_size, max_size, gran, sl_stop, tp_stop, sl_trail,
                      accumulate, conflicts, opposite, allow_partial, stop_exit=None, close_raw=None,
-                     val_price=np.inf, lock_cash=False, call_seq=0):
+                     val_price=np.inf, lock_cash=False, call_seq=0, more_stops=None):
     """all groups; returns the list of filled orders (col, idx, size, price, fees, side) in fill order per group.
+    more_stops [MORE-STOPS]: (trailing distance, start of the trailing, most bars held), each per element, or None.
     Per bar and column as vectorbt's simulate_from_signals_nb: a stop hit comes first (an exit at the stop
     price), otherwise the signals with their conflicts resolved (conflicts: upon_long_conflict,
     upon_short_conflict, upon_dir_conflict; opposite: upon_opposite_entry; accumulate), converted to an order
@@ -619,7 +640,7 @@ def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le
     n = close.shape[0]
     orders = []
     any_sig = le | lx | se | sx
-    stops_on = bool(np.any(~np.isnan(sl_stop)) or np.any(~np.isnan(tp_stop)))
+    stops_on = bool(np.any(~np.isnan(sl_stop)) or np.any(~np.isnan(tp_stop)) or more_stops is not None)
     lc, sc, dc = (mode_code(conflicts[0], CONFLICT), mode_code(conflicts[1], CONFLICT),
                   mode_code(conflicts[2], DIR_CONFLICT))
     opp = mode_code(opposite, OPPOSITE, 4)
@@ -692,6 +713,9 @@ def simulate_signals(groups, init_cash, cash_sharing, close, price, o, h, lo, le
                     if opened or abs(after) > abs(before):  # opened, reversed or added to (upon_stop_update)
                         stp = _Stop(after > 0, float(cr[bar, c]), float(sl_stop[bar, c]), float(tp_stop[bar, c]),
                                     bool(sl_trail[bar, c]), bar + 1)
+                        if more_stops is not None:
+                            stp.tsl, stp.start = float(more_stops[0][bar, c]), float(more_stops[1][bar, c])
+                            stp.until = bar + max(1, int(more_stops[2][bar, c])) if more_stops[2][bar, c] == more_stops[2][bar, c] else None
                         if stp.active():
                             stops[c] = stp
                         elif opened:
