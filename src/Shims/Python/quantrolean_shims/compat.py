@@ -150,9 +150,32 @@ def select(condlist, choicelist, default=0):
         raise
 
 
+_told = []
+
+
+def _tell_numba() -> None:
+    """[COMPILED-WHERE] a function numba compiles in such a module meets the two functions above: there they are numpy's own"""
+    if _told or "numba" not in sys.modules:
+        return
+    from numba.extending import overload
+
+    @overload(where)
+    def _where(condition, x=None, y=None):
+        if x is None or y is None:
+            return lambda condition, x=None, y=None: np.where(condition)
+        return lambda condition, x=None, y=None: np.where(condition, x, y)
+
+    @overload(select)
+    def _select(condlist, choicelist, default=0):
+        return lambda condlist, choicelist, default=0: np.select(condlist, choicelist, default)
+
+    _told.append(True)
+
+
 def numpy1_view(module) -> list:
     """give a strategy module a numpy whose where / select accept strings mixed with numbers; only the strategy's
     own references change, numpy and pandas themselves stay as they are"""
+    _tell_numba()
     view = types.ModuleType("numpy")
     view.__dict__.update(np.__dict__)
     view.where, view.select = where, select

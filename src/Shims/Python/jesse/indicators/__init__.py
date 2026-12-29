@@ -21,7 +21,8 @@
 """jesse.indicators: the indicators jesse strategies call (import jesse.indicators as ta).
 
 The shim offers the indicators the collected jesse strategies use; the others of jesse's 174 raise
-AttributeError here. See _impl.py for the shared rules and _kernels.py for the recurrences."""
+AttributeError here. See _impl.py for the shared rules, _more.py for the rarer ones and _kernels.py for the recurrences."""
+from ._more import (bollinger_bands_width, ift_rsi, linearreg_angle, stoch, stochf, vwap, vwmacd, wt)
 from .adx import adx
 from .alligator import alligator
 from .atr import atr

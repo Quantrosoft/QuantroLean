@@ -587,7 +587,7 @@ run_zipline.py --prepare-daily writes> --minutes <the file run_china.py --prepar
 `tests/PythonShims/test_china.py` reckons a crossing, a limit, the day so far, weeks, months, turnover ranks, `handle_bar`, a scheduled function of MyQuant, QMT's `handlebar`, SuperMind's daily open and the functions of JoinQuant's wizard again from the same minutes. NTSL (Profit):
 `--platform ntsl --worker .../run_ntsl.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 5m,1h --trades`; its test `tests/PythonShims/test_ntsl.py`
 reckons order kinds, gaps, the exits of an entry's own bar, series, functions, the clock and the indicators on bars made up by hand, and cuts the bars short
-to show that no indicator looks ahead. The
+to show that no indicator looks ahead. Jesse strategies of older editions: `tests/PythonShims/test_older_jesse.py`. The
 investing algorithm framework: `--platform investing_framework --worker .../run_investing_framework.py` with the same options and
 a folder with hourly bars; its test `tests/PythonShims/test_investing_framework.py` reckons a crossing rule in each of its forms again bar by bar, checks
 the fills of orders, stops, targets, scaling and cooldowns against prices worked out by hand and the indicators against TA-Lib. OctoBot:

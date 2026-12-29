@@ -36,9 +36,11 @@ jesse.research.backtest, the isolated backtest jesse offers for research:
 - Route [JESSE-ROUTE]: exchange "Binance Perpetual Futures" (shorts allowed; fee 0.0004 as jesse's exchange table),
   symbol <BASE>-USDT of the file's crypto symbol (quantrolean_shims.runner_common.symbols_for; BTCUSD when the file
   names none), timeframe --timeframe (default 4h; jesse strategies leave the timeframe to their routes file, which
-  the corpus does not have). Starting balance 10000, futures leverage 1, cross.
+  the corpus does not have). Starting balance 10000, cross, futures leverage 1; 10 or 100 only when an order needs it
+  [ENOUGH-MARGIN] (result: leverage).
 - Data routes [JESSE-DATA-ROUTES]: every other timeframe the file asks get_candles for, as a literal ('15m') or as a
-  jesse.enums.timeframes name (timeframes.MINUTE_15), on the same exchange and symbol.
+  jesse.enums.timeframes name (timeframes.MINUTE_15), or as jesse.utils.anchor_timeframe, on the same exchange and symbol.
+- Strategies in the words of an older jesse run too: quantrolean_shims/older_jesse.py [OLDER-JESSE].
 - Candles [JESSE-CANDLES]: the corpus 1-minute bars of that symbol (quantrolean_shims/bars.py) as jesse's rows
   (open time ms, open, close, high, low, volume). Jesse's default 240 warm-up candles of the largest timeframe come
   from the first minutes of the series (warmup_candles), trading from the minute after them to the end (--days N: the
@@ -94,6 +96,7 @@ OWN_PACKAGES = ("jesse", "jesse_rust", "talib", "quantrolean_shims", "pandas_ta"
 EXCHANGE = "Binance Perpetual Futures"
 FEE = 0.0004
 CAPITAL = 10_000.0
+LEVERAGES = (1, 10, 100)
 WARMUP = 240   # jesse's default warm-up candles (jesse/config.py env.data.warmup_candles_num)
 CRYPTO = ("BTCUSD", "ETHUSD")
 TF_MIN = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "45m": 45, "1h": 60, "2h": 120, "3h": 180, "4h": 240,
@@ -150,6 +153,11 @@ def data_timeframes(text: str, route_tf: str) -> list:
         for tf in found:
             if tf and tf in TF_MIN and tf != route_tf and tf not in out:
                 out.append(tf)
+    if "anchor_timeframe(" in text:     # get_candles(..., utils.anchor_timeframe(self.timeframe))
+        from jesse.utils import anchor_timeframe
+        anchor = anchor_timeframe(route_tf)
+        if anchor in TF_MIN and anchor not in out and anchor != route_tf:
+            out.append(anchor)
     return out
 
 
@@ -207,14 +215,24 @@ def equity_replay(trades: list, minutes: np.ndarray, start_ms: float) -> dict:
             "_equity": (pd.to_datetime(m[:, 0], unit="ms"), close_eq)}
 
 
-def run_strategy(cls, sym: str, tf: str, extra: list, minutes: np.ndarray, start_i: int, warm_i: int) -> dict:
+def run_with_margin(*args) -> dict:
+    """[ENOUGH-MARGIN] leverage 1 first; a strategy whose order is larger than that allows (its author's settings had more) runs again with 10, then 100"""
+    for leverage in LEVERAGES:
+        res = run_strategy(*args, leverage)
+        res["leverage"] = leverage
+        if (res.get("error") or {}).get("type") != "InsufficientMargin":
+            break
+    return res
+
+
+def run_strategy(cls, sym: str, tf: str, extra: list, minutes: np.ndarray, start_i: int, warm_i: int, leverage: int) -> dict:
     from jesse import research
     t0 = time.time()
     js = jesse_symbol(sym)
     res = {"class": cls.__name__, "symbol": sym, "jesse_symbol": js, "tf": tf, "data_tfs": extra,
            "exchange": EXCHANGE}
     try:
-        config = {"starting_balance": CAPITAL, "fee": FEE, "type": "futures", "futures_leverage": 1,
+        config = {"starting_balance": CAPITAL, "fee": FEE, "type": "futures", "futures_leverage": leverage,
                   "futures_leverage_mode": "cross", "exchange": EXCHANGE, "warm_up_candles": WARMUP}
         routes = [{"exchange": EXCHANGE, "strategy": cls, "symbol": js, "timeframe": tf}]
         data_routes = [{"exchange": EXCHANGE, "symbol": js, "timeframe": x} for x in extra]
@@ -323,6 +341,9 @@ def main():
                      "minutes": int(len(minutes) - start_i), "warmup_minutes": int(start_i - warm_i)}
     from quantrolean_shims import compat
     compat.install(text)  # numpy 1 / pandas 1 names the strategy may still use
+    if not REFERENCE:
+        from quantrolean_shims import older_jesse
+        older_jesse.install(CAPITAL)    # [OLDER-JESSE]
     add_libs(ARGS.libs)
     preload(text, OWN_PACKAGES)
     modules = repo_modules(ARGS.modules, ARGS.file)
@@ -356,8 +377,11 @@ def main():
     classes = leaf_classes(mod, Strategy)
     out["classes_found"] = [c.__name__ for c in classes]
     out["placeholder_modules"] = finder.used
+    if not REFERENCE:
+        for c in classes:
+            older_jesse.hooks(c)
     if classes:
-        out["results"] = [run_strategy(c, sym, tf, extra, minutes, start_i, warm_i) for c in classes[:ARGS.max_classes]]
+        out["results"] = [run_with_margin(c, sym, tf, extra, minutes, start_i, warm_i) for c in classes[:ARGS.max_classes]]
         out["status"] = "ok" if any(r["status"] == "ok" for r in out["results"]) else "error"
     elif "main_error" in out:
         out["stage"] = "import"
