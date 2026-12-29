@@ -244,7 +244,8 @@ frame [RUN-AGAIN], one that only defines its start is started [MAIN-CALL], one t
 [COARSE] or cut [TIME-LIMIT] (`--time-limit` counts processor time, as in every worker: `cputime.py` [CPU-LIMIT]); its switches stand as in a live run (`--live` given, `DRY_RUN = True` off) [LIVE-SWITCH] and what it sends
 to a phone is taken [MESSAGES]; one with a tkinter or customtkinter window runs without a screen, its start button pressed
 (`windows.py`, Qt in `qt.py`) [WINDOW-PROGRAMS]; a FastAPI or Flask program opens no port, its own requests that start the bot are made (`webprogs.py`) [WEB-PROGRAMS]; APScheduler's jobs run on the clock (`scheduled.py`) [SCHEDULED-JOBS]; the settings files of its repository come with `--data` [SETTINGS-FILES]; a volume too large for 10000 USD gets an account of ten million [BIG-ACCOUNT] (`deposit` in the
-result). Test: `tests/PythonShims/test_mt5_python.py`.
+result). Test: `tests/PythonShims/test_mt5_python.py`. `run_mt5_present.py`, with the same arguments, lays pandas on the simulated clock too
+(`present.py` [PRESENT]: `Timestamp.now()`, "today", a bare "09:15"); use it for new runs. Test: `tests/PythonShims/test_mt5_present.py`.
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and

@@ -555,7 +555,7 @@ where = `shim` are gaps of the shims; `strategy`, `library` and `missing-module`
 original platform stops there as well, or a module of the bot's repository is missing). The same with
 `--platform freqtrade --worker .../run_freqtrade.py`, `--platform backtestingpy --worker
 .../run_backtestingpy.py` and `--platform vectorbt --worker .../run_vectorbt.py`. Live programs of the `MetaTrader5` package:
-`--platform mt5_python --worker .../run_mt5_python.py --timeout 1100 -- --quotes <folder> --trades --time-limit 900` (bid and ask minutes as
+`--platform mt5_python --worker .../run_mt5_present.py --timeout 1100 -- --quotes <folder> --trades --time-limit 900` (bid and ask minutes as
 in `src/Shims/Python/README.md`). vn.py, PyAlgoTrade and Lumibot:
 `--platform vnpy --worker .../run_vnpy.py -- --bars <folder> --markets XAUUSD,NAS100 --trades`, `--platform pyalgotrade --worker
 .../run_pyalgotrade.py` and `--platform lumibot --worker .../run_lumibot.py`; TqSdk `--platform tqsdk --worker .../run_tqsdk.py --
