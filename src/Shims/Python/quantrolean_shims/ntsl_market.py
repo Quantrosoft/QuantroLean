@@ -95,7 +95,8 @@ class Market:
         self.fine = None
 
     def minutes_of(self, t, o, h, lo, c):
-        """[MINUTE-WAY] the minutes of the market (its own prices); a bar whose minutes do not make it is walked as a whole"""
+        """[MINUTE-WAY] the minutes of the market (its own prices); a bar whose minutes do not reach its high and low is walked as a whole (a feed's
+        day may be cut some minutes from 17:00: another open and close, the same high and low)"""
         bars = np.asarray(self.t)
         if self.minutes < 1440:
             spans = [(bars, bars + self.minutes * 60)]
@@ -114,7 +115,7 @@ class Market:
             top, low = np.maximum.reduceat(h, at)[0::2], np.minimum.reduceat(lo, at)[0::2]
             tail = z[i] == len(t)           # reduceat leaves the last minute of all out
             top[tail], low[tail] = np.maximum(top[tail], h[-1]), np.minimum(low[tail], lo[-1])
-            made = [np.isclose(x * self.scale, y[i], rtol=1e-6, atol=0) for x, y in ((o[a[i]], self.nO), (top, self.nH), (low, self.nL), (c[z[i] - 1], self.nC))]
+            made = [np.isclose(x * self.scale, y[i], rtol=1e-6, atol=0) for x, y in ((top, self.nH), (low, self.nL))]
             i = i[np.logical_and.reduce(made)]
             first[i], last[i] = a[i], z[i]
         self.fine = (first.tolist(), last.tolist(), o, h, lo, c)
