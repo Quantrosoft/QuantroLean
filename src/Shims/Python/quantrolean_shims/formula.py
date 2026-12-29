@@ -43,7 +43,7 @@ SAYS = re.compile(r"[,\uff0c]\s*(?:BK|SK|BP|SP|BPK|SPK|CLOSEOUT)\b|\b(?:ENTERLON
 TDX_ORDER = re.compile(r"(?i)\bENTER(LONG|SHORT)\s*:")
 WIDE = str.maketrans({"\uff08": "(", "\uff09": ")", "\uff0c": ",", "\uff1b": ";", "\uff1a": ":", "\uff1e": ">", "\uff1c": "<", "\uff1d": "=", "\u3000": " ", "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
                       "\uff0b": "+", "\uff0d": "-", "\uff0a": "*", "\uff0f": "/", "\uff06": "&", "\uff5c": "|", "\u2265": ">=", "\u2264": "<=", "\u2260": "<>", "\xa0": " ", "\u2212": "-", "\u2013": "-", "\ufeff": "",
-                      "\u200b": "", "\uff0e": ".", "\u3001": ","})
+                      "\u200b": "", "\xd7": "*", "\xf7": "/", "\uff0e": ".", "\u3001": ","})
 AHEAD = set("BACKSET ZIG ZIGZAG PEAK PEAKBARS TROUGH TROUGHBARS REFX REFXV BARSNEXT ISLASTBAR FINDHIGH FINDLOW ZIGA PEAKA TROUGHA FLATZIG FLATZIGA FFT PLOYLINE POLYLINE DRAWLINE1 BARSTATUS TOTALBARSCOUNT CURRBARSCOUNT".split())
 ELSEWHERE = set("OPI OPID SETTLE1 FINANCE DYNAINFO CAPITAL TOTALCAPITAL FROMOPEN INDEXC INDEXH INDEXL INDEXO INDEXV INDEXA ADVANCE DECLINE WINNER COST COSTEX LWINNER PWINNER PPART SCR ASK1 BID1 ASK1VOL BID1VOL ASK2 BID2 "
                 "BUYVOL SELLVOL ISBUYORDER CJLVOL LARGEINTRDVOL LARGEOUTTRDVOL ACTINVOL ACTOUTVOL OUTVOL INVOL BLOCKVOL BIGVOL HYBLOCK TICKBUYVOL TICKSELLVOL GPJYVALUE FINVALUE FINONE BIDVOL ASKVOL BUYVOLUME "
@@ -51,9 +51,10 @@ ELSEWHERE = set("OPI OPID SETTLE1 FINANCE DYNAINFO CAPITAL TOTALCAPITAL FROMOPEN
 SKIP = re.compile(r"^(?:DRAW\w*|STICKLINE\w*|PARTLINE\w*|POLYLINE\w*|FILLRGN\w*|KTEXT|TEXTOUT\w*|PLAYSOUND|SOUNDS|ALERT\w*|INFO\w*|MSG\w*|VERTLINE\w*|HORLINE\w*|HOLLOW|NODRAW|COLOR\w*|SETSTYLECOLOR|WORDCOLOR|ICON|PRINT\w*|"
                   r"BACKGROUNDSTYLE|SET\w+|SHOW\w*|TRADE_(?!AGAIN)\w+|CHECKSIG\w*|CLOSEKLINE\w*|CANCEL_ORDER\w*|IDLE|AUTOFINANCING|FEE|BUY_SMART|PRICEPRECISION\w*|LOADTYPE|MAINPLOT\w*|DOT|CIRCLEDOT|CROSSDOT|POINTDOT|"
                   r"LINETHICK\w*|ALIGN\w*|VALIGN\w*|MAX_\w+|DIVERGENCE\w*|SIGCOUNT|T_\w+|GROUP|NOTEXT|PRECIS\w*|AXIS\w*|DELETE_TIME|NOP|COMBTRADE|VOLUMESTICK|STICK|NOSTICK|VOLSTICK|LINESTICK|COLORSTICK|FONTSIZE\w*|SPLIT\w*|"
-                  r"KLINE\w*|STRIP|EXPLAIN|SELECT)$")
+                  r"KLINE\w*|STRIP|EXPLAIN|SELECT|CONDITION_ORDER|STOCKT0|PANZHONG_MIN|DAYTRADE1?|MONTHTRADE1?|QUARTERTRADE1?|YEARTRADE1?|FULLDAYTRADE)$")
 KNOWN = {"N": 20, "M": 5, "P": 20, "N1": 10, "N2": 20, "N3": 60, "M1": 5, "M2": 10, "M3": 20, "SHORT": 12, "LONG": 26, "MID": 9, "LOTS": 1, "SS": 1, "LOT": 1, "TC": 1, "LEN": 14, "XX": 1, "K1": 0.5, "K2": 0.5, "KS": 0.5,
-         "KX": 0.5, "K": 0.5, "PERCENT": 1, "TRADEAMOUNT": 1, "SLOSS": 1, "STOPLOSS": 1, "LL": 1, "HANDS": 1, "RATIO": 0.01}
+         "KX": 0.5, "K": 0.5, "PERCENT": 1, "TRADEAMOUNT": 1, "SLOSS": 1, "STOPLOSS": 1, "LL": 1, "HANDS": 1, "RATIO": 0.01, "SL": 2, "TP": 3, "CEILINGAMT": 60, "FLOORAMT": 20,
+         "SDEV": 2, "MOMLEN": 10, "AVGLENGTH": 20, "LENGTH": 20, "LENGTH1": 10, "LENGTH2": 20, "DTP": 1, "S": 0.5, "BOLBANDTRIG": 2, "AVGLEN": 20, "ATRPCNT": 0.5, "SETUPLEN": 5, "PERIOD1": 10, "PERIOD2": 20}
 # name: (what its arguments are: s a series, x a number; template). {0}.. arguments, {r} an array of its own for each {r}
 F = {
     "REF": ("sx", "S.ref({0}, k, {1})"), "REFV": ("sx", "S.ref({0}, k, {1})"), "MA": ("sx", "S.ma({0}, k, {1})"), "MV": ("sx", "S.ma({0}, k, {1})"),
@@ -97,7 +98,7 @@ WORDS = {
 }
 WORDS |= {"ISLAST" + s: f"(1.0 if P[16] == {i} else 0.0)" for i, s in enumerate(ORDERS, 1)} | {"ISLASTSTOP": "0.0", "ISLASTCLOSEOUT": "(1.0 if P[16] == 7 else 0.0)", "SELL": "0.0"}
 SERIES = {"C": "C", "CLOSE": "C", "O": "O", "OPEN": "O", "H": "H", "HIGH": "H", "L": "L", "LOW": "L", "V": "V", "VOL": "V", "VOLUME": "V", "NEW": "C", "SETTLE": "C"}
-TOKEN = re.compile(r"\s*(?:(?P<num>\d+(?:\.(?!\.)\d*)?(?:[eE][-+]?\d+)?|\.\d+)|(?P<name>[^\W\d]\w*)|(?P<str>'[^'\n]*'|\"[^\"\n]*\")|(?P<op>:=|\^\^|\.\.|>=|<=|<>|!=|==|&&|\|\||[-+*/<>=:;,()\[\]!%#.@&|$~^?\\{}]))", re.S)
+TOKEN = re.compile(r"\s*(?:(?P<num>\d+(?:\.(?!\.)\d*)?(?:[eE][-+]?\d+)?|\.\d+)|(?P<name>[^\W\d]\w*)|(?P<str>'[^'\n]*'|\"[^\"\n]*\")|(?P<op>:[ \t]*=|\^\^|\.\.|>=|<=|<>|!=|==|&&|\|\||[-+*/<>=:;,()\[\]!%#.@&|$~^?\\{}]))", re.S)
 
 
 class FormulaError(Exception):
@@ -171,11 +172,9 @@ def units(text: str) -> list:
 def _bare(text: str) -> str:
     """without comments and FMZ's insets of JavaScript, in narrow characters"""
     text = re.sub(r"(?ms)^\s*%%.*?^\s*%%", " ", text)
-    text = re.sub(r"\(\*.*?\*\)", " ", text, flags=re.S)
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    text = re.sub(r"//[^\n]*", " ", text)
+    text = re.sub(r"//[^\n]*|/\*.*?\*/|\(\*.*?\*\)|'[^'\n]*'", lambda m: m[0] if m[0][0] == "'" else "\n" * m[0].count("\n") or " ", text, flags=re.S)
     text = text.translate(WIDE)
-    return re.sub(r"\{[^{}]*\}", " ", text)
+    return re.sub(r"\{[^{}]*\}|\*/", " ", text)
 
 
 # ------------------------------------------------------------------------------------------------ the parser
@@ -191,7 +190,8 @@ class Parser:
                     break
                 raise FormulaError(f"line {text.count(chr(10), 0, at) + 1}: cannot read {rest[:20]!r}")
             kind = m.lastgroup
-            self.toks.append((kind, m[kind].upper() if kind == "name" else m[kind], text.count("\n", 0, m.start(kind)) + 1))
+            v = m[kind].upper() if kind == "name" else m[kind]
+            self.toks.append((kind, ":=" if v[0] == ":" and v[-1] == "=" else v, text.count("\n", 0, m.start(kind)) + 1))
             at = m.end()
         self.i = 0
 
@@ -235,6 +235,11 @@ class Parser:
             self.i += 1
 
     def statement(self):
+        j = self.i
+        while self.kind(j - self.i) == "name" and self.kind(j - self.i + 1) == "name":
+            j += 1
+        if j > self.i and self.peek(j - self.i + 1) in (":", ":=", "^^") and self.peek() != "IF":          # a translated name in several words
+            self.toks[self.i:j + 1] = [("name", "_".join(t[1] for t in self.toks[self.i:j + 1]), self.toks[self.i][2])]
         name, nxt = self.peek(), self.peek(1)
         if name == "IF" and nxt != "(" or name == "IF" and self._then():
             return self.condition()
