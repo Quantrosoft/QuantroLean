@@ -40,7 +40,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, ib_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -1962,6 +1962,27 @@ def xtquant():
           and trader.query_stock_asset(me).total_asset == a.equity() and len(trader.query_stock_trades(me)) == 1, str(d.get_trading_calendar("SH", "20250101", "20250110")))
 
 
+def bars_of_ib():
+    """[LAZY-BARS] a request's bars nobody has looked at are the same list, and the same table, as the ones made one by one"""
+    def bars(seconds, form, n=7):
+        t = BEGIN + seconds * np.arange(n)
+        out = ib_names.BarDataList(contract=None)
+        out._give(np.column_stack([t] + [100.0 + k + np.arange(n) / 7 for k in (0, 3, -2, 1)] + [np.arange(n) * 3.0]).astype(float), seconds, form)
+        return out
+    df, same = ib_names.make_util()["df"], []
+    for seconds, form in ((300, 1), (300, 2), (3600, 1), (86400, 1)):
+        quick, made = bars(seconds, form), bars(seconds, form)
+        first, last = made[0], made[-1]
+        table = df(quick)
+        same += [quick._rows is not None, len(quick) == len(made) == 7, table.equals(df(made)), table.equals(pd.DataFrame(bars(seconds, form))), table["date"].iloc[-1] == last.date, first.date < last.date,
+                 list(table["average"]) == [b.average for b in made], repr(bars(seconds, form)) == repr(made)]
+    ways = (list, tuple, sorted, reversed, lambda q: [*q], lambda q: q[:], lambda q: q + [1], lambda q: [1] + q, lambda q: np.array(q, dtype=object), lambda q: [b for b, _ in zip(q, q)])
+    counts = [len(list(w(bars(300, 1)))) if w is not sorted else len(sorted(bars(300, 1), key=lambda b: -b.close)) for w in ways]
+    grown = bars(300, 1)
+    grown.append(grown[0])
+    check("bars of Interactive Brokers nobody looked at", all(same) and counts == [7, 7, 7, 7, 7, 7, 8, 8, 7, 7] and len(grown) == 8 and not ib_names.BarDataList(), f"{same} {counts}")
+
+
 def futu():
     """Futu's client: orders of a day, limits and stops, what an account and its lists say, the handlers' tables, a shortage and an option"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -2218,6 +2239,7 @@ def run(job):
 
 def main():
     orders()
+    bars_of_ib()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         bars = folder / "bars"

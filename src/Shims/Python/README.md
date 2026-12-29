@@ -261,7 +261,8 @@ settings files); instead of a terminal stands one account of all markets with mi
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
   sooner than the minute after its entry. Candles are built up to the moment, the last one under way, as the exchanges give them.
 - A share trades in the sessions of the New York exchange, holidays and short days included; an order of the night waits for the open [SHUT-MARKET].
-  Programs for Alpaca and Interactive Brokers live in New York's time, those for Upbit and Bithumb in Seoul's [LOCAL-TIME]; the latter count in won, 1400
+  Programs for Alpaca and Interactive Brokers live in New York's time, those for Upbit and Bithumb in Seoul's [LOCAL-TIME]; the bars of `reqHistoricalData` stay
+  numbers until a program looks at one, `util.df` makes its table of the numbers [LAZY-BARS]; programs for Upbit and Bithumb count in won, 1400
   to the dollar, and the result is in dollars again. Who asks api.upbit.com itself is answered in won too, also where the account counts in dollars [ADDRESSES].
 - For OANDA every opening is a trade of its own with its own stop, target and trailing stop, and an order against it closes the oldest first [TRADES]; candles of
   two hours and more are counted from 17:00 New York [NEW-YORK-CANDLES], a market order at the weekend is cancelled [HALTED]. A program for currencies

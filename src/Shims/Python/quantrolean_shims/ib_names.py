@@ -396,6 +396,11 @@ class BarData(Record):
     FIELDS = (("date", None), ("open", 0.0), ("high", 0.0), ("low", 0.0), ("close", 0.0), ("volume", 0.0), ("average", 0.0), ("barCount", 0))
     wap = property(lambda self: self.average)
 
+    def __init__(self, date=None, open=0.0, high=0.0, low=0.0, close=0.0, volume=0.0, average=0.0, barCount=0, **more):     # noqa: A002 - as Record's, without its loops: a program makes millions
+        self.date, self.open, self.high, self.low, self.close, self.volume, self.average, self.barCount = date, open, high, low, close, volume, average, barCount
+        for k, v in more.items():
+            setattr(self, k, v)
+
 
 class Event:
     """ib_insync's events: += a function, emit calls it; a function that fails is told in its log ("caused exception for event") and the program goes on"""
@@ -509,10 +514,53 @@ class Trade:
 
 
 class BarDataList(list):
+    """[LAZY-BARS] the bars of a request. Those of the history are numbers until somebody looks at one: util.df(bars), what most programs do with them, makes its
+    table of the numbers (1754 bars: 3 ms instead of 45)"""
+    _rows = None
+
     def __init__(self, *a, **k):
         super().__init__(*a)
         self.updateEvent = Event("updateEvent")
         self.__dict__.update(k)
+
+    def _give(self, rows, seconds, form):
+        self._rows, self._how = rows, (seconds, form)
+
+    def _fill(self):
+        rows, self._rows = self._rows, None
+        if rows is not None:
+            seconds, form = self._how
+            list.extend(self, bars_of(rows, seconds, lambda t, s: bar_date(t, s, form)))
+
+    def _table(self):
+        """the DataFrame of the bars, as one of their fields would be"""
+        rows, (seconds, form) = self._rows, self._how
+        if seconds >= 86400:
+            date = pd.Series([bar_date(x, seconds) for x in rows[:, 0].tolist()], dtype=object)
+        else:
+            date = pd.DatetimeIndex((rows[:, 0] * 1e9).astype("int64"), tz="UTC").tz_convert(dt.timezone.utc if form == 2 else ex.NEW_YORK)
+        o, h, lo, c, v = (rows[:, k].copy() for k in range(1, 6))
+        return pd.DataFrame({"date": date, "open": o, "high": h, "low": lo, "close": c, "volume": v, "average": [round(x, 6) for x in ((o + h + lo + c) / 4).tolist()], "barCount": v.astype("int64")})
+
+    def __len__(self):
+        return list.__len__(self) if self._rows is None else len(self._rows)
+
+
+def _looks(name):
+    plain = getattr(list, name)
+
+    def call(self, *a, **k):
+        if self._rows is not None:
+            self._fill()
+        return plain(self, *a, **k)
+    call.__name__ = name
+    return call
+
+
+for _n in ("__getitem__ __setitem__ __delitem__ __iter__ __reversed__ __contains__ __add__ __iadd__ __mul__ __rmul__ __imul__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __repr__ append clear copy count extend index "
+           "insert pop remove reverse sort").split():
+    setattr(BarDataList, _n, _looks(_n))
+BarDataList.__radd__ = lambda self, other: other + self[:]      # list + bars reads the list's own memory otherwise
 
 
 class Ticker:
@@ -557,10 +605,18 @@ class Ticker:
         return f"Ticker(contract={self.contract!r}, last={self.last})"
 
 
+DATES: dict = {}
+
+
 def bar_date(stamp, seconds, form=1):
-    if seconds >= 86400:
-        return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).date()
-    return dt.datetime.fromtimestamp(stamp, dt.timezone.utc if form == 2 else ex.NEW_YORK)
+    key = (stamp, seconds >= 86400, form == 2)
+    d = DATES.get(key)
+    if d is None:
+        if len(DATES) > 400000:
+            DATES.clear()
+        d = dt.datetime.fromtimestamp(stamp, dt.timezone.utc if key[1] or key[2] else ex.NEW_YORK)
+        d = DATES[key] = d.date() if key[1] else d
+    return d
 
 
 def bars_of(rows, seconds, date) -> list:
@@ -825,7 +881,7 @@ class IB:
         except Unknown as e:
             self.errorEvent.emit(out.reqId, 200, str(e), contract)
             return out
-        out.extend(bars_of(rows, seconds, date))
+        out._give(rows, seconds, formatDate)
         out._seconds, out._date, out._seen, out._closed = seconds, date, self.core.account.now, False
         if keepUpToDate:
             self._live.append(out)
@@ -1030,6 +1086,9 @@ def make_util() -> dict:
     def df(objs, labels=None):
         if not objs:
             return None
+        if type(objs) is BarDataList and objs._rows is not None:
+            out = objs._table()
+            return out[labels] if labels else out
         rows = [o.dict() if isinstance(o, Record) else o._asdict() if hasattr(o, "_asdict") else dict(vars(o)) if hasattr(o, "__dict__") else o for o in objs]
         out = pd.DataFrame(rows)
         return out[labels] if labels else out
