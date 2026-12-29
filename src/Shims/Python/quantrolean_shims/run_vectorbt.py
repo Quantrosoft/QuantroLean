@@ -92,6 +92,7 @@ sys.dont_write_bytecode = True
 os.environ["MPLBACKEND"] = "Agg"
 os.environ["TQDM_DISABLE"] = "1"
 
+MAX_TRADES = 10000      # rows of a trade list that are kept
 ap = argparse.ArgumentParser()
 ap.add_argument("--file", required=True)
 ap.add_argument("--run-dir", required=True)
@@ -302,7 +303,7 @@ def portfolio_result(builder: str, pf) -> dict:
             col["_equity"] = (value.index, v)
         if ARGS.trades and i == 0:
             rec = pf.trades.records_readable
-            col["trade_list"] = rec.head(500).astype(str).values.tolist()
+            col["trade_list"] = rec.head(MAX_TRADES).astype(str).values.tolist()
         out["columns"].append(col)
     return out
 
