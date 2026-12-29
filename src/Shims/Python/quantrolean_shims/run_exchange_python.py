@@ -37,6 +37,7 @@ environment whose name the program puts together. [ENV-FILE] A .env it reads lin
 [MAIN-FILES] A main program that imports no client itself is one of the client its repository modules (--modules) import.
 Questions, ini files, missing modules of settings and small packages: asked.py; the days of an exchange: calendars.py; packages that
 ask a model or a news service: outside.py [ASKS-OUTSIDE]; what a server under Linux has: linux.py [SIGNALS] [DEMO-KEY].
+[PRESENT] pandas' Timestamp.now(), "today" and a bare "09:15" are of the simulated day too: present.py.
 [COARSE] and [TIME-LIMIT] as in run_mt5_python.py.
 
 result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
@@ -76,7 +77,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, hyperliquid_names, ib_names, india_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, quiet, rating_names, robin_names, run_mt5_python as host, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, fxcm_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -99,12 +100,13 @@ HONG_KONG = r"""(?s)\A(?=.*?^[ \t]*(?:from|import)[ ]+(?:futu|futuquant|moomoo)\
 # the client a program imports -> its market, two markets, a time frame, an amount, the account's money, spot, the clock's place, its money for a dollar
 TERMINAL = Usual("EURUSD", "EURUSD,XAUUSD", "15m", "0.1", 10_000.0, False, "UTC", 1.0, 100.0)
 CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m", "0.01", 10_000.0, True)),
-           (imports("kiteconnect|dhanhq|SmartApi|smartapi|fyers_apiv3|openalgo") + r"|api\.kite\.trade", Usual("RELIANCE", "RELIANCE,INFY", "5minute", "1", 1_000_000.0, False, "Asia/Kolkata", 1.0, 5.0)),
+           (imports("kiteconnect|dhanhq|SmartApi|smartapi|fyers_apiv3|openalgo|NorenRestApiPy|NorenRestApi") + r"|api\.kite\.trade", Usual("RELIANCE", "RELIANCE,INFY", "5minute", "1", 1_000_000.0, False, "Asia/Kolkata", 1.0, 5.0)),
            (imports("pyupbit"), Usual("KRW-BTC", "KRW-BTC,KRW-ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
            (imports("pybithumb"), Usual("BTC", "BTC,ETH", "day", "0.01", 14_000_000.0, True, "Asia/Seoul", 1400.0)),
            (imports("ib_insync|ib_async|ibapi"), Usual("SPY", "SPY,AAPL,MSFT", "5 mins", "100", 100_000.0, False, "America/New_York")),
            (imports("alpaca|alpaca_trade_api") + r"|alpaca\.markets", Usual("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, "America/New_York", 1.0, 4.0)),
            (imports("oandapyV20|v20|tpqoa|oanda_candles") + r"|fx(?:trade|practice)\.oanda\.com", Usual("EUR_USD", "EUR_USD,GBP_USD", "M15", "1000", 10_000.0, False, "UTC", 1.0, 50.0)),
+           (imports("fxcmpy"), Usual("EUR/USD", "EUR/USD,GBP/USD", "m15", "10", 10_000.0, False, "UTC", 1.0, 100.0)),
            (imports("hyperliquid") + r"|api\.hyperliquid", Usual("BTC", "BTC,ETH", "15m", "0.01", 10_000.0, False)),
            (imports("okx|okex") + r"|okx\.com/api", Usual("BTC-USDT-SWAP", "BTC-USDT-SWAP,ETH-USDT-SWAP", "15m", "1", 10_000.0, True)),
            (imports("bitmex|bitmex_websocket") + r"|bitmex\.com", Usual("XBTUSD", "XBTUSD,ETHUSD", "1h", "100", 10_000.0, False)),
@@ -204,6 +206,7 @@ KEY_FILE = re.compile(rf"""["']((?:[^"'\n{{}}*?<>|]*[/\\_.-])?(?:{KEY_WORD}|api)
                       rf"""|["'](\.\w+_{KEY_WORD})["']""", re.I)
 
 KEY_OPEN = re.compile(r"""\b\w*(?:key|secret|token|pass)\w*[ ]*=[ ]*(?:json[.]loads?[(]\s*)?open\s*\(\s*r?["']([^"'\n{}*?<>|]+)["']""", re.I)       # api_key = open("binance").read()
+KEY_PATH = re.compile(r"""\b\w*(?:key|secret|token|pass)\w*[ ]*=[ ]*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|dat|cfg|conf))["']""", re.I)       # token_path = "C:/fx.txt"
 INI_FILE = re.compile(r"""\.read\s*\(\s*\[?\s*r?["']([^"'\n{}*?<>|]+)["']|["']([^"'\n{}*?<>|]+\.ini)["']""")
 
 READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
@@ -280,7 +283,7 @@ def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
     for name in dict.fromkeys([next(filter(None, m)) for t in texts for m in KEY_FILE.findall(t)]
-                              + [n for t in texts for n in KEY_OPEN.findall(t)]
+                              + [n for t in texts for n in KEY_OPEN.findall(t) + KEY_PATH.findall(t)]
                               + [m[1] for t in texts for m in READ_FILE.finditer(t) if re.search(r"(?i)api|key|secret|access|token|login", m[2]) and not re.search(re.escape(m[1]) + r"""["']\s*,\s*["'][wax]""", t)] + dot):
         kind = name.rsplit(".", 1)[-1].lower()
         kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
@@ -353,6 +356,10 @@ def answer_key_files() -> None:
             return Asked() if isinstance(got, dict) and "__asked__" in got else got
         return loaded
     json.loads = asked(json.loads)
+    kept = sys.modules.get("joblib")
+    if kept is not None:        # a token somebody kept with joblib
+        load = kept.load
+        kept.load = lambda name, *a, **k: "demo" if isinstance(name, str) and not os.path.exists(name) and re.search(KEY_WORD, os.path.basename(name), re.I) else load(name, *a, **k)
     for name, calls in (("yaml", ("load", "safe_load", "full_load")), ("toml", ("load", "loads")), ("tomllib", ("load", "loads")), ("tomli", ("load", "loads"))):
         m = sys.modules.get(name)
         for call in calls if m else ():
@@ -372,7 +379,14 @@ def answer_addresses(messages=host.answer_messages) -> None:
     addresses.install([client.rest for client in (binance_names, alpaca_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, venue_names, india_names, upbit_names, metaapi_names)] + [ADDRESSES[0].rest, chats.rest, reachable], host.PHONES)
 
 
+def start_clock(clock, install=simclock.install) -> None:
+    """[PRESENT] the program's clock is pandas' too"""
+    install(clock)
+    present.install()
+
+
 host.answer_messages = answer_addresses
+simclock.install = start_clock
 NAME_AGAIN = re.compile(r"""((?:getenv|environ\.get)\(\s*(["'])(\w+)\2)\s*,\s*["']\3["']\s*(?=\))""")
 
 
@@ -520,8 +534,8 @@ def calls_itself(text) -> bool:
 
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"stockstats", "tradingview_ta", "ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
-                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
-                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "pyotp", "coinbase", "cbpro", "gdax", "coinbasepro", "futu", "futuquant", "moomoo", "robin_stocks",
+                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "fxcmpy", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
+                                         "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "NorenRestApiPy", "NorenRestApi", "pyotp", "coinbase", "cbpro", "gdax", "coinbasepro", "futu", "futuquant", "moomoo", "robin_stocks",
                                          "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum", "xtquant"}
     died = collections.Counter()        # threads of the program that ended with an error
 
@@ -659,8 +673,11 @@ class Run(host.Run):
         if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
             database_at_once()
         ib_names.Event.failed = staticmethod(self.noted)
+        if any(w in t for t in self.texts for w in ("tulipy", "pyindicators", "stocktrends", "pyti", "hmmlearn")):       # [LESSER-PACKAGES]
+            indicator_packages.install()
+            hidden_states.install()
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, metaapi_names, xt_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, fxcm_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, shoonya_names, metaapi_names, xt_names):
             out |= client.modules(a, self.clock.ask)
         if east is india_names:
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])

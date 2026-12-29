@@ -406,6 +406,48 @@ class Renko:
     get_bricks = get_ohlc_data
 
 
+# ---- pyti: one module a function, lists or arrays in, an array as long out
+def _pyti() -> dict:
+    def rolled(f):
+        def run(data, period, *a, **k):
+            x = np.asarray(data, float)
+            if period > len(x):
+                raise Exception("Error: data_len < period")
+            return np.r_[np.full(period - 1, np.nan), f(np.lib.stride_tricks.sliding_window_view(x, period), *a, **k)]
+        return run
+
+    def exponential(data, period):
+        w = (1 - 2 / (period + 1)) ** np.arange(period)[::-1]
+        return rolled(lambda v: v @ w / w.sum())(data, int(period))
+
+    def smoothed(data, period):
+        return pd.Series(np.asarray(data, float)).ewm(alpha=1 / period).mean().to_numpy()
+
+    def strength(data, period):
+        x = np.asarray(data, float)
+        move = np.diff(x, prepend=np.nan)
+        up, down = (pd.Series(np.where(move * s > 0, abs(move), 0.0)) for s in (1, -1))
+        a, b = (np.r_[np.full(period, np.nan), [s[1:period + 1].mean()], s[period + 1:]] for s in (up, down))
+        for s in (a, b):
+            for i in range(period + 1, len(s)):
+                s[i] = (s[i - 1] * (period - 1) + s[i]) / period
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return 100.0 - 100.0 / (1.0 + a / b)
+
+    mean, dev = rolled(lambda v: v.mean(axis=1)), rolled(lambda v: v.std(axis=1))
+    k = rolled(lambda v: 100.0 * (v[:, -1] - v.min(axis=1)) / np.where(v.max(axis=1) > v.min(axis=1), v.max(axis=1) - v.min(axis=1), np.nan))
+    upper = lambda data, period, std_mult=2.0: mean(data, period) + std_mult * dev(data, period)
+    lower = lambda data, period, std=2.0: mean(data, period) - std * dev(data, period)
+    bands = {"upper_bollinger_band": upper, "middle_bollinger_band": lambda data, period, std=2.0: mean(data, period), "lower_bollinger_band": lower,
+             "bandwidth": lambda data, period, std=2.0: 100.0 * (upper(data, period, std) - lower(data, period, std)) / mean(data, period), "bb_range": lambda data, period, std=2.0: upper(data, period, std) - lower(data, period, std),
+             "percent_bandwidth": lambda data, period, std=2.0: 100.0 * (np.asarray(data, float) - lower(data, period, std)) / (upper(data, period, std) - lower(data, period, std))}
+    return {"simple_moving_average": {"simple_moving_average": mean}, "exponential_moving_average": {"exponential_moving_average": exponential}, "smoothed_moving_average": {"smoothed_moving_average": smoothed},
+            "weighted_moving_average": {"weighted_moving_average": rolled(lambda v: v @ np.arange(1.0, v.shape[1] + 1) / (v.shape[1] * (v.shape[1] + 1) / 2))}, "relative_strength_index": {"relative_strength_index": strength},
+            "stochastic": {"percent_k": k, "percent_d": lambda data, period: mean(k(data, period), 3)}, "bollinger_bands": bands, "standard_deviation": {"standard_deviation": dev},
+            "williams_percent_r": {"williams_percent_r": lambda data, period=14: k(data, period) - 100.0}, "momentum": {"momentum": lambda data, period: np.asarray(data, float) - np.r_[np.full(period, np.nan), np.asarray(data, float)[:-period]]},
+            "moving_average_convergence_divergence": {"moving_average_convergence_divergence": lambda data, short_period, long_period: exponential(data, short_period) - exponential(data, long_period)}}
+
+
 def install():
     tulip, frames, bricks = types.ModuleType("tulipy"), types.ModuleType("pyindicators"), types.ModuleType("stocktrends")
     tulip.__dict__.update({k: _named(v) for k, v in globals().items() if callable(v) and getattr(v, "__module__", "") == __name__ and k != "Renko" and not k.startswith(("_", "pi_")) and k != "install"})
@@ -414,6 +456,13 @@ def install():
     frames.__dict__.update({k[3:]: _columns(v) for k, v in globals().items() if k.startswith("pi_")})
     frames.__dict__.update(crossover=_columns(_cross(True)), crossunder=_columns(_cross(False)), is_crossover=_crossed(True), is_crossunder=_crossed(False), is_above=_side(True), is_below=_side(False))
     bricks.Renko = Renko
-    for m in (tulip, frames, bricks):
+    whole = types.ModuleType("pyti")
+    whole.__path__ = []
+    for name, given in _pyti().items():
+        m = types.ModuleType("pyti." + name)
+        m.__dict__.update(given)
+        setattr(whole, name, m)
+        sys.modules[m.__name__] = m
+    for m in (tulip, frames, bricks, whole):
         m.__file__ = "quantrolean_shims"
         sys.modules[m.__name__] = m

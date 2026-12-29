@@ -248,15 +248,17 @@ result). Test: `tests/PythonShims/test_mt5_python.py`.
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
-`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, hyperliquid, okx,
+`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, fxcmpy, hyperliquid, okx,
 bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, xtquant, metaapi_cloud_sdk, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
 Kraken's, Coinbase's, Bitget's, BingX's, MEXC's, Gate's and Delta's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
 (`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
 (`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
 `hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `futu_names.py`, `xt_names.py`,
-`robin_names.py`, `metaapi_names.py`, `india_names.py`) are a thin layer over it:
+`robin_names.py`, `metaapi_names.py`, `fxcm_names.py`, `india_names.py`, `shoonya_names.py`) are a thin layer over it:
 
+- pandas reads the computer clock in native code; `Timestamp.now()`, `"today"` and a bare time of day such as `"09:15"` in a comparison are given the
+  simulated one too (`present.py`) [PRESENT].
 - An order is walked through every minute from its moment on [WALKED]: a market order pays the price of its moment, a limit, stop, target or trailing
   order its level, or the minute's open where that lies beyond it; where a minute reaches a position's stop and its target, the stop counts, and a target fills no
   sooner than the minute after its entry. Candles are built up to the moment, the last one under way, as the exchanges give them.
@@ -270,10 +272,13 @@ settings files); instead of a terminal stands one account of all markets with mi
 - MetaApi's MetaTrader account in the cloud, by its package or its addresses (`metaapi_names.py`): it hedges, each entry is a position under the number of its
   order with its own stop, target and trailing stop [TICKETS]; volumes are in lots, hundredths at the least [LOTS]; a broker's endings (XAUUSDm, US30.cash) are left
   off [BROKER-NAMES]; candles of two hours and more are counted from 17:00 New York, and a market order while the market is shut is refused [SHUT].
+- FXCM's client (`fxcm_names.py`) keeps every trade by itself, both sides of a market at once; an amount counts thousands of a currency pair [THOUSANDS], its candles
+  are over when they are given [WHOLE-CANDLES], bid and ask are one price [ONE-PRICE].
 - Hyperliquid lists the coins with minutes here and those the program names itself [UNIVERSE]; an Ioc order fills where its limit allows it and is
   refused otherwise, a post-only one where it would fill at once [TIF]; wallets and sub-accounts are all the one account.
 - OKX counts swaps and futures in contracts [CONTRACTS]; its algo orders are stops, targets, entries behind a trigger and trailing stops [ALGO].
-- India's brokers - kiteconnect with its KiteTicker, dhanhq, SmartApi, fyers_apiv3, openalgo and the lists they publish (`india_names.py`) - trade shares of
+- India's brokers - kiteconnect with its KiteTicker, dhanhq, SmartApi, fyers_apiv3, openalgo, NorenRestApiPy (Shoonya, Flattrade; `shoonya_names.py`) and the lists they
+  publish (`india_names.py`) - trade shares of
   New York moved to India's session: 9:30 to 15:45 there is 9:15 to 15:30 of the same date [INDIAN-DAY]; NIFTY 50 is the S&P 500 times four, each share has
   one of its trade [STAND-INS]; the trades in the result carry the moment and the price of the market behind. An intraday position is closed at 15:20
   [SQUARE-OFF], what is bought for delivery is a holding from the next day on [HOLDINGS], an order for an option is refused [NO-OPTIONS]. An instrument list
@@ -740,7 +745,7 @@ the bar on at which every source has its warm-up [WARM-UP]; signals and market o
 waits until the price is there, stops and targets beyond the open fill at the open [GAP-FILL]. Signals that come as whole series are read once and
 asked again on bars cut short; where the two differ the strategy is asked bar by bar and named in `saw_ahead` [SERIES-FIRST]. A file that runs no
 backtest gets its application's strategies or its strategy classes run (`called`, `filled`), and one that trades a single market runs on every
-market of `--markets` [EVERY-MARKET]. `indicator_packages.py` stands in for the packages `tulipy`, `pyindicators` and `stocktrends` such files import. Test:
+market of `--markets` [EVERY-MARKET]. `indicator_packages.py` stands in for the packages `tulipy`, `pyindicators`, `pyti` and `stocktrends` such files import. Test:
 `tests/PythonShims/test_investing_framework.py`.
 
 OctoBot has `octobot_names.py`, run by `run_octobot.py`: every technical and real-time evaluator of a file is asked at the close of each bar for its

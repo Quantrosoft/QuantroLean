@@ -393,6 +393,15 @@ g = pi.bollinger_bands(pi.wilders_rsi(pi.ema(f, "Close", 12, "quick"), source_co
 check("pyindicators' ema, Wilder's rsi and bands", tail(g["quick"], talib.EMA(c, 12)) and tail(g["wr"], talib.RSI(c, 14)) and tail(g["bollinger_upper"], talib.BBANDS(c, 20, 2, 2)[0]) and "quick" not in f, list(g))
 d = np.diff(c)
 mine = pi.rsi(f, source_column="Close", period=14, result_column="r")["r"].to_numpy()
+from pyti.bollinger_bands import lower_bollinger_band, percent_bandwidth, upper_bollinger_band  # noqa: E402
+from pyti.relative_strength_index import relative_strength_index  # noqa: E402
+from pyti.simple_moving_average import simple_moving_average  # noqa: E402
+from pyti.stochastic import percent_d, percent_k  # noqa: E402
+one, high, low = pd.Series(c), pd.Series(c).rolling(14).max(), pd.Series(c).rolling(14).min()
+up, mid, down = talib.BBANDS(c, 20)
+same = lambda x, y: len(x) == len(c) and np.isnan(np.asarray(x)[0]) and np.allclose(np.asarray(x)[60:], np.asarray(y)[60:])       # noqa: E731
+check("pyti", same(simple_moving_average(list(c), 9), talib.SMA(c, 9)) and same(relative_strength_index(c, 14), talib.RSI(c, 14)) and same(upper_bollinger_band(c, 20), up) and same(lower_bollinger_band(c, 20, 2.0), down)
+      and same(percent_bandwidth(c, 20, 2), 100 * (c - down) / (up - down)) and same(percent_k(c, 14), 100 * (one - low) / (high - low)) and same(percent_d(c, 14), (100 * (one - low) / (high - low)).rolling(3).mean()))
 check("pyindicators' rsi on plain averages", all(abs(mine[i] - 100 * d[i - 14:i].clip(0).sum() / np.abs(d[i - 14:i]).sum()) < 1e-6 for i in range(14, N)))
 g = pi.crossunder(pi.crossover(pi.sma(pi.ema(f, "Close", 12, "quick"), source_column="Close", period=30, result_column="slow"), first_column="quick", second_column="slow", result_column="up"), "quick", "slow", "down")
 q, w = g["quick"].to_numpy(), g["slow"].to_numpy()

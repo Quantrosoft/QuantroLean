@@ -40,7 +40,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, hyperliquid_names, ib_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, fxcm_names, shoonya_names, hyperliquid_names, ib_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -494,6 +494,23 @@ while True:
             side = want
     time.sleep(60)
 """
+ALPACA_CONN = """import alpaca_trade_api as tradeapi
+""" + AVERAGES + """
+api = tradeapi.REST('k', 's', 'https://paper-api.alpaca.markets', api_version='v2')
+conn = tradeapi.StreamConn('k', 's', 'https://paper-api.alpaca.markets')
+@conn.on(r'^AM[.]AAPL$')
+async def on_minute(conn, channel, bar):
+    global side
+    bars = api.get_bars('AAPL', tradeapi.TimeFrame.Hour, start='2024-12-01', limit=5000).df
+    want = want_of(list(bars['close'])[:-1])
+    if want != side and api.get_clock().is_open:
+        if side:
+            api.close_position('AAPL')
+        api.submit_order(symbol='AAPL', qty=10, side='buy' if want > 0 else 'sell', type='market', time_in_force='day')
+        side = want
+conn.loop.run_until_complete(conn.subscribe(['AM.AAPL']))
+conn.loop.run_forever()
+"""
 ALPACA_NEW = """import time
 from datetime import datetime, timedelta
 from alpaca.data.historical import StockHistoricalDataClient
@@ -811,6 +828,21 @@ class Keys(BaseSettings):
 keys = Keys()
 if (keys.api_key, keys.model, keys.dry_run) != ('demo', 'x', False):
     raise SystemExit(str(keys))""")
+FXCM = """import time
+import fxcmpy
+""" + AVERAGES + """
+con = fxcmpy.fxcmpy(access_token='x', log_level='error', server='demo')
+while con.is_connected():
+    want = want_of(list(con.get_candles('EUR/USD', period='H1', number=30)['bidclose']))
+    if want != side:
+        con.close_all_for_symbol('EUR/USD')
+        con.open_trade(symbol='EUR/USD', is_buy=want > 0, is_in_pips=False, amount=1, time_in_force='GTC', order_type='AtMarket')
+        held = con.get_open_positions()
+        if len(held) != 1 or bool(held[held['currency'] == 'EUR/USD']['isBuy'].iloc[0]) != (want > 0):
+            raise SystemExit(str(held))
+        side = want
+    time.sleep(60)
+"""
 OANDA = """import time
 import oandapyV20
 import oandapyV20.endpoints.instruments as instruments
@@ -1337,7 +1369,33 @@ while True:
         side = want
     time.sleep(1)
 """
-INDIA = {"kiteconnect": KITE, "KiteTicker": KITE_TICKS, "Kite's address": KITE_ADDRESS, "dhanhq": DHAN, "SmartApi": ANGEL, "fyers_apiv3": FYERS, "openalgo": ALGO}
+SHOONYA = """import time
+from datetime import datetime, timedelta
+from NorenRestApiPy.NorenApi import NorenApi
+import pandas as pd
+import pyotp
+""" + AVERAGES + """
+class ShoonyaApiPy(NorenApi):
+    def __init__(self):
+        NorenApi.__init__(self, host='https://api.shoonya.com/NorenWClientTP/', websocket='wss://api.shoonya.com/NorenWSTP/')
+api = ShoonyaApiPy()
+assert api.login(userid='x', password='y', twoFA=pyotp.TOTP('JBSWY3DPEHPK3PXP').now(), vendor_code='v', api_secret='s', imei='i')['stat'] == 'Ok'
+token = api.searchscrip(exchange='NSE', searchtext='RELIANCE-EQ')['values'][0]['token']
+assert token == '2885' and api.searchscrip('NFO', 'NIFTY 30JAN25 23000 CE') is None
+while True:
+    now, bars = datetime.now(), pd.Series([pd.Timestamp(datetime.now().date()) + pd.Timedelta(minutes=555)])
+    assert abs((pd.Timestamp.now() - now).total_seconds()) < 5 and pd.Timestamp('today').date() == now.date() and (bars == '09:15').all() and pd.to_datetime('09:15') == bars[0]
+    assert pd.Timestamp.now(tz='UTC').hour == pd.Timestamp.utcnow().hour == (now - timedelta(hours=5, minutes=30)).hour
+    rows = api.get_time_price_series(exchange='NSE', token=token, starttime=(datetime.now() - timedelta(days=12)).timestamp(), interval=60)
+    assert datetime.strptime(rows[0]['time'], '%d-%m-%Y %H:%M:%S') > datetime.strptime(rows[1]['time'], '%d-%m-%Y %H:%M:%S')
+    want = want_of([float(r['intc']) for r in rows[::-1]][:-1])
+    if want != side:
+        n = api.place_order(buy_or_sell='B' if want > 0 else 'S', product_type='M', exchange='NSE', tradingsymbol='RELIANCE-EQ', quantity=20 if side else 10, discloseqty=0, price_type='MKT', retention='DAY', remarks='x')['norenordno']
+        assert api.single_order_history(orderno=n)[0]['status'] == 'COMPLETE' == api.get_order_book()[0]['status'] and api.get_positions()[0]['netqty'] == str(10 * want)
+        side = want
+    time.sleep(1)
+"""
+INDIA = {"NorenRestApiPy": SHOONYA, "kiteconnect": KITE, "KiteTicker": KITE_TICKS, "Kite's address": KITE_ADDRESS, "dhanhq": DHAN, "SmartApi": ANGEL, "fyers_apiv3": FYERS, "openalgo": ALGO}
 BITGET = """import base64, hashlib, hmac, json, os, time
 import requests
 """ + AVERAGES + """
@@ -1488,7 +1546,7 @@ while True:
     time.sleep(60)
 """
 PROGRAMS = {"futu": FUTU, "xtquant": XT, "moomoo": MOOMOO, "robin_stocks": ROBIN, "coinbase.rest": COINBASE, "cbpro": CBPRO, "Bitget's address": BITGET, "bitmex": BITMEX, "a bitmex stream": BITMEX_STREAM, "kucoin-python": KUCOIN, "krakenex": KRAKEN, "python-okx": OKX, "an okx stream": OKX_STREAM, "hyperliquid": HYPER, "a hyperliquid stream": HYPER_STREAM, "Hyperliquid's address": HYPER_ADDRESS,
-            "oandapyV20": OANDA, "v20": V20, "metaapi_cloud_sdk": METAAPI, "OANDA's address": OANDA_ADDRESS,
+            "oandapyV20": OANDA, "v20": V20, "fxcmpy": FXCM, "alpaca's older stream": ALPACA_CONN, "metaapi_cloud_sdk": METAAPI, "OANDA's address": OANDA_ADDRESS,
             "ccxt": CCXT, "ccxt async": CCXT_ASYNC, "python-binance": BINANCE, "a stream": SOCKET, "requests": REQUESTS, "urllib": URLLIB, "httpx": HTTPX, "aiohttp": AIOHTTP, "alpaca_trade_api": ALPACA_OLD, "alpaca-py": ALPACA_NEW, "ib_insync": INSYNC, "ibapi": IBAPI, "pyupbit": UPBIT, "api.upbit.com": UPBIT_WEB, "pybithumb": BITHUMB, "the last seconds of a day": A_DAY,
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "files elsewhere": ELSEWHERE, "a command line": COMMAND_LINE, "stockstats and tradingview_ta": RATED, "seconds of an hour": SECONDS, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
@@ -1838,6 +1896,17 @@ def india():
             check("an option is refused", False)
         except given["kiteconnect.exceptions"].InputException as e:
             check("an option is refused", e.code == 400)
+        noren = shoonya_names.modules(a, lambda *x: a.now)["NorenRestApiPy.NorenApi"].NorenApi(host="x")
+        book, quote, heard = noren.get_order_book(), noren.get_quotes("NSE", "26000"), []
+        check("Shoonya: the same orders and prices", [o["status"] for o in book] == ["REJECTED", "REJECTED", "TRIGGER_PENDING", "COMPLETE"] and [o["norenordno"] for o in book] == [short, beyond, stop, bought] and quote["tsym"] == "Nifty 50"
+              and float(quote["lp"]) == round(nifty.price, 2) and noren.get_positions()[0]["netqty"] == "10" and noren.get_quotes("NSE", "2885")["tsym"] == "RELIANCE-EQ" and noren.get_holdings() is None, f"{book} {quote}")
+        due = next(v for v in noren.searchscrip("NFO", "NIFTY MAR FUT")["values"] if v["exd"].endswith("MAR-2025"))
+        check("Shoonya: a future by its name", due["tsym"] == "NIFTY27MAR25F" and noren._symbol("NIFTY27MAR25F", "NFO") == "NIFTY25MARFUT" and noren._symbol("NIFTY27MAR25C22500", "NFO") is None, str(due))
+        noren.calls, noren.wanted = {"tick": heard.append, "order": None}, {}
+        noren.subscribe(["NSE|2885"])
+        noren.tell(["RELIANCE"])
+        noren.tell(["RELIANCE"])
+        check("Shoonya: ticks", [h["t"] for h in heard] == ["tk", "tf"] and {h["tk"] for h in heard} == {"2885"} and float(heard[0]["lp"]) == round(m.price, 2), str(heard))
         kite.modify_order("regular", stop, trigger_price=99.5)
         at(5, "15:25")
         done = pd.Timestamp(a.fills[-1][1], unit="s", tz="UTC").tz_convert("Asia/Kolkata").strftime("%H:%M")
@@ -2115,6 +2184,55 @@ def coinbase():
     check("the streams of both", heard == ["ticker", "candles", "l2_data", "market_trades", "heartbeats", "user", "ticker", "match", "snapshot", "heartbeat"], str(heard))
 
 
+def fxcm():
+    """fxcmpy: each trade by itself, its stop and its target in pips or as prices, a part of it closed, what is over"""
+    flat, low, high = (1.1, 1.1, 1.1, 1.1), (1.1, 1.1005, 1.0975, 1.098), (1.098, 1.1055, 1.098, 1.105)
+
+    def new(rows):
+        a, t = account(rows, name="EURUSD")
+        fxcm_names.modules(a, lambda *x: a.now)
+        return a, t, fxcm_names.fxcmpy(access_token="x")
+
+    a, t, con = new([flat, low, high, flat])
+    one = con.open_trade("EUR/USD", True, 10, is_in_pips=True, stop=-20, limit=50, time_in_force="GTC", order_type="AtMarket")
+    two = con.open_trade(symbol="EUR/USD", is_buy=False, amount=20, is_in_pips=False, limit=1.0980, stop=1.2)
+    rows = con.get_open_positions()
+    check("FXCM: bought and sold at once", rows["amountK"].tolist() == [10, 20] and rows["isBuy"].tolist() == [True, False] and rows["tradeId"].tolist() == [one.get_tradeId(), two.get_tradeId()]
+          and rows["stop"].round(5).tolist() == [1.098, 1.2] and [p.quantity for p in con.trades().values()] == [10000.0, -20000.0] and con.get_open_trade_ids() == rows["tradeId"].tolist(), rows.to_string())
+    a.advance(t + 120)
+    over = con.get_closed_positions()
+    check("FXCM: a stop and a target in one minute, each its own trade's", sorted(over["tradeId"]) == rows["tradeId"].tolist() and over["close"].round(5).tolist() == [1.098, 1.098] and over["open"].tolist() == [1.1, 1.1]
+          and sorted(over["grossPL"]) == [-20.0, 40.0] and sorted(over["visiblePL"]) == [-20.0, 20.0] and not len(con.get_open_positions()), over.to_string())
+    a, t, con = new([flat, low, high, flat])
+    one = con.create_market_buy_order("EUR/USD", 30)
+    con.close_trade(trade_id=one.get_tradeId(), amount=10)
+    con.change_trade_stop_limit(one.get_tradeId(), is_stop=False, rate=50, is_in_pips=True)
+    a.advance(t + 60)
+    left, total = con.get_open_position(one.get_tradeId()), con.get_summary()
+    check("FXCM: a part closed, a target set later", left.get_amountK() == 20 and round(left.get_limit(), 5) == 1.105 and total["avgBuy"].round(5).tolist() == [1.1] and total["amountK"].tolist() == [20], str(left) + total.to_string())
+    a.advance(t + 180)
+    check("FXCM: the rest at the target", [(round(x), round(p, 5)) for _, _, x, p, _ in a.fills] == [(30000, 1.1), (-10000, 1.1), (-20000, 1.105)] and round(con.get_accounts_summary()["equity"][0] - 100000) == 100, str(a.fills))
+    a, t, con = new([flat, low, high, flat])
+    con.create_entry_order(symbol="EUR/USD", is_buy=True, amount=5, rate=1.1010, time_in_force="GTC", order_type="Entry", is_in_pips=False, stop=1.0990)
+    waits = con.get_orders()
+    a.advance(t + 120)
+    before = len(a.fills)
+    a.advance(t + 240)
+    check("FXCM: an entry above the price", waits["isStopOrder"].tolist() == [True] and waits["buy"].tolist() == [1.101] and before == 0 and [round(p, 4) for _, _, _, p, _ in a.fills][0] == 1.101 and len(con.get_orders()) == 0, f"{before} {a.fills}")
+    c = con.get_candles("EUR/USD", period="m1", number=3)
+    some = con.get_candles("EUR/USD", period="m1", number=2, columns=["bidclose", "tickqty"])
+    check("FXCM: candles that are over", c["bidclose"].tolist()[:2] == [1.1, 1.098] and list(some.columns) == ["bidclose", "tickqty"] and len(some) == 2, c.to_string())
+    con.subscribe_market_data("EUR/USD")
+    try:
+        con.open_trade("EUR/USD", True, 0)
+        said = ""
+    except fxcm_names.ServerError as e:
+        said = str(e)
+    none = new([flat])[2].get_open_positions_summary()
+    check("FXCM: the sum over no positions", none["grossPL"].tolist() == [0] and none["isTotal"].tolist() == [True] and not len(new([flat])[2].get_summary()), none.to_string())
+    check("FXCM: prices, and an order over nothing", con.is_subscribed("EUR/USD") and con.get_prices("EUR/USD").Ask.iloc[-1] == con.get_last_price("EUR/USD").Bid and "invalid quantity" in said, said)
+
+
 def venues():
     """Bitget, BingX, MEXC, Gate, KuCoin's futures and Delta at their own addresses: single orders, then every address of theirs once"""
     flat = (100.0, 100.0, 100.0, 100.0)
@@ -2239,6 +2357,7 @@ def run(job):
 
 def main():
     orders()
+    fxcm()
     bars_of_ib()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -2270,7 +2389,11 @@ def main():
                   f"{len(x)} {[(a[0] % 86400, a[1] % 86400) for a in x[:3]]} {r.get('open_at_end')} {str(got[name])[:500]}")
             continue
         won = name in ("pyupbit", "pybithumb", "api.upbit.com")          # a spot account in won: all its money on each trade
-        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (near_by, 100) if name == "xtquant" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address", "metaapi_cloud_sdk") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "ib_insync", "ibapi") else (coin, 1)
+        want, many = (indian, 10) if name in INDIA else (far, 10) if name == "futu" else (near_by, 100) if name == "xtquant" else (crossing(m["AAPL"], 15, anchor=1800), 10) if name == "moomoo" else (crossing(m["AAPL"], 15, short=False), 10) if name == "robin_stocks" else (bought, 1) if won or name in ("kucoin-python", "cbpro") else (pair, 1000) if name in ("oandapyV20", "v20", "OANDA's address", "fxcmpy", "metaapi_cloud_sdk") else (share, 10) if name in ("alpaca_trade_api", "alpaca-py", "alpaca's older stream", "ib_insync", "ibapi") else (coin, 1)
+        if name == "alpaca's older stream":    # its first minute bar comes a minute after the start
+            t = m["AAPL"]
+            i = int(np.searchsorted(t["time"], want[0][0] + 60))
+            want = [(int(t["time"][i]), want[0][1], want[0][2], t["o"][i], want[0][4]), *want[1:]]
         if name == "seconds of an hour":       # it acts from second 20 to 30: the clock stops in the middle
             want = [(a + 25, b + 25, *x) for a, b, *x in want]
         have = [(int(t[0]), int(t[1]), 1 if t[7] == "long" else -1, t[3], t[4]) for t in r.get("trade_list", [])]

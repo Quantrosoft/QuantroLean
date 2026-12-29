@@ -601,17 +601,17 @@ reckons its stops, parameters, windows and time frames by hand on ten bars and r
 Jesse strategies of older editions: `tests/PythonShims/test_older_jesse.py`. The
 investing algorithm framework: `--platform investing_framework --worker .../run_investing_framework.py` with the same options and
 a folder with hourly bars; its test `tests/PythonShims/test_investing_framework.py` reckons a crossing rule in each of its forms again bar by bar, checks
-the fills of orders, stops, targets, scaling and cooldowns against prices worked out by hand and the indicators against TA-Lib. OctoBot:
+the fills of orders, stops, targets, scaling and cooldowns against prices worked out by hand and the indicators, pyti's names too, against TA-Lib. OctoBot:
 `--platform octobot --worker .../run_octobot.py -- --bars <folder> --libs <folder with tentacles/Evaluator/Util and config> --markets BTCUSD,US500
 --timeframes 1d,4h,1h --trades`; its test `tests/PythonShims/test_octobot.py` reckons an evaluator's notes again in plain Python, checks the trades of
 notes and of dip weights against prices worked out by hand and the added tulipy functions against the check values their project publishes.
 
 `--platform exchange_py --worker .../run_exchange_python.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900`: programs around
-ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ibapi, OANDA's clients, hyperliquid, okx, bitmex, kucoin, krakenex or the clients of India's brokers (`exchange.py` holds the account), or that ask the exchanges' addresses. Its test `tests/PythonShims/test_exchange_python.py` writes one
+ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ibapi, OANDA's clients, fxcmpy, hyperliquid, okx, bitmex, kucoin, krakenex or the clients of India's brokers (`exchange.py` holds the account), or that ask the exchanges' addresses. Its test `tests/PythonShims/test_exchange_python.py` writes one
 rule for each client and each web package - the crossing of two averages of closed hourly candles - and wants the very trades the test computes itself from the same
 minutes, checks a program that sells ten seconds before its day ends, and the fills of single orders: gaps, a stop and a target in one minute, a
 trailing stop, an order over a holiday, OANDA's trades (the oldest closed first, each with its own stop) and its candles from 17:00 New York on, MetaApi's positions by their number and what a MetaTrader server refuses,
-Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin, Kraken, Coinbase, Bitget, BingX, MEXC, Gate and Delta, every known address of the last six and of KuCoin's futures once, orders, refusals and every list of Futu's and Robinhood's clients, India's moved session with its closing at 15:20, its holdings and its names, and runs a main program whose module trades.
+Hyperliquid's refusals, changed orders and an entry with its stop and target, OKX's contracts and algo orders, single orders of BitMEX, KuCoin, Kraken, Coinbase, Bitget, BingX, MEXC, Gate and Delta, every known address of the last six and of KuCoin's futures once, orders, refusals and every list of Futu's and Robinhood's clients, FXCM's trades by their number and in parts, India's moved session with its closing at 15:20, its holdings and its names, what pandas calls now, today and 09:15, and runs a main program whose module trades.
 A page with a guard, two kinds of chats, a program that asks the messenger for news itself and threads that hold locks while they sleep trade the same rule.
 
 `--platform exchange_js --worker .../run_exchange_js.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900 --data <folder>`: the same

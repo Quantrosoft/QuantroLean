@@ -631,7 +631,7 @@ class Streams:
     wrap = staticmethod(lambda kind, raw: Thing(raw))
 
     def __init__(self, *a, **k):
-        self.handlers, self.last, self.on, self.fills, self.news = {}, None, True, 0, []
+        self.handlers, self.last, self.live, self.fills, self.news = {}, None, True, 0, []
         self._loop = self._running = None
 
     def _add(self, kind, handler, symbols):
@@ -673,8 +673,8 @@ class Streams:
             await self._tell(self.handlers["trade_updates"][""], "update", self.news.pop(0))
 
     async def _run_forever(self, *a):
-        self.on = True
-        while self.on:
+        self.live = True
+        while self.live:
             await self._round()
             await asyncio.sleep(max(60.0 - self.core.account.now % 60.0, 0.01))
 
@@ -687,16 +687,16 @@ class Streams:
             asyncio.ensure_future(self._run_forever())
 
     def stop(self, *a):
-        self.on = False
+        self.live = False
 
     async def stop_ws(self, *a):
-        self.on = False
+        self.live = False
 
     async def close(self, *a):
-        self.on = False
+        self.live = False
 
     def is_open(self):
-        return self.on
+        return self.live
 
     def subscribe_bars(self, handler, *symbols, **k):
         self._add("bars", handler, symbols)
@@ -763,7 +763,18 @@ class StreamConn(Streams):
 
     def __init__(self, *a, **k):
         super().__init__()
-        self.patterns, self.channels, self.loop = [], [], None
+        self.patterns, self.channels, self.told, self.task = [], [], None, None
+
+    @property
+    def loop(self):
+        if self.told is None or self.told.is_closed():
+            self.told = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.told)
+        return self.told
+
+    @loop.setter
+    def loop(self, value):
+        self.told = value
 
     def on(self, pattern, symbols=None):        # noqa: F811 - the package's own name
         def keep(f):
@@ -774,8 +785,10 @@ class StreamConn(Streams):
     def register(self, pattern, f, symbols=None):
         self.patterns.append((re.compile(pattern), f))
 
-    async def subscribe(self, channels):
-        self._take(channels)
+    async def subscribe(self, channels, *a):
+        self._take([channels] if isinstance(channels, str) else channels)
+        if self.task is None:       # from here on the messages come, in the program's own loop
+            self.task = asyncio.ensure_future(self._run_forever())
 
     async def connect(self):
         pass
@@ -808,7 +821,10 @@ class StreamConn(Streams):
             await self._round()
             await asyncio.sleep(max(60.0 - self.core.account.now % 60.0, 0.01))
 
-    consume = _run_forever
+    async def consume(self, *a):
+        if self.task is None:
+            self.task = asyncio.ensure_future(self._run_forever())
+        await self.task
 
     def run(self, channels=(), *a):
         self._take(channels)
