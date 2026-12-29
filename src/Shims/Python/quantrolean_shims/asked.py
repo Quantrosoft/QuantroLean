@@ -20,6 +20,7 @@
 # SOFTWARE.
 """What a live program asks for besides prices, and the small packages it keeps its machine with:
 [ASKED-ANSWER] input(): where a question wants a yes, the word the program compares the answer with; a number, a market or a date where it wants one
+[ROMANCE]      the same in Portuguese, Spanish and French: a market, a stake, a length, no doubling after a loss, a stop far away, the practice account
 [INI-FILES]    configparser: a file that is not in the repository holds a value for every option that is asked
 [KEY-MODULES]  import config: a module of settings that is not in the repository has a value for the names that say what they are; any other name stays unknown;
                from config import * brings those of them the program uses and has nowhere else
@@ -51,6 +52,11 @@ except ImportError:
 KEYS = re.compile(r"key|secret|token|pass|phrase|cred|auth", re.I)
 YES = re.compile(r"\by(?:es)?\s*/\s*n|\bs[i\u00ed]?\s*/\s*n|\bj(?:a)?\s*/\s*n|\bo(?:ui)?\s*/\s*n|\byes\b|confirm|are you sure|\bsure\b|proceed|continu|weiter|seguro", re.I)
 NO = re.compile(r"^(?:no?|nein|non|q|quit|exit|cancel|0|)$", re.I)
+MENU = re.compile(r"(?:^|[^\w.])1\s*[-)=\]]\s*[^\W\d].*(?:^|[^\w.])2\s*[-)=\]]", re.S)
+ROMANCE = ((r"aperte|pression[ea]|presion[ea]|appuye", ""), (r"martingal|\bgales?\b|\bsoros\b", "0"), (r"\bstop\b.*\b(?:gain|win|loss)|\bmeta\b|\bganho\b|objetivo", "100000"),
+           (r"call (?:ou|o|or) put", "call"), (r"digital (?:ou|o) ", "digital"), (r"\bcuenta\b|\bconta\b|\bcompte\b|(?:demo|practice|real) (?:ou|o) (?:demo|practice|real)", "PRACTICE"),
+           (r"\b(?:valor|monto|montante|montant|mise|entrada|quantia)\b", "amount"), (r"\b(?:ativos?|paridades?|activos?|moedas?|divisas?|paire|par)\b", "market"),
+           (r"\btempo\b|expira[c\xe7]|\bdura[c\xe7]|\bdur\xe9e|\bminutos\b|temporalidad|\bvelas?\b", "frame"))
 WORD = re.compile(r"""(?:==|!=|\bin\b|startswith[(]|\bnot in\b)\s*[(\[{]?\s*["']([^"'\n]{0,30})["']""")
 
 
@@ -95,6 +101,13 @@ class Asked:
         p = str(prompt)
         if YES.search(p) and not re.search(r"press|any key", p, re.I):
             return self.yes(p)
+        if MENU.search(p):
+            return "1"
+        for rx, value in ROMANCE:       # [ROMANCE]
+            if re.search(rx, p, re.I) and not KEYS.search(p):
+                if value == "PRACTICE":
+                    return "demo" if re.search(r"\bdemo\b", p, re.I) else "PRACTICE" if re.search("practice", p, re.I) else "1"
+                return {"amount": self.amount, "market": self.usual[0], "frame": self.usual[2]}.get(value, value)
         if re.search(r"choose|choice|option|select|menu|number of|press|any key", p, re.I):
             return None
         for rx, value in ((r"\bdate\b|yyyy", self.day), (r"\b(?:percent|percentage|risk)\b|%", "1"), (r"leverage", "5"), (r"\b(?:symbol|pair|ticker|coin|stock|crypto|instrument|market)\b", self.usual[0]),

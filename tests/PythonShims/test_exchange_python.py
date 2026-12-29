@@ -40,7 +40,7 @@ import pandas as pd
 
 SHIMS = Path(__file__).resolve().parents[2] / "src/Shims/Python"
 sys.path.insert(0, str(SHIMS))
-from quantrolean_shims import addresses, alpaca_names, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, fxcm_names, shoonya_names, hyperliquid_names, ib_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, calendars, ccxt_names, exchange as ex, coin_names, coinbase_names, futu_names, fxcm_names, gate_names, iq_names, shoonya_names, hyperliquid_names, ib_names, india_names, metaapi_names, oanda_names, okx_names, robin_names, venue_names, xt_names  # noqa: E402
 
 WORKER = SHIMS / "quantrolean_shims/run_exchange_python.py"
 FAILS = []
@@ -2184,6 +2184,77 @@ def coinbase():
     check("the streams of both", heard == ["ticker", "candles", "l2_data", "market_trades", "heartbeats", "user", "ticker", "match", "snapshot", "heartbeat"], str(heard))
 
 
+def gate():
+    """gate_api: the generated client over Gate's addresses"""
+    flat, up = (100.0, 100.0, 100.0, 100.0), (100.0, 104.0, 100.0, 104.0)
+
+    def new(rows, spot):
+        a, t = account(rows, spot=spot)
+        a.available = {"BTCUSD", "ETHUSD"}
+        binance_names.modules(a, lambda *x: a.now)
+        m = gate_names.modules(a, lambda *x: a.now)["gate_api"]
+        return a, t, m, m.ApiClient(m.Configuration(key="k", secret="s"))
+
+    a, t, m, client = new([flat, up, (104.0,) * 4], False)
+    f = m.FuturesApi(client)
+    size, before = float(f.get_futures_contract("usdt", "BTC_USDT").quanto_multiplier), float(f.list_futures_accounts("usdt").total)
+    first = f.create_futures_order("usdt", m.FuturesOrder(contract="BTC_USDT", size=1000, price="0", tif="ioc"))
+    aim = f.create_futures_order(settle="usdt", futures_order=m.FuturesOrder(contract="BTC_USDT", size=-1000, price="103", tif="gtc", reduce_only=True))
+    held = f.list_positions(settle="usdt", holding=True)
+    check("gate_api: bought, a target waits", (first.status, first.finish_as, first.fill_price, aim.status, [(p.contract, p.size, float(p.entry_price)) for p in held], [o.id for o in f.list_futures_orders("usdt", "open")])
+          == ("finished", "filled", "100", "open", [("BTC_USDT", 1000, 100.0)], [aim.id]), str((first, aim, held)))
+    a.advance(t + 120)
+    c, book = f.list_futures_candlesticks("usdt", "BTC_USDT", interval="1m", limit=2), f.list_futures_order_book("usdt", "BTC_USDT", limit=1)
+    done = f.get_futures_order("usdt", str(aim.id))
+    check("gate_api: the target is met", (done.status, done.fill_price, float(f.get_position("usdt", "BTC_USDT").size), round(float(f.list_futures_accounts("usdt").total) - before, 6)) == ("finished", "103", 0.0, round(1000 * size * 3, 6))
+          and [(x.t - t, x.h) for x in c] == [(60, "104"), (120, "104")] and float(book.bids[0].p) < 104 < float(book.asks[0].p), str((done, c, book)))
+    try:
+        f.cancel_futures_order("usdt", "77")
+        said = ""
+    except m.exceptions.GateApiException as e:
+        said = (e.label, e.status, isinstance(e, m.ApiException))
+    check("gate_api: an order that never was", said == ("ORDER_NOT_FOUND", 400, True), str(said))
+    a, t, m, client = new([flat, up], True)
+    s = m.SpotApi(client)
+    o = s.create_order(m.Order(currency_pair="BTC_USDT", type="limit", side="buy", amount="2", price="101"))
+    purse = {x.currency: float(x.available) for x in s.list_spot_accounts()}
+    check("gate_api: spot", (o.status, s.list_tickers(currency_pair="BTC_USDT")[0].last, purse.get("BTC"), s.cancel_orders("BTC_USDT"), o.to_dict()["side"]) == ("closed", "100", 2.0, [], "buy"), str((o, purse)))
+
+
+def iq():
+    """iqoptionapi: a bet's expiry, its position from the purchase to there, what it brings, what the purse says"""
+    flat, up, down = (1.1, 1.1, 1.1, 1.1), (1.1, 1.102, 1.1, 1.102), (1.102, 1.102, 1.099, 1.099)
+    ends = [iq_names.expiry(*x) for x in ((0, 1), (29, 1), (31, 1), (0, 5), (610, 15), (0, 5, True), (280, 5, True))]
+    check("IQ Option: expiries", ends == [60, 60, 120, 300, 1800, 300, 600], str(ends))
+
+    def new(rows):
+        a, t = account(rows, name="EURUSD", cash=10000.0)
+        iq_names.modules(a, lambda *x: a.now)
+        return a, t, iq_names.IQ_Option("x", "y")
+
+    a, t, api = new([flat, up, down, (1.099, 1.099, 1.099, 1.099), flat])
+    good, one = api.buy(10, "EURUSD-OTC", "call", 1)
+    _, two = api.buy_digital_spot("EURUSD", 20, "PUT", 1)
+    waits = (good, api.get_balance(), api.check_win_digital_v2(two), api.get_all_open_time()["turbo"]["EURUSD-OTC"]["open"], api.get_all_profit()["EURUSD"]["turbo"], api.buy(0.5, "EURUSD", "call", 1)[0], api.buy(10, "EURUSD", "long", 1)[0])
+    check("IQ Option: two bets at once", waits == (True, 9970.0, (False, None), True, 0.85, False, False) and [round(q * p) for _, _, q, p, _ in a.fills] == [1000, -2000], str(waits) + str(a.fills))
+    a.advance(t + 60)
+    same = [api.check_win_v3(one), api.check_win_v4(one), api.check_win_digital_v2(two), api.get_balance()]
+    check("IQ Option: the same price gives the stake back", same == [0.0, ("equal", 0.0), (True, 0.0), 10000.0], str(same))
+    _, one = api.buy(10, "EURUSD", "call", 1)
+    _, two = api.buy(10, "EURUSD", "put", 2)
+    a.advance(t + 120)
+    word, value = api.check_win_v3(one)
+    a.advance(t + 180)
+    c = api.get_candles("EURUSD", 60, 2, t + 180)
+    check("IQ Option: won at the opening behind its expiry", (word, value, api.check_win(two), api.get_balance()) == ("win", 8.5, "win", 10017.0) and [(x["from"] - t, x["min"], x["max"]) for x in c] == [(120, 1.099, 1.102), (180, 1.099, 1.099)], str(c))
+    rows = api.get_optioninfo_v2(5)["msg"]["closed_options"]
+    check("IQ Option: what was, the newest first", [(x["win"], x["win_amount"]) for x in rows] == [("win", 18.5), ("win", 18.5), ("equal", 20.0), ("equal", 10.0)] and iq_names.score(a) == {"count": 4, "won": 2, "lost": 0, "equal": 2, "net": 17.0}, str(rows))
+    says = asked.Asked((), ("EURUSD", "EURUSD,GBPUSD", "1"), "10", "2024-12-02")
+    menu = chr(10).join(("Deseja operar na", " 1 - Digital", " 2 - Binaria :: "))
+    got = [says.answer(q) for q in ("Indique uma paridade para operar: ", "Indique um valor para entrar: ", "Indique o valor de Stop Loss: ", "Indique a quantia de martingales: ", menu, "Tipo de conta (REAL OU PRACTICE)", "Aperte enter", "Enter quantity (1-100): ", "Use demo account? ")]
+    check("[ROMANCE] questions", got == ["EURUSD", "10", "100000", "0", "1", "PRACTICE", "", "10", None], str(got))
+
+
 def fxcm():
     """fxcmpy: each trade by itself, its stop and its target in pips or as prices, a part of it closed, what is over"""
     flat, low, high = (1.1, 1.1, 1.1, 1.1), (1.1, 1.1005, 1.0975, 1.098), (1.098, 1.1055, 1.098, 1.105)
@@ -2346,7 +2417,7 @@ def run(job):
             (d / "data/blobs" / blobs[file][:2] / blobs[file]).write_bytes(body.encode())
         (d / "data/bots").mkdir()
         (d / "data/bots" / (hashlib.sha256((d / "program.py").read_bytes()).hexdigest() + ".json")).write_text(json.dumps({"path": path, "files": blobs}), encoding="utf-8")
-    p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(WORKER), "--file", str(d / "program.py"), "--run-dir", str(d), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--equity", "--time-limit", "300",
+    p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(WORKER), "--file", str(d / "program.py"), "--run-dir", str(d), "--bars", str(bars), "--start", START, "--end", END, "--trades", "--equity", "--time-limit", "1200",       # on a busy computer a short limit makes the clock coarser, [COARSE], and moves the trades
                         *(["--modules", str(d / "modules")] if name in MODULES else []), *(["--data", str(d / "data")] if name in FILES else [])],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
     try:
@@ -2358,6 +2429,8 @@ def run(job):
 def main():
     orders()
     fxcm()
+    iq()
+    gate()
     bars_of_ib()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)

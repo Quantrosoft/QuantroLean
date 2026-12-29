@@ -249,14 +249,14 @@ result). Test: `tests/PythonShims/test_mt5_python.py`. `run_mt5_present.py`, wit
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
-`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, fxcmpy, hyperliquid, okx,
+`ibapi`, pybit (version 5 and the clients before it), pyupbit and pybithumb, oandapyV20, v20, tpqoa and oanda_candles, fxcmpy, iqoptionapi, gate_api, hyperliquid, okx,
 bitmex, bitmex_websocket, kucoin, kucoin_futures, krakenex, pykrakenapi, coinbase, cbpro and gdax, futu (moomoo), robin_stocks, xtquant, metaapi_cloud_sdk, the clients of India's brokers (below), or that ask Binance's, Bybit's, Alpaca's, OANDA's, Hyperliquid's, OKX's, BitMEX's, KuCoin's,
 Kraken's, Coinbase's, Bitget's, BingX's, MEXC's, Gate's and Delta's addresses themselves, with requests, urllib, httpx, aiohttp or a socket
 (`addresses.py`; Yahoo's chart and CoinGecko's prices too). The host is `run_mt5_python.py` (clock, windows, scheduled jobs, live switches,
 settings files); instead of a terminal stands one account of all markets with minutes here (`exchange.py`), and each client's names
 (`ccxt_names.py`, `binance_names.py`, `bybit_names.py`, `alpaca_names.py`, `ib_names.py`, `upbit_names.py`, `oanda_names.py`,
 `hyperliquid_names.py`, `okx_names.py`, `coin_names.py`, `coinbase_names.py`, `venue_names.py`, `futu_names.py`, `xt_names.py`,
-`robin_names.py`, `metaapi_names.py`, `fxcm_names.py`, `india_names.py`, `shoonya_names.py`) are a thin layer over it:
+`robin_names.py`, `metaapi_names.py`, `fxcm_names.py`, `iq_names.py`, `gate_names.py` over `venue_names.py`, `india_names.py`, `shoonya_names.py`) are a thin layer over it:
 
 - pandas reads the computer clock in native code; `Timestamp.now()`, `"today"` and a bare time of day such as `"09:15"` in a comparison are given the
   simulated one too (`present.py`) [PRESENT].
@@ -273,6 +273,8 @@ settings files); instead of a terminal stands one account of all markets with mi
 - MetaApi's MetaTrader account in the cloud, by its package or its addresses (`metaapi_names.py`): it hedges, each entry is a position under the number of its
   order with its own stop, target and trailing stop [TICKETS]; volumes are in lots, hundredths at the least [LOTS]; a broker's endings (XAUUSDm, US30.cash) are left
   off [BROKER-NAMES]; candles of two hours and more are counted from 17:00 New York, and a market order while the market is shut is refused [SHUT].
+- IQ Option's client (`iq_names.py`): a bet on the way of a price up to a full minute [EXPIRY] is a position from its purchase to its expiry [AS-POSITION],
+  the program's balance counts the bets (85 % for a won one); `bets` in the result says how many were won; the house's own week-end prices are the pair itself [OTC].
 - FXCM's client (`fxcm_names.py`) keeps every trade by itself, both sides of a market at once; an amount counts thousands of a currency pair [THOUSANDS], its candles
   are over when they are given [WHOLE-CANDLES], bid and ask are one price [ONE-PRICE].
 - Hyperliquid lists the coins with minutes here and those the program names itself [UNIVERSE]; an Ioc order fills where its limit allows it and is

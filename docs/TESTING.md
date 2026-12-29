@@ -607,7 +607,7 @@ the fills of orders, stops, targets, scaling and cooldowns against prices worked
 notes and of dip weights against prices worked out by hand and the added tulipy functions against the check values their project publishes.
 
 `--platform exchange_py --worker .../run_exchange_python.py --timeout 1100 -- --bars <folder>[,<folder>] --trades --time-limit 900`: programs around
-ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ibapi, OANDA's clients, fxcmpy, hyperliquid, okx, bitmex, kucoin, krakenex or the clients of India's brokers (`exchange.py` holds the account), or that ask the exchanges' addresses. Its test `tests/PythonShims/test_exchange_python.py` writes one
+ccxt, python-binance, pybit, pyupbit, pybithumb, Alpaca's clients, ib_insync, ibapi, OANDA's clients, fxcmpy, iqoptionapi, gate_api, hyperliquid, okx, bitmex, kucoin, krakenex or the clients of India's brokers (`exchange.py` holds the account), or that ask the exchanges' addresses. Its test `tests/PythonShims/test_exchange_python.py` writes one
 rule for each client and each web package - the crossing of two averages of closed hourly candles - and wants the very trades the test computes itself from the same
 minutes, checks a program that sells ten seconds before its day ends, and the fills of single orders: gaps, a stop and a target in one minute, a
 trailing stop, an order over a holiday, OANDA's trades (the oldest closed first, each with its own stop) and its candles from 17:00 New York on, MetaApi's positions by their number and what a MetaTrader server refuses,

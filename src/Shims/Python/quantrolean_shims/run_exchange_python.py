@@ -42,7 +42,8 @@ ask a model or a news service: outside.py [ASKS-OUTSIDE]; what a server under Li
 
 result.json: status ok | error | no_market (it never asked for a price) | no_strategy; results: one entry with trades, net, equity_dd (USD, on `deposit`),
 the trade list [entry, exit (epoch seconds, UTC), quantity, entry price, exit price, gross, market, side, 0.0, number], refused orders by reason,
-the markets behind the program's names (`names`) and those that stand for one nobody has (`substituted`); thread_errors: how often a thread of the
+the markets behind the program's names (`names`) and those that stand for one nobody has (`substituted`); of a program that bets on the way of a price (iq_names.py) also
+`bets`: their number, won, lost and equal ones, and what they brought; thread_errors: how often a thread of the
 program died of an error, by its words and its line."""
 from __future__ import annotations
 
@@ -52,6 +53,7 @@ import builtins
 import collections
 import functools
 import gc
+import getpass
 import importlib.machinery
 import itertools
 import json
@@ -77,7 +79,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, fxcm_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, fxcm_names, gate_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, iq_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -107,6 +109,7 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (imports("alpaca|alpaca_trade_api") + r"|alpaca\.markets", Usual("SPY", "SPY,AAPL,MSFT", "5Min", "10", 100_000.0, False, "America/New_York", 1.0, 4.0)),
            (imports("oandapyV20|v20|tpqoa|oanda_candles") + r"|fx(?:trade|practice)\.oanda\.com", Usual("EUR_USD", "EUR_USD,GBP_USD", "M15", "1000", 10_000.0, False, "UTC", 1.0, 50.0)),
            (imports("fxcmpy"), Usual("EUR/USD", "EUR/USD,GBP/USD", "m15", "10", 10_000.0, False, "UTC", 1.0, 100.0)),
+           (imports("iqoptionapi"), Usual("EURUSD", "EURUSD,GBPUSD", "1", "10", 10_000.0, False, "UTC", 1.0, 100.0)),
            (imports("hyperliquid") + r"|api\.hyperliquid", Usual("BTC", "BTC,ETH", "15m", "0.01", 10_000.0, False)),
            (imports("okx|okex") + r"|okx\.com/api", Usual("BTC-USDT-SWAP", "BTC-USDT-SWAP,ETH-USDT-SWAP", "15m", "1", 10_000.0, True)),
            (imports("bitmex|bitmex_websocket") + r"|bitmex\.com", Usual("XBTUSD", "XBTUSD,ETHUSD", "1h", "100", 10_000.0, False)),
@@ -117,7 +120,7 @@ CLIENTS = ((imports("ccxt|ccxtpro"), Usual("BTC/USDT", "BTC/USDT,ETH/USDT", "15m
            (r"api[.]bitget[.]com", Usual("BTCUSDT", "BTCUSDT,ETHUSDT", "15m", "0.01", 10_000.0, True)),
            (r"bingx[.]com", Usual("BTC-USDT", "BTC-USDT,ETH-USDT", "15m", "0.01", 10_000.0, True)),
            (r"mexc[.]com", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "Min15", "10", 10_000.0, True)),
-           (r"gateio[.]ws|gateapi[.]io", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "15m", "10", 10_000.0, True)),
+           (imports("gate_api") + r"|gateio[.]ws|gateapi[.]io", Usual("BTC_USDT", "BTC_USDT,ETH_USDT", "15m", "10", 10_000.0, True)),
            (r"api-futures[.]kucoin[.]com", Usual("XBTUSDTM", "XBTUSDTM,ETHUSDTM", "15", "10", 10_000.0, False)),
            (r"delta[.]exchange|deltaex[.]org", Usual("BTCUSD", "BTCUSD,ETHUSD", "15m", "10", 10_000.0, False)),
            (imports("cbpro|gdax|coinbasepro") + r"|api[.](?:exchange|pro)[.]coinbase[.]com|api[.]gdax[.]com", Usual("BTC-USD", "BTC-USD,ETH-USD", "3600", "0.01", 10_000.0, True)),
@@ -151,7 +154,7 @@ def words(usual) -> tuple:
     return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"fernet|encrypt\w*_?key|cipher_?key", FERNET), (r"client_?(id|code)|app_?id|pin$|totp", "1000000001"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
             (r"_(ms|millis\w*)$", "60000"), (r"_(s|secs?|seconds)$", "60"), (r"_(mins?|minutes)$", "15"), (r"_hours?$", "4"), (r"_days?$", "5"), (r"(pct|percent\w*)$", "1"),
             (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
-            (r"exchange", "NSE" if usual.zone == "Asia/Kolkata" else "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
+            (r"exchange", "NSE" if usual.zone == "Asia/Kolkata" else "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"e_?mail", "trader@example.com"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
             (r"chat|_id$", "12345678"), (r"token|key|licen[cs]e|secret|url|hook", "demo"))
 
 
@@ -534,7 +537,7 @@ def calls_itself(text) -> bool:
 
 class Run(host.Run):
     own_packages = host.OWN_PACKAGES | {"stockstats", "tradingview_ta", "ccxt", "ccxtpro", "binance", "websocket", "websockets", "alpaca", "alpaca_trade_api", "ib_insync", "ib_async", "ibapi", "eventkit", "nest_asyncio", "pyupbit",
-                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "fxcmpy", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
+                                         "pybithumb", "pybit", "oandapyV20", "v20", "tpqoa", "oanda_candles", "fxcmpy", "iqoptionapi", "gate_api", "exampleauth", "hyperliquid", "example_utils", "eth_account", "okx", "okex", "bitmex", "bitmex_websocket", "bravado", "kucoin", "kucoin_futures", "krakenex",
                                          "pykrakenapi", "yfinance", "decouple", "kiteconnect", "dhanhq", "SmartApi", "smartapi", "fyers_apiv3", "openalgo", "NorenRestApiPy", "NorenRestApi", "pyotp", "coinbase", "cbpro", "gdax", "coinbasepro", "futu", "futuquant", "moomoo", "robin_stocks",
                                          "pandas_market_calendars", "exchange_calendars", "trading_calendars", "pythonjsonlogger", "fcntl", "pendulum", "xtquant"}
     died = collections.Counter()        # threads of the program that ended with an error
@@ -597,6 +600,7 @@ class Run(host.Run):
             if name != "__main__" and isinstance(m, types.ModuleType) and m.__dict__.get("__spec__", 0) is None:
                 m.__spec__ = importlib.machinery.ModuleSpec(name, None, is_package=True)
         said, back = builtins.input, re.search(r"request_token|auth_code", text)       # [WEB-LOGIN]
+        getpass.getpass = lambda prompt="", stream=None: "demo"
         builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else "" if self.answers.has_default(prompt) else commands.typed(prompt) or self.answers.answer(prompt) or said(prompt)
 
     def once(self, code, text, modules) -> dict:
@@ -677,7 +681,7 @@ class Run(host.Run):
             indicator_packages.install()
             hidden_states.install()
         out: dict = {}
-        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, fxcm_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, shoonya_names, metaapi_names, xt_names):
+        for client in (ib_names, ccxt_names, binance_names, alpaca_names, upbit_names, bybit_names, oanda_names, fxcm_names, iq_names, gate_names, hyperliquid_names, okx_names, coin_names, coinbase_names, futu_names, robin_names, india_names, shoonya_names, metaapi_names, xt_names):
             out |= client.modules(a, self.clock.ask)
         if east is india_names:
             self.laid += india_names.lists_on_disk(self.texts, [os.path.dirname(os.path.abspath(ARGS.file))] + [d for t in self.texts for d in FOLDER.findall(t)])
@@ -734,6 +738,8 @@ class Run(host.Run):
         result = {"class": Path(ARGS.file).stem[:12], "status": "ok", "trades": len(trades), "orders": len(a.fills), "asked_orders": len(a.orders), "net": round(sum(t[5] for t in trades), 6), "equity_dd": round(fall, 6), "deposit": a.first / a.unit, "open_at_end": rest,
                   "refused": a.refusals, "asked": {f"{m} {s}": n for (m, s), n in asked}, "stop_out": a.stopped, "markets": sorted({t[6] for t in trades}), "names": {k: v for k, v in list(a.names.items())[:40]}, "spot": a.spot,
                   "symbol": max({m for m, _ in used}, key=lambda m: sum(n for (x, _), n in asked if x == m)) if used else next(iter(a.markets), None), "timeframe": min((s for _, s in used if s > 60), default=60)}
+        if getattr(a, "bets", None):
+            result["bets"] = iq_names.score(a)
         if ARGS.trades:
             result["trade_list"] = trades
         if ARGS.equity and days:
