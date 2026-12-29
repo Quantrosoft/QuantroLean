@@ -360,6 +360,21 @@ def _print_options(precision=None, threshold=None, *args, **kwargs):
     return _set_printoptions(precision, sys.maxsize if threshold is not None and threshold != threshold else threshold, *args, **kwargs)
 
 
+def thread_counts(text: str) -> None:
+    """[THREAD-COUNTS] scikit-learn asks the loaded libraries for their threads at the first k-means of a process (sklearn.utils.parallel
+    _get_threadpool_controller), which opens them once more - closed in the sandbox. It keeps the answer, so it is asked before"""
+    if "sklearn" in text or "hmmlearn" in text:
+        try:
+            from sklearn.utils.parallel import _get_threadpool_controller
+            known = _get_threadpool_controller()
+            known.info()
+            for api in ("blas", "openmp"):        # each function it calls later is looked up once
+                with known.limit(limits=1, user_api=api):
+                    pass
+        except ImportError:
+            pass
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
@@ -409,4 +424,5 @@ def install(text: str = "") -> list:
             added.append(f"{cls.__name__}.iteritems")
     if _missing(pd.DataFrame, "_stat_axis"):      # the index of a table, by the name old scripts take it from
         pd.DataFrame._stat_axis = property(lambda self: self.index)
+    thread_counts(text)
     return added + old_pandas(text)

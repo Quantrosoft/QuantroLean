@@ -18,9 +18,9 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""Two indicator packages strategies import, written from their public guides: tulipy (the Tulip indicators for numpy arrays; a result starts
+"""Three indicator packages strategies import, written from their public guides: tulipy (the Tulip indicators for numpy arrays; a result starts
 where the indicator is first known, so it is shorter than its input) and pyindicators (functions that add a column to a pandas or polars
-frame). Only the indicators corpus programs ask for."""
+frame), and stocktrends (Renko bricks of a table). Only the indicators corpus programs ask for."""
 from __future__ import annotations
 
 import inspect
@@ -366,13 +366,54 @@ def _named(fn):
     return call
 
 
+class Renko:
+    """bricks of a table with the columns date, open, high, low, close: one for every brick_size the close went on, two for a turn"""
+    PERIOD_CLOSE, PRICE_MOVEMENT = 1, 2
+    TREND_CHANGE_CLOSE = 2
+
+    def __init__(self, df):
+        missing = [c for c in ("open", "high", "low", "close") if c not in df.columns]
+        if missing:
+            raise ValueError(f"DataFrame should have OHLC {missing}")
+        self.df, self.brick_size, self.chart_type = df, 1, self.PERIOD_CLOSE
+
+    def get_ohlc_data(self):
+        size = float(self.brick_size)
+        if not size > 0:
+            raise ValueError("brick_size must be above 0")
+        close = self.df["close"].to_numpy(float)
+        dates = self.df["date"].to_numpy() if "date" in self.df.columns else self.df.index.to_numpy()
+        rows, level, up = [], None, None
+        for date, c in zip(dates, close):
+            if not np.isfinite(c):
+                continue
+            if level is None:
+                level = np.floor(c / size) * size
+                continue
+            for way in (1, -1):
+                turn = up is not None and up != (way > 0)
+                count = int(np.floor(way * (c - level) / size + 1e-9)) - turn
+                if count < 1:
+                    continue
+                level += way * size * turn
+                for _ in range(count):
+                    a, level = level, level + way * size
+                    rows.append((date, a, max(a, level), min(a, level), level, way > 0))
+                up = way > 0
+                break
+        return pd.DataFrame(rows, columns=["date", "open", "high", "low", "close", "uptrend"])
+
+    get_bricks = get_ohlc_data
+
+
 def install():
-    tulip, frames = types.ModuleType("tulipy"), types.ModuleType("pyindicators")
-    tulip.__dict__.update({k: _named(v) for k, v in globals().items() if callable(v) and getattr(v, "__module__", "") == __name__ and not k.startswith(("_", "pi_")) and k != "install"})
+    tulip, frames, bricks = types.ModuleType("tulipy"), types.ModuleType("pyindicators"), types.ModuleType("stocktrends")
+    tulip.__dict__.update({k: _named(v) for k, v in globals().items() if callable(v) and getattr(v, "__module__", "") == __name__ and k != "Renko" and not k.startswith(("_", "pi_")) and k != "install"})
     tulip.InvalidOptionError = ValueError
     tulip.lib = types.SimpleNamespace(InvalidOptionError=ValueError)
     frames.__dict__.update({k[3:]: _columns(v) for k, v in globals().items() if k.startswith("pi_")})
     frames.__dict__.update(crossover=_columns(_cross(True)), crossunder=_columns(_cross(False)), is_crossover=_crossed(True), is_crossunder=_crossed(False), is_above=_side(True), is_below=_side(False))
-    for m in (tulip, frames):
+    bricks.Renko = Renko
+    for m in (tulip, frames, bricks):
         m.__file__ = "quantrolean_shims"
         sys.modules[m.__name__] = m

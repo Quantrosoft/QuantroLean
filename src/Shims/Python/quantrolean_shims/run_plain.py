@@ -88,7 +88,7 @@ os.makedirs(RUN_DIR, exist_ok=True)
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import clients, oneprocess, plain_tables, sandbox, standins  # noqa: E402
+from quantrolean_shims import clients, hidden_states, indicator_packages, oneprocess, plain_tables, sandbox, standins  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.dates import Mover  # noqa: E402
 from quantrolean_shims.driver import _code_names, arguments, driven_functions, known_value  # noqa: E402
@@ -392,8 +392,12 @@ def main():
     modules = repo_modules(ARGS.modules, ARGS.file)
     for source in repo_sources(modules):
         preload(source, OWN_PACKAGES)
+        compat.thread_counts(source)
     sys.modules["yfinance"] = standins.yfinance_module(prices, bool(TWO_LEVELS.search(text)) and "MultiIndex)" not in text)
     sys.modules["ccxt"] = standins.ccxt_module(prices)
+    if any(w in s for s in [text, *repo_sources(modules)] for w in ("tulipy", "pyindicators", "stocktrends", "hmmlearn")):     # [LESSER-PACKAGES]
+        indicator_packages.install()
+        hidden_states.install()
     files = PriceFiles(prices, ["US500"], RUN_DIR, chr(10).join([text, *repo_sources(modules)]))
     files.install()
     import matplotlib.figure

@@ -724,7 +724,8 @@ trades - run in `run_plain.py`. `plain_tables.py` finds the position in the tabl
 position if another one is it times a return, which also says over which bar it was held [CHECKED]; without such a result the names of the columns decide. It is filled at the next open
 [NEXT-OPEN], once for each market in place of the program's own ticker [ONE-MARKET]. Results that gain are tested again on prices that change after one of their orders [CUT-TEST]: what
 knew the bar it traded is held a bar later, what read further ahead is refused. A program that stops with yfinance's columns of one level runs once more
-with those of two, as its later versions have them for one ticker too, and the other way round [TWO-LEVELS]. Test: `tests/PythonShims/test_plain.py`.
+with those of two, as its later versions have them for one ticker too, and the other way round [TWO-LEVELS]. `hmmlearn` (`hidden_states.py`, its GaussianHMM) and
+`stocktrends` (`indicator_packages.py`, its Renko bricks) are written anew from their guides [LESSER-PACKAGES]. Tests: `tests/PythonShims/test_plain.py`, `test_hidden_states.py`.
 
 Bots of Trality (`@schedule` handlers, `order_market_value`, `query_open_position_by_symbol`, `OrderScope`) and programs on blankly (`Strategy.add_price_event`, `state.interface`) run in
 `run_handlers.py`, with the words in `trality_names.py` and `blankly_names.py`. A handler is called at the close of every candle it asked for, sees closed candles only, and
@@ -739,7 +740,7 @@ the bar on at which every source has its warm-up [WARM-UP]; signals and market o
 waits until the price is there, stops and targets beyond the open fill at the open [GAP-FILL]. Signals that come as whole series are read once and
 asked again on bars cut short; where the two differ the strategy is asked bar by bar and named in `saw_ahead` [SERIES-FIRST]. A file that runs no
 backtest gets its application's strategies or its strategy classes run (`called`, `filled`), and one that trades a single market runs on every
-market of `--markets` [EVERY-MARKET]. `indicator_packages.py` stands in for the packages `tulipy` and `pyindicators` such files import. Test:
+market of `--markets` [EVERY-MARKET]. `indicator_packages.py` stands in for the packages `tulipy`, `pyindicators` and `stocktrends` such files import. Test:
 `tests/PythonShims/test_investing_framework.py`.
 
 OctoBot has `octobot_names.py`, run by `run_octobot.py`: every technical and real-time evaluator of a file is asked at the close of each bar for its
