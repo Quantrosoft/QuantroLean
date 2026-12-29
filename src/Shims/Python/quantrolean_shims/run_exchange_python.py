@@ -580,7 +580,8 @@ class Run(host.Run):
         for name in {n.split(" as ")[0].strip(" ()\t\r") for t in texts for line in re.findall(r"^[ \t]*from secrets import ([^\n#]+)", t, re.M) for n in line.split(",")}:      # a module of its own by the name of Python's
             if not hasattr(secrets, name) and re.search(r"key|token|secret|pass|_id$|user", name, re.I):
                 setattr(secrets, name, "demo")
-        self.laid = given + [f for f in key_files(texts, ARGS.file) if os.path.basename(f[0]) not in there]
+        held = ((name, body, [p for p in places if os.name != "nt" or not set(p[2:]) & set('<>:"|?*')]) for name, body, places in key_files(texts, ARGS.file))
+        self.laid = given + [f for f in held if f[2] and os.path.basename(f[0]) not in there]
         self.texts = texts
         lacking.keep(given)
         return self.laid
