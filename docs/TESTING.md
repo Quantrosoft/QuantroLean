@@ -585,6 +585,8 @@ money and rebalancing again bar by bar. PyBroker: `--platform pybroker --worker 
 through the worker. Chinese platforms: `--platform joinquant`, `ricequant`, `supermind`, `goldminer` or `qmt`, `--worker .../run_china.py -- --bars <folder of minute bars> --daily <the npz
 run_zipline.py --prepare-daily writes> --minutes <the file run_china.py --prepare-minutes <file> writes, shared by all workers> --modules <folder> --trades`; its test
 `tests/PythonShims/test_china.py` reckons a crossing, a limit, the day so far, weeks, months, turnover ranks, `handle_bar`, a scheduled function of MyQuant, QMT's `handlebar`, SuperMind's daily open and the functions of JoinQuant's wizard again from the same minutes. NTSL (Profit):
+`--platform quantiacs --worker .../run_quantiacs.py -- --bars <folder of daily bars> --trades`; its test `tests/PythonShims/test_quantiacs.py` checks fills, units, the clock, the futures that
+rise where their market falls, stand-ins and refusals on bars made up by hand.
 `--platform ntsl --worker .../run_ntsl.py -- --bars <folder> --markets NAS100,XAUUSD --timeframes 5m,1h --trades`; its test `tests/PythonShims/test_ntsl.py`
 reckons order kinds, gaps, the exits of an entry's own bar, series, functions, the clock and the indicators on bars made up by hand, and cuts the bars short
 to show that no indicator looks ahead. The words of vectorbt PRO: `tests/PythonShims/test_vectorbtpro.py`

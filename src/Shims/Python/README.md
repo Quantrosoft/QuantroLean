@@ -701,6 +701,11 @@ closes it [LEAVING], the largest position is the largest size one entry asked fo
 scripts are written for (`--level`), so that 200 points are what their author meant; the trades are given in the market's own prices [BRAZIL]. The order book, brokers'
 balances and aggression volume are not in price bars: a script that asks for them ends with the word it used. Test: `tests/PythonShims/test_ntsl.py`.
 
+Trading systems of the Quantiacs toolbox (`mySettings` and `myTradingSystem`) run in `run_quantiacs.py`, which brings its own module `quantiacsToolbox`: daily tables of all markets of
+the system, weights decided on a day's close and held from the next open [NEXT-OPEN] as shares of the starting capital [CONSTANT-CAPITAL]. The futures are the markets of the bar folder that
+follow the same thing [MARKETS]; what has no candles is left out or, for a system that counts on its columns, given a relative. Open interest and economic series are refused
+[NO-SUCH-SERIES]. Test: `tests/PythonShims/test_quantiacs.py`.
+
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
 `generate_signal_series`, `generate_buy_signals`, `apply_strategy`, signal cards, pipelines over many symbols). It is shown closed bars only, from

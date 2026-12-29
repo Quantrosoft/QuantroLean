@@ -320,7 +320,30 @@ def old_pandas(text: str) -> list:
         add(pd, "expanding_" + how, _rolling(how, "expanding"), r"\bexpanding_" + how)
     for name, how in (("ewma", "mean"), ("ewmstd", "std"), ("ewmvar", "var"), ("ewmvol", "std")):
         add(pd, name, _ewm(how), r"\b" + name)
+    add(pd, "ols", _Ols, r"\bols\(")
     return added
+
+
+class _Ols:
+    """pandas.ols(y=, x=, window=): least squares over all rows, with a window over the last so many of them. beta: a value (a column) for each column of x - "x" where x is a series -
+    and one named intercept"""
+
+    def __init__(self, y=None, x=None, intercept=True, window=None, min_periods=None, window_type=None, **_):
+        x = x.to_frame("x") if isinstance(x, pd.Series) else pd.DataFrame(x)
+        x = x.assign(intercept=1.0) if intercept else x
+        rows = pd.concat([y.rename("y_"), x], axis=1).dropna()
+        a, b = rows.iloc[:, 1:].to_numpy(float), rows.iloc[:, 0].to_numpy(float)
+        if not window:
+            self.beta = pd.Series(np.linalg.lstsq(a, b, rcond=None)[0], index=x.columns)
+            fitted = a @ self.beta.to_numpy()
+            self.y_fitted = pd.Series(fitted, index=rows.index)
+            self.r2 = float(1 - ((b - fitted) ** 2).sum() / ((b - b.mean()) ** 2).sum())
+        else:
+            first = int(min_periods or window)
+            fits = [np.linalg.lstsq(a[max(0, i - int(window)):i], b[max(0, i - int(window)):i], rcond=None)[0] for i in range(first, len(b) + 1)]
+            self.beta = pd.DataFrame(fits, index=rows.index[first - 1:], columns=x.columns)
+            self.y_fitted = (rows.iloc[first - 1:, 1:] * self.beta).sum(axis=1)
+        self.resid = (rows.iloc[:, 0] - self.y_fitted).dropna()
 
 
 _set_printoptions = np.set_printoptions
