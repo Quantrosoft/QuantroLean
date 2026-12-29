@@ -79,7 +79,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, exchange, futu_names, fxcm_names, gate_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, iq_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, compat, databases, exchange, futu_names, fxcm_names, gate_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, iq_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, setting_classes, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -214,7 +214,7 @@ INI_FILE = re.compile(r"""\.read\s*\(\s*\[?\s*r?["']([^"'\n{}*?<>|]+)["']|["']([
 
 READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
 
-AS_NUMBER = re.compile(r"""\b(?:int|float)\(\s*(?:os\.)?(?:getenv|environ\.get)\(\s*["'](\w+)["']""")
+AS_NUMBER = re.compile(r"""\b(?:int|float)\(\s*(?:os\.)?(?:getenv\(|environ\.get\(|environ\[)\s*["'](\w+)["']""")
 A_NUMBER = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*,\s*(?:str\()?["']?(-?[\d.]+)["']?\s*\)""")       # PAPER_TRADING_CAPITAL is an amount, no [LIVE-SWITCH]
 
 
@@ -226,6 +226,21 @@ class Word(str):
 
     def get(self, key, default=None):
         return Asked().get(key, default)
+
+
+def _reckon(name):
+    """a word that is a number, reckoned with: config["risk"]["stop_loss_pct"] / 100"""
+    plain = getattr(str, name, None)
+
+    def of(self, *others):
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in others) and re.fullmatch(r"-?[0-9]+([.][0-9]+)?", self):
+            return getattr(float(self) if "." in self or any(isinstance(x, float) for x in others) else int(self), name)(*others)
+        return plain(self, *others) if plain else NotImplemented
+    return of
+
+
+for _name in ("add", "radd", "sub", "rsub", "mul", "rmul", "truediv", "rtruediv", "floordiv", "rfloordiv", "pow", "rpow", "neg", "abs", "lt", "le", "gt", "ge"):
+    setattr(Word, f"__{_name}__", _reckon(f"__{_name}__"))
 
 
 class Asked(dict):
@@ -282,6 +297,15 @@ def env_places(texts, file) -> list:
     return [(n, list(dict.fromkeys(os.path.abspath(p) for p in places))) for n, places in out.items()]
 
 
+def as_json(name: str, text: str) -> bool:
+    """is a file "keys.txt" read with json: beside its name, or by the name of its variable"""
+    said = re.escape(name)
+    if re.search(said + r"[\s\S]{0,400}?json[.]loads?[(]|json[.]loads?[(][^#]{0,80}?" + said, text):
+        return True
+    names = re.findall(r"(\w+)[ ]*(?::[ ]*\w+[ ]*)?=[^\n=]*" + said, text)
+    return any(re.search(rf"\bopen[(][^\n]*\b{n}\b[\s\S]{{0,200}}?json[.]loads?[(]", text) for n in names)
+
+
 def key_files(texts, file) -> list:
     """[KEY-FILES] the files a program takes its keys from, as runner_common.settings_files gives them"""
     out, dot = [], [".env"] if any(re.search(r"""["'/]\.env["']""", t) for t in texts) else []       # a file that only has to be there
@@ -289,12 +313,15 @@ def key_files(texts, file) -> list:
                               + [n for t in texts for n in KEY_OPEN.findall(t) + KEY_PATH.findall(t)]
                               + [m[1] for t in texts for m in READ_FILE.finditer(t) if re.search(r"(?i)api|key|secret|access|token|login", m[2]) and not re.search(re.escape(m[1]) + r"""["']\s*,\s*["'][wax]""", t)] + dot):
         kind = name.rsplit(".", 1)[-1].lower()
-        kind = "json" if kind in ("txt", "key") and any(re.search(r"json[.]loads?[(]", t) for t in texts) else kind
+        kind = "json" if kind in ("txt", "key") and any(as_json(name, t) for t in texts) else kind
         lines = max([re.split(", *", m[1]) for t in texts for at in re.finditer(re.escape(name), t) for m in re.finditer(r"^[ ]*(\w+(?:, *\w+)+) *= *(?:\w*lines|\w+[.]read|[\[(]?\w+[.](?:strip|readline))", t[at.end():at.end() + 900], re.M)] or [["key"] * 6], key=len)       # key, secret = lines
         body = {"json": '{"__asked__": true}', "yaml": "__asked__: true", "yml": "__asked__: true", "toml": "__asked__ = true", "env": ""}.get(kind, "".join(("0" if re.search(r"chat|_id$", n, re.I) else "demo") + "\n" for n in lines))
         if kind != "env" and name.endswith(".key") and any("Fernet(" in t for t in texts):
             body = FERNET
         beside, gone = os.path.dirname(os.path.abspath(file)), [d for t in texts for d in FOLDER.findall(t) if d.strip(" .") and not set(d[2:]) & set('<>:"|?*')]       # the folder it changes to
+        parted = next((m[1] for t in texts for at in re.finditer(re.escape(name), t) for m in [re.search(r"""\.split\(\s*["']([=:])["']""", t[at.end():at.end() + 400])] if m), None)
+        if parted and kind not in ("json", "yaml", "yml", "toml", "env") and body != FERNET:       # api_key = demo
+            body = "".join(f"{n.strip() or 'key'}{parted}{said}\n" for n, said in zip(lines, body.split()))
         out.append((name, body.encode(), list(dict.fromkeys(os.path.abspath(p) for p in (os.path.expanduser(name), os.path.join(beside, name), os.path.join(beside, "..", name), *(os.path.join(d, name) for d in gone))))))
     for name in dict.fromkeys(n for t in texts if re.search(r"onfig[Pp]arser", t) and not re.search(r"(?i)(?:config|parser|cfg)\w*[.]write[(]", t) for m in INI_FILE.findall(t) for n in m if n):       # [INI-FILES]
         out.append((name, b"[__asked__]\n", list(dict.fromkeys(os.path.abspath(p) for p in (name, os.path.join(beside_of(file), name), os.path.join(beside_of(file), "..", name))))))
@@ -421,28 +448,6 @@ def quick_times() -> None:
     for name, m in list(sys.modules.items()):       # pandas looks through the stack for the line behind each warning nobody reads
         if name.startswith("pandas.") and hasattr(m, "find_stack_level"):
             m.find_stack_level = lambda: 2
-
-
-def database_at_once() -> None:
-    """[NO-WORKER] aiosqlite asks its database on a thread that waits for work beside the clock, which then stands still: here it is asked at once"""
-    try:
-        import aiosqlite.core as core
-    except ImportError:
-        return
-
-    class AtOnce:
-        def put_nowait(self, item):
-            future, ask = item
-            try:
-                said = ask()
-            except BaseException as e:  # noqa: BLE001
-                if future and not future.done():
-                    future.set_exception(e)
-                return
-            if future and not future.done():
-                future.set_result(said)
-        put = put_nowait
-    core.SimpleQueue, core.Thread = AtOnce, lambda *a, **k: types.SimpleNamespace(start=lambda: None, join=lambda *a: None, is_alive=lambda: False, daemon=True, name="aiosqlite")
 
 
 def start_of(space: dict, file: str):
@@ -588,8 +593,11 @@ class Run(host.Run):
             if number not in ("0", "1") and os.environ.get(name) in ("true", "false") or os.environ.get(name) == "demo":
                 del os.environ[name]
         for name in {n for t in self.texts for n in AS_NUMBER.findall(t)}:       # bool(int(os.getenv("LIVE", "1")))
-            if os.environ.get(name) in ("true", "false"):
-                os.environ[name] = str(int(os.environ[name] == "true"))
+            said = os.environ.get(name)
+            if said in ("true", "false"):
+                os.environ[name] = str(int(said == "true"))
+            elif said and name in self.out.get("environment", ()) and not re.fullmatch(r"-?[0-9]+([.][0-9]+)?", said):       # int(os.getenv("TIMEFRAME")): the 5 of "5 mins"
+                os.environ[name] = (re.search(r"[0-9]+", said) or ["1"])[0]
         if len(sys.argv) == 1:
             line = commands.line_of(text, self.answers.answer)       # [COMMAND-LINE]
             if line:
@@ -614,13 +622,24 @@ class Run(host.Run):
         seldom(gc, "collect", 0)
         seldom(sys.stdout, "flush")
         sys.stdout.fileno = lambda: self.nowhere       # a log that opens the console by its number
+        lacking.watch(self.texts)
         while True:
+            before = len(lacking.given)
             try:
-                return super().once(run, text, modules)
-            except FileNotFoundError as e:       # [ASKED-FILE]
-                if self.clock.now > self.clock.start + 600 or self.clock.waiting or self.clock.running > 1 or self.account.orders or not lacking.answer(e, self.texts):
+                space = super().once(run, text, modules)
+                if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts):       # [CAUGHT-FILE]
+                    return space
+            except SystemExit:
+                if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts):
                     raise
-                self.out.setdefault("asked_files", []).append(os.path.basename(lacking.given[-1]))
+            except FileNotFoundError as e:       # [ASKED-FILE]
+                if not self.idle() or not lacking.answer(e, self.texts):
+                    raise
+            self.out.setdefault("asked_files", []).extend(os.path.basename(p) for p in lacking.given[before:])
+
+    def idle(self) -> bool:
+        """nothing of it is at work, nothing is ordered: it may begin again"""
+        return self.clock.now <= self.clock.start + 600 and not self.clock.waiting and self.clock.running <= 1 and not self.account.orders
 
     def quiet_loggers(self) -> None:
         """[QUIET] a module of its repository that is not there and by its name only tells people something: a log, a message, a mail"""
@@ -674,8 +693,10 @@ class Run(host.Run):
         if any(map(calls_itself, self.texts)):      # one round a minute for months; not for every program: a deep call through C code ends the process
             sys.setrecursionlimit(300_000)
         chats.TEXT[0] = "\n".join(self.texts)
-        if any("aiosqlite" in t or "create_async_engine" in t for t in self.texts):
-            database_at_once()
+        databases.install(a.texts, self.run_dir)
+        if "BaseSettings" in a.texts:
+            setting_classes.install(lambda name: next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None))
+        compat.old_styles(a.texts)
         ib_names.Event.failed = staticmethod(self.noted)
         if any(w in t for t in self.texts for w in ("tulipy", "pyindicators", "stocktrends", "pyti", "hmmlearn")):       # [LESSER-PACKAGES]
             indicator_packages.install()

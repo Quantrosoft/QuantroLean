@@ -213,6 +213,18 @@ class Chat(quiet.Own):
     def __init__(self, *args, **options):
         pass
 
+    def get_chat(self, *args, **options):
+        """the chat a program looks up before it starts"""
+        chat = message("").chat
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return chat
+
+        async def it():
+            return chat
+        return it()
+
     def get_updates(self, *args, timeout=None, **options):
         try:
             asyncio.get_running_loop()

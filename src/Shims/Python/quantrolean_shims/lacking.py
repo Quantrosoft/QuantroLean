@@ -27,6 +27,9 @@ author's machine, looks elsewhere: where nothing is, the file of that name answe
 [ASKED-FILE] A program that ends within its first minutes on a settings file its repository does not hold - its author keeps it to himself -
 begins again with one that answers each question by its name, as a file with keys does ([KEY-FILES] in run_exchange_python.py). A program
 that catches the error itself goes on with the values of its own. Tables, models and databases are not made up.
+
+[CAUGHT-FILE] A program that catches the error, says "config.json not found" and ends - within its first minutes, without a question to its
+exchange - begins again as well: the settings files it looked for in vain are laid.
 """
 from __future__ import annotations
 
@@ -39,6 +42,7 @@ LOGGING = b"[loggers]\nkeys=root\n[handlers]\nkeys=out\n[formatters]\nkeys=plain
 SETTINGS = re.compile(r"config|setting|param|cred|secret|key|account|user|login|auth|token|env\b|conf|cfg|client|api|pass", re.I)
 WORDS = re.compile(SETTINGS.pattern + r"|telegram|zerodha|kite|fyers|angel|dhan|binance|bybit|alpaca|oanda", re.I)
 given: list = []        # the paths answered so far
+missed: dict = {}       # settings files somebody looked for in vain
 
 
 def _parts(path) -> list:
@@ -106,6 +110,28 @@ def body_of(path, texts):
     if kind in ("", "txt", "key", "inf", "dat", "pem", "cfg", "conf", "config") and WORDS.search(near):
         return b"demo\n" * 8
     return None
+
+
+def watch(texts) -> None:
+    """[CAUGHT-FILE] from here on it is noted which settings files are looked for in vain"""
+    there, seen = owndisk._there, set()
+
+    def looked(path):
+        q = there(path)
+        if q is None and isinstance(path, (str, os.PathLike)) and path not in seen:
+            seen.add(path)
+            name = os.fsdecode(path)
+            if _parts(name) and SETTINGS.search(_parts(name)[-1]) and "." in _parts(name)[-1] and not owndisk._lexists(path) and body_of(name, texts) is not None:
+                missed[os.path.abspath(name)] = True
+        return q
+    owndisk._there = looked
+
+
+def answer_missed(texts) -> bool:
+    """[CAUGHT-FILE] lay them; False where there is none"""
+    paths = [p for p in missed if p not in given and not os.path.exists(p)][:8]
+    missed.clear()
+    return any([answer(FileNotFoundError(2, "no such file", p), texts) for p in paths])
 
 
 def answer(error, texts) -> bool:

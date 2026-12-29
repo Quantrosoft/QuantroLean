@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import os
 import re
 import sys
 import time
@@ -388,10 +389,25 @@ def old_styles(text: str) -> None:
             library.setdefault(name.replace("-v0_8", ""), library[name])
 
 
+def plain_console() -> None:
+    """[PLAIN-CONSOLE] click (and typer), rich, loguru and tqdm open Windows' kernel32 for the colours of the console - closed in the sandbox. They get what they find on a computer without such a console"""
+    if os.name != "nt":
+        return
+    click, colours, rich = types.ModuleType("click._winconsole"), types.ModuleType("colorama.win32"), types.ModuleType("rich._windows")
+    click._get_windows_console_stream = lambda f, encoding, errors: None
+    colours.windll, colours.STDOUT, colours.STDERR, colours.ENABLE_VIRTUAL_TERMINAL_PROCESSING = None, -11, -12, 4
+    colours.winapi_test = colours.SetConsoleTextAttribute = lambda *_: None
+    rich.WindowsConsoleFeatures = lambda vt=True, truecolor=False: types.SimpleNamespace(vt=vt, truecolor=truecolor)
+    rich.get_windows_console_features = rich.WindowsConsoleFeatures
+    for module in (click, colours, rich):
+        sys.modules.setdefault(module.__name__, module)
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
     added = []
+    plain_console()
     if re.search(r"BB[LMUBP]_[0-9X.]+_[0-9X.]+_[0-9X.]+", re.sub(r"\{[^{}]*\}", "X", text)):   # [TWO-STD]
         try:
             volatility = importlib.import_module("pandas_ta.volatility")

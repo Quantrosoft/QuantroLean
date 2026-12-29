@@ -933,7 +933,7 @@ class IB:
     def pendingTickers(self):
         return self.tickers()
 
-    def reqMarketDataType(self, kind):
+    def reqMarketDataType(self, marketDataType=1):
         pass
 
     def reqCurrentTime(self):

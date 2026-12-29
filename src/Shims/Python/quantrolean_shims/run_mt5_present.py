@@ -21,7 +21,12 @@
 """run_mt5_present.py: run_mt5_python.py with pandas on the simulated clock as well (present.py) - the same arguments, the same result.json.
 
 Without it Timestamp.now(), "today" and a bare "09:15" are of the day the run is made on: a program that asks pandas for the last week's bars or for the
-hours of its session gets none of them. The clock is laid first, pandas' present right behind it."""
+hours of its session gets none of them. The clock is laid first, pandas' present right behind it.
+
+A program's database (databases.py) and its class of settings (setting_classes.py) are there before it starts; one that
+waits for a command line gets the command that trades (commands.py [SUBCOMMANDS], [COMMAND-LINE])."""
+import os
+import re
 import runpy
 import sys
 from pathlib import Path
@@ -30,16 +35,32 @@ import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from quantrolean_shims import present, simclock  # noqa: E402
+from quantrolean_shims import commands, compat, databases, linux, present, setting_classes, simclock, webprogs  # noqa: E402
 
-lay = simclock.install
+lay, serve = simclock.install, webprogs.install
+CLICKS = [False]
 
 
 def install(clock) -> None:
     lay(clock)
     present.install()
+    linux.signals()
+    known = webprogs.ASKED[0]
+    commands.install(known, sys.modules["__main__"].SWITCHES, CLICKS[0])
+    if len(sys.argv) == 1:
+        sys.argv += commands.line_of(Path(sys.argv[0]).read_text(encoding="utf-8-sig", errors="replace"), known)
+
+
+def with_texts(text: str) -> None:
+    """the runner's one call that has the program and its modules, before the sandbox is laid"""
+    databases.install(text, os.getcwd())
+    if "BaseSettings" in text:
+        setting_classes.install(lambda name: webprogs.ASKED[0](name))
+    compat.old_styles(text)
+    CLICKS[0] = bool(re.search("^[ ]*(?:import|from) (?:click|typer)[^a-z_]", text, re.M))
+    serve(text)
 
 
 if __name__ == "__main__":
-    simclock.install = install
+    simclock.install, webprogs.install = install, with_texts
     runpy.run_path(str(HERE / "run_mt5_python.py"), run_name="__main__")

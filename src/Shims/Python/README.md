@@ -245,7 +245,8 @@ frame [RUN-AGAIN], one that only defines its start is started [MAIN-CALL], one t
 to a phone is taken [MESSAGES]; one with a tkinter or customtkinter window runs without a screen, its start button pressed
 (`windows.py`, Qt in `qt.py`) [WINDOW-PROGRAMS]; a FastAPI or Flask program opens no port, its own requests that start the bot are made (`webprogs.py`) [WEB-PROGRAMS]; APScheduler's jobs run on the clock (`scheduled.py`) [SCHEDULED-JOBS]; the settings files of its repository come with `--data` [SETTINGS-FILES]; a volume too large for 10000 USD gets an account of ten million [BIG-ACCOUNT] (`deposit` in the
 result). Test: `tests/PythonShims/test_mt5_python.py`. `run_mt5_present.py`, with the same arguments, lays pandas on the simulated clock too
-(`present.py` [PRESENT]: `Timestamp.now()`, "today", a bare "09:15"); use it for new runs. Test: `tests/PythonShims/test_mt5_present.py`.
+(`present.py` [PRESENT]: `Timestamp.now()`, "today", a bare "09:15"), and has what the runner of exchanges below has for databases, classes of settings [DATABASES] [SETTING-CLASSES],
+commands and command lines [SUBCOMMANDS] [COMMAND-LINE] and Linux' signals; use it for new runs. Test: `tests/PythonShims/test_mt5_present.py`.
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
@@ -319,7 +320,11 @@ settings files); instead of a terminal stands one account of all markets with mi
   shares trade [SESSION-DAYS].
 - A file of its repository answers under a path of its author's machine, or where a module looks for it from its own place [KEPT-ELSEWHERE]. A settings
   file the repository does not hold ends a program as it does at home; within the first ten minutes, before any order, the program begins again with one that
-  answers each question by its name (`asked_files` in the result) [ASKED-FILE]. Tables, models and databases are not made up (`lacking.py`).
+  answers each question by its name (`asked_files` in the result) [ASKED-FILE], also when the program catches the missing file itself, says so and ends
+  [CAUGHT-FILE]. A number of such a file reckons as one. Tables, models and databases are not made up (`lacking.py`).
+- A server's database (PostgreSQL, MySQL, with asyncpg and aiomysql too) that SQLAlchemy opens is an empty SQLite file in the run's folder; the tables of the program's own classes
+  are there, and what only the server's language knows is said in SQLite's (`databases.py`) [DATABASES]. A class of settings of pydantic that refuses to
+  start gets, for each field it names, its default or a value that the field's name and kind stand for (`setting_classes.py`) [SETTING-CLASSES]. Test: `tests/PythonShims/test_databases.py`.
 - A program that reads `sys.argv[1]` and ends without it gets a market, a quantity or a span of candles by the names of its variables, unless its line is a
   single order (a side, a price) [COMMAND-LINE] (`arguments` in the result); a question with a default of its own (`input("size (1): ") or "1"`) keeps that. A module
   that is missing in the repository and by its name only tells people something (a logger, a mail, a chat) is quiet [QUIET]. The servers of aiohttp and websockets start
