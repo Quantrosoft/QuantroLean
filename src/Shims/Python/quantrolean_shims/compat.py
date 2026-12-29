@@ -375,6 +375,19 @@ def thread_counts(text: str) -> None:
             pass
 
 
+def old_styles(text: str) -> None:
+    """[STYLES] plt.style.use("seaborn-whitegrid"): matplotlib 3.8 knows it as seaborn-v0_8-whitegrid only"""
+    if "seaborn" not in text or "style" not in text:
+        return
+    try:
+        library = importlib.import_module("matplotlib.style").library
+    except (ImportError, AttributeError):
+        return
+    if isinstance(library, dict):
+        for name in [n for n in library if n.startswith("seaborn-v0_8")]:
+            library.setdefault(name.replace("-v0_8", ""), library[name])
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
@@ -425,4 +438,5 @@ def install(text: str = "") -> list:
     if _missing(pd.DataFrame, "_stat_axis"):      # the index of a table, by the name old scripts take it from
         pd.DataFrame._stat_axis = property(lambda self: self.index)
     thread_counts(text)
+    old_styles(text)
     return added + old_pandas(text)

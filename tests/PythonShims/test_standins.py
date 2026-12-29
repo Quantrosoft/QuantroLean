@@ -147,6 +147,9 @@ def main():
     assert abs(np.irr([-100, 39, 59, 55, 20]) - 0.28095) < 1e-5 and abs(np.npv(0.281, [-100, 39, 59, 55, 20]) + 0.0085) < 1e-4      # numpy's own examples
     assert list(pd.DataFrame({"a": [1, 2]}, index=["x", "y"])._stat_axis) == ["x", "y"]
     assert compat.install() == []                                              # nothing twice
+    compat.old_styles("plt.style.use('seaborn-whitegrid')")                    # [STYLES]
+    from matplotlib import style
+    assert {"seaborn", "seaborn-whitegrid"} <= set(style.library)
     print("test_standins: ok")
 
 

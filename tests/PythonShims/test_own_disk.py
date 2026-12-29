@@ -104,6 +104,16 @@ def script(run: Path, out: Path):
     con.execute("create table t (a int)")
     con.commit()
     con.close()
+    for name in (str(out / "one.db"), (out / "the second.db").as_uri() + "?mode=rwc", "file::memory:?cache=shared"):       # [BY-ADDRESS]
+        con = sqlite3.connect(name, uri=True)
+        con.execute("create table t (a int)")
+        con.execute("insert into t values (7)")
+        con.commit()
+        con.close()
+    for name in ("one.db", "the second.db"):
+        con = sqlite3.connect((out / name).as_uri() + "?mode=ro", uri=True)
+        assert con.execute("select a from t").fetchone() == (7,)
+        con.close()
     with tempfile.NamedTemporaryFile("w+") as f:
         f.write("x")
     os.chdir("/home/author/project")                        # the author's folder, not here

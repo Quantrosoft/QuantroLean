@@ -25,7 +25,8 @@ on the author's drive (os.makedirs(os.path.dirname(__file__) + "/logs"), Path("C
 refused that and the backtest behind it never ran (198 files of the corpus on 24.12.2026: 84 freqtrade, 68 vectorbt, 40
 backtrader, 6 nautilus). Now a path outside the run folder has a second place, <run folder>/_disk/<drive>/<its rest>:
 
-* a folder made, a file opened for writing, a sqlite database outside the run folder is made there;
+* a folder made, a file opened for writing, a sqlite database outside the run folder is made there, also one named by its address
+  (connect("file:state.db?mode=rwc", uri=True)) [BY-ADDRESS];
 * a path that exists there is read, listed, renamed and deleted there; every other path is the real one, read-only as before;
 * a file opened for appending or updating that exists only on the real disk is copied first (up to COPY_LIMIT bytes);
 * [NO-FLUSH] nothing waits for the disk itself: os.fsync returns at once and a database is not flushed at every commit (a program that
@@ -56,6 +57,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import urllib.parse
 
 NAME = "_disk"
 COPY_LIMIT = 200_000_000
@@ -179,9 +181,27 @@ def _os_open(path, flags, mode=0o777, *, dir_fd=None):
     return _real["os_open"](path, flags, mode)
 
 
+def _by_address(database):
+    """[BY-ADDRESS] what connect(..., uri=True) names: file:state.db?mode=ro, file:///C:/data/state.db, or a path like any other"""
+    name = os.fsdecode(database)
+    if not name.lower().startswith("file:"):
+        return _to_write(name, keep=True)
+    rest, _, query = name[5:].partition("#")[0].partition("?")
+    path = urllib.parse.unquote(rest)
+    if path.startswith("//"):       # the computer's name before the path, mostly none
+        path = path[path.find("/", 2):] if "/" in path[2:] else path
+    if len(path) > 2 and path[0] == "/" and path[2] == ":":
+        path = path[1:]
+    words = dict(w.partition("=")[::2] for w in query.split("&"))
+    if path in ("", ":memory:") or words.get("mode") == "memory" or words.get("vfs") == "memdb":
+        return name
+    place = (_there(path) or path) if words.get("mode") == "ro" or words.get("immutable") == "1" else _to_write(path, keep=True)
+    return name if place == path else "file:" + urllib.parse.quote(os.fsdecode(place).replace(os.sep, "/"), safe="/:") + ("?" + query if query else "")
+
+
 def _connect(database, *args, **kwargs):
-    if isinstance(database, (str, bytes, os.PathLike)) and os.fsdecode(database) not in ("", ":memory:") and not kwargs.get("uri"):
-        database = _to_write(database, keep=True)
+    if isinstance(database, (str, bytes, os.PathLike)) and os.fsdecode(database) not in ("", ":memory:"):
+        database = _by_address(database) if kwargs.get("uri") else _to_write(database, keep=True)
     con = _real["connect"](database, *args, **kwargs)
     if _state["active"]():
         try:
