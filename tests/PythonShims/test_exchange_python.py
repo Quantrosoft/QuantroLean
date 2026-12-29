@@ -2214,6 +2214,16 @@ def gate():
     except m.exceptions.GateApiException as e:
         said = (e.label, e.status, isinstance(e, m.ApiException))
     check("gate_api: an order that never was", said == ("ORDER_NOT_FOUND", 400, True), str(said))
+    a, t, m, client = new([flat, up], False)
+    f = m.FuturesApi(client)
+    f.create_order(m.Order(contract="BTC_USDT", size=1000, price="0", tif="ioc"), settle="usdt")
+    wait = f.create_order(m.Order(contract="BTC_USDT", size=-1000, price="110", tif="gtc"), settle="usdt")
+    said = f.cancel_order(wait.id, settle="usdt", contract="BTC_USDT").finish_as, f.list_orders(settle="usdt", contract="BTC_USDT", status="open"), f.list_futures_positions("usdt")[0].size, hasattr(f.get_futures_account(settle="usdt"), "locked")
+    check("gate_api: names the client has not, and what an answer has not", said == ("cancelled", [], 1000, False), str(said))
+    a = ex.Account([Path(tempfile.mkdtemp())], 0, 86400, 1000.0, True, 1.0)
+    a.available, a.others = {"BTCUSD", "ON", "TSLA", "EURUSD"}, ["EURUSD"]
+    said = [a._find(n) for n in ("ONUSDT", "ON_USDT", "ON", "TSLAUSDT", "BTC_USDT")]
+    check("a coin with the name of a share", said == ["EURUSD", "EURUSD", "ON", "TSLA", "BTCUSD"], str(said))
     a, t, m, client = new([flat, up], True)
     s = m.SpotApi(client)
     o = s.create_order(m.Order(currency_pair="BTC_USDT", type="limit", side="buy", amount="2", price="101"))

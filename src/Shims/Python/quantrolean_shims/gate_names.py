@@ -96,6 +96,12 @@ MODELS = ("Order", "FuturesOrder", "FuturesInitialOrder", "FuturesPriceTrigger",
 APIS = ("FuturesApi", "SpotApi", "WalletApi", "AccountApi", "MarginApi", "DeliveryApi", "UnifiedApi", "EarnApi", "SubAccountApi", "OptionsApi")
 
 
+# [MEANT] names FuturesApi has not, though programs that were never tried call them: what they mean is plain, and it is their rule that is asked for here
+MEANT = {"get_futures_account": "list_futures_accounts", "get_futures_accounts": "list_futures_accounts", "list_futures_positions": "list_positions", "create_order": "create_futures_order", "cancel_order": "cancel_futures_order",
+         "cancel_orders": "cancel_futures_orders", "list_orders": "list_futures_orders", "get_order": "get_futures_order", "list_tickers": "list_futures_tickers", "list_candlesticks": "list_futures_candlesticks",
+         "list_order_book": "list_futures_order_book", "get_futures_position": "get_position"}
+
+
 class OpenApiException(Exception):
     pass
 
@@ -141,6 +147,13 @@ class Thing:
     __hash__ = object.__hash__
 
 
+class Answer(Thing):
+    """what the venue says: a name that is not in it is an AttributeError, as `hasattr(account, "locked")` expects"""
+
+    def __getattr__(self, name):
+        raise AttributeError(f"object has no attribute {name!r}")
+
+
 def plain(value):
     if isinstance(value, Thing):
         return value.to_dict()
@@ -149,7 +162,7 @@ def plain(value):
 
 def shaped(value):
     if isinstance(value, dict):
-        return Thing(**{str(k): shaped(v) for k, v in value.items()})
+        return Answer(**{str(k): shaped(v) for k, v in value.items()})
     return [shaped(v) for v in value] if isinstance(value, list) else value
 
 
@@ -193,6 +206,8 @@ class Api:
 
     def __getattr__(self, name):
         name, whole = (name[:-15], True) if name.endswith("_with_http_info") else (name, False)
+        if isinstance(self, Futures):
+            name = MEANT.get(name, name)
         if name not in CALLS:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
         verb, address, order = CALLS[name]
@@ -204,6 +219,10 @@ class Api:
             if len(a) > len(order):
                 raise TypeError(f"{name}() takes {len(order)} positional arguments but {len(a)} were given")
             body = None
+            if a and isinstance(a[0], Thing) and order[0] != "*":       # [MEANT] create_order(order, settle="usdt")
+                body, a = a[0], a[1:]
+            elif "settle" in k and a and order[0] == "settle":              # cancel_order(order.id, settle="usdt", contract=...)
+                a = (k["settle"], *a)
             for key, v in zip(order, a):
                 if key == "*":
                     body = v
@@ -261,11 +280,15 @@ class Api:
     get_fee = get_trade_fee
 
 
+class Futures(Api):
+    pass
+
+
 def modules(account: ex.Account, ask) -> dict:
     Api.ask = staticmethod(ask)
     m, errors, models, api, rest, conf = (types.ModuleType(n) for n in ("gate_api", "gate_api.exceptions", "gate_api.models", "gate_api.api", "gate_api.rest", "gate_api.configuration"))
     given = {n: type(n, (Thing,), {}) for n in MODELS}
-    apis = {n: type(n, (Api,), {}) for n in APIS}
+    apis = {n: type(n, (Futures if n in ("FuturesApi", "DeliveryApi") else Api,), {}) for n in APIS}
     said = {"OpenApiException": OpenApiException, "ApiException": ApiException, "GateApiException": GateApiException, "ApiTypeError": TypeError, "ApiValueError": ValueError}
     m.__dict__.update(given | apis | said | {"Configuration": Configuration, "ApiClient": ApiClient, "exceptions": errors, "models": models, "api": api, "rest": rest, "configuration": conf, "__version__": "4.98.0"})
     errors.__dict__.update(said)

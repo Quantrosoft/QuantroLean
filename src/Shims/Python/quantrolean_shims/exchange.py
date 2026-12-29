@@ -51,6 +51,7 @@ from .bars import market_name
 
 COINS = ("BTC", "ETH", "SOL", "XRP", "LTC", "BCH", "AVAX", "DOGE", "DOT", "ADA", "LINK", "BNB")
 MONEY = ("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USD", "DAI", "EUR", "GBP", "KRW", "INR", "JPY", "BTC", "ETH", "BNB", "TRY", "BRL", "AUD", "CAD", "CHF")
+LISTED_SHARES = ("AAPL", "AMD", "AMZN", "COIN", "CRCL", "GOOGL", "HOOD", "INTC", "META", "MSFT", "MSTR", "NFLX", "NVDA", "PLTR", "QQQ", "SPY", "TSLA")       # that coin exchanges list too
 OTHER_COINS = {"XBT": "BTC", "XXBT": "BTC", "XETH": "ETH", "WBTC": "BTC", "WETH": "ETH", "XDG": "DOGE"}
 SHUT = 600      # a market without a price for so many seconds is shut
 WEEK, MONTH = 604800, 2592000
@@ -333,6 +334,8 @@ class Account:
         flat = re.sub(r"[^A-Z0-9]", "", up)
         for n in ((base + "USD",) if base in COINS else ()) + (flat, base):
             if n in self.available:
+                if n == base and n.isalpha() and len(n) < 6 and n not in LISTED_SHARES and flat[len(base):] in ("USDT", "USDC", "BUSD", "FDUSD", "TUSD"):       # [SHARE-OR-COIN] ON/USDT is a coin, not the share ON
+                    continue
                 if base in COINS and re.search(r"(BTC|ETH|BNB|SOL)$", flat[len(base):]):       # a coin priced in a coin: only its price in dollars is here
                     self.substituted[name] = n
                 return n
