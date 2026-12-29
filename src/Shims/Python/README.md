@@ -716,6 +716,12 @@ the system, weights decided on a day's close and held from the next open [NEXT-O
 follow the same thing [MARKETS]; what has no candles is left out or, for a system that counts on its columns, given a relative. Open interest and economic series are refused
 [NO-SUCH-SERIES]. Test: `tests/PythonShims/test_quantiacs.py`.
 
+Programs that test their strategy by themselves, without any engine - prices into a pandas table, a column with the position, times the returns, or a loop over the rows with a list of
+trades - run in `run_plain.py`. `plain_tables.py` finds the position in the tables, series and lists of the program and of its functions when they return [ON-RETURN]: a column is the
+position if another one is it times a return, which also says over which bar it was held [CHECKED]; without such a result the names of the columns decide. It is filled at the next open
+[NEXT-OPEN], once for each market in place of the program's own ticker [ONE-MARKET]. Results that gain are tested again on prices that change after one of their orders [CUT-TEST]: what
+knew the bar it traded is held a bar later, what read further ahead is refused. Test: `tests/PythonShims/test_plain.py`.
+
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,
 `generate_signal_series`, `generate_buy_signals`, `apply_strategy`, signal cards, pipelines over many symbols). It is shown closed bars only, from
