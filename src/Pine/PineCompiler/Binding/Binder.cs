@@ -192,6 +192,8 @@ namespace QuantroLean.Pine.Binding
             bool supported = _version is >= 5 and <= 6;
             var analysis = supported ? StateAnalyzer.Analyze(_script, _globalTable, _instances) : null;
             var requests = supported ? RequestFlow.Analyze(_script, _globalTable, _instances, analysis!.Reassigned, _version == 5 && _dynamicRequests) : null;
+            if (analysis is not null && _script.UpgradedFrom is null)
+                ConstantIfs(analysis.Reassigned);
             foreach (var (node, severity, message) in analysis?.Findings ?? Array.Empty<(SyntaxNode, DiagnosticSeverity, string)>())
                 Report(node, severity, message);
             return new BoundScript
@@ -319,6 +321,8 @@ namespace QuantroLean.Pine.Binding
                     _libraries.Add(i.Alias ?? i.Library);
                     return null;
                 case ExpressionStatement e:
+                    if (!valueUsed)
+                        _statementCalls.Add(e.Expression);
                     return BindExpression(e.Expression, valueUsed);
                 case BreakStatement:
                 case ContinueStatement:
@@ -358,6 +362,8 @@ namespace QuantroLean.Pine.Binding
 
         private ExpressionInfo BindDeclaration(VariableDeclaration d)
         {
+            if (d.Type is not null && d.Initializer is IfExpression typed)
+                _typedBools.Add(typed);
             var init = BindExpression(d.Initializer);
             if (d.IsTuple)
             {
@@ -1076,7 +1082,51 @@ namespace QuantroLean.Pine.Binding
             if (i.Else is not null)
                 branches.Add(BindBlock(i.Else, valueUsed));
             _context = saved;
-            return BranchValue(i, condition.Qualifier, branches, valueUsed);
+            var value = BranchValue(i, condition.Qualifier, branches, valueUsed);
+            if ((valueUsed || _returned.Contains(i)) && condition.Qualifier == Qualifier.Const && value.Type.Kind == TypeKind.Bool)
+                _constantIfs.Add((i, _table, !valueUsed, branches[0]?.Qualifier == Qualifier.Const, i.Else is not null && branches[1]?.Qualifier == Qualifier.Const));
+            return value;
+        }
+
+        /// <summary>
+        /// Refuses a bool that an `if` with a constant condition gives and that TradingView does not treat as the bool it is
+        /// (measured, helenananaa/pine-compat-runtime, MIT, docs/evidence, "constant bool" 32 and 34): in v6 `a = if false` with
+        /// `true` below and no else counts as true in `a ? 1 : 0` and is not equal to false, in v5 so does a constant chosen by a
+        /// constant condition (`a = if true` with `false` below), and `p == q` of two of them changes when the script also asks
+        /// `na(p)`. A condition or, in v5, a value that is no constant is not affected, nor is a v5 variable declared as `bool`.
+        /// </summary>
+        private void ConstantIfs(IReadOnlySet<VariableSymbol> reassigned)
+        {
+            foreach (var (i, table, returned, thenConst, elseConst) in _constantIfs)
+            {
+                // a variable that is assigned again is a series on TradingView, whatever it is assigned
+                if (SyntaxWalk.Descendants(i.Condition).Prepend(i.Condition).Any(n => n is NameExpression name && table[name]?.Target is VariableSymbol v && reassigned.Contains(v)))
+                    continue;
+                bool? chosen = ConstantFolder.TryFold(i.Condition, table, _globalTable, reassigned, out object? c) && c is bool b ? b : null;
+                bool refused = _script.VersionOf(i) >= 6 ? i.Else is null && chosen != true
+                    : !_typedBools.Contains(i) && (chosen != false && thenConst || chosen != true && elseConst);
+                if (refused && (!returned || _calledForValue.Contains(table)))
+                    Report(i, DiagnosticSeverity.Unsupported, "a bool chosen by an `if` with a constant condition (TradingView gives it a value that is neither true nor false)");
+            }
+        }
+
+        private readonly List<(IfExpression If, BindingTable Table, bool Returned, bool ThenConst, bool ElseConst)> _constantIfs = new List<(IfExpression, BindingTable, bool, bool, bool)>();
+        private readonly HashSet<IfExpression> _typedBools = new HashSet<IfExpression>(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<IfExpression> _returned = new HashSet<IfExpression>(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The tables of the function instances a call takes the value of. A call that is a statement does not, nor
+        /// does one that ends another function's body (measured: `nested() => fp(false)` gives a plain false).</summary>
+        private readonly HashSet<BindingTable> _calledForValue = new HashSet<BindingTable>(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<Expression> _statementCalls = new HashSet<Expression>(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Notes the `if` whose value a function returns, and those whose value that one takes.</summary>
+        private void NoteReturned(Block? body)
+        {
+            if (body?.Statements.LastOrDefault() is not ExpressionStatement { Expression: IfExpression i })
+                return;
+            _returned.Add(i);
+            NoteReturned(i.Then);
+            NoteReturned(i.Else);
         }
 
         /// <summary>Binds a loop body; `head` is the strongest qualifier of what decides how often it runs. The
@@ -1754,6 +1804,8 @@ namespace QuantroLean.Pine.Binding
             var instance = Instantiate(best, bestParameters!);
             if (instance is null)
                 return Error(c, $"'{name}' calls itself; Pine functions cannot be recursive");
+            if (!_statementCalls.Contains(c))
+                _calledForValue.Add(instance.Table);
             return new ExpressionInfo(instance.Result.Type, instance.Result.Qualifier ?? Qualifier.Series, instance);
         }
 
@@ -1790,6 +1842,7 @@ namespace QuantroLean.Pine.Binding
                 var definition = function.Definition;
                 for (int i = 0; i < definition.Parameters.Count; i++)
                     Declare(definition.Parameters[i].Name, parameters[i].Type, parameters[i].Qualifier ?? Qualifier.Series, SymbolKind.Parameter, DeclarationMode.None, definition.Parameters[i]);
+                NoteReturned(definition.Body);
                 var value = BindBlock(definition.Body, valueUsed: false);
                 instance.Result = value is null ? new QualifiedType(Qualifier.Series, PineType.Void) : value.QualifiedType;
             }

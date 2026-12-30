@@ -174,6 +174,11 @@ Rules the corpora forced, each with its evidence in the code comment:
   same name without hiding it. `cond ? floats : ints` is a collection of floats, `cond ? ints : floats` an error. Both, and
   what `na` does in objects, maps and text, as PyneSys measured on TradingView; `tests/PineRuntime.GateTest/Language.cs`
   checks them.
+- A bool that an `if` with a constant condition gives is refused where TradingView gives it a value that is neither true nor
+  false: in v6 `a = if false` with `true` below and no `else` (there `a ? 1 : 0` is 1 and
+  `a == false` false), in v5 any constant chosen so (there `p == q` of two of them changes when the script also asks `na(p)`), `a = if true` with `false` below included, unless `a` is
+  declared as `bool`. The same for a function that ends in such an `if` and is called with a constant
+  (measured, helenananaa/pine-compat-runtime, "constant bool" 32 and 34; `tests/PineRuntime.GateTest/Language.cs`).
 - The arguments of a built-in are evaluated in the order of its parameters, however the call names them, in v1 to v4 in the
   order of the signature of that time (measured there for `strategy.close_all()` of v4). An argument by position after one by name does not compile. Texts in the place of
   `extend.*` and `alert.freq_*`, undefined points and default sizes of a negative equity stop the script with TradingView's

@@ -33,7 +33,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
     /// [LANGUAGE] What an expression is and which overload a call takes, what na does in objects, maps, text and history
     /// offsets, loops with fractions, the tolerance of the comparisons, and what TradingView does not compile or stops on. The
     /// rules are those PyneSys measured on TradingView (PyneCore t00_pynecore, t01_lib/t05_string, t11_na_semantics,
-    /// t12_dispatch and t30_lowering); the scripts are our own. A script says itself which of its claims is not true.
+    /// t12_dispatch and t30_lowering), for the `if` with a constant condition helenananaa/pine-compat-runtime (MIT, docs/evidence,
+    /// "constant bool" 32, 34 and 35); the scripts are our own. A script says itself which of its claims is not true.
     /// </summary>
     internal static class Language
     {
@@ -267,6 +268,26 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("str.format() of a color", "s = str.format('{0}', color.red)"),
         };
 
+        // A bool from an `if` with a constant condition: what TradingView treats as the bool it is ...
+        private static readonly (string Name, int Version, string Body)[] s_constantIfs =
+        {
+            ("with an else", 6, "a = if false\n    true\nelse\n    false\nis('false', not a and a == false)"),
+            ("true chosen", 6, "a = if true\n    true\nis('true', a and a == true)"),
+            ("declared as bool", 5, "bool a = if true\n    false\nis('false', not a and a == false)"),
+            ("of a value that is no constant", 5, "a = if true\n    bar_index < 0\nis('false', not a and a == false)"),
+            ("returned through a second function", 6, "f(c) =>\n    if c\n        true\ng() => f(false)\nis('false', not g())"),
+        };
+
+        // ... and what it does not: neither true nor false.
+        private static readonly (string Name, int Version, string Body)[] s_constantIfsRefused =
+        {
+            ("without an else", 6, "a = if false\n    true\nx = a ? 1 : 0"),
+            ("of a constant", 5, "a = if true\n    false\nx = a ? 1 : 0"),
+            ("of a constant kept by var", 5, "var a = if true\n    false\nx = a ? 1 : 0"),
+            ("returned by a function called with a constant", 5, "f(c) =>\n    if c\n        true\nx = f(false) ? 1 : 0"),
+            ("returned by a function called with a constant", 6, "f(c) =>\n    if c\n        true\nx = f(false) ? 1 : 0"),
+        };
+
         private const string Object = "type T\n    float v = 3\nT t = na\n";
 
         private static readonly (string Name, string Body)[] s_stops =
@@ -298,6 +319,17 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             }
             string v5 = Result(NumbersAsConditions, bars, 5);
             check("language: v5 takes a number up to 1e-10 from zero as false" + (v5.Length == 0 ? "" : ": " + v5), v5.Length == 0);
+            foreach (var (name, version, body) in s_constantIfs)
+            {
+                string got = Result(body, bars, version);
+                check($"language: a constant if {name}, v{version}" + (got.Length == 0 ? "" : ": " + got), got.Length == 0);
+            }
+            foreach (var (name, version, body) in s_constantIfsRefused)
+            {
+                string got = Result(body, bars, version);
+                bool ok = got.StartsWith(Error, StringComparison.Ordinal) && got.Contains("neither true nor false", StringComparison.Ordinal);
+                check($"language: a constant if {name} is refused, v{version}" + (ok ? "" : ": " + got), ok);
+            }
             foreach (var (name, body) in s_errors)
                 check($"language: {name} does not compile", Result(body, bars).StartsWith(Error, StringComparison.Ordinal));
             foreach (var (name, body) in s_stops)
