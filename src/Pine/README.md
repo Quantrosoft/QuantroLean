@@ -388,18 +388,19 @@ user-defined-type array removes the head, on other element types it is refused; 
 as the array's ends and halt on bounds outside it (an inverted slice with TradingView's RE10044 text); a slice is a view
 of its source over its index range as the user manual describes and its v6 table shows ("Slicing arrays"): its element
 `i` is the source's element `from + i` whatever the source does, its changes are written into the source and an
-insertion or removal widens or narrows the range; a source that ends before the range shows an empty slice in a v6
-script (filled again as the source grows), while a source that ends inside the range, one that ends before it in a v1
-to v5 script, and an insertion into such a slice are refused at the slice's next use (the manuals' error text and
-TradingView's v6 table disagree; not measured); `includes`/`indexof`/`lastindexof` compare with the tolerance (an
-`na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. `ta.bbw` follows the reference of the script's version: in percent from v6 on (the v6
+insertion or removal widens or narrows the range; in a v6 script a source that no longer covers the range
+shows the elements it still has there and fills the slice again as it grows, while such a source in a v1 to v5 script
+(the v5 manual describes an error) and an insertion into such a slice are refused at the slice's next use (not
+measured); `sort` and `sort_indices` take an `na` number as the largest value (last ascending, first descending) and an
+`na` string as `""`, the smallest; `binary_search_leftmost` of a value below every element is 0;
+`includes`/`indexof`/`lastindexof` compare with the tolerance (an `na` or an infinity is never found); `percentrank` and `covariance` follow the measured rules. `ta.bbw` follows the reference of the script's version: in percent from v6 on (the v6
 reference multiplies by 100, the v5 reference does not; PyneCore multiplies), `na` for a zero basis. The casts `int()`,
 `float()`, `bool()` and `string()` take the types of the v6 reference (`int(true)` and `string(42)` are TradingView's
 CE10123, as the pine-tools regression tests probed on TradingView record); a field declared twice in a `type` is
 CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)` outside a place that
 asks for numbers (`array.standardize(array.from(na, na, na))` has three `na` elements, measured), an argument of
-`str.format`), a field given twice to `new()`, a `str.match` pattern .NET cannot parse and a time outside the years 1
-to 9999 are refused (not measured). An argument given twice (by position and by name, or twice by name) with two
+`str.format`), a field given twice to `new()`, and a `str.match` pattern .NET cannot parse are refused
+(not measured). An argument given twice (by position and by name, or twice by name) with two
 different values is refused as well, except in a v5 `strategy()` given an argument twice by name: it takes the last
 value (PyneSys' "Pyne in the Wild" report verified two such strategies trade by trade and bit-exact against TradingView,
 "AI Volume Supertrend - Strategy [presentTrading]" and "Double AI Super Trend Trading - Strategy [PresentTrading]",
@@ -442,7 +443,9 @@ format has ten optional decimals and is exponential from 1e21 on and up to 1e-21
 mask it rounds those digits half up and never signs a zero result (`-0.001` with `#.##` is `0`; `#.0` drops a zero
 integer part, `.5`); `format.mintick` rounds to whole ticks half away from zero, `format.percent` adds two decimals
 and `%`, `format.volume` picks K, M, B or T; an array prints its elements with the same format, a matrix one line per
-row. `str.format` is Java's DecimalFormat: `{0}` and `{0,number}` are `#,##0.###`, ties are decided on the double's
+row. `str.format` and `log.*` read their pattern as Java's MessageFormat (quotes, nested braces, `{1}` written as it is
+without an argument, an error for a placeholder whose number is not plain digits, as `{{0}}`); numbers are Java's
+DecimalFormat: `{0}` and `{0,number}` are `#,##0.###`, ties are decided on the double's
 exact value and go to the even digit (`2.675` with `#.##` is `2.67`), the sign stays on a zero result (`-0`); its
 percent style is DecimalFormat's `#,##0%`, which multiplies by 100 (`1234.5` is `123,450%`, measured), and so an
 unquoted `%` in a pattern multiplies the same way (`#.##%` of `0.125` is `12.5%`); the pattern keeps its leading space
@@ -454,7 +457,8 @@ required and optional decimals or ending in a bare point for `str.tostring`, `%`
 one only in the negative subpattern, `‰`, `¤` or an exponent in a pattern, a negative amount in the currency style, and
 in an array argument of `str.format` an infinite or subnormal float element (TradingView's older Java prints other
 digits for some subnormals) or an `na` int element. Every such case is checked by
-`tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`, step 12).
+`tests/PineCompiler.RunTest/measured/measured.pine` (`docs/TESTING.md`, step 12) or `tests/PineRuntime.GateTest`
+(`Values.cs`, `Dates.cs`).
 
 The emulator applies TradingView's rules, not Lean's fill models: a market order placed on bar N fills at bar N+1's open
 (at bar N's close with `process_orders_on_close`), stop and limit orders are matched on the OHLC path of the bar (not on

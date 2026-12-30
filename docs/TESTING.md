@@ -330,7 +330,7 @@ which trades the exits and closes take, in which order and at which price (`Fill
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 265 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 30.12.2026 (exit code 0): 334 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

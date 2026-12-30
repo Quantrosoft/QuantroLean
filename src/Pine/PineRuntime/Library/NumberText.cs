@@ -442,7 +442,8 @@ namespace QuantroLean.Pine.Runtime
                 string fraction = dot < 0 ? "" : number.Substring(dot + 1);
                 if (fraction.Contains('.') || fraction.Contains(','))
                     throw new PineNotSupportedException(Bad("a malformed digit pattern"));
-                if (integer.Replace(",", "").Length == 0)
+                bool noInteger = integer.Replace(",", "").Length == 0;
+                if (noInteger && (chart || fraction.Length == 0))
                     throw new PineNotSupportedException(Bad("no integer digit"));
                 bool zeroSeen = false;
                 foreach (char ch in integer)
@@ -462,6 +463,10 @@ namespace QuantroLean.Pine.Runtime
                 }
                 MinInteger = integer.Count(c => c == '0');
                 MinFraction = fraction.Count(c => c == '0');
+                // Java's DecimalFormat reads ".##" as ".0#": it writes one digit at least (PyneCore t05_string test_014,
+                // measured on TradingView: str.format("{0,number,'#'.##}", 1.234) is "#1.23").
+                if (noInteger && MinFraction == 0)
+                    MinFraction = 1;
                 MaxFraction = fraction.Length;
                 if (chart && MinFraction > 0 && MinFraction < MaxFraction)
                     throw new PineNotSupportedException(Bad("a fraction of required and optional digits, not measured"));

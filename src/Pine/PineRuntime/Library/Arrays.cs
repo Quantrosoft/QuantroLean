@@ -314,7 +314,8 @@ namespace QuantroLean.Pine.Runtime
         }
 
         // The documented contract: the index of the value if found, else of the next smaller element on the left
-        // (leftmost) or the next larger on the right (rightmost).
+        // (leftmost) or the next larger on the right (rightmost). A value below every element gives 0 on the left, not -1,
+        // one above every element the size on the right (PyneCore t06_array test_014, measured on TradingView).
         public static double array_binary_search_leftmost(PineArray<double> id, double val)
         {
             var a = Need(id, "array.binary_search_leftmost").Items;
@@ -327,7 +328,7 @@ namespace QuantroLean.Pine.Runtime
                 else
                     hi = mid;
             }
-            return lo < a.Count && a[lo] == val ? lo : lo - 1;
+            return lo < a.Count && a[lo] == val ? lo : Math.Max(lo - 1, 0);
         }
 
         public static double array_binary_search_rightmost(PineArray<double> id, double val)
@@ -398,8 +399,9 @@ namespace QuantroLean.Pine.Runtime
                     return double.IsNaN(y) ? 0 : 1;
                 return double.IsNaN(y) ? -1 : x.CompareTo(y);
             }
-            if (a is string s || b is string)
-                return string.CompareOrdinal(a as string, b as string);
+            // the na string (null) is "", which comes before every other string
+            if (typeof(T) == typeof(string))
+                return string.CompareOrdinal(a as string ?? "", b as string ?? "");
             return Comparer<T>.Default.Compare(a, b);
         }
 
@@ -442,8 +444,9 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>The positions of the values in sorted order: ascending by <see cref="Compare{T}"/> (na last for
-        /// numbers, first for strings), or descending with every na last; values that compare equal keep their order
-        /// (a stable sort). One index sort with the position as the last key: the same order as LINQ's stable
+        /// numbers, first for strings), or the other way round: na first for numbers, last for strings (PyneCore t06_array
+        /// test_011 and test_018, measured on TradingView; the user manual says the same of numbers); values that compare
+        /// equal keep their order (a stable sort). One index sort with the position as the last key: the same order as LINQ's stable
         /// OrderBy / ThenByDescending, about thirty times faster on 10,000 elements (an array sorted on every bar of a
         /// published script took 22 ms per bar). An array that is almost in order (sorted on the bar before, one value
         /// set since, as that script does) is put in order by insertion, a few comparisons per element; past a budget
@@ -454,13 +457,10 @@ namespace QuantroLean.Pine.Runtime
             var positions = new int[values.Length];
             for (int i = 0; i < positions.Length; i++)
                 positions[i] = i;
-            static bool IsNa(T x) => x is double d && double.IsNaN(d);
             Comparison<int> by = descending
                 ? (i, j) =>
                 {
-                    int c = IsNa(values[i]).CompareTo(IsNa(values[j]));
-                    if (c == 0)
-                        c = Compare(values[j], values[i]);
+                    int c = Compare(values[j], values[i]);
                     return c != 0 ? c : laterFirst ? j.CompareTo(i) : i.CompareTo(j);
                 }
                 : (i, j) =>
@@ -723,7 +723,7 @@ namespace QuantroLean.Pine.Runtime
         public static bool array_every(PineArray<PineBool> id) => Need(id, "array.every").Items.Count > 0 && id.Items.All(x => x);
 
         public static string array_join<T>(PineArray<T> id, string separator = ",") =>
-            string.Join(separator, Need(id, "array.join").Items.Select(x => x is double d ? FormatNumber(d, null) : FormatValue(x)));
+            string.Join(separator, Need(id, "array.join").Items.Select(x => x is double d ? FormatNumber(d, null) : FormatElement(x)));
 
         // ---- map ----
 
@@ -732,11 +732,15 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineMap<TKey, TValue> map_new<TKey, TValue>() where TKey : notnull => new();
 
+        // The na string is "" as a key too (PyneCore t05_string test_020, measured on TradingView).
+        private static TKey Key<TKey>(TKey key) => key is null && typeof(TKey) == typeof(string) ? (TKey)(object)"" : key;
+
         public static TValue map_get<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull =>
-            key is not null && NeedMap(id, "map.get").Items.TryGetValue(key, out var v) ? v : Na<TValue>.Value;
+            Key(key) is { } k && NeedMap(id, "map.get").Items.TryGetValue(k, out var v) ? v : Na<TValue>.Value;
 
         public static TValue map_put<TKey, TValue>(PineMap<TKey, TValue> id, TKey key, TValue value) where TKey : notnull
         {
+            key = Key(key);
             if (key is null)
                 throw new PineRuntimeException("In 'map.put()' function. The key cannot be na.");
             var items = NeedMap(id, "map.put").Items;
@@ -748,11 +752,12 @@ namespace QuantroLean.Pine.Runtime
         }
 
         public static bool map_contains<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull =>
-            key is not null && NeedMap(id, "map.contains").Items.ContainsKey(key);
+            Key(key) is { } k && NeedMap(id, "map.contains").Items.ContainsKey(k);
 
         public static TValue map_remove<TKey, TValue>(PineMap<TKey, TValue> id, TKey key) where TKey : notnull
         {
             var items = NeedMap(id, "map.remove").Items;
+            key = Key(key);
             if (key is null || !items.TryGetValue(key, out var v))
                 return Na<TValue>.Value;
             items.Remove(key);

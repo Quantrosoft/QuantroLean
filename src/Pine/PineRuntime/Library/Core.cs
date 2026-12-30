@@ -148,6 +148,9 @@ namespace QuantroLean.Pine.Runtime
             _ => x.ToString() ?? "",
         };
 
+        /// <summary>An element of an array as a text: an na string is "" (see na(string)).</summary>
+        internal static string FormatElement<T>(T x) => x is null && typeof(T) == typeof(string) ? "" : FormatValue(x);
+
         /// <summary>A number as str.tostring() writes it with a format (see <see cref="NumberText.ToString"/>); the na
         /// string as the format is no format.</summary>
         public static string FormatNumber(double x, string? format, double mintick = double.NaN) =>
@@ -459,7 +462,7 @@ namespace QuantroLean.Pine.Runtime
 
         // An element of an array or matrix: an na string element prints as the na string "" (see na(string)).
         private static string Element<T>(PineContext C, T x, string? format) =>
-            x is double d ? FormatNumber(d, format, C.syminfo_mintick) : x is null && typeof(T) == typeof(string) ? "" : FormatValue(x);
+            x is double d ? FormatNumber(d, format, C.syminfo_mintick) : FormatElement(x);
         public static string str_tostring(PineContext C, object? value, string? format = null) => value is double d ? FormatNumber(d, format, C.syminfo_mintick) : FormatValue(value);
 
         // The str.* functions read the na string as "" (see na(string)), as PyneCore lib/string.py does with its
@@ -595,7 +598,10 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>str.format(): the placeholders {N}, {N,number}, {N,number,pattern|integer|percent|currency} and
         /// {N,date|time,pattern}; '' is a quote, text in quotes is literal (Java MessageFormat's syntax, as the
         /// reference describes). A placeholder that is not closed stops the script, and so does a number format for something
-        /// that is not a number (measured on TradingView, Tealstreet/tealscript-oracle, v6, log.*() too).</summary>
+        /// that is not a number (measured on TradingView, Tealstreet/tealscript-oracle, v6, log.*() too). So does a
+        /// placeholder whose N is not a plain number ("{{0}}", "{0 ,number}"); an N without an argument is written as "{N}", a
+        /// quote that is not closed quotes the rest, and '}' outside a placeholder is a text (PyneCore t05_string test_014,
+        /// measured on TradingView).</summary>
         public static string str_format(PineContext C, string? formatString, params object?[] args)
         {
             // An na pattern is the na string "" (PyneCore lib/string.py, measured on TradingView: the Technical Ratings
@@ -622,16 +628,16 @@ namespace QuantroLean.Pine.Runtime
                 }
                 if (ch == '{' && !quoted)
                 {
-                    int close = formatString.IndexOf('}', i);
-                    if (close < 0)
-                        throw new PineRuntimeException("Unmatched braces in the pattern.");
+                    int close = ClosingBrace(formatString, i);
                     // The style stays as written: MessageFormat drops only the spaces before the type, so a DecimalFormat
                     // pattern keeps a leading space (PyneCore lib/string.py format, as Java's applyPattern).
                     var parts = formatString.Substring(i + 1, close - i - 1).Split(',', 3);
-                    if (int.TryParse(parts[0].Trim(), out int n) && n >= 0 && n < args.Length)
-                        sb.Append(FormatArgument(C, args[n], parts.Length > 1 ? parts[1].Trim() : null, parts.Length > 2 ? parts[2] : null));
+                    if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int n))
+                        throw new PineRuntimeException($"can't parse argument number: {parts[0]}");
+                    if (n < args.Length)
+                        sb.Append(FormatArgument(C, args[n], parts.Length > 1 && parts[1].Trim() is { Length: > 0 } type ? type : null, parts.Length > 2 ? parts[2] : null));
                     else
-                        sb.Append(formatString, i, close - i + 1);
+                        sb.Append('{').Append(n).Append('}');
                     i = close + 1;
                     continue;
                 }
@@ -641,6 +647,24 @@ namespace QuantroLean.Pine.Runtime
             return sb.ToString();
         }
 
+        // The '}' that closes the placeholder opened at `open`: braces inside it nest, quoted ones do not count.
+        private static int ClosingBrace(string pattern, int open)
+        {
+            int depth = 0;
+            bool quoted = false;
+            for (int i = open; i < pattern.Length; i++)
+            {
+                if (pattern[i] == '\'')
+                    quoted = !quoted;
+                else if (!quoted && pattern[i] == '{')
+                    depth++;
+                else if (!quoted && pattern[i] == '}' && --depth == 0)
+                    return i;
+            }
+            throw new PineRuntimeException("Unmatched braces in the pattern.");
+        }
+
+        // An na string comes as "" (the generated code), so null is another na.
         private static string FormatArgument(PineContext C, object? value, string? type, string? style)
         {
             // Numbers are Java's DecimalFormat (NumberText.Format): {N} and {N,number} with MessageFormat's '#,##0.###',
@@ -680,6 +704,8 @@ namespace QuantroLean.Pine.Runtime
                     ? throw new PineNotSupportedException("str.format() of an array<int> with an na element (its text is not measured)")
                     : ((long)v).ToString(CultureInfo.InvariantCulture))) + "]";
             }
+            if (value is PineArray<string?> strings)
+                return "[" + string.Join(", ", strings.Items.Select(FormatElement)) + "]";
             if (value is System.Collections.IEnumerable e && value is not string)
                 return "[" + string.Join(", ", e.Cast<object?>().Select(x => x is double dx ? NumberText.JavaDouble(dx) : FormatValue(x))) + "]";
             return FormatValue(value);

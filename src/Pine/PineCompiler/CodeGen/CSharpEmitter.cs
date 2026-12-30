@@ -1447,6 +1447,14 @@ namespace QuantroLean.Pine.CodeGen
             return c.Text;
         }
 
+        // An argument that str.format() or log.*() prints by its type, which the value does not show at run time: an element
+        // of an array<int> as an integer and one of an array<float> as Java's Double.toString (1.0) (PyneCore t05_string
+        // test_018, measured), both doubles, so an array<int> is marked; an na string, null like other nas, as "".
+        private string FormatArgument(Code x, PineType to) =>
+            x.Type.Kind == TypeKind.Array && x.Type.Arguments.Count == 1 && x.Type.Arguments[0].Kind == TypeKind.Int ? $"P.IntElements({Conv(x, to)})"
+            : x.Type.Kind == TypeKind.String ? $"(({Conv(x, to)}) ?? \"\")"
+            : Conv(x, to);
+
         // --- calls --------------------------------------------------------------------------------------------------
 
         private Code Call(CallExpression call, ExpressionInfo? info, Body b)
@@ -1734,6 +1742,7 @@ namespace QuantroLean.Pine.CodeGen
             if (site is { Evaluated: true } && state is not null)
                 _evaluators.Add($"if (C.Evaluates({site.Number})) C.Record({state}, __req{site.Number}());");
             var variadic = new List<string>();
+            bool formats = f.Name is "str.format" or "log.info" or "log.warning" or "log.error";
             for (int i = 0; i < parameters.Count; i++)
             {
                 if (sortField is not null && parameters[i].Name == "sort_field")
@@ -1743,19 +1752,13 @@ namespace QuantroLean.Pine.CodeGen
                 var expected = sortField is not null && parameters[i].Name == "val" ? sortField.Type : Substitute(parameters[i].Type.Type, bindings);
                 if (parameters[i].Variadic)
                 {
-                    // str.format() prints an element of an array<int> as an integer and one of an array<float> as Java's
-                    // Double.toString (1.0) by the argument's type (PyneCore t05_string test_018, measured); both are
-                    // doubles at run time, so an array<int> is marked.
-                    variadic.AddRange(list.Select(x => f.Name == "str.format" && x.Code.Type.Kind == TypeKind.Array
-                        && x.Code.Type.Arguments.Count == 1 && x.Code.Type.Arguments[0].Kind == TypeKind.Int
-                            ? $"P.IntElements({Conv(x.Code, expected)})"
-                            : Conv(x.Code, expected)));
+                    variadic.AddRange(list.Select(x => formats ? FormatArgument(x.Code, expected) : Conv(x.Code, expected)));
                     continue;
                 }
                 // array.some() and array.every() read an array of numbers as conditions (Library/Arrays.cs).
                 bool conditions = f.Name is "array.some" or "array.every" && list[0].Code.Type is { Kind: TypeKind.Array } numbers
                     && numbers.Arguments[0].IsNumeric;
-                parts.Add($"@{parameters[i].Name}: {(conditions ? list[0].Code.Text : Conv(list[0].Code, expected))}");
+                parts.Add($"@{parameters[i].Name}: {(conditions ? list[0].Code.Text : formats && i > 0 ? FormatArgument(list[0].Code, expected) : Conv(list[0].Code, expected))}");
             }
             parts.AddRange(variadic);
             if (site is not null)

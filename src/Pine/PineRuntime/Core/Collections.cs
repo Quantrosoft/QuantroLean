@@ -84,13 +84,12 @@ namespace QuantroLean.Pine.Runtime
     /// source holds in the range whatever changes the source; an element the slice changes is changed in the source, and
     /// one it inserts or removes is inserted into or removed from the source, widening or narrowing the range ("The
     /// maximum index range covered by a slice changes only if the script explicitly inserts new elements into the slice
-    /// or removes existing ones"). A source that ends before the range shows an empty slice in a v6 script, which fills
-    /// again as the source grows (rows 3 and 4 of the table). Refused when the slice is used: a source that ends inside
-    /// the range (the error section of both manuals describes "Slice is out of bounds of the parent array" for it, while
-    /// the v6 table shows that the source ending before the range is no error, so the text is not taken as measured), a
-    /// source that ends before the range in a v1 to v5 script (the v5 manual describes that error, the v6 table an empty
-    /// slice; which one v5 has is not measured), and a slice that inserts or removes elements while its source holds
-    /// fewer elements than its range.</summary>
+    /// or removes existing ones"). In a v6 script a source that ends inside or before the range shows the elements it still
+    /// has there, none at last, and the slice fills again as the source grows (rows 3 and 4 of the table; PyneCore
+    /// t06_array test_013, measured on TradingView). Refused when the slice is used: such a source in a v1 to v5 script (the
+    /// v5 manual describes the error "Slice is out of bounds of the parent array" for it, which v6 does not have; not
+    /// measured for v5), and a slice that inserts or removes elements while its source holds fewer elements than its
+    /// range.</summary>
     public sealed class PineArray<T> : IEnumerable<T>, IPineCollection
     {
         private static readonly bool s_references = PineStateSnapshot.MayHoldReferences(typeof(T));
@@ -165,10 +164,8 @@ namespace QuantroLean.Pine.Runtime
             if (_source.Writes == _sourceWrites)
                 return;
             int shown = Math.Max(0, Math.Min(_to, source.Count) - _from);
-            if (shown > 0 && shown < _to - _from)
-                throw new PineNotSupportedException("array.slice(): the source array ends inside the slice's range (both manuals describe the error 'Slice is out of bounds of the parent array' for it, which TradingView's v6 table contradicts for a source ending before the range; not measured)");
-            if (shown == 0 && _version < 6)
-                throw new PineNotSupportedException($"array.slice() in a v{_version} script: the source array ends before the slice's range (the v5 manual describes a runtime error, TradingView's v6 table an empty slice; not measured for v{_version})");
+            if (shown < _to - _from && _version < 6)
+                throw new PineNotSupportedException($"array.slice() in a v{_version} script: the source array no longer covers the slice's range (the v5 manual describes a runtime error, in v6 the slice shrinks; not measured for v{_version})");
             _items.Clear();
             if (shown > 0)
                 _items.AddRange(source.GetRange(_from, shown));
