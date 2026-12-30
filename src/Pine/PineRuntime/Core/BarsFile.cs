@@ -34,9 +34,10 @@ namespace QuantroLean.Pine.Runtime
     /// A bars file of a run: the CSV that <see cref="PineBars.LoadCsv"/> reads and the JSON next to it,
     /// <c>&lt;csv&gt;.json</c>, that names the symbol of the bars (<c>prefix</c>, <c>ticker</c>, <c>root</c>, <c>aliases</c>,
     /// <c>type</c>, <c>currency</c>, <c>basecurrency</c>, <c>description</c>, <c>timezone</c>, <c>session</c>,
-    /// <c>session_hours</c>, <c>early_closes</c>, <c>mintick</c>, <c>pointvalue</c>, <c>mincontract</c>), their
+    /// <c>session_hours</c>, <c>early_closes</c>, <c>holidays</c>, <c>mintick</c>, <c>pointvalue</c>, <c>mincontract</c>), their
     /// <c>timeframe</c> and their <c>source</c> ("TradingView" for bars taken out of TradingView). <c>early_closes</c>
-    /// names the days that end early, as <c>{"2024-12-24": "1300"}</c>. A key that is missing takes the default of
+    /// names the days that end early, as <c>{"2024-12-24": "1300"}</c>; <c>holidays</c> false says that the feed's days, weeks
+    /// and months count an exchange's holidays like any other weekday, as a CFD broker's do. A key that is missing takes the default of
     /// <see cref="PineSymbol"/>'s field; <c>ticker</c> is required.
     /// </summary>
     public static class PineBarsFile
@@ -74,6 +75,7 @@ namespace QuantroLean.Pine.Runtime
                         d => DateTime.ParseExact(d.Name, "yyyy-MM-dd", CultureInfo.InvariantCulture),
                         d => (int)DateTime.ParseExact(d.Value.GetString()!, "HHmm", CultureInfo.InvariantCulture).TimeOfDay.TotalMinutes)
                     : defaults.EarlyCloses,
+                Holidays = r.TryGetProperty("holidays", out var holidays) ? holidays.GetBoolean() : defaults.Holidays,
                 MinTick = D("mintick", defaults.MinTick),
                 PointValue = D("pointvalue", defaults.PointValue),
                 MinContract = D("mincontract", defaults.MinContract),

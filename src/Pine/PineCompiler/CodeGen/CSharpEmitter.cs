@@ -1791,6 +1791,9 @@ namespace QuantroLean.Pine.CodeGen
             // ta.linreg keeps its window otherwise when the length is a series, whatever its values (Library/Ta.cs).
             if (name == "ta_linreg" && assigned[1] is { } length && b.Table[length[0].Value]?.Qualifier == Qualifier.Series)
                 name += "_series";
+            // bool() of a constant is exact, that of a series has the tolerance of the comparisons (Op.Bool).
+            if (name == "bool" && assigned[0]![0].Code.Type.IsNumeric && b.Table[assigned[0]![0].Value]?.Qualifier == Qualifier.Const)
+                parts[0] = $"Op.NotZero({parts[0]})";
             if (_naBools && name == "array_new_bool" || ThreeBools && (name is "ta_crossover" or "ta_crossunder" or "ta_cross"
                 || name == "bool" && assigned[0]![0].Code.Type.IsNumeric))
                 name += "_na";

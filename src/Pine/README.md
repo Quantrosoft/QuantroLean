@@ -170,7 +170,10 @@ Rules the corpora forced, each with its evidence in the code comment:
   type-check).
 - Overloads of a user function: the one that takes the arguments with the fewest conversions wins (an int taken as a
   float costs 1, a number taken as a bool in v5 costs 2, a qualifier below the declared one costs the distance), the
-  latest declared on a tie; a user function overloads a built-in of the same name without hiding it.
+  latest declared on a tie, the first declared when an argument is a bare `na`; a user function overloads a built-in of the
+  same name without hiding it. `cond ? floats : ints` is a collection of floats, `cond ? ints : floats` an error. Both, and
+  what `na` does in objects, maps and text, as PyneSys measured on TradingView; `tests/PineRuntime.GateTest/Language.cs`
+  checks them.
 - A reassignment raises a variable's qualifier to that of the value and of the conditions it depends on (enclosing
   `if`, `switch` and loop heads) from that point on; a `var` / `varip` variable from its declaration on, a variable
   reassigned in a loop from the start of the loop body. The script is bound again until no qualifier rises.
@@ -311,7 +314,8 @@ symbols of an exchange, whose holidays a run does not know), drawings (`line`, `
 `table`, `polyline`, `linefill`) kept as data, `log.*`, `runtime.error`, and the strategy namespace: the broker emulator.
 Numbers compare with TradingView's absolute tolerance of 1e-10, as PyneSys measured (PyneCore `core/pine_compare.py`):
 values closer than that are equal (`0.1 + 0.2 == 0.3`), the boundary counts as equal, ints stay exact
-(`G.Lt`/`Le`/`Gt`/`Ge`/`Eq`/`Ne` in `PineRuntime/Core/Generated.cs`). In v6 a comparison with `na` is false. In v1-v5 it is
+(`G.Lt`/`Le`/`Gt`/`Ge`/`Eq`/`Ne` in `PineRuntime/Core/Generated.cs`); `bool()` of a number that is no constant
+and a number as a condition (v1-v5) are false up to that distance from zero. In v6 a comparison with `na` is false. In v1-v5 it is
 `na`, as is a bool compared with an `na` bool, a cross with an `na` source, `bool(na)`, an `if` without a value and the
 history before the first bar, while conditions, `and`, `or` and `not` take `na` as false and never return it (read off
 TradingView's chart exports, `tests/PineCompiler.RunTest/measured/exports_v5.pine`). Only a script that compares bools,
@@ -446,8 +450,8 @@ by the author of pine-compat-runtime, `docs/evidence/strategy-library-20261010`;
 - A bar of a higher timeframe is one of the symbol's schedule, not of the run's bars: a day opens and closes with the
   symbol's session, on the day the clocks change after 23 or 25 hours; 4-hour bars count from the day's open by the time that
   passed and end with the day. A week or a month opens with its first weekday (a cryptocurrency's with its first day), bar or
-  no bar; on a symbol of an exchange (every feed but CAPITALCOM, currency pairs, CFDs and cryptocurrencies) with its first day
-  that has a bar. It closes on an intraday chart when the next one opens (EURUSD: Sunday 17:00), on a chart of days, weeks or
+  no bar; on a symbol of an exchange (every feed but CAPITALCOM, currency pairs, CFDs and cryptocurrencies, and those whose
+  sidecar says `"holidays": false`) with its first day that has a bar. It closes on an intraday chart when the next one opens (EURUSD: Sunday 17:00), on a chart of days, weeks or
   months with its last session (Friday 17:00; a cryptocurrency's week on Sunday). `time_close` of a timeframe below the
   chart's is that bar's close (`"1"` on a 5-minute chart: one minute after the open), and on a chart of days, weeks or months
   any intraday timeframe answers for the first day of the chart bar.
@@ -798,7 +802,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
 | `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bar CSV; groups the findings per class; exit code 0 = no generator fault and no crash |
-| `tests/PineRuntime.GateTest` | checks the broker emulator's sizing and margin rules, exits and fills against what PyneSys measured on TradingView, `time()` and `time_close()` with sessions and offsets against values measured there, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
+| `tests/PineRuntime.GateTest` | checks the broker emulator's sizing and margin rules, exits and fills and the rules of the language against what PyneSys measured on TradingView, `time()` and `time_close()` with sessions and offsets against values measured there, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
 
 ## Status
 

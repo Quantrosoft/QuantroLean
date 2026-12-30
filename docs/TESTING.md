@@ -306,7 +306,8 @@ Chart exports of TradingView ("Export chart data": the bars and one column per p
 `<bars>` does. Every script runs on the bars of its own export; plots and columns pair by title, and a relative
 difference above 1e-9 (`--tolerance <x>`, 0 for the same bits) puts the script into the class `differs` with the first
 differing bar; `--differences <csv>` lists every differing column with its first and last differing bar. A symbol with days
-that end early names them in the sidecar (`"early_closes": {"2024-12-24": "1300"}`). The last bar of an export
+that end early names them in the sidecar (`"early_closes": {"2024-12-24": "1300"}`), a broker's CFD on an index, a share or a
+metal says there that its feed knows no holidays (`"holidays": false`; CAPITALCOM's need not). The last bar of an export
 is left out (it can have been open), and so is a cell that holds `?`: rows with the time, flat prices and `?` in every
 plot column, put before an export that does not begin with the chart's first bar, give `bar_index` the chart's count. The
 values a script builds up from the bars before such an export cannot be shown, and an export without the volume column
@@ -324,7 +325,8 @@ of hours that asks for the day with `lookahead_on`: the day's prices, volume, av
 counted by hand from the hours before, and `close[1]`, `lookahead_off` and the chart's own timeframe as without the switch.
 Last, 33 short scripts that TradingView stops with a runtime error, or that lie just inside such a limit: each must stop on
 the same bar with TradingView's text, or run to the end (`Stops.cs`), 16 on what the history of an array, a matrix, a map and
-an object gives (`History.cs`), and 58 short strategies on bars of our own that check
+an object gives (`History.cs`), 37 on the types of expressions, the choice of an overload, `na` in objects, maps and text,
+loops and comparisons (`Language.cs`), and 58 short strategies on bars of our own that check
 which trades the exits and closes take, in which order and at which price (`Fills.cs`). `Sessions.cs` holds 231 calls of
 `time()` and `time_close()` with the open and the close TradingView gave them (sessions, offsets, holidays, the turn of the year, the
 nights the clocks change), and compares two years of hourly bars with a chart of each bar alone:
@@ -332,7 +334,7 @@ nights the clocks change), and compares two years of hourly bars with a chart of
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 478 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 30.12.2026 (exit code 0): 516 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

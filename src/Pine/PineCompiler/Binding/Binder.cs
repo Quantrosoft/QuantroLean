@@ -1018,6 +1018,11 @@ namespace QuantroLean.Pine.Binding
             var whenTrue = BindExpression(c.WhenTrue);
             var whenFalse = BindExpression(c.WhenFalse);
             var type = CommonType(whenTrue.Type, whenFalse.Type);
+            // `cond ? floats : ints` is the float collection, `cond ? ints : floats` an error (measured on TradingView by
+            // PyneSys, PyneCore t40_type_inference test_117).
+            if (IsCollection(whenTrue.Type) && whenTrue.Type.Kind == whenFalse.Type.Kind
+                && whenTrue.Type.Arguments.Zip(whenFalse.Type.Arguments).Any(p => p.First.Kind == TypeKind.Int && p.Second.Kind == TypeKind.Float))
+                type = null;
             if (type is null)
                 return Error(c, $"the branches of ?: have different types, {whenTrue.Type} and {whenFalse.Type}");
             return new ExpressionInfo(type, Max(condition.Qualifier, Max(whenTrue.Qualifier, whenFalse.Qualifier)));
@@ -1661,7 +1666,8 @@ namespace QuantroLean.Pine.Binding
         // --- user function calls ---------------------------------------------------------------------------------
 
         /// <summary>Calls the candidate that takes the arguments with the fewest conversions (the latest declared
-        /// on a tie); when none does, reports it (or, with `report: false`, returns null for the caller to try
+        /// on a tie, but the first declared when an argument is a bare `na`: PyneSys measured on TradingView that `f(na)`
+        /// answers from whichever of `f(float)` and `f(int)` comes first, PyneCore t12_dispatch test_073); when none does, reports it (or, with `report: false`, returns null for the caller to try
         /// something else). A published library overloads `history(int src, ...)`, `history(float src, ...)` and
         /// `history(bool src, ...)` and calls it with `volume`: the float overload, not the bool one v5 would also
         /// accept.</summary>
@@ -1730,7 +1736,8 @@ namespace QuantroLean.Pine.Binding
                     var type = declared ?? (value.Type.Kind == TypeKind.Na ? PineType.Any : value.Type);
                     instanceParameters.Add(new QualifiedType(written ?? value.Qualifier, type));
                 }
-                if (!ok || cost >= bestCost)
+                // The candidates come latest declared first.
+                if (!ok || cost > bestCost || cost == bestCost && !args.Any(a => a.Info.Type.Kind == TypeKind.Na))
                     continue;
                 best = function;
                 bestParameters = instanceParameters;

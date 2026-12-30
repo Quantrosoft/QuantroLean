@@ -344,6 +344,14 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             check("time: refused where TradingView's answer is not measured (a holiday to step over, 2D of a session)",
                 Refuses("AAPL", "60", mlk, "D", steps: 2) && !Refuses("AAPL", "60", mlk, "60", steps: 1)
                 && Refuses("AAPL", "60", hours, "2D") && Refuses("BTCUSDT", "30", "2025-06-10 12:00", "2D", "0930-1600"));
+            bool likeCapital = Refuses("INDEX.CFD", "60", mlk, "2D");
+            foreach (string tf in new[] { "2D", "3D", "W", "M" })
+                foreach (int steps in new[] { 0, 1, 2 })
+                {
+                    var c = new Case("", "60", mlk, tf, "", "", null, null, 0, steps);
+                    likeCapital &= Call(Chart("INDEX.CFD, no holidays", "60", mlk), c, P.time) == Call(Chart("GOLD", "60", mlk), c, P.time);
+                }
+            check("time: a feed whose sidecar says it knows no holidays counts its days like CAPITALCOM's", likeCapital);
             bool Halts(string tf, string? session = null, int back = 0)
             {
                 try
@@ -413,6 +421,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 "EURUSD" => new PineSymbol { Prefix = "CAPITALCOM", Ticker = "EURUSD", Type = "forex", Timezone = NY, SessionHours = "1700-1700" },
                 "BTCUSD" => new PineSymbol { Prefix = "CAPITALCOM", Ticker = "BTCUSD", Type = "crypto", Timezone = NY, SessionHours = "1700-1700" },
                 "GOLD" => new PineSymbol { Prefix = "CAPITALCOM", Ticker = "GOLD", Type = "commodity", Timezone = NY, SessionHours = "1800-1700" },
+                "INDEX.CFD" => new PineSymbol { Prefix = "BROKER", Ticker = "INDEX", Type = "index", Timezone = NY, SessionHours = "1800-1700" },
+                "INDEX.CFD, no holidays" => new PineSymbol { Prefix = "BROKER", Ticker = "INDEX", Type = "index", Timezone = NY, SessionHours = "1800-1700", Holidays = false },
                 "AAPL.CFD" => new PineSymbol { Prefix = "CAPITALCOM", Ticker = "AAPL", Type = "stock", Timezone = NY, SessionHours = "0930-1600" },
                 "AAPL" => new PineSymbol { Prefix = "NASDAQ", Ticker = "AAPL", Type = "stock", Timezone = NY, SessionHours = "0930-1600" },
                 "BTCUSDT" => new PineSymbol { Prefix = "BINANCE", Ticker = "BTCUSDT", Type = "crypto", Timezone = "Etc/UTC", SessionHours = "24x7" },

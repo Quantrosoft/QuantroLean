@@ -85,9 +85,9 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Whether the symbol is an exchange's own: a week or a month whose first days are holidays opens there on the
         /// first day with a bar (AMEX:SPY 5m, NASDAQ:AAPL 60m, 2015-2026, every bar), on a currency pair or a CFD on its first
         /// scheduled day. The feed decides, not the type: CAPITALCOM's shares, indices and metals know no holidays
-        /// either.</summary>
+        /// either. Of another broker's the bars file can say it (<see cref="PineSymbol.Holidays"/>).</summary>
         internal static bool HasHolidays(PineSymbol symbol) =>
-            !EveryDay(symbol) && symbol.Type is not ("forex" or "cfd") && symbol.Prefix != "CAPITALCOM";
+            symbol.Holidays ?? (!EveryDay(symbol) && symbol.Type is not ("forex" or "cfd") && symbol.Prefix != "CAPITALCOM");
 
         internal static bool Opens(PineSymbol symbol, DateTime date) => EveryDay(symbol) || date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
 

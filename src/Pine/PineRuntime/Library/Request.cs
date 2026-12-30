@@ -502,7 +502,7 @@ namespace QuantroLean.Pine.Runtime
 
         private static bool Names(PineSymbol symbol, string sym) =>
             sym.Length == 0 || sym == symbol.TickerId || sym == symbol.Ticker
-            || (symbol.Prefix.Length == 0 && syminfo_ticker(sym) == symbol.Ticker);
+            || (symbol.Prefix.Length == 0 && sym.EndsWith(":" + symbol.Ticker, StringComparison.Ordinal));
 
         // The other request.* functions need data a run of exported chart bars does not have (TradingView fills
         // them from its own fundamental, corporate-action and economic databases).

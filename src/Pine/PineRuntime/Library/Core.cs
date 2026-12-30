@@ -50,8 +50,14 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>`%`: the remainder with the sign of the dividend (C's fmod), na for na operands.</summary>
         public static double Mod(double a, double b) => a % b;
 
-        /// <summary>A number used as a condition (Pine v5 and earlier): true when not zero and not na.</summary>
-        public static bool Bool(double x) => !double.IsNaN(x) && x != 0;
+        /// <summary>A number used as a condition (Pine v5 and earlier) or cast by bool(): true when not na and further than
+        /// 1e-10 from zero (measured on TradingView by PyneSys: PyneCore t11_na_semantics test_077 and t30_lowering
+        /// test_102, the boundary is false).</summary>
+        public static bool Bool(double x) => Math.Abs(x) > G.Epsilon;
+
+        /// <summary>1 for any constant but zero, however small: bool(1e-10) is true (PyneCore t30_lowering test_134,
+        /// measured in v5 and v6).</summary>
+        public static double NotZero(double x) => double.IsNaN(x) ? x : x != 0 ? 1 : 0;
         public static bool Bool(bool x) => x;
         public static bool Bool(object? x) => x switch
         {
@@ -880,13 +886,15 @@ namespace QuantroLean.Pine.Runtime
         // A ticker id with a session or an adjustment carries them in a JSON object after "=" (our own form; the
         // reference manual does not show TradingView's string), so request.security() sees what was asked for and
         // refuses data it does not have instead of ignoring the modifier.
+        // An na prefix or symbol is empty text (measured on TradingView by PyneSys, PyneCore t05_string test_021:
+        // ticker.new(na, na) is ":", the others give "").
         // backadjustment and settlement_as_close select how continuous futures data is built; a run has only the chart's
         // bars, so anything but inherit is refused.
         public static string ticker_new(string? prefix, string? ticker, string? session = null, string? adjustment = null,
             string? backadjustment = null, string? settlement_as_close = null)
         {
             CheckFuturesModifiers("ticker.new", backadjustment, settlement_as_close);
-            return TickerWith(string.IsNullOrEmpty(prefix) ? ticker ?? "" : prefix + ":" + ticker, session, adjustment);
+            return TickerWith(prefix + ":" + ticker, session, adjustment);
         }
         public static string? ticker_modify(string? tickerid, string? session = null, string? adjustment = null,
             string? backadjustment = null, string? settlement_as_close = null)
@@ -895,7 +903,8 @@ namespace QuantroLean.Pine.Runtime
             var (symbol, oldSession, oldAdjustment) = ParseTickerId(tickerid);
             return TickerWith(symbol, session ?? oldSession, adjustment ?? oldAdjustment);
         }
-        public static string? ticker_standard(PineContext C, string? symbol = null) => symbol is null ? C.syminfo_tickerid : ParseTickerId(symbol).Symbol;
+        public static string ticker_standard(PineContext C) => C.syminfo_tickerid;
+        public static string ticker_standard(PineContext C, string? symbol) => ParseTickerId(symbol).Symbol;
         public static string? ticker_inherit(string? from_tickerid, string? symbol)
         {
             var (_, session, adjustment) = ParseTickerId(from_tickerid);
@@ -936,17 +945,23 @@ namespace QuantroLean.Pine.Runtime
         public static string ticker_kagi(string? symbol, double reversal) => "kagi:" + symbol;
         public static string ticker_pointfigure(string? symbol, string? source, string? style, double param, double reversal) => "pointfigure:" + symbol;
 
-        public static string syminfo_prefix(string? symbol)
+        // syminfo.prefix() and syminfo.ticker() take a symbol apart at its first colon: a symbol without one has neither
+        // part, and a chart type's ticker answers for its symbol (measured on TradingView by PyneSys, PyneCore
+        // t20_script_runner test_010).
+        public static string syminfo_prefix(string? symbol) => Parts(symbol).Prefix;
+        public static string syminfo_ticker(string? symbol) => Parts(symbol).Ticker;
+
+        static (string Prefix, string Ticker) Parts(string? tickerid)
         {
-            int i = symbol?.IndexOf(':') ?? -1;
-            return i < 0 ? "" : symbol!.Substring(0, i);
+            string symbol = ParseTickerId(tickerid).Symbol;
+            foreach (string type in s_chartTypes)
+                if (symbol.StartsWith(type, StringComparison.Ordinal))
+                    symbol = symbol.Substring(type.Length);
+            int i = symbol.IndexOf(':');
+            return i < 0 ? ("", "") : (symbol.Substring(0, i), symbol.Substring(i + 1));
         }
 
-        public static string syminfo_ticker(string? symbol)
-        {
-            int i = symbol?.IndexOf(':') ?? -1;
-            return i < 0 ? symbol ?? "" : symbol!.Substring(i + 1);
-        }
+        private static readonly string[] s_chartTypes = { "heikinashi:", "renko:", "linebreak:", "kagi:", "pointfigure:" };
 
         // --- runtime, logs, alerts ------------------------------------------------------------------------------------
 

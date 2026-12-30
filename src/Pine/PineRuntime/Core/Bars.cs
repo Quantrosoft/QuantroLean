@@ -267,6 +267,9 @@ namespace QuantroLean.Pine.Runtime
         public string SessionHours { get; init; } = "0930-1600";
         /// <summary>The trading days whose session ends early, with the minute of the day it ends at.</summary>
         public IReadOnlyDictionary<DateTime, int> EarlyCloses { get; init; } = new Dictionary<DateTime, int>();
+        /// <summary>Whether days, weeks and months leave out the holidays of an exchange; null when the bars file does not
+        /// name it: the rule of the feeds measured on TradingView (PineCalendar.HasHolidays).</summary>
+        public bool? Holidays { get; init; }
         public double MinTick { get; init; } = 0.01;
         public double PointValue { get; init; } = 1;
         /// <summary>syminfo.mincontract, the symbol's lot: TradingView floors every order quantity to a whole number of

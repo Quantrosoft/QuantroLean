@@ -75,7 +75,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>--feed &lt;csv&gt;</c> (repeatable) adds bars of another timeframe or symbol for request.security() and
     /// request.security_lower_tf(), in the CSV form of <c>--bars</c>, with the symbol in <c>&lt;csv&gt;.json</c>
     /// (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>, <c>type</c>, <c>currency</c>, <c>basecurrency</c>,
-    /// <c>timezone</c>, <c>session</c>, <c>session_hours</c>, <c>early_closes</c>, <c>mintick</c>, <c>pointvalue</c>, <c>timeframe</c>,
+    /// <c>timezone</c>, <c>session</c>, <c>session_hours</c>, <c>early_closes</c>, <c>holidays</c>, <c>mintick</c>, <c>pointvalue</c>, <c>timeframe</c>,
     /// <c>source</c>); a run that read a feed whose source is not TradingView is <c>unverified</c>. A
     /// <c>&lt;csv&gt;.json</c> next to the <c>--bars</c> file names the chart's symbol the same way (it replaces
     /// <c>--ticker</c>); when its source is not TradingView every run is <c>unverified</c>.
