@@ -961,7 +961,7 @@ namespace QuantroLean.Pine.Syntax
         // Control structures (expressions in Pine)
         // ----------------------------------------------------------------------------------------------------------
 
-        private IfExpression ParseIf()
+        private IfExpression ParseIf(bool elseIf = false)
         {
             var start = Advance();
             var condition = ParseTernary();
@@ -972,7 +972,7 @@ namespace QuantroLean.Pine.Syntax
                 Advance();
                 if (Current.IsWord("if"))
                 {
-                    var nested = ParseIf();
+                    var nested = ParseIf(elseIf: true);
                     otherwise = new Block { Line = nested.Line, Column = nested.Column };
                     otherwise.Statements.Add(new ExpressionStatement { Expression = nested, Line = nested.Line, Column = nested.Column });
                 }
@@ -981,7 +981,7 @@ namespace QuantroLean.Pine.Syntax
                     otherwise = ParseBlock();
                 }
             }
-            return new IfExpression { Condition = condition, Then = then, Else = otherwise, Line = start.Line, Column = start.Column };
+            return new IfExpression { Condition = condition, Then = then, Else = otherwise, ElseIf = elseIf, Line = start.Line, Column = start.Column };
         }
 
         private Expression ParseFor()

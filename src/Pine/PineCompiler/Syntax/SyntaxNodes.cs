@@ -285,6 +285,8 @@ namespace QuantroLean.Pine.Syntax
         public required Expression Condition { get; init; }
         public required Block Then { get; init; }
         public Block? Else { get; init; }
+        /// <summary>Written as `else if`: its condition belongs to the statement the chain begins with.</summary>
+        public bool ElseIf { get; init; }
     }
 
     /// <summary>`for [var] [type] counter = from to to [by step]` block.</summary>

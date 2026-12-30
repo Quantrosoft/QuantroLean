@@ -325,7 +325,7 @@ namespace QuantroLean.Pine.CodeGen
                 var v = new VarInfo { Access = name, CsType = cs, Type = type };
                 if (_historic.Contains((p, p.Name)))
                 {
-                    string series = body.Field($"Series<{cs}>", "h_" + p.Name, $"new Series<{cs}>()");
+                    string series = body.Field($"Series<{cs}>", "h_" + p.Name, $"new Series<{cs}>(held: true)");
                     v.HistorySeries = "st." + series;
                     w.Line($"st.{series}.Set(C.Bar, {name});");
                 }
@@ -500,13 +500,17 @@ namespace QuantroLean.Pine.CodeGen
                 // statement, the way C#'s ?: evaluates only the chosen branch.
                 case ConditionalExpression c when sink is null
                     && (b.Table[c.WhenTrue]?.Type.Kind == TypeKind.Void || b.Table[c.WhenFalse]?.Type.Kind == TypeKind.Void):
+                {
+                    var hoisted = Hoist(new[] { c.WhenTrue, c.WhenFalse }, b);
                     b.W.Open($"if ({Cond(EmitExpr(c.Condition, b))})");
                     EmitBranchStatement(c.WhenTrue, b);
                     b.W.Close();
                     b.W.Open("else");
                     EmitBranchStatement(c.WhenFalse, b);
                     b.W.Close();
+                    Release(hoisted, b);
                     return;
+                }
             }
             var code = EmitExpr(expression, b);
             if (sink is not null)
@@ -613,14 +617,14 @@ namespace QuantroLean.Pine.CodeGen
             if (symbol.IsGlobal || b.Instance is null && (persistent || historic))
             {
                 string name = ScriptField(historic ? $"Series<{cs}>" : cs, (symbol.IsGlobal ? "g_" : "b_") + symbol.Name,
-                    historic ? $"new Series<{cs}>()" : NaOf(cs), varip);
+                    historic ? $"new Series<{cs}>(held: true)" : NaOf(cs), varip);
                 info.Access = name;
                 (symbol.IsGlobal ? _globals : b.Vars)[key] = info;
                 return info;
             }
             if (persistent || historic)
             {
-                string name = b.Field(historic ? $"Series<{cs}>" : cs, "v_" + symbol.Name, historic ? $"new Series<{cs}>()" : NaOf(cs), varip);
+                string name = b.Field(historic ? $"Series<{cs}>" : cs, "v_" + symbol.Name, historic ? $"new Series<{cs}>(held: true)" : NaOf(cs), varip);
                 info.Access = b.Owner + name;
             }
             else
@@ -732,6 +736,10 @@ namespace QuantroLean.Pine.CodeGen
 
         private void EmitIf(IfExpression i, Body b, Sink? sink)
         {
+            var later = new List<Expression>();
+            for (var next = i; next.Else?.Statements is [ExpressionStatement { Expression: IfExpression { ElseIf: true } chained }]; next = chained)
+                later.Add(chained.Condition);
+            var hoisted = Hoist(later, b);
             string condition = Cond(EmitExpr(i.Condition, b));
             b.W.Open($"if ({condition})");
             EmitBlock(i.Then, b, sink);
@@ -748,6 +756,7 @@ namespace QuantroLean.Pine.CodeGen
                 b.W.Line($"{sink.Var} = {NaOf(CsType(sink.Type))};");
                 b.W.Close();
             }
+            Release(hoisted, b);
         }
 
         private void EmitSwitch(SwitchExpression s, Body b, Sink? sink)
@@ -760,7 +769,9 @@ namespace QuantroLean.Pine.CodeGen
                 b.W.Line($"var {tmp} = {value.Text};");
                 subject = new Code(tmp, value.Type);
             }
+            var hoisted = Hoist(s.Cases.Skip(1).Select(c => c.Pattern).OfType<Expression>(), b);
             EmitCases(s, 0, subject, b, sink);
+            Release(hoisted, b);
         }
 
         /// <summary>The cases from <paramref name="index"/> on as an if/else chain: a pattern is evaluated only when
@@ -816,7 +827,11 @@ namespace QuantroLean.Pine.CodeGen
             }
             string from = Temp(), to = Temp(), step = Temp(), up = Temp();
             b.W.Line($"double {from} = C.LoopBound({Num(EmitExpr(f.From, b))});");
+            // From v6 on the bound is an expression of the loop's own condition: nothing of it moves before the loop.
+            bool stay = b.Stay;
+            b.Stay = stay || VersionOf(f) >= 6;
             var toCode = EmitExpr(f.To, b);
+            b.Stay = stay;
             b.W.Line($"double {to} = {Num(toCode)};");
             b.W.Line($"double {step} = {(f.Step is null ? "1d" : Num(EmitExpr(f.Step, b)))};");
             b.W.Line($"if ({step} <= 0) throw new PineRuntimeException({step} == 0 ? \"The 'by' step of a for loop is 0.\" : \"The 'by' step of a for loop is negative: \" + {step} + \".\");");
@@ -943,6 +958,48 @@ namespace QuantroLean.Pine.CodeGen
 
         // --- expressions -------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// The history of an expression, `(a + b)[1]`, moves on with every run of its statement, also where the
+        /// statement's value does not need it: in a branch of `?:`, right of `and` / `or`, in the condition of an
+        /// `else if` or a later `switch` case. PyneSys verified this bar by bar on TradingView (v6; PyneCore
+        /// transformers/inline_series_hoist.py). These histories are therefore evaluated before the statement; the block
+        /// of an `if` is a statement of its own and keeps the bars it does not run on. The expression of a requested
+        /// context stays where it is, it runs there.
+        /// </summary>
+        private List<HistoryExpression> Hoist(IEnumerable<Expression> lazy, Body b)
+        {
+            var hoisted = new List<HistoryExpression>();
+            if (b.Stay)
+                return hoisted;
+            foreach (var h in lazy.SelectMany(e => ExpressionHistories(e, b)).Where(h => !b.Hoisted.ContainsKey(h)).ToList())
+            {
+                var code = EmitExpr(h, b);
+                string value = Temp();
+                b.W.Line($"{CsType(code.Type)} {value} = {code.Text};");
+                b.Hoisted[h] = new Code(value, code.Type);
+                hoisted.Add(h);
+            }
+            return hoisted;
+        }
+
+        private static void Release(List<HistoryExpression> hoisted, Body b)
+        {
+            foreach (var h in hoisted)
+                b.Hoisted.Remove(h);
+        }
+
+        /// <summary>The outermost histories in <paramref name="node"/> that a call site keeps (not those of variables
+        /// and built-in variables, which have their own).</summary>
+        private static IEnumerable<HistoryExpression> ExpressionHistories(SyntaxNode node, Body b)
+        {
+            if (node is HistoryExpression h && !(h.Target is NameExpression or MemberAccessExpression && b.Table[h.Target]?.Target is VariableSymbol or string))
+                return new[] { h };
+            if (node is IfExpression or SwitchExpression or ForToExpression or ForInExpression or WhileExpression or OnceExpression
+                || node is CallExpression call && b.Table[call]?.Target is CatalogFunction { Name: var name } && name.StartsWith("request.", StringComparison.Ordinal))
+                return Array.Empty<HistoryExpression>();
+            return Children(node).SelectMany(n => ExpressionHistories(n, b));
+        }
+
         private Code EmitExpr(Expression e, Body b)
         {
             _lastExpr = e;
@@ -978,6 +1035,8 @@ namespace QuantroLean.Pine.CodeGen
                     return Member(m, info, b);
                 case HistoryExpression h:
                 {
+                    if (b.Hoisted.TryGetValue(h, out var evaluated))
+                        return evaluated;
                     var past = History(h, info, b);
                     return past.Type.Kind == TypeKind.Color ? new Code(past.Text + ".Stored", past.Type) : past;
                 }
@@ -995,15 +1054,20 @@ namespace QuantroLean.Pine.CodeGen
                     return Add(EmitExpr(bin.Left, b), bin.Right, type, VersionOf(bin), b);
                 case BinaryExpression bin:
                 {
+                    var hoisted = bin.Operator is BinaryOperator.And or BinaryOperator.Or && VersionOf(bin) >= 6
+                        ? Hoist(new[] { bin.Right }, b) : new List<HistoryExpression>();
                     var left = EmitExpr(bin.Left, b);
                     var right = EmitExpr(bin.Right, b);
+                    Release(hoisted, b);
                     return Binary(bin.Operator, left, right, type, b.Table[bin.Left]?.Qualifier ?? Qualifier.Series, b.Table[bin.Right]?.Qualifier ?? Qualifier.Series, VersionOf(bin));
                 }
                 case ConditionalExpression c:
                 {
+                    var hoisted = Hoist(new[] { c.WhenTrue, c.WhenFalse }, b);
                     string condition = Cond(EmitExpr(c.Condition, b));
                     var whenTrue = EmitExpr(c.WhenTrue, b);
                     var whenFalse = EmitExpr(c.WhenFalse, b);
+                    Release(hoisted, b);
                     var t = type.Kind == TypeKind.Na ? PineType.Float : type;
                     return new Code($"({condition} ? {Conv(whenTrue, t)} : {Conv(whenFalse, t)})", t);
                 }
@@ -1141,7 +1205,7 @@ namespace QuantroLean.Pine.CodeGen
             }
             var value = EmitExpr(h.Target, b);
             string csType = CsType(type);
-            string field = b.Field($"Series<{csType}>", "eh", $"new Series<{csType}>()");
+            string field = b.Field($"Series<{csType}>", "eh", $"new Series<{csType}>(held: true)");
             return new Code($"G.Hist({b.Owner}{field}, C.Bar, {Conv(value, type)}, {offset})", type);
         }
 
@@ -1894,6 +1958,10 @@ namespace QuantroLean.Pine.CodeGen
             public FunctionInstance? Instance { get; init; }
             public Dictionary<(SyntaxNode, string), VarInfo> Vars { get; private set; } = new Dictionary<(SyntaxNode, string), VarInfo>();
             public List<string> Fields { get; private set; } = new List<string>();
+            /// <summary>The histories evaluated before the statement in work (<see cref="Hoist"/>).</summary>
+            public Dictionary<HistoryExpression, Code> Hoisted { get; } = new Dictionary<HistoryExpression, Code>();
+            /// <summary>The expression in work runs again and again (a loop's bound): nothing of it is evaluated before.</summary>
+            public bool Stay { get; set; }
             private HashSet<string> _fieldNames = new HashSet<string>(StringComparer.Ordinal);
             private HashSet<string> _locals = new HashSet<string>(StringComparer.Ordinal);
 
@@ -1925,6 +1993,7 @@ namespace QuantroLean.Pine.CodeGen
                 Instance = Instance,
                 Vars = Vars,
                 Fields = Fields,
+                Stay = Stay,
                 _fieldNames = _fieldNames,
                 _locals = _locals,
             };

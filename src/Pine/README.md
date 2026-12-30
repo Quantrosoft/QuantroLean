@@ -216,8 +216,11 @@ for the global scope, `EndBar()` for the history of built-in variables). Pine `i
 `NaN` as `na` (every int TradingView produces, `time` included, is exact in a double; the int-ness is tracked statically
 for division and formatting), `bool` is `bool` (`na` is false), `string` is `string` and `color` the `PineColor` struct,
 objects are references with `null` as `na`. Operators go through small static helpers (`Op`) so that `na` propagates the
-way TradingView propagates it (`na == na` is not true). A variable whose history is read is a `Series<T>`; `var` is a
-guarded initializer; `if`/`switch`/loops in expression position become local functions; every stateful built-in call
+way TradingView propagates it (`na == na` is not true). A variable whose history is read is a `Series<T>`, in which a bar
+its code did not run on holds the last value before it; the history of an expression (`(a + b)[1]`) moves on with every
+run of its statement, also in a branch of `?:` or right of `and` that is not taken (`CSharpEmitter.Hoist`). `var` is a
+guarded initializer; `if`/`switch`/loops in expression position run before the statement and leave their value in a
+temporary; every stateful built-in call
 site has its own `CallState` allocated with the instance. A `once` block keeps the bar its block ran on: it runs on the
 first bar its condition (default true) is true and never after, as the reference describes for closed bars; its
 condition is evaluated on every bar, one that calls a function is unsupported (whether TradingView still evaluates it

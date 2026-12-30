@@ -548,7 +548,7 @@ namespace QuantroLean.Pine.Binding
                         break;
                     }
                     case IfExpression i:
-                        r = new IfExpression { Condition = Expr(i.Condition), Then = BlockOf(i.Then), Else = i.Else is null ? null : BlockOf(i.Else) };
+                        r = new IfExpression { Condition = Expr(i.Condition), Then = BlockOf(i.Then), Else = i.Else is null ? null : BlockOf(i.Else), ElseIf = i.ElseIf };
                         break;
                     case ForToExpression f:
                     {

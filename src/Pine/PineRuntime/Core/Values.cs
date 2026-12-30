@@ -215,14 +215,21 @@ namespace QuantroLean.Pine.Runtime
     /// <summary>
     /// The history of one value: an entry per bar on which the code that sets it ran. A second set on the same bar
     /// overwrites (a loop, a reassignment after the declaration); the first set on a new bar appends. Offset 0 is the
-    /// newest entry, an offset past the oldest gives na.
+    /// newest entry, an offset past the oldest gives na. A series of the script's own values is made with
+    /// <c>held: true</c>: a bar on which the code did not run gets the last value before it, so an offset counts bars
+    /// of the chart (user manual v6, "Time series in scopes": "the variable's last committed value as of the bar at the
+    /// specified offset"; export 9d068c73947a of Tealstreet/tealscript-oracle, 24626 bars). The built-ins of `ta` keep
+    /// one entry per call.
     /// </summary>
     public sealed class Series<T> : IPineSeriesState
     {
         private static readonly bool s_valueType = typeof(T).IsValueType;
+        private readonly bool _held;
         private T[] _values = new T[64];
         private int _count;
         private int _bar = int.MinValue;
+
+        public Series(bool held = false) => _held = held;
 
         public int Count => _count;
         public int LastBar => _bar;
@@ -234,10 +241,18 @@ namespace QuantroLean.Pine.Runtime
                 _values[_count - 1] = value;
                 return;
             }
+            if (_held && _count > 0)
+                for (int skipped = bar - _bar - 1; skipped > 0; skipped--)
+                    Append(_values[_count - 1]);
+            Append(value);
+            _bar = bar;
+        }
+
+        private void Append(T value)
+        {
             if (_count == _values.Length)
                 Array.Resize(ref _values, _values.Length * 2);
             _values[_count++] = value;
-            _bar = bar;
         }
 
         /// <summary>Sets and returns the value (for an assignment used as an expression).</summary>

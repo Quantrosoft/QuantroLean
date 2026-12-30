@@ -243,7 +243,7 @@ namespace QuantroLean.Pine.Syntax
                     return tuple;
                 }
                 case IfExpression i:
-                    return At(new IfExpression { Condition = Expression(i.Condition), Then = Block(i.Then), Else = i.Else is null ? null : Block(i.Else) }, i);
+                    return At(new IfExpression { Condition = Expression(i.Condition), Then = Block(i.Then), Else = i.Else is null ? null : Block(i.Else), ElseIf = i.ElseIf }, i);
                 case ForToExpression f:
                 {
                     var from = Expression(f.From);
