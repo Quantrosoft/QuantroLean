@@ -74,9 +74,6 @@ namespace QuantroLean.Pine.Runtime
         public double MaxRunup;
         public double MaxDrawdown;
         public double Commission => EntryCommission + ExitCommission;
-        /// <summary>The position of the entry id this trade belongs to: the number given to the first fill of the id
-        /// while none of its trades was open (pyramided fills of an open id share it).</summary>
-        internal int Position;
     }
 
     internal enum OrderKind { Entry, Order, Close, CloseAll }
@@ -87,13 +84,13 @@ namespace QuantroLean.Pine.Runtime
         public string Id = "";
         public int Direction;
         public double Qty = double.NaN;
-        public double QtyPercent = double.NaN;
         public double Limit = double.NaN;
         public double Stop = double.NaN;
         public string? OcaName;
         public string? OcaType;
         public string? Comment;
-        public int Seq;
+        /// <summary>The place in the queue, and the number of the script's last call for the order.</summary>
+        public int Seq, IssueSeq;
         public bool StopTriggered;
         /// <summary>A default-sized (cash or percent of equity) stop or limit order: the money budget frozen when it was
         /// placed and the price it would have executed at then; its quantity is resolved when it fills.</summary>
@@ -111,35 +108,11 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>A default-sized market order that TradingView's big-money sizing judgment rejected when it was
         /// placed.</summary>
         public bool GateRejected;
-    }
-
-    internal sealed class ExitOrder
-    {
-        public string Id = "";
-        public string? FromEntry;
-        public double Qty = double.NaN;
-        public double QtyPercent = double.NaN;
-        public double ProfitTicks = double.NaN, LimitPrice = double.NaN, LossTicks = double.NaN, StopPrice = double.NaN;
-        public double TrailPrice = double.NaN, TrailPoints = double.NaN, TrailOffset = double.NaN;
-        public string? Comment, CommentProfit, CommentLoss, CommentTrailing;
-        public int Seq;
-        /// <summary>Trailing state per entry id: activated, best price.</summary>
-        public readonly Dictionary<string, (bool Active, double Best)> Trail = new Dictionary<string, (bool, double)>();
-        /// <summary>[CLOSED-TRAIL] What the bar on the way has reached, taken over at its end.</summary>
-        public readonly Dictionary<string, (int Dir, double Activation, double Best)> TrailNext = new Dictionary<string, (int, double, double)>();
-        /// <summary>The positions (<see cref="StrategyTrade.Position"/>) this exit already closed: an exit fires once
-        /// per position.</summary>
-        public readonly HashSet<int> Done = new HashSet<int>();
-        /// <summary>The positions a strategy.exit call with this id was issued for while they were open: the first call
-        /// for a position is a new order for it, also when its parameters equal the last call's.</summary>
-        public readonly HashSet<int> Issued = new HashSet<int>();
-        /// <summary>The slice of each position this exit holds and the position's filled quantity it was taken
-        /// against.</summary>
-        public readonly Dictionary<int, (double Qty, double Basis)> Reserved = new Dictionary<int, (double, double)>();
-        /// <summary>The sequence number of the script's last strategy.exit call with this id.</summary>
-        public int LastCall;
-        /// <summary>The bar of the script's last strategy.exit call with this id.</summary>
-        public int LastCallBar = -1;
+        /// <summary>A close: the statement that called it, the entry fills it was sized from, and whether an earlier
+        /// order of the same moment has closed them.</summary>
+        public object? Site;
+        public StrategyEngine.EntryFill[]? SizedFrom;
+        public bool Outlived;
     }
 
     /// <summary>
@@ -149,7 +122,7 @@ namespace QuantroLean.Pine.Runtime
     /// nearer of high and low, then the other, then close. Limit fills at the limit price or at a better open, stops
     /// at the stop price or at a worse open (a gap).
     /// </summary>
-    public sealed class StrategyEngine
+    public sealed partial class StrategyEngine
     {
         public StrategySettings Settings { get; } = new StrategySettings();
         public readonly List<StrategyTrade> OpenTrades = new List<StrategyTrade>();
@@ -157,12 +130,8 @@ namespace QuantroLean.Pine.Runtime
         private readonly List<PendingOrder> _orders = new List<PendingOrder>();
         /// <summary>The closes with immediately=true placed on the bar, filled after the script.</summary>
         private readonly List<PendingOrder> _immediateCloses = new List<PendingOrder>();
-        private readonly Dictionary<string, ExitOrder> _exits = new Dictionary<string, ExitOrder>(StringComparer.Ordinal);
         private PineContext _c = null!;
         private int _seq;
-        /// <summary>Per entry id the sequence number at which its last position was closed completely.</summary>
-        /// <summary>The quantity filled into each open position (its entries' fills, pyramid adds included).</summary>
-        private readonly Dictionary<int, double> _positionFilled = new Dictionary<int, double>();
         /// <summary>True while the market orders fill at the open or, with process_orders_on_close, at the close: the
         /// batch in which TradingView margins each strategy.entry at its fill.</summary>
         private bool _marginBatch;
@@ -184,7 +153,6 @@ namespace QuantroLean.Pine.Runtime
         /// liquidated position's trades (size, entry price) in FIFO order.</summary>
         private (int Bar, double Deficit, double Price, bool Short, (double Qty, double Entry)[] Legs)? _marginStage2;
         private bool _barCloseMarginChecked;
-        private readonly Dictionary<string, int> _closedAt = new Dictionary<string, int>(StringComparer.Ordinal);
         public string? AllowEntryIn;
         public double MaxPositionSize = double.NaN;
         /// <summary>strategy.risk.max_intraday_filled_orders, 0 without it.</summary>
@@ -400,6 +368,10 @@ namespace QuantroLean.Pine.Runtime
                             _orders.Remove(existing);
                         return;
                     }
+                    // A market entry in the direction the bar's earlier market orders turn the position to is an add: it
+                    // reverses nothing itself.
+                    if (double.IsNaN(o.Limit) && double.IsNaN(o.Stop) && PositionSize * dir < 0)
+                        o.SkipFlip = true;
                 }
                 // The reversal is frozen against that position also while the strategy is still flat and only a market
                 // entry placed before it on this bar opens one (TradingView's list of the pineforge probe
@@ -467,21 +439,10 @@ namespace QuantroLean.Pine.Runtime
                 switch (o.Kind)
                 {
                     case OrderKind.CloseAll:
-                        if (size * o.Direction < 0)
-                            size = Math.Sign(size) * Math.Max(0, Math.Abs(size) - o.Qty);
-                        break;
                     case OrderKind.Close:
-                    {
-                        double open = OpenTrades.Where(t => t.EntryId == o.Id).Sum(t => t.Size);
-                        double qty = CloseQty(o, Math.Abs(open));
-                        double signed = -Math.Sign(open) * qty;
-                        if (size * signed < 0)
-                        {
-                            double remaining = size + signed;
-                            size = remaining * size > 0 ? remaining : 0;
-                        }
+                        if (size * o.Direction < 0)
+                            size = Math.Sign(size) * Math.Max(0, Grid(Math.Abs(size) - o.Qty));
                         break;
-                    }
                     case OrderKind.Entry when !double.IsNaN(o.Qty):
                         size = size * o.Direction >= 0 ? size + o.Direction * o.Qty : o.Direction * o.Qty;
                         break;
@@ -493,31 +454,31 @@ namespace QuantroLean.Pine.Runtime
             return size;
         }
 
-        /// <summary>The open entries the pyramiding gate counts when a new entry is placed: every open entry fill less
-        /// those the market closes already placed on this bar close whole, oldest first (PyneCore lib/strategy
-        /// _pyramid_count_for_entry).</summary>
+        /// <summary>The open entries the pyramiding gate counts when a new entry is placed: the entry fills with quantity
+        /// left - also one whose trade rows another entry's close took - less those the market closes already placed on this
+        /// bar spend, oldest first (PyneCore lib/strategy _pyramid_count_for_entry).</summary>
         private int PyramidCountForEntry()
         {
-            var remaining = OpenTrades.ToDictionary(t => t, t => Math.Abs(t.Size));
-            foreach (var o in _orders.Where(x => x.Kind is OrderKind.Close or OrderKind.CloseAll && double.IsNaN(x.Limit) && double.IsNaN(x.Stop)).OrderBy(x => x.Seq))
+            var closes = _orders.Where(x => x.Kind is OrderKind.Close or OrderKind.CloseAll).OrderBy(x => x.Seq).ToList();
+            if (closes.Count == 0)
+                return _fills.Count;
+            var left = _fills.ToDictionary(f => f, f => f.Left);
+            foreach (var o in closes)
             {
-                var trades = OpenTrades.Where(t => o.Kind == OrderKind.CloseAll || t.EntryId == o.Id).ToList();
-                double qty = o.Kind == OrderKind.CloseAll ? o.Qty : CloseQty(o, Math.Abs(trades.Sum(t => t.Size)));
-                foreach (var t in trades)
+                double qty = o.Qty;
+                foreach (var f in _fills)
                 {
-                    if (qty <= 1e-12)
-                        break;
-                    double part = Math.Min(remaining[t], qty);
-                    remaining[t] -= part;
+                    if (o.Kind == OrderKind.Close && f.Id != o.Id)
+                        continue;
+                    double part = Math.Min(left[f], qty);
+                    left[f] -= part;
                     qty -= part;
+                    if (qty <= Dust)
+                        break;
                 }
             }
-            return OpenTrades.Where(t => remaining[t] > 1e-12).Select(t => t.EntryId + "#" + t.EntryBar).Distinct().Count();
+            return left.Values.Count(x => x > Dust);
         }
-
-        /// <summary>The quantity a strategy.close order closes of an id with <paramref name="total"/> open.</summary>
-        private static double CloseQty(PendingOrder o, double total) =>
-            !double.IsNaN(o.Qty) ? Math.Min(o.Qty, total) : !double.IsNaN(o.QtyPercent) ? total * o.QtyPercent / 100 : total;
 
         public void Order(string id, string direction, double qty, double limit, double stop, string? ocaName, string? ocaType, string? comment)
         {
@@ -933,185 +894,30 @@ namespace QuantroLean.Pine.Runtime
             return Math.Abs(units) < 9.223372036854776e18 ? Math.Round(units, MidpointRounding.ToEven) * 1e-8 : qty;
         }
 
-        /// <summary>A new order with the id of a pending unfilled one replaces it (TradingView modifies the order).</summary>
+        /// <summary>
+        /// A new order with the id of a pending one modifies it. One that repeats its prices and its quantity keeps its
+        /// place in the queue, any other goes behind all resting orders; a market order called again on its bar keeps its
+        /// place too. A stop-limit order repeated with the same prices stays triggered (measured).
+        /// </summary>
         private void Replace(PendingOrder o)
         {
-            o.Seq = ++_seq;
-            _orders.RemoveAll(x => x.Kind == o.Kind && x.Id == o.Id);
-            _orders.Add(o);
-        }
-
-        public void Close(string id, string? comment, double qty, double qtyPercent, bool immediately, bool closeAll = false)
-        {
-            // strategy.close_all() closes the position the script saw when it called it: called while flat it places
-            // no order, and an entry placed on the same bar that fills at the same open stays open (TradingView's lists
-            // of the pineforge probes pyramid-cash-fractional-commission-01 and pyramid-deferred-flip-close-all-01, the
-            // entry is held to the next session close; PyneCore lib/strategy close_all()).
-            if (closeAll ? PositionSize == 0 : !OpenTrades.Any(t => t.EntryId == id))
+            o.Seq = o.IssueSeq = ++_seq;
+            int at = _orders.FindIndex(x => x.Kind is OrderKind.Entry or OrderKind.Order && x.Id == o.Id);
+            if (at < 0)
+            {
+                _orders.Add(o);
                 return;
-            var o = new PendingOrder { Kind = closeAll ? OrderKind.CloseAll : OrderKind.Close, Id = id, Qty = closeAll ? Math.Abs(PositionSize) : qty,
-                Direction = closeAll ? -Math.Sign(PositionSize) : 0, QtyPercent = qtyPercent, Comment = comment, Seq = ++_seq };
-            // A later close of the same id replaces an earlier one of the bar, immediate or not.
-            _orders.RemoveAll(x => x.Kind == o.Kind && x.Id == o.Id);
-            _immediateCloses.RemoveAll(x => x.Kind == o.Kind && x.Id == o.Id);
-            (immediately ? _immediateCloses : _orders).Add(o);
-        }
-
-        /// <summary>
-        /// The closes with immediately=true of the bar, after the script (PyneCore lib/strategy settle_immediate_closes:
-        /// the script reads the position before the close for the rest of the bar). Each is a market order at the bar
-        /// close, slipped against the position (TradingView's list of the pineforge probe
-        /// order-flashpoint-immediate-close-01: a long closed on a bar closing at 2511.86 with slippage 1 exits at
-        /// 2511.85); one against a position an earlier one flattened does nothing.
-        /// </summary>
-        private void SettleImmediateCloses()
-        {
-            if (_immediateCloses.Count == 0)
-                return;
-            var closes = _immediateCloses.ToList();
-            _immediateCloses.Clear();
-            foreach (var o in closes)
-                if (PositionSize != 0)
-                    Execute(o, Slip(_close, -Math.Sign(PositionSize)));
-        }
-
-        public void Exit(string id, string? fromEntry, double qty, double qtyPercent, double profit, double limit, double loss, double stop,
-            double trailPrice, double trailPoints, double trailOffset, string? comment, string? commentProfit, string? commentLoss, string? commentTrailing)
-        {
-            if (!_exits.TryGetValue(id + "\u0001" + fromEntry, out var e))
-            {
-                e = new ExitOrder { Id = id, FromEntry = string.IsNullOrEmpty(fromEntry) ? null : fromEntry, Seq = ++_seq };
-                _exits[id + "\u0001" + fromEntry] = e;
             }
-            e.LastCall = ++_seq;
-            e.LastCallBar = _c.Bar;
-            // A missing trail_offset beside trail_points or trail_price is an offset of 0 ticks (PyneCore lib/strategy
-            // exit(), TradingView's exports of the pynecomp bracket trail probes 88-91).
-            trailOffset = !double.IsNaN(trailOffset) ? Math.Truncate(trailOffset)
-                : !double.IsNaN(trailPoints) || !double.IsNaN(trailPrice) ? 0 : double.NaN;
-            bool changed = !Same(e.Qty, qty) || !Same(e.QtyPercent, qtyPercent) || !Same(e.ProfitTicks, profit)
-                || !SamePrice(e.LimitPrice, limit) || !Same(e.LossTicks, loss) || !SamePrice(e.StopPrice, stop)
-                || !SamePrice(e.TrailPrice, trailPrice) || !Same(e.TrailPoints, trailPoints) || !Same(e.TrailOffset, trailOffset);
-            e.Qty = qty;
-            e.QtyPercent = qtyPercent;
-            e.ProfitTicks = profit;
-            e.LimitPrice = limit;
-            e.LossTicks = loss;
-            e.StopPrice = stop;
-            e.TrailPrice = trailPrice;
-            e.TrailPoints = trailPoints;
-            // TradingView truncates a fractional trail_offset to whole ticks (PyneCore lib/strategy exit(), measured on
-            // BINANCE:BTCUSDT).
-            e.TrailOffset = trailOffset;
-            e.Comment = comment;
-            e.CommentProfit = commentProfit;
-            e.CommentLoss = commentLoss;
-            e.CommentTrailing = commentTrailing;
-            SeedTrail(e, changed);
-            foreach (var group in OpenTrades.GroupBy(t => t.EntryId).ToList())
+            var old = _orders[at];
+            bool prices = o.Limit.Equals(old.Limit) && o.Stop.Equals(old.Stop), market = double.IsNaN(o.Limit) && double.IsNaN(o.Stop);
+            if (prices && o.Direction == old.Direction)
             {
-                int position = group.First().Position;
-                if ((e.FromEntry is null || e.FromEntry == group.Key) && !e.Done.Contains(position))
-                    Reserve(e, group.Key, position);
+                if (old.StopTriggered && !double.IsNaN(o.Limit))
+                    o.StopTriggered = true;
+                if (market ? old.Bar == o.Bar : SizeNow(o) + o.FlipExtra == SizeNow(old) + old.FlipExtra)
+                    o.Seq = old.Seq;
             }
-        }
-
-        /// <summary>
-        /// The slice of a position an exit holds (PyneSys measured on TradingView, PyneCore lib/strategy _exit_leg): the
-        /// exits of an entry reserve slices of its filled quantity first come, first served, an exit that has filled
-        /// keeping its slice until the position is closed; a qty exit takes at most what the others left, a
-        /// qty_percent exit that share of the filled quantity (floored to the lot, at least one lot) and at most what
-        /// the others left, an exit without either the rest (measured: a qty_percent=50 or qty=1 exit issued while an
-        /// exit without quantity holds the position never fills, 553 of 553 cycles; against a qty_percent=75 exit it
-        /// gets the remaining 25 %). A slice taken against another filled quantity (before a pyramid add) holds
-        /// nothing until its exit is called again.
-        /// </summary>
-        private void Reserve(ExitOrder e, string entryId, int position)
-        {
-            double basis = _positionFilled.GetValueOrDefault(position);
-            double siblings = 0;
-            foreach (var x in _exits.Values)
-                if (x != e && (x.FromEntry is null || x.FromEntry == entryId) && x.Reserved.TryGetValue(position, out var r) && r.Basis == basis)
-                    siblings += r.Qty;
-            double unreserved = Math.Max(0, basis - siblings);
-            double qty = !double.IsNaN(e.Qty) ? ExplicitQty(Math.Abs(e.Qty)) : double.NaN;
-            double reserved;
-            if (qty > 0)
-                reserved = Math.Min(qty, unreserved);
-            else if (double.IsNaN(qty) && !double.IsNaN(e.QtyPercent))
-            {
-                double share = Math.Min(basis * e.QtyPercent / 100, unreserved);
-                double floored = LotFloor(share);
-                double lot = 1 / LotFactor();
-                reserved = floored == 0 && share > 0 && LotFloor(unreserved) > 0 && !double.IsNaN(lot) ? lot : floored;
-            }
-            else
-                reserved = unreserved;
-            e.Reserved[position] = (reserved, basis);
-        }
-
-        private static bool Same(double x, double y) => x.Equals(y);
-
-        /// <summary>Two order prices that land on the same ticks whichever way they are rounded.</summary>
-        private bool SamePrice(double x, double y) => PriceRound(x, 1).Equals(PriceRound(y, 1)) && PriceRound(x, -1).Equals(PriceRound(y, -1));
-
-        /// <summary>
-        /// A trailing exit issued new or with other parameters for a position that is open starts from the issue bar:
-        /// armed only when the bar closes past the activation level, its water mark then the close, not the bar's
-        /// extreme (PyneCore lib/strategy _seed_trail_at_issue, measured on BINANCE:BTCUSDT: anchoring to the extreme
-        /// puts 106 of 222 exits on the wrong price). The first call for a position is new for it whatever the last call
-        /// was (the order bound to the previous position went with it, PyneCore lib/strategy _drop_binding); an
-        /// identical re-issue keeps the mark the walk carried; an exit issued while its entry is pending starts at the
-        /// fill.
-        /// </summary>
-        private void SeedTrail(ExitOrder e, bool changed)
-        {
-            foreach (var group in OpenTrades.GroupBy(t => t.EntryId).ToList())
-            {
-                if (e.FromEntry is not null && e.FromEntry != group.Key)
-                    continue;
-                if (!e.Issued.Add(group.First().Position) && !changed)
-                    continue;
-                e.Trail.Remove(group.Key);
-                e.TrailNext.Remove(group.Key);
-                double size = group.Sum(t => t.Size);
-                if (size == 0 || !IsTrailing(e))
-                    continue;
-                int dir = Math.Sign(size);
-                double activation = TrailActivation(e, dir, group.Sum(t => t.EntryPrice * Math.Abs(t.Size)) / Math.Abs(size));
-                // A close on the activation level arms it too (TradingView's list of the pineforge probe
-                // bracket-trail-points-with-offset-only-01: a long entered at 4319.49 with trail_points 80 and offset 40,
-                // issue bar closing at 4320.29, exits at 4319.89 on the next bar, which opens below the level).
-                if (dir > 0 ? _close >= activation : _close <= activation)
-                    e.Trail[group.Key] = (true, _close);
-            }
-        }
-
-        private static bool IsTrailing(ExitOrder e) => !double.IsNaN(e.TrailOffset) && (!double.IsNaN(e.TrailPrice) || !double.IsNaN(e.TrailPoints));
-
-        /// <summary>The activation level of a trailing exit: trail_points from the entry price rounded away from it, or
-        /// trail_price rounded toward the position, whichever the price reaches first (PyneCore lib/strategy exit(),
-        /// _seed_trail_at_issue).</summary>
-        private double TrailActivation(ExitOrder e, int dir, double entryPrice)
-        {
-            double fromPrice = PriceRound(e.TrailPrice, -dir);
-            if (double.IsNaN(e.TrailPoints))
-                return fromPrice;
-            double fromPoints = PriceRound(entryPrice + dir * _c.Symbol.MinTick * e.TrailPoints, dir);
-            return double.IsNaN(fromPrice) || (dir > 0 ? fromPoints < fromPrice : fromPoints > fromPrice) ? fromPoints : fromPrice;
-        }
-
-        public void Cancel(string id)
-        {
-            _orders.RemoveAll(o => o.Id == id && o.Kind is OrderKind.Entry or OrderKind.Order);
-            foreach (var key in _exits.Keys.Where(k => _exits[k].Id == id).ToList())
-                _exits.Remove(key);
-        }
-
-        public void CancelAll()
-        {
-            _orders.RemoveAll(o => o.Kind is OrderKind.Entry or OrderKind.Order);
-            _exits.Clear();
+            _orders[at] = o;
         }
 
         // --- execution ----------------------------------------------------------------------------------------------
@@ -1125,8 +931,7 @@ namespace QuantroLean.Pine.Runtime
             _walkNode = _pathNode = 0;
             int fills = _fillCount;
             SettleTrails();
-            RollDay();
-            FillMarketOrders(o, onClose: false);
+            FillBatch(o, Batch.Open);
             // The margin checkpoints (PyneCore lib/strategy _process_at_bar_open, _process_limit_stop_orders): at the
             // open after its fills; at the first extreme the side it is adverse to (a one-lot call may be deferred to
             // the close, which stops the level walk), then the other side with the leg's fill mark, and that side at
@@ -1135,17 +940,13 @@ namespace QuantroLean.Pine.Runtime
                 CheckMarginCall(o, PositionSize < 0, atOpen: true);
             if (Settings.CalcOnOrderFills)
             {
-                // The stops and limits the open has passed fill there first; a fill at the open ends this walk, the
-                // script runs again there (see ProcessPass).
-                _legOpen = o;
-                Walk(o, o);
+                // A fill at the open ends this walk, the script runs again there (see ProcessPass).
                 SamplePath(0, o);
                 WalkLegs(o, h, l, cl, 1, _fillCount != fills ? 0 : 3, stepwise: true);
                 UpdateExtremes(h, l);
                 return;
             }
             SamplePath(0, o);
-            _legOpen = o;
             if (Magnifier is { } magnifier && magnifier.Of(_c.Bar, _c) is { Count: > 0 } inside)
             {
                 MagnifiedBar(magnifier.Bars, inside.First, inside.Count, o, cl);
@@ -1163,9 +964,6 @@ namespace QuantroLean.Pine.Runtime
         /// it, and the script's reads of its values are refused (PineContext.StrategyRead).</summary>
         public bool MagnifierInRequest { get; set; }
 
-        /// <summary>The price a walk treats as an open: a stop or limit beyond it fills there (the chart bar's open, or a
-        /// lower-timeframe bar's open under the magnifier).</summary>
-        private double _legOpen = double.NaN;
         /// <summary>True while the magnifier walks a chart bar's lower-timeframe bars.</summary>
         private bool _magnifying;
 
@@ -1185,7 +983,6 @@ namespace QuantroLean.Pine.Runtime
         /// </summary>
         private void MagnifiedBar(PineBars sub, int first, int count, double open, double close)
         {
-            Walk(open, open);
             double high = double.NegativeInfinity, low = double.PositiveInfinity;
             _magnifying = true;
             try
@@ -1193,7 +990,7 @@ namespace QuantroLean.Pine.Runtime
                 for (int k = first; k < first + count; k++)
                 {
                     double so = BarPrice(sub.Open[k]), sh = BarPrice(sub.High[k]), sl = BarPrice(sub.Low[k]), sc = BarPrice(sub.Close[k]);
-                    _legOpen = so;
+                    FillBatch(so, Batch.SubBar);
                     if (WalkPath(so, sh, sl, sc))
                         throw new PineNotSupportedException("a margin call deferred on a lower-timeframe bar of the bar magnifier (not measured)");
                     SamplePath(2, sc);
@@ -1201,13 +998,11 @@ namespace QuantroLean.Pine.Runtime
                     high = Math.Max(high, sh);
                     low = Math.Min(low, sl);
                 }
-                _legOpen = close;
-                Walk(close, close);
+                FillBatch(close, Batch.SubBar);
             }
             finally
             {
                 _magnifying = false;
-                _legOpen = open;
             }
             SamplePath(3, close);
             UpdateExtremes(high, low);
@@ -1261,7 +1056,7 @@ namespace QuantroLean.Pine.Runtime
             }
             // A deferred call stops the level walks but TradingView still fills trailing exits on the closing leg
             // (PyneCore lib/strategy _process_limit_stop_orders, trail_close_leg): not implemented.
-            if (deferred && _exits.Values.Any(IsTrailing))
+            if (deferred && StandingLegs().Any(x => x.Trailing && x.Live))
                 throw new PineNotSupportedException("a margin call deferred to the bar's close while a trailing exit is placed");
             if (firstLeg <= 2 && lastLeg >= 2)
                 SamplePath(2, far);
@@ -1328,10 +1123,7 @@ namespace QuantroLean.Pine.Runtime
             double node = PathPrice(cursor);
             _walkNode = cursor;
             int fills = _fillCount;
-            FillMarketOrders(node, onClose: false);
-            _legOpen = node;
-            Walk(node, node);
-            _legOpen = o;
+            FillBatch(node, Batch.Open);
             if (PositionSize != 0)
                 CheckMarginCall(o, PositionSize < 0, atOpen: true);
             bool atNode = _fillCount != fills;
@@ -1363,10 +1155,7 @@ namespace QuantroLean.Pine.Runtime
             SettleImmediateCloses();
             BarCloseMarginCheck();
             if (Settings.ProcessOrdersOnClose)
-            {
-                FillMarketOrders(_close, onClose: true);
-                ClosePass();
-            }
+                FillBatch(_close, Batch.Close);
             CheckRiskLimits();
             _lastCloseEquity = Equity;
             SamplePath(4, _close);
@@ -1414,33 +1203,6 @@ namespace QuantroLean.Pine.Runtime
             double top = _minEntryEquity + ru;
             if (top > 0)
                 MaxRunupPercent = Math.Max(MaxRunupPercent, ru / top * 100);
-        }
-
-        private void FillMarketOrders(double price, bool onClose)
-        {
-            RollDay();
-            if (onClose)
-                BarCloseMarginCheck();
-            _barStartSize = PositionSize;
-            _barStartEquity = EquityAt(price);
-            _batchCloseFilled = false;
-            _marginBatch = true;
-            try
-            {
-                foreach (var o in _orders.Where(x => double.IsNaN(x.Limit) && double.IsNaN(x.Stop)).OrderBy(x => x.Seq).ToList())
-                {
-                    if (!_orders.Contains(o))
-                        continue;
-                    _orders.Remove(o);
-                    Execute(o, Slip(price, o.Kind is OrderKind.Entry or OrderKind.Order ? o.Direction : -Math.Sign(PositionSize)));
-                    if (o.Kind is OrderKind.Close or OrderKind.CloseAll)
-                        _batchCloseFilled = true;
-                }
-            }
-            finally
-            {
-                _marginBatch = false;
-            }
         }
 
         // --- margin calls ------------------------------------------------------------------------------------------
@@ -1633,7 +1395,7 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineNotSupportedException("a margin call on a lower-timeframe bar of the bar magnifier (not measured)");
             if (MaxIntradayFilledOrders > 0)
                 throw new PineNotSupportedException("a margin call with strategy.risk.max_intraday_filled_orders (whether it counts is not measured)");
-            CloseQuantity(OpenTrades.ToList(), size, price, null, "Margin call");
+            CloseQuantity(size, price, null, "Margin call", marginCall: true);
         }
 
         /// <summary>
@@ -1719,7 +1481,7 @@ namespace QuantroLean.Pine.Runtime
             // positions are closed and no new orders can be placed until the end of the current trading session"
             // (reference manual, strategy.risk.max_intraday_filled_orders).
             _orders.Clear();
-            _exits.Clear();
+            DropExits();
             if (PositionSize == 0)
                 return;
             double close = price;
@@ -1730,7 +1492,7 @@ namespace QuantroLean.Pine.Runtime
                 else if (PositionSize < 0 && price < _open)
                     close = _low;
             }
-            CloseQuantity(OpenTrades.ToList(), Math.Abs(PositionSize), close, null, "Close Position (Max number of filled orders in one day)");
+            CloseQuantity(Math.Abs(PositionSize), close, null, "Close Position (Max number of filled orders in one day)");
         }
 
         /// <summary>
@@ -1750,96 +1512,6 @@ namespace QuantroLean.Pine.Runtime
             }
             if (OpenTrades.Count > 0)
                 CheckMarginCall(_close, PositionSize < 0, atOpen: true);
-        }
-
-        /// <summary>
-        /// With process_orders_on_close, the stop and limit entries and orders placed on this bar that the close has
-        /// already reached fill at the close, after the script (PyneCore lib/strategy process_orders_at_close, measured;
-        /// TradingView's list of the pineforge probe order-deferred-flip-pooc-cross-bar-01: a sell stop far above the
-        /// market placed at 08:00 fills at that bar's close 1802.93, not at the next open): a stop at the close pushed by
-        /// the slippage, a limit (and a stop-limit whose limit the close meets) at the close; a stop-limit whose limit the
-        /// close does not meet waits as a limit. The fills are margined like those at the open.
-        /// </summary>
-        private void ClosePass()
-        {
-            double c = _close;
-            _barStartSize = PositionSize;
-            _barStartEquity = EquityAt(c);
-            _batchCloseFilled = false;
-            _marginBatch = true;
-            try
-            {
-                foreach (var o in _orders.Where(x => x.Bar == _c.Bar && x.Kind is OrderKind.Entry or OrderKind.Order
-                    && (!double.IsNaN(x.Stop) || !double.IsNaN(x.Limit))).OrderBy(x => x.Seq).ToList())
-                {
-                    if (!_orders.Contains(o))
-                        continue;
-                    if (!double.IsNaN(o.Stop) && !o.StopTriggered)
-                    {
-                        if (o.Direction > 0 ? c < o.Stop : c > o.Stop)
-                            continue;
-                        if (double.IsNaN(o.Limit))
-                        {
-                            _orders.Remove(o);
-                            Execute(o, Slip(c, o.Direction));
-                        }
-                        else if (o.Direction > 0 ? o.Limit >= c : o.Limit <= c)
-                        {
-                            _orders.Remove(o);
-                            Execute(o, c);
-                        }
-                        else
-                            o.StopTriggered = true;
-                    }
-                    else if (o.Direction > 0 ? c <= o.Limit : c >= o.Limit)
-                    {
-                        _orders.Remove(o);
-                        Execute(o, c);
-                    }
-                }
-            }
-            finally
-            {
-                _marginBatch = false;
-            }
-            CloseExits(c);
-        }
-
-        /// <summary>
-        /// With process_orders_on_close, a strategy.exit the script called on this bar whose stop or limit the close has
-        /// already reached closes its slice at the close (PyneCore lib/strategy process_orders_at_close, the exit
-        /// candidates after the entries): a stop at the close pushed by the slippage, a limit at the close; the
-        /// trailing part is not judged there. TradingView's list of the pineforge probe cap-gatekeeper-intraday-risk-01:
-        /// a long's stop placed on a bar closing at 2089.31, below the stop, exits at 2089.30 on that bar, not at the
-        /// next open.
-        /// </summary>
-        private void CloseExits(double c)
-        {
-            foreach (var e in _exits.Values.Where(x => x.LastCallBar == _c.Bar).OrderBy(x => x.Seq).ToList())
-            {
-                foreach (var group in OpenTrades.GroupBy(t => t.EntryId).ToList())
-                {
-                    int position = group.First().Position;
-                    if (e.FromEntry is not null && e.FromEntry != group.Key || e.Done.Contains(position)
-                        || e.LastCall < _closedAt.GetValueOrDefault(group.Key)
-                        || e.Reserved.TryGetValue(position, out var slice) && slice.Qty <= 0)
-                        continue;
-                    double size = group.Sum(t => t.Size);
-                    if (size == 0)
-                        continue;
-                    int dir = Math.Sign(size);
-                    double avg = group.Sum(t => t.EntryPrice * Math.Abs(t.Size)) / Math.Abs(size);
-                    double tick = _c.Symbol.MinTick;
-                    double tp = !double.IsNaN(e.LimitPrice) ? PriceRound(e.LimitPrice, dir)
-                        : !double.IsNaN(e.ProfitTicks) ? PriceRound(avg + dir * e.ProfitTicks * tick, dir) : double.NaN;
-                    double sl = !double.IsNaN(e.StopPrice) ? PriceRound(e.StopPrice, -dir)
-                        : !double.IsNaN(e.LossTicks) ? PriceRound(avg - dir * e.LossTicks * tick, -dir) : double.NaN;
-                    if (!double.IsNaN(sl) && (dir > 0 ? c <= sl : c >= sl))
-                        ExitFill(e, group.Key, position, Slip(c, -dir), e.CommentLoss ?? e.Comment);
-                    else if (!double.IsNaN(tp) && (dir > 0 ? c >= tp : c <= tp))
-                        ExitFill(e, group.Key, position, c, e.CommentProfit ?? e.Comment);
-                }
-            }
         }
 
         private double EquityAt(double price) => Settings.InitialCapital + NetProfit + OpenTrades.Sum(t => TradeProfit(t, price));
@@ -1875,277 +1547,6 @@ namespace QuantroLean.Pine.Runtime
         private double Slip(double price, int direction) =>
             Settings.SlippageTicks == 0 || direction == 0 ? price : price + direction * Settings.SlippageTicks * _c.Symbol.MinTick;
 
-        /// <summary>Fills every stop, limit and exit order the price crosses moving from a to b, in the order it
-        /// reaches them.</summary>
-        private void Walk(double a, double b)
-        {
-            // The segment keeps its direction after a fill, also one at its end (a second stop on the bar's low).
-            bool up = b >= a;
-            for (int guard = 0; guard < 1000; guard++)
-            {
-                var next = NextTrigger(a, b, up);
-                if (next is null)
-                    return;
-                var (price, action, level) = next.Value;
-                action(price);
-                // The price goes on from the level the order triggered at; the slippage only moves the fill (TradingView's
-                // list of the pineforge probe bracket-compass-partial-ladder-01, slippage 1: two exits sharing a stop
-                // fill on the same bar).
-                a = level;
-            }
-            throw new PineRuntimeException("strategy: too many fills on one bar");
-        }
-
-        private (double Price, Action<double> Fill, double Level)? NextTrigger(double a, double b, bool up)
-        {
-            double bestDistance = double.PositiveInfinity;
-            (double, Action<double>, double)? best = null;
-            void Consider(double level, double fillPrice, Action<double> fill)
-            {
-                if (double.IsNaN(level))
-                    return;
-                bool inside = up ? level >= a && level <= b : level <= a && level >= b;
-                if (!inside)
-                    return;
-                double d = Math.Abs(level - a);
-                if (d < bestDistance)
-                {
-                    bestDistance = d;
-                    best = (fillPrice, fill, level);
-                }
-            }
-            // Under the magnifier a lower-timeframe bar's open is an open too, but a fill there is a plain fill at that
-            // price: neither the gap's quantity nor its margin check (PyneCore's leg start clamp; its gaps are the
-            // chart bar's open only).
-            bool atOpen = a == _legOpen, gapFill = !_magnifying;
-            // A sell stop exactly at the open fills after a buy stop there, whichever the script placed first and
-            // whichever way the bar moves first (TradingView's list of the pineforge probe order-dual-stop-open-tie-01:
-            // 392 of 392 bars opening on both stops filled the buy first).
-            foreach (var o in _orders.OrderBy(x => atOpen && x.Direction < 0 && x.Stop == a && !x.StopTriggered ? 1 : 0).ThenBy(x => x.Seq))
-            {
-                if (!double.IsNaN(o.Stop) && !o.StopTriggered)
-                {
-                    // A buy stop triggers when the price rises to it, a sell stop when it falls to it; at the open a
-                    // gap past the stop fills at the open.
-                    bool hit = o.Direction > 0 ? (atOpen && a >= o.Stop) || up && o.Stop <= b && o.Stop >= a
-                                               : (atOpen && a <= o.Stop) || !up && o.Stop >= b && o.Stop <= a;
-                    if (hit)
-                    {
-                        bool gapped = atOpen && (o.Direction > 0 ? a >= o.Stop : a <= o.Stop);
-                        double level = gapped ? a : o.Stop;
-                        var order = o;
-                        Consider(level, level, p =>
-                        {
-                            if (double.IsNaN(order.Limit))
-                            {
-                                _orders.Remove(order);
-                                Execute(order, Slip(p, order.Direction), gapped && gapFill);
-                            }
-                            else if (order.Direction > 0 ? order.Limit >= p : order.Limit <= p)
-                            {
-                                // A stop-limit whose limit is marketable where its stop triggers fills there as a limit
-                                // order, without slippage (PyneCore lib/strategy _trigger_stop_limit, measured;
-                                // TradingView's list of the pineforge probe order-harbor-stop-limit-01: a buy stop at
-                                // 1820.00 with its limit at 1822.78 and slippage 1 fills at 1820.00).
-                                _orders.Remove(order);
-                                Execute(order, p, gapped && gapFill);
-                            }
-                            else
-                                order.StopTriggered = true;
-                        });
-                    }
-                }
-                else if (!double.IsNaN(o.Limit))
-                {
-                    bool hit = o.Direction > 0 ? (atOpen && a <= o.Limit) || !up && o.Limit >= b && o.Limit <= a
-                                               : (atOpen && a >= o.Limit) || up && o.Limit <= b && o.Limit >= a;
-                    if (hit)
-                    {
-                        bool gapped = atOpen && (o.Direction > 0 ? a <= o.Limit : a >= o.Limit);
-                        double level = gapped ? a : o.Limit;
-                        var order = o;
-                        Consider(level, level, p =>
-                        {
-                            _orders.Remove(order);
-                            Execute(order, p, gapped && gapFill);
-                        });
-                    }
-                }
-            }
-            // The open trades per entry id, in the order of their first trade, built once: an exit bound to an entry id
-            // (from_entry) is checked against that id's trades only, and an exit whose id has none is passed over. The
-            // exits and groups are visited in the same order as by checking every exit against every group, so a tie
-            // goes to the same one; a script that names every entry and exit anew keeps one exit per signal, since an
-            // exit stays after its position closed (758c5b9830b1: 342 to 406 s on SPY 1D when every exit went through every
-            // group, 7.3 s now).
-            // Without an exit order nothing below can trigger: the grouping is skipped (a strategy that only adds
-            // entries keeps thousands of open trades, and grouping them on every call of a bar's walk was most of its
-            // run time).
-            if (OpenTrades.Count == 0 || _exits.Count == 0)
-                return best;
-            var groups = OpenTrades.GroupBy(t => t.EntryId).ToList();
-            var byEntry = new Dictionary<string, IGrouping<string, StrategyTrade>>(StringComparer.Ordinal);
-            foreach (var g in groups)
-                if (g.Key is not null)
-                    byEntry[g.Key] = g;
-            foreach (var e in _exits.Values.Where(x => x.FromEntry is null || byEntry.ContainsKey(x.FromEntry)).OrderBy(x => x.Seq))
-            {
-                foreach (var group in e.FromEntry is null ? groups : new List<IGrouping<string, StrategyTrade>> { byEntry[e.FromEntry] })
-                {
-                    // An exit covers a position of its entry id when the script called it after the id's previous
-                    // position was closed: a position that closes takes the exits bound to it along (PyneCore
-                    // lib/strategy _drop_binding, measured on TradingView), and a call made while the id is flat waits
-                    // for its next fill.
-                    int position = group.First().Position;
-                    if (e.FromEntry is not null && e.FromEntry != group.Key || e.Done.Contains(position)
-                        || e.LastCall < _closedAt.GetValueOrDefault(group.Key)
-                        || e.Reserved.TryGetValue(position, out var slice) && slice.Qty <= 0)
-                        continue;
-                    var trades = group.ToList();
-                    double size = trades.Sum(t => t.Size);
-                    if (size == 0)
-                        continue;
-                    int dir = Math.Sign(size);
-                    double avg = trades.Sum(t => t.EntryPrice * Math.Abs(t.Size)) / Math.Abs(size);
-                    double tick = _c.Symbol.MinTick;
-                    // On the tick grid: the target away from the position's side, the stop toward it (PyneCore
-                    // lib/strategy exit() and _resolve_tick_exit).
-                    double tp = !double.IsNaN(e.LimitPrice) ? PriceRound(e.LimitPrice, dir)
-                        : !double.IsNaN(e.ProfitTicks) ? PriceRound(avg + dir * e.ProfitTicks * tick, dir) : double.NaN;
-                    double sl = !double.IsNaN(e.StopPrice) ? PriceRound(e.StopPrice, -dir)
-                        : !double.IsNaN(e.LossTicks) ? PriceRound(avg - dir * e.LossTicks * tick, -dir) : double.NaN;
-                    // The trailing stop: a gap at the open is judged against the stop carried into the bar, a crossing
-                    // on the way against the stop the move so far ratcheted (the price moving the position's way never
-                    // reaches its own trailing stop).
-                    bool armed = e.Trail.TryGetValue(group.Key, out var trailState) && trailState.Active;
-                    var (carried, ratcheted) = TrailStop(e, group.Key, dir, avg, a, b);
-                    double slOpen = Tighter(sl, carried, dir), slPath = Tighter(sl, ratcheted, dir);
-                    string key = group.Key;
-                    var exit = e;
-                    if (armed && atOpen && IsTrailing(e) && e.TrailOffset == 0)
-                    {
-                        // Armed with an offset of 0, the stop is the water mark itself: the next price either sets a new
-                        // mark, which is the stop, or lies past it, so it fills at the open (TradingView's list of the
-                        // pineforge probe bracket-exit-stop-limit-trail-same-bar-01: a short armed at its issue bar's
-                        // close 1908.41 fills at the next open 1908.4).
-                        Consider(a, Slip(a, -dir), p => ExitFill(exit, key, position, p, exit.CommentTrailing ?? exit.Comment));
-                    }
-                    else if (!armed && IsTrailing(e) && e.TrailOffset == 0)
-                    {
-                        // With an offset of 0 the stop sits on the water mark, so the trail fills where it arms: at the
-                        // activation tick, or at the open of a bar opening beyond it (PyneCore lib/strategy
-                        // _process_trailing_stop).
-                        double activation = TrailActivation(e, dir, avg);
-                        bool beyond = atOpen && (dir > 0 ? a >= activation : a <= activation);
-                        bool reach = dir > 0 ? up && activation >= a && activation <= b : !up && activation <= a && activation >= b;
-                        if (beyond || reach)
-                        {
-                            double level = beyond ? a : activation;
-                            Consider(level, Slip(level, -dir), p => ExitFill(exit, key, position, p, exit.CommentTrailing ?? exit.Comment));
-                        }
-                    }
-                    if (!double.IsNaN(tp))
-                    {
-                        bool hit = dir > 0 ? (atOpen && a >= tp) || up && tp <= b && tp >= a : (atOpen && a <= tp) || !up && tp >= b && tp <= a;
-                        if (hit)
-                        {
-                            double level = atOpen && (dir > 0 ? a >= tp : a <= tp) ? a : tp;
-                            Consider(level, level, p => ExitFill(exit, key, position, p, exit.CommentProfit ?? exit.Comment));
-                        }
-                    }
-                    bool gap = atOpen && !double.IsNaN(slOpen) && (dir > 0 ? a <= slOpen : a >= slOpen);
-                    bool cross = !double.IsNaN(slPath) && (dir > 0 ? !up && slPath >= b && slPath <= a : up && slPath <= b && slPath >= a);
-                    if (gap || cross)
-                    {
-                        double level = gap ? a : slPath;
-                        bool trailing = gap ? !double.IsNaN(carried) && slOpen == carried : !double.IsNaN(ratcheted) && slPath == ratcheted;
-                        string? comment = trailing ? exit.CommentTrailing ?? exit.Comment : exit.CommentLoss ?? exit.Comment;
-                        Consider(level, Slip(level, -dir), p => ExitFill(exit, key, position, p, comment));
-                    }
-                }
-            }
-            return best;
-        }
-
-        private static double Tighter(double stop, double trail, int dir) =>
-            double.IsNaN(trail) ? stop : double.IsNaN(stop) || (dir > 0 ? trail > stop : trail < stop) ? trail : stop;
-
-        /// <summary>The trailing stop of an exit for one entry before and after the move from a to b (na while not
-        /// active): the water mark rides the price's best for the position, the stop is the mark less the offset in
-        /// ticks, on the tick grid (PyneCore lib/strategy _process_trailing_stop, round_to_mintick).</summary>
-        private (double Carried, double Ratcheted) TrailStop(ExitOrder e, string entry, int dir, double avg, double a, double b)
-        {
-            if (!IsTrailing(e))
-                return (double.NaN, double.NaN);
-            e.Trail.TryGetValue(entry, out var state);
-            double carried = state.Active ? TrailLevel(e, state.Best, dir) : double.NaN;
-            double activation = TrailActivation(e, dir, avg);
-            double extreme = dir > 0 ? Math.Max(a, b) : Math.Min(a, b);
-            if (Settings.TrailOnClosedBars && e.TrailOffset > 0)
-            {
-                e.TrailNext[entry] = (dir, activation, !e.TrailNext.TryGetValue(entry, out var next) || (dir > 0 ? extreme > next.Best : extreme < next.Best) ? extreme : next.Best);
-                return (carried, carried);
-            }
-            if (!state.Active)
-            {
-                if (dir > 0 ? extreme >= activation : extreme <= activation)
-                    state = (true, extreme);
-            }
-            else if (dir > 0 ? extreme > state.Best : extreme < state.Best)
-                state.Best = extreme;
-            e.Trail[entry] = state;
-            return (carried, state.Active ? TrailLevel(e, state.Best, dir) : double.NaN);
-        }
-
-        /// <summary>[CLOSED-TRAIL] A bar of the walk has ended: the trailing stops take over what it reached.</summary>
-        private void SettleTrails()
-        {
-            if (!Settings.TrailOnClosedBars)
-                return;
-            foreach (var e in _exits.Values)
-            {
-                if (e.TrailNext.Count == 0)
-                    continue;
-                foreach (var (entry, next) in e.TrailNext)
-                {
-                    e.Trail.TryGetValue(entry, out var state);
-                    if (!state.Active)
-                    {
-                        if (next.Dir > 0 ? next.Best >= next.Activation : next.Best <= next.Activation)
-                            state = (true, next.Best);
-                    }
-                    else if (next.Dir > 0 ? next.Best > state.Best : next.Best < state.Best)
-                        state.Best = next.Best;
-                    e.Trail[entry] = state;
-                }
-                e.TrailNext.Clear();
-            }
-        }
-
-        private double TrailLevel(ExitOrder e, double best, int dir) =>
-            P.math_round_to_mintick(_c, best - dir * e.TrailOffset * _c.Symbol.MinTick);
-
-        private void ExitFill(ExitOrder e, string entryId, int position, double price, string? comment)
-        {
-            long legs = _legs;
-            ExitFillOrder(e, entryId, position, price, comment);
-            if (_legs != legs)
-                Filled(price, null);
-        }
-
-        private void ExitFillOrder(ExitOrder e, string entryId, int position, double price, string? comment)
-        {
-            var trades = OpenTrades.Where(t => t.EntryId == entryId).ToList();
-            double total = Math.Abs(trades.Sum(t => t.Size));
-            if (!e.Reserved.ContainsKey(position))
-                Reserve(e, entryId, position);
-            double qty = Math.Min(e.Reserved[position].Qty, total);
-            e.Done.Add(position);
-            e.Trail.Remove(entryId);
-            e.TrailNext.Remove(entryId);
-            CloseQuantity(trades, qty, price, e.Id, comment);
-        }
-
         /// <summary>Fills an order at the price. A default-sized stop or limit order buys its frozen budget at the fill
         /// price, or at the price it would have executed at when it was placed if the open gapped through it
         /// (<paramref name="gapped"/>; PyneCore lib/strategy _resolve_deferred_qty, measured on TradingView).</summary>
@@ -2163,28 +1564,21 @@ namespace QuantroLean.Pine.Runtime
             double raw = price;
             price = TickSnap(price);
             long legs = _legs;
+            _running = o;
             ExecuteOrder(o, price, gapped);
+            _running = null;
             if (_legs != legs)
                 Filled(raw, o);
         }
 
         private void ExecuteOrder(PendingOrder o, double price, bool gapped)
         {
-            switch (o.Kind)
+            if (o.Kind is OrderKind.Close or OrderKind.CloseAll)
             {
-                case OrderKind.Close:
-                {
-                    var trades = OpenTrades.Where(t => t.EntryId == o.Id).ToList();
-                    CloseQuantity(trades, CloseQty(o, Math.Abs(trades.Sum(t => t.Size))), price, o.Id, o.Comment);
-                    return;
-                }
-                case OrderKind.CloseAll:
-                    // The quantity seen when placed, at most what is still open; a position that went flat or reversed
-                    // since is not touched (PyneCore lib/strategy _process_order clamps a close to flat).
-                    if (PositionSize != 0 && Math.Sign(PositionSize) != o.Direction)
-                        CloseQuantity(OpenTrades.ToList(), Math.Min(o.Qty, Math.Abs(PositionSize)), price, "Close position order", o.Comment);
-                    return;
+                FillClose(o, price);
+                return;
             }
+            bool hasLimit = !double.IsNaN(o.Limit), hasStop = !double.IsNaN(o.Stop);
             double qtyOrder = o.Qty, flipExtra = o.FlipExtra;
             bool reversalOnly = false;
             if (!double.IsNaN(o.BudgetMoney))
@@ -2194,7 +1588,11 @@ namespace QuantroLean.Pine.Runtime
                 // _resolve_deferred_qty). What oca.reduce fills took off comes off the whole order first: a reduction
                 // larger than the money-sized part eats into the reversal the order froze (PyneSys measured on
                 // BINANCE:ETHUSDT.P 15m), which then still fills.
-                double sizing = gapped ? o.BudgetPrice : price, unit = UnitCost(sizing);
+                // The price: a stop-limit order's own, wherever it fills; a limit order's own when the open gapped
+                // through it or its limit was past the close already; a stop order's with the slippage when the open
+                // gapped through it; else the fill's (measured).
+                double sizing = hasLimit ? hasStop || gapped || o.BudgetPrice != o.Limit ? o.BudgetPrice : price
+                    : gapped ? Slip(o.BudgetPrice, o.Direction) : price, unit = UnitCost(sizing);
                 qtyOrder = MoneyQty(o.BudgetMoney, unit) - o.OcaReduced;
                 if (o.OcaReduced > 0 && qtyOrder <= 1e-12)
                 {
@@ -2225,9 +1623,8 @@ namespace QuantroLean.Pine.Runtime
                 // placed, a modified one nothing. A market entry passes the pyramiding gate again at the fill; a stop or
                 // limit entry that passed it when placed fills whenever it triggers (measured: of two long stops placed
                 // while flat with pyramiding=1, the second fills with the first open, 529 of 529).
-                bool priced = !double.IsNaN(o.Limit) || !double.IsNaN(o.Stop);
-                if (!priced && position * o.Direction > 0
-                    && OpenTrades.Select(t => t.EntryId + "#" + t.EntryBar).Distinct().Count() >= Settings.Pyramiding)
+                bool priced = hasLimit || hasStop;
+                if (!priced && position * o.Direction > 0 && _fills.Count >= Settings.Pyramiding)
                     return;
                 double flip = priced ? flipExtra : !o.SkipFlip && position * o.Direction < 0 ? Math.Abs(position) : 0;
                 traded = qtyOrder + flip;
@@ -2253,6 +1650,7 @@ namespace QuantroLean.Pine.Runtime
                     if (!reversalLeg && !stacks)
                         return;
                 }
+                FillGroup(o, traded);
                 if (position * o.Direction < 0)
                 {
                     // The opening part; computed so that a reversal of exactly the open position opens the order's own
@@ -2261,7 +1659,7 @@ namespace QuantroLean.Pine.Runtime
                     double closing = opening > 0 ? Math.Abs(position) : Math.Abs(position) + opening;
                     // Both parts of a reversal are one TradingView order and book one commission over its whole quantity.
                     _pool = new CommissionPool { OrderQty = opening > 1e-12 ? (Cash.Exact(closing) + Cash.Exact(opening)).ToDouble() : 0 };
-                    CloseQuantity(OpenTrades.ToList(), closing, price, o.Id, o.Comment);
+                    CloseQuantity(closing, price, o.Id, o.Comment, reversing: o.Id);
                     if (opening > 1e-12)
                         Open(o.Id, o.Direction * opening, price, o.Comment);
                     _pool = null;
@@ -2285,6 +1683,7 @@ namespace QuantroLean.Pine.Runtime
                 if (opens && ExceedsMarginAtPrice(o.Direction, Math.Abs(after), price)
                     && (position == _barStartSize || ExceedsMargin(o.Direction, Math.Abs(_barStartSize + o.Direction * qtyOrder), price, _barStartEquity)))
                     return;
+                FillGroup(o, traded);
                 // One order, one commission over its quantity, also when it turns the position over.
                 _pool = new CommissionPool();
                 if (position * o.Direction < 0)
@@ -2292,29 +1691,31 @@ namespace QuantroLean.Pine.Runtime
                     double close = Math.Min(Math.Abs(position), remaining);
                     if (remaining - close > 1e-12)
                         _pool.OrderQty = (Cash.Exact(close) + Cash.Exact(remaining - close)).ToDouble();
-                    CloseQuantity(OpenTrades.ToList(), close, price, o.Id, o.Comment);
+                    CloseQuantity(close, price, o.Id, o.Comment);
                     remaining -= close;
                 }
                 if (remaining > 1e-12)
                     Open(o.Id, o.Direction * remaining, price, o.Comment);
                 _pool = null;
             }
-            // An OCA group is the pair of name and type (PyneSys measured on TradingView, PyneCore lib/strategy
-            // _cancel_oca_group): an oca.cancel fill cancels the group's other orders; an oca.reduce fill takes its
-            // quantity off each of them and cancels those it takes to zero (_reduce_oca_group; TradingView's list of the
-            // pineforge probe oca-raw-strategy-order-reduce-01: the stop of a filled take profit never opens a position).
-            if (o.OcaName is not null && o.OcaType == "cancel")
+        }
+
+        /// <summary>
+        /// The other orders of a filling order's OCA group, the pair of name and type (PyneSys measured on TradingView,
+        /// PyneCore lib/strategy _cancel_oca_group): an oca.cancel fill cancels them; an oca.reduce fill takes its
+        /// quantity off each of them and cancels those it takes to zero (_reduce_oca_group; TradingView's list of the
+        /// pineforge probe oca-raw-strategy-order-reduce-01: the stop of a filled take profit never opens a position),
+        /// before the exits are cut to what the fill leaves of their entries. The fill of a market order leaves its
+        /// group alone (measured).
+        /// </summary>
+        private void FillGroup(PendingOrder o, double traded)
+        {
+            if (string.IsNullOrEmpty(o.OcaName) || double.IsNaN(o.Limit) && double.IsNaN(o.Stop))
+                return;
+            if (o.OcaType == "cancel")
                 _orders.RemoveAll(x => x.OcaName == o.OcaName && x.OcaType == "cancel");
-            else if (o.OcaName is not null && o.OcaType == "reduce")
-                foreach (var x in _orders.Where(x => x != o && x.OcaName == o.OcaName && x.OcaType == "reduce").ToList())
-                {
-                    if (!double.IsNaN(x.BudgetMoney))
-                        x.OcaReduced += traded;
-                    else if (x.Qty - traded > 1e-12)
-                        x.Qty -= traded;
-                    else
-                        _orders.Remove(x);
-                }
+            else if (o.OcaType == "reduce")
+                ReduceGroup(o.OcaName, traded, o);
         }
 
         /// <summary>
@@ -2452,23 +1853,10 @@ namespace QuantroLean.Pine.Runtime
         private static Cash.Dec Lots(double qty, bool units) =>
             units ? Cash.Dec.Of(new System.Numerics.BigInteger(Math.Round(qty / 1e-8, MidpointRounding.ToEven))) : Cash.Exact(qty);
 
-        private void Open(string id, double signedQty, double price, string? comment)
+        private void Open(string id, double signedQty, double price, string? comment, bool fromExit = false)
         {
             _legs++;
             price = TickSnap(price);
-            var open = OpenTrades.FirstOrDefault(t => t.EntryId == id);
-            int position = open?.Position ?? ++_seq;
-            _positionFilled[position] = _positionFilled.GetValueOrDefault(position) + Math.Abs(signedQty);
-            // The exits called for this id since its previous position closed are bound to the new one from its fill
-            // (PyneCore lib/strategy _activate_trails_on_fill, _bind_entry) and take their slices in the order the
-            // script called them.
-            foreach (var e in _exits.Values.Where(x => (x.FromEntry is null || x.FromEntry == id)
-                && x.LastCall > _closedAt.GetValueOrDefault(id) && !x.Done.Contains(position)).OrderBy(x => x.LastCall).ToList())
-            {
-                if (open is null)
-                    e.Issued.Add(position);
-                Reserve(e, id, position);
-            }
             // The run-up anchor (PyneCore lib/strategy, the entry fill's low-water mark, measured on BINANCE:BTCUSDT 30m):
             // the equity at the fill with this entry's fee taken and the position already held marked at the fill
             // price when it is ahead.
@@ -2484,16 +1872,22 @@ namespace QuantroLean.Pine.Runtime
                 EntryPrice = price,
                 Size = signedQty,
                 EntryCommission = fee,
-                Position = position,
             });
             _minEntryEquity = Math.Min(_minEntryEquity, Settings.InitialCapital + NetProfit + Math.Max(heldMark, 0));
             _fillCount++;
             _pathNode = _walkNode;
             _lastFillPrice = price;
+            Bind(id, signedQty, price, fromExit);
         }
 
-        /// <summary>Closes qty of the given trades, oldest first (FIFO), splitting a trade that is closed in part.</summary>
-        private void CloseQuantity(List<StrategyTrade> trades, double qty, double price, string? exitId, string? comment)
+        /// <summary>Closes qty of the position by an order that stands on no single entry: the oldest trades first, the
+        /// quantity off the oldest entries (see <see cref="Settle"/>).</summary>
+        private void CloseQuantity(double qty, double price, string? exitId, string? comment, string? reversing = null, bool marginCall = false) =>
+            Settle(CloseRows(OpenTrades.ToList(), qty, price, exitId, comment), null, reversing, marginCall);
+
+        /// <summary>Closes qty of the given trades, oldest first, splitting a trade that is closed in part; returns the
+        /// quantity closed.</summary>
+        private double CloseRows(List<StrategyTrade> trades, double qty, double price, string? exitId, string? comment)
         {
             CheckRiskLimits();
             // Every booked fill sits on the tick grid (PyneCore lib/strategy _fill_order snaps each price it books).
@@ -2589,25 +1983,7 @@ namespace QuantroLean.Pine.Runtime
             }
             if (ownPool)
                 _pool = null;
-            // A position closed completely: the exits bound to it are spent (see NextTrigger) and their trailing
-            // state goes.
-            foreach (string entry in trades.Select(t => t.EntryId).Distinct().ToList())
-            {
-                if (OpenTrades.Any(t => t.EntryId == entry))
-                    continue;
-                _closedAt[entry] = ++_seq;
-                foreach (int position in trades.Where(t => t.EntryId == entry).Select(t => t.Position).Distinct())
-                {
-                    _positionFilled.Remove(position);
-                    foreach (var e in _exits.Values)
-                        e.Reserved.Remove(position);
-                }
-                foreach (var e in _exits.Values)
-                {
-                    e.Trail.Remove(entry);
-                    e.TrailNext.Remove(entry);
-                }
-            }
+            return closedSize;
         }
 
         /// <summary>The closed trades, then the trades still open at the end of the run (TradingView leaves an open

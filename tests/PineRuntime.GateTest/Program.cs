@@ -86,6 +86,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ClosedTrail.Run(Check);
             LiveRequests.Run(Check);
             Stops.Run(Check);
+            Fills.Run(Check);
 
             Console.WriteLine(_failed == 0 ? "[GATETEST][END] all cases as measured" : $"[GATETEST][END] {_failed} case(s) FAILED");
             return _failed == 0 ? 0 : 1;

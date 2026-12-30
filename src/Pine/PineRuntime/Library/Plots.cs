@@ -266,18 +266,18 @@ namespace QuantroLean.Pine.Runtime
                 S(C, "strategy.order").Order(id, direction, qty, limit, stop, oca_name, oca_type, comment);
         }
 
-        public static void strategy_close(PineContext C, string id, string comment = null!, double qty = double.NaN, double qty_percent = double.NaN,
+        public static void strategy_close(PineContext C, CallState site, string id, string comment = null!, double qty = double.NaN, double qty_percent = double.NaN,
             string alert_message = null!, bool immediately = false, bool disable_alert = false, bool when = true)
         {
             if (when)
-                S(C, "strategy.close").Close(id, comment, qty, qty_percent, immediately);
+                S(C, "strategy.close").Close(id, comment, qty, qty_percent, immediately, site: site);
         }
 
-        public static void strategy_close_all(PineContext C, string comment = null!, string alert_message = null!, bool immediately = false,
+        public static void strategy_close_all(PineContext C, CallState site, string comment = null!, string alert_message = null!, bool immediately = false,
             bool disable_alert = false, bool when = true)
         {
             if (when)
-                S(C, "strategy.close_all").Close("", comment, double.NaN, 100, immediately, closeAll: true);
+                S(C, "strategy.close_all").Close("", comment, double.NaN, 100, immediately, closeAll: true, site: site);
         }
 
         public static void strategy_exit(PineContext C, string id, string from_entry = "", double qty = double.NaN, double qty_percent = double.NaN,
@@ -289,7 +289,7 @@ namespace QuantroLean.Pine.Runtime
         {
             if (when)
                 S(C, "strategy.exit").Exit(id, from_entry, qty, qty_percent, profit, limit, loss, stop, trail_price, trail_points, trail_offset,
-                    comment, comment_profit, comment_loss, comment_trailing);
+                    comment, comment_profit, comment_loss, comment_trailing, oca_name);
         }
 
         public static void strategy_cancel(PineContext C, string id, bool when = true)

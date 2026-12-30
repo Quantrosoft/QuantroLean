@@ -462,11 +462,21 @@ at the close and the close pushed by the slippage, a stop or limit order at its 
 (at the placement price when the open gapped through it), the percent-of-equity unit cost includes a percent or
 per-contract commission, the money is rounded to 10 significant digits and the quantity floored to whole lots of
 `syminfo.root` (the bars sidecar's `root`, the ticker without it), `syminfo.mincontract` (its `mincontract`; without it a fractional quantity makes the run `unverified`),
-and TradingView judges the floored size again (the big-money sizing judgment below); a `strategy.exit` covers a position of
-its entry id when it was called after the id's previous position closed, fires once per position with its own
-quantity and trail, and is spent when the position closes (`_drop_binding`). The exits of one position take
-first-come slices of its filled quantity in the order the script called them (`qty_percent` floored to the lot, at
-least one lot; an exit without `qty` or `qty_percent` takes the rest; a zero slice never fills). Measured on the
+and TradingView judges the floored size again (the big-money sizing judgment below). The exits (`Core/StrategyExits.cs`)
+follow the order book PyneSys measured in 2026 (PyneCore's tests of `lib/strategy`; our own case of each rule is in
+`tests/PineRuntime.GateTest/Fills.cs`): with the default `close_entries_rule="FIFO"` every closing order takes the oldest
+trades, whichever entry it names, while its quantity comes off the entry it stands on; `strategy.exit` places one order
+per filled entry (or one that waits for the pending entry), its `profit`, `loss` and `trail_points` counted from that
+entry's own fill, and an entry that adds to the position gets its own from every call on its id; a call without
+`from_entry` stands for every entry that fills until the position is flat or turns over. The exits of one entry take
+first-come shares of its filled quantity (`qty_percent` floored to the lot, at least one lot; an exit without `qty` or
+`qty_percent` takes the rest; an exit without a price holds its share and never fills), and an exit that has filled is
+not placed again for that entry. A call that repeats price and quantity keeps the order's place in the queue, any other
+goes to the back. The orders a price triggers together fill as one moment: at an open the market orders first, then
+stops, then limits, each from the level nearest the open; an exit stop triggered with the stop of an entry closes what
+that order left and opens the rest the other way under its own id. `strategy.close` is sized when it is called; in v6 the
+closes of different statements add up, before it one per id stands. A limit order fills only where the price went
+`backtest_fill_limits_assumption` ticks past it. Measured on the
 pineforge corpus's TradingView lists (the probe named in each comment of `PineRuntime/Core/Strategy.cs`): a buy stop
 on the open fills before a sell stop there; the walk goes on from the level an order triggered at, the slippage only
 moves the fill; a stop-limit whose limit is marketable at its trigger fills at the trigger level without slippage; a
@@ -479,8 +489,8 @@ at placement (also when a market entry earlier on the bar made it nonzero); with
 orders fill in a pass after the script, which does not see them on that bar (PyneCore `process_orders_at_close`; probe
 cap-gatekeeper-intraday-risk-01: a stop exit placed once the position is open first acts on the bar after the entry's):
 the market orders at the close pushed by the slippage, in the order placed, then the stop and limit entries the close
-reached on their placing bar, then the stop or limit of a `strategy.exit` called on the bar that the close reached
-(the trail is not judged there); `line`, `label` and `box` `delete()` only
+reached on their placing bar together with the stops, trailing stops and limits of the `strategy.exit` calls of the bar
+that the close reached; `line`, `label` and `box` `delete()` only
 removes the drawing from the chart; an explicit entry quantity below one lot is zero lots and still closes an
 opposite position. Margin (PyneSys measured, PyneCore `entry()`, `_entry_exceeds_margin_after_fill`,
 `_margin_call_at`, `_margin_call_stage2`): a `strategy.entry` is refused when it is placed if its own quantity cannot
@@ -519,10 +529,7 @@ bar's next checkpoint; when one lot is worth less than one unit of the currency,
 TradingView's 10-significant-digit money ladder (pineforge engine `source_margin_money`; it reproduces the margin call
 of the probe anomaly-equity-mirror-strategy-equity-01, a long of all the equity 0.00013 above its margin). Refused: a margin call under `close_entries_rule="ANY"`, a deferred call while a trailing
 exit is placed (TradingView still fills the trail on the closing leg), and from 1e7 of equity a margin check of a lot
-worth less than one currency unit where the money ladder and PyneSys' tick comparison disagree. Not reproduced: TradingView lists two exits of
-one position that both gap through the open with the higher target first on one bar (pineforge probe
-bracket-compass-partial-ladder-01, graded `close`), where we fill them in the order they were called,
-as on its 179 bars where both exits hit their shared stop. Risk rules (PyneCore `lib/strategy`, checked on the
+worth less than one currency unit where the money ladder and PyneSys' tick comparison disagree. Risk rules (PyneCore `lib/strategy`, checked on the
 pineforge lists named in `Strategy.cs`): `strategy.risk.max_position_size` cuts an entry or `strategy.order` at its fill
 to the room left and drops it when there is none (cutting an order against the position is refused);
 `strategy.risk.max_intraday_filled_orders` counts the filled orders of the exchange's calendar day of the bar's open (a
@@ -794,7 +801,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   runs too long. No script ends in a generator fault or a crash. Before a change of the generator or the runtime is
   committed, every script's outputs are compared with the previous build's (`--fingerprints`; `docs/TESTING.md`,
   step 12). On the bars of their own TradingView export
-  the pineforge probes are checked trade for trade against TradingView's lists: 307 exact, 1 close, 1 differs, 3
+  the pineforge probes are checked trade for trade against TradingView's lists: 308 exact, 1 differs, 3
   skipped (`docs/TESTING.md`, step 12).
 - Lean host (numbers of 12.12.2026): `src/Pine/examples/sma_cross.pine` on TradingView's 8522 daily SPY bars runs
   through Lean with exit code 0: 141 trades, 282 fills mirrored, Lean's equity equal to the emulator's on every bar

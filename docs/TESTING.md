@@ -233,8 +233,8 @@ five times slower), then:
 Expected on 12.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
 - `[RUNTEST][END] files=7019 ok=5468 unverified=1 parse=0 bind=0 unsupported=37 codegen=0 runtime=51 refused=1462 timeout=0 crash=0 strategies=961 trades=207151 ms=...`
-- `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85542 ms=...`
-- `[RUNTEST][END] files=761 ok=654 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=72 timeout=1 crash=0 strategies=86 trades=75966 ms=...` (30.12.2026)
+- `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85541 ms=...`
+- `[RUNTEST][END] files=761 ok=654 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=72 timeout=1 crash=0 strategies=86 trades=76268 ms=...` (30.12.2026)
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
@@ -322,12 +322,13 @@ at the next minute's open 99.6 when the stop follows closed minutes only. Last i
 of hours that asks for the day with `lookahead_on`: the day's prices, volume, averages and counters as far as the day has come,
 counted by hand from the hours before, and `close[1]`, `lookahead_off` and the chart's own timeframe as without the switch.
 Last, 33 short scripts that TradingView stops with a runtime error, or that lie just inside such a limit: each must stop on
-the same bar with TradingView's text, or run to the end (`Stops.cs`):
+the same bar with TradingView's text, or run to the end (`Stops.cs`), and 54 short strategies on bars of our own that check
+which trades the exits and closes take, in which order and at which price (`Fills.cs`):
 
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 84 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 30.12.2026 (exit code 0): 138 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,
@@ -342,14 +343,13 @@ entry and exit within an hour, entry price within 3) and prints one line per pro
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest <line of runs.txt> --threads 4 --quiet --time-limit 600 --trades <work>/trades
     py tools/PineParity/pineforge_parity.py compare <corpus> <work> --details 400
 
-The runs are `unverified` (the corpus's bars are Binance's, not TradingView's). Expected on 09.12.2026:
-`[PARITY][END] close=1 differs=1 exact=307 skipped=3` (`exact`: every trade of TradingView's window paired
+The runs are `unverified` (the corpus's bars are Binance's, not TradingView's). Expected on 30.12.2026:
+`[PARITY][END] differs=1 exact=308 skipped=3` (`exact`: every trade of TradingView's window paired
 with the same entry and exit times, prices and size; `close`: paired within the corpus's tolerances; `skipped`: a probe
 whose list was taken with overridden properties or inputs; a probe whose script is refused would be counted as
 `no run`). The `calc_on_order_fills` probe bracket-rivet-calc-on-fill-01 is `exact` (541 trades). The four probes of `strategy.risk.max_intraday_filled_orders` and the one of
 `strategy.risk.max_drawdown` are `exact`. The probes that declare the bar magnifier get the 1-minute feed and
-`--bar-magnifier-bars` (the whole chart magnified); all five are `exact`. The `close` probe is bracket-compass-partial-ladder-01 (`src/Pine/README.md`,
-broker emulator, "Not reproduced"); the one that `differs`, order-stop-entry-cancel-opposite-01, pairs all 1747 trades
+`--bar-magnifier-bars` (the whole chart magnified); all five are `exact`. The one that `differs`, order-stop-entry-cancel-opposite-01, pairs all 1747 trades
 of TradingView's list and has one more: the list ends with a close at the open of 2026-05-03 22:15 UTC and lacks the
 reversing stop entry that gapped at the same open, the pair it lists at every earlier reversal of the probe; the list
 was taken on that bar.
