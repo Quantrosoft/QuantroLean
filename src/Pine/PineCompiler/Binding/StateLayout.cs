@@ -32,7 +32,8 @@ namespace QuantroLean.Pine.Binding
     public enum StateSlotKind
     {
         /// <summary>A call of a built-in that keeps state per call site (see <see cref="StateAnalyzer"/>): every
-        /// `ta.*()` function, `math.sum`, `fixnan`, `timeframe.change`, and every `request.*()` call, which is a data
+        /// `ta.*()` function, `math.sum`, `fixnan`, `timeframe.change`, a read of `ta.vwap` or `ta.accdist` in a function
+        /// ([OWN-TA-VARIABLE]), and every `request.*()` call, which is a data
         /// request of its own; the slots of a request's `expression` argument are in <see cref="StateSlot.Nested"/>,
         /// as that expression runs in the requested context.</summary>
         BuiltinCall,

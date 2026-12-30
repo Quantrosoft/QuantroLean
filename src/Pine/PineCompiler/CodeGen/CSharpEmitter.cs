@@ -1067,7 +1067,7 @@ namespace QuantroLean.Pine.CodeGen
                         return new Code(Read(v), symbol.Type);
                     }
                     if (info?.Target is string builtin)
-                        return BuiltinVariable(builtin, type, n);
+                        return BuiltinVariable(builtin, type, n, b);
                     Unsupported(n, $"'{n.Name}' (an imported library or a value of unknown type)");
                     return new Code("default", type);
                 case MemberAccessExpression m:
@@ -1173,9 +1173,16 @@ namespace QuantroLean.Pine.CodeGen
 
         /// <summary>A built-in variable: a constant of <see cref="K"/>, a member of the context, or a named constant
         /// whose value is the text after its last dot (`strategy.long` is "long", `plot.style_line` "style_line").</summary>
-        private Code BuiltinVariable(string path, PineType type, SyntaxNode node)
+        // [OWN-TA-VARIABLE] The state of this read of a ta.* variable, null where it reads the script's series.
+        private static string? OwnState(string path, Body b) =>
+            b.Instance is { } f && StateAnalyzer.HasOwnState(path, f.Function.Definition)
+                ? b.Owner + b.Field("CallState", "cs_" + path.Replace('.', '_'), "new CallState()") : null;
+
+        private Code BuiltinVariable(string path, PineType type, SyntaxNode node, Body b)
         {
             var value = ReadBuiltin(path, type, node);
+            if (OwnState(path, b) is { } own)
+                return new Code($"C.OwnTaVariable({own}, {Str(path)}, {value.Text})", type);
             return type.Kind == TypeKind.Bool && value.Text != "default" ? Bool(value.Text) : value;
         }
 
@@ -1205,7 +1212,7 @@ namespace QuantroLean.Pine.CodeGen
             switch (info?.Target)
             {
                 case string builtin:
-                    return BuiltinVariable(builtin, type, m);
+                    return BuiltinVariable(builtin, type, m, b);
                 case EnumType enumType:
                     return new Code($"{EnumClass(enumType)}.@{m.Member}", type);
                 case UserField field:
@@ -1240,8 +1247,8 @@ namespace QuantroLean.Pine.CodeGen
             {
                 string name = builtin.Replace('.', '_');
                 if (s_contextMembers.Contains(name + "_h"))
-                    return new Code($"C.{name}_h({offset})", type);
-                var current = BuiltinVariable(builtin, type, h);
+                    return OwnState(builtin, b) is { } own ? new Code($"C.OwnTaHistory({own}, {Str(builtin)}, C.{name}_h({offset}))", type) : new Code($"C.{name}_h({offset})", type);
+                var current = BuiltinVariable(builtin, type, h, b);
                 if (!_builtinHistory.TryGetValue(name, out var series))
                 {
                     string cs = CsType(type);

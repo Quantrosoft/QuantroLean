@@ -59,6 +59,8 @@ namespace QuantroLean.Pine.Binding
         private BindingTable _table;
         private StateLayout _body;
         private StateLayout _current;
+        /// <summary>The function whose body is walked, null in the global code.</summary>
+        private FunctionDefinition? _function;
 
         private StateAnalyzer(BindingTable globalTable)
         {
@@ -110,21 +112,34 @@ namespace QuantroLean.Pine.Binding
 
         /// <summary>The layout of an instance, walked on first use; null while it is being walked (Pine functions
         /// cannot be recursive, so this happens only on a script the binder rejected).</summary>
+        /// <summary>[OWN-TA-VARIABLE] Whether a built-in variable has a state per call site in this function: ta.vwap and
+        /// ta.accdist in every function, the other ta.* variables with a state in an exported one (measured, see the
+        /// runtime's OwnTaVariable).</summary>
+        internal static bool HasOwnState(string builtin, FunctionDefinition function) =>
+            builtin is "ta.vwap" or "ta.accdist"
+            || function.IsExport && builtin is "ta.nvi" or "ta.obv" or "ta.pvi" or "ta.pvt" or "ta.wad";
+
+        private void Variable(Expression read)
+        {
+            if (_function is not null && _table[read]?.Target is string builtin && HasOwnState(builtin, _function))
+                _current.Add(new StateSlot { Kind = StateSlotKind.BuiltinCall, Node = read, Name = builtin });
+        }
+
         private StateLayout? LayoutOf(FunctionInstance instance)
         {
             if (_instanceLayouts.TryGetValue(instance, out var known))
                 return known;
             _instanceLayouts[instance] = null;
             var layout = new StateLayout();
-            var (savedTable, savedBody, savedCurrent) = (_table, _body, _current);
-            (_table, _body, _current) = (instance.Table, layout, layout);
+            var (savedTable, savedBody, savedCurrent, savedFunction) = (_table, _body, _current, _function);
+            (_table, _body, _current, _function) = (instance.Table, layout, layout, instance.Function.Definition);
             try
             {
                 WalkStatements(instance.Function.Definition.Body.Statements);
             }
             finally
             {
-                (_table, _body, _current) = (savedTable, savedBody, savedCurrent);
+                (_table, _body, _current, _function) = (savedTable, savedBody, savedCurrent, savedFunction);
             }
             _instanceLayouts[instance] = layout;
             instance.State = layout;
@@ -187,9 +202,12 @@ namespace QuantroLean.Pine.Binding
             {
                 case null:
                 case LiteralExpression:
-                case NameExpression:
+                    break;
+                case NameExpression n:
+                    Variable(n);
                     break;
                 case MemberAccessExpression m:
+                    Variable(m);
                     WalkExpression(m.Target, isTarget);
                     break;
                 case HistoryExpression h:

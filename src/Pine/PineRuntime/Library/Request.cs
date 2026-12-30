@@ -946,15 +946,18 @@ namespace QuantroLean.Pine.Runtime
         private double Change(int i) => i == 0 ? double.NaN : Bars.Close[i] - Bars.Close[i - 1];
 
         // Reference manual: cum(close==high and close==low or high==low ? 0 : ((2*close-low-high)/(high-low))*volume).
-        private double[] AccDist() => Cum(i =>
+        private double[] AccDist() => Cum(AccDistTerm);
+
+        private double AccDistTerm(int i)
         {
             double h = Bars.High[i], l = Bars.Low[i], c = Bars.Close[i];
             // na on a bar without volume, also when the bar has no range (measured, tealscript-oracle, "implicit volume recovery").
             return (h == l ? 0 : (2 * c - l - h) / (h - l)) * Bars.Volume[i];
-        });
+        }
 
         // The reference manual has (2 * close - high - low) / ((high - low) * volume); TradingView's values are the
-        // quotient times the volume (measured on every bar of an export).
+        // quotient times the volume on every bar of the exports in Tealstreet/tealscript-oracle (v6 scripts, December 2026).
+        // An export PyneSys keeps (PyneCore t20_ta, FX:EURUSD, version and date not named) shows the manual's quotient.
         private double[] Iii()
         {
             var a = new double[Bars.Count];
@@ -1049,6 +1052,43 @@ namespace QuantroLean.Pine.Runtime
             Bar = saved;
             return a;
         }
+
+        /// <summary>[OWN-TA-VARIABLE] A ta.* variable that has a state per call site in a function.</summary>
+        private sealed class OwnVariable
+        {
+            public int Bar = -1;
+            public bool EveryBar = true;
+            public readonly CallState Own = CallState.Inner();
+        }
+
+        /// <summary>[OWN-TA-VARIABLE] The value of ta.vwap or ta.accdist read in a function, or of any ta.* variable with a
+        /// state read in an exported function (the generated code passes the script's own series as `shared`). PyneSys
+        /// measured on TradingView (PyneCore t20_ta test_367, test_368, BINANCE:BTCUSDT 30): a variable is one series of
+        /// the script, also where a branch reads it, except here, where each call site has a state that only its calls
+        /// feed. Called on every bar it shows the script's series. Otherwise ta.vwap and ta.accdist are what their
+        /// function forms give; for ta.nvi, ta.obv, ta.pvi, ta.pvt and ta.wad the values are not known: refused.</summary>
+        public double OwnTaVariable(CallState cs, string name, double shared)
+        {
+            var s = cs.Get<OwnVariable>();
+            double own = name == "ta.vwap" ? P.ta_vwap(this, s.Own, hlc3) : name == "ta.accdist" ? P.ta_cum(this, s.Own, AccDistTerm(Bar)) : double.NaN;
+            if (OnEveryBar(s))
+                return shared;
+            return name is "ta.vwap" or "ta.accdist" ? own : throw SkippedVariable(name + " in an exported function");
+        }
+
+        /// <summary>[OWN-TA-VARIABLE] The same for its history.</summary>
+        public double OwnTaHistory(CallState cs, string name, double shared) =>
+            OnEveryBar(cs.Get<OwnVariable>()) ? shared : throw SkippedVariable($"the history of {name} in a function");
+
+        private bool OnEveryBar(OwnVariable s)
+        {
+            s.EveryBar &= Bar <= s.Bar + 1;
+            s.Bar = Bar;
+            return s.EveryBar;
+        }
+
+        private static PineNotSupportedException SkippedVariable(string what) =>
+            new($"{what} that is not called on every bar: it has a state of its own there, whose values are not measured");
 
         public double ta_accdist => TaVar("accdist", AccDist)[Bar];
         public double ta_iii => TaVar("iii", Iii)[Bar];

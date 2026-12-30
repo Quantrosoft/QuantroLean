@@ -366,7 +366,14 @@ with the signs of TradingView's (`PineRuntime/Library/Eigen.cs`: Householder red
 matrix, Hessenberg reduction and QR for another one); the eigenvectors of a matrix with complex eigenvalues are refused
 (not measured).
 
-The `ta.*` kernels follow PyneSys' measurements where PyneCore `lib/ta.py` cites them:
+A `ta.*` variable (`ta.obv`, `ta.vwap`, ...) is one series of the script, whatever branch reads it. In a function `ta.vwap`
+and `ta.accdist` have a state per call site instead, and so has every such variable in an exported function (PyneSys,
+BINANCE:BTCUSDT 30, PyneCore `t20_ta` tests 367 and 368): called on every bar it shows the script's series, otherwise
+what its own calls have fed. Refused, as the values are not measured: the other variables (`ta.nvi`, `ta.obv`, `ta.pvi`,
+`ta.pvt`, `ta.wad`) in an exported function that skips bars, and the history of a variable with such a state.
+
+The `ta.*` kernels follow PyneSys' measurements where PyneCore `lib/ta.py` cites them
+(`tests/PineRuntime.GateTest/Windows.cs`):
 `crossover` and `crossunder` keep the relation of the last bar where both sources were defined, `cross` the last
 relation that was not equal (all three exact, without the tolerance); `linreg` with a length that is no series keeps a
 ring of length + 1 places by chart bar, with a series length the values of all bars, so the two differ in a branch that
