@@ -298,6 +298,23 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             var closed = many.Success
                 ? PineRunner.Run(many.Factory!, Series("100x1505 100/106/100/106 106"), symbol, PineTimeframe.Parse("60"), many.Version).Strategy!.ClosedTrades : null;
             check("fills: 1500 trades closed on one bar", closed is { Count: 1500 } && closed.All(x => x.ExitPrice == 105 && x.ExitBar == 1505));
+
+            // A direction as `when` in v3: strategy.short holds the order back, strategy.long lets it go.
+            var held = PineScriptCompiler.Compile("""
+                //@version=3
+                strategy("held", initial_capital = 1000000)
+                if n == 0
+                    strategy.entry("A", strategy.long, when = strategy.short)
+                if n == 1
+                    strategy.entry("B", strategy.long, qty = 2, when = strategy.long)
+                if n == 3
+                    strategy.close("B", strategy.short)
+                if n == 5
+                    strategy.close("B", strategy.long)
+                """.Replace("\r\n", "\n") + "\n", "held.pine");
+            string got = held.Success
+                ? Outcome(PineRunner.Run(held.Factory!, Series("100x10"), symbol, PineTimeframe.Parse("60"), held.Version).Strategy!) : string.Join("; ", held.Diagnostics);
+            check("fills: a direction as `when`, v3" + (got == "B>B 2@100#6" ? "" : ": " + got), got == "B>B 2@100#6");
         }
     }
 }

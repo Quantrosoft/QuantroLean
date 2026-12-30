@@ -117,8 +117,9 @@ Pine v1 to v4 scripts are first rewritten into the v5 tree by `Binding/LegacyUpg
 TradingView's migration guides to v3, v4 and v5 and the v4 User Manual as the evidence: the renames into the `ta`, `math`, `request`, `ticker` and
 `str` namespaces (and of v3's bare constants into `color.*`, `plot.style_*`, `hline.style_*`, `dayofweek.*`,
 `timeframe.*`, `syminfo.*`), `study()` to `indicator()`, the renamed parameters, `input()` split by its `type` (or
-its default's type) with v4's positional orders, `offset(x, n)` as `x[n]`, `strategy.long` / `strategy.short` and the
-`barmerge` constants as the bools they were, and the v4 built-ins whose meaning v5 changed as `v4.*` helpers of the
+its default's type) with v4's positional orders, `offset(x, n)` as `x[n]`, `strategy.long` / `strategy.short` of v4 and the
+`barmerge` constants as the bools they were (in v1 to v3 a direction is no bool: as `when` of an order `strategy.long` lets it go
+and `strategy.short` holds it back, any other use as a value is reported as unsupported), and the v4 built-ins whose meaning v5 changed as `v4.*` helpers of the
 catalog and the runtime (`v4.iff` evaluates both values, `v4.rsi` keeps the float-`y` overload, `v4.session` adds v4's
 default days "23456", `v4.gaps` / `v4.lookahead` take a bool). Arguments that only choose how TradingView draws and
 have no v5 form (an int `style`, `linktoseries` of `strategy()`) are dropped; what has no documented value (an int

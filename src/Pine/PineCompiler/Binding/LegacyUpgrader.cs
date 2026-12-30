@@ -633,7 +633,7 @@ namespace QuantroLean.Pine.Binding
                 if (m.Target is NameExpression { Name: "strategy" } && m.Member is "long" or "short")
                 {
                     // In v1 to v3 neither is a bool: both count as true and equal neither true nor false (measured on TradingView,
-                    // helenananaa/pine-compat-runtime, MIT, docs/evidence, "legacy direction" 28).
+                    // helenananaa/pine-compat-runtime, MIT, docs/evidence, "legacy direction" 28); as `when` see Call().
                     if (_version <= 3)
                         Unsupported(m, $"strategy.{m.Member} other than as the direction of an order");
                     return Bool(m.Member == "long", m);
@@ -705,6 +705,11 @@ namespace QuantroLean.Pine.Binding
                     int position = argName is null ? args.Take(i).Count(a => a.Name is null) : -1;
                     if (name is "strategy.entry" or "strategy.order" && (argName == "direction" || position == 1))
                         value = Direction(value);
+                    // Its own meaning up to v3, where it is no bool elsewhere (Member()): `when = strategy.short` holds the order
+                    // back, `strategy.long` lets it go (measured, helenananaa/pine-compat-runtime, "legacy direction" 28: the
+                    // lists of trades of the two v3 strategies)
+                    else if (_version <= 3 && argName == "when" && value is MemberAccessExpression { Target: NameExpression { Name: "strategy" }, Member: "long" or "short" } held)
+                        value = Bool(held.Member == "long", held);
                     else if (s_barmerge.TryGetValue(name, out var slots) && (argName is null ? position == slots.Gaps : argName == "gaps"))
                         value = Barmerge(value, "gaps");
                     else if (s_barmerge.TryGetValue(name, out slots) && (argName is null ? position == slots.Lookahead : argName == "lookahead"))
@@ -768,6 +773,13 @@ namespace QuantroLean.Pine.Binding
                         args[i] = (order[position], args[i].Value, args[i].At);
                     position++;
                 }
+                // measured, helenananaa/pine-compat-runtime, "close all" 29: v3 has no comment, v4 no immediately and no disable_alert
+                if (name == "strategy.close_all" && args.FirstOrDefault(a => !order.Take(_version <= 3 ? 1 : 3).Contains(a.Name)) is { At: not null } extra)
+                    _diagnostics.Add(new PineDiagnostic
+                    {
+                        File = c.SourceFile ?? _script.FileName, Line = extra.At.Line, Column = extra.At.Column, Severity = DiagnosticSeverity.Error,
+                        Message = $"strategy.close_all() has no parameter '{extra.Name}' in v{_version}",
+                    });
                 return args;
             }
 

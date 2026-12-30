@@ -260,7 +260,11 @@ namespace QuantroLean.Pine.Binding
             // A function no call reaches is not bound: its body is checked per call, as an instance. TradingView
             // compiled published libraries whose uncalled exported functions pass a float where the reference takes
             // an int (`export oda(float val)` calls `ta.atr(val)`, `export iadx(float len = 21, float smooth = 21)`
-            // calls `ta.rma(DX, smooth)`) or an unqualified parameter where a simple one is needed.
+            // calls `ta.rma(DX, smooth)`) or an unqualified parameter where a simple one is needed. It does check such
+            // bodies for something: a string key given an int, a missing argument, an unknown function and a global declared
+            // later are refused there (measured, helenananaa/pine-compat-runtime, "body-boundary" and "body-contrast" 46), but
+            // a call of an unknown `error()`, plot() and a method that does not use its object pass (measured,
+            // Tealstreet/tealscript-oracle). Until the rule behind it is known, every uncalled body is taken.
         }
 
         // ---------------------------------------------------------------------------------------------------------

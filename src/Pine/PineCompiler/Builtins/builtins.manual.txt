@@ -88,12 +88,16 @@ optional timeframe.change.timeframe
 # corpus (published v5 scripts): v5 still takes the deprecated `when` of the strategy order functions and the `transp`
 # of the plots and fills that v6 removed; `when` is the second argument of strategy.close and the first of
 # strategy.close_all (corpus: `strategy.close("Up", shortCondition)`, `strategy.close_all(sellAlert, "Sell")`); other
-# published v5 scripts call the later signature without it (`strategy.close_all("Exit All")`), so both overloads exist
+# published v5 scripts call the later signature without it (`strategy.close_all("Exit All")`), so both overloads exist.
+# strategy.close_all mixes them no further: `(false, "a", "b", true)`, `("text", when=false)` and `(when=, immediately=)` do
+# not compile in v5 (measured, helenananaa/pine-compat-runtime, "close all" 29)
+fn@5 strategy.close_all(when: series bool, comment?: series string, alert_message?: series string) -> void
+fn@5 strategy.close_all(comment?: series string, alert_message?: series string, immediately?: series bool, disable_alert?: series bool) -> void
+fn@6 strategy.close_all(comment?: series string, alert_message?: series string, immediately?: series bool, disable_alert?: series bool) -> void
 param@5 strategy.entry.when: series bool
 param@5 strategy.order.when: series bool
 param@5 strategy.exit.when: series bool
 param@5 strategy.close.when@2: series bool
-param@5 strategy.close_all.when@1: series bool
 param@5 strategy.cancel.when: series bool
 param@5 strategy.cancel_all.when: series bool
 # corpus: a published v4 script passes a series (`plot(out1, ..., color=col, transp=iff(shc, 0, 100))`,
@@ -180,7 +184,6 @@ param@5+ table.new.force_overlay: const bool
 param@5+ time.bars_back@2: series int
 param@5+ time_close.bars_back@2: series int
 param@5+ strategy.close.disable_alert: series bool
-param@5+ strategy.close_all.disable_alert: series bool
 param@5+ ticker.new.backadjustment: simple backadjustment
 param@5+ ticker.new.settlement_as_close: simple settlement
 param@5+ ticker.modify.backadjustment: simple backadjustment

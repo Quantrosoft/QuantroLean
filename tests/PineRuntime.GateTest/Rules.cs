@@ -64,6 +64,10 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("a tuple kept by var", 6, "f() => [1, 2]\nvar [a, b] = f()", "var or varip"),
             ("a calculated default", 6, "f(float x = volume * 2) => x\na = f()", "default value"),
             ("a default with a call", 5, "g() => 1\nf(x = g()) => x\na = f()", "default value"),
+            ("close_all() with a condition and flags", 5, "strategy.close_all(false, \"a\", \"b\", true)", "no overload"),
+            ("close_all() with a comment and a condition", 5, "strategy.close_all(\"a\", when = false)", "no overload"),
+            ("close_all() with flags", 4, "strategy.close_all(immediately = true)", "no parameter 'immediately'"),
+            ("close_all() with a comment", 3, "strategy.close_all(true, \"a\")", "no parameter 'comment'"),
             ("a type `hline`", 6, "hline h = hline(1)", "unknown type"),
             ("a type `plot`", 6, "plot p = plot(1)", "unknown type"),
             ("a type `footprint`", 5, "footprint f = na", "unknown type"),
@@ -140,6 +144,6 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
         }
 
         private static CompiledScript Compile(int version, string body) => PineScriptCompiler.Compile(
-            $"//@version={version}\n{(version >= 5 ? body.Contains("strategy.", StringComparison.Ordinal) ? "strategy" : "indicator" : "study")}(\"rules\")\n{body}\nplot(1)\n", "rules.pine");
+            $"//@version={version}\n{(body.Contains("strategy.", StringComparison.Ordinal) ? "strategy" : version >= 5 ? "indicator" : "study")}(\"rules\")\n{body}\nplot(1)\n", "rules.pine");
     }
 }
