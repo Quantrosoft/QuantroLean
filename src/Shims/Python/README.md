@@ -707,7 +707,8 @@ JoinQuant (`joinquant_names.py`: `initialize`, `handle_data`, `run_daily`, `orde
 studies of `jqlib` and the cleaners of `jqfactor` in `china_studies.py`, the filters, stops and sizes of `kuanke.wizard` and the portfolio optimizer in
 `wizard_names.py`), RiceQuant or rqalpha (`ricequant_names.py`: `init`, `handle_bar`, `scheduler`,
 `history_bars`, `run_func` ...), MyQuant (`myquant_names.py`: `schedule`, `subscribe`, `on_bar`, `history_n`, `order_target_percent` ... of `gm.api`), QMT
-(`qmt_names.py`: `handlebar`, `ContextInfo`, `passorder`, `get_trade_detail_data` ...) and SuperMind (`supermind_names.py`: `mindgo_api`, a daily `handle_bar`
+(`qmt_names.py`: `handlebar`, `ContextInfo`, `passorder`, `get_trade_detail_data` ...), PTrade (`ptrade_names.py`: `before_trading_start`,
+`handle_data(context, data)`, `get_history`, `get_snapshot`, `check_limit` ...; on days once at the close [AT-THE-CLOSE], on minutes where the text asks for them [FREQUENCY]) and SuperMind (`supermind_names.py`: `mindgo_api`, a daily `handle_bar`
 at the open with the history until yesterday [OPEN-OF-THE-DAY]). The clock shows Shanghai's session and the prices are those of a New York session [CHINESE-DAY]; a code stands for a share,
 an index or a fund of the bar folder [CODES]; what was bought today is sold tomorrow, funds on foreign markets, gold and bonds aside [T+1]; today's bar goes as
 far as the day has come [NO-LOOK-AHEAD]. A company's market value is estimated from its turnover; any other figure of a balance sheet ends the run with the

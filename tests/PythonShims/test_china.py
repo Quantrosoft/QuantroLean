@@ -276,6 +276,42 @@ def f(context):
         w = portfolio_optimizer(context.previous_date, ["600004.XSHG", "600005.XSHG"], MinVariance(count=60), [WeightEqualConstraint(1.0)], [Bound(-1.0, 2.0)])
         print("WEIGHT", w.iloc[0], w.iloc[1])
 '''
+PT_DAY = '''
+import pandas as pd
+def initialize(context):
+    g.security, g.orders = "600004.SS", []
+    set_universe(g.security); set_benchmark("000300.SS")
+    if not is_trade(): set_commission(commission_ratio=0.0003, min_commission=5.0); set_limit_mode("UNLIMITED")
+def before_trading_start(context, data): g.before = str(get_trading_day(-1))
+def handle_data(context, data):
+    h = get_history(10, "1d", "close", g.security)["close"]
+    log.info("PAST", str(h.index[-1].date()) == g.before, len(h), str(context.blotter.current_dt)[11:16], round(data[g.security]["close"] / data[g.security].preclose, 6))
+    held = get_position(g.security).amount
+    if h.iloc[-1] > h.mean() and held == 0: g.orders.append(order_target_value(g.security, context.portfolio.portfolio_value * 0.5))
+    elif h.iloc[-1] <= h.mean() and held > 0: order_target(g.security, 0)
+def after_trading_end(context, data):
+    if g.orders:
+        o, p = get_order(g.orders.pop())[0], context.portfolio.positions
+        log.info("ORDER", o.status, o.symbol, o.filled == o.amount > 0, "600004.XSHG" in p, "600004.SS" in p, p["600004.XSHG"].amount == p["600004.SS"].amount == o.filled, p["600004.SS"].enable_amount)
+'''
+PT_MINUTE = '''
+def initialize(context):
+    g.some = ["600004.SS", "000005.SZ"]
+    run_daily(context, enter, time="14:50")
+    run_interval(context, count, 3)
+def before_trading_start(context, data): g.seen, g.bars = 0, 0
+def count(context): g.seen += 1
+def enter(context):
+    a = get_history(3, "1d", ["open", "close"], g.some, include=True)
+    b = get_history(3, "1d", ["open", "close"], g.some, include=False, is_dict=True)
+    x, y = a[a["code"] == g.some[0]], b[g.some[0]]
+    s = get_snapshot(g.some)[g.some[0]]
+    log.info("SHAPE", list(a.columns), len(a), list(b) == g.some, y.dtype.names, int(x.index[-2].strftime("%Y%m%d")) == int(y["datetime"][-1]), x["close"].iloc[-2] == y["close"][-1], abs(x["close"].iloc[-1] - s["last_px"]) < 1e-3, check_limit(g.some[0])[g.some[0]])
+    if s["last_px"] > y["close"][-1] and not get_position(g.some[0]).amount: order_value(g.some[0], 100000, s["last_px"] * 1.01)
+    elif s["last_px"] <= y["close"][-1] and get_position(g.some[0]).enable_amount: order_target(g.some[0], 0)
+def handle_data(context, data): g.bars += 1
+def after_trading_end(context, data): log.info("CALLS", g.bars, g.seen)
+'''
 LATER = '''
 from mindgo_api import *
 def init(context): pass
@@ -287,7 +323,7 @@ def handle_bar(context, bar_dict):
 with ThreadPoolExecutor(6) as pool:
     jobs = {n: pool.submit(run, *a, **k) for n, (a, k) in {
         "cross": ((CROSS,), {}), "cross_cut": ((CROSS,), {"bars": "cut"}), "t1": ((T_PLUS,), {}), "months": ((MONTHLY,), {}), "seen": ((SEEN,), {}), "limit": ((LIMIT,), {}), "caps": ((CAPS,), {}), "rice": ((RICE,), {}), "gold": ((GOLD,), {}), "qmt": ((QMT,), {}), "mind": ((MIND,), {}),
-        "wizard": ((WIZARD,), {}), "later": ((LATER,), {})}.items()}
+        "wizard": ((WIZARD,), {}), "later": ((LATER,), {}), "ptday": ((PT_DAY,), {}), "ptmin": ((PT_MINUTE,), {})}.items()}
 R = {n: j.result() for n, j in jobs.items()}
 BOARD = china.Board(HERE / "bars", HERE / "bars" / "daily.npz", 1e6, LEAD)
 
@@ -467,6 +503,32 @@ x = np.array([DAILY[n][first - 61:first, 3] for n in (name, other)])
 v = np.linalg.solve(np.cov(x[:, 1:] / x[:, :-1] - 1), np.ones(2))
 got = [float(w) for w in next(x for x in said if x.startswith("WEIGHT")).split()[1:]]
 check("weights of the least variance", all(abs(a - b) < 2e-3 for a, b in zip(got, v / v.sum())), (got, v / v.sum()))
+
+# --- PTrade
+def turns(k, wish):
+    want, held = [], None
+    for d in range(LEAD, len(DAYS)):
+        px, up = minute(name, d, k), wish(d)
+        if held is None and up:
+            held = (stamp(d, k), px)
+        elif held and not up:
+            want.append((held[0], stamp(d, k), held[1], px))
+            held = None
+    return want
+
+
+past = lambda d: DAILY[name][d - 10:d, 3]  # noqa: E731
+for title, key, want in (("handle_data of PTrade at the close, trade by trade", "ptday", turns(240, lambda d: past(d)[-1] > past(d).mean())),
+                         ("run_daily of PTrade, trade by trade", "ptmin", turns(230, lambda d: minute(name, d, 230) > DAILY[name][d - 1, 3]))):
+    got = [(t[0], t[1], t[3], t[4]) for t in result(key).get("trade_list", [])]
+    check(title, len(want) > 3 and len(got) == len(want) and all(close(a, b, 1e-5) for g, w in zip(got, want) for a, b in zip(g, w)), (len(got), len(want), got[:2], want[:2], R[key].get("error"), R[key].get("run_error"), R[key]["said"][:300]))
+said = [x.split(" PAST ")[1] for x in R["ptday"]["said"].splitlines() if " PAST " in x]
+check("its history ends with yesterday, its data with today", len(said) == len(DAYS) - LEAD and all(abs(float(x.split()[3]) - DAILY[name][LEAD + i, 3] / DAILY[name][LEAD + i - 1, 3]) < 2e-5 and x.startswith("True 10 15:00") for i, x in enumerate(said)), said[:3])
+said = [x.split(" ORDER ")[1] for x in R["ptday"]["said"].splitlines() if " ORDER " in x]
+check("its orders and positions", len(said) > 3 and set(said) == {"8 600004.XSHG True True True True 0"}, said[:3])
+said = [x.split(" SHAPE ")[1] for x in R["ptmin"]["said"].splitlines() if " SHAPE " in x]
+check("the shapes of its history", len(said) == len(DAYS) - LEAD and {x.rsplit(" ", 1)[0] for x in said} == {"['code', 'open', 'close'] 6 True ('datetime', 'open', 'close') True True True"}, said[:3])
+check("every minute and every interval", {x.split(" CALLS ")[1] for x in R["ptmin"]["said"].splitlines() if " CALLS " in x} == {"240 240"}, R["ptmin"]["said"][-200:])
 
 # --- the shared file of minutes
 file = HERE / "minutes.npy"

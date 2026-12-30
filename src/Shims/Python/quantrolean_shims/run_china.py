@@ -62,7 +62,7 @@ os.environ["TQDM_DISABLE"] = "1"
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import china, china_clock, clients, joinquant_names, myquant_names, qmt_names, quiet, ricequant_names, sandbox, supermind_names  # noqa: E402
+from quantrolean_shims import china, china_clock, clients, joinquant_names, myquant_names, ptrade_names, qmt_names, quiet, ricequant_names, sandbox, supermind_names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.cputime import spent  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
@@ -74,8 +74,10 @@ from quantrolean_shims.standins import Prices  # noqa: E402
 MOST_LEAD = 760
 CODING = re.compile(rb"(coding[:=][ \t]*)([-_.a-zA-Z0-9]+)")
 ASKED = re.compile(r"\b(?:getenv\(|environ\.get\(|environ\[)\s*['\"]([A-Z0-9_]*(?:TOKEN|SECRET|KEY|_ID|MODE|ACCOUNT)[A-Z0-9_]*)['\"]\s*[\])]")
-OWN_PACKAGES = ("jqdata", "jqdatasdk", "jqlib", "jqfactor", "kuanke", "mindgo_api", "supermind", "gm", "gmsdk", "rqalpha", "rqdatac", "talib", "quantrolean_shims", "pandas_ta", "ta")
-DIALECTS = (("supermind", re.compile(r"(?s)\A(?!.*\brqalpha\b)(?=.*\b(?:mindgo_api|get_datetime|get_last_datetime|set_volume_limit|PriceSlippage|PerShare|get_iwencai|stock_account)\b)"), supermind_names),
+OWN_PACKAGES = ("jqdata", "jqdatasdk", "jqlib", "jqfactor", "kuanke", "mindgo_api", "supermind", "gm", "gmsdk", "rqalpha", "rqdatac", "ptrade", "talib", "quantrolean_shims", "pandas_ta", "ta")
+DIALECTS = (("ptrade", re.compile(r"(?s)\A(?!.*(?:\bjqdata|\brqalpha\b|\bgm\.api\b|\bmindgo_api\b|\bkuanke\b|\bContextInfo\b|\bdef\s+handlebar\b))(?=.*(?<![.\w])(?:(?:is_trade|get_history|get_snapshot|set_limit_mode|get_Ashares|"
+                                  r"get_research_path|filter_stock_by_status|get_stock_status|check_limit)\s*\(|run_(?:daily|interval)\s*\(\s*context\s*,))"), ptrade_names),
+            ("supermind", re.compile(r"(?s)\A(?!.*\brqalpha\b)(?=.*\b(?:mindgo_api|get_datetime|get_last_datetime|set_volume_limit|PriceSlippage|PerShare|get_iwencai|stock_account)\b)"), supermind_names),
             ("myquant", re.compile(r"\bgm\.api\b|\bgmsdk\b"), myquant_names),
             ("qmt", re.compile(r"\bdef\s+handlebar\s*\(|\bContextInfo\b|\bpassorder\s*\("), qmt_names),
             ("ricequant", re.compile(r"\brqalpha\b|\brqdatac\b|\bdef\s+handle_bar\s*\(|\bscheduler\s*\.\s*run_|\bupdate_universe\s*\("), ricequant_names),
