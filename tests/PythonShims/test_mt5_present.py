@@ -71,7 +71,11 @@ mt5.initialize()
 ask = mt5.symbol_info_tick("XAUUSD").ask
 mt5.order_send({"action": mt5.TRADE_ACTION_DEAL, "symbol": "XAUUSD", "volume": rules["lots"], "type": mt5.ORDER_TYPE_BUY, "price": ask, "deviation": 20, "magic": 7})
 """
-SECRET = """import os
+SECRET = """import logging
+import os
+if not os.getenv("QUEUE_URL"):
+    logging.error("Set QUEUE_URL to the address of the queue in .env")
+    raise SystemExit(2)
 KEY = os.environ.get("HOOK_SIGNING_KEY", "").strip()
 if not KEY:
     raise RuntimeError("HOOK_SIGNING_KEY is required. Set it before the start.")
@@ -93,7 +97,7 @@ def elsewhere(folder):
         r = json.loads(Path(folder, "run2", "result.json").read_text(encoding="utf-8"))
     except OSError:
         raise SystemExit(f"FAIL no result: {p.stderr[-800:]}") from None
-    if not r.get("open_positions") or r["open_positions"][0][1:4] != ["XAUUSD", "long", 0.2] or not {"HOOK_SIGNING_KEY", "HOW_WIDE"} <= set(r["environment"]):
+    if not r.get("open_positions") or r["open_positions"][0][1:4] != ["XAUUSD", "long", 0.2] or not {"HOOK_SIGNING_KEY", "HOW_WIDE", "QUEUE_URL"} <= set(r["environment"]):
         raise SystemExit(f"FAIL elsewhere {r.get('status')} {r.get('error')} {r.get('open_positions')} {r.get('environment')} {Path(folder, 'run2', 'stdout.txt').read_text(encoding='utf-8')[-300:]}")
 
 

@@ -32,7 +32,8 @@ that catches the error itself goes on with the values of its own. Tables, models
 exchange - begins again as well: the settings files it looked for in vain are laid.
 
 [ASKED-NAME] A program that ends within its first minutes and names a setting of the environment it misses ("WEBHOOK_SECRET is required",
-"please set MT5_LOGIN") begins again with a demo's value under that name; its own modules, which have read the environment, are read again.
+"please set MT5_LOGIN"), in an error or in its last words, begins again with a demo's value under that name; its own modules, which have read the
+environment, are read again.
 """
 from __future__ import annotations
 
@@ -145,6 +146,25 @@ def answer_missed(texts) -> bool:
     return any([answer(FileNotFoundError(2, "no such file", p), texts) for p in paths])
 
 
+class Heard:
+    """the program's log, and its last words"""
+
+    def __init__(self, stream):
+        self.stream, self.last = stream, ""
+
+    def write(self, s):
+        self.last = (self.last + str(s))[-1500:]
+        return self.stream.write(s)
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def hear() -> None:
+    if not isinstance(sys.stderr, Heard):
+        sys.stderr = Heard(sys.stderr)
+
+
 def signing_key(name, texts) -> str:
     return FERNET if any("Fernet" in t for t in texts) and not re.search("JWT", name, re.I) else "demo" * 10
 
@@ -152,10 +172,12 @@ def signing_key(name, texts) -> str:
 def answer_name(error, texts, known, folder=None) -> list:
     """[ASKED-NAME] the names it has set; known(name): the worker's value for one; folder: the program's own modules"""
     said = str(error)
-    if isinstance(error, SystemExit) and hasattr(sys.stdout, "f"):       # it has told so and left
-        sys.stdout.flush()
-        with open(sys.stdout.f.name, encoding="utf-8", errors="replace") as f:
-            said += "\n" + "\n".join(f.read()[-1500:].split("\n")[-12:])
+    if isinstance(error, SystemExit):       # it has told so and left
+        said += "\n" + "\n".join(getattr(sys.stderr, "last", "").split("\n")[-12:])
+        if hasattr(sys.stdout, "f"):
+            sys.stdout.flush()
+            with open(sys.stdout.f.name, encoding="utf-8", errors="replace") as f:
+                said += "\n" + "\n".join(f.read()[-1500:].split("\n")[-12:])
     names = {n for line in said.split("\n") if MISSES.search(line) for n in NAME.findall(line)}
     names = sorted(n for n in names if not os.environ.get(n) and any(re.search(rf"\b{n}\b", t) for t in texts))
     for n in names:

@@ -100,14 +100,19 @@ def ask_again(text) -> None:
     once = kind.once
 
     def again(self, code, own, modules):
+        def named(error) -> bool:
+            names = [] if self.term.asked or self.clock.now > self.clock.start + 600 or self.clock.waiting else lacking.answer_name(error, [text], webprogs.ASKED[0], modules)
+            self.out.setdefault("environment", []).extend(names)
+            return bool(names)
+        lacking.hear()
         while True:
             try:
-                return once(self, code, own, modules)
+                space = once(self, code, own, modules)
+                if not named(SystemExit()):
+                    return space
             except (Exception, SystemExit) as e:
-                names = [] if self.term.asked or self.clock.now > self.clock.start + 600 or self.clock.waiting else lacking.answer_name(e, [text], webprogs.ASKED[0], modules)
-                if not names:
+                if not named(e):
                     raise
-                self.out.setdefault("environment", []).extend(names)
     kind.once = again
 
 

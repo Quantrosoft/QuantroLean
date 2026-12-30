@@ -664,6 +664,7 @@ class Run(host.Run):
         seldom(sys.stdout, "flush")
         sys.stdout.fileno = lambda: self.nowhere       # a log that opens the console by its number
         lacking.watch(self.texts)
+        lacking.hear()
         named = surroundings.lay_unnamed(text)
         if named:
             self.out["unnamed"] = named
@@ -671,7 +672,7 @@ class Run(host.Run):
             before = len(lacking.given)
             try:
                 space = super().once(run, text, modules)
-                if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts):       # [CAUGHT-FILE]
+                if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts) and not self.named(SystemExit(), modules):       # [CAUGHT-FILE]
                     return space
             except SystemExit as e:
                 if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts) and not self.named(e, modules):
