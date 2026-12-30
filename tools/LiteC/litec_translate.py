@@ -1242,7 +1242,9 @@ class Translator:
         by_name: dict[str, list[Function]] = {}
         for f in defs:
             by_name.setdefault(f.name, []).append(f)
-        todo = [f for f in defs if in_script(f.body)]
+        # the functions the platform itself calls start a strategy whose rules stand in a header the script only sets up
+        called = ("run", "main", "tick", "manage", "cleanup", "evaluate", "objective")
+        todo = [f for f in defs if in_script(f.body) or f.name in called and not from_platform(f.body)]
         for ext in tree.ext:
             if isinstance(ext, c_ast.Decl) and not isinstance(ext.type, c_ast.FuncDecl):
                 todo += [f for n in names(ext) for f in by_name.get(n, [])]

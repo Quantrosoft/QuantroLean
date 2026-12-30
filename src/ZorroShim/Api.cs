@@ -74,7 +74,7 @@ namespace QuantroLean.ZorroShim
       public bool isf(long v, long f) => (v & f) != 0;
 
       // ------------------------------------------------------------------------------------------- bars and simulation
-      public double BarPeriod = 60, BarOffset = -1, TickTime = 100, TockTime = 60000, StartDate, EndDate, NumYears, UpdateDays, TimeFrameD;
+      public double BarPeriod = 60, BarOffset = -1, TickTime = 100, TockTime = 60000, TickFix, StartDate, EndDate, NumYears, UpdateDays, TimeFrameD;
       public int Bar = -1, TimeFrame = 1, FrameOffset, BarZone, UnstablePeriod = 40, StartWeek = 72300, EndWeek = 52000, StartMarket = 930, EndMarket = 1600, Weekend = 1, AssetZone, LogZone, MaxBars, GapDays;
       private int Z_LookBack = 80;
       private bool Z_LookBackSet;
@@ -252,7 +252,7 @@ namespace QuantroLean.ZorroShim
       public double TradeResult => Z_T.Closed ? Z_T.Result : Z_OpenProfit(Z_T);
       public double TradeProfit => Z_T.Closed ? Z_T.Result : Z_OpenProfit(Z_T);
       public double TradeRoll => 0;
-      public double TradeCommission => 0;
+      public double TradeCommission { get => 0; set { } }
       public double TradeMFE => Math.Max(0, Z_T.Long ? Z_T.MaxAsk - Z_T.PriceOpen : Z_T.PriceOpen - Z_T.MinAsk);
       public double TradeMAE => Math.Max(0, Z_T.Long ? Z_T.PriceOpen - Z_T.MinAsk : Z_T.MaxAsk - Z_T.PriceOpen);
       public double TradeEntryLimit { get => Z_T.EntryLevel; set => Z_T.EntryLevel = value; }
@@ -788,6 +788,12 @@ namespace QuantroLean.ZorroShim
       public int alert(string f, params object[] a) => 1;
       public void watch(params object[] a) { }
       public int require(double version) => 1;
+      private readonly Dictionary<string, double> Z_FileVars = new Dictionary<string, double>();
+      /// <summary>A variable of a file: kept for the run, not written.</summary>
+      public double getvar(string file, string name) => Z_FileVars.TryGetValue(file + "|" + name, out var v) ? v : 0;
+      public void putvar(string file, string name, double value) => Z_FileVars[file + "|" + name] = value;
+      public double version() => 2.66;
+      public int TimeExit { get => ExitTime; set => ExitTime = value; }
       public int quit(string text = null) => throw new ZorroQuitException(text ?? "");
       public int plot(params object[] a) => 0;
       public int plotBar(params object[] a) => 0;

@@ -72,6 +72,12 @@ namespace QuantroLean.ZorroHost
          ["US30"] = (SecurityType.Cfd, Market.Oanda, "US30USD"), ["DJI30"] = (SecurityType.Cfd, Market.Oanda, "US30USD"),
          ["GER30"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"), ["GER40"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"),
          ["DE30EUR"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"), ["UK100GBP"] = (SecurityType.Cfd, Market.Oanda, "UK100GBP"), ["US30USD"] = (SecurityType.Cfd, Market.Oanda, "US30USD"),
+         // the root of a future stands for the contract for difference on the same index or metal
+         ["NQ"] = (SecurityType.Cfd, Market.Oanda, "NAS100USD"), ["MNQ"] = (SecurityType.Cfd, Market.Oanda, "NAS100USD"),
+         ["ES"] = (SecurityType.Cfd, Market.Oanda, "SPX500USD"), ["MES"] = (SecurityType.Cfd, Market.Oanda, "SPX500USD"),
+         ["YM"] = (SecurityType.Cfd, Market.Oanda, "US30USD"), ["MYM"] = (SecurityType.Cfd, Market.Oanda, "US30USD"),
+         ["GC"] = (SecurityType.Cfd, Market.Oanda, "XAUUSD"), ["MGC"] = (SecurityType.Cfd, Market.Oanda, "XAUUSD"),
+         ["SI"] = (SecurityType.Cfd, Market.Oanda, "XAGUSD"),
          ["DE30"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"), ["UK100"] = (SecurityType.Cfd, Market.Oanda, "UK100GBP"),
          ["BTCUSD"] = (SecurityType.Crypto, Market.Coinbase, "BTCUSD"), ["ETHUSD"] = (SecurityType.Crypto, Market.Coinbase, "ETHUSD"),
       };
