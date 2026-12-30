@@ -606,7 +606,9 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
   the close of its candle; each run is told as "spot" ('short' = flat) and with the sale as well [BOTH-SIDES]. Settings come
   from the method's `.toml`, its section of the repository's `sample-config.js`, Gekko's sample values or the name of the
   setting [OWN-SETTINGS]; a method that gives no advice with its repository's indicators runs again with the platform's
-  [PLATFORM-INDICATORS].
+  [PLATFORM-INDICATORS]. A file `indicators/MACD.js` that holds a trading method is not the indicator of that name
+  [A-METHOD]. Modules that write to somebody outside (request, twilio) take the message and never answer [TELLS]; joi gives
+  settings their form's own values.
   `nets.js` answers for the packages of neural networks such methods ask for (convnetjs, synaptic, neataptic): written from their
   documentation, the weights begin with random numbers of their own. `--seed N` begins with others, so that a result can be told
   from its luck; `--nets mended` counts an input or a target that is not there as zero instead of losing the net to it.

@@ -300,13 +300,48 @@ def nets(folder):
     check("a hollow module in use", r["status"] == "error" and r["error"]["type"] == "MissingModule", str(r)[:300])
 
 
+MODULES = """
+var Joi = require('joi'), isMatch = require('lodash.ismatch'), request = require('request'), Promise = require('bluebird'), tulind = require('tulind'), fs = require('fs-extra');
+var util = require('../core/util.js'), config = require('../config.js'), MACD = require('./indicators/MACD.js');
+var Batch = function () { this.n = 0; };
+util.makeEventEmitter(Batch);
+Batch.prototype.write = function (c) { if (++this.n % 2 === 0) this.emit('candle', c); };
+module.exports = {
+  init() {
+    const form = Joi.object().keys({ fast: Joi.number().min(1).default(14), deep: Joi.object().keys({ slow: Joi.number().default(30) }) });
+    const made = Joi.validate({ fast: 9 }, form);
+    if (made.error || made.value.fast !== 9 || made.value.deep.slow !== 30 || !isMatch({ a: 1, b: 2 }, { b: 2 }) || !config.tradingAdvisor || !new MACD({ short: 5, long: 9, signal: 3 }).update) throw new Error('modules');
+    fs.writeJsonSync('a.json', { b: 1 });
+    if (fs.readJsonSync('a.json').b !== 1) throw new Error('disk');
+    request.post('http://127.0.0.1/told', { json: made }, () => { throw new Error('answered'); });
+    this.requiredHistory = 40; this.seen = []; this.age_ = 0; this.batch = new Batch(); this.batch.on('candle', c => this.seen.push(c.close));
+    this.addTulipIndicator('v', 'vhf', { optInTimePeriod: 10 });
+  },
+  check(c) {
+    this.batch.write(c); this.closes = (this.closes || []).concat(c.close || c).slice(-11);
+    if (this.closes.length === 11) {
+      const x = this.closes, way = x.slice(1).reduce((s, v, i) => s + Math.abs(v - x[i]), 0), last = x.slice(1), want = (Math.max(...last) - Math.min(...last)) / way;
+      if (Math.abs(this.tulipIndicators.v.result.result - want) > 1e-9) throw new Error('vhf ' + this.tulipIndicators.v.result.result + ' ' + want);
+    }
+    this.advice(this.seen.length % 20 < 10 ? 'long' : 'short');
+  }
+};
+"""
+NO_INDICATOR = "var method = {}; method.init = function () {}; method.check = function () {}; module.exports = method;"
+
+
+def modules(folder):
+    r, _ = run(folder, "modules", MODULES, {"strategies/indicators/MACD.js": NO_INDICATOR})
+    check("small modules", r["status"] == "ok" and r["results"][0]["trades"] > 10, str(r)[:400])
+
+
 def main():
     if shutil.which("node") is None:
         print("Node.js is not installed: nothing tested")
         return
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor() as pool:
         parts = []
-        for part in (indicators, packages, methods, nets):
+        for part in (indicators, packages, methods, nets, modules):
             own = Path(folder) / part.__name__
             own.mkdir()
             parts.append(pool.submit(part, own))

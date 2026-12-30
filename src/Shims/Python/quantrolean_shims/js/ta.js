@@ -337,6 +337,8 @@ const tulip = Object.assign({}, shared, {
   trix: (b, o) => { const n = N(o, 30); return [change(ema(ema(ema(b.close, n, true), n, true), n, true), 1, (a, p) => 100 * (a - p) / a)]; },
   dpo: (b, o) => { const n = N(o, 20); return [map2(shift(b.close, Math.floor(n / 2) + 1), sma(b.close, n), (a, m) => a - m)]; },
   emv: b => { const out = nan(b.close.length); for (let i = 1; i < out.length; i++) { const r = b.high[i] - b.low[i]; out[i] = r === 0 || !b.volume[i] ? 0 : ((b.high[i] + b.low[i] - b.high[i - 1] - b.low[i - 1]) / 2) / (b.volume[i] / 10000 / r); } return [out]; },
+  vhf: (b, o) => { const n = N(o, 28), way = sma(change(b.close, 1, (a, p) => Math.abs(a - p)), n); return [map((h, l, w) => (h - l) / (w * n), highest(b.close, n), lowest(b.close, n), way)]; },
+  ma: talib.ma, adosc: talib.adosc, marketfi: b => [map((h, l, v) => (h - l) / v, b.high, b.low, b.volume)],
   vwma: (b, o) => { const n = N(o, 20); return [map2(sma(map2(b.close, b.volume, (a, v) => a * v), n), sma(b.volume, n), (a, v) => a / v)]; },
   linregslope: (b, o) => [regression(b.close, N(o, 14))[1]], linregintercept: (b, o) => [regression(b.close, N(o, 14))[2]], tsf: (b, o) => [regression(b.close, N(o, 14))[3]],
   fisher: (b, o) => {

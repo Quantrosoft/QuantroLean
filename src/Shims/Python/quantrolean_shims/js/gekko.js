@@ -33,6 +33,8 @@
 // [FIRST-NET] a method that reads its stored net before it ever wrote one gets the net it has just made: the file its author had
 // from an earlier run lies in no repository, and without one no candle would pass.
 // [HOLLOW] modules that many methods name and none of them uses are there and fail with their first use.
+// [TELLS] a module that writes to somebody outside (request, twilio) takes the message and never answers.
+// [A-METHOD] a file indicators/MACD.js that holds a trading method is not the indicator of that name: Gekko's own is.
 
 const TA = require('./ta.js');
 const used = require('./used.js');
@@ -259,14 +261,43 @@ function settings(host, name, text) {
   return Object.assign({ section: main }, all[main]);
 }
 
+const emits = C => {      // util.makeEventEmitter
+  const p = C.prototype || C;
+  p.on = p.once = p.addListener = function (name, f) { ((this._heard ||= {})[name] ||= []).push(f); return this; };
+  p.emit = function (name, ...a) { const l = (this._heard || {})[name] || []; for (const f of l) f.apply(this, a); return l.length > 0; };
+  p.removeListener = p.removeAllListeners = function () { return this; };
+  return C;
+};
+
+function method(host, name) {      // [A-METHOD]
+  const f = builtin(name) && Object.keys(host.job.modules).find(k => new RegExp(`(^|/)indicators?/${name}(\\.js)?$`, 'i').test(k));
+  return Boolean(f) && /\bmethod\.(init|check)\s*=/.test(require('fs').readFileSync(host.job.modules[f], 'utf8'));
+}
+
 function first(host, plain) {      // Gekko's own core, whatever a repository holds of it
+  if (/^\.{1,2}\/(\S*\/)?\w+$/.test(plain) && method(host, plain.split('/').pop())) return builtin(plain.split('/').pop());
   if (host.job.standard && /(^|\/)indicators?\//i.test(plain) && builtin(plain.split('/').pop())) return builtin(plain.split('/').pop());
   if (/(^|\/)core\/log$|^\.?\/?log$/.test(plain)) return new Proxy({}, { get: () => () => {} });
-  if (/(^|\/)core\/util$/.test(plain)) return { getConfig: () => host.config, setConfig() {}, die: m => { throw new Error('die: ' + m); }, dirs: () => new Proxy({}, { get: () => '/' }), gekkoMode: () => 'backtest', gekkoEnv: () => 'standalone', getVersion: () => '0.6.8', getPackage: () => ({}), logVersion() {}, inherit: (a, b) => { Object.setPrototypeOf(a.prototype, b.prototype); }, toMicro: m => Math.floor(m.unix() * 1e6), minToMs: m => m * 60000, defer: f => (...a) => f(...a), setGekkoMode() {}, launchUI: () => false };
+  if (/(^|\/)core\/util$/.test(plain)) return { getConfig: () => host.config, setConfig() {}, die: m => { throw new Error('die: ' + m); }, dirs: () => new Proxy({}, { get: () => '/' }), gekkoMode: () => 'backtest', gekkoEnv: () => 'standalone', getVersion: () => '0.6.8', getPackage: () => ({}), logVersion() {}, inherit: (a, b) => { Object.setPrototypeOf(a.prototype, b.prototype); }, toMicro: m => Math.floor(m.unix() * 1e6), minToMs: m => m * 60000, defer: f => (...a) => f(...a), setGekkoMode() {}, launchUI: () => false, makeEventEmitter: emits, dir: () => '/' };
   return undefined;
 }
 
-const HOLLOW = /^(zero-fill|numbro|stats-lite|async|cluster|convnetjs\/build\/deepqlearn)$/;
+const TELLS = /^(request|request-promise|request-promise-native|node-fetch|axios|got|twilio|nodemailer|telegraf|node-telegram-bot-api|pushbullet|ifttt-webhook-channel)$/;
+const quiet = new Proxy(function () {}, { get: (o, k) => typeof k === 'symbol' ? undefined : k === 'then' || k === 'catch' || k === 'finally' ? () => quiet : quiet, apply: () => quiet, construct: () => quiet });
+
+function joi() {      // the form of a method's settings: what is not set has the form's own value
+  const node = (keys, other) => new Proxy({}, { get: (o, k) => typeof k === 'symbol' ? undefined : k === '_keys' ? keys : k === '_other' ? other : k === 'object' || k === 'keys' ? x => node(x || {}, other)
+    : k === 'default' ? v => node(keys, v) : k === 'validate' ? (x, form) => ({ error: null, value: form && form._keys ? filled(x, form) : filled(x, { _keys: keys, _other: other }) }) : () => node(keys, other) });
+  const filled = (x, form) => {
+    if (!form._keys) return x === undefined ? form._other : x;
+    const out = Object.assign({}, x);
+    for (const [k, f] of Object.entries(form._keys)) { const v = filled(out[k], f); if (v !== undefined) out[k] = v; }
+    return out;
+  };
+  return node();
+}
+
+const HOLLOW = /^(zero-fill|numbro|stats-lite|async|cluster|tulind|talib|convnetjs\/build\/deepqlearn)$/;
 function hollow(name, has = {}) {
   const fail = () => { const e = new Error(`module ${name} is not available`); e.name = 'MissingModule'; throw e; };
   return new Proxy(function () {}, { get: (o, k) => has[k] || fail(), apply: fail, construct: fail });
@@ -275,9 +306,14 @@ const HELPER = { trailingStopLoss: () => ({ line: 0, create(percent, price) { th
 
 function moduleOf(host, plain, last) {
   if (/indicators?\//i.test(plain) || builtin(last)) return builtin(last);
-  if (/core\/(tulind|talib)$/.test(plain)) return { methods: {}, indicators: {} };
+  if (/(core|^)\/(tulind|talib)$/.test(plain)) return { methods: {}, indicators: {} };
   if (/^(convnetjs|synaptic|neataptic|gauss)$/.test(plain)) return netsOf(host)[plain];
   if (HOLLOW.test(plain)) return hollow(plain);
+  if (TELLS.test(plain)) return quiet;
+  if (plain === 'joi') return joi();
+  if (plain === 'bluebird') return Object.assign(class extends Promise {}, { promisifyAll: x => x, promisify: f => f });
+  if (/^lodash\.\w+$/.test(plain)) return _[Object.keys(_).find(k => k.toLowerCase() === plain.slice(7).toLowerCase())];
+  if (/^\.{1,2}\/(\S*\/)?config$/.test(plain)) return host.config;
   if (plain === 'os') return { EOL: '\n', cpus: () => [{}], platform: () => 'linux' };
   if (last === 'helper') return hollow('../helper.js', HELPER);      // of the file most collections had beside their methods the one function the net methods call
   return undefined;
@@ -297,6 +333,8 @@ function context(host) {      // [FIRST-NET]
   host.plainDisk = host.disk;
   host.disk = function () {
     const disk = this.plainDisk(), read = disk.readFileSync;
+    Object.assign(disk, { createReadStream: () => quiet, createWriteStream: () => quiet, ensureFileSync() {}, ensureDirSync() {}, ensureFile() {}, ensureDir() {},
+      writeJsonSync: (f, x) => disk.writeFileSync(f, JSON.stringify(x)), readJsonSync: f => JSON.parse(disk.readFileSync(f, 'utf8')) });
     disk.readFileSync = (f, ...a) => {
       try { return read(f, ...a); } catch (e) { const net = /\.json$/.test(f) && this.netsOf === this.context && this.nets.stored(); if (net) return net; throw e; }
     };
@@ -305,7 +343,7 @@ function context(host) {      // [FIRST-NET]
 }
 
 function indicatorFile(host, type) {      // the repository's own indicator of that name
-  if (host.job.standard && builtin(type)) return undefined;
+  if ((host.job.standard || method(host, type)) && builtin(type)) return undefined;
   const f = Object.keys(host.job.modules).find(k => /indicators?\/[^/]+\.js$/i.test(k) && k.split('/').pop().slice(0, -3).toLowerCase() === String(type).toLowerCase());
   return f ? host.run(host.job.modules[f], f) : undefined;
 }
