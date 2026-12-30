@@ -21,6 +21,7 @@
 """test_bt.py: the packages bt and ffn against sums made here date by date, and the worker run_bt.py.
 
     python test_bt.py"""
+import hashlib
 import json
 import math
 import subprocess
@@ -226,9 +227,20 @@ def worker():
                 "table": "import bt\nimport pandas as pd\ndata = pd.read_csv('my_funds.csv', index_col=0, parse_dates=True)\nprint(['SPY', 'AGG'])\n" + RUN,
                 "query": "import bt\nimport pandas as pd\nfrom sqlalchemy import create_engine\ncon = create_engine('mysql+pymysql://u:p@host/db')\n"
                          "data = pd.read_sql(\"select SPY,AGG,Date from adj_close where Date between '2019-03-01' and '2019-12-31'\", con).set_index('Date')\n" + RUN}
+        # [SETTINGS-FILES] a program that looks for the folder of its repository first; the prices in it come from the run's bars
+        body["folder"] = ("import bt\nimport pandas as pd\nfrom pathlib import Path\nhome = next(p for p in [Path.cwd(), *Path.cwd().parents] if (p / 'course' / 'data').is_dir())\n"
+                          "data = pd.read_csv(home / 'course' / 'data' / 'SPY_AGG.csv', index_col=0, parse_dates=True)\nprint(['SPY', 'AGG'])\n" + RUN)
+        empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        for f in ("bots", "blobs/e6"):
+            (t / "data" / f).mkdir(parents=True)
+        (t / "data" / "blobs" / "e6" / empty).write_bytes(b"")
+
         def run(n):
-            (t / f"{n}.py").write_text(body[n], encoding="utf-8")
-            subprocess.run([sys.executable, "-B", str(ROOT / "quantrolean_shims/run_bt.py"), "--file", str(t / f"{n}.py"), "--run-dir", str(t / n), "--bars", str(t / "bars"), "--trades", "--equity"],
+            (t / f"{n}.py").write_text(body[n], encoding="utf-8", newline="")
+            if n == "folder":
+                name = hashlib.sha256(body[n].encode()).hexdigest()
+                (t / "data" / "bots" / f"{name}.json").write_text(json.dumps({"path": "main.py", "files": {"course/data/.keep": empty}}), encoding="utf-8")
+            subprocess.run([sys.executable, "-B", str(ROOT / "quantrolean_shims/run_bt.py"), "--file", str(t / f"{n}.py"), "--run-dir", str(t / n), "--bars", str(t / "bars"), "--data", str(t / "data"), "--trades", "--equity"],
                            capture_output=True, stdin=subprocess.DEVNULL)
             f = t / n / "result.json"
             return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"status": "none"}
@@ -254,6 +266,8 @@ def worker():
         for n, end in (("table", str(p.index[-1])[:10]), ("query", "2019-12-31")):
             q = (got[n].get("results") or [{}])[0]
             check(f"worker: a table of closes, {n}", q.get("markets") == ["AGG", "SPY"] and q.get("trades", 0) > 5 and q["until"] <= end and abs(pd.Timestamp(q["until"]) - pd.Timestamp(end)).days < 5, str(got[n])[:900])
+        q = (got["folder"].get("results") or [{}])[0]
+        check("worker: the folder of the repository, prices of the run", got["folder"].get("settings") == ["course/data/.keep"] and q.get("trades", 0) > 0, str(got["folder"])[:900])
         check("worker: no strategy", got["none"]["status"] == "no_strategy", str(got["none"])[:300])
 
 

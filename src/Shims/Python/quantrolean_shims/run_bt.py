@@ -22,7 +22,7 @@
 
   python -I -B run_bt.py --file <script.py> --run-dir <empty folder>   (writes <run-dir>/result.json)
                          [--bars <folder>] [--max-bars 5000] [--max-runs 6] [--trades] [--equity]
-                         [--modules <folder>] [--libs <folder>] [--max-driven 4]
+                         [--modules <folder>] [--libs <folder>] [--data <folder>] [--max-driven 4]
 
 The packages `bt` and `ffn` are QuantroLean's (src/Shims/Python). The script runs as __main__ in the sandbox; bt.get, yfinance and
 price files are answered with corpus bars of the tickers it names [PRICE-FILES], its dates move into the time these bars cover
@@ -70,6 +70,7 @@ ap.add_argument("--max-driven", type=int, default=4)
 ap.add_argument("--trades", action="store_true")
 ap.add_argument("--equity", action="store_true")
 ap.add_argument("--modules", default=None)
+ap.add_argument("--data", default=None)  # [SETTINGS-FILES] the files and folders of the repositories (runner_common.settings_files)
 ap.add_argument("--libs", default=None)
 ARGS = ap.parse_args()
 RUN_DIR = os.path.abspath(ARGS.run_dir)
@@ -88,8 +89,8 @@ from quantrolean_shims.plans import plans  # noqa: E402
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
-                                             flush_equity, install_missing_finder, own_package, preload,
-                                             relative_levels, repo_modules, repo_sources, seed_draws, source_spec, utf8_output)
+                                             flush_equity, install_missing_finder, lay_settings, own_package, preload,
+                                             relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec, utf8_output)
 
 OWN_PACKAGES = ("bt", "ffn", "talib", "quantrolean_shims", "pandas_ta", "ta", "finta", "yfinance", "ccxt")
 FUNDS = ["SPY", "QQQ", "EFA", "EEM", "TLT", "AGG", "GLD", "VNQ"]      # [OWN-TABLE]
@@ -272,7 +273,9 @@ def main():
     import matplotlib.pyplot as plt
     plt.show = lambda *a, **k: None
     oneprocess.install()
+    settings = settings_files(ARGS.data, ARGS.file, modules)
     sandbox.install(RUN_DIR)
+    lay_settings(settings, out)
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
