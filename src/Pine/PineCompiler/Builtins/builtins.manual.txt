@@ -9,14 +9,24 @@
 
 # --- root -------------------------------------------------------------------------------------------------------------
 fn na(x: any) -> bool
-# reference: nz(source, replacement) and nz(source); the result has the source's type
-fn nz<T>(source: series T, replacement: series T) -> T
-fn nz<T>(source: series T) -> T
+# reference: nz(source, replacement), nz(source) and fixnan(source) take an int, a float, a bool or a color, no string and no
+# object; the result has the source's type
+fn nz(source: series int, replacement: series int) -> int
+fn nz(source: series float, replacement: series float) -> float
+fn nz(source: series bool, replacement: series bool) -> bool
+fn nz(source: series color, replacement: series color) -> color
+fn nz(source: series int) -> int
+fn nz(source: series float) -> float
+fn nz(source: series bool) -> bool
+fn nz(source: series color) -> color
 # reference v5 (read 09.12.2026): nz() also has the overloads `nz(source, replacement) -> series bool`; v5 takes a
 # number as a bool (a published v5 strategy calls `nz(volume, false)`, pynecore-strategies
 # kitchen_ilovealgotrading_T2juFbHt.pine:173, compiled on TradingView); a number pair stays the cheaper generic overload
 fn@5 nz(source: series bool, replacement: series bool) -> bool
-fn fixnan<T>(source: series T) -> series T
+fn fixnan(source: series int) -> series int
+fn fixnan(source: series float) -> series float
+fn fixnan(source: series bool) -> series bool
+fn fixnan(source: series color) -> series color
 # input(): the result has the type of defval; the binder gives it the qualifier input (series for a source such as close)
 fn input(defval: any, title?: const string, tooltip?: const string, inline?: const string, group?: const string, display?: const plot_display, confirm?: const bool, options?: any, minval?: const int|float, maxval?: const int|float, step?: const int|float, type?: any) -> any
 # casts: the generated entries merged the overloads (int(x: series int) only). Reference v6 (read 09.12.2026): int(x)

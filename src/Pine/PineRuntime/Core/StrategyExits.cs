@@ -1236,6 +1236,9 @@ namespace QuantroLean.Pine.Runtime
             Execute(o, t.Cause == Cause.Stop && double.IsNaN(o.Limit) ? Slip(t.Price, o.Direction) : t.Price, gapped);
         }
 
+        /// <summary>Far more than a position of thousands of open trades needs, all closed on one way of the price.</summary>
+        private const int MostFills = 100_000;
+
         /// <summary>
         /// Fills every stop, limit and trailing order the price reaches moving from a to b, in the order it reaches them.
         /// The orders of one level fill as one moment: stops before limits, then the queue, the exits of an entry that fills
@@ -1247,7 +1250,7 @@ namespace QuantroLean.Pine.Runtime
             // The segment keeps its direction after a fill, also one at its end (a second stop on the bar's low).
             bool up = b >= a, begun = false;
             TickTrails(a);
-            for (int guard = 0; guard < 1000; guard++)
+            for (int fills = 0; fills < MostFills; fills++)
             {
                 if (!NextTrigger(a, b, up, out var next))
                 {
@@ -1270,7 +1273,7 @@ namespace QuantroLean.Pine.Runtime
                 _instantStops.Remove((object?)next.Order ?? next.Leg!);
                 FillTrigger(next, false);
             }
-            throw new PineRuntimeException("strategy: too many fills on one bar");
+            throw new PineNotSupportedException($"more than {MostFills} fills on one way of the price within a bar");
         }
 
         /// <summary>

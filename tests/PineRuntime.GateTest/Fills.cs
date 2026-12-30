@@ -286,6 +286,18 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 string want = expected.Replace(">*", ">Close position order");
                 check(outcome == want ? $"fills: {name}" : $"fills: {name}: expected {want}, got {outcome}", outcome == want);
             }
+
+            // strategy.order() heeds no pyramiding: 1500 open trades whose exits all fill on one bar.
+            var many = PineScriptCompiler.Compile("""
+                //@version=6
+                strategy("many", initial_capital = 1000000, margin_long = 0, margin_short = 0)
+                if bar_index < 1500
+                    strategy.order("E", strategy.long, 1)
+                strategy.exit("X", "E", limit = 105)
+                """.Replace("\r\n", "\n") + "\n", "many.pine");
+            var closed = many.Success
+                ? PineRunner.Run(many.Factory!, Series("100x1505 100/106/100/106 106"), symbol, PineTimeframe.Parse("60"), many.Version).Strategy!.ClosedTrades : null;
+            check("fills: 1500 trades closed on one bar", closed is { Count: 1500 } && closed.All(x => x.ExitPrice == 105 && x.ExitBar == 1505));
         }
     }
 }

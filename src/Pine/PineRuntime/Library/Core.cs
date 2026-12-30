@@ -188,9 +188,6 @@ namespace QuantroLean.Pine.Runtime
         // An na color becomes the transparent black 0, 0, 0 with the transparency 100, which is not na (measured, v6).
         public static PineColor nz(PineColor source) => source.IsNa ? PineColor.FromBytes(0, 0, 0, 0) : source;
         public static PineColor nz(PineColor source, PineColor replacement) => source.IsNa ? replacement : source;
-        public static string nz(string? source) => source ?? "";
-        public static string? nz(string? source, string? replacement) => source ?? replacement;
-        public static T? nz<T>(T? source, T? replacement) where T : class => source ?? replacement;
 
         private sealed class FixState<T>
         {
