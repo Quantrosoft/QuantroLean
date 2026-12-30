@@ -63,6 +63,11 @@ namespace QuantroLean.Pine.Runtime
         /// end.</summary>
         internal readonly List<IPineHistory> OpenHistories = new List<IPineHistory>();
 
+        // What PineCalendar and PineSessions looked up last: a trading day's open and close, the run's first bar on it, and
+        // the session strings the script reads.
+        internal (DateTime Date, long Time) OpenDay, CloseDay, FirstOfDay;
+        internal readonly Dictionary<(string Spec, string Zone, bool Daily), PineSessions> Sessions = new();
+
         internal void CloseHistories()
         {
             foreach (var history in OpenHistories)

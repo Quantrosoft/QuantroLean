@@ -432,17 +432,40 @@ of an `na` time are those of the epoch (`year(na)` is 1970 in UTC), as `str.form
 takes the letters and the zone names of Java's `SimpleDateFormat` and stops the script at any other unquoted letter;
 `str.format()` writes dates in UTC, as the User Manual says. Refused, because not measured: a date before the change of
 the calendar in a zone other than UTC or a fixed offset, the calendar fields of such a time, the name of a zone
-missing in the measured list, and a time zone the system does not know. `time(tf, bars_back)` and `time_close(tf, bars_back)` are their value on the chart bar that many bars back, `na` while the
-chart has none there (measured by PyneSys across weekends and missing bars, PyneCore `lib/__init__.py`, and in
-Tealstreet/tealscript-oracle 5000 bars back); a future bar (`bars_back` from -500 to -1) is computed on the chart's own
-intraday timeframe of a symbol that trades around the clock and refused elsewhere, as is `timeframe_bars_back`. The session strings of `time()` and `time_close()` follow the
-reference manual and PyneSys's measurements (PyneCore `lib/__init__.py`, `_parse_session_string` and
-`_session_occurrences_opening_on`): sections joined by `|`, each `range[,range...][:days]`; a lone range runs every
-day, a section without days on the weekdays no other section names; endpoints are minute counts modulo a day; a run
-past midnight is named by the day of its last minute; a malformed string halts the script; a string that does not
-start with a digit (`"regular"`, a time zone name) is the symbol's own session. That session read in another time zone
-than the exchange's (unless the symbol trades around the clock) and `"extended"` on a chart of the regular hours are
-refused: the bars file carries neither the symbol's weekly hours nor its extended ones. Numbers become text as
+missing in the measured list, and a time zone the system does not know. 
+
+**`time()` and `time_close()`** `[TRADING-CALENDAR]`, `[SESSION-BARS]` (`PineRuntime/Core/Calendar.cs`,
+`PineRuntime/Library/Sessions.cs`; measured on TradingView by PyneSys, PyneCore `tests/t01_lib/t02_session` and `t03_time`, and
+by the author of pine-compat-runtime, `docs/evidence/strategy-library-20261010`; 231 of those calls are checked by
+`tests/PineRuntime.GateTest/Sessions.cs`):
+
+- A bar of a higher timeframe is one of the symbol's schedule, not of the run's bars: a day opens and closes with the
+  symbol's session, on the day the clocks change after 23 or 25 hours; 4-hour bars count from the day's open by the time that
+  passed and end with the day. A week or a month opens with its first weekday (a cryptocurrency's with its first day), bar or
+  no bar; on a symbol of an exchange (every feed but CAPITALCOM, currency pairs, CFDs and cryptocurrencies) with its first day
+  that has a bar. It closes on an intraday chart when the next one opens (EURUSD: Sunday 17:00), on a chart of days, weeks or
+  months with its last session (Friday 17:00; a cryptocurrency's week on Sunday). `time_close` of a timeframe below the
+  chart's is that bar's close (`"1"` on a 5-minute chart: one minute after the open), and on a chart of days, weeks or months
+  any intraday timeframe answers for the first day of the chart bar.
+- `bars_back` evaluates the call on the chart bar that many bars back, `na` while the chart has none there; a future one
+  (-500 to -1) follows the schedule, over weekends but not over holidays. `timeframe_bars_back` then counts bars of the
+  timeframe over the schedule, with TradingView's own landings at the turn of the year. Refused: several days back across the
+  turn of the year, and on a symbol of an exchange a count of days over one without a bar (a holiday). Such a count beyond the
+  run's bars is named among the run's unverified points, since the bars file knows no holidays.
+- A session string does not pick bars of the timeframe, it replaces them. The chart bar is in the session when its open is.
+  Intraday bars count from the session's open and the last one ends with it (`"0930-1600"` with `"60"`: 09:30, 10:30 ... 15:30 to
+  16:00). `"D"` goes from the first open to the last close of the day, so `time("D", "0400-1900")` is 04:00 and never the chart bar's
+  `time`; `"W"` and `"M"` open with their first session and are never `na`. Offsets count the session's bars; outside the
+  session they start at the last bar of the session that closed, or at the first one of the next. Several days, weeks or
+  months of a session are refused (not measured).
+- The strings: sections joined by `|`, each `range[,range...][:days]`; a lone range runs every day (in v4 on weekdays), a section
+  without days on the weekdays no other section names; endpoints are minute counts modulo a day; a run past midnight
+  belongs to the day of its last minute; a malformed string stops the script. A string that does not start with a digit
+  (`""`, `"regular"`, a time zone name) is the symbol's own session, its hours read in the time zone argument. `"extended"` on a
+  chart of the regular hours is refused: the bars file does not carry them.
+- In the nights the clocks change a session follows the readings measured there (`PineSessions.Run`).
+
+Numbers become text as
 TradingView's two formatters do (PyneCore `lib/string.py` and its tests `t05_string` 012, 013 and 018, measured by
 PyneSys; `PineRuntime/Library/NumberText.cs`): both start from the shortest decimal that reads back as the same double,
 never from 15 significant digits (`0.1 + 0.2` under twenty places is `0.30000000000000004`). `str.tostring` without a
@@ -771,7 +794,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
 | `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bar CSV; groups the findings per class; exit code 0 = no generator fault and no crash |
-| `tests/PineRuntime.GateTest` | checks the broker emulator's sizing and margin rules, exits and fills against what PyneSys measured on TradingView, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
+| `tests/PineRuntime.GateTest` | checks the broker emulator's sizing and margin rules, exits and fills against what PyneSys measured on TradingView, `time()` and `time_close()` with sessions and offsets against values measured there, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
 
 ## Status
 

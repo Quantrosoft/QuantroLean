@@ -325,12 +325,14 @@ counted by hand from the hours before, and `close[1]`, `lookahead_off` and the c
 Last, 33 short scripts that TradingView stops with a runtime error, or that lie just inside such a limit: each must stop on
 the same bar with TradingView's text, or run to the end (`Stops.cs`), 16 on what the history of an array, a matrix, a map and
 an object gives (`History.cs`), and 58 short strategies on bars of our own that check
-which trades the exits and closes take, in which order and at which price (`Fills.cs`):
+which trades the exits and closes take, in which order and at which price (`Fills.cs`). `Sessions.cs` holds 231 calls of
+`time()` and `time_close()` with the open and the close TradingView gave them (sessions, offsets, holidays, the turn of the year, the
+nights the clocks change), and compares two years of hourly bars with a chart of each bar alone:
 
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 422 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 30.12.2026 (exit code 0): 442 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

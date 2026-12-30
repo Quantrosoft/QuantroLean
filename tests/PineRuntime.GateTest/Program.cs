@@ -45,6 +45,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             Dates.Run(Check);
             Values.Run(Check);
             Windows.Run(Check);
+            Sessions.Run(Check);
 
             Console.WriteLine(_failed == 0 ? "[GATETEST][END] all cases as measured" : $"[GATETEST][END] {_failed} case(s) FAILED");
             return _failed == 0 ? 0 : 1;
