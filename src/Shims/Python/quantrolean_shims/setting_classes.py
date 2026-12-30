@@ -99,7 +99,7 @@ def install(words) -> bool:
         return False
     base = pydantic_settings.BaseSettings
     pydantic.BaseSettings = base       # version 1 had it there
-    begin = base.__init__
+    begin = getattr(base.__init__, "begin", base.__init__)       # the last one that installs says the words
 
     def __init__(__pydantic_self__, **values):       # noqa: N805 - a setting may be called self
         try:
@@ -114,5 +114,5 @@ def install(words) -> bool:
                 except pydantic.ValidationError as again:
                     error = again
             raise first
-    base.__init__ = __init__
+    __init__.begin, base.__init__ = begin, __init__
     return True

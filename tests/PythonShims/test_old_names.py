@@ -19,7 +19,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """Names of older Python and pandas versions that programs still use (quantrolean_shims/compat.py): typing.io, typing.re, Index.get_loc(key, method=);
-and the packages of an exchange's days, offered in the same place.
+the packages of an exchange's days and the settings of a program without its environment, offered in the same place.
 
   python -I tests/PythonShims/test_old_names.py"""
 import importlib
@@ -57,6 +57,21 @@ except KeyError:
     check("nothing before the first row is a KeyError", True)
 frame = pd.DataFrame({"a": [1, 2, 3]}, days)
 check("rows by label work as before", frame.loc["2020-01-05", "a"] == 2 and frame.loc[days[1]:, "a"].tolist() == [2, 3])
+try:
+    from pydantic_settings import BaseSettings
+except ImportError:
+    BaseSettings = None
+if BaseSettings:
+    class Settings(BaseSettings):
+        PROJECT_NAME: str
+        database_url: str
+        alpaca_key: str
+        workers: int
+        risk: float = .02
+
+    s = Settings()
+    check("a class of settings without its author's environment", (s.database_url, s.workers, s.risk, bool(s.PROJECT_NAME and s.alpaca_key)) == ("sqlite://", 1, .02, True), repr(s))
+    check("a class that has everything is as it was", Settings(PROJECT_NAME="a", database_url="b", alpaca_key="c", workers=3).workers == 3)
 nyse = importlib.import_module("pandas_market_calendars").get_calendar("NYSE").schedule(start_date="2020-07-01", end_date="2020-07-07")
 check("[CALENDARS] the days of New York's exchange", [str(d.date()) for d in nyse.index] == ["2020-07-01", "2020-07-02", "2020-07-06", "2020-07-07"], str(nyse))
 check("[CALENDARS] holidays knows them too", pd.Timestamp("2020-12-25") in importlib.import_module("holidays").US())

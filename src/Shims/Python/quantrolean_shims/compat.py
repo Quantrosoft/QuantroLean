@@ -466,6 +466,27 @@ class _Calendars(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         """made whole by calendars.modules()"""
 
 
+class _Settings(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """[SETTING-CLASSES] pydantic_settings as it is; a class of settings that lacks its author's environment then starts (setting_classes.py)"""
+
+    def find_spec(self, name, path=None, target=None):
+        if name != "pydantic_settings" or (real := importlib.machinery.PathFinder.find_spec(name)) is None:
+            return None
+        self.real, real.loader = real.loader, self
+        return real
+
+    def create_module(self, spec):
+        return self.real.create_module(spec)
+
+    def exec_module(self, module):
+        self.real.exec_module(module)
+        from . import setting_classes
+        setting_classes.install(lambda name: next((v for rx, v in SETTINGS if re.search(rx, name, re.I)), None))
+
+
+SETTINGS = (("database|sqlalchemy|(^|_)db(_|$)|dsn", "sqlite://"), ("redis", "redis://localhost:6379"), ("ur[li]|endpoint|origin", "http://localhost:8000"), ("host", "localhost"))
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
@@ -479,7 +500,7 @@ def install(text: str = "") -> list:
         except ImportError:
             pass
     if not any(isinstance(f, _Calendars) for f in sys.meta_path):
-        sys.meta_path.insert(0, _Calendars())
+        sys.meta_path[:0] = [_Calendars(), _Settings()]
     for old, names in (("typing.io", ("IO", "TextIO", "BinaryIO")), ("typing.re", ("Pattern", "Match"))):     # not in Python 3.13 any more
         if old not in sys.modules:
             sys.modules[old] = module = types.ModuleType(old)

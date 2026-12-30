@@ -325,7 +325,8 @@ settings files); instead of a terminal stands one account of all markets with mi
   [CAUGHT-FILE]. A number of such a file reckons as one. Tables, models and databases are not made up (`lacking.py`).
 - A server's database (PostgreSQL, MySQL, with asyncpg and aiomysql too) that SQLAlchemy opens is an empty SQLite file in the run's folder; the tables of the program's own classes
   are there, and what only the server's language knows is said in SQLite's (`databases.py`) [DATABASES]. A class of settings of pydantic that refuses to
-  start gets, for each field it names, its default or a value that the field's name and kind stand for (`setting_classes.py`) [SETTING-CLASSES]. Test: `tests/PythonShims/test_databases.py`.
+  start gets, for each field it names, its default or a value that the field's name and kind stand for (`setting_classes.py`) [SETTING-CLASSES]; the workers of strategy classes
+  have it from `compat.py` when a program or its repository imports `pydantic_settings`. Tests: `tests/PythonShims/test_databases.py`, `test_old_names.py`.
 - A program that reads `sys.argv[1]` and ends without it gets a market, a quantity or a span of candles by the names of its variables, unless its line is a
   single order (a side, a price) [COMMAND-LINE] (`arguments` in the result); a question with a default of its own (`input("size (1): ") or "1"`) keeps that. A module
   that is missing in the repository and by its name only tells people something (a logger, a mail, a chat) is quiet [QUIET]. The servers of aiohttp and websockets start
