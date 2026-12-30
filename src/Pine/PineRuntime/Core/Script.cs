@@ -239,6 +239,17 @@ namespace QuantroLean.Pine.Runtime
                 P.RunScriptTimeframe(c);
                 return;
             }
+            // indicator(calc_bars_count = n): the last n bars are the whole history of the script. Measured on TradingView in
+            // v6 (Tealstreet/tealscript-oracle, "time offset", "vwap source actual volume hole state"): it runs from the
+            // n-th bar from the end on, bar_index is 0 there, history before it is na and a plot begins with it.
+            var chart = c.Bars;
+            int skipped = c.Declaration.CalcBarsCount > 0 && ReferenceEquals(c.Chart, c) ? Math.Max(0, chart.Count - c.Declaration.CalcBarsCount) : 0;
+            if (skipped > 0)
+            {
+                if (c.Plan is not null)
+                    throw new PineNotSupportedException("indicator(calc_bars_count=...) with a request.*() call (which bars the requested context has is not measured yet)");
+                c.UseBars(chart.Last(chart.Count - skipped));
+            }
             int i = 0;
             try
             {
@@ -260,6 +271,12 @@ namespace QuantroLean.Pine.Runtime
             catch (PineRuntimeException e)
             {
                 throw new PineRunException(i, e);
+            }
+            if (skipped > 0)
+            {
+                foreach (var plot in c.Out.Plots)
+                    plot.Values.InsertRange(0, System.Linq.Enumerable.Repeat(double.NaN, skipped));
+                c.UseBars(chart);
             }
         }
 

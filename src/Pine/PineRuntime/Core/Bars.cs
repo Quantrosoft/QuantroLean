@@ -42,6 +42,15 @@ namespace QuantroLean.Pine.Runtime
         public double[] Volume = Array.Empty<double>();
         public int Count;
 
+        /// <summary>The last <paramref name="count"/> bars, as bars of their own.</summary>
+        public PineBars Last(int count)
+        {
+            var last = Create(count);
+            for (int k = Count - count; k < Count; k++)
+                last.Add(Time[k], TimeClose[k], Open[k], High[k], Low[k], Close[k], Volume[k]);
+            return last;
+        }
+
         public static PineBars Create(int capacity)
         {
             return new PineBars

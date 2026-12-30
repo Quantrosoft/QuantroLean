@@ -69,8 +69,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
         public string? Compare(PineContext c)
         {
             // The export heads the column of a plot without a title with "Plot", that of a plotarrow with "Arrows"; the
-            // runtime numbers it.
-            var plots = c.Out.Plots.Select((p, k) => (Title: p.Title.Length == 0 || p.Title == "Plot" + k.ToString(CultureInfo.InvariantCulture) ? p.Kind == "plotarrow" ? "Arrows" : "Plot" : p.Title, Plot: p))
+            // runtime numbers it. A title given as "" stays empty in the export (measured, "Pivot Candles" v5).
+            bool untitled = _columns.Any(column => column.Title.Length == 0);
+            var plots = c.Out.Plots.Select((p, k) => (Title: p.Title.Length == 0 && !untitled || p.Title == "Plot" + k.ToString(CultureInfo.InvariantCulture) ? p.Kind == "plotarrow" ? "Arrows" : "Plot" : p.Title, Plot: p))
                 .GroupBy(p => p.Title, StringComparer.Ordinal).ToDictionary(g => g.Key, g => new Queue<PlotRecord>(g.Select(p => p.Plot)), StringComparer.Ordinal);
             var missing = new List<string>();
             string? first = null;

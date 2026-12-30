@@ -178,6 +178,56 @@ namespace QuantroLean.Pine.Runtime
         }
     }
 
+    /// <summary>
+    /// A bool of Pine v1 to v5, which can also be na ("In v5, bool variables have three possible values: they can be true,
+    /// false, or na", migration guide to v6). The generated code uses it only for a script that can tell na from false
+    /// (CSharpEmitter.TellsNaBools); every other script calculates with the bool of C#, where na is false.
+    /// Rules: a condition, `not`, `and` and `or` take na for false and never return it (migration guide; for `and`, `or` and
+    /// `not` measured on TradingView by PyneSys in v4). A comparison with an na operand is na, for `==` and `!=` of two bools
+    /// as well (PyneSys, v5), and so is one with an na color (measured, Tealstreet/tealscript-oracle, CAST_EQ_TYPED_NA).
+    /// </summary>
+    public readonly struct PineBool : IEquatable<PineBool>
+    {
+        // 0 = na, so that the default value of the struct is na.
+        private readonly byte _state;
+        private PineBool(byte state) => _state = state;
+
+        public static readonly PineBool Na = default;
+        public static readonly PineBool True = new PineBool(2);
+        public static readonly PineBool False = new PineBool(1);
+
+        public bool IsNa => _state == 0;
+        /// <summary>The value with na as false: what a v6 body, where no bool is na, reads.</summary>
+        public PineBool Known => _state == 2 ? True : False;
+
+        public static implicit operator bool(PineBool x) => x._state == 2;
+        public static implicit operator PineBool(bool x) => x ? True : False;
+
+        public static PineBool Of(bool x) => x ? True : False;
+        public static PineBool Of(PineBool x) => x;
+        /// <summary>A number as a bool: na stays na (measured, tealscript-oracle, "typed na v5", BOOL_ENCODE).</summary>
+        public static PineBool From(double x) => double.IsNaN(x) ? Na : Of(Op.Bool(x));
+
+        public static PineBool Eq(PineBool a, PineBool b) => a.IsNa || b.IsNa ? Na : Of(a._state == b._state);
+        public static PineBool Ne(PineBool a, PineBool b) => a.IsNa || b.IsNa ? Na : Of(a._state != b._state);
+
+        public static PineBool Eq(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? Na : Of(G.Eq(a, b));
+        public static PineBool Ne(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? Na : Of(G.Ne(a, b));
+        public static PineBool Lt(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? Na : Of(G.Lt(a, b));
+        public static PineBool Le(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? Na : Of(G.Le(a, b));
+        public static PineBool Gt(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? Na : Of(G.Gt(a, b));
+        public static PineBool Ge(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? Na : Of(G.Ge(a, b));
+
+        /// <summary>The answer of a comparison of two colors: na when one of them is.</summary>
+        public static PineBool Colors(PineColor a, PineColor b, bool answer) => a.IsNa || b.IsNa ? Na : Of(answer);
+
+        public bool Equals(PineBool other) => _state == other._state;
+        public override bool Equals(object? obj) => obj is PineBool b && Equals(b);
+        public override int GetHashCode() => _state;
+        /// <summary>The text of str.tostring(): "NaN" for na (PyneSys, measured on TradingView).</summary>
+        public override string ToString() => _state switch { 2 => "true", 1 => "false", _ => "NaN" };
+    }
+
     /// <summary>The na value of each represented type.</summary>
     public static class Na<T>
     {

@@ -43,4 +43,30 @@ float big = bar_index >= 0 ? 1e16 : 0.0
 check(3.0 + (big - big) == 4, "3 + (a - b) is (3 + a) - b")
 int none = na
 check(close[none] == close, "close[na] is close")
+
+// Bools are na in v5: a condition takes na as false, a comparison with na is na.
+float missing = bar_index >= 0 ? na : 0.0
+bool unknown = missing > 1
+bool yes = bar_index >= 0
+check(na(unknown) and na(missing == missing) and na(missing != 1.0), "a comparison with an na number is na")
+check((unknown ? 1 : 2) == 2 and (not unknown ? 1 : 2) == 1 and not na(not unknown), "a condition and not take na as false")
+check(not na(unknown and yes) and not na(unknown or yes) and (unknown or yes), "and, or give no na")
+check(na(unknown == false) and na(unknown != true) and na(unknown == unknown), "an na bool compared with a bool is na")
+check((unknown == false ? 1 : 2) == 2, "so an na bool is not false")
+check(na(yes[1]) == (bar_index == 0), "a bool before the first bar is na")
+check(nz(unknown, true) and not nz(unknown), "nz() of an na bool")
+check(str.tostring(unknown) == "NaN" and str.tostring(yes) == "true", "the text of an na bool")
+check(na(bool(missing)) and bool(2.0), "bool() of an na number is na")
+check(na(ta.crossover(missing, close)) and na(ta.crossunder(close, missing)) and na(ta.cross(missing, close)), "a cross with an na source is na")
+bool chosen = if bar_index % 2 == 0
+    yes
+check(na(chosen) == (bar_index % 2 == 1), "a bool of an if without else is na")
+
+array<float> mixed = array.from(0.0, -7.0, 2.0)
+array<int> zeros = array.from(0, 0)
+check(array.some(mixed) and not array.every(mixed) and not array.some(zeros), "array.some and array.every read numbers as conditions")
+if bar_index == 10
+    table small = table.new(position.top_right, 1, 1)
+    table.cell(small, 0, int(na), "X")
+    check(not na(small), "table.cell with an na row stops nothing")
 plot(close)

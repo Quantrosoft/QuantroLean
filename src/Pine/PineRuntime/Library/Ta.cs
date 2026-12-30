@@ -410,6 +410,15 @@ namespace QuantroLean.Pine.Runtime
             return source - h.Get(length);
         }
 
+        private sealed class HN { public readonly Series<PineBool> A = new Series<PineBool>(); }
+
+        public static PineBool ta_change(PineContext C, CallState cs, PineBool source, double length = 1)
+        {
+            var h = cs.Get<HN>().A;
+            h.Set(C.Bar, source);
+            return PineBool.Ne(source, h.Get(TaMath.Length(length, "change")));
+        }
+
         public static bool ta_change(PineContext C, CallState cs, bool source, double length = 1)
         {
             var h = cs.Get<HB>().A;
@@ -463,6 +472,26 @@ namespace QuantroLean.Pine.Runtime
             bool result = source1 > source2 && s.ArmedC == 1;
             s.Armed = source1 <= source2 ? 1 : 0;
             return result;
+        }
+
+        // Where a bool can be na (PineBool), a bar with an na source is na (measured on TradingView in v5,
+        // Tealstreet/tealscript-oracle, "nullable operands" and "legacy cross hole matrix").
+        public static PineBool ta_crossover_na(PineContext C, CallState cs, double source1, double source2)
+        {
+            bool result = ta_crossover(C, cs, source1, source2);
+            return double.IsNaN(source1) || double.IsNaN(source2) ? PineBool.Na : result;
+        }
+
+        public static PineBool ta_crossunder_na(PineContext C, CallState cs, double source1, double source2)
+        {
+            bool result = ta_crossunder(C, cs, source1, source2);
+            return double.IsNaN(source1) || double.IsNaN(source2) ? PineBool.Na : result;
+        }
+
+        public static PineBool ta_cross_na(PineContext C, CallState cs, double source1, double source2)
+        {
+            bool result = ta_cross(C, cs, source1, source2);
+            return double.IsNaN(source1) || double.IsNaN(source2) ? PineBool.Na : result;
         }
 
         /// <summary>ta.crossunder: the mirror of <see cref="ta_crossover"/> (measured the same way).</summary>

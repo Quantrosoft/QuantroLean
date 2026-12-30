@@ -214,7 +214,8 @@ text (colors made by `color.new()` and dates made by `timestamp()` are evaluated
 One C# class per script, a subclass of the runtime's `PineScript` (`Declare()` for the declaration statement, `OnBar()`
 for the global scope, `EndBar()` for the history of built-in variables). Pine `int` and `float` are both `double` with
 `NaN` as `na` (every int TradingView produces, `time` included, is exact in a double; the int-ness is tracked statically
-for division and formatting), `bool` is `bool` (`na` is false), `string` is `string` and `color` the `PineColor` struct,
+for division and formatting), `bool` is `bool` (`na` is false; `PineBool` with `na` in a v1-v5 script that can tell the two apart,
+below), `string` is `string` and `color` the `PineColor` struct,
 objects are references with `null` as `na`. Operators go through small static helpers (`Op`) so that `na` propagates the
 way TradingView propagates it (`na == na` is not true). A variable whose history is read is a `Series<T>`, in which a bar
 its code did not run on holds the last value before it; the history of an expression (`(a + b)[1]`) moves on with every
@@ -310,8 +311,12 @@ symbols of an exchange, whose holidays a run does not know), drawings (`line`, `
 `table`, `polyline`, `linefill`) kept as data, `log.*`, `runtime.error`, and the strategy namespace: the broker emulator.
 Numbers compare with TradingView's absolute tolerance of 1e-10, as PyneSys measured (PyneCore `core/pine_compare.py`):
 values closer than that are equal (`0.1 + 0.2 == 0.3`), the boundary counts as equal, ints stay exact
-(`G.Lt`/`Le`/`Gt`/`Ge`/`Eq`/`Ne` in `PineRuntime/Core/Generated.cs`). A comparison with `na` is false: the three-state
-bool of v4 and v5 (`na` as a bool) is not modelled yet. A `for` loop whose end is `na` does not iterate (user manual v5
+(`G.Lt`/`Le`/`Gt`/`Ge`/`Eq`/`Ne` in `PineRuntime/Core/Generated.cs`). In v6 a comparison with `na` is false. In v1-v5 it is
+`na`, as is a bool compared with an `na` bool, a cross with an `na` source, `bool(na)`, an `if` without a value and the
+history before the first bar, while conditions, `and`, `or` and `not` take `na` as false and never return it (read off
+TradingView's chart exports, `tests/PineCompiler.RunTest/measured/exports_v5.pine`). Only a script that compares bools,
+switches on one or hands one to `na()`, `nz()`, `str.tostring()` and the like can tell `na` from false: it is generated
+with the three-state `PineBool` (`CSharpEmitter.TellsNaBools`), every other one with plain bools. A `for` loop whose end is `na` does not iterate (user manual v5
 and v6, Loops: "the header's final counter value is na, which prevents iteration"); as measured in PyneCore
 `core/pine_range.py`, the counter is compared with the end under the tolerance and not truncated (`for i = 0.0 to 0.3
 by 0.1` runs 4 times), a step of 0 or below is a runtime error, an `na` step runs one iteration; an `na` start is

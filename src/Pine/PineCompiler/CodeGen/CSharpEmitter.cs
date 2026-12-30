@@ -94,8 +94,45 @@ namespace QuantroLean.Pine.CodeGen
         {
             _script = script;
             _file = Path.GetFileName(script.Syntax.FileName).Replace("\"", "'");
+            _naBools = script.Version <= 5 && TellsNaBools(script);
             foreach (var input in script.Inputs)
                 _inputs[input.Call] = input;
+        }
+
+        /// <summary>Up to v5 a bool can be na (<see cref="PineBool"/>). Conditions, `and`, `or` and `not` take na for false,
+        /// so a script sees the difference only where it compares a bool, tests or replaces na, or turns a bool into a text
+        /// or a number. Only such a script is written with PineBool; the others keep the bool of C#, which is the same
+        /// calculation and the shorter code.</summary>
+        private readonly bool _naBools;
+
+        /// <summary>The body being written follows v6, where no bool is na: library code of that version in a script up to
+        /// v5.</summary>
+        private bool _knownBools;
+
+        private static readonly HashSet<string> s_boolReaders = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "na", "nz", "fixnan", "int", "float", "str.tostring", "str.format", "log.info", "log.warning", "log.error",
+            "array.includes", "array.indexof", "array.lastindexof", "array.join", "plot", "v4.tostring",
+        };
+
+        private static bool TellsNaBools(BoundScript script)
+        {
+            foreach (var table in script.Instances.Select(i => i.Table).Prepend(script.Global))
+            {
+                bool HoldsBool(Expression e) => table[e]?.Type is { } t
+                    && (t.Kind == TypeKind.Bool || t.Kind is TypeKind.Array or TypeKind.Matrix && t.Arguments[0].Kind == TypeKind.Bool);
+                foreach (var (expression, info) in table.All)
+                    switch (expression)
+                    {
+                        case BinaryExpression { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual } b when HoldsBool(b.Left) || HoldsBool(b.Right):
+                        case SwitchExpression { Subject: { } subject } when HoldsBool(subject):
+                        case CallExpression call when info.Target is CatalogFunction f && s_boolReaders.Contains(f.Name)
+                                                      && (call.Arguments.Any(a => HoldsBool(a.Value))
+                                                          || call.Callee is MemberAccessExpression m && HoldsBool(m.Target)):
+                            return true;
+                    }
+            }
+            return false;
         }
 
         /// <summary>Translates a script the binder accepted (no errors, nothing unsupported).</summary>
@@ -129,6 +166,7 @@ namespace QuantroLean.Pine.CodeGen
                 _instances[instance] = info;
                 EmitInstance(instance, info, functions, stateClasses);
             }
+            _knownBools = false;
 
             // With request.security() or request.security_lower_tf() calls, a requested context runs only the global
             // statements of its slice (PineContext.Runs), and evaluates the expressions of its call sites that are
@@ -310,6 +348,7 @@ namespace QuantroLean.Pine.CodeGen
         private void EmitInstance(FunctionInstance instance, InstanceInfo info, StringBuilder functions, StringBuilder stateClasses)
         {
             var definition = instance.Function.Definition;
+            _knownBools = VersionOf(definition) >= 6;
             var w = new Writer(3);
             var body = new Body { Table = instance.Table, W = w, Owner = "st.", Instance = instance };
 
@@ -791,7 +830,7 @@ namespace QuantroLean.Pine.CodeGen
                 return;
             }
             var pattern = EmitExpr(c.Pattern, b);
-            string test = subject is null ? Cond(pattern) : Equal(subject, pattern, negate: false);
+            string test = Cond(subject is null ? pattern : Equal(subject, pattern, negate: false));
             b.W.Open($"if ({test})");
             EmitBlock(c.Body, b, sink);
             b.W.Close();
@@ -1045,7 +1084,7 @@ namespace QuantroLean.Pine.CodeGen
                     var operand = EmitExpr(u.Operand, b);
                     return u.Operator switch
                     {
-                        UnaryOperator.Not => new Code($"(!{Cond(operand)})", PineType.Bool),
+                        UnaryOperator.Not => Bool($"(!{Cond(operand)})"),
                         UnaryOperator.Minus => new Code($"(-{Num(operand)})", type),
                         _ => operand.Type.Kind == TypeKind.String ? operand : new Code($"(+{Num(operand)})", type),
                     };
@@ -1110,7 +1149,7 @@ namespace QuantroLean.Pine.CodeGen
                     return new Code(Number(value), l.Kind == LiteralKind.Int ? PineType.Int : PineType.Float);
                 }
                 case LiteralKind.Bool:
-                    return new Code(l.Text == "true" ? "true" : "false", PineType.Bool);
+                    return Bool(l.Text == "true" ? "true" : "false");
                 case LiteralKind.String:
                     return new Code(Str(l.Text), PineType.String);
                 default:
@@ -1135,6 +1174,12 @@ namespace QuantroLean.Pine.CodeGen
         /// <summary>A built-in variable: a constant of <see cref="K"/>, a member of the context, or a named constant
         /// whose value is the text after its last dot (`strategy.long` is "long", `plot.style_line` "style_line").</summary>
         private Code BuiltinVariable(string path, PineType type, SyntaxNode node)
+        {
+            var value = ReadBuiltin(path, type, node);
+            return type.Kind == TypeKind.Bool && value.Text != "default" ? Bool(value.Text) : value;
+        }
+
+        private Code ReadBuiltin(string path, PineType type, SyntaxNode node)
         {
             string name = path.Replace('.', '_');
             // timeframe.period is "D" up to v5 and "1D" in v6 (Bars.cs, Timeframe.Period): library code of another
@@ -1248,17 +1293,18 @@ namespace QuantroLean.Pine.CodeGen
             switch (op)
             {
                 case BinaryOperator.And:
-                    return new Code($"({Cond(left)} {(version >= 6 ? "&&" : "&")} {Cond(right)})", PineType.Bool);
+                    return Bool($"({Cond(left)} {(version >= 6 ? "&&" : "&")} {Cond(right)})");
                 case BinaryOperator.Or:
-                    return new Code($"({Cond(left)} {(version >= 6 ? "||" : "|")} {Cond(right)})", PineType.Bool);
+                    return Bool($"({Cond(left)} {(version >= 6 ? "||" : "|")} {Cond(right)})");
                 // Constant colors up to v5 also compare by the function that made them (PineColor.NaCast).
                 case BinaryOperator.Equal or BinaryOperator.NotEqual when version <= 5 && leftQualifier == Qualifier.Const && rightQualifier == Qualifier.Const
                     && left.Type.Kind == TypeKind.Color && right.Type.Kind == TypeKind.Color:
-                    return new Code($"PineColor.{(op == BinaryOperator.Equal ? "ConstEqual" : "ConstUnequal")}({left.Text}, {right.Text})", PineType.Bool);
+                    return Bool($"PineColor.{(op == BinaryOperator.Equal ? "ConstEqual" : "ConstUnequal")}({left.Text}, {right.Text})",
+                        x => $"PineBool.Colors({left.Text}, {right.Text}, {x})");
                 case BinaryOperator.Equal:
-                    return new Code(Equal(left, right, negate: false), PineType.Bool);
+                    return Equal(left, right, negate: false);
                 case BinaryOperator.NotEqual:
-                    return new Code(Equal(left, right, negate: true), PineType.Bool);
+                    return Equal(left, right, negate: true);
                 case BinaryOperator.Less:
                 case BinaryOperator.LessEqual:
                 case BinaryOperator.Greater:
@@ -1272,16 +1318,16 @@ namespace QuantroLean.Pine.CodeGen
                         _ => ">=",
                     };
                     if (left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String)
-                        return new Code($"(string.CompareOrdinal({left.Text}, {right.Text}) {symbol} 0)", PineType.Bool);
+                        return Bool($"(string.CompareOrdinal({left.Text}, {right.Text}) {symbol} 0)");
                     // Numbers compare with TradingView's tolerance (G.Epsilon).
                     string compare = op switch
                     {
-                        BinaryOperator.Less => "G.Lt",
-                        BinaryOperator.LessEqual => "G.Le",
-                        BinaryOperator.Greater => "G.Gt",
-                        _ => "G.Ge",
+                        BinaryOperator.Less => "Lt",
+                        BinaryOperator.LessEqual => "Le",
+                        BinaryOperator.Greater => "Gt",
+                        _ => "Ge",
                     };
-                    return new Code($"{compare}({Num(left)}, {Num(right)})", PineType.Bool);
+                    return Compare(compare, left, right);
                 }
                 case BinaryOperator.Add when left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String:
                     return new Code($"Op.Concat({Conv(left, PineType.String)}, {Conv(right, PineType.String)})", PineType.String);
@@ -1306,13 +1352,13 @@ namespace QuantroLean.Pine.CodeGen
 
         /// <summary>`==` / `!=`. Numbers compare with TradingView's tolerance (<c>G.Eq</c>, <c>G.Ne</c>): na equals
         /// nothing, and `!=` with a na operand is false as well.</summary>
-        private string Equal(Code left, Code right, bool negate)
+        private Code Equal(Code left, Code right, bool negate)
         {
             var lk = left.Type.Kind;
             var rk = right.Type.Kind;
             bool numeric = (lk is TypeKind.Int or TypeKind.Float or TypeKind.Na) && (rk is TypeKind.Int or TypeKind.Float or TypeKind.Na);
             if (numeric)
-                return negate ? $"G.Ne({Num(left)}, {Num(right)})" : $"G.Eq({Num(left)}, {Num(right)})";
+                return Compare(negate ? "Ne" : "Eq", left, right);
             var type = lk == TypeKind.Na ? right.Type : left.Type;
             string l = Conv(left, type), r = Conv(right, type);
             if (lk == TypeKind.Bool && rk is TypeKind.Int or TypeKind.Float || rk == TypeKind.Bool && lk is TypeKind.Int or TypeKind.Float)
@@ -1320,15 +1366,35 @@ namespace QuantroLean.Pine.CodeGen
                 l = Num(left);
                 r = Num(right);
             }
+            else if (type.Kind == TypeKind.Bool && ThreeBools)
+                return new Code($"PineBool.{(negate ? "Ne" : "Eq")}({l}, {r})", PineType.Bool);
             // The na string is "" (see Lib.na(string)), so it equals "" and itself.
             if (type.Kind == TypeKind.String)
-                return negate ? $"!G.StrEq({l}, {r})" : $"G.StrEq({l}, {r})";
-            return $"({l} {(negate ? "!=" : "==")} {r})";
+                return Bool(negate ? $"!G.StrEq({l}, {r})" : $"G.StrEq({l}, {r})");
+            if (type.Kind == TypeKind.Color)
+                return Bool($"({l} {(negate ? "!=" : "==")} {r})", x => $"PineBool.Colors({l}, {r}, {x})");
+            return Bool($"({l} {(negate ? "!=" : "==")} {r})");
+        }
+
+        /// <summary>Whether the body being written has bools that can be na.</summary>
+        private bool ThreeBools => _naBools && !_knownBools;
+
+        /// <summary>The code of a condition written as a bool of C#. In a script with <see cref="PineBool"/> its value is
+        /// that bool, or what <paramref name="orNa"/> makes of it where the answer can be na.</summary>
+        private Code Bool(string condition, Func<string, string>? orNa = null) =>
+            !_naBools ? new Code(condition, PineType.Bool)
+            : new Code(orNa is not null && ThreeBools ? orNa(condition) : $"PineBool.Of({condition})", PineType.Bool) { Condition = condition };
+
+        /// <summary>A comparison of two numbers; na when one of them is na and a bool can be na.</summary>
+        private Code Compare(string compare, Code left, Code right)
+        {
+            string operands = $"({Num(left)}, {Num(right)})";
+            return Bool("G." + compare + operands, _ => "PineBool." + compare + operands);
         }
 
         private string Cond(Code c) => c.Type.Kind switch
         {
-            TypeKind.Bool => c.Text,
+            TypeKind.Bool => c.Condition ?? c.Text,
             TypeKind.Na => "false",
             _ => $"Op.Bool({c.Text})",
         };
@@ -1356,7 +1422,7 @@ namespace QuantroLean.Pine.CodeGen
                 case TypeKind.Void:
                     return c.Text;
                 case TypeKind.Bool when from.IsNumeric:
-                    return $"Op.Bool({c.Text})";
+                    return ThreeBools ? $"PineBool.From({c.Text})" : $"Op.Bool({c.Text})";
                 case TypeKind.Int or TypeKind.Float when from.Kind == TypeKind.Bool:
                     return $"Op.Num({c.Text})";
                 case TypeKind.Array or TypeKind.Matrix when from.Kind == to.Kind && Concrete(from.Arguments[0])
@@ -1498,6 +1564,8 @@ namespace QuantroLean.Pine.CodeGen
                 return new Code($"C.InputSource({Str(input.Key)}, {Num(value)})", PineType.Float);
             if (f.Name == "input.symbol")
                 return new Code($"C.InputSymbol({Str(input.Key)}, {Conv(value, PineType.String)})", PineType.String);
+            if (type.Kind == TypeKind.Bool)
+                return Bool($"C.Input<bool>({Str(input.Key)}, {Conv(value, type)})");
             string cs = CsType(type);
             return new Code($"C.Input<{cs}>({Str(input.Key)}, {Conv(value, type)})", type);
         }
@@ -1671,7 +1739,10 @@ namespace QuantroLean.Pine.CodeGen
                             : Conv(x.Code, expected)));
                     continue;
                 }
-                parts.Add($"@{parameters[i].Name}: {Conv(list[0].Code, expected)}");
+                // array.some() and array.every() read an array of numbers as conditions (Library/Arrays.cs).
+                bool conditions = f.Name is "array.some" or "array.every" && list[0].Code.Type is { Kind: TypeKind.Array } numbers
+                    && numbers.Arguments[0].IsNumeric;
+                parts.Add($"@{parameters[i].Name}: {(conditions ? list[0].Code.Text : Conv(list[0].Code, expected))}");
             }
             parts.AddRange(variadic);
             if (site is not null)
@@ -1697,6 +1768,9 @@ namespace QuantroLean.Pine.CodeGen
             // ta.linreg keeps its window otherwise when the length is a series, whatever its values (Library/Ta.cs).
             if (name == "ta_linreg" && assigned[1] is { } length && b.Table[length[0].Value]?.Qualifier == Qualifier.Series)
                 name += "_series";
+            if (_naBools && name == "array_new_bool" || ThreeBools && (name is "ta_crossover" or "ta_crossunder" or "ta_cross"
+                || name == "bool" && assigned[0]![0].Code.Type.IsNumeric))
+                name += "_na";
             string text = $"P.@{name}{generic}({string.Join(", ", parts)})";
             if (makesColor && VersionOf(call) <= 5)
                 (text, statement) = (text + (f.Name == "color.rgb" ? ".MadeRgb" : ".Made"), false);
@@ -1706,6 +1780,8 @@ namespace QuantroLean.Pine.CodeGen
                 && f.Return.Type.Arguments[0].Kind == TypeKind.TypeParameter
                 && bindings.TryGetValue(f.Return.Type.Arguments[0].Name, out var row) && row.Kind == TypeKind.Tuple)
                 text = $"G.Unzip<{CsType(row)}, {CsType(type)}>({text})";
+            if (_naBools && result.Kind == TypeKind.Bool)
+                return new Code($"PineBool.Of({text}){(_knownBools ? ".Known" : "")}", result) { IsStatement = !_knownBools, Condition = text };
             return new Code(text, result) { IsStatement = statement };
         }
 
@@ -1808,7 +1884,7 @@ namespace QuantroLean.Pine.CodeGen
                 case TypeKind.Na:
                     return "double";
                 case TypeKind.Bool:
-                    return "bool";
+                    return _naBools ? "PineBool" : "bool";
                 case TypeKind.String:
                     return "string";
                 case TypeKind.Color:
@@ -1851,10 +1927,11 @@ namespace QuantroLean.Pine.CodeGen
             }
         }
 
-        private static string NaOf(string cs) => cs switch
+        private string NaOf(string cs) => cs switch
         {
             "double" => "double.NaN",
             "bool" => "false",
+            "PineBool" => ThreeBools ? "PineBool.Na" : "PineBool.False",
             "PineColor" => "PineColor.Na",
             "dynamic" => "(dynamic)double.NaN",
             "void" => "default",
@@ -1943,6 +2020,8 @@ namespace QuantroLean.Pine.CodeGen
             public List<Code>? Elements { get; init; }
             /// <summary>A call that can stand alone as a C# statement.</summary>
             public bool IsStatement { get; init; }
+            /// <summary>The same condition as a bool of C#, where the value is a <see cref="PineBool"/>.</summary>
+            public string? Condition { get; init; }
             public PineType? LambdaOf { get; init; }
             public Code(string text, PineType type)
             {

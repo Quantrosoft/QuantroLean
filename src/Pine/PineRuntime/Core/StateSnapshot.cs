@@ -283,7 +283,7 @@ namespace QuantroLean.Pine.Runtime
         private static Kind Classify(Type t)
         {
             if (t.IsPrimitive || t.IsEnum || t == typeof(string) || t == typeof(decimal) || t == typeof(DateTime)
-                || t == typeof(TimeSpan) || t == typeof(PineColor))
+                || t == typeof(TimeSpan) || t == typeof(PineColor) || t == typeof(PineBool))
                 return Kind.Value;
             if (typeof(Delegate).IsAssignableFrom(t) || typeof(MemberInfo).IsAssignableFrom(t) || typeof(PineScript).IsAssignableFrom(t)
                 || s_opaque.Contains(t))

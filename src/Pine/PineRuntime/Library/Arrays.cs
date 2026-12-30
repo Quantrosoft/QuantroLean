@@ -73,6 +73,8 @@ namespace QuantroLean.Pine.Runtime
         public static PineArray<T> array_new<T>(double size, T initial_value) => new PineArray<T>(Size(size), initial_value);
         public static PineArray<double> array_new_float(double size = 0, double initial_value = double.NaN) => new(Size(size), initial_value);
         public static PineArray<double> array_new_int(double size = 0, double initial_value = double.NaN) => new(Size(size), initial_value);
+        /// <summary>array.new_bool() where a bool can be na (<see cref="PineBool"/>): na is the default of its elements.</summary>
+        public static PineArray<PineBool> array_new_bool_na(double size = 0, PineBool initial_value = default) => new(Size(size), initial_value);
         public static PineArray<bool> array_new_bool(double size = 0, bool initial_value = false) => new(Size(size), initial_value);
         public static PineArray<string> array_new_string(double size = 0, string initial_value = null!) => new(Size(size), initial_value);
         public static PineArray<PineColor> array_new_color(double size = 0, PineColor initial_value = default) => new(Size(size), initial_value);
@@ -707,6 +709,12 @@ namespace QuantroLean.Pine.Runtime
 
         public static bool array_some(PineArray<bool> id) => Need(id, "array.some").Items.Any(x => x);
         public static bool array_every(PineArray<bool> id) => Need(id, "array.every").Items.Count > 0 && id.Items.All(x => x);
+        // Up to v5 also an array of numbers, each read as a condition (measured on TradingView, Tealstreet/tealscript-oracle:
+        // of 0, -7 and 2 some are true, not every one).
+        public static bool array_some(PineArray<double> id) => Need(id, "array.some").Items.Any(x => Op.Bool(x));
+        public static bool array_every(PineArray<double> id) => Need(id, "array.every").Items.Count > 0 && id.Items.All(x => Op.Bool(x));
+        public static bool array_some(PineArray<PineBool> id) => Need(id, "array.some").Items.Any(x => x);
+        public static bool array_every(PineArray<PineBool> id) => Need(id, "array.every").Items.Count > 0 && id.Items.All(x => x);
 
         public static string array_join<T>(PineArray<T> id, string separator = ",") =>
             string.Join(separator, Need(id, "array.join").Items.Select(x => x is double d ? FormatNumber(d, null) : FormatValue(x)));

@@ -263,7 +263,7 @@ namespace QuantroLean.Pine.Runtime
             PineColor frame_color = default, double frame_width = 0, PineColor border_color = default, double border_width = 0,
             bool force_overlay = false)
         {
-            var t = new PineTable { Position = position, Columns = Size(columns), Rows = Size(rows), Main = force_overlay || C.Declaration.Overlay };
+            var t = new PineTable { Version = C.Version, Position = position, Columns = Size(columns), Rows = Size(rows), Main = force_overlay || C.Declaration.Overlay };
             TakePosition(C, t);
             t.Set("bgcolor", bgcolor);
             t.Set("frame_color", frame_color);
@@ -290,7 +290,13 @@ namespace QuantroLean.Pine.Runtime
         {
             if (t is null || t.Deleted)
                 return null;
-            int c = double.IsNaN(column) ? -1 : (int)column, r = double.IsNaN(row) ? -1 : (int)row;
+            // An na row stops nothing in v5 (measured on TradingView, Tealstreet/tealscript-oracle, "table na row"); which cell
+            // it writes, if any, the measurement does not show: none here. v6 and an na column are not measured.
+            if (double.IsNaN(row) && !double.IsNaN(column) && t.Version == 5)
+                return null;
+            if (double.IsNaN(row) || double.IsNaN(column))
+                throw new PineNotSupportedException($"{fn}() with an na column or row (TradingView's handling is measured for an na row in v5 only)");
+            int c = (int)column, r = (int)row;
             if (c < 0 || c >= t.Columns || r < 0 || r >= t.Rows)
                 throw new PineRuntimeException($"In '{fn}()' function. Cell ({c}, {r}) is out of the table's {t.Columns} columns and {t.Rows} rows.");
             // Every caller changes the cell it gets.

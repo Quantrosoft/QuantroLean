@@ -62,6 +62,7 @@ namespace QuantroLean.Pine.Runtime
         };
 
         public static double Num(bool b) => b ? 1 : 0;
+        public static double Num(PineBool b) => b.IsNa ? double.NaN : b ? 1 : 0;
 
         public static string Concat(string? a, string? b) => (a ?? "") + (b ?? "");
 
@@ -157,6 +158,7 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>na(): true for na and for an infinite number (see <see cref="Op.IntDiv"/>).</summary>
         public static bool na(double x) => !double.IsFinite(x);
         public static bool na(bool x) => false;
+        public static bool na(PineBool x) => x.IsNa;
         /// <summary>A string is na when it is empty: TradingView does not tell the na string from "" (PyneCore
         /// types/na.py and lib/string.py: "it prints empty, concatenates as nothing and na("") is true"; measured there:
         /// str.contains("abc", na) is true, str.format(na pattern) is ""). The runtime keeps null for the na string and
@@ -165,12 +167,15 @@ namespace QuantroLean.Pine.Runtime
         public static bool na(PineColor x) => x.IsNa;
         public static bool na(PineTable? x) => x is null || x.Replaced;
         public static bool na(object? x) =>
-            x is null || x is double d && !double.IsFinite(d) || x is PineColor c && c.IsNa || x is string { Length: 0 } || x is PineTable { Replaced: true };
+            x is null || x is double d && !double.IsFinite(d) || x is PineColor c && c.IsNa || x is string { Length: 0 } || x is PineTable { Replaced: true }
+            || x is PineBool { IsNa: true };
 
         public static double nz(double source) => double.IsFinite(source) ? source : 0;
         public static double nz(double source, double replacement) => double.IsFinite(source) ? source : replacement;
         public static bool nz(bool source) => source;
         public static bool nz(bool source, bool replacement) => source;
+        public static PineBool nz(PineBool source) => source.Known;
+        public static PineBool nz(PineBool source, PineBool replacement) => source.IsNa ? replacement : source;
         // An na color becomes the transparent black 0, 0, 0 with the transparency 100, which is not na (measured, v6).
         public static PineColor nz(PineColor source) => source.IsNa ? PineColor.FromBytes(0, 0, 0, 0) : source;
         public static PineColor nz(PineColor source, PineColor replacement) => source.IsNa ? replacement : source;
@@ -212,12 +217,29 @@ namespace QuantroLean.Pine.Runtime
 
         public static bool fixnan(PineContext C, CallState cs, bool source) => source;
 
+        private sealed class FixBool { public PineBool Last, Committed; public int Bar = int.MinValue; }
+
+        public static PineBool fixnan(PineContext C, CallState cs, PineBool source)
+        {
+            var s = cs.Get<FixBool>();
+            if (s.Bar != C.Bar)
+            {
+                s.Committed = s.Last;
+                s.Bar = C.Bar;
+            }
+            s.Last = source.IsNa ? s.Committed : source;
+            return s.Last;
+        }
+
         /// <summary>int(): na stays na, a float is truncated toward zero (reference: "Casts na or truncates float
         /// value to int").</summary>
         public static double @int(double x) => double.IsFinite(x) ? Math.Truncate(x) : double.NaN;
         public static double @float(double x) => x;
         public static bool @bool(double x) => Op.Bool(x);
         public static bool @bool(bool x) => x;
+        public static PineBool @bool(PineBool x) => x;
+        /// <summary>bool() of a number where a bool can be na (see <see cref="PineBool"/>).</summary>
+        public static PineBool bool_na(double x) => PineBool.From(x);
         public static bool @bool(PineColor x) => !x.IsNa;
         public static string? @string(string? x) => x;
         public static PineColor color(PineColor x) => x;
@@ -425,6 +447,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static string str_tostring(PineContext C, double value, string? format = null) => FormatNumber(value, format, C.syminfo_mintick);
         public static string str_tostring(PineContext C, bool value, string? format = null) => value ? "true" : "false";
+        public static string str_tostring(PineContext C, PineBool value, string? format = null) => value.ToString();
         public static string str_tostring(PineContext C, string? value, string? format = null) => value ?? "";
         public static string str_tostring(PineContext C, PineColor value, string? format = null) => value.ToString();
         // An array prints its elements with the same format, a matrix one such line per row and nothing when it is
@@ -524,9 +547,9 @@ namespace QuantroLean.Pine.Runtime
             return string.Join(separator ?? "", Enumerable.Repeat(source, (int)repeat));
         }
 
-        /// <summary>str.split. The reference manual says only that the string is divided into the substrings
-        /// between the separators; whether TradingView keeps an empty substring (two separators in a row, or one at
-        /// either end) is not settled, so a split that gives one is refused. PyneCore's tests
+        /// <summary>str.split. An empty part between two separators stays (measured on TradingView in v5 and v6,
+        /// Tealstreet/tealscript-oracle, "string operations": split("a,,b", ",") has three parts, the second of length 0).
+        /// Whether one at either end stays is not settled, so a split that gives one is refused. PyneCore's tests
         /// (tests/t01_lib/t05_string/test_001_str.py:125-133) keep them and give [""] for split("", ","), noted as
         /// matching TradingView; a published script whose input defaults all end with the separator and that reads
         /// field 1 of every part behind a size check (bb9bb5712ba7) could not run on TradingView under both of those
@@ -539,8 +562,8 @@ namespace QuantroLean.Pine.Runtime
             if (string.IsNullOrEmpty(separator))
                 return @string.Length == 0 ? new PineArray<string?>(new string?[] { "" }) : new PineArray<string?>(@string.Select(ch => (string?)ch.ToString()));
             var parts = @string.Split(separator);
-            if (parts.Length > 1 && Array.IndexOf(parts, "") >= 0 && !PineAssumptions.Take("str.split() keeps empty parts"))
-                throw new PineNotSupportedException("str.split() with an empty part (TradingView's handling of empty parts is not measured yet)");
+            if (parts.Length > 1 && (parts[0].Length == 0 || parts[^1].Length == 0) && !PineAssumptions.Take("str.split() keeps empty parts"))
+                throw new PineNotSupportedException("str.split() with an empty part at the start or the end (TradingView's handling of it is not measured yet)");
             return new PineArray<string?>(parts);
         }
 

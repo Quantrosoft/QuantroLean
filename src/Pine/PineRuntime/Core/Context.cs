@@ -37,7 +37,11 @@ namespace QuantroLean.Pine.Runtime
     public sealed partial class PineContext
     {
         public int Version { get; init; } = 6;
-        public required PineBars Bars { get; init; }
+        public required PineBars Bars { get => _bars; init => _bars = value; }
+        private PineBars _bars = null!;
+
+        /// <summary>The bars the script sees from now on: indicator(calc_bars_count) (PineRunner.Execute).</summary>
+        internal void UseBars(PineBars bars) => _bars = bars;
         public required PineTimeframe Timeframe { get; init; }
         public required PineSymbol Symbol { get; init; }
         public TimeZoneInfo Zone { get; }
@@ -454,5 +458,7 @@ namespace QuantroLean.Pine.Runtime
         public int MaxLabelsCount { get; set; } = 50;
         public int MaxBoxesCount { get; set; } = 50;
         public int MaxPolylinesCount { get; set; } = 50;
+        /// <summary>indicator(calc_bars_count): only the last so many bars are calculated; 0 = all.</summary>
+        public int CalcBarsCount { get; set; }
     }
 }

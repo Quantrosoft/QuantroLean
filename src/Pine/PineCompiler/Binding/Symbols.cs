@@ -109,6 +109,9 @@ namespace QuantroLean.Pine.Binding
 
         public int Count => _infos.Count;
 
+        /// <summary>Every bound expression with its facts, in no particular order.</summary>
+        public IEnumerable<KeyValuePair<Expression, ExpressionInfo>> All => _infos;
+
         public int AnyCount => _infos.Values.Count(i => i.Type.Kind == TypeKind.Any);
 
         private readonly Dictionary<SyntaxNode, List<VariableSymbol>> _declared = new Dictionary<SyntaxNode, List<VariableSymbol>>(ReferenceEqualityComparer.Instance);

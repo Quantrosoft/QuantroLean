@@ -55,7 +55,9 @@ namespace QuantroLean.Pine.Runtime
                     C.ScriptTimeframeGaps = timeframe_gaps;
                 }
             }
-            CheckCalcBarsCount("indicator", calc_bars_count);
+            C.Declaration.CalcBarsCount = double.IsNaN(calc_bars_count) ? 0 : (int)calc_bars_count;
+            if (C.Declaration.CalcBarsCount > 0 && C.ScriptTimeframe is not null)
+                throw new PineNotSupportedException("indicator(calc_bars_count=...) with a timeframe (whether it counts bars of the chart or of the timeframe is not measured yet)");
             Declare(C, "indicator", title, overlay, max_bars_back, max_lines_count, max_labels_count, max_boxes_count, max_polylines_count);
         }
 
@@ -69,15 +71,15 @@ namespace QuantroLean.Pine.Runtime
         public static void library(PineContext C, string title, bool overlay = false, bool dynamic_requests = false) =>
             Declare(C, "library", title, overlay, 0, 50, 50, 50, 50);
 
-        // calc_bars_count limits the calculation to the last N bars (reference manual: 0, the default, means all bars).
-        // What bar_index, the history and the strategy see on the first calculated bar is not measured yet: refused.
+        // calc_bars_count limits the calculation to the last N bars (reference manual: 0, the default, means all bars). For an
+        // indicator it is measured (PineRunner.Execute); for a strategy it is not (the orders and the account): refused.
         // dynamic_requests (v5; always on in v6) only widens which request.*() calls compile (series arguments, calls
         // in local scopes and loops, reference manual); the requests made here are the same either way. behind_chart
         // and force_overlay place the output on the chart and change no value.
-        static void CheckCalcBarsCount(string kind, double calc_bars_count)
+        static void CheckCalcBarsCount(double calc_bars_count)
         {
             if (!double.IsNaN(calc_bars_count) && calc_bars_count > 0 && !PineAssumptions.Take("calc_bars_count: every bar is calculated"))
-                throw new PineNotSupportedException($"{kind}(calc_bars_count=...) (TradingView's bar_index and history on the first calculated bar are not measured yet)");
+                throw new PineNotSupportedException("strategy(calc_bars_count=...) (what the strategy tester makes of the bars before is not measured yet)");
         }
 
         static void Declare(PineContext C, string kind, string title, bool overlay, double maxBarsBack, double lines, double labels, double boxes, double polylines)
@@ -113,7 +115,7 @@ namespace QuantroLean.Pine.Runtime
                 calc_on_order_fills = false;
             if (calc_on_order_fills && use_bar_magnifier)
                 throw new PineNotSupportedException("strategy(calc_on_order_fills=true) with the bar magnifier");
-            CheckCalcBarsCount("strategy", calc_bars_count);
+            CheckCalcBarsCount(calc_bars_count);
             // A number setting given as na: TradingView's handling is not measured (pineforge's probe
             // control_na_declarations carries only that engine's own expectation), so it is refused, neither read as the
             // default nor run as NaN. margin_long / margin_short take na as "not given" (their default depends on the

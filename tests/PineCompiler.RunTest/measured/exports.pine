@@ -191,6 +191,10 @@ check(bar_index % 2 == 1 ? part8 == 8 and part9 == 9 : na(part1) and na(part2) a
 check(na(array.new<float>(3).get(2)) and na(array.new<int>(3).get(0)) and na(array.new<string>(1).get(0)), "array.new<type> without an initial value")
 check(na(matrix.new<float>(2, 2).get(1, 1)) and na(matrix.new<int>(1, 1).get(0, 0)), "matrix.new<type> without an initial value")
 
+// An empty part between two separators stays a part.
+array<string> parts = str.split("a,,b", ",")
+check(array.size(parts) == 3 and array.get(parts, 0) == "a" and str.length(array.get(parts, 1)) == 0 and array.get(parts, 2) == "b", "str.split keeps an empty part between two others")
+
 // Drawings: a vertical line has no price, two lines have one linefill, a position holds one table.
 if bar_index == 10
     line sloped = line.new(bar_index - 6, 10, bar_index, 20)

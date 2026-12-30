@@ -234,7 +234,7 @@ Expected on 12.12.2026 (exit code 0 for all three; `ms` varies with the machine,
 folder):
 - `[RUNTEST][END] files=7019 ok=5468 unverified=1 parse=0 bind=0 unsupported=37 codegen=0 runtime=51 refused=1462 timeout=0 crash=0 strategies=961 trades=207151 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85542 ms=...`
-- `[RUNTEST][END] files=761 ok=653 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
+- `[RUNTEST][END] files=761 ok=654 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=72 timeout=1 crash=0 strategies=86 trades=75966 ms=...` (30.12.2026)
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
@@ -286,17 +286,17 @@ background and the run test goes on). The report groups the first finding of eve
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
-Results measured on TradingView (cited in the scripts) are checked by six scripts that stop with
+Results measured on TradingView (cited in the scripts) are checked by seven scripts that stop with
 `FAILED: <case>` at the first case that differs: `measured.pine` (built-ins), `exports.pine` and `exports_v5.pine` (rules
 read off chart exports: grouping of sums, `na` in arrays and in the source of `ta.*`, colors, matrices, `math.random()`,
-the drawing limit), `kernels.pine` (`ta.linreg` in a branch, `ta.cross`, sums near zero, tick rounding, periods of
+the drawing limit, bools that are `na` in v5), `calc_bars.pine` (`indicator(calc_bars_count)`), `kernels.pine` (`ta.linreg` in a branch, `ta.cross`, sums near zero, tick rounding, periods of
 several weeks and months, `timeframe.from_seconds()`), `objects.pine` (objects sorted and searched by a field, constant references, qualifiers) and
 `order_fills.pine` (the executions `strategy(calc_on_order_fills=true)` adds after a fill: what goes back to the bar's
 start, a reversal and a partial close placed by such an execution):
 
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured
 
-Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=6 ok=6 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
+Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=7 ok=7 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
 
 Chart exports of TradingView ("Export chart data": the bars and one column per plot) are compared value by value:
 

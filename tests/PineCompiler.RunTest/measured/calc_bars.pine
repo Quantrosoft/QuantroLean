@@ -1,0 +1,40 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// indicator(calc_bars_count = n) as TradingView's chart exports show it (source: see exports.pine): the last n bars are the
+// whole history of the script. Any chart of more than 20 bars.
+//@version=6
+indicator("Measured on chart exports, calc_bars_count", calc_bars_count = 20)
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+var int first = time
+varip int runs = 0
+runs += 1
+check(runs == bar_index + 1, "bar_index is 0 on the first calculated bar")
+check(bar_index > 0 or na(close[1]), "there is no history before it")
+check(bar_index > 0 or barstate.isfirst, "it is the first bar")
+check(last_bar_index == 19, "the last bar is the 20th")
+if barstate.islast
+    check(bar_index == 19 and time > first, "20 bars are calculated")
+plot(close)
