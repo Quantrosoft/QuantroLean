@@ -26,6 +26,7 @@ The bars are made up: a random walk per symbol and time frame, 400 bars each."""
 import asyncio
 import codecs
 import importlib
+import importlib.metadata
 import io
 import sys
 import tempfile
@@ -150,6 +151,16 @@ def main():
     compat.old_styles("plt.style.use('seaborn-whitegrid')")                    # [STYLES]
     from matplotlib import style
     assert {"seaborn", "seaborn-whitegrid"} <= set(style.library)
+    # [ONLY-WATCHING]
+    from memory_profiler import profile
+    from typeguard import typechecked
+    assert [typechecked(f)(2) for f in [lambda x: x + 1]] == [3] and profile(precision=4)(len)([1]) == 1
+    assert importlib.metadata.version("numpy") == np.__version__ and importlib.metadata.version("quantrolean-shims") == "1.0.0"
+    try:
+        importlib.metadata.version("no-such-package")
+        raise AssertionError("a package that cannot be imported has a version")
+    except importlib.metadata.PackageNotFoundError:
+        pass
     print("test_standins: ok")
 
 

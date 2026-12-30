@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import importlib.metadata
+import importlib.util
 import os
 import re
 import sys
@@ -403,10 +405,37 @@ def plain_console() -> None:
         sys.modules.setdefault(module.__name__, module)
 
 
+def only_watching() -> list:
+    """[ONLY-WATCHING] packages that check the types or measure the lines of a function and give it back as it was: where one is not installed
+    its decorator does nothing. A package that can be imported here has a version, also when nobody installed it"""
+    def same(*args, **_):
+        return args[0] if len(args) == 1 and callable(args[0]) else lambda f: f
+    added = []
+    for name, names in (("typeguard", ("typechecked", "typeguard_ignore")), ("beartype", ("beartype",)), ("memory_profiler", ("profile",)), ("line_profiler", ("profile",))):
+        if name not in sys.modules and importlib.util.find_spec(name) is None:
+            module = sys.modules[name] = types.ModuleType(name)
+            module.__dict__.update(dict.fromkeys(names, same), check_type=lambda value, *_, **__: value, install_import_hook=lambda *_, **__: None, TypeCheckError=type("TypeCheckError", (Exception,), {}))
+            added.append(name)
+    real = importlib.metadata.version
+
+    def version(name):
+        try:
+            return real(name)
+        except importlib.metadata.PackageNotFoundError:
+            module = str(name).replace("-", "_")
+            if module.isidentifier() and (module in sys.modules or importlib.util.find_spec(module) is not None):
+                return str(getattr(sys.modules.get(module), "__version__", None) or "1.0.0")
+            raise
+    if not hasattr(real, "_ql_known"):
+        version._ql_known = True
+        importlib.metadata.version = version
+    return added
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
-    added = []
+    added = only_watching()
     plain_console()
     if re.search(r"BB[LMUBP]_[0-9X.]+_[0-9X.]+_[0-9X.]+", re.sub(r"\{[^{}]*\}", "X", text)):   # [TWO-STD]
         try:

@@ -519,6 +519,10 @@ class Translator:
                 return scope[name]
         return self.globals.get(name)
 
+    def local(self, name: str) -> bool:
+        hit = next((scope[name] for scope in reversed(self.scopes) if name in scope), None)
+        return hit is not None and not hit[0].startswith("s_")
+
     def x_ID(self, node) -> V:
         name = node.name
         hit = self.lookup(name)
@@ -967,6 +971,9 @@ class Translator:
         out = []
         if d.init is not None:
             out = self.initial(d, f"{cs}[0]" if boxed else cs, t, node)
+        if static and self.fn and d.init is not None and any(self.local(n.name) for n in ids(d.init)):      # [FIRST-PASS] static var x = <a local>: set when the line is first reached
+            self.fields.append(f"private bool {cs}_set;")
+            return [f"if (!{cs}_set)", "{", f"   {cs}_set = true;"] + ["   " + x for x in out] + ["}"]
         if static or self.fn is None:
             self.init += out
             return []
@@ -1280,7 +1287,7 @@ class Translator:
     def function(self, f: Function) -> list[str]:
         self.fn = f
         self.locals = []
-        self.used = set()
+        self.used = {f"u_{n}" for n in self.functions}      # string Base = Base(): the variable gets another name than the function
         scope: dict[str, tuple[str, str, bool]] = {}
         params = []
         for name, t in f.params:
@@ -1309,6 +1316,13 @@ LITEC_TYPES = {"var": "double", "vars": "P<double>", "string": "string", "functi
 
 
 ZONES = ("UTC", "GMT", "WET", "CET", "ET", "EST", "CST", "AEST", "AEDT", "JST")
+
+
+def ids(tree) -> list:
+    out = [tree] if isinstance(tree, c_ast.ID) else []
+    for _, child in tree.children():
+        out += ids(child)
+    return out
 
 
 def addresses(tree) -> set[str]:
