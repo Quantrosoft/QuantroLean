@@ -63,6 +63,12 @@ CASES = {
         "protected override void OnStateChange() { if (State == State.SetDefaults) SupportsOptimizationGraph = false; "
         "else if (State == State.Configure) AddDataSeries(Instrument.FullName); }", "if (Correlation(Close, 10, Instrument.FullName)[0] > 0.5 && CrossAbove(GetCurrentBid(0), SMA(20), 1)) EnterLong();"),
         {}, True, [], []),
+    "a connection kept in a variable, a file's attributes": (HEAD + BOT % (
+        "Connection live; bool There(string path) { try { System.IO.File.GetAttributes(path); return true; } catch (System.Exception) { return false; } } "
+        "protected override void OnStateChange() { if (State == State.Realtime) live = Account.Connection; }",
+        "var playback = Connection.PlaybackConnection; bool replay = playback != null && object.ReferenceEquals(playback, live) && playback.Now > Time[0]; "
+        "if (!There(\"stop.txt\") && (live == null || live.Options != null && live.Options.Name != \"Simulation\" && live.PriceStatus == ConnectionStatus.Connected || replay)) EnterLong();"),
+        {}, True, [], []),
     "a using of a package nobody has": (HEAD + "using NinjaTrader.NinjaScript.Indicators.SomeVendor;\n" + BOT % ("", "EnterLong();"), {}, True, [], ["SomeVendor"]),
     "what the package has stays missing": (HEAD + "using NinjaTrader.NinjaScript.Indicators.SomeVendor;\n" + BOT % ("VendorTrend t;", "EnterLong();"), {}, False, [],
                                            ["SomeVendor"]),

@@ -124,6 +124,7 @@ namespace QuantroLean.Sandbox.IO
       public static DateTime GetLastWriteTimeUtc(string path) => System.IO.File.GetLastWriteTimeUtc(M(path));
       public static DateTime GetLastWriteTime(string path) => System.IO.File.GetLastWriteTime(M(path));
       public static DateTime GetCreationTime(string path) => System.IO.File.GetCreationTime(M(path));
+      public static System.IO.FileAttributes GetAttributes(string path) => System.IO.File.GetAttributes(M(path));
       public static StreamWriter AppendText(string path) => new StreamWriter(path, true);
       public static StreamWriter CreateText(string path) => new StreamWriter(path, false);
       public static StreamReader OpenText(string path) => new StreamReader(path);

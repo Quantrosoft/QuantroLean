@@ -91,10 +91,25 @@ namespace NinjaTrader.NinjaScript.ChartStyles
 
 namespace NinjaTrader.Cbi
 {
-   /// <summary>The platform's connections, for code outside a strategy (inside one the strategy's own member has the name).</summary>
-   public static class Connection
+   /// <summary>A connection of the platform: its states, its options and its time. In an expression the strategy's own member
+   /// has the name; as a type it is this one, for a variable that keeps a connection. The connections of a run are the ones
+   /// its host made; a script makes none.</summary>
+   public class Connection
    {
+      protected Connection() { }
+
       public static NinjaTrader.Data.PlaybackConnectionInfo PlaybackConnection => Instrument.HostConnection;
+
+      public ConnectionStatus Status { get; set; } = ConnectionStatus.Disconnected;
+      public ConnectionStatus PriceStatus { get; set; } = ConnectionStatus.Disconnected;
+      /// <summary>The connection's options [CONNECT-OPTIONS] (ConnectOptions).</summary>
+      public ConnectOptions Options { get; set; } = new ConnectOptions();
+      /// <summary>The connection's time (the platform's Connection.Now, reflection). For the market replay's
+      /// connection the host gives the time of the event being processed, as the strategy reads its bar times.
+      /// Not measured on the platform.</summary>
+      public System.DateTime Now => NowSource?.Invoke() ?? System.DateTime.MinValue;
+      /// <summary>Set by the host for the replay connection.</summary>
+      public System.Func<System.DateTime> NowSource { get; set; }
    }
 
    public partial class Position
