@@ -148,6 +148,67 @@ namespace QuantroLean.ZorroShim
       }
       public double CTI(Ptr<double> d, int n) => Spearman(d, n);
 
+      private readonly double[] Z_Poly = new double[8];
+      /// <summary>The polynomial of the given order (1..7) with the least squares through d[0..n-1] over the offset into the
+      /// series; the weight falls or rises evenly by its ratio from the first to the last value (0 and 1: equal weights).
+      /// Returns the correlation of the values with the polynomial.</summary>
+      public double polyfit(Ptr<double> coeff, Ptr<double> d, int n, int order, double weight = 1)
+      {
+         if (!Z_Need(n)) return 0;
+         order = Math.Max(1, Math.Min(Math.Min(7, n - 1), order));
+         int m = order + 1;
+         double scale = Math.Max(1, n - 1), mean = 0, all = 0;
+         var a = new double[m, m + 1];
+         var w = new double[n];
+         for (var i = 0; i < n; i++)
+         {
+            w[i] = weight > 0 && weight != 1 ? Math.Pow(weight, i / scale) : 1;
+            mean += w[i] * d[i]; all += w[i];
+         }
+         mean /= all;
+         for (var i = 0; i < n; i++)
+         {
+            var x = new double[m];
+            x[0] = 1;
+            for (var k = 1; k < m; k++) x[k] = x[k - 1] * i / scale;
+            for (var r = 0; r < m; r++)
+            {
+               for (var c = 0; c < m; c++) a[r, c] += w[i] * x[r] * x[c];
+               a[r, m] += w[i] * x[r] * (d[i] - mean);
+            }
+         }
+         for (var c = 0; c < m; c++)       // Gauss-Jordan with the largest pivot
+         {
+            var best = c;
+            for (var r = c + 1; r < m; r++) if (Math.Abs(a[r, c]) > Math.Abs(a[best, c])) best = r;
+            if (Math.Abs(a[best, c]) < 1e-14) return 0;
+            for (var k = c; k <= m; k++) (a[c, k], a[best, k]) = (a[best, k], a[c, k]);
+            for (var r = 0; r < m; r++)
+            {
+               if (r == c) continue;
+               var f = a[r, c] / a[c, c];
+               for (var k = c; k <= m; k++) a[r, k] -= f * a[c, k];
+            }
+         }
+         Array.Clear(Z_Poly, 0, Z_Poly.Length);
+         for (var k = 0; k < m; k++) Z_Poly[k] = a[k, m] / a[k, k] / Math.Pow(scale, k);
+         Z_Poly[0] += mean;
+         if (!coeff.IsNull) for (var k = 0; k < Z_Poly.Length; k++) coeff[k] = Z_Poly[k];
+         double rest = 0, total = 0;
+         for (var i = 0; i < n; i++)
+         {
+            var e = d[i] - polynom(default, i);
+            rest += w[i] * e * e; total += w[i] * (d[i] - mean) * (d[i] - mean);
+         }
+         return total > 0 ? Math.Sqrt(Math.Max(0, 1 - rest / total)) : 0;
+      }
+      public double polynom(Ptr<double> coeff, int offset)
+      {
+         double y = 0;
+         for (var k = Z_Poly.Length - 1; k >= 0; k--) y = y * offset + (coeff.IsNull ? Z_Poly[k] : coeff[k]);
+         return y;
+      }
+
       private (double B, double M) Z_Line(Ptr<double> d, int n)
       {
          double sx = 0, sy = 0, sxy = 0, sxx = 0;

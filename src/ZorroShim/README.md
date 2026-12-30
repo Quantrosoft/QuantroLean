@@ -47,6 +47,8 @@ of them is in this repository.
   before a trade opens at its limit (`TradeIsEntry`), right before it closes at its stop or target (`TradeIsStop`,
   `TradeIsProfit`) and once after it was closed. Their return value works as documented: 1 exit, 2 enter, 4 leave the
   limit alone, 8 once per bar, 16 at the events only.
+- **Own headers** `[OWN-HEADERS]`: headers of the script's repository lie beside it (`run_zorro.py --deps`); of their
+  functions only those the script reaches are translated.
 - **Series** are the static arrays of the platform: one per call, in the order of the calls, shifted once per time frame.
 - **Recursive indicators** (`EMA`, `ATR`, `RSI`, ...) run over `UnstablePeriod` bars at every call, so their value does not
   depend on the length of the history.
@@ -56,7 +58,8 @@ of them is in this repository.
 - The period of the run replaces the script's `StartDate` and `EndDate`.
 - 1 lot of a currency pair is 1000 units; `Lots`, `Margin`, `Risk` and `Capital` work as the script sets them. `[CASH]` Lean
   gets cash no script uses up, the result states the equity from 100000 on: the platform goes on with a negative balance.
-- The spread is the one of the data; what a script sets for `Spread`, `Commission`, `RollLong` and `Slippage` changes no fill.
+- The spread is the one of the data; what a script sets for `Spread`, `Commission`, `RollLong`, `Interest` and `Slippage` changes no
+  fill.
   There is no slippage model, and commission and swap are not part of the run.
 - `Hedge` is 1 unless the script sets it: an entry closes the opposite trades of the same asset and algo.
 - A script without an `asset()` call trades the asset chosen in the platform's panel: `--default-asset`, EUR/USD unless

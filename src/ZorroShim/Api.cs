@@ -34,6 +34,7 @@ namespace QuantroLean.ZorroShim
    {
       // ------------------------------------------------------------------------------------------- constants
       // system flags (set, reset, is)
+      public const int DIAG = 1 << 4, ALERT = 1 << 5;       // flags of Verbose, which writes nothing here
       public const long INITRUN = 1L << 0, FIRSTINITRUN = 1L << 1, LOOKBACK = 1L << 2, EXITRUN = 1L << 3, TESTMODE = 1L << 4, TRAINMODE = 1L << 5, TRADEMODE = 1L << 6, RUNNING = 1L << 7;
       public const long TICKS = 1L << 8, PLOTNOW = 1L << 9, LOGFILE = 1L << 10, PARAMETERS = 1L << 11, FACTORS = 1L << 12, RULES = 1L << 13, TESTNOW = 1L << 14, PEEK = 1L << 15;
       public const long PRELOAD = 1L << 16, NOSHIFT = 1L << 17, NFA = 1L << 18, OPENEND = 1L << 19, LEAN = 1L << 20, BINARY = 1L << 21, MARGINLIMIT = 1L << 22, RISKLIMIT = 1L << 23;
@@ -82,7 +83,7 @@ namespace QuantroLean.ZorroShim
       public int FirstBar => 0;
       public int StartBar => LookBack;
       public int BarMode = 2, TradeMode, PlotMode, SaveMode, TrainMode;
-      public int NumWFOCycles, NumOptCycles, NumSampleCycles, NumTotalCycles, NumTrainCycles, NumCores, SelectWFO, WFOCycle, WFOPeriod, WFOBar, TotalCycle = 1, OptCycle, SampleCycle = 1, TrainCycle, StepCycle, ParCycle, Core, DataSlope, DataSkip, DataSplit, DataHorizon, InOutSample, Detrend, Verbose, LogNumber, MaxRequests, SelectSampleCycle, ReTrain, ReTrade, Recalculate, Command0, ExitCode, Itor1, Itor2, NumLoops1, NumLoops2, TrainTime;
+      public int NumWFOCycles, NumOptCycles, NumSampleCycles, NumTotalCycles, NumTrainCycles, NumCores, SelectWFO, WFOCycle, WFOPeriod, WFOBar, TotalCycle = 1, OptCycle, SampleCycle = 1, TrainCycle, StepCycle, ParCycle, Core, DataSlope, DataSkip, DataSplit, DataHorizon, InOutSample, Detrend, Verbose, LogNumber, MaxRequests, SelectSampleCycle, ReTrain, ReTrade, Recalculate, MonteCarlo, Confidence, StepNext = 1, Command0, ExitCode, Itor1, Itor2, NumLoops1, NumLoops2, TrainTime;
       public bool Train => false;
       public bool Test => true;
       public bool Live => false;
@@ -120,6 +121,7 @@ namespace QuantroLean.ZorroShim
       public double Commission { get => Z_A.Commission; set => Z_A.Commission = value; }
       public double RollLong { get => Z_A.RollLong; set => Z_A.RollLong = value; }
       public double RollShort { get => Z_A.RollShort; set => Z_A.RollShort = value; }
+      public double Interest;      // percent a year on the margin loan: like the swap not part of the run
       public double Slippage { get => Z_A.Slippage; set => Z_A.Slippage = value; }
       public double Penalty { get => Z_A.Penalty; set => Z_A.Penalty = value; }
       public double Stop { get => Z_A.Stop; set => Z_A.Stop = value; }
@@ -170,6 +172,11 @@ namespace QuantroLean.ZorroShim
       public double LossMaxLong => Z_L.MaxLoss;
       public double LossMaxShort => Z_S.MaxLoss;
       public double LossMaxTotal => Z_All.MaxLoss;
+      private double Z_OpenPart(bool isLong, int sign) { double s = 0; foreach (var t in Z_Live) if (t.Open && t.Long == isLong && t.Asset == Z_A && t.Algo == Z_Algo) s += Math.Max(0, sign * Z_OpenProfit(t)); return s; }
+      public double WinValLong => Z_OpenPart(true, 1);
+      public double WinValShort => Z_OpenPart(false, 1);
+      public double LossValLong => Z_OpenPart(true, -1);
+      public double LossValShort => Z_OpenPart(false, -1);
       public double WinValTotal { get { double s = 0; foreach (var t in Z_Live) s += Math.Max(0, Z_OpenProfit(t)); return s; } }
       public double LossValTotal { get { double s = 0; foreach (var t in Z_Live) s += Math.Max(0, -Z_OpenProfit(t)); return s; } }
       public int NumOpenLong => Z_CountOpen(true);
@@ -367,6 +374,28 @@ namespace QuantroLean.ZorroShim
          }
          throw new ZorroScriptException($"[ZHOST][NO-DATA] no asset list {AssetList}: the script loops over the assets of its own list file");
       }
+      /// <summary>Currency strength: ccySet adds a value to the pair's currency and takes it from the counter currency;
+      /// the strength is the mean over the pairs that hold the currency, of a pair the difference of its two.</summary>
+      private readonly Dictionary<string, (double Sum, int N)> Z_Ccy = new();
+      private readonly List<string> Z_CcyPairs = new();
+      private void Z_CcyAdd(string c, double v) { Z_Ccy.TryGetValue(c, out var x); Z_Ccy[c] = (x.Sum + v, x.N + 1); }
+      public void ccyReset() { Z_Ccy.Clear(); Z_CcyPairs.Clear(); }
+      public void ccySet(double strength)
+      {
+         var a = Asset;
+         if (a == null || a.Length != 7) return;       // no currency pair
+         Z_CcyAdd(a.Substring(0, 3), strength);
+         Z_CcyAdd(a.Substring(4), -strength);
+         if (!Z_CcyPairs.Contains(a)) Z_CcyPairs.Add(a);
+      }
+      public double ccyStrength(string currency)
+      {
+         if (currency == null) return 0;
+         if (currency.Length == 7) return ccyStrength(currency.Substring(0, 3)) - ccyStrength(currency.Substring(4));
+         return Z_Ccy.TryGetValue(currency, out var x) ? x.Sum / x.N : 0;
+      }
+      public string ccyMax() => Z_CcyPairs.Count == 0 ? "" : Z_CcyPairs.MaxBy(ccyStrength);
+      public string ccyMin() => Z_CcyPairs.Count == 0 ? "" : Z_CcyPairs.MinBy(ccyStrength);
       public int assetType(string name) => name == null ? 0 : name.StartsWith("XA") || name.StartsWith("GOLD") || name.StartsWith("SILVER") ? CMDTY : name.StartsWith("BTC") || name.StartsWith("ETH") ? CRYPTO : name.Contains('/') ? FOREX : name.Any(char.IsDigit) ? INDEX : STOCK;
       public string algo(string name)
       {
@@ -717,6 +746,8 @@ namespace QuantroLean.ZorroShim
       public string strrchr(string s, int c) { if (s == null) return null; var i = s.LastIndexOf((char)c); return i < 0 ? null : s.Substring(i); }
       public string strmid(string s, int first, int count) { if (s == null || first >= s.Length) return ""; first = Math.Max(0, first); return s.Substring(first, Math.Min(Math.Max(0, count), s.Length - first)); }
       public string strtr(string s, string from, string to) { if (s == null) return null; var b = new StringBuilder(s); for (var i = 0; i < b.Length; i++) { var k = from.IndexOf(b[i]); if (k >= 0 && k < to.Length) b[i] = to[k]; } return b.ToString(); }
+      public int @lock() => 1;       // one script at a time: nothing to wait for
+      public void unlock() { }
       public string strupr(string s) => s?.ToUpperInvariant();
       public string strlwr(string s) => s?.ToLowerInvariant();
       public int strcmp(string a, string b) => Math.Sign(string.CompareOrdinal(a, b));

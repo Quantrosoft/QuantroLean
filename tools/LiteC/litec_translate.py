@@ -61,7 +61,7 @@ NOT_RUNNABLE = [
                 r"|dataRow|dataFromQuandl|dataFromCSV|dataDownload|dataAppend\w*|dataCompress|dataClip|dataMerge|dataSort"
                 r"|dataDelete|dataChart|dataFrom\w+|dataSaveCSV|dataSaveString)$"), "reads external data sets"),
 ]
-KEYWORDS = {"is"}
+KEYWORDS = {"is", "lock"}
 
 
 class LiteCError(Exception):
@@ -275,6 +275,15 @@ def c_unescape(s: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ the translator
+def in_script(node) -> bool:
+    return str(node.coord.file).endswith("script.c")
+
+
+def from_platform(node) -> bool:
+    """declared in one of the shim's own headers, not in the script or in a header beside it"""
+    return (HERE / "include" / re.split(r"[\\/]+", str(node.coord.file))[-1]).is_file()
+
+
 class Function:
     def __init__(self, name: str, result: str, params: list[tuple[str, str]], more: bool):
         self.name, self.result, self.params, self.more = name, result, params, more
@@ -644,6 +653,10 @@ class Translator:
         if op in ("&&", "||"):
             return V(f"{self.operand(node.left)} {op[0]} {self.operand(node.right)}", "bool", False)
         a, b = self.expr(node.left), self.expr(node.right)
+        if op == "-" and a.type == "string" and isinstance(node.left, c_ast.BinaryOp) and node.left.op == "+":
+            # Text + n - k points into Text at n - k: a text here has lost what lies before its start
+            back = c_ast.BinaryOp("-", node.left.right, node.right, node.coord)
+            return self.x_BinaryOp(c_ast.BinaryOp("+", node.left.left, back, node.coord))
         if op in ("==", "!=", "<", ">", "<=", ">="):
             return self.compare(node, op, a, b)
         if a.type.startswith("P<") or b.type.startswith("P<"):
@@ -825,6 +838,16 @@ class Translator:
         self.need_lvalue(node, v)
         return V(f"{v.code} = strmid({self.conv(self.expr(args[1]), 'string', node)}, 0, "
                  f"{self.conv(self.expr(args[2]), 'int', node)})", "string", False)
+
+    def f_memcpy(self, node, args) -> V:
+        """of text: the first n characters are overwritten, the rest stays"""
+        v = self.expr(args[0])
+        if v.type != "string":
+            self.fail(node, f"memcpy on {v.type}")
+        self.need_lvalue(node, v)
+        n = self.conv(self.expr(args[2]), "int", node)
+        return V(f"{v.code} = strmid({self.conv(self.expr(args[1]), 'string', node)}, 0, {n}) + strmid({v.code}, {n}, int.MaxValue)",
+                 "string", False)
 
     def f_strcat(self, node, args) -> V:
         v = self.expr(args[0])
@@ -1160,9 +1183,10 @@ class Translator:
                 f = self.signature(ext)
                 self.functions[f.name] = f
             elif isinstance(ext, c_ast.Typedef):
-                if str(ext.coord.file).endswith("script.c") and ext.name not in LITEC_TYPES:
+                if not from_platform(ext) and ext.name not in LITEC_TYPES:
                     self.typedef(ext)
         defs = [f for f in defs if self.functions[f.name] is f or self.overloads.get((f.name, len(f.params))) is f]
+        defs = self.reached(defs, tree)
         for f in self.functions.values():
             if f.body is None and f.name in self.api.functions:
                 continue
@@ -1202,6 +1226,36 @@ class Translator:
         out.append("")
         out += ["   " + x if x else "" for x in methods]
         return "\n".join(out + ["}", ""])
+
+    def reached(self, defs: list[Function], tree) -> list[Function]:
+        """[OWN-HEADERS] The functions of the script, and of the headers beside it those the script reaches: a header is
+        often the author's whole toolbox, with functions for a broker or a chart no strategy here calls."""
+        def names(node) -> set[str]:
+            seen, todo = set(), [node]
+            while todo:
+                x = todo.pop()
+                if isinstance(x, c_ast.ID):
+                    seen.add(x.name)
+                todo += [c for _, c in x.children()]
+            return seen
+
+        by_name: dict[str, list[Function]] = {}
+        for f in defs:
+            by_name.setdefault(f.name, []).append(f)
+        todo = [f for f in defs if in_script(f.body)]
+        for ext in tree.ext:
+            if isinstance(ext, c_ast.Decl) and not isinstance(ext.type, c_ast.FuncDecl):
+                todo += [f for n in names(ext) for f in by_name.get(n, [])]
+        keep: set[int] = set()
+        while todo:
+            f = todo.pop()
+            if id(f) not in keep:
+                keep.add(id(f))
+                todo += [g for n in names(f.body) for g in by_name.get(n, [])]
+        for f in defs:
+            if id(f) not in keep and self.functions.get(f.name) is f:
+                del self.functions[f.name]
+        return [f for f in defs if id(f) in keep]
 
     def zeros(self, name: str) -> str:
         return ", ".join("default" for _ in self.functions[name].params)
