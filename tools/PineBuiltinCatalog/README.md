@@ -8,7 +8,7 @@ compiler (`src/Pine/PineCompiler/Builtins/`), read by `BuiltinCatalog.cs`, whose
 | File | Written by | Content |
 |---|---|---|
 | `builtins.generated.txt` | `make_catalog.py` (never by hand) | names, parameters, types and overloads of TradingView's Pine v6 reference as data |
-| `builtins.manual.txt` | hand | what the generated file cannot express or has wrong: generic signatures (`array.get<T>`), missing overloads, parameters of one version only (`param@5 strategy.entry.when`, `param@5+ plot.force_overlay`), types of one version (`retype@6 label.new.size`), the types of dynamic `request.*()` calls (`dynamic request.security.symbol`), built-ins newer than the generated source |
+| `builtins.manual.txt` | hand | what the generated file cannot express or has wrong: generic signatures (`array.get<T>`; `<T: object>` = a user-defined type only), missing overloads, parameters of one version only (`param@5 strategy.entry.when`, `param@5+ plot.force_overlay`), types of one version (`retype@6 label.new.size`), the types of dynamic `request.*()` calls (`dynamic request.security.symbol`), built-ins newer than the generated source |
 
 A manual `fn` entry replaces every generated overload of the same name; the other manual directives amend the generated
 entries. Every manual entry names its evidence in the comment above it: "corpus" (published TradingView scripts that
@@ -42,10 +42,9 @@ cover, and parameters that take a wider qualifier there (`input bool` where the 
 Each finding is a candidate, not an entry: whether it exists in v5 too (`param@5+`) or only in v6 (`param@6`) is taken
 from TradingView's release notes or a corpus script, and the manual entry names that evidence. The reference is not
 always right either: it says `array.some()` and `array.every()` take arrays of numbers, but TradingView's v6 compiler
-refuses them (CE10123). On 30.12.2026 the comparison against pine-tools 27df063 ends with 12 findings: 5 artefacts of
+refuses them (CE10123). On 30.12.2026 the comparison against pine-tools 27df063 ends with 6 findings: 5 artefacts of
 the scrape (generic spellings `array.new<type>`, `map.new<type,type>`, `matrix.new<type>`, and two `ticker.kagi`
-parameters it could not type) and 7 parameters the compiler does not have yet: `sort_field` of the sort and binary
-search functions (6) and `strategy(calc_on_every_history_tick)`.
+parameters it could not type) and one parameter the compiler does not have yet: `strategy(calc_on_every_history_tick)`.
 
 ## License
 

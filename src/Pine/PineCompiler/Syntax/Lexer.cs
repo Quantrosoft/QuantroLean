@@ -159,6 +159,13 @@ namespace QuantroLean.Pine.Syntax
                     break;
                 p++;
             }
+            // Full-width spaces (U+3000) before a comment that has the line for itself: TradingView takes them (measured in
+            // v5 and v6, tealscript-oracle v9, fullwidth-prefix); anywhere else they are not measured.
+            int comment = p;
+            while (comment < _text.Length && _text[comment] is ' ' or '\t' or '\u3000')
+                comment++;
+            if (comment + 1 < _text.Length && _text[comment] == '/' && _text[comment + 1] == '/')
+                p = comment;
             _pos = p;
             if (p >= _text.Length)
                 return;                                   // end of file

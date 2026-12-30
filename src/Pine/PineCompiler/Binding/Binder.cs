@@ -192,6 +192,8 @@ namespace QuantroLean.Pine.Binding
             bool supported = _version is >= 5 and <= 6;
             var analysis = supported ? StateAnalyzer.Analyze(_script, _globalTable, _instances) : null;
             var requests = supported ? RequestFlow.Analyze(_script, _globalTable, _instances) : null;
+            foreach (var (node, severity, message) in analysis?.Findings ?? Array.Empty<(SyntaxNode, DiagnosticSeverity, string)>())
+                Report(node, severity, message);
             return new BoundScript
             {
                 Syntax = _script,
@@ -204,6 +206,7 @@ namespace QuantroLean.Pine.Binding
                 GlobalState = analysis?.Global ?? StateLayout.Empty,
                 Inputs = analysis?.Inputs ?? Array.Empty<PineInput>(),
                 Requests = requests,
+                SortFields = analysis?.SortFields ?? new Dictionary<(CallExpression, BindingTable), UserField>(),
             };
         }
 
@@ -408,12 +411,12 @@ namespace QuantroLean.Pine.Binding
             if (d.Qualifier != TypeQualifier.None)
             {
                 var written = ToQualifier(d.Qualifier);
-                // A `var` drawing or collection keeps its first object: TradingView compiles `var const table
-                // announceTable = table.new(position = position, ...)` in a published v6 library (jason5480/
-                // string_utils/6, line 265, imported by pynecore-strategies template_trailing_strategy_backtester
-                // _n8bgynWl.pine). The qualifier changes no value at run time.
-                bool keptObject = d.Mode != DeclarationMode.None && type.Kind is TypeKind.Named or TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
-                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written && !keptObject)
+                // `const` on a built-in object or a collection keeps the variable from being reassigned; the value may be
+                // a series one and its contents may change (User Manual v5, "Type system": `const label myVar =
+                // label.new(bar_index, close)`; measured in v6 with array, matrix, map, line, polyline and table;
+                // published: jason5480/string_utils/6, line 265). An object of a user-defined type is refused, as there.
+                bool objectId = type.Kind is TypeKind.Named or TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
+                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written && !objectId)
                     Error(d, $"'{variable}' is declared {Name(written)} but its value is {Name(init.Qualifier)}");
                 qualifier = written;
             }
@@ -505,6 +508,11 @@ namespace QuantroLean.Pine.Binding
                 }
                 if (symbol.IsGlobal && _currentInstance is not null)
                     Error(n, $"cannot modify the global variable '{n.Name}' in a function");
+                // User Manual v5, "Type system": "Reassignment and compound assignments are not allowed on `const`
+                // variables"; measured in v6 on arrays, matrices, maps, lines, polylines and chart points ("A variable
+                // declared with the "const" type form cannot be modified.").
+                else if (symbol.Declaration is VariableDeclaration { Qualifier: TypeQualifier.Const })
+                    Error(n, $"'{n.Name}' is declared const and cannot be modified");
                 targetInfo = new ExpressionInfo(symbol.Type, symbol.Qualifier, symbol);
                 Record(n, targetInfo);
             }
@@ -758,6 +766,10 @@ namespace QuantroLean.Pine.Binding
         private ExpressionInfo BindMember(MemberAccessExpression m)
         {
             string? path = DottedPath(m);
+            // The field of an object wins over a built-in of the same path: `f(Font size) => size.normal` reads the field
+            // (measured, tealscript-oracle v7, udf-size-shadow-v6).
+            if (m.Target is NameExpression holder && _scope.Lookup(holder.Name)?.Type is { Kind: TypeKind.Udt } held && held.Udt!.Field(m.Member) is not null)
+                return MemberOf(BindExpression(m.Target), m);
             // A built-in wins over a variable of the same name as its namespace: published scripts declare `size`,
             // `color`, `timeframe` or `extend` and still read `size.tiny`, `color.black`, `timeframe.period`.
             if (path is not null && path.Contains('.') && _catalog.TryGetVariable(path, out var shadowed) && !_libraries.Contains(Root(path)))
@@ -1451,6 +1463,13 @@ namespace QuantroLean.Pine.Binding
                         anyFloat = true;
                 }
             }
+
+            foreach (string t in f.ObjectParameters)
+                if (bindings.TryGetValue(t, out var element) && element.Kind is not (TypeKind.Udt or TypeKind.Any or TypeKind.Na))
+                {
+                    reason = $"'{parameters[0].Name}' expects elements of a user-defined type, got {element}";
+                    return null;
+                }
 
             var type = Substitute(f.Return.Type, bindings, anyFloat);
             // v1-v3: `nz(s1[1])` of an `s1 = na` variable whose type is not known yet is na, so that the `?:` around

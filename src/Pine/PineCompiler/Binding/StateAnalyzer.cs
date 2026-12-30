@@ -50,6 +50,7 @@ namespace QuantroLean.Pine.Binding
         private readonly Dictionary<string, StateSlot> _builtinHistory = new Dictionary<string, StateSlot>(StringComparer.Ordinal);
         private readonly HashSet<VariableSymbol> _reassigned = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
         private readonly List<(CallExpression Call, CatalogFunction Function, BindingTable Table)> _inputCalls = new List<(CallExpression, CatalogFunction, BindingTable)>();
+        private readonly List<(CallExpression Call, CatalogFunction Function, BindingTable Table)> _sortCalls = new List<(CallExpression, CatalogFunction, BindingTable)>();
         private readonly HashSet<CallExpression> _inputSeen = new HashSet<CallExpression>(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<CallExpression, string> _assignedTo = new Dictionary<CallExpression, string>(ReferenceEqualityComparer.Instance);
 
@@ -67,7 +68,9 @@ namespace QuantroLean.Pine.Binding
             _current = _global;
         }
 
-        internal sealed record Analysis(StateLayout Global, IReadOnlyList<PineInput> Inputs);
+        internal sealed record Analysis(StateLayout Global, IReadOnlyList<PineInput> Inputs,
+            IReadOnlyDictionary<(CallExpression, BindingTable), UserField> SortFields,
+            IReadOnlyList<(SyntaxNode Node, DiagnosticSeverity Severity, string Message)> Findings);
 
         internal static Analysis Analyze(ScriptNode script, BindingTable globalTable, IReadOnlyList<FunctionInstance> instances)
         {
@@ -77,7 +80,8 @@ namespace QuantroLean.Pine.Binding
             foreach (var instance in instances)
                 analyzer.LayoutOf(instance);
             var inputs = analyzer.BuildInputs();
-            return new Analysis(analyzer._global, inputs);
+            var fields = analyzer.ResolveSortFields(out var findings);
+            return new Analysis(analyzer._global, inputs, fields, findings);
         }
 
         // ---------------------------------------------------------------------------------------------------------
@@ -291,6 +295,9 @@ namespace QuantroLean.Pine.Binding
                     if (_inputSeen.Add(c))
                         _inputCalls.Add((c, f, _table));
                     break;
+                case CatalogFunction { ObjectParameters.Count: > 0 } f when f.Parameters.Any(p => p.Name == "sort_field"):
+                    _sortCalls.Add((c, f, _table));
+                    break;
                 case CatalogFunction { Name: "max_bars_back" } f:
                     MaxBarsBack(f, c);
                     break;
@@ -302,11 +309,14 @@ namespace QuantroLean.Pine.Binding
         }
 
         /// <summary>The arguments of a built-in call by parameter name, matched as the binder matches them
-        /// (positional in order, a variadic parameter takes the rest, then by name).</summary>
-        private static Dictionary<string, Expression> ArgumentsOf(CatalogFunction f, CallExpression c)
+        /// (positional in order, a variadic parameter takes the rest, then by name); the receiver of a method call is the
+        /// first.</summary>
+        private static Dictionary<string, Expression> ArgumentsOf(CatalogFunction f, CallExpression c, Expression? receiver = null)
         {
             var result = new Dictionary<string, Expression>(StringComparer.Ordinal);
             int next = 0;
+            if (receiver is not null)
+                result[f.Parameters[next++].Name] = receiver;
             foreach (var argument in c.Arguments)
             {
                 if (argument.Name is not null)
@@ -380,6 +390,51 @@ namespace QuantroLean.Pine.Binding
             }
             if (slot is not null)
                 slot.Lookback = (int)Math.Min(Math.Max(slot.Lookback, size), int.MaxValue);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Sorting and searching objects by a field
+
+        /// <summary>
+        /// The field array.sort(), array.sort_indices(), matrix.sort() and the binary searches compare on a collection of a
+        /// user-defined type. User Manual v6, "Sorting arrays of user-defined types": `sort_field` is a const int field
+        /// index (0 = the first field, the default) or a const string field name; the field is an int, a float or a string,
+        /// another type is a compilation error. Run after the walk, when every reassigned variable is known.
+        /// </summary>
+        private Dictionary<(CallExpression, BindingTable), UserField> ResolveSortFields(out List<(SyntaxNode, DiagnosticSeverity, string)> findings)
+        {
+            var fields = new Dictionary<(CallExpression, BindingTable), UserField>();
+            findings = new List<(SyntaxNode, DiagnosticSeverity, string)>();
+            foreach (var (call, function, table) in _sortCalls)
+            {
+                var receiver = call.Callee is MemberAccessExpression m && table[m.Target] is not null ? m.Target : null;
+                var arguments = ArgumentsOf(function, call, receiver);
+                if (arguments.GetValueOrDefault("id") is not { } id || table[id]?.Type is not { Kind: TypeKind.Array or TypeKind.Matrix } collection
+                    || collection.Arguments[0].Udt is not { } type)
+                    continue;                             // an object of unknown type (an imported library's)
+                object? which = 0L;
+                if (arguments.GetValueOrDefault("sort_field") is { } written && !ConstantFolder.TryFold(written, table, _globalTable, _reassigned, out which))
+                {
+                    findings.Add((written, DiagnosticSeverity.Unsupported, $"the sort_field of {function.Name}() is a constant the compiler cannot evaluate"));
+                    continue;
+                }
+                var field = which switch
+                {
+                    long index when index >= 0 && index < type.Fields.Count => type.Fields[(int)index],
+                    string name => type.Field(name),
+                    _ => null,
+                };
+                if (field is null)
+                    findings.Add((call, DiagnosticSeverity.Error, $"{function.Name}(): '{type.Name}' has no field {(which is string s ? $"'{s}'" : which ?? "na")}"));
+                else if (field.Type.Kind is not (TypeKind.Int or TypeKind.Float or TypeKind.String))
+                    findings.Add((call, DiagnosticSeverity.Error, $"{function.Name}() compares int, float or string fields, and '{type.Name}.{field.Name}' is of type {field.Type}"));
+                else if (arguments.GetValueOrDefault("val") is { } val && table[val]?.Type is { Kind: TypeKind.Int or TypeKind.Float or TypeKind.String } sought
+                    && sought.IsNumeric != field.Type.IsNumeric)
+                    findings.Add((val, DiagnosticSeverity.Error, $"{function.Name}() searches '{type.Name}.{field.Name}' of type {field.Type} for a value of type {sought}"));
+                else
+                    fields[(call, table)] = field;
+            }
+            return fields;
         }
 
         // ---------------------------------------------------------------------------------------------------------

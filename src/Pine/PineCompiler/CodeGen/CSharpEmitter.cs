@@ -1407,6 +1407,17 @@ namespace QuantroLean.Pine.CodeGen
             // v4 rsi(x, y): the overload with a float y is a different function (see P.v4_rsi_ratio)
             if (f.Name == "v4.rsi" && f.Parameters[1].Type.Type.Kind == TypeKind.Float)
                 name = "v4_rsi_ratio";
+            // A sort or a binary search of objects: a function of its own that takes the field as a lambda.
+            UserField? sortField = null;
+            if (f.ObjectParameters.Count > 0 && f.Parameters.Any(p => p.Name == "sort_field"))
+            {
+                if (!_script.SortFields.TryGetValue((call, b.Table), out sortField))
+                {
+                    Unsupported(call, $"{f.Name}() on objects whose type the compiler does not know");
+                    return new Code("default", type);
+                }
+                name += "_by";
+            }
             if (!s_methods.TryGetValue(name, out var methods))
             {
                 Unsupported(call, $"the built-in '{f.Name}' is not implemented");
@@ -1535,9 +1546,11 @@ namespace QuantroLean.Pine.CodeGen
             var variadic = new List<string>();
             for (int i = 0; i < parameters.Count; i++)
             {
-                if (assigned[i] is not { } list)
+                if (sortField is not null && parameters[i].Name == "sort_field")
+                    parts.Add($"@sort_field: x => x.@{sortField.Name}");
+                if (assigned[i] is not { } list || sortField is not null && parameters[i].Name == "sort_field")
                     continue;
-                var expected = Substitute(parameters[i].Type.Type, bindings);
+                var expected = sortField is not null && parameters[i].Name == "val" ? sortField.Type : Substitute(parameters[i].Type.Type, bindings);
                 if (parameters[i].Variadic)
                 {
                     // str.format() prints an element of an array<int> as an integer and one of an array<float> as Java's

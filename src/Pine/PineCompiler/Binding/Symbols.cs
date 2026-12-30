@@ -208,6 +208,8 @@ namespace QuantroLean.Pine.Binding
         /// <summary>The plan of the requested contexts (<see cref="RequestFlow"/>): per request.security() and
         /// request.security_lower_tf() call site the code its requested context runs; null when it was not analyzed.</summary>
         internal RequestFlow.Result? Requests { get; init; }
+        /// <summary>The field each sort or binary search of objects compares, by call and the table of its body.</summary>
+        internal IReadOnlyDictionary<(CallExpression, BindingTable), UserField> SortFields { get; init; } = new Dictionary<(CallExpression, BindingTable), UserField>();
 
         public bool HasErrors => Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
         public bool IsSupported => Diagnostics.All(d => d.Severity != DiagnosticSeverity.Unsupported);

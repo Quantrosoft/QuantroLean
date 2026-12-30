@@ -1,0 +1,85 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// Objects sorted and searched by a field, constant references and qualifiers. The rules are the User Manual's
+// ("Sorting arrays of user-defined types", "Type system"); what it leaves open (the order of equal keys, a binary search
+// by a string field, matrix.sum() of an int matrix and a float, the qualifiers of bool() and math.round()) follows chart
+// exports of TradingView. A check that fails stops the script with "FAILED: <case>".
+//@version=6
+indicator("Measured cases of objects")
+
+type Row
+    int key
+    string name
+    float weight
+
+type Font
+    int small
+    int normal
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+names(array<Row> rows) =>
+    string text = ""
+    for row in rows
+        text += row.name
+    text
+
+table() =>
+    array.from(Row.new(2, "a", 0.5), Row.new(1, "b", 0.1), Row.new(2, "c", 0.3), Row.new(1, "d", 0.9))
+
+// `size` is a parameter here, and `size.normal` its field, not the built-in text size.
+fieldOf(Font size) => size.normal
+
+ascending = table()
+ascending.sort()
+check(names(ascending) == "bdac", "sort() takes the first field; equal keys keep their order")
+descending = table()
+descending.sort(order.descending, 0)
+check(names(descending) == "acbd", "a descending sort keeps the order of equal keys too")
+byName = table()
+array.sort(byName, order.descending, "name")
+check(names(byName) == "dcba", "sort by a string field")
+byWeight = table()
+byWeight.sort(sort_field = "weight")
+check(names(byWeight) == "bcad", "sort by a float field given by name")
+indices = table().sort_indices(sort_field = 2)
+check(indices.get(0) == 1 and indices.get(1) == 2 and indices.get(2) == 0 and indices.get(3) == 3, "sort_indices by a field index")
+
+letters = table()
+check(letters.binary_search("b", "name") == 1, "binary_search by a string field")
+check(letters.binary_search_leftmost("b", "name") == 1, "binary_search_leftmost by a string field")
+check(letters.binary_search_rightmost("b", "name") == 1, "binary_search_rightmost by a string field")
+check(ascending.binary_search_leftmost(2) == 2 and ascending.binary_search_rightmost(2) == 3, "a binary search takes the first field")
+
+const array<float> kept = array.new<float>(1, close)
+kept.push(1.0)
+check(kept.size() == 2, "the contents of a constant array change")
+matrix<int> sums = matrix.sum(matrix.new<int>(1, 1, 1), 0.5)
+check(sums.get(0, 0) == 1.5, "a matrix<int> plus 0.5 keeps the fraction")
+check(fieldOf(Font.new(1, 7)) == 7, "a field behind a built-in namespace's name")
+const bool one = bool(1)
+simple int digits = syminfo.mintick > 0 ? 1 : 2
+const float rounded = math.round(1.125, digits)
+check(one and rounded == 1.1, "const results of bool() and math.round()")
+plot(close)

@@ -209,9 +209,9 @@ namespace QuantroLean.Pine.Binding
                 Add(f, "x", "source");
             Add("tostring", "x", "value", "y", "format");
             Add("tonumber", "x", "string");
-            foreach (var f in new[] { "abs", "acos", "asin", "atan", "ceil", "exp", "floor", "log", "log10", "round", "round_to_mintick", "sign", "sqrt" })
+            foreach (var f in new[] { "abs", "ceil", "exp", "floor", "log", "log10", "round", "round_to_mintick", "sign", "sqrt" })
                 Add(f, "x", "number");
-            foreach (var f in new[] { "cos", "sin", "tan" })
+            foreach (var f in new[] { "acos", "asin", "atan", "cos", "sin", "tan" })
                 Add(f, "x", "angle");
             return map;
         }

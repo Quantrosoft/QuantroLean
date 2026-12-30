@@ -338,6 +338,49 @@ namespace QuantroLean.Pine.Runtime
             return lo > 0 && a[lo - 1] == val ? lo - 1 : lo;
         }
 
+        // By a field of the elements, objects of a user-defined type: the field's values are searched as an array of numbers
+        // is. A string field is searched by the order array.sort() gives strings.
+        public static double array_binary_search_by<T>(PineArray<T> id, double val, Func<T, double> sort_field) =>
+            array_binary_search(new PineArray<double>(FieldValues(Need(id, "array.binary_search").Items, sort_field, "array.binary_search")), val);
+
+        public static double array_binary_search_leftmost_by<T>(PineArray<T> id, double val, Func<T, double> sort_field) =>
+            array_binary_search_leftmost(new PineArray<double>(FieldValues(Need(id, "array.binary_search_leftmost").Items, sort_field, "array.binary_search_leftmost")), val);
+
+        public static double array_binary_search_rightmost_by<T>(PineArray<T> id, double val, Func<T, double> sort_field) =>
+            array_binary_search_rightmost(new PineArray<double>(FieldValues(Need(id, "array.binary_search_rightmost").Items, sort_field, "array.binary_search_rightmost")), val);
+
+        public static double array_binary_search_by<T>(PineArray<T> id, string val, Func<T, string> sort_field)
+        {
+            var ranks = Ranks(FieldValues(Need(id, "array.binary_search").Items, sort_field, "array.binary_search"), val);
+            return array_binary_search(ranks, 0);
+        }
+
+        public static double array_binary_search_leftmost_by<T>(PineArray<T> id, string val, Func<T, string> sort_field)
+        {
+            var ranks = Ranks(FieldValues(Need(id, "array.binary_search_leftmost").Items, sort_field, "array.binary_search_leftmost"), val);
+            return array_binary_search_leftmost(ranks, 0);
+        }
+
+        public static double array_binary_search_rightmost_by<T>(PineArray<T> id, string val, Func<T, string> sort_field)
+        {
+            var ranks = Ranks(FieldValues(Need(id, "array.binary_search_rightmost").Items, sort_field, "array.binary_search_rightmost"), val);
+            return array_binary_search_rightmost(ranks, 0);
+        }
+
+        /// <summary>Each string's place against `val`: -1 before it, 0 equal, 1 after it.</summary>
+        static PineArray<double> Ranks(string[] values, string val) => new PineArray<double>(values.Select(v => (double)Math.Sign(Compare(v, val))));
+
+        /// <summary>The compared field of every element of an array or matrix of objects.</summary>
+        static K[] FieldValues<T, K>(IReadOnlyList<T> items, Func<T, K> field, string fn)
+        {
+            var values = new K[items.Count];
+            for (int i = 0; i < values.Length; i++)
+                values[i] = items[i] is null
+                    ? throw new PineNotSupportedException($"{fn}() by a field with an na object among the elements (not measured on TradingView)")
+                    : field(items[i]);
+            return values;
+        }
+
         // ---- order ----
 
         static int Compare<T>(T a, T b)
@@ -368,6 +411,24 @@ namespace QuantroLean.Pine.Runtime
         public static PineArray<double> array_sort_indices<T>(PineArray<T> id, string order = "ascending")
         {
             var positions = SortedPositions(Need(id, "array.sort_indices").Items.ToArray(), Descending(order));
+            return new PineArray<double>(positions.Select(i => (double)i));
+        }
+
+        // Objects by one of their fields (User Manual v6, "Sorting arrays of user-defined types": with the rules of the
+        // arrays of numbers and strings); equal ones keep their order (measured, tealscript-oracle v4 and v11).
+        public static void array_sort_by<T, K>(PineArray<T> id, Func<T, K> sort_field, string order = "ascending")
+        {
+            var items = Need(id, "array.sort").Items;
+            var values = items.ToArray();
+            var positions = SortedPositions(FieldValues(values, sort_field, "array.sort"), Descending(order));
+            for (int k = 0; k < positions.Length; k++)
+                items[k] = values[positions[k]];
+            id.Wrote();
+        }
+
+        public static PineArray<double> array_sort_indices_by<T, K>(PineArray<T> id, Func<T, K> sort_field, string order = "ascending")
+        {
+            var positions = SortedPositions(FieldValues(Need(id, "array.sort_indices").Items.ToArray(), sort_field, "array.sort_indices"), Descending(order));
             return new PineArray<double>(positions.Select(i => (double)i));
         }
 
@@ -876,6 +937,18 @@ namespace QuantroLean.Pine.Runtime
             var sorted = Descending(order)
                 ? id.Rows.OrderByDescending(r => r[c], cmp).ToList()
                 : id.Rows.OrderBy(r => r[c], cmp).ToList();
+            id.Rows.Clear();
+            id.Rows.AddRange(sorted);
+        }
+
+        /// <summary>The rows by a field of the objects in one column.</summary>
+        public static void matrix_sort_by<T, K>(PineMatrix<T> id, Func<T, K> sort_field, double column = 0, string order = "ascending")
+        {
+            int c = NeedM(id, "matrix.sort").ColumnIndex(double.IsNaN(column) ? 0 : column);
+            var keys = FieldValues(id.Rows.Select(r => r[c]).ToArray(), sort_field, "matrix.sort");
+            var cmp = Comparer<K>.Create(Compare);
+            var rows = Enumerable.Range(0, keys.Length);
+            var sorted = (Descending(order) ? rows.OrderByDescending(i => keys[i], cmp) : rows.OrderBy(i => keys[i], cmp)).Select(i => id.Rows[i]).ToList();
             id.Rows.Clear();
             id.Rows.AddRange(sorted);
         }

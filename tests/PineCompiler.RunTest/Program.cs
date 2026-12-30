@@ -79,11 +79,16 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>source</c>); a run that read a feed whose source is not TradingView is <c>unverified</c>. A
     /// <c>&lt;csv&gt;.json</c> next to the <c>--bars</c> file names the chart's symbol the same way (it replaces
     /// <c>--ticker</c>); when its source is not TradingView every run is <c>unverified</c>.
+    /// <c>--compare &lt;csv&gt;</c> (lines <c>script,chart export</c>; instead of <c>--bars</c>) runs each script on the bars
+    /// of its own chart export of TradingView and compares every plot with the export's column of that title
+    /// (<see cref="ValueComparison"/>): a script with a difference is <c>differs</c>. The symbol comes from
+    /// <c>&lt;csv&gt;.json</c>, as beside <c>--bars</c>.
     /// Test inputs that are not ours are passed by path and never copied into the repository.
     /// </summary>
     internal static class Program
     {
         private static readonly string[] Classes = { "ok", "unverified", "parse", "bind", "unsupported", "codegen", "runtime", "refused", "timeout", "crash" };
+        private static ConcurrentDictionary<string, ValueComparison>? s_compare;
 
         private sealed record Finding(string File, string Class, string Message, int Line, int Trades, bool IsStrategy, string Fingerprint = "");
 
@@ -92,7 +97,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             bool quiet = false;
             int limit = int.MaxValue, examples = 3, threads = 1;
             double timeLimit = 30;
-            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null, tradesDir = null;
+            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null, tradesDir = null, comparePath = null;
             bool evaluateAllRequests = false;
             var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var versions = new HashSet<int>();
@@ -122,8 +127,18 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--evaluate-all-requests": evaluateAllRequests = true; break;
                     case "--bar-magnifier-bars": PineBarMagnifier.MaxBars = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--feed": feedPaths.Add(args[++i]); break;
+                    case "--compare": comparePath = args[++i]; break;
                     default: inputs.Add(args[i]); break;
                 }
+            }
+            var exports = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (comparePath is not null)
+            {
+                foreach (var line in File.ReadLines(comparePath, Encoding.UTF8).Where(l => l.Length > 0))
+                    exports[line.Substring(0, line.IndexOf(','))] = line.Substring(line.IndexOf(',') + 1);
+                inputs.AddRange(exports.Keys);
+                barsPath = comparePath;
+                s_compare = new ConcurrentDictionary<string, ValueComparison>(StringComparer.Ordinal);
             }
             if (barsPath is null || inputs.Count == 0)
             {
@@ -131,7 +146,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                 return 2;
             }
 
-            var bars = PineBars.LoadCsv(barsPath);
+            var bars = comparePath is null ? PineBars.LoadCsv(barsPath) : new PineBars();
             var libraries = libraryRoots.Count > 0 ? new PineLibraryFolder(libraryRoots, anyLibraryVersion) : null;
             var symbol = new PineSymbol { Prefix = "AMEX", Ticker = ticker!, Type = "fund", Description = ticker! };
             string chartSource = "";
@@ -151,7 +166,8 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                 .OrderBy(f => f, StringComparer.Ordinal)
                 .Take(limit)
                 .ToList();
-            Console.WriteLine($"[RUNTEST] {files.Count} files, {bars.Count} bars of {ticker} from {barsPath}");
+            Console.WriteLine(comparePath is null ? $"[RUNTEST] {files.Count} files, {bars.Count} bars of {ticker} from {barsPath}"
+                : $"[RUNTEST] {files.Count} files, each on the bars of its export of {ticker} from {comparePath}");
             if (dump is not null)
                 Directory.CreateDirectory(dump);
             if (tradesDir is not null)
@@ -162,7 +178,10 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             int done = 0;
             Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) }, file =>
             {
-                var finding = RunGuarded(file, bars, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests, tradesDir);
+                var own = exports.TryGetValue(file, out var export) ? PineBars.LoadCsv(export) : bars;
+                if (export is not null)
+                    s_compare![file] = new ValueComparison(export);
+                var finding = RunGuarded(file, own, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests, tradesDir);
                 if (finding.Class == "ok" && chartSource.Length > 0 && chartSource != "TradingView")
                     finding = finding with { Class = "unverified", Message = "chart bars from outside TradingView" };
                 findings.Add(finding);
@@ -175,7 +194,8 @@ namespace QuantroLean.Tests.PineCompilerRunTest
 
             var all = findings.ToList();
             Console.WriteLine();
-            foreach (var cls in Classes.Where(c => c != "ok"))
+            var classes = comparePath is null ? Classes : Classes.Append("differs").ToArray();
+            foreach (var cls in classes.Where(c => c != "ok"))
             {
                 var group = all.Where(f => f.Class == cls).ToList();
                 if (group.Count == 0)
@@ -195,12 +215,15 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             if (fingerprints is not null)
                 File.WriteAllLines(fingerprints, all.OrderBy(f => f.File, StringComparer.Ordinal).Select(f => $"{f.File}\t{f.Class}\t{f.Fingerprint}"));
 
-            var counts = Classes.ToDictionary(c => c, c => all.Count(f => f.Class == c));
+            var counts = classes.ToDictionary(c => c, c => all.Count(f => f.Class == c));
             int strategies = all.Count(f => f.Class == "ok" && f.IsStrategy);
             int trades = all.Where(f => f.Class == "ok").Sum(f => f.Trades);
-            Console.WriteLine($"[RUNTEST][END] files={all.Count} " + string.Join(" ", Classes.Select(c => $"{c}={counts[c]}"))
+            Console.WriteLine($"[RUNTEST][END] files={all.Count} " + string.Join(" ", classes.Select(c => $"{c}={counts[c]}"))
                 + $" strategies={strategies} trades={trades} ms={watch.ElapsedMilliseconds}");
-            return all.Count > 0 && counts["codegen"] == 0 && counts["crash"] == 0 ? 0 : 1;
+            if (s_compare is not null)
+                Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "[RUNTEST][COMPARE] columns={0} values={1} largest_relative_difference_counted_equal={2:G3}",
+                    s_compare.Values.Sum(v => v.Columns), s_compare.Values.Sum(v => v.Values), s_compare.Values.Select(v => v.Worst).DefaultIfEmpty().Max()));
+            return all.Count > 0 && counts.GetValueOrDefault("differs") == 0 && counts["codegen"] == 0 && counts["crash"] == 0 ? 0 : 1;
         }
 
         /// <summary>The N of the file's first <c>//@version=N</c> line, 0 when there is none.</summary>
@@ -281,6 +304,8 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     int trades = isStrategy ? c.Strategy!.ClosedTrades.Count + c.Strategy.OpenTrades.Count : 0;
                     var warning = compiled.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Warning);
                     string fingerprint = Fingerprint(c);
+                    if (s_compare is not null && s_compare.TryGetValue(file, out var comparison) && comparison.Compare(c) is { } difference)
+                        return new Finding(file, "differs", difference, 0, trades, isStrategy, fingerprint);
                     if (tradesDir is not null && c.Strategy is { } strategy)
                     {
                         File.WriteAllText(Path.ChangeExtension(DumpPath(tradesDir, file), ".csv"), strategy.TradeListCsv());

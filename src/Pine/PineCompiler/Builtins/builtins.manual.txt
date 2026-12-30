@@ -24,6 +24,9 @@ fn input(defval: any, title?: const string, tooltip?: const string, inline?: con
 # passed to int() are TradingView's CE10123 (pine-tools regression tests INV016 and INV124, probed on TradingView)
 fn int(x: series int|float) -> int
 fn float(x: series int|float) -> float
+# measured (tealscript-oracle): `const bool b = bool(x)` compiles in v6 for an input int, a simple int and a simple
+# float na
+fn@6 bool(x: simple int|float) -> const bool
 fn bool(x: series int|float|bool) -> bool
 fn string(x: series string) -> string
 fn color(x: any) -> color
@@ -296,6 +299,10 @@ method table.cell_set_text_formatting
 # --- math -------------------------------------------------------------------------------------------------------------
 fn math.abs(number: series int|float) -> int|float
 fn math.round(number: series int|float) -> int
+# measured in v6: with a simple int precision the result keeps the number's qualifier (`const float r =
+# math.round(1.125, precision)`; int(math.round(inputFloat, precision)) as plot()'s linewidth, an input int)
+fn@6 math.round(number: const int|float, precision: simple int) -> const float
+fn@6 math.round(number: input int|float, precision: simple int) -> input float
 fn math.round(number: series int|float, precision: series int) -> float
 fn math.floor(number: series int|float) -> int
 fn math.ceil(number: series int|float) -> int
@@ -451,6 +458,26 @@ retype@6+ plotchar.editable: input bool
 retype@6+ plotshape.editable: input bool
 # reference v6 (same scrape): matrix.sort(id, column, order) takes a series order, as array.sort does
 retype@6+ matrix.sort.order: series sort_order
+# release notes of April 2026 (array.sort, array.sort_indices, matrix.sort) and of the summer of 2026 (binary searches):
+# arrays and matrices of a user-defined type, by one of its int, float or string fields; `sort_field` is a "const int"
+# field index (default 0) or a "const string" field name. A changing index is refused by TradingView (CE10123,
+# tealscript-oracle v52). A binary search by a string field runs there too (its v2, conflicts-batch-5).
+fn array.sort(id: array<int|float|string>, order?: simple sort_order) -> void
+fn@6 array.sort<T: object>(id: array<T>, order?: series sort_order, sort_field?: const int|string) -> void
+fn array.sort_indices(id: array<int|float|string>, order?: series sort_order) -> array<int>
+fn@6 array.sort_indices<T: object>(id: array<T>, order?: series sort_order, sort_field?: const int|string) -> array<int>
+fn matrix.sort(id: matrix<int|float|string>, column?: series int, order?: simple sort_order) -> void
+fn@6 matrix.sort<T: object>(id: matrix<T>, column?: series int, order?: series sort_order, sort_field?: const int|string) -> void
+# measured (tealscript-oracle v7, collection24-matrix-sum): the sum of a matrix<int> and a float is a matrix<int> whose
+# elements keep the fraction (1 + 0.5 plots 1.5); `matrix<float> m = matrix.sum(intMatrix, 0.5)` does not compile
+fn@6 matrix.sum(id1: matrix<int>, id2: series int|float) -> matrix<int>
+fn matrix.sum(id1: matrix<int|float>, id2: series int|float|matrix<int|float>) -> matrix<int|float>
+fn array.binary_search(id: array<int|float>, val: series int|float) -> series int
+fn@6 array.binary_search<T: object>(id: array<T>, val: series int|float|string, sort_field?: const int|string) -> series int
+fn array.binary_search_leftmost(id: array<int|float>, val: series int|float) -> series int
+fn@6 array.binary_search_leftmost<T: object>(id: array<T>, val: series int|float|string, sort_field?: const int|string) -> series int
+fn array.binary_search_rightmost(id: array<int|float>, val: series int|float) -> series int
+fn@6 array.binary_search_rightmost<T: object>(id: array<T>, val: series int|float|string, sort_field?: const int|string) -> series int
 
 # --- types the generated entries do not name ----------------------------------------------------------------------------
 type chart.point

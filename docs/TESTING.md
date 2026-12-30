@@ -189,7 +189,7 @@ Then over the two clones of step 10 and the published scripts of the large corpu
 
     tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --libraries <dir>/libraries --any-library-version <dir>/huggingface/mrmegatelo__PineScripts-Permissive
     tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet ../pineforge-corpus
-    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine --expect-error v5-concepts-colors-04.pine --expect-error v5-faq-programming-00.pine --expect-error v5-faq-programming-02.pine --expect-error v5-language-enums-05.pine --expect-error v5-language-loops-04.pine --expect-error v5-language-operators-00.pine --expect-error v5-language-type-system-01.pine --expect-error v5-language-type-system-03.pine --expect-error v5-language-type-system-36.pine --expect-error v4-language-type-system-15.pine ../OpenPineScript/examples
+    tests/PineCompiler.BindTest/bin/Debug/PineCompiler.BindTest --quiet --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine --expect-error v5-concepts-colors-04.pine --expect-error v5-faq-programming-00.pine --expect-error v5-faq-programming-02.pine --expect-error v5-language-enums-05.pine --expect-error v5-language-loops-04.pine --expect-error v5-language-operators-00.pine --expect-error v5-language-type-system-01.pine --expect-error v5-language-type-system-02.pine --expect-error v5-language-type-system-36.pine --expect-error v4-language-type-system-15.pine ../OpenPineScript/examples
 
 Expected on 12.12.2026 (exit code 0 for all three; `expressions`, `any_pct` and `ms` vary with the binder and the
 machine, the library counts with the library folder: without the libraries fetched from TradingView the published
@@ -204,7 +204,7 @@ have, or whose library copy of unknown version does not fit the script (another 
 constructs the upgrade cannot carry over because TradingView does not document them (a `display` that is not a
 `display.*` constant, an input type constant outside the `type` argument of `input()`, an undocumented v4 name). The ten `--expect-error` files are documentation examples that
 TradingView shows as compilation errors (an undeclared variable, variables used outside their scope, a `const`
-declaration of a series value, an `OscType2` passed as `OscType`, a float length in v5 and in v4, a series length where
+variable reassigned, an `OscType2` passed as `OscType`, a float length in v5 and in v4, a series length where
 a simple one is needed, a simple title in `indicator()`); the binder must reject them, and one it accepts is counted in
 `missed_expected` and fails the run. The first line names the catalog's size; the report groups the first error of
 every script by its message with the names masked and prints examples (`--examples N`). Without `--quiet` it prints
@@ -286,14 +286,25 @@ background and the run test goes on). The report groups the first finding of eve
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
-Results measured on TradingView (by PyneSys, cited in the scripts) are checked by two scripts that stop with
-`FAILED: <case>` at the first case that differs: `measured.pine` (built-ins) and `order_fills.pine` (the executions
+Results measured on TradingView (cited in the scripts) are checked by three scripts that stop with
+`FAILED: <case>` at the first case that differs: `measured.pine` (built-ins), `objects.pine` (objects sorted and
+searched by a field, constant references, qualifiers) and `order_fills.pine` (the executions
 `strategy(calc_on_order_fills=true)` adds after a fill: what goes back to the bar's start, a reversal and a partial
 close placed by such an execution):
 
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured
 
-Expected on 09.12.2026 (exit code 0): `[RUNTEST][END] files=2 ok=2 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
+Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=3 ok=3 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
+
+Chart exports of TradingView ("Export chart data": the bars and one column per plot) are compared value by value:
+
+    tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --compare <list.csv> --threads 4 --libraries <dir>/libraries --any-library-version
+
+`<list.csv>` has one line `<script>.pine,<export>.csv` per script, `<list.csv>.json` names the symbol as the sidecar of
+`<bars>` does. Every script runs on the bars of its own export; plots and columns pair by title, and a relative
+difference above 1e-9 puts the script into the class `differs` with the first differing bar. The last bar of an export
+is left out (it can have been open). An export that does not begin with the chart's first bar cannot show the values a
+script builds up from there, and one without the volume column gives na for `volume`.
 
 The broker emulator's big-money sizing gate is checked against the sizing events PyneSys measured on TradingView
 (BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program). The same program

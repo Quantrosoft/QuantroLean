@@ -47,6 +47,8 @@ namespace QuantroLean.Pine.Builtins
     {
         public required string Name { get; init; }
         public IReadOnlyList<string> TypeParameters { get; init; } = Array.Empty<string>();
+        /// <summary>The type parameters that stand for a user-defined type only (`&lt;T: object&gt;`).</summary>
+        public IReadOnlyList<string> ObjectParameters { get; init; } = Array.Empty<string>();
         public required IReadOnlyList<CatalogParameter> Parameters { get; init; }
         public required QualifiedType Return { get; init; }
         /// <summary>The only script version the overload exists in (`fn@5`), or null for every supported version.</summary>
@@ -65,7 +67,8 @@ namespace QuantroLean.Pine.Builtins
     /// overloads, corrections). A manual <c>fn</c> entry replaces every generated overload of the same name.
     /// <para>Grammar, one entry per line, <c>#</c> starts a comment line:</para>
     /// <code>
-    /// fn[@V] NAME[&lt;T, U&gt;](PARAM, ...) -> QTYPE    an overload; @V = only in script version V
+    /// fn[@V] NAME[&lt;T, U&gt;](PARAM, ...) -> QTYPE    an overload; @V = only in script version V; `T: object` = T is
+    ///                                                  a user-defined type
     ///   PARAM  = [...]name[?]: QTYPE                    ... = variadic, ? = optional
     /// var NAME: QTYPE                                  a built-in variable (no qualifier = series)
     /// const NAME: TYPE                                 a built-in constant (qualifier const)
@@ -138,6 +141,7 @@ namespace QuantroLean.Pine.Builtins
         {
             Name = f.Name,
             TypeParameters = f.TypeParameters,
+            ObjectParameters = f.ObjectParameters,
             Parameters = f.Parameters
                 .Select(p => retypes.TryGetValue(p.Name, out var type)
                     ? new CatalogParameter { Name = p.Name, Optional = p.Optional, Variadic = p.Variadic, Type = type }
@@ -157,6 +161,7 @@ namespace QuantroLean.Pine.Builtins
             {
                 Name = f.Name,
                 TypeParameters = f.TypeParameters,
+                ObjectParameters = f.ObjectParameters,
                 Parameters = parameters,
                 Return = f.Return,
                 Version = f.Version,
@@ -354,9 +359,13 @@ namespace QuantroLean.Pine.Builtins
                 var m = s_fn.Match(line);
                 if (!m.Success)
                     throw new FormatException("malformed fn entry");
-                var typeParameters = m.Groups[3].Success
-                    ? m.Groups[3].Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray()
-                    : Array.Empty<string>();
+                var constraints = m.Groups[3].Success
+                    ? m.Groups[3].Value.Split(',').Select(s => s.Split(':', 2)).Select(s => (Name: s[0].Trim(), Kind: s.Length > 1 ? s[1].Trim() : ""))
+                        .Where(t => t.Name.Length > 0).ToList()
+                    : new List<(string Name, string Kind)>();
+                if (constraints.Any(t => t.Kind is not ("" or "object")))
+                    throw new FormatException("a type parameter is `T` or `T: object`");
+                var typeParameters = constraints.Select(t => t.Name).ToArray();
                 var parameters = new List<CatalogParameter>();
                 foreach (string p in SplitTop(m.Groups[4].Value, ','))
                 {
@@ -377,6 +386,7 @@ namespace QuantroLean.Pine.Builtins
                 {
                     Name = m.Groups[2].Value,
                     TypeParameters = typeParameters,
+                    ObjectParameters = constraints.Where(t => t.Kind == "object").Select(t => t.Name).ToArray(),
                     Parameters = parameters,
                     Return = ParseQualifiedType(m.Groups[5].Value, typeParameters, isResult: true),
                     Version = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : null,
