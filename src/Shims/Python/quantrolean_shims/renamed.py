@@ -26,7 +26,10 @@ does not have goes the usual way.
 several markets at once) are the repository's own. The platform's modules answer with this package's; the others come from the repository's folder of that
 name, whose own __init__.py does not run; a class that is given a strategy and its settings to test many markets, to optimise or to walk forward
 (MultiBacktest, HyperParameterOptimizer, WalkForwardOptimizer) runs that strategy once with these settings and its own values.
-There an indicator may also be given as its finished values, `self.I(self.data.ta.sma(20))`, and the data know the indicators of pandas_ta without an import."""
+There an indicator may also be given as its finished values, `self.I(self.data.ta.sma(20))`, and the data know the indicators of pandas_ta without an import.
+
+[AUTHORS-FOLDER] Such a file puts the author's folder on the module search path (sys.path.insert(0, "/home/me/project")) and prints what lies in it before
+it imports from there. The modules come from the repository, so a folder on that path which is not here lists the repository's."""
 from __future__ import annotations
 
 import importlib
@@ -34,13 +37,15 @@ import importlib.abc
 import importlib.util
 import os
 import re
+import sys
 
 INTERFACE = re.compile(r"^ *from +(\w+)\.strategy(?:\.interface)? +import +(?:\([^)]*|[^()#\n]*?)\bIStrategy\b", re.M)
 
 ENGINE = re.compile(r"^ *from +(\w+)\.backtesting +import +(?:\([^)]*|[^()#\n]*?)\b(?:Strategy|Backtest)\b", re.M)
 ENGINE_PARTS = {"backtesting": "backtesting.backtesting", "lib": "backtesting.lib", "test": "backtesting.test", "_util": "backtesting._util", "_stats": "backtesting._stats"}
-MANY = ("MultiBacktest", "HyperParameterOptimizer", "WalkForwardOptimizer", "MonteCarloSimulation")
-MANY_PARTS = ("multi_backtester.multi_backtester", "hyperparameter_optimizer.hyperparameter_optimizer", "monte_carlo_simulation.monte_carlo_simulation", "wfo")
+MANY = ("MultiBacktest", "HyperParameterOptimizer", "WalkForwardOptimizer", "MonteCarloSimulation", "CPCV")
+MANY_PARTS = ("multi_backtester.multi_backtester", "hyperparameter_optimizer.hyperparameter_optimizer", "monte_carlo_simulation.monte_carlo_simulation", "cpcv.cpcv", "wfo")
+THROUGH = re.compile(r"^ *from +(\w+)\.[\w.]+ +import +(?:" + "|".join(MANY) + r")\b", re.M)     # the strategy class itself comes with a helper of the copy
 
 
 def renamed(text: str, modules: str | None) -> set:
@@ -75,12 +80,19 @@ class Renamed(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 
 def renamed_engine(text: str, modules: str | None) -> set:
-    """the names from whose `backtesting` the file takes Strategy or Backtest: the folder of its repository modules holds <name>/backtesting.py, or
+    """the names from whose `backtesting` the file (or a helper beside it) takes Strategy or Backtest: the folder of its repository modules holds <name>/backtesting.py, or
     nothing of that name"""
     def copy(name):
         home = os.path.join(modules or "", name)
         return not (modules and (os.path.exists(home) or os.path.exists(home + ".py"))) or os.path.isfile(os.path.join(home, "backtesting.py"))
-    return {n for n in ENGINE.findall(text) if n != "backtesting" and copy(n)}
+    return {n for n in ENGINE.findall(text) + THROUGH.findall(text) if n != "backtesting" and copy(n)}
+
+
+class Called(tuple):
+    """the trades, also when the author calls them (self.trades()), as such a copy has it"""
+
+    def __call__(self):
+        return self
 
 
 def ways_of_the_copy() -> None:
@@ -94,7 +106,32 @@ def ways_of_the_copy() -> None:
         kwargs.setdefault("name", str(getattr(func, "name", None) or "values"))
         return plain(self, lambda: func, *args, **kwargs)
     engine.Strategy.I = I
+    engine._Amount.__call__ = lambda self, ticker=None: float(self)      # self.equity(ticker), self.position(ticker): one market here
+    engine.Position.__call__ = lambda self, ticker=None: self
+    engine._Data.tickers = property(lambda data: ["market"])
+    for owner, name in ((engine.Order, "__init__"), (engine.Strategy, "buy"), (engine.Strategy, "sell")):       # an order may name its market and its time
+        def of_one_market(self, *args, _own=getattr(owner, name), ticker=None, entry_time=None, **kwargs):
+            return _own(self, *args, **kwargs)
+        setattr(owner, name, of_one_market)
+    for name in ("trades", "closed_trades"):
+        setattr(engine.Strategy, name, property(lambda self, now=getattr(engine.Strategy, name).fget: Called(now(self))))
     engine._Data.ta = property(lambda data: data.df.ta)
+
+
+def authors_folder(modules: str | None) -> None:
+    real = os.listdir
+
+    def listdir(path="."):
+        try:
+            return real(path)
+        except FileNotFoundError:
+            asked = os.path.normpath(os.fsdecode(path)) + os.sep
+            for home in (os.path.normpath(p) + os.sep for p in sys.path if isinstance(p, str) and p and not os.path.isdir(p)):
+                if asked.startswith(home):
+                    here = os.path.join(modules or "", asked[len(home):])
+                    return real(here) if modules and os.path.isdir(here) else []
+            raise
+    os.listdir = listdir
 
 
 class RenamedEngine(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -103,6 +140,7 @@ class RenamedEngine(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def __init__(self, names: set, modules: str | None, frame, settings: tuple):
         self.names, self.modules, self.frame, self.settings, self.found = names, modules, frame, settings, {}
         ways_of_the_copy()
+        authors_folder(modules)
 
     def find_spec(self, name, path=None, target=None):
         top, _, rest = name.partition(".")

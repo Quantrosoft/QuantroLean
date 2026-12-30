@@ -65,12 +65,17 @@ class Turns(IStrategy):
         return frame
 '''
 
-ENGINE = '''import backtesting
+ENGINE = '''import os
+import sys
+import backtesting
 from synapse.backtesting import Backtest, Strategy
 from synapse.lib import crossover
 from synapse.risk_management.share import Share
 from synapse.multi_backtester.multi_backtester import MultiBacktest
 
+home = "/home/nobody_here/project"      # the author's folder: its modules are the repository's
+sys.path.insert(0, home)
+assert os.listdir(home) == ["synapse"] and "risk_management" in os.listdir(os.path.join(home, "synapse"))
 assert Strategy is backtesting.Strategy and Backtest is backtesting.Backtest
 
 
@@ -82,11 +87,12 @@ class Turns(Strategy):
 
     def next(self):
         if crossover(self.fast, self.slow):
-            self.position().close()
+            for trade in self.trades():
+                trade.close()
             self.buy(size=self.size.get())
         elif crossover(self.slow, self.fast):
             self.position().close()
-            self.sell(size=self.size.get())
+            self.sell(size=self.size.get(), ticker=self.data.tickers[0])
 
 
 if __name__ == "__main__":
@@ -102,7 +108,7 @@ class Share:
         self.strategy, self.share = strategy, share
 
     def get(self):
-        return max(1, int(self.strategy._broker._cash * self.share / self.strategy.data.Close[-1]))
+        return max(1, int(self.strategy.equity(None) * self.share / self.strategy.data.Close[-1]))
 """
 
 
