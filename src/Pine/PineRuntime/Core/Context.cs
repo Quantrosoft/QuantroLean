@@ -40,8 +40,26 @@ namespace QuantroLean.Pine.Runtime
         public required PineBars Bars { get => _bars; init => _bars = value; }
         private PineBars _bars = null!;
 
-        /// <summary>The bars the script sees from now on: indicator(calc_bars_count) (PineRunner.Execute).</summary>
-        internal void UseBars(PineBars bars) => _bars = bars;
+        /// <summary>The bars the script sees from now on, the last ones of <paramref name="whole"/>: calc_bars_count
+        /// (PineRunner.Execute).</summary>
+        internal void UseBars(PineBars bars, PineBars? whole) => (_bars, _whole) = (bars, whole);
+        private PineBars? _whole;
+
+        /// <summary>All bars of the chart, also when the script calculates only the last ones.</summary>
+        internal PineBars WholeChart => _whole ?? _bars;
+
+        /// <summary>On the chart's context: the bars its requested contexts have when calc_bars_count limits them; null = all.</summary>
+        internal PineRequestWindows? Windows;
+
+        /// <summary>Set while the script runs on one bar to learn its requests, before the run (calc_bars_count).</summary>
+        internal PineRequestWindows? Probe;
+
+        /// <summary>True on that bar: the generated code registers the requests of the calls that stand under a condition.</summary>
+        public bool Registers => Probe is not null;
+
+        public void Register(int site, bool lower, string symbol, string timeframe, string currency = null!, double calc_bars_count = double.NaN) =>
+            Probe!.Register(this, site, lower, symbol, timeframe, currency, calc_bars_count);
+
         public required PineTimeframe Timeframe { get; init; }
         public required PineSymbol Symbol { get; init; }
         public TimeZoneInfo Zone { get; }
@@ -488,7 +506,7 @@ namespace QuantroLean.Pine.Runtime
         public int MaxLabelsCount { get; set; } = 50;
         public int MaxBoxesCount { get; set; } = 50;
         public int MaxPolylinesCount { get; set; } = 50;
-        /// <summary>indicator(calc_bars_count): only the last so many bars are calculated; 0 = all.</summary>
+        /// <summary>calc_bars_count of the declaration: only the last so many bars are calculated; 0 = all.</summary>
         public int CalcBarsCount { get; set; }
     }
 }

@@ -73,6 +73,7 @@ namespace QuantroLean.Pine.Runtime
         public PineTimeframe Timeframe { get; }
         private readonly int[] _first, _count;
         private readonly bool _coarse;
+        private int _skipped;
 
         private PineBarMagnifier(PineBars bars, PineTimeframe timeframe, int[] first, int[] count, bool coarse)
         {
@@ -148,14 +149,18 @@ namespace QuantroLean.Pine.Runtime
             return new PineBarMagnifier(sub, tf, first, count, coarse);
         }
 
-        /// <summary>The lower-timeframe bars of a chart bar: the index of the first and their number; when it has none
+        /// <summary>The script calculates only the chart's bars after the first <paramref name="bars"/> (calc_bars_count).</summary>
+        internal void Skip(int bars) => _skipped = bars;
+
+        /// <summary>The lower-timeframe bars of a bar of the script: the index of the first and their number; when it has none
         /// refused, or 0 of a coarse magnifier.</summary>
-        public (int First, int Count) Of(int chartBar, PineContext C)
+        public (int First, int Count) Of(int bar, PineContext C)
         {
+            int chartBar = bar + _skipped;
             if (_coarse && chartBar < _first.Length && _first[chartBar] < 0)
                 return (0, 0);
             if (chartBar >= _first.Length || _first[chartBar] < 0)
-                throw new PineNotSupportedException($"the bar magnifier on the chart bar at {C.Local(C.Bars.Time[chartBar]):yyyy-MM-dd HH:mm} (no lower-timeframe bars of it in this run)");
+                throw new PineNotSupportedException($"the bar magnifier on the chart bar at {C.Local(C.Bars.Time[bar]):yyyy-MM-dd HH:mm} (no lower-timeframe bars of it in this run)");
             return (_first[chartBar], _count[chartBar]);
         }
     }

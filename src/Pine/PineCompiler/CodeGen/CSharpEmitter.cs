@@ -257,7 +257,8 @@ namespace QuantroLean.Pine.CodeGen
             string refusals = "new string[] { " + string.Join(", ", plan.SiteRefusal.Select(r => r is null ? "null" : Str(r))) + " }";
             sb.AppendLine($"        private static readonly RequestPlan s_requestPlan = new RequestPlan({plan.StatementCount}, "
                 + $"{Jagged(plan.GroupStatements)}, {Jagged(plan.GroupSites)}, {Jagged(plan.GroupFeeding)}, "
-                + $"{Ints(plan.SiteGroup)}, {Ints(plan.SiteLimit)}, {refusals});");
+                + $"{Ints(plan.SiteGroup)}, {Ints(plan.SiteLimit)}, {refusals}, "
+                + $"{Ints(plan.SiteReach)}, {Ints(plan.SiteCounted.Select(c => c ? 1 : 0))});");
             sb.AppendLine("        public override RequestPlan Requests => s_requestPlan;");
         }
 
@@ -1749,6 +1750,7 @@ namespace QuantroLean.Pine.CodeGen
             if (site is { Evaluated: true } && state is not null)
                 _evaluators.Add($"if (C.Evaluates({site.Number})) C.Record({state}, __req{site.Number}());");
             var variadic = new List<string>();
+            var request = new List<string>();
             bool formats = f.Name is "str.format" or "log.info" or "log.warning" or "log.error";
             for (int i = 0; i < parameters.Count; i++)
             {
@@ -1766,6 +1768,8 @@ namespace QuantroLean.Pine.CodeGen
                 bool conditions = f.Name is "array.some" or "array.every" && list[0].Code.Type is { Kind: TypeKind.Array } numbers
                     && numbers.Arguments[0].IsNumeric;
                 parts.Add($"@{parameters[i].Name}: {(conditions ? list[0].Code.Text : formats && i > 0 ? FormatArgument(list[0].Code, expected) : Conv(list[0].Code, expected))}");
+                if (site is { Registers: true } && parameters[i].Name is "symbol" or "timeframe" or "currency" or "calc_bars_count")
+                    request.Add(parts[^1]);
             }
             parts.AddRange(variadic);
             if (site is not null)
@@ -1773,6 +1777,9 @@ namespace QuantroLean.Pine.CodeGen
                 parts.Add($"@site: {site.Number}");
                 if (site.Evaluated)
                     parts.Add("@evaluated: true");
+                // The request of a call under a condition, for calc_bars_count: known before the first bar.
+                if (site.Registers && _script.Requests!.SiteCounted.Contains(true))
+                    _evaluators.Add($"if (C.Registers) C.Register({site.Number}, {(f.Name == "request.security" ? "false" : "true")}, {string.Join(", ", request)});");
             }
 
             string generic = "";

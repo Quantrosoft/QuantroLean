@@ -62,6 +62,7 @@ namespace QuantroLean.Pine.Runtime
         private readonly bool[][] _groupRuns, _groupMembers, _groupFeeds;
         private readonly int[] _siteGroup, _siteLimit;
         private readonly string?[] _siteRefusal;
+        private readonly int[] _siteReach;
         private readonly bool[][] _allRuns, _allMembers;
 
         /// <param name="statements">The number of global statements.</param>
@@ -72,9 +73,14 @@ namespace QuantroLean.Pine.Runtime
         /// <param name="siteLimit">Per call site: the last global statement before (or holding) the call that its own
         /// context runs when every request is evaluated.</param>
         /// <param name="siteRefusal">Per call site: why it is refused, or null.</param>
+        /// <param name="siteReach">Per call site: 2 when TradingView registers its request before the first bar, 1 when it only
+        /// reads what others made, 0 when nothing reaches it (RequestReach in the compiler).</param>
+        /// <param name="siteCounted">Per call site: 1 when it passes calc_bars_count.</param>
         public RequestPlan(int statements, int[][] groupStatements, int[][] groupSites, int[][] groupFeeding, int[] siteGroup,
-            int[] siteLimit, string?[] siteRefusal)
+            int[] siteLimit, string?[] siteRefusal, int[] siteReach, int[] siteCounted)
         {
+            _siteReach = siteReach;
+            Counted = siteCounted.Where((counted, s) => counted != 0 && siteReach[s] != 0).Any();
             _siteGroup = siteGroup;
             _siteLimit = siteLimit;
             _siteRefusal = siteRefusal;
@@ -97,6 +103,12 @@ namespace QuantroLean.Pine.Runtime
         internal int Sites => _siteGroup.Length;
 
         internal string? Refusal(int site) => _siteRefusal[site];
+
+        /// <summary>True when a call the script reaches passes calc_bars_count.</summary>
+        internal bool Counted { get; }
+
+        /// <summary>True when TradingView registers the request of the call site before the first bar.</summary>
+        internal bool IsStatic(int site) => _siteReach[site] == 2;
 
         /// <summary>The requested context of a call site: its key among the requesting context's requested contexts
         /// (with the target), the statements it runs, the call sites it records and the request call sites that reach
@@ -236,19 +248,28 @@ namespace QuantroLean.Pine.Runtime
             if (c.ScriptTimeframe is not null && ReferenceEquals(c.Chart, c))
             {
                 // indicator(timeframe=...): the script runs on the bars of its timeframe and its plots are mapped back.
+                if (c.Plan is { Counted: true } && !PineAssumptions.Take("calc_bars_count of a request: every bar is calculated"))
+                    throw new PineNotSupportedException("indicator(timeframe=...) with a request that passes calc_bars_count (which bars it counts is not measured)");
                 P.RunScriptTimeframe(c);
                 return;
             }
             // indicator(calc_bars_count = n): the last n bars are the whole history of the script. Measured on TradingView in
             // v6 (Tealstreet/tealscript-oracle, "time offset", "vwap source actual volume hole state"): it runs from the
-            // n-th bar from the end on, bar_index is 0 there, history before it is na and a plot begins with it.
+            // n-th bar from the end on, bar_index is 0 there, history before it is na and a plot begins with it. A request on
+            // the chart's own bars can limit the script the same way, and both limit the requested contexts
+            // (PineRequestWindows).
             var chart = c.Bars;
-            int skipped = c.Declaration.CalcBarsCount > 0 && ReferenceEquals(c.Chart, c) ? Math.Max(0, chart.Count - c.Declaration.CalcBarsCount) : 0;
+            int skipped = 0;
+            if (ReferenceEquals(c.Chart, c))
+            {
+                c.Windows = PineRequestWindows.Of(c);
+                int calculated = c.Windows?.Script ?? c.Declaration.CalcBarsCount;
+                skipped = calculated > 0 ? Math.Max(0, chart.Count - calculated) : 0;
+            }
             if (skipped > 0)
             {
-                if (c.Plan is not null)
-                    throw new PineNotSupportedException("indicator(calc_bars_count=...) with a request.*() call (which bars the requested context has is not measured yet)");
-                c.UseBars(chart.Last(chart.Count - skipped));
+                c.UseBars(chart.Last(chart.Count - skipped), chart);
+                c.Strategy?.Magnifier?.Skip(skipped);
             }
             int i = 0;
             var outer = PineContext.Current;
@@ -283,7 +304,7 @@ namespace QuantroLean.Pine.Runtime
             {
                 foreach (var plot in c.Out.Plots)
                     plot.Values.InsertRange(0, System.Linq.Enumerable.Repeat(double.NaN, skipped));
-                c.UseBars(chart);
+                c.UseBars(chart, null);
             }
         }
 

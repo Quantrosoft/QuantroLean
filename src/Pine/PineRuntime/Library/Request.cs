@@ -71,9 +71,11 @@ namespace QuantroLean.Pine.Runtime
     // or currency conversion no feed serves is refused.
     // request.security_lower_tf() runs the same requested context and returns, per requesting bar, the values of the
     // requested bars that open at or after the bar's open and close by its close (TradingView: "an array containing
-    // one element for each intrabar"); TradingView's cap of the intrabars it loads (calc_bars_count, 100,000 by
-    // default) is not applied, so the first requesting bars of a long run may get intrabars TradingView would not
-    // have.
+    // one element for each intrabar"); the number of intrabars TradingView loads for a call without calc_bars_count
+    // (100,000 and more, by plan) is not applied, so the first requesting bars of a long run may get intrabars
+    // TradingView would not have.
+    // Which bars a requested context calculates when the declaration or a request names calc_bars_count:
+    // PineRequestWindows.
     public static partial class P
     {
         /// <summary>Contexts nested deeper than this (a request inside a requested context, and so on) are refused:
@@ -88,6 +90,8 @@ namespace QuantroLean.Pine.Runtime
             double calc_bars_count = double.NaN, int site = -1, bool evaluated = false)
         {
             const string fn = "request.security";
+            if (C.Probe is { } probe)
+                return probe.Request(C, site, symbol, timeframe, currency, calc_bars_count, expression);
             if (C.Capturing is { } capturing)
             {
                 bool member = C.Evaluates(site);
@@ -103,18 +107,18 @@ namespace QuantroLean.Pine.Runtime
                     return Na<T>.Value;
                 if (member && own.IsOwn(C))
                     return value;
-                return Read<T>(C, cs, site, own, gaps, lookahead, fn);
+                return Read<T>(C, cs, site, own, gaps, lookahead, calc_bars_count, fn);
             }
-            return Target(C, symbol, timeframe, currency, fn) is { } target ? Read<T>(C, cs, site, target, gaps, lookahead, fn) : Na<T>.Value;
+            return Target(C, symbol, timeframe, currency, fn) is { } target ? Read<T>(C, cs, site, target, gaps, lookahead, calc_bars_count, fn) : Na<T>.Value;
         }
 
-        private static T Read<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string lookahead, string fn)
+        private static T Read<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string lookahead, double count, string fn)
         {
             bool ahead = lookahead == "lookahead_on";
             bool higher = target.Timeframe.Seconds > C.Timeframe.Seconds;
             if (ahead && higher && C.Chart.LiveRequests)
-                return ReadLive<T>(C, cs, site, target, gaps, fn);
-            var run = Run(C, target, site, fn);
+                return ReadLive<T>(C, cs, site, target, gaps, count, fn);
+            var run = Run(C, target, site, count, false, fn);
             var child = run.Child;
             int j = Lookup(C, child, C.Bar, ahead);
             if (j < 0)
@@ -130,11 +134,11 @@ namespace QuantroLean.Pine.Runtime
         /// chart bar's close - with the bars before it finished. An expression with an offset (close[1]) gives the same as
         /// on history, one without loses the look at a price that is still to come.
         /// </summary>
-        private static T ReadLive<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, string fn)
+        private static T ReadLive<T>(PineContext C, CallState cs, int site, RequestTarget target, string gaps, double count, string fn)
         {
             if (!ReferenceEquals(C, C.Chart))
                 throw new PineNotSupportedException($"{fn} with lookahead_on inside a requested context, read live");
-            var run = Run(C, target, site, fn, live: true);
+            var run = Run(C, target, site, count, false, fn, live: true);
             int j = Lookup(C, run.Child, C.Bar, ahead: true);
             if (j < 0 || gaps == "gaps_on" && C.Bar > 0 && Lookup(C, run.Child, C.Bar - 1, ahead: true) == j)
                 return Na<T>.Value;
@@ -146,7 +150,7 @@ namespace QuantroLean.Pine.Runtime
         private static PineBars? LiveParts(PineContext C, RequestTarget target)
         {
             if (target.Symbol.TickerId == C.Symbol.TickerId)
-                return C.Bars;
+                return C.WholeChart;
             PineFeeds.Feed? best = null;
             if (C.Feeds is { } feeds)
                 foreach (var f in feeds.All)
@@ -231,6 +235,8 @@ namespace QuantroLean.Pine.Runtime
             double calc_bars_count = double.NaN, int site = -1, bool evaluated = false)
         {
             const string fn = "request.security_lower_tf";
+            if (C.Probe is { } probe)
+                return probe.RequestLower(C, site, symbol, timeframe, currency, calc_bars_count, expression);
             T value = default!;
             bool member = false;
             if (C.Capturing is { } capturing)
@@ -255,7 +261,7 @@ namespace QuantroLean.Pine.Runtime
             }
             if (member && target.IsOwn(C))
                 return new PineArray<T>(new[] { value });
-            var run = Run(C, target, site, fn);
+            var run = Run(C, target, site, calc_bars_count, true, fn);
             var result = new PineArray<T>();
             var bars = run.Child.Bars;
             long open = C.Bars.Time[C.Bar], close = C.Bars.TimeClose[C.Bar];
@@ -286,7 +292,7 @@ namespace QuantroLean.Pine.Runtime
         /// group and its depth (RunContext; its bars are the target's whoever requests it), so every requesting
         /// context at the same depth reads the same one: nested requests in a function called with several timeframes
         /// ran the same contexts again under each requesting context of a published script.</summary>
-        private static SecurityRun Run(PineContext C, RequestTarget target, int site, string fn, bool live = false)
+        private static SecurityRun Run(PineContext C, RequestTarget target, int site, double count, bool lower, string fn, bool live = false)
         {
             var plan = C.Plan;
             if (plan is null || site < 0 || site >= plan.Sites)
@@ -294,28 +300,39 @@ namespace QuantroLean.Pine.Runtime
             if (plan.Refusal(site) is { } reason)
                 throw new PineNotSupportedException($"{fn}: {reason}");
             var (group, runs, members, feeds) = plan.For(site, !C.SkipUnneededRequests);
-            string key = target.Symbol.TickerId + "|" + target.Timeframe.Period(6) + "|" + target.ChartType + "|" + group
-                + "|" + (C.SecurityDepth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + (live ? "|live" : "");
+            string feed = target.Feed;
+            C.Chart.Windows?.Check(feed, site, count);
+            string key = feed + "|" + group + "|" + (C.SecurityDepth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + (live ? "|live" : "");
             var all = C.Chart.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
             if (!all.TryGetValue(key, out var run))
             {
-                run = RunContext(C, target, fn, runs, members, feeds, live);
+                run = RunContext(C, target, site, count, lower, fn, runs, members, feeds, live);
                 all[key] = run;
             }
             return run;
         }
 
-        private static SecurityRun RunContext(PineContext C, RequestTarget target, string fn, bool[] runs, bool[] members, bool[]? feeds, bool live)
+        private static SecurityRun RunContext(PineContext C, RequestTarget target, int site, double count, bool lower, string fn, bool[] runs, bool[] members,
+            bool[]? feeds, bool live)
         {
             if (C.Factory is null)
                 throw new PineNotSupportedException($"{fn} without a script factory");
             if (C.SecurityDepth >= MaxSecurityDepth)
                 throw new PineNotSupportedException($"{fn} nested more than {MaxSecurityDepth} contexts deep");
             // The requesting context's own target: its own bars (a requested context of the chart's symbol and
-            // timeframe, or of a requested context's).
-            var bars = target.IsOwn(C) ? C.Bars : Source(C, target, fn);
-            if (!target.IsOwn(C) && target.ChartType == "heikinashi")
-                bars = PineCalendar.HeikinAshi(bars);
+            // timeframe, or of a requested context's). Any other feed has the bars calc_bars_count leaves it.
+            PineBars bars;
+            if (target.IsOwn(C))
+                bars = C.Bars;
+            else if (target.IsOwn(C.Chart))
+                bars = C.Chart.Bars;
+            else
+            {
+                bool heikinAshi = target.ChartType == "heikinashi";
+                bars = heikinAshi ? PineCalendar.HeikinAshi(Source(C, target, fn)) : Source(C, target, fn);
+                if (C.Chart.Windows is { } windows)
+                    bars = windows.Cut(target.Feed, site, lower, count, bars, target.Timeframe, heikinAshi);
+            }
             if (live)   // its bars take the prices of the unfinished bar for a while, a feed's do not
                 bars = new PineBars
                 {
@@ -372,7 +389,7 @@ namespace QuantroLean.Pine.Runtime
             var chart = C.Chart;
             var candidates = new List<PineFeeds.Feed>();
             if (target.Symbol.TickerId == chart.Symbol.TickerId)
-                candidates.Add(new PineFeeds.Feed { Symbol = chart.Symbol, Timeframe = chart.Timeframe, Bars = chart.Bars });
+                candidates.Add(new PineFeeds.Feed { Symbol = chart.Symbol, Timeframe = chart.Timeframe, Bars = chart.WholeChart });
             if (C.Feeds is { } feeds)
                 foreach (var f in feeds.All)
                     if (f.Symbol.TickerId == target.Symbol.TickerId)
@@ -380,7 +397,7 @@ namespace QuantroLean.Pine.Runtime
             foreach (var f in candidates)
                 if (PineFeeds.Same(f.Timeframe, target.Timeframe))
                 {
-                    if (f.Bars != chart.Bars)
+                    if (f.Bars != chart.WholeChart)
                         lock (chart.FeedsRead)
                             chart.FeedsRead.Add(f);
                     return f.Bars;
@@ -399,7 +416,7 @@ namespace QuantroLean.Pine.Runtime
                         : $"{fn} on {tf}, a lower timeframe than the chart's {chart.Timeframe.Period(C.Version)} (no lower-timeframe bars)");
                 throw new PineNotSupportedException($"{fn} on {tf} of {target.Symbol.TickerId} (no bars of it in this run build that timeframe)");
             }
-            if (best.Bars != chart.Bars)
+            if (best.Bars != chart.WholeChart)
                 lock (chart.FeedsRead)
                     chart.FeedsRead.Add(best);
             var source = new PineContext(PineContext.FindZone(best.Symbol.Timezone)) { Bars = best.Bars, Timeframe = best.Timeframe, Symbol = best.Symbol };
@@ -412,6 +429,9 @@ namespace QuantroLean.Pine.Runtime
             public required PineSymbol Symbol { get; init; }
             public required PineTimeframe Timeframe { get; init; }
             public string ChartType { get; init; } = "";
+
+            /// <summary>The series TradingView loads for it.</summary>
+            public string Feed => Symbol.TickerId + "|" + Timeframe.Period(6) + "|" + ChartType;
 
             public bool IsOwn(PineContext C) =>
                 Symbol.TickerId == C.Symbol.TickerId && PineFeeds.Same(Timeframe, C.Timeframe) && ChartType == C.ChartType;
@@ -434,6 +454,10 @@ namespace QuantroLean.Pine.Runtime
             }
             return target;
         }
+
+        /// <summary>The feed a request names and whether it is the chart's own; null when this run has no bars of the symbol.</summary>
+        internal static (string Key, bool Own)? FeedKey(PineContext C, string symbol, string timeframe, string currency) =>
+            TryTarget(C, symbol, timeframe, currency, out var target, out _) ? (target.Feed, target.IsOwn(C)) : null;
 
         private static bool HasBars(PineContext C, RequestTarget target)
         {
