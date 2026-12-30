@@ -562,7 +562,7 @@ def get_industries(name="zjw", date=None):
     return pd.DataFrame({"name": codes, "start_date": dt.date(2005, 1, 1)}, index=codes)
 
 
-def info_of(text):
+def info_of(text, date=None):
     b = RUN[0].board
     c = b.find(text)
     kind = {"stock": "stock", "fund": "etf", "index": "index", "future": "futures"}[c.kind]

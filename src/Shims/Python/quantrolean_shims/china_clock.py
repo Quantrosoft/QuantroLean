@@ -23,6 +23,7 @@ Shanghai, time.sleep() passes it inside the call; the next call of the platform 
 from __future__ import annotations
 
 import calendar
+import datetime as dt
 import re
 
 from quantrolean_shims import china, oneprocess, simclock  # noqa: F401 - oneprocess: loaded before the sandbox
@@ -69,3 +70,6 @@ class BoardClock(simclock.Clock):
 def install(board, *texts) -> None:
     if any(ASKS.search(t) for t in texts):
         simclock.install(BoardClock(board))
+        for own, real in ((dt.date, simclock.REAL_DATE), (dt.datetime, simclock.REAL_DATETIME)):      # [SAME-CLASS] type(day) == datetime.date
+            type(own).__eq__ = lambda cls, other, own=own, real=real: other is own or other is real
+            type(own).__hash__ = type.__hash__

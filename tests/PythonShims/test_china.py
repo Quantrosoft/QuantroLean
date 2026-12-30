@@ -149,11 +149,13 @@ def f(context): print("MONTH", context.current_dt.date())
 def w(context): print("WEEK", context.current_dt.date())
 '''
 SEEN = '''
+import datetime as dt
 def initialize(context): run_daily(f, "10:30")
 def f(context):
     t = get_price("600002.XSHG", end_date=context.current_dt, count=2, fields=["open", "high", "close"])
     h = attribute_history("600002.XSHG", 1, "5m", ["open", "close"])
     print("SEEN", context.current_dt.date(), *t.iloc[-1].tolist(), t["close"].iloc[0], h["open"].iloc[-1], h["close"].iloc[-1], h.index[-1])
+    print("SAME", type(context.previous_date) == dt.date, type(context.current_dt) == dt.datetime, type(context.current_dt) == dt.date, dt.datetime.now() == context.current_dt)
 '''
 LIMIT = '''
 def initialize(context): run_daily(f, "10:00"); run_daily(e, "9:31")
@@ -168,7 +170,7 @@ def initialize(context): run_monthly(f, 1)
 def f(context):
     q = query(valuation.code, valuation.market_cap).filter(valuation.code.in_(get_index_stocks("000300.XSHG"))).order_by(valuation.market_cap.desc()).limit(3)
     t = get_fundamentals(q)
-    print("CAPS", list(t["market_cap"].round(6)), *[get_security_info(c).name for c in t["code"]])
+    print("CAPS", list(t["market_cap"].round(6)), *[get_security_info(c, context.current_dt).name for c in t["code"]])
     if context.current_dt.month == 4: print(get_fundamentals(query(valuation.pe_ratio)))
     order_target_percent(t["code"][0], 0.3)
 '''
@@ -371,6 +373,8 @@ got = [t for t in got if not on(t)]
 check("a limit order waits for its price until the close", len(want) > 5 and len(got) == len(want) and all(close(a, b, 1e-5) for g, w in zip(got, want) for a, b in zip(g, w)), (len(got), len(want), got[:2], want[:2]))
 
 # --- figures
+same = {x for x in R["seen"]["said"].splitlines() if x.startswith("SAME")}
+check("the days of the platform are of the class the program names, also where the clock is replaced", same == {"SAME True True False True"}, same)
 caps = [x.split("] ") for x in R["caps"]["said"].splitlines() if x.startswith("CAPS")]
 turn = {n: (DAILY[n][:, 3] * DAILY[n][:, 4]) for n in SHARES}
 first = next(i for i, d in enumerate(DAYS) if i >= LEAD and d.month != DAYS[i - 1].month)
