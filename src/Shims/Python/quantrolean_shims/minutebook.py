@@ -24,6 +24,8 @@ Feed holds a market's bars, Book the money, the units and the orders. A handler 
 sends is filled at the open of the next minute [NEXT-OPEN], and an order that waits is looked for in the minutes between two calls:
 - "touch" (stop, take profit): the price it waits for is on one side of the market when it is sent; filled there, or at the open beyond it;
 - "limit": filled at its price or at a better open; - "trail": a touch whose price follows the best minute before by a share of it.
+- [WAKES-UP] A trail with a price to wake up at (awake) waits until the best price has reached it, and may follow by points instead of a share.
+- [AND-THEN] What an order wants to have done after its fill (then) is done before the next one is looked for.
 - [WORSE-FIRST] Two that could be filled in the same minute: the one that gets less comes first, and one of a group cancels the others.
 Nothing here costs anything: spreads, commissions and swaps are added by who reads the trades. Without short=True nothing is sold that is not
 there, and without credit nothing is bought that the money does not pay for (one per cent more is let through: the price moves until the fill)."""
@@ -74,6 +76,8 @@ class Order:
         self.number, self.name, self.market, self.units, self.kind, self.price = number, name, market, units, kind, price
         self.trail, self.group, self.made, self.up = trail, group, made, True
         self.best = None                # of a trail: the best price so far
+        self.awake = self.points = self.then = None             # [WAKES-UP], [AND-THEN]
+        self.begins = 0                 # a trail sees no minute before this one
         self.status, self.filled_at, self.filled, self.why = "waiting", None, None, ""
 
 
@@ -137,7 +141,13 @@ class Book:
 
     def _hit(self, o: Order, f: Candles, first: int, a: int, z: int) -> tuple:
         """(minute, price) of the first fill of an order in the minutes a to z; those from first on are new since the last call"""
-        if o.kind == "trail":
+        if o.kind == "trail" and o.awake is not None:
+            best = self._best(o, f, first, z)[a - first:-1]
+            if o.units < 0:
+                line = np.where(best >= o.awake, best - (o.points or best * o.trail), -FAR)
+            else:
+                line = np.where(best <= o.awake, best + (o.points or best * o.trail), FAR)
+        elif o.kind == "trail":
             best = self._best(o, f, first, z)[a - first:-1]
             line = np.maximum(best * (1 - o.trail), o.price) if o.units < 0 else np.minimum(best * (1 + o.trail), o.price)
         else:
@@ -153,8 +163,8 @@ class Book:
     def _best(o: Order, f: Candles, a: int, z: int) -> np.ndarray:
         """the best price before each of the minutes a to z, and after the last"""
         if o.units < 0:
-            return np.maximum.accumulate(np.r_[o.best or 0.0, f.h[a:z]])
-        return np.minimum.accumulate(np.r_[o.best or FAR, f.l[a:z]])
+            return np.maximum.accumulate(np.r_[o.best or 0.0, np.where(f.t[a:z] >= o.begins, f.h[a:z], 0.0)])
+        return np.minimum.accumulate(np.r_[o.best or FAR, np.where(f.t[a:z] >= o.begins, f.l[a:z], FAR)])
 
     def reach(self, moment: float) -> None:
         """the orders that wait, up to this moment"""
@@ -174,6 +184,8 @@ class Book:
                 if o.group is not None and o.status == "filled":
                     for other in [x for x in self.waiting if x.group == o.group]:
                         self.cancel(other)
+                if o.then is not None and o.status == "filled":
+                    o.then(o)
                 a = k
             for o in self.waiting:
                 if o.market == market and o.kind == "trail" and first < z:

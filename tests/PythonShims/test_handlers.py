@@ -110,6 +110,54 @@ class Hold:
         elif state.variables["n"] % 10 == 6:
             state.interface.market_order(symbol, "sell", state.interface.account[symbol].available)
 """,
+    # long or short by the mean, every order seen from candles that are over
+    "turning": """
+# @param weight float 0.4 share of the account range=0.1:0.9:0.1
+def initialize(context):
+    g.symbol = "Crypto:BTC/USDT@swap"
+    g.side = 0
+    context.set_universe([g.symbol])
+    context.subscribe(frequency="1h", fields=["open", "close"])
+    context.subscribe(frequency="4h")
+    context.set_warmup(30)
+    context.allow_leverage(max_leverage=1)
+
+def handle_data(context, data):
+    bars = get_history(20, "1h", "close", g.symbol)
+    slow = get_history(3, "4h", ["high", "low"], g.symbol)
+    now = context.current_dt
+    assert bars.index[-1] + pd.Timedelta(hours=1) == now and slow.index[-1] + pd.Timedelta(hours=4) <= now < slow.index[-1] + pd.Timedelta(hours=8)
+    assert data.current(g.symbol, "close") == bars["close"].iloc[-1]
+    side = 1 if bars["close"].iloc[-1] > bars["close"].mean() else -1
+    if side != g.side:
+        order_target_percent(g.symbol, side * context.params.get("weight", 0.9), reason="turn")
+        g.side = side
+        assert get_position(g.symbol).amount * side > 0
+""",
+    # a stop, a goal and a trail that wakes up
+    "protected": """
+def initialize(context):
+    g.symbol = "Crypto:BTC/USDT@swap"
+    context.set_universe([g.symbol])
+    context.subscribe(frequency="1h")
+
+def handle_data(context, data):
+    if not get_position(g.symbol).amount:
+        g.long = not getattr(g, "long", False)
+        order_target_percent(g.symbol, 0.5 if g.long else -0.5, stop_loss_pct=0.01, take_profit_pct=0.02, trailing_stop_pct=0.006, trailing_activation_pct=0.008)
+""",
+    # half of it at the goal, the rest by the stop or the clock
+    "halves": """
+def initialize(context):
+    g.symbol = "Crypto:BTC/USDT@swap"
+    context.set_universe([g.symbol])
+    context.subscribe(frequency="1h")
+
+def handle_data(context, data):
+    if not get_position(g.symbol).amount:
+        price = data.current(g.symbol, "close")
+        order_target(g.symbol, 0.3, protection={"stop_loss_price": price * 0.985, "take_profit_price": price * 1.01, "take_profit_exit_fraction": 0.5}, time_limit_seconds=36000)
+""",
     "nothing": "import pandas\nprint(1)\n"}
 
 
@@ -181,6 +229,66 @@ def expected_guard(x: dict, trail: bool) -> list:
     return out
 
 
+def expected_turning(x: dict) -> list:
+    ends, c = hours(x)
+    out, units, cash, have = [], 0.0, 10000.0, None
+    for i in range(249, len(c)):
+        k = ends[i]
+        side = 1 if c[i] > c[i - 19:i + 1].mean() else -1
+        if k >= len(x["o"]) or units * side > 0:
+            continue
+        px, new = x["o"][k], side * 0.4 * (cash + units * c[i]) / c[i]
+        if have:
+            out.append((have[0], k, abs(units), units * (px - have[1])))
+        cash -= (new - units) * px
+        units, have = new, (k, px)
+    return out
+
+
+def expected_protected(x: dict) -> list:
+    ends, c = hours(x)
+    out, i, cash, side = [], 249, 10000.0, 1
+    while i < len(c) and ends[i] < len(x["o"]):
+        k, px, units = ends[i], x["o"][ends[i]], 0.5 * cash / c[i]
+        stop, goal, awake, best = px * (1 - side * 0.01), px * (1 + side * 0.02), px * (1 + side * 0.008), px
+        found, against, ahead = [], x["l"] if side > 0 else x["h"], x["h"] if side > 0 else x["l"]
+        while k < len(x["o"]) and not found:
+            for line in [stop] + ([best * (1 - side * 0.006)] if (best - awake) * side >= 0 else []):
+                if (against[k] - line) * side <= 0:
+                    found.append(min(line * side, x["o"][k] * side) * side)
+            if (ahead[k] - goal) * side >= 0:
+                found.append(max(goal * side, x["o"][k] * side) * side)
+            best, k = max(best * side, ahead[k] * side) * side, k + 1
+        if not found:
+            break
+        got = min(f * side for f in found) * side
+        out.append((ends[i], k - 1, units, side * units * (got - px)))
+        cash += out[-1][3]
+        i, side = int(np.searchsorted(ends, k - 1, "right")), -side
+    return out
+
+
+def expected_halves(x: dict) -> list:
+    ends, c = hours(x)
+    out, i = [], 249
+    while i < len(c) and ends[i] < len(x["o"]):
+        a, px, left, late = ends[i], x["o"][ends[i]], 0.3, ends[i] + 600
+        k, stop, goal = a, c[i] * 0.985, c[i] * 1.01
+        while left and k < min(late, len(x["o"])):
+            if x["l"][k] <= stop:
+                out.append((a, k, left, left * (min(stop, x["o"][k]) - px)))
+                left = 0.0
+            elif goal and x["h"][k] >= goal:
+                out.append((a, k, 0.15, 0.15 * (max(goal, x["o"][k]) - px)))
+                left, goal = 0.15, None
+                continue
+            k += 1
+        if left and k < len(x["o"]):
+            out.append((a, k, left, left * (x["o"][k] - px)))
+        i = int(np.searchsorted(ends, k, "left" if left else "right"))
+    return out
+
+
 def same(r: dict, x: dict, want: list, least: int) -> bool:
     got = r.get("trade_list") or []
     return least <= len(want) == len(got) and all(int(g[0]) == x["time"][a] and int(g[1]) == x["time"][z] and abs(g[2] - u) < 1e-6 and abs(g[5] - p) < 1e-3 for g, (a, z, u, p) in zip(got, want))
@@ -202,7 +310,8 @@ def main():
 
     first = {n: (r.get("results") or [{}])[0] for n, r in q.items()}
     for name, want, least in (("cross", expected_cross(x, lambda money, px: 1000 / px), 20), ("barrier", expected_guard(x, False), 40), ("trail", expected_guard(x, True), 10),
-                              ("blankly", expected_cross(x, lambda money, px: int(money / px * 1e6 + 1e-9) / 1e6), 20)):
+                              ("blankly", expected_cross(x, lambda money, px: int(money / px * 1e6 + 1e-9) / 1e6), 20),
+                              ("turning", expected_turning(x), 40), ("protected", expected_protected(x), 40), ("halves", expected_halves(x), 60)):
         r = first[name]
         check(name, same(r, x, want, least) and not r.get("stumbles"), len(want), want[:2], str(q[name])[:900])
     check("names without bars", first["barrier"].get("symbols") == {"BTCUSDT": "BTCUSD"}, first["barrier"].get("symbols"))

@@ -753,6 +753,9 @@ Bots of Trality (`@schedule` handlers, `order_market_value`, `query_open_positio
 `minutebook.py` fills its orders on minutes: a market order at the open of the next minute [NEXT-OPEN], a stop or trailing stop before a target where one minute reached both
 [WORSE-FIRST], and the first of two orders that cancel each other ends the other. The bot runs on its own symbols first and then, if it treats every symbol by itself, on each market
 alone [OWN-THEN-ALONE]; an error in a handler ends that call, not the bot [STUMBLES]. Test: `tests/PythonShims/test_handlers.py`.
+Strategies for QuantDinger's Strategy API V2 (`context.set_universe`, `handle_data`, `order_target_percent`) run in the same worker with `quantdinger_names.py`: every timeframe ends
+with its last closed candle [CLOSED-CANDLES], parameters come from the `# @param` lines [PARAMETERS], and stops, targets, trails that wake up, partial exits and time limits given with
+an order wait on the minutes from its fill on [PROTECTION]. The account may be short; pools, factors and company figures are not there [NOT-HERE].
 
 The investing algorithm framework has `investing_names.py`, run by `run_investing_framework.py`: a strategy with its data sources, schedule,
 position sizes, stops, targets, scaling rules and cooldowns, in every form its versions gave it (`run_strategy`, `generate_signals`,

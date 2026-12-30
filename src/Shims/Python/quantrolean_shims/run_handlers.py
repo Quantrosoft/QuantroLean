@@ -18,17 +18,19 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""Corpus worker: one bot of Trality or a program on blankly, whose functions are called at the close of every candle.
+"""Corpus worker: one bot of Trality, a program on blankly or a strategy for QuantDinger, whose functions are called at the close of every candle.
 
     python run_handlers.py --file <bot.py> --run-dir <folder> [--bars <folder>] [--markets BTCUSD,ETHUSD,...] [--start 2018-02-01] [--end 2024-12-01]
                            [--time-limit 300] [--money 10000] [--trades [--gaining]] [--equity] [--modules <folder>] [--libs <folder>]
 
-minutebook.py fills the orders, trality_names.py and blankly_names.py hold the words; which of them a file needs is read off its text.
+minutebook.py fills the orders, trality_names.py, blankly_names.py and quantdinger_names.py hold the words; which of them a file needs is read off its text.
 - [OWN-THEN-ALONE] The first run gives the bot its own symbols as far as there are bars of them ("mode": "own"; names without bars are left out
   of a list, or stand for the markets of --markets in their order where none has any). A bot that treats every symbol by itself then runs
   on each market of --markets alone ("alone").
 - [NOBODY-CALLS] A file that only defines init() and price_event() for another one, or ends before it hands them over, is run with them on one
   market at a time, every hour.
+- [IN-ITS-ORDER] QuantDinger: at the close of a candle handle_data, then after_trading_end, before_trading_start and the planned functions of the next
+  one, or on_rebalance where nothing else is there; every order is filled at the open that follows, and its account may be short.
 - [STUMBLES] An error in a handler ends that call, not the bot, as on the platforms; after 200 in a row, or when none went well, it is over.
 
 result.json: status ok | error | no_strategy; results: one entry per run: trades, orders, net and equity_dd for units of the size the bot
@@ -76,7 +78,7 @@ os.makedirs(RUN_DIR, exist_ok=True)
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import blankly_names, lean, minutebook, oneprocess, run_fmz, sandbox, simclock, trality_names  # noqa: E402
+from quantrolean_shims import blankly_names, lean, minutebook, oneprocess, quantdinger_names, run_fmz, sandbox, simclock, trality_names  # noqa: E402
 from quantrolean_shims.bars import BarSource, default_folder, market_name  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.runner_common import (add_libs, add_repo_modules, flush_equity, install_missing_finder, preload, repo_modules, repo_sources, seed_draws, source_spec,  # noqa: E402
@@ -84,6 +86,7 @@ from quantrolean_shims.runner_common import (add_libs, add_repo_modules, flush_e
 
 TRALITY = re.compile(r"^\s*@schedule\s*\(", re.M)
 BLANKLY = re.compile(r"^\s*(?:import|from)\s+blankly\b", re.M)
+QUANTDINGER = re.compile(r"^\s+context\.set_universe\s*\(", re.M)
 LEAD = 250          # candles before the first call
 WALL = time.time
 
@@ -145,9 +148,12 @@ class Run:
     def __init__(self, text, clock, source, names, until):
         self.text, self.clock, self.names, self.until, self.kept = text, clock, names, until, {}
         self.source, self.stumbles, self.calls, self.first_error = source, 0, 0, None
-        self.book = minutebook.Book(self.feed, ARGS.money)
         self.trality = bool(TRALITY.search(text))
-        self.platform = trality_names.Platform(self.book, names.of) if self.trality else blankly_names.Platform(self.book, self.feed, names.of)
+        self.dinger = not self.trality and not BLANKLY.search(text)
+        self.book = minutebook.Book(self.feed, ARGS.money, short=self.dinger, credit=self.dinger)
+        self.platform = (trality_names.Platform(self.book, names.of) if self.trality
+                         else quantdinger_names.Platform(self.book, self.feed, lambda s: names.of(quantdinger_names.market_words(s)), text) if self.dinger
+                         else blankly_names.Platform(self.book, self.feed, names.of))
         self.asks_alone = self.together = False
 
     def feed(self, market) -> minutebook.Feed:
@@ -159,7 +165,7 @@ class Run:
 
     def load(self):
         seed_draws()
-        if self.trality:
+        if self.trality or self.dinger:
             for k, v in self.platform.names().items():
                 setattr(builtins, k, v)
         else:
@@ -171,7 +177,7 @@ class Run:
         try:
             spec.loader.exec_module(mod)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - what it has handed over by then counts
-            if self.trality and not self.platform.plans:
+            if self.dinger or self.trality and not self.platform.plans:
                 raise
             self.first_error, self.ended = describe(e), e
         finally:
@@ -181,6 +187,8 @@ class Run:
     def steps(self, mod) -> list:
         """[(seconds, markets, what to call with the moment)]"""
         out = []
+        if self.dinger:
+            return self.candle_by_candle(mod)
         if self.trality:
             state = trality_names.State()
             if callable(getattr(mod, "initialize", None)):
@@ -205,6 +213,33 @@ class Run:
             if given:
                 out.append((s, [self.names.to[n] for n in given], self.event(kind, fn, given if kind == "arbitrage" else given[0], s, init, state)))
         return out
+
+    def candle_by_candle(self, mod) -> list:
+        """[IN-ITS-ORDER]"""
+        p, words = self.platform, {}
+        for name in ("initialize", "handle_data", "after_trading_end", "before_trading_start", "on_rebalance"):
+            fn = getattr(mod, name, None)
+            if callable(fn):
+                words[name] = fn
+        if "initialize" not in words:
+            return []
+        words["initialize"](p.context)
+        if p.schedule or "handle_data" in words:
+            words.pop("on_rebalance", None)
+        if not p.schedule and not words.keys() - {"initialize"}:
+            return []
+        p.universe = p.universe or ["BTC/USDT"]
+        p.driving = min(p.frequencies or [86400])
+        given = self.names.give([quantdinger_names.market_words(s) for s in p.universe])
+        p.universe = [s for s in p.universe if quantdinger_names.market_words(s) in given]
+        self.asks_alone = len(p.universe) == 1
+        several = {fn: len(inspect.signature(fn).parameters) > 1 for fn in [*words.values(), *(x[3] for x in p.schedule)]}
+
+        def call(moment):
+            p.over_time()
+            for fn in [*(words[n] for n in words if n != "initialize"), *p.due()]:
+                fn(p.context, p.context.data) if several[fn] else fn(p.context)
+        return [(p.driving, [self.names.to[n] for n in given], call)] if given else []
 
     def alone_in_file(self, mod) -> list:
         """[NOBODY-CALLS]"""
@@ -309,7 +344,7 @@ def main():
     utf8_output()
     os.environ["TEMP"] = os.environ["TMP"] = RUN_DIR
     text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
-    if not TRALITY.search(text) and not BLANKLY.search(text):
+    if not any(x.search(text) for x in (TRALITY, BLANKLY, QUANTDINGER)):
         return finish(out | {"status": "no_strategy"})
     ARGS.file, steps = use_readable(ARGS.file, RUN_DIR)
     if steps:
