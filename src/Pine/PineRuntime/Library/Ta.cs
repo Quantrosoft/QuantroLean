@@ -917,21 +917,23 @@ namespace QuantroLean.Pine.Runtime
         private static int RankRemovePosition(List<double> ranks, double value) =>
             double.IsNaN(value) ? ranks.FindIndex(double.IsNaN) : ranks.FindLastIndex(v => G.Eq(v, value));
 
+        /// <summary>A percentage outside 0..100 stops the script on the bar of the call, also before the window is full (measured on
+        /// TradingView, Tealstreet/tealscript-oracle, v6: -1 and 101 in the four percentile functions, an infinite one).</summary>
         private static void CheckPercentage(string function, double percentage)
         {
-            if (!(percentage >= 0 && percentage <= 100))
-                throw new PineRuntimeException($"In '{function}()' function. The 'percentage' argument must be between 0 and 100, it is {percentage.ToString(CultureInfo.InvariantCulture)}.");
+            if (percentage < 0 || percentage > 100)
+                throw new PineRuntimeException($"Invalid value of the 'percentage' argument ({percentage.ToString(CultureInfo.InvariantCulture)}) in the '{function}' function. It must be in the range [0..100].");
         }
 
         /// <summary>ta.percentile_nearest_rank: rank ceil(percentage * length / 100) of the window, clamped to 1..length;
         /// an na percentage counts as 0 (rank 1, na included).</summary>
         public static double ta_percentile_nearest_rank(PineContext C, CallState cs, double source, double length, double percentage)
         {
+            CheckPercentage("percentile_nearest_rank", percentage);
             if (PercentileRanks(C, cs, "ta.percentile_nearest_rank", source, length) is not { } ranks)
                 return double.NaN;
             if (double.IsNaN(percentage))
                 percentage = 0;
-            CheckPercentage("ta.percentile_nearest_rank", percentage);
             int n = ranks.Count;
             int rank = Math.Max(1, Math.Min((int)Math.Ceiling(percentage * n / 100), n));
             return ranks[rank - 1];
@@ -942,11 +944,11 @@ namespace QuantroLean.Pine.Runtime
         /// ranks around it; an na neighbour makes it na even at f = 0; an na percentage is na.</summary>
         public static double ta_percentile_linear_interpolation(PineContext C, CallState cs, double source, double length, double percentage)
         {
+            CheckPercentage("percentile_linear_interpolation", percentage);
             if (PercentileRanks(C, cs, "ta.percentile_linear_interpolation", source, length) is not { } ranks)
                 return double.NaN;
             if (double.IsNaN(percentage))
                 return double.NaN;
-            CheckPercentage("ta.percentile_linear_interpolation", percentage);
             int n = ranks.Count;
             double pos = n * percentage / 100.0 + 0.5;
             double nearest = Math.Round(pos);
@@ -1673,8 +1675,10 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineArray<double> ta_pivot_point_levels(PineContext C, CallState cs, string type, bool anchor, bool developing = false)
         {
+            if (type is not ("Traditional" or "Fibonacci" or "Woodie" or "Classic" or "DM" or "Camarilla"))
+                throw new PineRuntimeException($"Invalid argument '{type}' for 'type' in the 'ta.pivot_point_levels' function. Possible values: ['Camarilla', 'Traditional', 'DM', 'Classic', 'Fibonacci', 'Woodie']");
             if (developing && type == "Woodie")
-                throw new PineRuntimeException("ta.pivot_point_levels(): the \"Woodie\" type cannot be developing.");
+                throw new PineRuntimeException("The `developing` parameter of the `ta.pivot_point_levels()` cannot be `true` when `type` is \"Woodie\".");
             var s = cs.Get<PivotState>();
             if (s.Bar != C.Bar)
             {

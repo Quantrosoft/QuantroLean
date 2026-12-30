@@ -23,6 +23,7 @@ SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace QuantroLean.Pine.Runtime
@@ -586,10 +587,14 @@ namespace QuantroLean.Pine.Runtime
         public static double time(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!,
             double bars_back = 0, double timeframe_bars_back = 0)
         {
-            CheckBarsBack("time", bars_back, timeframe_bars_back);
-            if (!InSession(C, session, timezone))
-                return double.NaN;
+            int bar = OffsetBar(C, "time", bars_back, timeframe_bars_back);
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
+            if (bars_back <= -1)
+                return FutureBar(C, "time", tf, session, bars_back);
+            if (bar < 0 || !InSession(C, session, timezone, bar))
+                return double.NaN;
+            if (bar != C.Bar)
+                return tf.Seconds <= C.Timeframe.Seconds ? C.Bars.Time[bar] : PeriodOpen(C, tf, bar);
             if (tf.Seconds <= C.Timeframe.Seconds)
                 return C.time;
             var s = cs.Get<PeriodState>();
@@ -597,12 +602,62 @@ namespace QuantroLean.Pine.Runtime
             return s.Open;
         }
 
-        // bars_back / timeframe_bars_back (reference manual, v5 and v6) shift the result by bars of the chart or of the
-        // timeframe, also into the future; TradingView's values for those, past the last bar included, are not measured yet.
-        static void CheckBarsBack(string fn, double bars_back, double timeframe_bars_back)
+        /// <summary>The bar time() and time_close() are evaluated on: `bars_back` chart bars before the current one, -1 when the
+        /// chart has none there (the result is na). Measured by PyneSys on TradingView (PyneCore lib/__init__.py: time(tf, n) is
+        /// time(tf) on the bar n bars back, across weekends and missing bars) and in Tealstreet/tealscript-oracle ("time offset":
+        /// 5000 back, na on the first 5000 bars; outside -500..5000 the script stops). `timeframe_bars_back`, which counts bars
+        /// of the timeframe, is refused.</summary>
+        static int OffsetBar(PineContext C, string fn, double bars_back, double timeframe_bars_back)
         {
-            if (bars_back != 0 || timeframe_bars_back != 0)
-                throw new PineNotSupportedException($"{fn}(bars_back=..., timeframe_bars_back=...) (TradingView's values are not measured yet)");
+            if (bars_back == 0 && timeframe_bars_back == 0)
+                return C.Bar;
+            if (timeframe_bars_back != 0)
+                throw new PineNotSupportedException($"{fn}(timeframe_bars_back=...) (not implemented)");
+            if (double.IsNaN(bars_back))
+                throw new PineNotSupportedException($"{fn}(bars_back=na) (TradingView's value is not measured yet)");
+            double back = Math.Truncate(bars_back);
+            if (back < -500 || back > 5000)
+                throw new PineRuntimeException($"Invalid value of the 'bars_back' argument ({back.ToString("0", CultureInfo.InvariantCulture)}) in the '{fn}' function. It must be in the range [-500..5000].");
+            return C.Bar - (int)back;
+        }
+
+        /// <summary>The open (or, for time_close, the close) of a bar that has not come yet: on a symbol trading around the clock
+        /// the current bar's time plus whole bars (measured, "time offset -500"). Where a session ends the bars, TradingView walks
+        /// the symbol's schedule (PyneCore `_chart_bar_open`): refused, as is another timeframe or a session.</summary>
+        static double FutureBar(PineContext C, string fn, PineTimeframe tf, string session, double bars_back)
+        {
+            if (!C.Timeframe.IsIntraday || tf.Seconds != C.Timeframe.Seconds || !string.IsNullOrEmpty(session) || !AroundTheClock(C))
+                throw new PineNotSupportedException($"{fn}(bars_back=...) of a future bar on another timeframe than the chart's, in a session or on a symbol that does not trade around the clock");
+            double now = fn == "time" ? C.time : C.time_close;
+            return now - Math.Truncate(bars_back) * C.Timeframe.Seconds * 1000;
+        }
+
+        private static bool AroundTheClock(PineContext C) =>
+            SessionRuns(C.Symbol.SessionHours) is [var all] && all.Start == all.End && all.Days == AllSessionDays;
+
+        /// <summary>The open of the timeframe's period a bar is in: the first bar of the run in that period.</summary>
+        private static double PeriodOpen(PineContext C, PineTimeframe tf, int bar)
+        {
+            long key = PineCalendar.PeriodKey(C, C.Bars.Time[bar], tf);
+            int from = 0, to = bar;
+            while (from < to)
+            {
+                int mid = (from + to) / 2;
+                if (PineCalendar.PeriodKey(C, C.Bars.Time[mid], tf) < key)
+                    from = mid + 1;
+                else
+                    to = mid;
+            }
+            return C.Bars.Time[from];
+        }
+
+        /// <summary>The close a bar of the timeframe that opens at the given time has.</summary>
+        private static double PeriodClose(PineContext C, PineTimeframe tf, double open)
+        {
+            var probe = new PineContext(C.Zone) { Bars = PineBars.Create(1), Timeframe = tf, Symbol = C.Symbol, Version = C.Version };
+            probe.Bars.Add((long)open, 0, 0, 0, 0, 0, 0);
+            PineCalendar.FillTimeClose(probe);
+            return probe.Bars.TimeClose[0];
         }
 
         /// <summary>time_close(timeframe, session, timezone): the close time of that period: the chart bar's close time
@@ -610,21 +665,20 @@ namespace QuantroLean.Pine.Runtime
         public static double time_close(PineContext C, CallState cs, string timeframe, string session = null!, string timezone = null!,
             double bars_back = 0, double timeframe_bars_back = 0)
         {
-            CheckBarsBack("time_close", bars_back, timeframe_bars_back);
-            if (!InSession(C, session, timezone))
-                return double.NaN;
+            int bar = OffsetBar(C, "time_close", bars_back, timeframe_bars_back);
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
+            if (bars_back <= -1)
+                return FutureBar(C, "time_close", tf, session, bars_back);
+            if (bar < 0 || !InSession(C, session, timezone, bar))
+                return double.NaN;
+            if (bar != C.Bar)
+                return tf.Seconds <= C.Timeframe.Seconds ? C.Bars.TimeClose[bar] : PeriodClose(C, tf, PeriodOpen(C, tf, bar));
             if (tf.Seconds <= C.Timeframe.Seconds)
                 return C.time_close;
             var s = cs.Get<PeriodState>();
             Advance(C, s, tf);
             if (double.IsNaN(s.Close))
-            {
-                var probe = new PineContext(C.Zone) { Bars = PineBars.Create(1), Timeframe = tf, Symbol = C.Symbol, Version = C.Version };
-                probe.Bars.Add((long)s.Open, 0, 0, 0, 0, 0, 0);
-                PineCalendar.FillTimeClose(probe);
-                s.Close = probe.Bars.TimeClose[0];
-            }
+                s.Close = PeriodClose(C, tf, s.Open);
             return s.Close;
         }
 
@@ -705,7 +759,7 @@ namespace QuantroLean.Pine.Runtime
         ///   its last minute falls on (a run ending at 00:00 is its opening day's). A bar is in the session when its
         ///   open lies in a run, [open, close).
         /// </summary>
-        private static bool InSession(PineContext C, string session, string timezone)
+        private static bool InSession(PineContext C, string session, string timezone, int bar)
         {
             string spec = (session ?? "").Trim();
             if (spec.Length == 0 || !char.IsAsciiDigit(spec[0]))
@@ -718,14 +772,14 @@ namespace QuantroLean.Pine.Runtime
                 {
                     // A symbol trading around the clock every day is in session in any time zone.
                     if (!string.IsNullOrEmpty(timezone) && !ZoneOf(C, timezone).HasSameRules(C.Zone)
-                        && !(SessionRuns(C.Symbol.SessionHours) is [var all] && all.Start == all.End && all.Days == AllSessionDays))
+                        && !AroundTheClock(C))
                         throw new PineNotSupportedException($"the symbol's own session read in the time zone \"{timezone}\" (the bars file does not carry the symbol's weekly hours)");
                     return true;
                 }
             }
             var runs = SessionRuns(spec);
             var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
-            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(C.Bars.Time[C.Bar]), zone);
+            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UnixEpoch.AddMilliseconds(C.Bars.Time[bar]), zone);
             int minute = local.Hour * 60 + local.Minute;
             int dow = (int)local.DayOfWeek + 1, next = dow % 7 + 1;
             foreach (var r in runs)

@@ -396,7 +396,8 @@ TradingView's v6 table disagree; not measured); `includes`/`indexof`/`lastindexo
 reference multiplies by 100, the v5 reference does not; PyneCore multiplies), `na` for a zero basis. The casts `int()`,
 `float()`, `bool()` and `string()` take the types of the v6 reference (`int(true)` and `string(42)` are TradingView's
 CE10123, as the pine-tools regression tests probed on TradingView record); a field declared twice in a `type` is
-CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)`, an argument of
+CE10186. An `na` literal whose type nothing determines (`matrix.trace(na)`, `array.from(na, na)` outside a place that
+asks for numbers (`array.standardize(array.from(na, na, na))` has three `na` elements, measured), an argument of
 `str.format`), a field given twice to `new()`, a `str.match` pattern .NET cannot parse and a time outside the years 1
 to 9999 are refused (not measured). An argument given twice (by position and by name, or twice by name) with two
 different values is refused as well, except in a v5 `strategy()` given an argument twice by name: it takes the last
@@ -417,7 +418,10 @@ names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year
 (`PineRuntime/Library/DateString.cs`). The na string is `""`, as PyneSys measured on TradingView (PyneCore
 `types/na.py`, `lib/string.py`): `na("")` is true, `na == ""`, and the `str.*` functions read an na argument as `""`
 (`str.contains("abc", na)` is true); `str.substring`, `str.replace`, `str.split` with an empty separator and
-`str.format_time(na)` follow the cases measured there. The session strings of `time()` and `time_close()` follow the
+`str.format_time(na)` follow the cases measured there. `time(tf, bars_back)` and `time_close(tf, bars_back)` are their value on the chart bar that many bars back, `na` while the
+chart has none there (measured by PyneSys across weekends and missing bars, PyneCore `lib/__init__.py`, and in
+Tealstreet/tealscript-oracle 5000 bars back); a future bar (`bars_back` from -500 to -1) is computed on the chart's own
+intraday timeframe of a symbol that trades around the clock and refused elsewhere, as is `timeframe_bars_back`. The session strings of `time()` and `time_close()` follow the
 reference manual and PyneSys's measurements (PyneCore `lib/__init__.py`, `_parse_session_string` and
 `_session_occurrences_opening_on`): sections joined by `|`, each `range[,range...][:days]`; a lone range runs every
 day, a section without days on the weekdays no other section names; endpoints are minute counts modulo a day; a run
@@ -677,6 +681,22 @@ Each window's chosen set becomes a file (`IWfoConfigWriter`, `PineWfoHost.Config
 TdsCommons `OosTrialLedger`): every evaluated set and the stitched test path are rows of the script's ledger, and
 `wfo_summary.json` gets `overfit` from TdsCommons CoFu (trials, Sharpe variance, expected maximum Sharpe, probabilistic
 and Deflated Sharpe ratio, minimum track record length; the probability of backtest overfitting is not computed).
+
+Runtime errors: where TradingView stops a script, the run stops on the same bar with TradingView's text. Read off the
+scripts of Tealstreet/tealscript-oracle that ended in one, and checked case by case by `tests/PineRuntime.GateTest`
+(`Stops.cs`): a history offset below 0 or above 10,000 (a fraction is cut first; v5 and v6), an x coordinate of a drawing
+more than 500 bars after the chart's last bar or more than 10,000 bars before the current one (`xloc.bar_index`), a
+percentile's percentage outside 0 to 100 (from the first bar on, also while the window fills), a negative table size,
+label size or `str.repeat` count, a table cell outside the table, merged cells from the lower right corner, an unclosed
+placeholder of `str.format`, a number format for a collection, a negative array index up to v5, `array.covariance` of
+arrays of different sizes, an unknown type of `ta.pivot_point_levels`, a map of more than 50,000 pairs, `bars_back`
+outside -500 to 5000, and a change of an array the script got with the history operator (`a[1]`; a copy can be changed).
+
+The history of a collection or an object: `x[1]` gives the state it had on that bar ("previous committed states", user
+manual, FAQ, data structures). A variable that got another array, matrix, map or object on the next bar (declared without
+`var`, or assigned anew) still has that state; one that kept it (`var a = array.new<float>()`) may have changed it since,
+and reading `a[1]` there is refused, except for an array nothing has ever changed and for `na(a[1])`. A drawing's history
+is the drawing itself, as published scripts use it (`(line[1]).delete()`).
 
 ## Verification
 

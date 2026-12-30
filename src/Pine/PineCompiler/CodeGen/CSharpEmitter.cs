@@ -1218,18 +1218,25 @@ namespace QuantroLean.Pine.CodeGen
             return new Code("default", type);
         }
 
+        /// <summary>The calls array.from(na, ...) whose place asks for an array of numbers.</summary>
+        private readonly HashSet<CallExpression> _naArrays = new HashSet<CallExpression>();
+
+        /// <summary>The history expression na() is asked about.</summary>
+        private Expression? _onlyId;
+
         private Code History(HistoryExpression h, ExpressionInfo? info, Body b)
         {
             var type = info?.Type ?? PineType.Any;
+            string get = ReferenceEquals(_onlyId, h) ? "Id" : "Get";
             string offset = Num(EmitExpr(h.Offset, b));
             var target = b.Table[h.Target];
             if (h.Target is NameExpression && target?.Target is VariableSymbol symbol)
             {
                 var v = Lookup(symbol, b);
                 if (v?.HistorySeries is not null)
-                    return new Code($"{v.HistorySeries}.Get({offset})", symbol.Type);
+                    return new Code($"{v.HistorySeries}.{get}({offset})", symbol.Type);
                 if (v is not null && v.IsSeries)
-                    return new Code($"{v.Access}.Get({offset})", symbol.Type);
+                    return new Code($"{v.Access}.{get}({offset})", symbol.Type);
                 Unsupported(h, $"the history of '{symbol.Name}'");
                 return new Code("default", type);
             }
@@ -1581,6 +1588,11 @@ namespace QuantroLean.Pine.CodeGen
         private Code Builtin(CallExpression call, CatalogFunction f, List<(string? Name, Expression Value)> args, PineType type, Body b)
         {
             string name = f.Name.Replace('.', '_');
+            if (_naArrays.Contains(call))
+                type = PineType.ArrayOf(PineType.Float);
+            // na(x[1]) asks only whether there was a value, not for its state on that bar (Series.Earlier).
+            if (f.Name == "na" && args is [var (_, tested)] && tested is HistoryExpression)
+                _onlyId = tested;
             // v4 rsi(x, y): the overload with a float y is a different function (see P.v4_rsi_ratio)
             if (f.Name == "v4.rsi" && f.Parameters[1].Type.Type.Kind == TypeKind.Float)
                 name = "v4_rsi_ratio";
@@ -1654,6 +1666,14 @@ namespace QuantroLean.Pine.CodeGen
                     Unsupported(call, $"'{f.Name}' given the argument 'expression' twice (which one TradingView requests is not measured)");
                     return new Code("default", type);
                 }
+                // array.from(na, na, na) where a numeric array is asked for is an array of floats: array.standardize() of it has
+                // three na elements (measured on TradingView, Tealstreet/tealscript-oracle, v6).
+                if (value is CallExpression { Arguments.Count: > 0 } from && b.Table[from]?.Target is CatalogFunction { Name: "array.from" }
+                    && from.Arguments.All(a => b.Table[a.Value]?.Type is { Kind: TypeKind.Na })
+                    && parameters[index].Type.Type is { Kind: TypeKind.Array } wanted
+                    && (wanted.Arguments[0].Kind == TypeKind.Float
+                        || wanted.Arguments[0].Kind == TypeKind.Union && wanted.Arguments[0].Arguments.All(t => t.Kind is TypeKind.Int or TypeKind.Float)))
+                    _naArrays.Add(from);
                 // A requested expression runs in the requested context: it becomes a lambda (a method of the script
                 // when it is evaluated apart).
                 Code code = site is not null && parameters[index].Name == "expression"

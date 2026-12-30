@@ -251,6 +251,8 @@ namespace QuantroLean.Pine.Runtime
                 c.UseBars(chart.Last(chart.Count - skipped));
             }
             int i = 0;
+            var outer = PineContext.Current;
+            PineContext.Current = c;
             try
             {
                 for (i = 0; i < c.Bars.Count; i++)
@@ -271,6 +273,10 @@ namespace QuantroLean.Pine.Runtime
             catch (PineRuntimeException e)
             {
                 throw new PineRunException(i, e);
+            }
+            finally
+            {
+                PineContext.Current = outer;
             }
             if (skipped > 0)
             {

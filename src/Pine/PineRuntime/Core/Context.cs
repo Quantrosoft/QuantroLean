@@ -55,6 +55,9 @@ namespace QuantroLean.Pine.Runtime
         public PineDeclaration Declaration { get; set; } = new PineDeclaration();
         /// <summary>The chart's context for a request.security() context, else this context itself.</summary>
         public PineContext Chart { get; set; }
+
+        /// <summary>The context whose bars run on this thread (PineRunner.Execute); null outside a run.</summary>
+        [ThreadStatic] internal static PineContext? Current;
         /// <summary>The run's bars besides the chart's (other timeframes, other symbols); null = the chart's only.</summary>
         public PineFeeds? Feeds { get; set; }
         /// <summary>On the chart's context: the feeds the run's requested contexts read.</summary>
@@ -123,16 +126,15 @@ namespace QuantroLean.Pine.Runtime
 
         // --- the bar store -------------------------------------------------------------------------------------
 
-        // An na offset is 0 (see Series.Get).
         private double At(double[] a, double offset)
         {
-            int i = Bar - (double.IsNaN(offset) ? 0 : (int)offset);
+            int i = Bar - PineHistory.Offset(offset);
             return i < 0 || i >= Bars.Count || i > Bar ? double.NaN : a[i];
         }
 
         private double AtTime(long[] a, double offset)
         {
-            int i = Bar - (double.IsNaN(offset) ? 0 : (int)offset);
+            int i = Bar - PineHistory.Offset(offset);
             return i < 0 || i >= Bars.Count || i > Bar ? double.NaN : a[i];
         }
 

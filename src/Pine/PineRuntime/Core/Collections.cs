@@ -43,6 +43,26 @@ namespace QuantroLean.Pine.Runtime
             if (count > MaxCollectionElements)
                 throw new PineRuntimeException($"{what} would hold {count} elements; a collection can hold at most {MaxCollectionElements}.");
         }
+
+        /// <summary>Stops the script when a map would hold more pairs than the limit: a pair counts as two elements (measured on
+        /// TradingView, Tealstreet/tealscript-oracle, v6).</summary>
+        internal static void Pairs(long count)
+        {
+            if (count > MaxCollectionElements / 2)
+                throw new PineRuntimeException($"A map cannot have more than {MaxCollectionElements / 2} key-value pairs. The current size is {count}.");
+        }
+    }
+
+    /// <summary>What the history of a variable (<see cref="Series{T}.Get"/>) needs of an array of any type.</summary>
+    internal interface IPineArray
+    {
+        /// <summary>Whether the elements or the size changed since the array was made.</summary>
+        bool Changed { get; }
+
+        /// <summary>The script got the array with the history operator: from now on a change of it, also through a slice, stops
+        /// the script (measured on TradingView, Tealstreet/tealscript-oracle, "Collection08 historical slice set", v6; a slice
+        /// of its copy can be changed).</summary>
+        void Retrieved();
     }
 
     /// <summary>A Pine array: a reference to a resizable list (na = null). The result of array.slice is a view of its
@@ -59,8 +79,13 @@ namespace QuantroLean.Pine.Runtime
     /// source that ends before the range in a v1 to v5 script (the v5 manual describes that error, the v6 table an empty
     /// slice; which one v5 has is not measured), and a slice that inserts or removes elements while its source holds
     /// fewer elements than its range.</summary>
-    public sealed class PineArray<T> : IEnumerable<T>
+    public sealed class PineArray<T> : IEnumerable<T>, IPineArray
     {
+        private bool _historical;
+
+        bool IPineArray.Changed => Writes > 0 || _source is not null;
+        void IPineArray.Retrieved() => _historical = true;
+
         private readonly List<T> _items;
         private PineArray<T>? _source;
         private int _from, _to, _shown, _sourceWrites, _version;
@@ -130,6 +155,8 @@ namespace QuantroLean.Pine.Runtime
         /// its elements, and the range widens or narrows by the change of its size).</summary>
         internal void Wrote()
         {
+            if (_historical)
+                throw new PineRuntimeException("Cannot modify the elements of a historical array or any slices of that array. Instead of modifying an array referenced by an ID retrieved with the `[]` operator, create a shallow copy of the array with `array.copy()`, then modify the copy or a slice of that copy.");
             PineLimits.Elements(_items.Count, "An array");
             Writes++;
             if (_source is null)

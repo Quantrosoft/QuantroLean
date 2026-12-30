@@ -542,6 +542,9 @@ namespace QuantroLean.Pine.Runtime
         /// separator is "" (PyneCore lib/string.py).</summary>
         public static string str_repeat(string? source, double repeat, string? separator = "")
         {
+            // Measured on TradingView, Tealstreet/tealscript-oracle, v6 ("V3-BOUNDS-06").
+            if (repeat <= -1)
+                throw new PineRuntimeException($"Invalid value of the 'repeat' parameter '{((int)repeat).ToString(CultureInfo.InvariantCulture)}' in the 'str.repeat' function. It must be >= 0.");
             if (source is null || double.IsNaN(repeat) || repeat < 1)
                 return "";
             return string.Join(separator ?? "", Enumerable.Repeat(source, (int)repeat));
@@ -593,7 +596,8 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>str.format(): the placeholders {N}, {N,number}, {N,number,pattern|integer|percent|currency} and
         /// {N,date|time,pattern}; '' is a quote, text in quotes is literal (Java MessageFormat's syntax, as the
-        /// reference describes).</summary>
+        /// reference describes). A placeholder that is not closed stops the script, and so does a number format for something
+        /// that is not a number (measured on TradingView, Tealstreet/tealscript-oracle, v6, log.*() too).</summary>
         public static string str_format(PineContext C, string? formatString, params object?[] args)
         {
             // An na pattern is the na string "" (PyneCore lib/string.py, measured on TradingView: the Technical Ratings
@@ -622,10 +626,7 @@ namespace QuantroLean.Pine.Runtime
                 {
                     int close = formatString.IndexOf('}', i);
                     if (close < 0)
-                    {
-                        sb.Append(formatString, i, formatString.Length - i);
-                        break;
-                    }
+                        throw new PineRuntimeException("Unmatched braces in the pattern.");
                     // The style stays as written: MessageFormat drops only the spaces before the type, so a DecimalFormat
                     // pattern keeps a leading space (PyneCore lib/string.py format, as Java's applyPattern).
                     var parts = formatString.Substring(i + 1, close - i - 1).Split(',', 3);
@@ -668,6 +669,8 @@ namespace QuantroLean.Pine.Runtime
                         throw new PineNotSupportedException($"str.format() with the format type '{type}' (not measured)");
                 }
             }
+            if (value is not null && string.Equals(type, "number", StringComparison.OrdinalIgnoreCase))
+                throw new PineRuntimeException("Cannot format given Object as a Number");
             // MessageFormat prints an array as Java's List.toString: a float element as Java's Double.toString (1.0), an
             // int element as its digits (PyneCore test_018, measured); the generated code marks an array<int>.
             if (value is PineIntElements ints)

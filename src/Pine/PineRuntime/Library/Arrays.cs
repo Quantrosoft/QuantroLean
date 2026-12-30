@@ -56,12 +56,16 @@ namespace QuantroLean.Pine.Runtime
             if (double.IsNaN(index))
                 throw new PineNotSupportedException($"{fn}() with an na index (TradingView's handling is not measured yet)");
             int i = (int)index;
-            int j = i < 0 ? i + n : i;
+            int j = i < 0 ? FromEnd(i, n) : i;
             if (j < 0 || j >= n)
                 throw new PineRuntimeException(
                     $"In '{fn}()' function. Index {i} is out of bounds, array size is {n}.");
             return j;
         }
+
+        /// <summary>A negative index counts from the end since v6; before it is out of bounds (TradingView's migration guide to
+        /// v6, "Negative indices in arrays"; measured in v5 for array.get).</summary>
+        static int FromEnd(int index, int size) => PineContext.Current is { Version: < 6 } ? index : index + size;
 
         static PineArray<T> Need<T>(PineArray<T> id, string fn) =>
             id ?? throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na array.");
@@ -151,7 +155,7 @@ namespace QuantroLean.Pine.Runtime
                 return;
             }
             int i = (int)index;
-            int j = i < 0 ? i + n : i;
+            int j = i < 0 ? FromEnd(i, n) : i;
             if (j < 0 || j > n)
                 throw new PineRuntimeException($"In 'array.insert()' function. Index {i} is out of bounds, array size is {n}.");
             id.Items.Insert(j, value);
@@ -622,7 +626,7 @@ namespace QuantroLean.Pine.Runtime
             var all1 = Num(id1, "array.covariance");
             var all2 = Num(id2, "array.covariance");
             if (all1.Count != all2.Count)
-                throw new PineNotSupportedException("array.covariance() of arrays of different sizes (not measured on TradingView)");
+                throw new PineRuntimeException("The sizes of the `id1` and `id2` arrays must be equal.");
             var a = new List<double>();
             var b = new List<double>();
             for (int i = 0; i < all1.Count; i++)
@@ -683,6 +687,7 @@ namespace QuantroLean.Pine.Runtime
         public static double array_percentile_nearest_rank(PineArray<double> id, double percentage)
         {
             var a = Num(id, "array.percentile_nearest_rank");
+            CheckPercentage("array.percentile_nearest_rank", percentage);
             var s = SortedFinite(a);
             if (a.Count == 0)
                 return double.NaN;
@@ -697,6 +702,7 @@ namespace QuantroLean.Pine.Runtime
         public static double array_percentile_linear_interpolation(PineArray<double> id, double percentage)
         {
             var a = Num(id, "array.percentile_linear_interpolation");
+            CheckPercentage("array.percentile_linear_interpolation", percentage);
             var s = SortedFinite(a);
             if (a.Count == 0 || double.IsNaN(percentage))
                 return double.NaN;
@@ -736,7 +742,7 @@ namespace QuantroLean.Pine.Runtime
             var items = NeedMap(id, "map.put").Items;
             bool had = items.TryGetValue(key, out var v);
             if (!had)
-                PineLimits.Elements(2L * (items.Count + 1), "A map");   // a key-value pair counts as two elements
+                PineLimits.Pairs(items.Count + 1);
             items[key] = value;
             return had ? v : Na<TValue>.Value;
         }
@@ -773,7 +779,7 @@ namespace QuantroLean.Pine.Runtime
         {
             var items = NeedMap(id, "map.put_all").Items;
             var pairs = NeedMap(id2, "map.put_all").Items.ToList();
-            PineLimits.Elements(2L * (items.Count + pairs.Count(p => !items.ContainsKey(p.Key))), "A map");
+            PineLimits.Pairs(items.Count + pairs.Count(p => !items.ContainsKey(p.Key)));
             foreach (var p in pairs)
                 items[p.Key] = p.Value;
         }
@@ -1231,7 +1237,7 @@ namespace QuantroLean.Pine.Runtime
             Square(id, "matrix.pow");
             int n = id.Columns, p = (int)power;
             if (p < 0)
-                throw new PineRuntimeException("In 'matrix.pow()' function. The power must be 0 or greater.");
+                throw new PineRuntimeException("In the 'matrix.pow()' function. The 'power' argument must be positive.");
             var result = Map(id, (r, c) => r == c ? 1 : 0);
             for (int i = 0; i < p; i++)
                 result = matrix_mult(result, id);

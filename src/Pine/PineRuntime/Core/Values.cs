@@ -327,7 +327,13 @@ namespace QuantroLean.Pine.Runtime
             return value;
         }
 
-        public T this[int offset] => offset < 0 || offset >= _count ? Na<T>.Value : _values[_count - 1 - offset];
+        public T this[int offset] => (uint)offset < (uint)_count ? _values[_count - 1 - offset] : Outside(offset);
+
+        private static T Outside(int offset)
+        {
+            PineHistory.Offset(offset);
+            return Na<T>.Value;
+        }
 
         /// <summary>The stored entries, oldest first: offset k is <c>Values[Count - 1 - k]</c>. For the window
         /// built-ins that walk many offsets per call.</summary>
@@ -336,7 +342,34 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>The value <paramref name="offset"/> entries back; an na offset is 0, the current value (measured on
         /// TradingView, Tealstreet/tealscript-oracle: `close[int(na)]`, v5 and v6), a fractional one is truncated (see
         /// TaMath.Len).</summary>
-        public T Get(double offset) => this[double.IsNaN(offset) ? 0 : (int)offset];
+        public T Get(double offset)
+        {
+            int back = PineHistory.Offset(offset);
+            return s_changes && back > 0 ? Earlier(back) : this[back];
+        }
+
+        /// <summary>The value as <see cref="Get"/> finds it, only to be tested for na.</summary>
+        public T Id(double offset) => this[PineHistory.Offset(offset)];
+
+        /// <summary>The value is a reference to something the script can change: a collection or an object of a type. A drawing
+        /// is not among them: its history gives the drawing itself, as `(line[1]).delete()` uses it.</summary>
+        private static readonly bool s_changes = !typeof(T).IsValueType && typeof(T) != typeof(string) && !typeof(PineDrawing).IsAssignableFrom(typeof(T));
+
+        /// <summary>A collection or an object of an earlier bar. TradingView gives its "previous committed state" (user manual,
+        /// FAQ, data structures). The series holds references, so that state is still there only when the variable got another
+        /// one on the next bar; one it kept (a `var` array) may have changed since and is refused, unless it is an array that
+        /// nothing has ever changed.</summary>
+        private T Earlier(int back)
+        {
+            T value = this[back];
+            if (value is null)
+                return value;
+            var array = value as IPineArray;
+            if (ReferenceEquals(value, this[back - 1]) && array is not { Changed: false })
+                throw new PineNotSupportedException("the earlier state (`x[1]`) of a collection or an object that the variable still held on the next bar (a `var` array, matrix, map or object: TradingView keeps its committed state, this runtime only the current one)");
+            array?.Retrieved();
+            return value;
+        }
 
         public T Current => _count == 0 ? Na<T>.Value : _values[_count - 1];
 
@@ -365,9 +398,27 @@ namespace QuantroLean.Pine.Runtime
         /// entries are those of bars 0 .. n-1, so offset k (k >= 1) is the entry k-1 back.</summary>
         public T Before(double offset)
         {
-            if (double.IsNaN(offset) || offset < 1)
-                return Na<T>.Value;
-            return this[(int)offset - 1];
+            int back = PineHistory.Offset(offset);
+            return back < 1 ? Na<T>.Value : this[back - 1];
+        }
+    }
+
+    /// <summary>The offset of the history operator: `x[offset]`.</summary>
+    public static class PineHistory
+    {
+        /// <summary>An na offset is 0 (measured on TradingView, Tealstreet/tealscript-oracle: `close[int(na)]`, v5 and v6), a
+        /// fraction is cut, and one below 0 or above 10000 stops the script on the bar it is read (measured there in v5 and
+        /// v6: -1, -1.1, an offset past the int range, `close[close]`).</summary>
+        public static int Offset(double offset)
+        {
+            if (double.IsNaN(offset))
+                return 0;
+            double back = Math.Truncate(offset);
+            if (back < 0 || back > 10000)
+                throw new PineRuntimeException("The script attempts to reference historical data that is too far from the current bar ("
+                    + Math.Clamp(back, int.MinValue, int.MaxValue).ToString("0", CultureInfo.InvariantCulture)
+                    + " bars back). The history-referencing length for the expression must be a value between 0 and 10000.");
+            return (int)back;
         }
     }
 
