@@ -242,6 +242,8 @@ namespace QuantroLean.Pine.CodeGen
             foreach (var line in _endBar)
                 sb.AppendLine("            " + line);
             sb.AppendLine("        }");
+            if (_shares && global.Keeps.Count > 0)
+                EmitKeep(sb, "        ", "public override void", global.Keeps);
             sb.Append(functions);
             sb.Append(_requestMethods);
             sb.AppendLine("    }");
@@ -311,7 +313,8 @@ namespace QuantroLean.Pine.CodeGen
                 if (statement is TypeDefinition t && _script.Types.TryGetValue(t.Name, out var udt))
                 {
                     string cls = UdtClass(udt);
-                    sb.AppendLine($"        public sealed class {cls}");
+                    bool owner = _shares && Collects(PineType.Of(udt));
+                    sb.AppendLine($"        public sealed class {cls}{(owner ? " : IPineOwner" : "")}");
                     sb.AppendLine("        {");
                     // Field defaults are set by new() (Constructor), not here: a published script declares
                     // `float o = open`, a default that reads the bar new() runs on (the evaluation at new() is not
@@ -323,6 +326,17 @@ namespace QuantroLean.Pine.CodeGen
                         sb.AppendLine($"            {(field.IsVarip ? "[PineVarip] " : "")}public {cs} @{field.Name} = {NaOf(cs)};");
                     }
                     sb.AppendLine($"            public {cls} __Copy() => ({cls})MemberwiseClone();");
+                    if (owner)
+                        EmitKeep(sb, "            ", "public void", udt.Fields.Where(f => Collects(f.Type)).Select(f => $"owners.Slot(ref @{f.Name});"));
+                    if (udt.Fields.Any(f => f.Type.IsCollection))
+                    {
+                        sb.AppendLine($"            public {cls} __Copy(PineContext C)");
+                        sb.AppendLine("            {");
+                        foreach (var field in udt.Fields.Where(f => f.Type.IsCollection))
+                            sb.AppendLine($"                C.Own(@{field.Name});");
+                        sb.AppendLine("                return __Copy();");
+                        sb.AppendLine("            }");
+                    }
                     sb.AppendLine($"            public override string ToString() => \"{udt.Name}\";");
                     sb.AppendLine("        }");
                 }
@@ -343,6 +357,57 @@ namespace QuantroLean.Pine.CodeGen
                 }
             }
         }
+
+        // --- collections that live from bar to bar ------------------------------------------------------------------
+
+        /// <summary>A variable or field may take an array, a matrix or a map that something else holds: the script gets the
+        /// methods by which <c>PineOwners</c> gives each its own when a bar closes.</summary>
+        private bool _shares;
+
+        private readonly Dictionary<UserType, bool> _collects = new Dictionary<UserType, bool>();
+
+        /// <summary>Whether a value of the type is a collection or an object that can reach one through its fields.</summary>
+        private bool Collects(PineType type)
+        {
+            if (type.IsCollection)
+                return true;
+            if (type.Udt is not { } udt)
+                return false;
+            if (_collects.TryGetValue(udt, out bool known))
+                return known;
+            _collects[udt] = false;   // a type that refers to itself reaches no more through that than through the others
+            bool collects = udt.Fields.Any(f => Collects(f.Type));
+            // A type found on the way while this one was open may have got its answer too early.
+            if (collects)
+                foreach (var other in _collects.Where(o => !o.Value).Select(o => o.Key).ToList())
+                    _collects.Remove(other);
+            return _collects[udt] = collects;
+        }
+
+        private static void EmitKeep(StringBuilder sb, string indent, string head, IEnumerable<string> slots)
+        {
+            sb.AppendLine($"{indent}{head} Keep(PineOwners owners)");
+            sb.AppendLine(indent + "{");
+            foreach (var slot in slots)
+                sb.AppendLine(indent + "    " + slot);
+            sb.AppendLine(indent + "}");
+        }
+
+        /// <summary>The value a variable or field that lives from bar to bar takes: a collection is counted.</summary>
+        private string Kept(string value, PineType type, Expression source, Body b)
+        {
+            if (!type.IsCollection)
+                return value;
+            _shares |= !IsNew(source, b);
+            return $"C.Own({value})";
+        }
+
+        /// <summary>The value is na or a collection that a built-in makes for this call (array.concat() returns its first
+        /// array).</summary>
+        private static bool IsNew(Expression value, Body b) =>
+            value is NameExpression { Name: "na" } && b.Table[value]?.Target is null
+            || value is CallExpression && b.Table[value]?.Target is CatalogFunction f && f.Name != "array.concat"
+                && !f.Name.StartsWith("request.", StringComparison.Ordinal);
 
         // --- function instances -----------------------------------------------------------------------------------
 
@@ -393,6 +458,9 @@ namespace QuantroLean.Pine.CodeGen
                 foreach (var field in body.Fields)
                     stateClasses.AppendLine("            " + (field.StartsWith(VaripMark, StringComparison.Ordinal)
                         ? VaripMark + "public " + field.Substring(VaripMark.Length) : "public " + field));
+                info.Keeps = body.Keeps.Count > 0;
+                if (info.Keeps)
+                    EmitKeep(stateClasses, "            ", "public void", body.Keeps);
                 stateClasses.AppendLine("        }");
                 parameters.Insert(0, info.StateClass + " st");
             }
@@ -619,12 +687,12 @@ namespace QuantroLean.Pine.CodeGen
                     Elements = init.Type.Elements.Select((e, i) => new Code($"{tmp}.Item{i + 1}", e.Type)).ToList(),
                 };
                 foreach (var (info, index) in targets)
-                    Store(info, Conv(new Code($"{tmp}.Item{index + 1}", init.Type.Elements[index].Type), info.Type), b);
+                    Store(info, Conv(new Code($"{tmp}.Item{index + 1}", init.Type.Elements[index].Type), info.Type), d.Initializer, b);
             }
             else
             {
                 var init = EmitExpr(d.Initializer, b);
-                Store(targets[0].Info, Conv(init, targets[0].Info.Type), b);
+                Store(targets[0].Info, Conv(init, targets[0].Info.Type), d.Initializer, b);
             }
             if (flag is not null)
             {
@@ -653,19 +721,21 @@ namespace QuantroLean.Pine.CodeGen
             string cs = CsType(symbol.Type);
             bool historic = _historic.Contains(key);
             bool persistent = symbol.Mode != DeclarationMode.None, varip = symbol.Mode == DeclarationMode.Varip;
-            var info = new VarInfo { CsType = cs, Type = symbol.Type, IsSeries = historic };
+            var info = new VarInfo { CsType = cs, Type = symbol.Type, IsSeries = historic, Persists = persistent };
             if (symbol.IsGlobal || b.Instance is null && (persistent || historic))
             {
                 string name = ScriptField(historic ? $"Series<{cs}>" : cs, (symbol.IsGlobal ? "g_" : "b_") + symbol.Name,
                     historic ? $"new Series<{cs}>(held: true)" : NaOf(cs), varip);
                 info.Access = name;
                 (symbol.IsGlobal ? _globals : b.Vars)[key] = info;
+                KeepSlot(info, name, b);
                 return info;
             }
             if (persistent || historic)
             {
                 string name = b.Field(historic ? $"Series<{cs}>" : cs, "v_" + symbol.Name, historic ? $"new Series<{cs}>(held: true)" : NaOf(cs), varip);
                 info.Access = b.Owner + name;
+                KeepSlot(info, name, b);
             }
             else
             {
@@ -674,6 +744,12 @@ namespace QuantroLean.Pine.CodeGen
             }
             b.Vars[key] = info;
             return info;
+        }
+
+        private void KeepSlot(VarInfo info, string field, Body b)
+        {
+            if (info.Persists && Collects(info.Type))
+                b.Keeps.Add($"owners.Slot({(info.IsSeries ? "" : "ref ")}{field});");
         }
 
         private VarInfo? Lookup(VariableSymbol symbol, Body b)
@@ -688,8 +764,10 @@ namespace QuantroLean.Pine.CodeGen
 
         private static string Read(VarInfo info) => info.IsSeries ? info.Access + ".Current" : info.Access;
 
-        private void Store(VarInfo info, string value, Body b)
+        private void Store(VarInfo info, string value, Expression source, Body b)
         {
+            if (info.Persists)
+                value = Kept(value, info.Type, source, b);
             if (info.IsSeries)
                 b.W.Line($"{info.Access}.Set(C.Bar, {value});");
             else
@@ -711,7 +789,7 @@ namespace QuantroLean.Pine.CodeGen
                     var value = op is CompoundOperator o
                         ? Compound(o, new Code(Read(info), info.Type), valueExpression, symbol.Type, b.Table[n]?.Qualifier ?? Qualifier.Series, VersionOf(target), b)
                         : EmitExpr(valueExpression, b);
-                    Store(info, Conv(value, info.Type), b);
+                    Store(info, Conv(value, info.Type), valueExpression, b);
                     return new Code(Read(info), info.Type);
                 }
                 case MemberAccessExpression m when b.Table[m]?.Target is UserField field:
@@ -721,7 +799,7 @@ namespace QuantroLean.Pine.CodeGen
                     var value = op is CompoundOperator o
                         ? Compound(o, new Code(access, field.Type), valueExpression, field.Type, Qualifier.Series, VersionOf(target), b)
                         : EmitExpr(valueExpression, b);
-                    b.W.Line($"{access} = {Conv(value, field.Type)};");
+                    b.W.Line($"{access} = {Kept(Conv(value, field.Type), field.Type, valueExpression, b)};");
                     return new Code(access, field.Type);
                 }
                 case MemberAccessExpression m when b.Table[m.Target]?.Type is { Kind: TypeKind.Named, Name: "chart.point" }
@@ -751,7 +829,7 @@ namespace QuantroLean.Pine.CodeGen
                         if (t.Elements[i] is NameExpression { Name: "_" })
                             continue;
                         if (t.Elements[i] is NameExpression e && b.Table[e]?.Target is VariableSymbol s && Lookup(s, b) is { } info)
-                            Store(info, Conv(new Code($"{tmp}.Item{i + 1}", value.Type.Elements[i].Type), info.Type), b);
+                            Store(info, Conv(new Code($"{tmp}.Item{i + 1}", value.Type.Elements[i].Type), info.Type), valueExpression, b);
                         else
                             Unsupported(t.Elements[i], "a tuple element that is not a variable");
                     }
@@ -1500,7 +1578,9 @@ namespace QuantroLean.Pine.CodeGen
             if (member == "copy")
             {
                 var source = EmitExpr(args[0].Value, b);
-                return new Code($"G.Copied({source.Text}).__Copy()", type);
+                bool counted = udt.Fields.Any(f => f.Type.IsCollection);
+                _shares |= counted;
+                return new Code($"G.Copied({source.Text}).__Copy({(counted ? "C" : "")})", type);
             }
             var assignments = new List<string>();
             var given = new HashSet<string>(StringComparer.Ordinal);
@@ -1516,7 +1596,7 @@ namespace QuantroLean.Pine.CodeGen
                     Unsupported(call, $"{udt.Name}.new() given the field '{field.Name}' twice (not measured on TradingView)");
                     continue;
                 }
-                assignments.Add($"@{field.Name} = {Conv(EmitExpr(value, b), field.Type)}");
+                assignments.Add($"@{field.Name} = {Kept(Conv(EmitExpr(value, b), field.Type), field.Type, value, b)}");
             }
             // The defaults of the fields new() was not given, in the global scope the type was declared in.
             var definition = _script.Syntax.Statements.OfType<TypeDefinition>().FirstOrDefault(d => d.Name == udt.Name);
@@ -1524,7 +1604,7 @@ namespace QuantroLean.Pine.CodeGen
                 foreach (var field in udt.Fields)
                     if (!given.Contains(field.Name)
                         && definition.Fields.FirstOrDefault(f => f.Name == field.Name)?.Default is { } fieldDefault)
-                        assignments.Add($"@{field.Name} = {Conv(EmitExpr(fieldDefault, b.WithTable(_script.Global)), field.Type)}");
+                        assignments.Add($"@{field.Name} = {Kept(Conv(EmitExpr(fieldDefault, b.WithTable(_script.Global)), field.Type), field.Type, fieldDefault, b.WithTable(_script.Global))}");
             return new Code($"new {UdtClass(udt)} {{ {string.Join(", ", assignments)} }}", type);
         }
 
@@ -1545,6 +1625,8 @@ namespace QuantroLean.Pine.CodeGen
             {
                 string field = b.Field(info.StateClass, "u_" + instance.Function.Name, $"new {info.StateClass}()");
                 values.Add(b.Owner + field);
+                if (info.Keeps)
+                    b.Keeps.Add(field + ".Keep(owners);");
             }
             for (int i = 0; i < parameters.Count; i++)
             {
@@ -2030,6 +2112,8 @@ namespace QuantroLean.Pine.CodeGen
             public required string Method { get; init; }
             public required string StateClass { get; init; }
             public bool HasState { get; set; }
+            /// <summary>The state class has the method <c>Keep</c> (<see cref="Body.Keeps"/>).</summary>
+            public bool Keeps { get; set; }
         }
 
         private sealed class VarInfo
@@ -2042,6 +2126,8 @@ namespace QuantroLean.Pine.CodeGen
             public bool IsSeries { get; set; }
             /// <summary>A C# local that the declaration statement declares.</summary>
             public bool IsLocal { get; set; }
+            /// <summary>Declared with `var` or `varip`.</summary>
+            public bool Persists { get; init; }
             /// <summary>A parameter read with history: the series its value is recorded in at entry.</summary>
             public string? HistorySeries { get; set; }
         }
@@ -2076,6 +2162,9 @@ namespace QuantroLean.Pine.CodeGen
             public FunctionInstance? Instance { get; init; }
             public Dictionary<(SyntaxNode, string), VarInfo> Vars { get; private set; } = new Dictionary<(SyntaxNode, string), VarInfo>();
             public List<string> Fields { get; private set; } = new List<string>();
+            /// <summary>One statement per state field that can hold a collection from bar to bar: it hands the field to
+            /// <c>PineOwners</c>.</summary>
+            public List<string> Keeps { get; private set; } = new List<string>();
             /// <summary>The histories evaluated before the statement in work (<see cref="Hoist"/>).</summary>
             public Dictionary<HistoryExpression, Code> Hoisted { get; } = new Dictionary<HistoryExpression, Code>();
             /// <summary>The expression in work runs again and again (a loop's bound): nothing of it is evaluated before.</summary>
@@ -2111,6 +2200,7 @@ namespace QuantroLean.Pine.CodeGen
                 Instance = Instance,
                 Vars = Vars,
                 Fields = Fields,
+                Keeps = Keeps,
                 Stay = Stay,
                 _fieldNames = _fieldNames,
                 _locals = _locals,

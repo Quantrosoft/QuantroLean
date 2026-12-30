@@ -68,6 +68,9 @@ namespace QuantroLean.Pine.Binding
         public UserType? Udt { get; }
         public EnumType? Enum { get; }
 
+        /// <summary>An array, a matrix or a map.</summary>
+        public bool IsCollection => Kind is TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
+
         private PineType(TypeKind kind, string name, IReadOnlyList<PineType>? arguments = null,
             IReadOnlyList<QualifiedType>? elements = null, UserType? udt = null, EnumType? enumType = null)
         {

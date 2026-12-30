@@ -423,7 +423,9 @@ user-defined-type array removes the head, on other element types it is refused; 
 as the array's ends and halt on bounds outside it (an inverted slice with TradingView's RE10044 text); a slice is a view
 of its source over its index range as the user manual describes and its v6 table shows ("Slicing arrays"): its element
 `i` is the source's element `from + i` whatever the source does, its changes are written into the source and an
-insertion or removal widens or narrows the range; in a v6 script a source that no longer covers the range
+insertion or removal widens or narrows the range; two `var` or `varip` variables or object fields that take one array share it
+on that bar only and have one each from the next bar on (`PineOwners`, measured; a matrix or a map that two of them
+took and that changes on a later bar is refused); in a v6 script a source that no longer covers the range
 shows the elements it still has there and fills the slice again as it grows, while such a source in a v1 to v5 script
 (the v5 manual describes an error) and an insertion into such a slice are refused at the slice's next use (not
 measured); `sort` and `sort_indices` take an `na` number as the largest value (last ascending, first descending) and an

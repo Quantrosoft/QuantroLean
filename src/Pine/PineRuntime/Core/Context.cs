@@ -86,6 +86,27 @@ namespace QuantroLean.Pine.Runtime
         internal (DateTime Date, long Time) OpenDay, CloseDay, FirstOfDay;
         internal readonly Dictionary<(string Spec, string Zone, bool Daily), PineSessions> Sessions = new();
 
+        /// <summary>A variable or field that lives from bar to bar holds a collection that something else may hold too
+        /// (<see cref="PineOwners"/>).</summary>
+        internal bool SharedCollections;
+        private PineOwners? _owners;
+
+        /// <summary>A `var` or `varip` variable, or a field of an object, takes <paramref name="value"/>.</summary>
+        public T Own<T>(T value) where T : class
+        {
+            if (value is IPineCollection collection && ++collection.Keepers > 1)
+                SharedCollections = true;
+            return value;
+        }
+
+        /// <summary>The bar closes: every variable and field gets its own array.</summary>
+        internal void SeparateCollections(PineScript script)
+        {
+            if (!SharedCollections)
+                return;
+            SharedCollections = (_owners ??= new PineOwners()).Separate(script.Keep);
+        }
+
         internal void CloseHistories()
         {
             foreach (var history in OpenHistories)

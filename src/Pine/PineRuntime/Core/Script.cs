@@ -47,6 +47,10 @@ namespace QuantroLean.Pine.Runtime
         public abstract void OnBar();
 
         public virtual void EndBar() { }
+
+        /// <summary>Hands the `var` and `varip` variables that can reach an array, a matrix or a map to
+        /// <paramref name="owners"/>, in the order they are declared.</summary>
+        public virtual void Keep(PineOwners owners) { }
     }
 
     /// <summary>
@@ -288,6 +292,7 @@ namespace QuantroLean.Pine.Runtime
                         c.Strategy?.ProcessBar();
                     perBar(script);
                     script.EndBar();
+                    c.SeparateCollections(script);
                     c.CloseHistories();
                     c.Strategy?.EndBar();
                 }

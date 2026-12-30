@@ -75,6 +75,20 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>Calls <paramref name="visit"/> for every element that may refer to something the script can change.</summary>
         void VisitElements(Action<object?> visit);
+
+        /// <summary>How often a variable or field that lives from bar to bar took it since <see cref="PineOwners"/> last gave
+        /// each its own (<see cref="PineContext.Own"/>).</summary>
+        int Keepers { get; set; }
+
+        /// <summary>A second array as it is, a slice also of its source, with the same count of changes; null for a matrix
+        /// or a map.</summary>
+        IPineCollection? Twin();
+
+        /// <summary>The array it is a slice of, else null.</summary>
+        IPineCollection? Source { get; set; }
+
+        /// <summary>Hands the elements that can hold collections to <paramref name="owners"/>.</summary>
+        void VisitOwners(PineOwners owners);
     }
 
     /// <summary>A Pine array: a reference to a resizable list (na = null). The result of array.slice is a view of its
@@ -104,6 +118,29 @@ namespace QuantroLean.Pine.Runtime
         bool IPineCollection.Fixed => _historical;
         object IPineCollection.Closed() => new PineArray<T>(Items) { _historical = true };
         bool IPineCollection.Shows(object copy, int changes) => Items is not null && Writes == changes;
+
+        private static readonly bool s_owners = typeof(IPineOwner).IsAssignableFrom(typeof(T));
+        int IPineCollection.Keepers { get; set; }
+
+        IPineCollection? IPineCollection.Twin() => new PineArray<T>(_items)
+        {
+            _historical = _historical,
+            _source = _source, _from = _from, _to = _to, _shown = _shown, _sourceWrites = _sourceWrites, _version = _version,
+            Writes = Writes,
+        };
+
+        IPineCollection? IPineCollection.Source
+        {
+            get => _source;
+            set => _source = (PineArray<T>?)value;
+        }
+
+        void IPineCollection.VisitOwners(PineOwners owners)
+        {
+            if (s_owners)
+                foreach (var item in _items)
+                    owners.Visit(item);
+        }
 
         void IPineCollection.VisitElements(Action<object?> visit)
         {
@@ -241,6 +278,18 @@ namespace QuantroLean.Pine.Runtime
         bool IPineCollection.Fixed => false;
         void IPineCollection.VisitElements(Action<object?> visit) => visit(this);
 
+        private static readonly bool s_owners = typeof(IPineOwner).IsAssignableFrom(typeof(TValue));
+        int IPineCollection.Keepers { get; set; }
+        IPineCollection? IPineCollection.Source { get => null; set { } }
+        IPineCollection? IPineCollection.Twin() => null;
+
+        void IPineCollection.VisitOwners(PineOwners owners)
+        {
+            if (s_owners)
+                foreach (var (_, value) in Items)
+                    owners.Visit(value);
+        }
+
         object IPineCollection.Closed()
         {
             var copy = new PineMap<TKey, TValue>();
@@ -272,6 +321,19 @@ namespace QuantroLean.Pine.Runtime
         bool IPineCollection.Fixed => false;
         void IPineCollection.VisitElements(Action<object?> visit) => visit(this);
         object IPineCollection.Closed() => Copy();
+
+        private static readonly bool s_owners = typeof(IPineOwner).IsAssignableFrom(typeof(T));
+        int IPineCollection.Keepers { get; set; }
+        IPineCollection? IPineCollection.Source { get => null; set { } }
+        IPineCollection? IPineCollection.Twin() => null;
+
+        void IPineCollection.VisitOwners(PineOwners owners)
+        {
+            if (s_owners)
+                foreach (var row in Rows)
+                    foreach (var element in row)
+                        owners.Visit(element);
+        }
 
         bool IPineCollection.Shows(object copy, int changes)
         {

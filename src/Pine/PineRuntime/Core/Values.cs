@@ -427,6 +427,15 @@ namespace QuantroLean.Pine.Runtime
 
         public T Current => _count == 0 ? Na<T>.Value : _copies is { Closed: true } copies ? copies.Live : _values[_count - 1];
 
+        /// <summary>Another collection in the place of the current one (<see cref="PineOwners"/>).</summary>
+        internal void Replace(T value)
+        {
+            if (_copies is { Closed: true } copies)
+                copies.Live = value;
+            else
+                _values[_count - 1] = value;
+        }
+
         // The entries below the count do not change once a later bar has begun (a set on a new bar appends), so the
         // count, the bar and the buffer are what an execution of the bar can change (PineStateSnapshot).
         Action IPineSeriesState.Snapshot(Action<object?>? visit)
