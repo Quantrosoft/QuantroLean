@@ -286,7 +286,7 @@ namespace QuantroLean.Pine.CodeGen
             var seen = new HashSet<VariableSymbol>();
             void Scan(SyntaxNode node)
             {
-                foreach (var child in Children(node))
+                foreach (var child in SyntaxWalk.Children(node))
                 {
                     if (child is NameExpression name && _script.Global[name]?.Target is VariableSymbol { IsGlobal: true } s && seen.Add(s))
                     {
@@ -480,7 +480,7 @@ namespace QuantroLean.Pine.CodeGen
         {
             void Scan(SyntaxNode node, BindingTable table)
             {
-                foreach (var child in Children(node))
+                foreach (var child in SyntaxWalk.Children(node))
                 {
                     if (child is HistoryExpression h && h.Target is NameExpression && table[h.Target]?.Target is VariableSymbol s)
                         _historic.Add((s.Declaration, s.Name));
@@ -492,38 +492,6 @@ namespace QuantroLean.Pine.CodeGen
             foreach (var instance in _script.Instances)
                 Scan(instance.Function.Definition.Body, instance.Table);
         }
-
-        private static IEnumerable<SyntaxNode> Children(SyntaxNode node)
-        {
-            switch (node)
-            {
-                case ScriptNode s: return s.Statements;
-                case Block b: return b.Statements;
-                case VariableDeclaration d: return new SyntaxNode[] { d.Initializer };
-                case Reassignment r: return new SyntaxNode[] { r.Target, r.Value };
-                case CompoundAssignment c: return new SyntaxNode[] { c.Target, c.Value };
-                case ExpressionStatement e: return new SyntaxNode[] { e.Expression };
-                case BinaryExpression b: return new SyntaxNode[] { b.Left, b.Right };
-                case UnaryExpression u: return new SyntaxNode[] { u.Operand };
-                case ConditionalExpression c: return new SyntaxNode[] { c.Condition, c.WhenTrue, c.WhenFalse };
-                case MemberAccessExpression m: return new SyntaxNode[] { m.Target };
-                case HistoryExpression h: return new SyntaxNode[] { h.Target, h.Offset };
-                case CallExpression c: return new SyntaxNode[] { c.Callee }.Concat(c.Arguments.Select(a => a.Value));
-                case TupleExpression t: return t.Elements;
-                case IfExpression i: return i.Else is null ? new SyntaxNode[] { i.Condition, i.Then } : new SyntaxNode[] { i.Condition, i.Then, i.Else };
-                case ForToExpression f: return f.Step is null ? new SyntaxNode[] { f.From, f.To, f.Body } : new SyntaxNode[] { f.From, f.To, f.Step, f.Body };
-                case ForInExpression f: return new SyntaxNode[] { f.Iterable, f.Body };
-                case WhileExpression w: return new SyntaxNode[] { w.Condition, w.Body };
-                case SwitchExpression s: return (s.Subject is null ? Array.Empty<SyntaxNode>() : new SyntaxNode[] { s.Subject })
-                    .Concat(s.Cases.SelectMany(c => c.Pattern is null ? new SyntaxNode[] { c.Body } : new SyntaxNode[] { c.Pattern, c.Body }));
-                case OnceExpression o: return o.Condition is null ? new SyntaxNode[] { o.Body } : new SyntaxNode[] { o.Condition, o.Body };
-                default: return Array.Empty<SyntaxNode>();
-            }
-        }
-
-        /// <summary>The node and every node below it.</summary>
-        private static IEnumerable<SyntaxNode> Descendants(SyntaxNode node) =>
-            new[] { node }.Concat(Children(node).SelectMany(Descendants));
 
         // --- statements -------------------------------------------------------------------------------------------
 
@@ -1057,7 +1025,7 @@ namespace QuantroLean.Pine.CodeGen
         // loop) is not documented either: that refuses the run.
         private void EmitOnce(OnceExpression o, Body b, Sink? sink)
         {
-            if (o.Condition is not null && Descendants(o.Condition).Any(n => n is CallExpression))
+            if (o.Condition is not null && SyntaxWalk.Descendants(o.Condition).Any(n => n is CallExpression))
             {
                 Unsupported(o, "`once` with a condition that calls a function (whether TradingView evaluates it after the block ran is not documented)");
                 return;
@@ -1121,7 +1089,7 @@ namespace QuantroLean.Pine.CodeGen
             if (node is IfExpression or SwitchExpression or ForToExpression or ForInExpression or WhileExpression or OnceExpression
                 || node is CallExpression call && b.Table[call]?.Target is CatalogFunction { Name: var name } && name.StartsWith("request.", StringComparison.Ordinal))
                 return Array.Empty<HistoryExpression>();
-            return Children(node).SelectMany(n => ExpressionHistories(n, b));
+            return SyntaxWalk.Children(node).SelectMany(n => ExpressionHistories(n, b));
         }
 
         private Code EmitExpr(Expression e, Body b)
@@ -1891,6 +1859,10 @@ namespace QuantroLean.Pine.CodeGen
                 parts.Add($"@site: {site.Number}");
                 if (site.Evaluated)
                     parts.Add("@evaluated: true");
+                if (site.Acts && f.Name != "request.security")
+                    Unsupported(call, $"'{f.Name}' with an expression that changes an object of the script (whether the calling script changes it too is not measured)");
+                else if (site.Acts)
+                    parts.Add("@acts: true");
                 // The request of a call under a condition, for calc_bars_count: known before the first bar.
                 if (site.Registers && _script.Requests!.SiteCounted.Contains(true))
                     _evaluators.Add($"if (C.Registers) C.Register({site.Number}, {(f.Name == "request.security" ? "false" : "true")}, {string.Join(", ", request)});");

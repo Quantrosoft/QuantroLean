@@ -85,9 +85,11 @@ namespace QuantroLean.Pine.Runtime
         /// <param name="site">The call site's number in the compiler's <see cref="RequestPlan"/>.</param>
         /// <param name="evaluated">True when the generated code evaluates the expression apart, before the call's
         /// statement (<see cref="PineContext.Record"/>); the call itself then never evaluates it.</param>
+        /// <param name="acts">True when the expression changes an object of the calling script: the calling context evaluates
+        /// it too (the compiler's RequestFlow.Acts).</param>
         public static T request_security<T>(PineContext C, CallState cs, string symbol, string timeframe, Func<T> expression,
             string gaps = "gaps_off", string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!,
-            double calc_bars_count = double.NaN, int site = -1, bool evaluated = false)
+            double calc_bars_count = double.NaN, int site = -1, bool evaluated = false, bool acts = false)
         {
             const string fn = "request.security";
             if (C.Probe is { } probe)
@@ -103,12 +105,16 @@ namespace QuantroLean.Pine.Runtime
                     return TryTarget(C, symbol, timeframe, currency, out _, out _)
                         ? member ? value : expression()
                         : Na<T>.Value;
+                if (acts && !member)
+                    expression();
                 if (Target(C, symbol, timeframe, currency, fn) is not { } own)
                     return Na<T>.Value;
                 if (member && own.IsOwn(C))
                     return value;
                 return Read<T>(C, cs, site, own, gaps, lookahead, calc_bars_count, fn);
             }
+            if (acts)
+                expression();
             return Target(C, symbol, timeframe, currency, fn) is { } target ? Read<T>(C, cs, site, target, gaps, lookahead, calc_bars_count, fn) : Na<T>.Value;
         }
 

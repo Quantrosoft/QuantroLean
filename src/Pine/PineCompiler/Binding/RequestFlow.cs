@@ -187,8 +187,9 @@ namespace QuantroLean.Pine.Binding
 
         /// <summary>A call site of request.security() or request.security_lower_tf(): its number in the plan, whether
         /// its expression is evaluated apart (before its statement, on every bar of a requested context) and whether the
-        /// generated code registers its request there too (<see cref="RegistersApart"/>).</summary>
-        internal sealed record Site(int Number, bool Evaluated, bool Registers);
+        /// generated code registers its request there too (<see cref="RegistersApart"/>), and whether the calling context
+        /// evaluates the expression too (<see cref="Acts"/>).</summary>
+        internal sealed record Site(int Number, bool Evaluated, bool Registers, bool Acts);
 
         /// <summary>The plan of the requested contexts: per call site its group (the call sites that share a requested
         /// context per target), the last global statement its own context runs (for --evaluate-all-requests) and a
@@ -494,7 +495,7 @@ namespace QuantroLean.Pine.Binding
             var numbers = new Dictionary<(CallExpression, BindingTable), Site>();
             var siteReach = sites.Select(s => RequestReach.Kind(s.Node, s.Table, reach.TryGetValue((s.Node, s.Table), out int r) ? r : RequestReach.Unreached, uses)).ToArray();
             for (int i = 0; i < sites.Count; i++)
-                numbers[(sites[i].Node, sites[i].Table)] = new Site(i, flows[i].Evaluated, !_asTheyRun && siteReach[i] == RequestReach.Static && RegistersApart(sites[i]));
+                numbers[(sites[i].Node, sites[i].Table)] = new Site(i, flows[i].Evaluated, !_asTheyRun && siteReach[i] == RequestReach.Static && RegistersApart(sites[i]), Acts(sites[i]));
             var siteGroup = new int[sites.Count];
             var groupFeeding = new List<int[]>();
             for (int g = 0; g < groups.Count; g++)
@@ -744,89 +745,24 @@ namespace QuantroLean.Pine.Binding
         /// <summary>The calls inside an expression (its blocks included).</summary>
         private static void CallsIn(SyntaxNode? node, HashSet<CallExpression> calls)
         {
-            switch (node)
-            {
-                case null:
-                    return;
-                case CallExpression c:
-                    calls.Add(c);
-                    CallsIn(c.Callee, calls);
-                    foreach (var argument in c.Arguments)
-                        CallsIn(argument.Value, calls);
-                    return;
-                case MemberAccessExpression m:
-                    CallsIn(m.Target, calls);
-                    return;
-                case HistoryExpression h:
-                    CallsIn(h.Target, calls);
-                    CallsIn(h.Offset, calls);
-                    return;
-                case UnaryExpression u:
-                    CallsIn(u.Operand, calls);
-                    return;
-                case BinaryExpression b:
-                    CallsIn(b.Left, calls);
-                    CallsIn(b.Right, calls);
-                    return;
-                case ConditionalExpression c:
-                    CallsIn(c.Condition, calls);
-                    CallsIn(c.WhenTrue, calls);
-                    CallsIn(c.WhenFalse, calls);
-                    return;
-                case TupleExpression t:
-                    foreach (var element in t.Elements)
-                        CallsIn(element, calls);
-                    return;
-                case IfExpression i:
-                    CallsIn(i.Condition, calls);
-                    CallsIn(i.Then, calls);
-                    CallsIn(i.Else, calls);
-                    return;
-                case ForToExpression f:
-                    CallsIn(f.From, calls);
-                    CallsIn(f.To, calls);
-                    CallsIn(f.Step, calls);
-                    CallsIn(f.Body, calls);
-                    return;
-                case ForInExpression f:
-                    CallsIn(f.Iterable, calls);
-                    CallsIn(f.Body, calls);
-                    return;
-                case WhileExpression w:
-                    CallsIn(w.Condition, calls);
-                    CallsIn(w.Body, calls);
-                    return;
-                case SwitchExpression s:
-                    CallsIn(s.Subject, calls);
-                    foreach (var switchCase in s.Cases)
-                    {
-                        CallsIn(switchCase.Pattern, calls);
-                        CallsIn(switchCase.Body, calls);
-                    }
-                    return;
-                case OnceExpression o:
-                    CallsIn(o.Condition, calls);
-                    CallsIn(o.Body, calls);
-                    return;
-                case Block block:
-                    foreach (var statement in block.Statements)
-                        CallsIn(statement, calls);
-                    return;
-                case VariableDeclaration d:
-                    CallsIn(d.Initializer, calls);
-                    return;
-                case Reassignment r:
-                    CallsIn(r.Target, calls);
-                    CallsIn(r.Value, calls);
-                    return;
-                case CompoundAssignment c:
-                    CallsIn(c.Target, calls);
-                    CallsIn(c.Value, calls);
-                    return;
-                case ExpressionStatement e:
-                    CallsIn(e.Expression, calls);
-                    return;
-            }
+            if (node is not null)
+                calls.UnionWith(SyntaxWalk.Descendants(node).OfType<CallExpression>());
+        }
+
+        /// <summary>
+        /// True when the expression of a request may change an object of the code around it: it calls what touches objects, and it
+        /// or a function it reaches names such an object. TradingView evaluates the expression in the calling context too: what it
+        /// changes in an array, a map, a matrix, a chart.point or an object of the script is changed there as well, on every bar
+        /// of the calling context and whatever the requested timeframe (measured, helenananaa/pine-compat-runtime, MIT,
+        /// docs/evidence, "request" 43 and "window" 44, v5 and v6).
+        /// </summary>
+        private bool Acts(Call request)
+        {
+            var seen = new HashSet<BindingTable>(ReferenceEqualityComparer.Instance);
+            bool Names(SyntaxNode node, BindingTable table, bool inside) => SyntaxWalk.Descendants(node).Any(n =>
+                n is NameExpression name && table[name]?.Target is VariableSymbol v && (v.IsGlobal || !inside) && IsObject(v.Type)
+                || n is CallExpression call && table[call]?.Target is FunctionInstance f && seen.Add(f.Table) && Names(f.Function.Definition.Body, f.Table, true));
+            return ExpressionArguments(request).Any(e => ExpressionWrites(e, request.Table) && Names(e, request.Table, false));
         }
 
         private static bool Contains(SyntaxNode? node, CallExpression call)

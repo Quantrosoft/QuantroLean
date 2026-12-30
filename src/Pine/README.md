@@ -251,6 +251,8 @@ length they divide, daily bars into weeks and months); what no feed serves is re
 intraday timeframe that is a multiple of an intraday chart's is always built from the chart's bars: on TradingView that
 context starts with the chart's first bar, while a day, a week or a month has the symbol's whole history (measured by
 PyneSys, PyneCore tests `t40_security`; checked by `tests/PineRuntime.GateTest/Requests.cs`).
+An expression that changes an object of the script (an array, a map, a matrix, a `chart.point`, an object of a user type) is
+evaluated by the calling script as well: TradingView shows the change there on every bar, whatever the requested timeframe.
 `request.security_lower_tf()`
 runs the same child and returns, per chart bar, the values of the requested bars inside it; a requested bar that reaches
 over the end of a chart bar (2 minutes on a chart of 5) is refused. `request.earnings()`, `request.dividends()` and

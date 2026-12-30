@@ -50,6 +50,10 @@ namespace QuantroLean.Pine.Runtime
     /// - a trailing offset after a space, with or without "UTC" / "GMT" ("+0300", "GMT+3", "UTC-05:00"): the sign as
     ///   written ("UTC-5" is five hours behind UTC); a date with a month name and no time ignores a "UTC" / "GMT"
     ///   offset (midnight UTC) and rejects a bare one; a numeric date applies it ("2022-01-01 EST" is 05:00 UTC);
+    /// - the day and the month name written together: a trailing offset, bare or after "GMT", is ignored
+    ///   ("15Aug 2022 14:00 +0530" is 14:00 UTC, "15 Aug 2022 14:00 +0530" is 08:30 UTC; measured on TradingView,
+    ///   helenananaa/pine-compat-runtime, MIT, docs/evidence, "compact date" 22, v5 and v6). An offset other than zero after
+    ///   another date written together ("Aug15 2022", "15 Aug2022") or as a zone name is refused, it is not measured;
     /// - numeric dates are month first with '-', '/', '.' or ' ' between ("03-04-2023" and "05 12 2000" are 4 March
     ///   and 12 May; a day first "13-04-2023" is rejected).
     /// Kept from the reference's forms besides: "MMM d yyyy HH:mm", "yyyy/MM/dd" and a one-digit month or day in the
@@ -88,6 +92,10 @@ namespace QuantroLean.Pine.Runtime
 
         private static readonly Regex s_offset = new Regex(@"\s+(UTC|GMT)?([+-])(\d{1,2})(?:(:)?(\d{2}))?\s*$", RegexOptions.CultureInvariant);
 
+        private const string Month = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+        private static readonly Regex s_dayMonth = new Regex(@"^\d{1,2}" + Month + @"[.,]?\s", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        private static readonly Regex s_together = new Regex(@"\d" + Month + "|" + Month + @"[.,]?\d", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
         /// <summary>The time the string names, or null when its form is not one of the forms above.</summary>
         public static DateTimeOffset? Parse(string text)
         {
@@ -117,6 +125,8 @@ namespace QuantroLean.Pine.Runtime
                 foreach (var (zoneName, minutes) in s_zoneNames)
                     if (zoneName == name)
                     {
+                        if (minutes != 0 && s_together.IsMatch(text))
+                            return null;
                         s = s.Substring(0, last).TrimEnd() + " UTC" + (minutes < 0 ? "-" : "+") + (Math.Abs(minutes) / 60).ToString("00", CultureInfo.InvariantCulture)
                             + (Math.Abs(minutes) % 60).ToString("00", CultureInfo.InvariantCulture);
                         break;
@@ -163,6 +173,12 @@ namespace QuantroLean.Pine.Runtime
                 {
                     // a month name without a time: a named offset is ignored, a bare one rejected
                     if (!zone.Groups[1].Success)
+                        return null;
+                    zoneMinutes = 0;
+                }
+                if (zoneMinutes != 0 && s_together.IsMatch(text))
+                {
+                    if (!s_dayMonth.IsMatch(text.TrimStart()) || s_together.Matches(text).Count > 1)
                         return null;
                     zoneMinutes = 0;
                 }

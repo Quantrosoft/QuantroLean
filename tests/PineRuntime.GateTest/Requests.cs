@@ -46,6 +46,42 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
 
         private static readonly (string Name, string Body)[] s_cases =
         {
+            // Measured in October 2026: helenananaa/pine-compat-runtime (MIT), docs/evidence, "request" 43 and "window" 44.
+            ("an array the expression changes is changed in the chart's script too", """
+                values = array.from(10.0)
+                f(array<float> v) =>
+                    v.set(0, v.get(0) + 5)
+                    v.get(0)
+                a = request.security(syminfo.tickerid, 'D', f(values))
+                is('the chart has ' + str.tostring(values.get(0)), values.get(0) == 15)
+                is('the request has ' + str.tostring(a), nz(a, 15) == 15)
+                """),
+            ("two requests change one object one after the other", """
+                type Box
+                    float x
+                b = Box.new(10)
+                g() =>
+                    b.x += 5
+                    b.x
+                r = request.security(syminfo.tickerid, timeframe.period, g())
+                s = request.security(syminfo.tickerid, timeframe.period, g())
+                is('the first', r == 15)
+                is('the second', s == 20)
+                is('the object', b.x == 20)
+                """),
+            ("a request changes a var object on every bar", """
+                type Box
+                    float x
+                var b = Box.new(10)
+                g() =>
+                    b.x += 5
+                    b.x
+                before = b.x
+                r = request.security(syminfo.tickerid, timeframe.period, g())
+                is('before', before == 10 + 5 * bar_index)
+                is('the request', r == 15 + 5 * bar_index)
+                is('the object', b.x == 15 + 5 * bar_index)
+                """),
             ("a multiple of the chart's timeframe starts with the chart, whatever feeds there are", """
                 n = request.security(syminfo.tickerid, '60', bar_index, lookahead = barmerge.lookahead_on)
                 m = request.security(syminfo.tickerid, '240', bar_index, lookahead = barmerge.lookahead_on)
@@ -122,6 +158,13 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
 
         private static readonly (string Name, string Body, string Reason)[] s_refused =
         {
+            ("request.security_lower_tf() with an expression that changes an array", """
+                values = array.from(10.0)
+                f(array<float> v) =>
+                    v.set(0, v.get(0) + 5)
+                    v.get(0)
+                a = request.security_lower_tf(syminfo.tickerid, '5', f(values))
+                """, "not measured"),
             ("intrabars that reach over the end of a chart bar", "a = request.security_lower_tf(syminfo.tickerid, '20', close)", "reaches over the end"),
             ("a lower timeframe whose bars reach over the end of a chart bar", "a = request.security(syminfo.tickerid, '20', close)", "reaches over the end"),
             ("the dividends of a stock", "a = request.dividends('OTHER')", "request.dividends"),

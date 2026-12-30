@@ -69,6 +69,13 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("str.tostring(timestamp(\"2026-08-01T11:00:00+0530\"))", "1785562200000"),
             ("str.tostring(timestamp(\"UTC0\", 2021, 1, 1, 0, 0))", "1609459200000"),
 
+            // the day and the month name written together: the offset is ignored
+            ("str.tostring(timestamp(\"16Aug 2022 14:00 +0530\"))", "1660658400000"),
+            ("str.tostring(timestamp(\"16August 2022 14:00:05 -0400\"))", "1660658405000"),
+            ("str.tostring(timestamp(\"16Aug 2022 14:00 GMT+0530\"))", "1660658400000"),
+            ("str.tostring(timestamp(\"16aug 2022\"))", "1660608000000"),
+            ("str.tostring(timestamp(\"16 Aug 2022 14:00 +0530\"))", "1660638600000"),
+
             // the IANA database's names without a city: 15 January 12:00 and 15 July 12:00 UTC
             ("str.format(\"{0} {1} {2} {3}\", hour(winter, \"CET\"), hour(summer, \"CET\"), hour(winter, \"EET\"), hour(summer, \"WET\"))", "13 14 14 13"),
 
@@ -123,6 +130,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("s = str.format_time(time, \"yyyy-MM-ddTHH:mm:ssZ\")", "Invalid `format` value"),
             ("s = str.format_time(time, \"z\", \"Africa/Cairo\")", "its text is not measured"),
             ("s = str.format_time(time, \"HH\", \"Nowhere\")", "the time zone 'Nowhere'"),
+            ("s = str.tostring(timestamp(\"16Aug 2022 14:00 EST\"))", "16Aug 2022 14:00 EST"),
+            ("s = str.tostring(timestamp(\"Aug16 2022 14:00 +0530\"))", "Aug16 2022 14:00 +0530"),
             ("s = str.tostring(timestamp(1500, 1, 1, 0, 0))", "before 15.10.1582"),
         };
 
