@@ -18,8 +18,9 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""List what a newer Pine v6 reference has and the built-in catalog lacks: functions, parameters, constants, and
-parameter types the catalog does not cover. A finding is a candidate for builtins.manual.txt, not an entry: the version
+"""List what a newer Pine v6 reference has and the built-in catalog lacks: functions, parameters, constants,
+parameter types the catalog does not cover, and parameters that take a wider qualifier there (`input bool` where the
+catalog wants `const bool`). A finding is a candidate for builtins.manual.txt, not an entry: the version
 it exists in (v5 and v6, or v6 only) comes from TradingView's release notes or a corpus script, and every manual entry
 names its evidence.
 
@@ -74,6 +75,15 @@ def base_types(spelling: str) -> set[str]:
     return {x.strip() for x in re.split(r"[|/]", t)}
 
 
+QUALIFIERS = ("const", "input", "simple", "series")  # each one also takes what the ones before it take
+
+
+def qualifier_rank(spelling: str) -> int | None:
+    """Position of a spelling's qualifier in QUALIFIERS, None when it names none."""
+    word = spelling.strip().split(" ", 1)[0]
+    return QUALIFIERS.index(word) if word in QUALIFIERS else None
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__)
@@ -98,6 +108,11 @@ def main() -> int:
             spelling = p["type"]
             if spelling == "unknown" or "<" in spelling or len(spelling) > 40 or not ours[p["name"]]:
                 continue
+            wanted = qualifier_rank(spelling)
+            taken = [r for r in map(qualifier_rank, ours[p["name"]]) if r is not None]
+            if wanted is not None and taken and wanted > max(taken):
+                print(f"qualifier  {name}.{p['name']}: reference {spelling}, catalog {' / '.join(sorted(ours[p['name']]))}")
+                findings += 1
             mine = set().union(*(base_types(t) for t in ours[p["name"]]))
             if "any" in mine or any(t in ("T", "K", "V") or "<" in t for t in mine):
                 continue

@@ -435,6 +435,22 @@ subtype plot_simple_display plot_display
 retype plotchar.series: series int|float|bool
 retype plotshape.series: series int|float|bool
 retype array.sort.order: series sort_order
+# reference v6 (pine-tools scrape of 2025-12-24): `editable (input bool)`; the generated source of April 2025 still says
+# const. Corpus: v6 scripts published on TradingView call `plot(smoothingMA, ..., editable = enableMA)` with enableMA
+# from an input (collect-tradingview, relative-strength-index.pine and 23 others; 71 scripts of 21 GitHub repositories,
+# 30.12.2026). No v5 script of the corpora does.
+retype@6+ barcolor.editable: input bool
+retype@6+ bgcolor.editable: input bool
+retype@6+ fill.editable: input bool
+retype@6+ hline.editable: input bool
+retype@6+ plot.editable: input bool
+retype@6+ plotarrow.editable: input bool
+retype@6+ plotbar.editable: input bool
+retype@6+ plotcandle.editable: input bool
+retype@6+ plotchar.editable: input bool
+retype@6+ plotshape.editable: input bool
+# reference v6 (same scrape): matrix.sort(id, column, order) takes a series order, as array.sort does
+retype@6+ matrix.sort.order: series sort_order
 
 # --- types the generated entries do not name ----------------------------------------------------------------------------
 type chart.point

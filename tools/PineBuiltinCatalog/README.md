@@ -31,8 +31,8 @@ normalised. After a regeneration: build, then the bind test (`docs/TESTING.md`, 
 ## Compare with a newer reference
 
 The generated source is from April 2025 and misses what TradingView added later. `compare_reference.py` lists what a
-newer reference has and the catalog lacks: functions, parameters, constants, and parameter types the catalog does not
-cover. It reads the Pine v6 reference as data of the MIT-licensed VS Code extension
+newer reference has and the catalog lacks: functions, parameters, constants, parameter types the catalog does not
+cover, and parameters that take a wider qualifier there (`input bool` where the catalog wants `const bool`). It reads the Pine v6 reference as data of the MIT-licensed VS Code extension
 [folknor/pinescript-vscode-extension](https://github.com/folknor/pinescript-vscode-extension) ("pine-tools", Copyright
 (c) 2024 Jaroslav Pantsjoha and Contributors, (c) 2025 folknor and Contributors), files
 `pine-data/raw/v6/complete-v6-details.json` and `pine-data/raw/v6/v6-language-constructs.json`:
@@ -40,9 +40,12 @@ cover. It reads the Pine v6 reference as data of the MIT-licensed VS Code extens
     python -I tools/PineBuiltinCatalog/compare_reference.py <complete-v6-details.json> <v6-language-constructs.json> src/Pine/PineCompiler/Builtins/builtins.generated.txt src/Pine/PineCompiler/Builtins/builtins.manual.txt
 
 Each finding is a candidate, not an entry: whether it exists in v5 too (`param@5+`) or only in v6 (`param@6`) is taken
-from TradingView's release notes or a corpus script, and the manual entry names that evidence. On 08.12.2026 the
-comparison against the scrape of 24.12.2025 ends with 5 findings, all artefacts of the scrape (generic spellings
-`array.new<type>`, `map.new<type,type>`, `matrix.new<type>`, and two `ticker.kagi` parameters it could not type).
+from TradingView's release notes or a corpus script, and the manual entry names that evidence. The reference is not
+always right either: it says `array.some()` and `array.every()` take arrays of numbers, but TradingView's v6 compiler
+refuses them (CE10123). On 30.12.2026 the comparison against pine-tools 27df063 ends with 12 findings: 5 artefacts of
+the scrape (generic spellings `array.new<type>`, `map.new<type,type>`, `matrix.new<type>`, and two `ticker.kagi`
+parameters it could not type) and 7 parameters the compiler does not have yet: `sort_field` of the sort and binary
+search functions (6) and `strategy(calc_on_every_history_tick)`.
 
 ## License
 
