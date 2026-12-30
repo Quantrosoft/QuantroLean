@@ -1251,6 +1251,10 @@ namespace QuantroLean.Pine.CodeGen
                     return new Code($"({Cond(left)} {(version >= 6 ? "&&" : "&")} {Cond(right)})", PineType.Bool);
                 case BinaryOperator.Or:
                     return new Code($"({Cond(left)} {(version >= 6 ? "||" : "|")} {Cond(right)})", PineType.Bool);
+                // Constant colors up to v5 also compare by the function that made them (PineColor.NaCast).
+                case BinaryOperator.Equal or BinaryOperator.NotEqual when version <= 5 && leftQualifier == Qualifier.Const && rightQualifier == Qualifier.Const
+                    && left.Type.Kind == TypeKind.Color && right.Type.Kind == TypeKind.Color:
+                    return new Code($"PineColor.{(op == BinaryOperator.Equal ? "ConstEqual" : "ConstUnequal")}({left.Text}, {right.Text})", PineType.Bool);
                 case BinaryOperator.Equal:
                     return new Code(Equal(left, right, negate: false), PineType.Bool);
                 case BinaryOperator.NotEqual:
@@ -1854,7 +1858,7 @@ namespace QuantroLean.Pine.CodeGen
             "PineColor" => "PineColor.Na",
             "dynamic" => "(dynamic)double.NaN",
             "void" => "default",
-            _ when cs.StartsWith("(", StringComparison.Ordinal) || cs.StartsWith("ValueTuple", StringComparison.Ordinal) => $"default({cs})",
+            _ when cs.StartsWith("(", StringComparison.Ordinal) || cs.StartsWith("ValueTuple", StringComparison.Ordinal) => $"Na<{cs}>.Value",
             _ => $"({cs})null",
         };
 

@@ -895,7 +895,8 @@ namespace QuantroLean.Pine.Runtime
         private double[] AccDist() => Cum(i =>
         {
             double h = Bars.High[i], l = Bars.Low[i], c = Bars.Close[i];
-            return c == h && c == l || h == l ? 0 : (2 * c - l - h) / (h - l) * Bars.Volume[i];
+            // na on a bar without volume, also when the bar has no range (measured, tealscript-oracle, "implicit volume recovery").
+            return (h == l ? 0 : (2 * c - l - h) / (h - l)) * Bars.Volume[i];
         });
 
         // The reference manual has (2 * close - high - low) / ((high - low) * volume); TradingView's values are the

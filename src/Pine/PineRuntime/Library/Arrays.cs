@@ -68,8 +68,9 @@ namespace QuantroLean.Pine.Runtime
 
         // ---- construction ----
 
-        public static PineArray<T> array_new<T>(double size = 0, T initial_value = default!) =>
-            new PineArray<T>(Size(size), initial_value is null && typeof(T) == typeof(double) ? Na<T>.Value : initial_value);
+        // "Initial value of all array elements. Optional. The default is 'na'." (reference, array.new<type>)
+        public static PineArray<T> array_new<T>(double size = 0) => new PineArray<T>(Size(size), Na<T>.Value);
+        public static PineArray<T> array_new<T>(double size, T initial_value) => new PineArray<T>(Size(size), initial_value);
         public static PineArray<double> array_new_float(double size = 0, double initial_value = double.NaN) => new(Size(size), initial_value);
         public static PineArray<double> array_new_int(double size = 0, double initial_value = double.NaN) => new(Size(size), initial_value);
         public static PineArray<bool> array_new_bool(double size = 0, bool initial_value = false) => new(Size(size), initial_value);
@@ -774,8 +775,9 @@ namespace QuantroLean.Pine.Runtime
         static PineMatrix<T> NeedM<T>(PineMatrix<T> id, string fn) =>
             id ?? throw new PineRuntimeException($"In '{fn}()' function. Cannot call methods on an na matrix.");
 
-        public static PineMatrix<T> matrix_new<T>(double rows = 0, double columns = 0, T initial_value = default!) =>
-            new PineMatrix<T>(Size(rows), Size(columns), initial_value is null && typeof(T) == typeof(double) ? Na<T>.Value : initial_value);
+        // "Initial value of all matrix elements. Optional. The default is 'na'." (reference, matrix.new<type>)
+        public static PineMatrix<T> matrix_new<T>(double rows = 0, double columns = 0) => new PineMatrix<T>(Size(rows), Size(columns), Na<T>.Value);
+        public static PineMatrix<T> matrix_new<T>(double rows, double columns, T initial_value) => new PineMatrix<T>(Size(rows), Size(columns), initial_value);
 
         // An na row or column index (measured on TradingView by PyneSys, FX:EURUSD 240, PyneCore
         // tests/t01_lib/t08_matrix/test_002_matrix_na_index.py): matrix.get returns na, matrix.set changes nothing,

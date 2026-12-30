@@ -101,6 +101,12 @@ namespace QuantroLean.Pine.Runtime
     {
         public string Position = "";
         public int Columns, Rows;
+
+        /// <summary>On the main chart instead of the script's own pane: the positions of the two are not the same.</summary>
+        public bool Main;
+
+        /// <summary>Another table took this one's position: the table is gone and its id is na.</summary>
+        public bool Replaced;
         public readonly Dictionary<(int, int), Dictionary<string, object?>> Cells = new Dictionary<(int, int), Dictionary<string, object?>>();
     }
 

@@ -233,7 +233,7 @@ five times slower), then:
 Expected on 12.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
 - `[RUNTEST][END] files=7019 ok=5468 unverified=1 parse=0 bind=0 unsupported=37 codegen=0 runtime=51 refused=1462 timeout=0 crash=0 strategies=961 trades=207151 ms=...`
-- `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85544 ms=...`
+- `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85542 ms=...`
 - `[RUNTEST][END] files=761 ok=653 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=73 timeout=1 crash=0 strategies=86 trades=75966 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among

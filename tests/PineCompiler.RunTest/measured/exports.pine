@@ -166,4 +166,59 @@ if bar_index == 6
     check(high3 == 6 and high3bars == 0 and low3 == 3 and low3bars == -3, "ta.lowest reaches over the na bar")
 if bar_index >= 2
     check(flatHigh == 0 and flatLow == 0, "of equal extremes the newest counts")
+// The opacity of a transparency calculated on the bar: 90 % is 25 of 255, 70 % is 77.
+float ninety = bar_index >= 0 ? 90.0 : 0.0
+check(color.new(#214263, ninety) == #21426319 and color.new(#214263, ninety - 20) == #2142634D, "opacity of 90 and 70 % transparency")
+
+// A tuple is na in every part: before the first requested bar has closed, in a gap, and of an if without else.
+[yearClose, yearIndex, yearText, yearColor, yearUp] = request.security(syminfo.tickerid, "12M", [close, bar_index, "x", color.red, close > 0])
+[gapClose, gapIndex, gapText, gapColor, gapUp] = request.security(syminfo.tickerid, "1W", [close, bar_index, "x", color.red, close > 0], gaps = barmerge.gaps_on)
+if bar_index == 0
+    check(na(yearClose) and na(yearIndex) and na(yearText) and na(yearColor) and not yearUp, "a requested tuple before its first bar is na")
+var int gapBars = 0
+if na(gapClose) and na(gapIndex) and na(gapText) and na(gapColor) and not gapUp
+    gapBars += 1
+if bar_index == 99
+    check(gapBars > 70, "a requested tuple is na in a gap")
+[half1, half2] = if bar_index % 2 == 0
+    [close, "even"]
+check(bar_index % 2 == 0 ? half1 == close and half2 == "even" : na(half1) and na(half2), "the tuple of an if without else is na")
+[part1, part2, part3, part4, part5, part6, part7, part8, part9] = switch bar_index % 2
+    1 => [1, 2.0, "3", 4, 5, 6, 7, 8, 9]
+check(bar_index % 2 == 1 ? part8 == 8 and part9 == 9 : na(part1) and na(part2) and na(part3) and na(part7) and na(part8) and na(part9), "a tuple of nine parts")
+
+// Collections without an initial value hold na (reference, array.new<type> and matrix.new<type>).
+check(na(array.new<float>(3).get(2)) and na(array.new<int>(3).get(0)) and na(array.new<string>(1).get(0)), "array.new<type> without an initial value")
+check(na(matrix.new<float>(2, 2).get(1, 1)) and na(matrix.new<int>(1, 1).get(0, 0)), "matrix.new<type> without an initial value")
+
+// Drawings: a vertical line has no price, two lines have one linefill, a position holds one table.
+if bar_index == 10
+    line sloped = line.new(bar_index - 6, 10, bar_index, 20)
+    line vertical = line.new(bar_index, 10, bar_index, 20)
+    check(na(line.get_price(vertical, bar_index)), "a vertical line has no price")
+    int fills = array.size(linefill.all)
+    linefill first = linefill.new(sloped, vertical, color.red)
+    linefill second = linefill.new(sloped, vertical, color.blue)
+    check(array.size(linefill.all) == fills + 1 and not na(first) and linefill.get_line1(second) == sloped, "two lines have one linefill")
+    linefill.delete(first)
+    check(array.size(linefill.all) == fills, "and one delete removes it")
+    int tables = array.size(table.all)
+    table corner = table.new(position.top_left, 1, 1)
+    table instead = table.new(position.top_left, 1, 1)
+    check(array.size(table.all) == tables + 1 and na(corner) and not na(instead), "a new table replaces the one of its position")
+    table moved = table.new(position.top_right, 1, 1)
+    table.set_position(moved, position.top_left)
+    check(array.size(table.all) == tables + 1 and na(instead) and not na(moved), "so does one moved there")
+
+// ta.dmi compares its moves with the tolerance of the operators; ta.sar reads the bars its call ran on.
+float moveUp = high - high[1]
+float moveDown = low[1] - low
+float range14 = ta.rma(ta.tr, 14)
+float plus14 = 100 * ta.rma(na(moveUp) ? na : moveUp > moveDown and moveUp > 0 ? moveUp : 0, 14) / range14
+[plusBuiltin, minusBuiltin, adxBuiltin] = ta.dmi(14, 14)
+check(na(plus14) ? na(plusBuiltin) : near(plusBuiltin, plus14), "ta.dmi is the formula with Pine's operators")
+float skipped = na
+if bar_index % 2 == 1
+    skipped := ta.sar(0.02, 0.02, 0.2)
+check(na(skipped), "a ta.sar that did not run on bar 0 is na")
 plot(x)

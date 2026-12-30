@@ -163,7 +163,9 @@ namespace QuantroLean.Pine.Runtime
         /// reads it as "" everywhere.</summary>
         public static bool na(string? x) => string.IsNullOrEmpty(x);
         public static bool na(PineColor x) => x.IsNa;
-        public static bool na(object? x) => x is null || x is double d && !double.IsFinite(d) || x is PineColor c && c.IsNa || x is string { Length: 0 };
+        public static bool na(PineTable? x) => x is null || x.Replaced;
+        public static bool na(object? x) =>
+            x is null || x is double d && !double.IsFinite(d) || x is PineColor c && c.IsNa || x is string { Length: 0 } || x is PineTable { Replaced: true };
 
         public static double nz(double source) => double.IsFinite(source) ? source : 0;
         public static double nz(double source, double replacement) => double.IsFinite(source) ? source : replacement;

@@ -1330,12 +1330,15 @@ namespace QuantroLean.Pine.Runtime
             public readonly Smoother Tr = new Smoother(), Plus = new Smoother(), Minus = new Smoother(), Adx = new Smoother();
         }
 
+        /// <summary>ta.dmi. The two moves compare with the tolerance of Pine's operators: a high and a low that moved by the
+        /// same amount are no directional movement, although their differences are an ulp apart (measured on TradingView,
+        /// tealscript-oracle, "implicit-dmi-actual-chart-gaps"; PyneCore lib/ta.py found the same on EURUSD).</summary>
         public static (double, double, double) ta_dmi(PineContext C, CallState cs, double diLength, double adxSmoothing)
         {
             var s = cs.Get<DmiState>();
             double up = C.high - C.high_h(1), down = C.low_h(1) - C.low;
-            double plusDm = double.IsNaN(up) ? double.NaN : up > down && up > 0 ? up : 0;
-            double minusDm = double.IsNaN(down) ? double.NaN : down > up && down > 0 ? down : 0;
+            double plusDm = double.IsNaN(up) ? double.NaN : G.Gt(up, down) && G.Gt(up, 0) ? up : 0;
+            double minusDm = double.IsNaN(down) ? double.NaN : G.Gt(down, up) && G.Gt(down, 0) ? down : 0;
             int n = TaMath.Length(diLength, "dmi", "diLength");
             double tr = s.Tr.Update(C.Bar, TrueRange(C, false), n, true);
             double plus = 100 * s.Plus.Update(C.Bar, plusDm, n, true) / tr;
@@ -1405,9 +1408,15 @@ namespace QuantroLean.Pine.Runtime
             public bool? IsBelow;
             public double ResultC = double.NaN, MaxMinC = double.NaN, AccC = double.NaN;
             public bool? IsBelowC;
+
+            /// <summary>High, low and close of this bar and of the two bars before it on which the call ran.</summary>
+            public readonly double[] High = { double.NaN, double.NaN, double.NaN }, Low = { double.NaN, double.NaN, double.NaN }, Close = { double.NaN, double.NaN, double.NaN };
         }
 
-        /// <summary>ta.sar, as the reference's Pine equivalent computes it.</summary>
+        /// <summary>ta.sar, as the reference's Pine equivalent computes it, with the tolerance of Pine's operators: a stop
+        /// within it of the bar's extreme does not reverse. The bars before are those on which the call ran, so a call
+        /// that skips bar 0 or 1 is na forever (both measured on TradingView by PyneSys, PyneCore lib/ta.py, probes sar/p1
+        /// to sar/scan2 and m571).</summary>
         public static double ta_sar(PineContext C, CallState cs, double start, double inc, double max)
         {
             var s = cs.Get<SarState>();
@@ -1418,24 +1427,27 @@ namespace QuantroLean.Pine.Runtime
                 s.AccC = s.Acc;
                 s.IsBelowC = s.IsBelow;
                 s.Bar = C.Bar;
+                foreach (var window in new[] { s.High, s.Low, s.Close })
+                    (window[2], window[1]) = (window[1], window[0]);
             }
+            (s.High[0], s.Low[0], s.Close[0]) = (C.high, C.low, C.close);
             double result = s.ResultC, maxMin = s.MaxMinC, acc = s.AccC;
             bool? isBelow = s.IsBelowC;
             bool first = false;
             double high = C.high, low = C.low;
             if (C.Bar == 1)
             {
-                if (C.close > C.close_h(1))
+                if (G.Gt(C.close, s.Close[1]))
                 {
                     isBelow = true;
                     maxMin = high;
-                    result = C.low_h(1);
+                    result = s.Low[1];
                 }
                 else
                 {
                     isBelow = false;
                     maxMin = low;
-                    result = C.high_h(1);
+                    result = s.High[1];
                 }
                 first = true;
                 acc = start;
@@ -1443,7 +1455,7 @@ namespace QuantroLean.Pine.Runtime
             result = result + acc * (maxMin - result);
             if (isBelow == true)
             {
-                if (result > low)
+                if (G.Gt(result, low))
                 {
                     first = true;
                     isBelow = false;
@@ -1452,7 +1464,7 @@ namespace QuantroLean.Pine.Runtime
                     acc = start;
                 }
             }
-            else if (result < high)
+            else if (G.Lt(result, high))
             {
                 first = true;
                 isBelow = true;
@@ -1464,13 +1476,13 @@ namespace QuantroLean.Pine.Runtime
             {
                 if (isBelow == true)
                 {
-                    if (high > maxMin)
+                    if (G.Gt(high, maxMin))
                     {
                         maxMin = high;
                         acc = Math.Min(acc + inc, max);
                     }
                 }
-                else if (low < maxMin)
+                else if (G.Lt(low, maxMin))
                 {
                     maxMin = low;
                     acc = Math.Min(acc + inc, max);
@@ -1478,15 +1490,15 @@ namespace QuantroLean.Pine.Runtime
             }
             if (isBelow == true)
             {
-                result = Math.Min(result, C.low_h(1));
+                result = Math.Min(result, s.Low[1]);
                 if (C.Bar > 1)
-                    result = Math.Min(result, C.low_h(2));
+                    result = Math.Min(result, s.Low[2]);
             }
             else
             {
-                result = Math.Max(result, C.high_h(1));
+                result = Math.Max(result, s.High[1]);
                 if (C.Bar > 1)
-                    result = Math.Max(result, C.high_h(2));
+                    result = Math.Max(result, s.High[2]);
             }
             s.Result = result;
             s.MaxMin = maxMin;

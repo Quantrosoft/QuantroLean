@@ -33,14 +33,22 @@ namespace QuantroLean.Pine.Runtime
     // Semantics with evidence:
     // - Over max_lines_count / max_labels_count / max_boxes_count / max_polylines_count (default 50) the oldest
     //   drawings are deleted (the declaration statements' documented garbage collection).
-    // - line.get_price treats the line as extend.both (documented remark of line.get_price).
+    // - The x coordinates of lines, labels and boxes are whole: a fraction is cut (measured on TradingView,
+    //   Tealstreet/tealscript-oracle, "Inherited box split alias v1").
+    // - line.get_price treats the line as extend.both (documented remark of line.get_price); a vertical line has no price
+    //   (measured, "line-price-vertical", v5 and v6).
+    // - A pair of lines has one linefill: linefill.new with the same two lines gives the linefill there is the new color
+    //   (measured, "linefill-sloped", v5 and v6: both ids stay valid, one delete removes both).
+    // - A position holds one table: a table made or moved there replaces the one before it, whose id is na from then on
+    //   (measured, "table-relocation" and "table-survival", v5 and v6).
     // - chart.point.now records the bar's time and index (documented remark of chart.point.now).
     // - polyline.new with na points creates one polyline without points (OpenPineScript's TradingView probe
     //   tests/v6/runtime/array_some_abs_polyline_tv.test.ts).
     // Not measured yet: setters and getters on an na id (setters do nothing, getters return na here).
     public static partial class P
     {
-        static double X(PineChartPoint p, string xloc) => p is null ? double.NaN : xloc == "bar_time" ? p.time : p.index;
+        static double X(PineChartPoint p, string xloc) => p is null ? double.NaN : X(xloc == "bar_time" ? p.time : p.index);
+        static double X(double x) => Math.Truncate(x);
 
         // ---- chart.point ----
 
@@ -56,7 +64,7 @@ namespace QuantroLean.Pine.Runtime
         public static PineLine line_new(PineContext C, double x1, double y1, double x2, double y2, string xloc = "bar_index",
             string extend = "none", PineColor color = default, string style = "style_solid", double width = 1, bool force_overlay = false)
         {
-            var l = new PineLine { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Xloc = xloc ?? "bar_index", Extend = extend ?? "none" };
+            var l = new PineLine { X1 = X(x1), Y1 = y1, X2 = X(x2), Y2 = y2, Xloc = xloc ?? "bar_index", Extend = extend ?? "none" };
             l.Set("color", color);
             l.Set("style", style);
             l.Set("width", width);
@@ -92,7 +100,7 @@ namespace QuantroLean.Pine.Runtime
             if (id.Xloc != "bar_index")
                 throw new PineRuntimeException("In 'line.get_price()' function. The line must use xloc.bar_index.");
             if (id.X2 == id.X1)
-                return id.Y1;
+                return double.NaN;
             return id.Y1 + (x - id.X1) * (id.Y2 - id.Y1) / (id.X2 - id.X1);
         }
 
@@ -108,13 +116,13 @@ namespace QuantroLean.Pine.Runtime
             }
         }
 
-        public static void line_set_x1(PineLine id, double x) => Edit(id, l => l.X1 = x);
-        public static void line_set_x2(PineLine id, double x) => Edit(id, l => l.X2 = x);
+        public static void line_set_x1(PineLine id, double x) => Edit(id, l => l.X1 = X(x));
+        public static void line_set_x2(PineLine id, double x) => Edit(id, l => l.X2 = X(x));
         public static void line_set_y1(PineLine id, double y) => Edit(id, l => l.Y1 = y);
         public static void line_set_y2(PineLine id, double y) => Edit(id, l => l.Y2 = y);
-        public static void line_set_xy1(PineLine id, double x, double y) => Edit(id, l => (l.X1, l.Y1) = (x, y));
-        public static void line_set_xy2(PineLine id, double x, double y) => Edit(id, l => (l.X2, l.Y2) = (x, y));
-        public static void line_set_xloc(PineLine id, double x1, double x2, string xloc) => Edit(id, l => (l.X1, l.X2, l.Xloc) = (x1, x2, xloc));
+        public static void line_set_xy1(PineLine id, double x, double y) => Edit(id, l => (l.X1, l.Y1) = (X(x), y));
+        public static void line_set_xy2(PineLine id, double x, double y) => Edit(id, l => (l.X2, l.Y2) = (X(x), y));
+        public static void line_set_xloc(PineLine id, double x1, double x2, string xloc) => Edit(id, l => (l.X1, l.X2, l.Xloc) = (X(x1), X(x2), xloc));
         public static void line_set_extend(PineLine id, string extend) => Edit(id, l => l.Extend = extend);
         public static void line_set_color(PineLine id, PineColor color) => Edit(id, l => l.Set("color", color));
         public static void line_set_style(PineLine id, string style) => Edit(id, l => l.Set("style", style));
@@ -129,7 +137,7 @@ namespace QuantroLean.Pine.Runtime
             string textalign = "center", string tooltip = null!, string text_font_family = "default", bool force_overlay = false,
             double text_formatting = 0)
         {
-            var l = new PineLabel { X = x, Y = y, Text = text, Xloc = xloc ?? "bar_index", Yloc = yloc ?? "price" };
+            var l = new PineLabel { X = X(x), Y = y, Text = text, Xloc = xloc ?? "bar_index", Yloc = yloc ?? "price" };
             l.Set("color", color);
             l.Set("style", style);
             l.Set("textcolor", textcolor);
@@ -161,10 +169,10 @@ namespace QuantroLean.Pine.Runtime
         public static double label_get_y(PineLabel id) => id?.Y ?? double.NaN;
         public static string label_get_text(PineLabel id) => id?.Text!;
 
-        public static void label_set_x(PineLabel id, double x) => Edit(id, l => l.X = x);
+        public static void label_set_x(PineLabel id, double x) => Edit(id, l => l.X = X(x));
         public static void label_set_y(PineLabel id, double y) => Edit(id, l => l.Y = y);
-        public static void label_set_xy(PineLabel id, double x, double y) => Edit(id, l => (l.X, l.Y) = (x, y));
-        public static void label_set_xloc(PineLabel id, double x, string xloc) => Edit(id, l => (l.X, l.Xloc) = (x, xloc));
+        public static void label_set_xy(PineLabel id, double x, double y) => Edit(id, l => (l.X, l.Y) = (X(x), y));
+        public static void label_set_xloc(PineLabel id, double x, string xloc) => Edit(id, l => (l.X, l.Xloc) = (X(x), xloc));
         public static void label_set_yloc(PineLabel id, string yloc) => Edit(id, l => l.Yloc = yloc);
         public static void label_set_point(PineLabel id, PineChartPoint point) => Edit(id, l => (l.X, l.Y) = (X(point, l.Xloc), point?.price ?? double.NaN));
         public static void label_set_text(PineLabel id, string text) => Edit(id, l => l.Text = text);
@@ -185,7 +193,7 @@ namespace QuantroLean.Pine.Runtime
             string text_halign = "center", string text_valign = "center", string text_wrap = "none", string text_font_family = "default",
             bool force_overlay = false, double text_formatting = 0)
         {
-            var b = new PineBox { Left = left, Top = top, Right = right, Bottom = bottom, Xloc = xloc ?? "bar_index" };
+            var b = new PineBox { Left = X(left), Top = top, Right = X(right), Bottom = bottom, Xloc = xloc ?? "bar_index" };
             b.Set("border_color", border_color);
             b.Set("border_width", border_width);
             b.Set("border_style", border_style);
@@ -226,15 +234,15 @@ namespace QuantroLean.Pine.Runtime
         public static double box_get_top(PineBox id) => id?.Top ?? double.NaN;
         public static double box_get_bottom(PineBox id) => id?.Bottom ?? double.NaN;
 
-        public static void box_set_left(PineBox id, double left) => Edit(id, b => b.Left = left);
-        public static void box_set_right(PineBox id, double right) => Edit(id, b => b.Right = right);
+        public static void box_set_left(PineBox id, double left) => Edit(id, b => b.Left = X(left));
+        public static void box_set_right(PineBox id, double right) => Edit(id, b => b.Right = X(right));
         public static void box_set_top(PineBox id, double top) => Edit(id, b => b.Top = top);
         public static void box_set_bottom(PineBox id, double bottom) => Edit(id, b => b.Bottom = bottom);
-        public static void box_set_lefttop(PineBox id, double left, double top) => Edit(id, b => (b.Left, b.Top) = (left, top));
-        public static void box_set_rightbottom(PineBox id, double right, double bottom) => Edit(id, b => (b.Right, b.Bottom) = (right, bottom));
+        public static void box_set_lefttop(PineBox id, double left, double top) => Edit(id, b => (b.Left, b.Top) = (X(left), top));
+        public static void box_set_rightbottom(PineBox id, double right, double bottom) => Edit(id, b => (b.Right, b.Bottom) = (X(right), bottom));
         public static void box_set_top_left_point(PineBox id, PineChartPoint point) => Edit(id, b => (b.Left, b.Top) = (X(point, b.Xloc), point?.price ?? double.NaN));
         public static void box_set_bottom_right_point(PineBox id, PineChartPoint point) => Edit(id, b => (b.Right, b.Bottom) = (X(point, b.Xloc), point?.price ?? double.NaN));
-        public static void box_set_xloc(PineBox id, double left, double right, string xloc) => Edit(id, b => (b.Left, b.Right, b.Xloc) = (left, right, xloc));
+        public static void box_set_xloc(PineBox id, double left, double right, string xloc) => Edit(id, b => (b.Left, b.Right, b.Xloc) = (X(left), X(right), xloc));
         public static void box_set_bgcolor(PineBox id, PineColor color) => Edit(id, b => b.Set("bgcolor", color));
         public static void box_set_border_color(PineBox id, PineColor color) => Edit(id, b => b.Set("border_color", color));
         public static void box_set_border_style(PineBox id, string style) => Edit(id, b => b.Set("border_style", style));
@@ -255,7 +263,8 @@ namespace QuantroLean.Pine.Runtime
             PineColor frame_color = default, double frame_width = 0, PineColor border_color = default, double border_width = 0,
             bool force_overlay = false)
         {
-            var t = new PineTable { Position = position, Columns = Size(columns), Rows = Size(rows) };
+            var t = new PineTable { Position = position, Columns = Size(columns), Rows = Size(rows), Main = force_overlay || C.Declaration.Overlay };
+            TakePosition(C, t);
             t.Set("bgcolor", bgcolor);
             t.Set("frame_color", frame_color);
             t.Set("frame_width", frame_width);
@@ -265,6 +274,16 @@ namespace QuantroLean.Pine.Runtime
             C.Out.Tables.Items.Add(t);
             C.Out.Tables.Wrote();
             return t;
+        }
+
+        /// <summary>Removes the table that holds the position of this one.</summary>
+        static void TakePosition(PineContext C, PineTable t)
+        {
+            var other = C.Out.Tables.Items.Find(o => o != t && o.Position == t.Position && o.Main == t.Main);
+            if (other is null)
+                return;
+            PineOutput.Remove(C.Out.Tables, other);
+            other.Replaced = true;
         }
 
         static Dictionary<string, object?>? Cell(PineTable t, double column, double row, string fn)
@@ -335,7 +354,12 @@ namespace QuantroLean.Pine.Runtime
             table_id?.Set($"merge_{(int)start_column}_{(int)start_row}", ((int)end_column, (int)end_row));
 
         public static void table_delete(PineContext C, PineTable table_id) => PineOutput.Remove(C.Out.Tables, table_id);
-        public static void table_set_position(PineTable table_id, string position) => Edit(table_id, t => t.Position = position);
+        public static void table_set_position(PineContext C, PineTable table_id, string position) => Edit(table_id, t =>
+        {
+            t.Position = position;
+            if (!t.Deleted)
+                TakePosition(C, t);
+        });
         public static void table_set_bgcolor(PineTable table_id, PineColor bgcolor = default) => Edit(table_id, t => t.Set("bgcolor", bgcolor));
         public static void table_set_border_color(PineTable table_id, PineColor border_color = default) => Edit(table_id, t => t.Set("border_color", border_color));
         public static void table_set_border_width(PineTable table_id, double border_width = 0) => Edit(table_id, t => t.Set("border_width", border_width));
@@ -346,6 +370,14 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineLinefill linefill_new(PineContext C, PineLine line1, PineLine line2, PineColor color)
         {
+            // The linefills are in the order they were made, and one of these two lines is younger than both of them.
+            var fills = C.Out.Linefills.Items;
+            for (int i = fills.Count - 1; i >= 0 && line1 is not null && line2 is not null && fills[i].Serial > Math.Max(line1.Serial, line2.Serial); i--)
+                if (fills[i].Line1 == line1 && fills[i].Line2 == line2)
+                {
+                    fills[i].Set("color", color);
+                    return fills[i];
+                }
             var f = new PineLinefill { Line1 = line1, Line2 = line2 };
             f.Set("color", color);
             C.Out.DrawingsCreated++;

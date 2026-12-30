@@ -327,6 +327,11 @@ Tealstreet/tealscript-oracle was read off TradingView's chart exports of that re
 1 minutes, October 2026; facts only, neither code nor data of it is in this repository), each rule checked on every bar
 of every script that shows it.
 
+Where the reference shows a built-in's Pine equivalent, its comparisons have the tolerance of Pine's operators: `ta.dmi`
+(from those exports) and `ta.sar` (PyneCore `lib/ta.py`), whose bars before are those its call ran on. A tuple without a
+value (`request.security()` before the first requested bar has closed and in the gaps of `barmerge.gaps_on`, an `if`
+without `else`) is `na` in every part.
+
 The `ta.*` kernels on `na` values, from those exports: `math.sum`, `ta.sma`, `ta.range` and `ta.stoch` answer on an `na`
 bar from the values before it, `ta.wma`, `ta.dev`, `ta.cci` and `ta.cum` are `na` there; `ta.rising` and `ta.falling`
 count steps, and a step to or from an `na` is none; `ta.rci` has a ring whose place an `na` bar leaves as it is.
@@ -348,7 +353,9 @@ digits. `linreg`, `alma` and `swma` give the same bits as every export.
 Colors are four bytes (red, green, blue, opacity): the transparency reads back as a whole number, `color.new()` and
 `color.rgb()` of constants cut their arguments otherwise than those of series, and `==` depends on the script's version
 and on where a color comes from (`PineColor` in `PineRuntime/Core/Values.cs`). `math.random()` with a seed draws the
-numbers of `java.util.Random`, every call its own sequence. A drawing over the script's limit stays until more than five
+numbers of `java.util.Random`, every call its own sequence. The fraction of a drawing's x coordinate is cut, a vertical
+line has no price, two lines have one linefill, and a position holds one table: another one made or moved there replaces
+it, and its id is `na` from then on. A drawing over the script's limit stays until more than five
 are over it, then all of them are deleted. The eigenvalues and eigenvectors of a matrix are calculated in the order and
 with the signs of TradingView's (`PineRuntime/Library/Eigen.cs`: Householder reduction and implicit QL for a symmetric
 matrix, Hessenberg reduction and QR for another one); the eigenvectors of a matrix with complex eigenvalues are refused
@@ -756,7 +763,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
   runtime error, 34 of them the script's or its library's own `runtime.error()`, 17 an error of a built-in (a length
   of 0 or na, an array index, TradingView's collection limit, ...); 37 are unsupported (libraries TradingView does
   not serve, an argument given twice with different values, Pine v4 corners); none passes the time limit. pineforge
-  on the same bars: 297 of 320 run (85,544 trades); the 23 refused need bars of a lower timeframe this run does not
+  on the same bars: 297 of 320 run (85,542 trades); the 23 refused need bars of a lower timeframe this run does not
   have (16 `request.security` on a lower timeframe, 5 the bar magnifier, 2 `request.security_lower_tf`).
   Documentation examples: 653 of 761 run; the one past the time limit is TradingView's own example of a loop that
   runs too long. No script ends in a generator fault or a crash. Before a change of the generator or the runtime is

@@ -117,10 +117,13 @@ namespace QuantroLean.Pine.Runtime
         // * v6: `color(na) == color(na)` is true, also for a variable that holds it, but false once the value came out of
         //   an array or the history; every other na color equals nothing.
         // * v5: `color(na)` is the color #00000000 and not na.
-        // * v5: a color that color.new() or color.rgb() returned equals another such color with the same four bytes, but a
-        //   literal only when its opacity is below 128; one of color.rgb() with a red of 128 or more equals neither a
-        //   literal nor one of color.new().
-        // Up to v4 none of this is measured; the rules of v5 apply.
+        // * v5, a comparison of two constants (ConstEqual): a color that color.new() or color.rgb() returned equals another
+        //   such color with the same four bytes, but a literal only when its opacity is below 128; one of color.rgb() with
+        //   a red of 128 or more equals neither a literal nor one of color.new(). Calculated on the bar, also when a
+        //   variable holds the color, the four bytes decide ("color constructors v5", "materialized NEW v5").
+        // Up to v4 none of this is measured; the rules of v5 apply. Two comparisons of constants in v5 come out otherwise on
+        // TradingView: `color.rgb(0, 0, 0, 50) == #00000080` is true there and
+        // `color.rgb(33, 66, 99, 50.19607843137255) == #2142637F` is false.
         public static readonly PineColor NaCast = new PineColor(0, 0, 0, 0, Kind.NaCast);
         public PineColor Made => IsNa ? this : new PineColor(_r, _g, _b, _a, Kind.Made);
         public PineColor MadeRgb => IsNa ? this : new PineColor(_r, _g, _b, _a, Kind.MadeRgb);
@@ -129,8 +132,10 @@ namespace QuantroLean.Pine.Runtime
 
         private static byte Channel(double v) => (byte)(v > 0 ? Math.Min(v, 255) : 0);
 
+        // The order of the operations decides the half ways: 90 % is 25 (1 - 0.9 is just below 0.1), 70 % is 77, 50 % 128
+        // (measured, "materialized NEW v6").
         private static byte Opacity(double t) =>
-            (byte)(double.IsNaN(t) ? 0 : Math.Floor((100 - Math.Clamp(t, 0, 100)) / 100 * 255 + 0.5));
+            (byte)(double.IsNaN(t) ? 0 : Math.Floor((1 - Math.Clamp(t, 0, 100) / 100) * 255 + 0.5));
 
         public bool IsNa => _kind <= Kind.NaCast;
         public static readonly PineColor Na = default;
@@ -153,8 +158,12 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>Pine's `==`: the four bytes; an na color equals nothing, except `color(na)` itself in v6 (see
         /// <see cref="NaCast"/>). `!=` with an na color is false as well, the rule of the numbers (<see cref="G.Ne"/>).</summary>
         public static bool operator ==(PineColor a, PineColor b) =>
-            a._kind == Kind.NaCast && b._kind == Kind.NaCast || !a.IsNa && !b.IsNa && Same(a, b);
-        public static bool operator !=(PineColor a, PineColor b) => !a.IsNa && !b.IsNa && !Same(a, b);
+            a._kind == Kind.NaCast && b._kind == Kind.NaCast || !a.IsNa && !b.IsNa && a.Equals(b);
+        public static bool operator !=(PineColor a, PineColor b) => !a.IsNa && !b.IsNa && !a.Equals(b);
+
+        /// <summary>`==` of two constant colors up to v5 (see <see cref="NaCast"/>).</summary>
+        public static bool ConstEqual(PineColor a, PineColor b) => !a.IsNa && !b.IsNa && Same(a, b);
+        public static bool ConstUnequal(PineColor a, PineColor b) => !a.IsNa && !b.IsNa && !Same(a, b);
 
         private static bool Same(PineColor a, PineColor b) =>
             a.Equals(b) && (a._kind == b._kind
@@ -180,7 +189,13 @@ namespace QuantroLean.Pine.Runtime
                 return (T)(object)double.NaN;
             if (typeof(T) == typeof(object))
                 return (T)(object)double.NaN;
-            return default!;
+            if (!typeof(T).IsValueType || !typeof(System.Runtime.CompilerServices.ITuple).IsAssignableFrom(typeof(T)))
+                return default!;
+            // A tuple is na in every part; one of more than seven parts holds the rest as another tuple.
+            object tuple = default(T)!;
+            foreach (var part in typeof(T).GetFields())
+                part.SetValue(tuple, typeof(Na<>).MakeGenericType(part.FieldType).GetField(nameof(Value))!.GetValue(null));
+            return (T)tuple;
         }
     }
 

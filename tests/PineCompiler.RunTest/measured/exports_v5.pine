@@ -32,6 +32,13 @@ check(not na(color(na)), "color(na) is a color in v5")
 check(color.new(#214263, 20) == color.new(#214263, 20), "two colors of color.new with the same bytes are equal")
 check(not (color.new(#214263, 20) == #214263CC), "a color of color.new is not the literal of the same bytes")
 check(color.new(#214263, 80) == #21426333, "below half the opacity it is")
+float twenty = bar_index >= 0 ? 20.0 : 0.0
+check(color.new(#214263, twenty) == #214263CC and color.new(#214263, twenty + 30) == #21426380, "one calculated on the bar is the literal of its bytes")
+odd = (bar_index * 2 + 1) / 2
+if bar_index == 10
+    box cut = box.new(odd, 20, odd + 3, 10)
+    line sloped = line.new(odd - 6, 10, odd, 20)
+    check(box.get_left(cut) == 10 and box.get_right(cut) == 13 and line.get_price(sloped, 7) == 15, "the fraction of an x coordinate is cut")
 float big = bar_index >= 0 ? 1e16 : 0.0
 check(3.0 + (big - big) == 4, "3 + (a - b) is (3 + a) - b")
 int none = na
