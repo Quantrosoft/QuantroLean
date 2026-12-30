@@ -445,6 +445,9 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
   `parameters_file` in the result). Test: `tests/PythonShims/test_parameter_file.py`.
 - [RENAMED-PLATFORM] A strategy for a copy of freqtrade under another name (`from coingro.strategy import IStrategy`) gets this package's freqtrade
   under that name, module by module (`renamed.py`, `renamed_platform` in the result). Test: `tests/PythonShims/test_renamed_platform.py`.
+- [RENAMED-BACKTESTING] The same for a copy of backtesting.py (`from synapse.backtesting import Strategy`): `<name>.backtesting`, `.lib` and `.test` are
+  this package's, the modules around them (stops, sizes) come from the repository's folder of that name. Its classes that test many markets, optimise or walk
+  forward run the strategy once with the settings they are given; an indicator may be given as finished values, and `data.ta` is pandas_ta.
 - [OWN-LIST] a backtrader strategy that asks a list with the names of the author's markets for a feed's place or walks along it
   (`self.stocks.index(name)`, `range(len(stocks))`) finds the names of the feeds of its run in that list (`own_list`); a list of more
   than one market gets three. Test of both: `tests/PythonShims/test_class_runs.py`.

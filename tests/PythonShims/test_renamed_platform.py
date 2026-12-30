@@ -19,7 +19,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """A strategy written for a renamed copy of freqtrade ([RENAMED-PLATFORM], renamed.py): the other name answers with this package's freqtrade; the
-copy beside the strategy never runs. And the namespaces typing.io and typing.re, which newer Python versions do not have (compat.py).
+copy beside the strategy never runs. The same for a copy of backtesting.py ([RENAMED-BACKTESTING]). And the namespaces typing.io and typing.re, which newer Python versions do not have (compat.py).
 
   python -I tests/PythonShims/test_renamed_platform.py"""
 import json
@@ -65,6 +65,46 @@ class Turns(IStrategy):
         return frame
 '''
 
+ENGINE = '''import backtesting
+from synapse.backtesting import Backtest, Strategy
+from synapse.lib import crossover
+from synapse.risk_management.share import Share
+from synapse.multi_backtester.multi_backtester import MultiBacktest
+
+assert Strategy is backtesting.Strategy and Backtest is backtesting.Backtest
+
+
+class Turns(Strategy):
+    def init(self):
+        self.size = Share(self, share=0.5)
+        self.fast = self.I(self.data.ta.sma(5))
+        self.slow = self.I(self.data.df.Close.rolling(20).mean(), name="slow")
+
+    def next(self):
+        if crossover(self.fast, self.slow):
+            self.position().close()
+            self.buy(size=self.size.get())
+        elif crossover(self.slow, self.fast):
+            self.position().close()
+            self.sell(size=self.size.get())
+
+
+if __name__ == "__main__":
+    many = MultiBacktest(Turns, cash=50000, commission=0.001, database_name="results")
+    many.backtest_stock("ADBE", "1day", "us", "somewhere")
+'''
+SHARE = """from synapse.backtesting import Strategy
+
+
+class Share:
+    def __init__(self, strategy, share):
+        assert isinstance(strategy, Strategy)
+        self.strategy, self.share = strategy, share
+
+    def get(self):
+        return max(1, int(self.strategy._broker._cash * self.share / self.strategy.data.Close[-1]))
+"""
+
 
 def check(name: str, ok: bool, detail: str = "") -> None:
     print(("ok   " if ok else "FAIL ") + name, "" if ok else detail)
@@ -87,6 +127,22 @@ def run(d: Path, name: str, beside: str) -> dict:
     return json.loads((home / "run" / "result.json").read_text(encoding="utf-8"))
 
 
+def engine(d: Path, name: str, copy: bool) -> dict:
+    """a strategy for a copy of backtesting.py; copy: the platform's copy lies beside the module of the repository"""
+    home = d / name
+    (home / "run").mkdir(parents=True)
+    file = home / "strategy.py"
+    file.write_text(ENGINE, encoding="utf-8")
+    own = home / "modules" / "strategy" / "synapse"
+    (own / "risk_management").mkdir(parents=True)
+    (own / "risk_management" / "share.py").write_text(SHARE, encoding="utf-8")
+    for f in ("__init__.py", "backtesting.py") if copy else ():
+        (own / f).write_text("raise SystemError('the copy ran')", encoding="utf-8")
+    subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(SHIM / "quantrolean_shims" / "run_backtestingpy.py"), "--file", str(file), "--run-dir", str(home / "run"),
+                    "--bars", str(d / "bars"), "--modules", str(home / "modules"), "--trades"], capture_output=True, stdin=subprocess.DEVNULL)
+    return json.loads((home / "run" / "result.json").read_text(encoding="utf-8"))
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
@@ -96,7 +152,10 @@ def main() -> None:
         o = np.r_[90000.0, c[:-1]]
         np.savez(d / "bars" / "BTCUSD_1h.npz", time=t, o=o, h=np.maximum(o, c) * 1.0005, l=np.minimum(o, c) * 0.9995, c=c, v=np.full(len(t), 100.0))
         (d / "bars" / "BTCUSD_1h.csv.json").write_text(json.dumps({"symbol": "BTCUSD", "timeframe": "1h", "source": "made up"}))
-        with ThreadPoolExecutor(3) as ex:
+        for tf, step in (("1d", 86400), ("1h", 3600)):
+            np.savez(d / "bars" / f"US500_{tf}.npz", time=1735689600 + step * np.arange(len(t)), o=o / 5, h=np.maximum(o, c) / 4.99, l=np.minimum(o, c) / 5.01, c=c / 5, v=np.full(len(t), 100.0))
+        with ThreadPoolExecutor(5) as ex:
+            engines = [ex.submit(engine, d, "engine" + str(k), k) for k in (True, False)]
             got = dict(zip(("copy", "", "other"), ex.map(lambda q: run(d, *q), (("there", "copy"), ("alone", ""), ("else", "other")))))
     for name, r in (("the copy beside it", got["copy"]), ("no copy beside it", got[""])):
         one = (r.get("results") or [{}])[0]
@@ -104,6 +163,11 @@ def main() -> None:
         check(f"{name}: the strategy trades", one.get("trades", 0) >= 25, str(one.get("trades")))
     r = got["other"]
     check("a package of the repository without the interface stays itself", r["status"] == "error" and "renamed_platform" not in r and "the copy ran" in str(r["error"]), str(r)[:900])
+    r, one = engines[0].result(), (engines[0].result().get("results") or [{}])[0]
+    check("a copy of backtesting.py: the platform, the repository's module and the settings of its many-markets test", r["status"] == "ok"
+          and r.get("renamed_platform") == ["synapse"] and r.get("mode") == "captured" and one.get("start_value") == 50000 and one.get("trades", 0) >= 20, str(r)[:1500])
+    r = engines[1].result()
+    check("a folder of that name that is no copy stays itself", "renamed_platform" not in r, str(r)[:900])
     print("all good" if not FAILS else f"{len(FAILS)} FAILED")
     sys.exit(bool(FAILS))
 

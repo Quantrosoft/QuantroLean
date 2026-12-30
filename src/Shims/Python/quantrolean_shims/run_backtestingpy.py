@@ -103,6 +103,7 @@ from quantrolean_shims.driver import arguments, driven_functions, known_value, s
 from quantrolean_shims.pricefiles import PriceFiles, origin  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
+from quantrolean_shims.renamed import RenamedEngine, renamed_engine  # noqa: E402
 from quantrolean_shims.runner_common import (FAMILY, Captured, MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              chart_of, flush_equity, install_missing_finder, lay_settings, load_on, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, settings_files, source_spec,
@@ -378,6 +379,10 @@ def main():
     lay_settings(settings, out)     # [SETTINGS-FILES]
     finder = install_missing_finder(ARGS.file)
     out["repo_modules"] = add_repo_modules(modules, finder)
+    names = renamed_engine(text, modules)
+    if names:                       # [RENAMED-BACKTESTING]
+        sys.meta_path.insert(0, RenamedEngine(names, modules, lambda: share_frame(prices, symbols[0])[0], SETTINGS))
+        out["renamed_platform"] = sorted(names)
     out["price_clients"] = clients.install(prices, text, *repo_sources(modules))
     oneprocess.install()
     if not REFERENCE:

@@ -20,7 +20,13 @@
 # SOFTWARE.
 """[RENAMED-PLATFORM] A copy of freqtrade under a name of its own: `from coingro.strategy import IStrategy`, with the whole platform beside the strategy
 as `coingro`. The strategy means the platform's interface, so the name answers with this package's freqtrade, module by module; what freqtrade here
-does not have goes the usual way."""
+does not have goes the usual way.
+
+[RENAMED-BACKTESTING] The same with backtesting.py: `from synapse.backtesting import Strategy`, and the modules around it (stop and target, size of a trade,
+several markets at once) are the repository's own. The platform's modules answer with this package's; the others come from the repository's folder of that
+name, whose own __init__.py does not run; a class that is given a strategy and its settings to test many markets, to optimise or to walk forward
+(MultiBacktest, HyperParameterOptimizer, WalkForwardOptimizer) runs that strategy once with these settings and its own values.
+There an indicator may also be given as its finished values, `self.I(self.data.ta.sma(20))`, and the data know the indicators of pandas_ta without an import."""
 from __future__ import annotations
 
 import importlib
@@ -30,6 +36,11 @@ import os
 import re
 
 INTERFACE = re.compile(r"^ *from +(\w+)\.strategy(?:\.interface)? +import +(?:\([^)]*|[^()#\n]*?)\bIStrategy\b", re.M)
+
+ENGINE = re.compile(r"^ *from +(\w+)\.backtesting +import +(?:\([^)]*|[^()#\n]*?)\b(?:Strategy|Backtest)\b", re.M)
+ENGINE_PARTS = {"backtesting": "backtesting.backtesting", "lib": "backtesting.lib", "test": "backtesting.test", "_util": "backtesting._util", "_stats": "backtesting._stats"}
+MANY = ("MultiBacktest", "HyperParameterOptimizer", "WalkForwardOptimizer", "MonteCarloSimulation")
+MANY_PARTS = ("multi_backtester.multi_backtester", "hyperparameter_optimizer.hyperparameter_optimizer", "monte_carlo_simulation.monte_carlo_simulation", "wfo")
 
 
 def renamed(text: str, modules: str | None) -> set:
@@ -61,3 +72,76 @@ class Renamed(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
     def exec_module(self, module):
         module.__spec__ = next(s for m, s in self.found.values() if m is module)      # the import wrote the other name's into it
+
+
+def renamed_engine(text: str, modules: str | None) -> set:
+    """the names from whose `backtesting` the file takes Strategy or Backtest: the folder of its repository modules holds <name>/backtesting.py, or
+    nothing of that name"""
+    def copy(name):
+        home = os.path.join(modules or "", name)
+        return not (modules and (os.path.exists(home) or os.path.exists(home + ".py"))) or os.path.isfile(os.path.join(home, "backtesting.py"))
+    return {n for n in ENGINE.findall(text) if n != "backtesting" and copy(n)}
+
+
+def ways_of_the_copy() -> None:
+    from backtesting import backtesting as engine
+    import pandas_ta  # noqa: F401 - gives every DataFrame its `.ta`
+    plain = engine.Strategy.I
+
+    def I(self, func, *args, **kwargs):  # noqa: E743
+        if callable(func):
+            return plain(self, func, *args, **kwargs)
+        kwargs.setdefault("name", str(getattr(func, "name", None) or "values"))
+        return plain(self, lambda: func, *args, **kwargs)
+    engine.Strategy.I = I
+    engine._Data.ta = property(lambda data: data.df.ta)
+
+
+class RenamedEngine(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """frame: () -> the bars a strategy is given when the file names markets of its author; settings: the arguments Backtest knows"""
+
+    def __init__(self, names: set, modules: str | None, frame, settings: tuple):
+        self.names, self.modules, self.frame, self.settings, self.found = names, modules, frame, settings, {}
+        ways_of_the_copy()
+
+    def find_spec(self, name, path=None, target=None):
+        top, _, rest = name.partition(".")
+        if top not in self.names:
+            return None
+        if not rest:
+            spec = importlib.util.spec_from_loader(name, self, is_package=True)
+            home = os.path.join(self.modules or "", top)
+            spec.submodule_search_locations = [home] if self.modules and os.path.isdir(home) else []
+            return spec
+        if rest in ENGINE_PARTS:
+            module = importlib.import_module(ENGINE_PARTS[rest])
+            self.found[name] = module, module.__spec__
+            return importlib.util.spec_from_loader(name, self, is_package=hasattr(module, "__path__"))
+        return importlib.util.spec_from_loader(name, self) if rest in MANY_PARTS else None
+
+    def create_module(self, spec):
+        return self.found[spec.name][0] if spec.name in self.found else None
+
+    def exec_module(self, module):
+        name = module.__spec__.name
+        if name in self.found:
+            module.__spec__ = self.found[name][1]
+        elif "." in name:
+            for one in MANY:
+                setattr(module, one, self.many(one))
+
+    def many(self, name: str) -> type:
+        frame, settings = self.frame, self.settings
+
+        def __init__(self, strategy, *rest, **given):
+            self.strategy, self.given = strategy, {k: v for k, v in given.items() if k in settings}
+
+        def __getattr__(self, asked):
+            if asked.startswith("_"):
+                raise AttributeError(asked)
+
+            def once(*args, **kwargs):
+                from backtesting import Backtest
+                return Backtest(frame(), self.strategy, **self.given).run()
+            return once
+        return type(name, (), {"__init__": __init__, "__getattr__": __getattr__})
