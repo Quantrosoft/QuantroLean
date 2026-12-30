@@ -83,7 +83,7 @@ import pandas as pd  # noqa: E402
 from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, compat, databases, exchange, futu_names, fxcm_names, gate_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, iq_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, setting_classes, surroundings, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
-from quantrolean_shims import runner_common  # noqa: E402
+from quantrolean_shims import runner_common, small_packages  # noqa: E402
 from quantrolean_shims.runner_common import repo_sources  # noqa: E402
 
 ssl.SSLContext.load_verify_locations = lambda self, *a, **k: None      # nobody is asked over a net: a second for reading certificates is saved
@@ -222,6 +222,8 @@ INI_FILE = re.compile(r"""\.read\s*\(\s*\[?\s*r?["']([^"'\n{}*?<>|]+)["']|["']([
 READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
 
 AS_NUMBER = re.compile(r"""\b(?:int|float)\(\s*(?:os\.)?(?:getenv\(|environ\.get\(|environ\[)\s*["'](\w+)["']""")
+NUMBER_ASKED = re.compile(r"""\b(?:int|float|Decimal)\(\s*(?:os\.)?(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*\)""")
+LEVEL_ASKED = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w*LOG_?LEVEL)["']\s*\)""")
 A_NUMBER = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*,\s*(?:str\()?["']?(-?[\d.]+)["']?\s*\)""")       # PAPER_TRADING_CAPITAL is an amount, no [LIVE-SWITCH]
 
 
@@ -613,6 +615,17 @@ class Run(host.Run):
                 os.environ[name] = str(int(said == "true"))
             elif said and name in self.out.get("environment", ()) and not re.fullmatch(r"-?[0-9]+([.][0-9]+)?", said):       # int(os.getenv("TIMEFRAME")): the 5 of "5 mins"
                 os.environ[name] = (re.search(r"[0-9]+", said) or ["1"])[0]
+        for name in sorted({n for t in self.texts for n in NUMBER_ASKED.findall(t)} - set(os.environ)):       # [ASKED-ENV] float(os.getenv("PROFIT")): it cannot go on without
+            os.environ[name] = "1"
+            self.out.setdefault("environment", []).append(name)
+        for name in {n for t in self.texts for n in LEVEL_ASKED.findall(t)}:
+            os.environ.setdefault(name, "INFO")
+        make = os.makedirs       # FOLDER = "": the author took his own folder out before he published; the files then lie beside the program
+        os.makedirs = lambda name, *a, **k: make(name, *a, **k) if name not in ("", b"") else None
+        if any("yaml.load(" in t for t in self.texts):       # older versions of the package did without a loader
+            import yaml
+            load = yaml.load
+            yaml.load = lambda stream, Loader=yaml.FullLoader: load(stream, Loader)
         if len(sys.argv) == 1:
             line = commands.line_of(text, self.answers.answer)       # [COMMAND-LINE]
             if line:
@@ -758,7 +771,7 @@ class Run(host.Run):
             setattr(host.windows.CLASSES["Canvas"], "create_" + name, lambda self, *a, **k: 1)
         runner_common._PlaceholderModule.places = self.answers.setting       # [KEY-MODULES]
         self.answers.star(runner_common._PlaceholderModule, runner_common.MissingFinder)
-        return out | rating_names.modules(a, lambda: self.clock.ask(None)) | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | ports.modules() | chats.modules() | outside.modules(ADDRESSES[0])
+        return out | rating_names.modules(a, lambda: self.clock.ask(None)) | addresses.yahoo_package(ADDRESSES[0]) | decouple() | calendars.modules() | asked.packages() | small_packages.modules() | ports.modules() | chats.modules() | outside.modules(ADDRESSES[0])
 
     def move(self, moment) -> None:
         a, clock, spent = self.account, self.clock, self.spent()

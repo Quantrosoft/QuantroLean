@@ -652,6 +652,16 @@ class IBClient:
         return Quiet(name)
 
 
+class EitherWay:
+    """IB.run() and ib.run()"""
+
+    def __init__(self, own, plain):
+        self.own, self.plain = getattr(own, "own", own), plain
+
+    def __get__(self, it, kind=None):
+        return self.plain if it is None else self.own.__get__(it, kind)
+
+
 class IB:
     core = Core()
     events = ("connectedEvent", "disconnectedEvent", "updateEvent", "pendingTickersEvent", "barUpdateEvent", "newOrderEvent", "orderModifyEvent", "cancelOrderEvent", "openOrderEvent", "orderStatusEvent", "execDetailsEvent", "commissionReportEvent", "updatePortfolioEvent", "positionEvent", "accountValueEvent", "accountSummaryEvent", "pnlEvent", "pnlSingleEvent",
@@ -1423,6 +1433,7 @@ def modules(account: ex.Account, ask) -> dict:
                                                                                                                                                                                                                                    "PriceCondition": Record, "TimeCondition": Record, "TickAttrib": Record, "PnL": Record, "StartupFetch": Quiet("StartupFetch"), "StartupFetchALL": None}
     for top in ("ib_insync", "ib_async"):
         util = module(top + "_util_", **make_util())
+        IB.run = EitherWay(IB.__dict__["run"], util.run)
         out.pop(top + "_util_")
         util.__name__ = top + ".util"
         module(top, more=Quiet, **contracts, **orders, **things, util=util, IBC=Quiet("IBC"), Watchdog=Quiet("Watchdog"), __version__="0.9.86",

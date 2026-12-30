@@ -1836,6 +1836,8 @@ def modules(account: ex.Account, ask) -> dict:
     module("kiteconnect.connect", KiteConnect=KiteConnect)
     module("kiteconnect.ticker", KiteTicker=KiteTicker)
     dhan = module("dhanhq", dhanhq=Dhan, DhanContext=types.SimpleNamespace, MarketFeed=DhanFeed, OrderUpdate=DhanFeed, OrderSocket=DhanFeed, DhanFeed=DhanFeed, FullDepth=DhanFeed)
+    dhan.DhanLogin = type("DhanLogin", (), {"__init__": lambda self, client_id=None, *a, **k: setattr(self, "client_id", client_id), "__getattr__": lambda self, name: (
+        lambda *a, **k: {"accessToken": "demo", "dhanClientId": self.client_id, "status": "success", "expiryTime": "2099-12-31T00:00:00"}) if not name.startswith("_") and name != "client_id" else None})
     dhan.DhanContext = lambda client_id=None, access_token=None, *a, **k: types.SimpleNamespace(client_id=client_id, access_token=access_token, get_client_id=lambda: client_id, get_access_token=lambda: access_token)
     feeds = {n: getattr(DhanFeed, n) for n in ("IDX", "NSE", "NSE_FNO", "NSE_CURR", "BSE", "MCX", "BSE_CURR", "BSE_FNO", "Ticker", "Quote", "Depth", "Full")}
     dhan.marketfeed = module("dhanhq.marketfeed", DhanFeed=DhanFeed, MarketFeed=DhanFeed, **feeds)

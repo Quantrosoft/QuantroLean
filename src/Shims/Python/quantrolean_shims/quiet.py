@@ -83,6 +83,21 @@ class Quiet:
     __invert__ = _same      # telegram: filters.TEXT & ~filters.COMMAND
     __add__ = __radd__ = __or__ = __ror__ = __and__ = __rand__ = _same      # tenacity: stop_after_attempt(3) | stop_after_delay(9)
 
+    __sub__ = __rsub__ = __mul__ = __rmul__ = __truediv__ = __rtruediv__ = __neg__ = _same
+
+    def _less(self, other):
+        return False        # table.columnWidth(1) > 240: there is no table
+
+    __lt__ = __le__ = __gt__ = __ge__ = _less
+
+    def _none(self):
+        return 0
+
+    __int__ = __index__ = _none
+
+    def __float__(self):
+        return 0.0
+
     def __exit__(self, *exc):
         return False
 

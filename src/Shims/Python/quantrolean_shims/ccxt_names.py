@@ -45,7 +45,7 @@ from .quiet import Quiet
 FRAMES = binance_names.FRAMES
 CONTRACTS = {"binanceusdm", "binancecoinm", "bitmex", "krakenfutures", "kucoinfutures", "hyperliquid", "deribit", "dydx", "phemex", "bybit", "delta", "blofin", "paradex", "apex"}       # what they trade unless a program names another defaultType
 IDS = ("ace alpaca ascendex bequant bigone binance binancecoinm binanceus binanceusdm bingx bit2c bitbank bitbns bitcoincom bitfinex bitfinex2 bitflyer bitget bithumb bitmart bitmex bitopro bitpanda "
-       "bitrue bitso bitstamp bitstamp1 bittrex bitvavo bl3p blockchaincom blofin btcalpha btcbox btcmarkets btcturk bybit cex coinbase coinbaseexchange coinbaseinternational coinbasepro coincheck coinex coincatch apex arkham backpack bitteam cryptomus defx derive ellipx foxbit hashkey modetrade modeapp tradeogre toobit "
+       "bitrue bitso bitstamp bitstamp1 bittrex bitvavo bl3p blockchaincom blofin btcalpha btcbox btcmarkets btcturk bybit cex coinbase coinbaseadvanced coinbaseexchange coinbaseinternational coinbasepro coincheck coinex coincatch apex arkham backpack bitteam cryptomus defx derive ellipx foxbit hashkey modetrade modeapp tradeogre toobit "
        "coinlist coinmate coinmetro coinone coinsph coinspot cryptocom currencycom delta deribit digifinex dydx exmo ftx ftxus gate gateio gemini hitbtc hitbtc3 hollaex htx huobi huobijp huobipro hyperliquid "
        "idex independentreserve indodax kraken krakenfutures kucoin kucoinfutures kuna latoken lbank liquid luno lykke mercado mexc mexc3 ndax novadax oceanex okcoin okex okex5 okx onetrading oxfun p2b "
        "paradex paymium phemex poloniex poloniexfutures probit theocean timex tokocrypto upbit vertex wavesexchange wazirx whitebit woo woofipro xt yobit zaif zonda "

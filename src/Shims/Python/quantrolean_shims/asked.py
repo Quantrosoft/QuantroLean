@@ -107,6 +107,8 @@ class Asked:
             if re.search(rx, p, re.I) and not KEYS.search(p):
                 if value == "PRACTICE":
                     return "demo" if re.search(r"\bdemo\b", p, re.I) else "PRACTICE" if re.search("practice", p, re.I) else "1"
+                if value == "amount" and any(re.search(r"\bint\s*[(]\s*input", x) for x in self.lines(1)):
+                    return str(max(1, round(float(self.amount)))) if re.fullmatch(r"[\d.]+", str(self.amount)) else "1"
                 return {"amount": self.amount, "market": self.usual[0], "frame": self.usual[2]}.get(value, value)
         if re.search(r"choose|choice|option|select|menu|number of|press|any key", p, re.I):
             return None
@@ -213,7 +215,7 @@ def nowhere(file) -> list:
     return sorted(used - own)
 
 
-SETTINGS = re.compile(r"(?:\w+_)?(?:config|configs|keys?|secrets?|credentials?|creds|settings|constants|cfg|apikeys?|api)(?:_\w+)?", re.I)
+SETTINGS = re.compile(r"_?(?:\w+_)?(?:config|configs|keys?|secrets?|credentials?|creds|settings|constants|cfg|apikeys?|api)(?:_\w+)?", re.I)
 
 
 # ---- [SMALL-PACKAGES]

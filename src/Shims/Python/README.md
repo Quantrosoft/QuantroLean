@@ -384,6 +384,8 @@ as above. `js/live.js` is its machine:
   One that ended with an error five times in a row begins every hour, 72 times, before it is given up: shares have no price at night [BY-DAY].
 - Alpaca reads a moment without a zone as UTC. A program that asks for the prices up to `datetime.now()` lives on a machine in New York here
   [LOCAL-TIME] and means this minute: its window is moved by the hours between the two [MEANT-NOW].
+- Small packages that are not installed: toml, environs, decorator, resource, requests_cache, streamlit_autorefresh, argon2, aiocache
+  (`small_packages.py` [SMALL-PACKAGES]). `float(os.getenv("X"))` without a default gets a 1, a level of the log `INFO` [ASKED-ENV].
 - `rich.prompt`: a question for a yes gets it, any other the program's own default or what `input()` answers [RICH-ASKS].
 
 Test: `tests/PythonShims/test_exchange_js.py`; what the databases are asked is in `tests/PythonShims/databases.js`.

@@ -450,6 +450,7 @@ PLAIN = {"get_klines": "klines", "get_ui_klines": "klines", "get_historical_klin
 CONSTANTS = {**{f"KLINE_INTERVAL_{n}": v for n, v in (("1MINUTE", "1m"), ("3MINUTE", "3m"), ("5MINUTE", "5m"), ("15MINUTE", "15m"), ("30MINUTE", "30m"), ("1HOUR", "1h"), ("2HOUR", "2h"), ("4HOUR", "4h"), ("6HOUR", "6h"), ("8HOUR", "8h"), ("12HOUR", "12h"), ("1DAY", "1d"), ("3DAY", "3d"), ("1WEEK", "1w"), ("1MONTH", "1M"))},
              "SIDE_BUY": "BUY", "SIDE_SELL": "SELL", **{f"ORDER_TYPE_{n}": n for n in ("LIMIT", "MARKET", "STOP_LOSS", "STOP_LOSS_LIMIT", "TAKE_PROFIT", "TAKE_PROFIT_LIMIT", "LIMIT_MAKER")}, **{f"FUTURE_ORDER_TYPE_{n}": n for n in ("LIMIT", "MARKET", "STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET", "LIMIT_MAKER", "TRAILING_STOP_MARKET")},
              **{f"TIME_IN_FORCE_{n}": n for n in ("GTC", "IOC", "FOK", "GTX")}, **{f"ORDER_STATUS_{n}": n for n in ("NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "PENDING_CANCEL", "REJECTED", "EXPIRED")}, **{f"ORDER_RESP_TYPE_{n}": n for n in ("ACK", "RESULT", "FULL")}, "WEBSOCKET_DEPTH_5": "5", "WEBSOCKET_DEPTH_10": "10", "WEBSOCKET_DEPTH_20": "20",
+             "BASE_ENDPOINT_DEFAULT": "", **{f"BASE_ENDPOINT_{n}": str(n) for n in range(1, 5)},
              "SYMBOL_TYPE_SPOT": "SPOT", "AGG_ID": "a", "AGG_PRICE": "p", "AGG_QUANTITY": "q", "AGG_TIME": "T", "API_URL": "https://api.binance.com/api", "FUTURES_URL": "https://fapi.binance.com/fapi", "API_TESTNET_URL": "https://testnet.binance.vision/api"}
 
 
@@ -520,6 +521,10 @@ class Client(BaseClient):
 
     def get_system_status(self):
         return {"status": 0, "msg": "normal"}
+
+    def get_account_api_permissions(self, **words):
+        return {"ipRestrict": False, "createTime": 1577836800000, "enableReading": True, "enableSpotAndMarginTrading": True, "enableFutures": True, "enableMargin": True, "enableWithdrawals": False,
+                "enableInternalTransfer": False, "permitsUniversalTransfer": True, "enableVanillaOptions": False}
 
     def get_account_status(self, **words):
         return {"data": "Normal"}
