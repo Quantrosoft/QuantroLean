@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import importlib.abc
+import importlib.machinery
 import importlib.metadata
 import importlib.util
 import os
@@ -448,6 +450,22 @@ def only_watching() -> list:
     return added
 
 
+class _Calendars(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """[CALENDARS] pandas_market_calendars, exchange_calendars, trading_calendars and holidays where neither the machine nor the program's repository has them (calendars.py)"""
+
+    def find_spec(self, name, path=None, target=None):
+        if name not in ("pandas_market_calendars", "exchange_calendars", "trading_calendars", "holidays") or importlib.machinery.PathFinder.find_spec(name):
+            return None
+        return importlib.machinery.ModuleSpec(name, self)
+
+    def create_module(self, spec):
+        from . import calendars
+        return calendars.modules()[spec.name]
+
+    def exec_module(self, module):
+        """made whole by calendars.modules()"""
+
+
 def install(text: str = "") -> list:
     """add the missing names; returns the ones added. text: the strategy's source - a module of MOVED_NAMES outside pandas
     is imported only when the source names it (scikit-learn takes seconds to load)"""
@@ -460,6 +478,8 @@ def install(text: str = "") -> list:
             added.append("pandas_ta.bbands: columns of release 0.4")
         except ImportError:
             pass
+    if not any(isinstance(f, _Calendars) for f in sys.meta_path):
+        sys.meta_path.insert(0, _Calendars())
     for old, names in (("typing.io", ("IO", "TextIO", "BinaryIO")), ("typing.re", ("Pattern", "Match"))):     # not in Python 3.13 any more
         if old not in sys.modules:
             sys.modules[old] = module = types.ModuleType(old)

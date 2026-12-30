@@ -24,7 +24,7 @@ are the exchange's own. The New York exchanges close at 13:00 on their three sho
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
+import importlib.machinery
 import types
 from zoneinfo import ZoneInfo
 
@@ -221,7 +221,7 @@ class Days(dict):
 
 def modules() -> dict:
     out = {}
-    if not importlib.util.find_spec("holidays"):
+    if not importlib.machinery.PathFinder.find_spec("holidays"):
         m = out["holidays"] = types.ModuleType("holidays")
         m.country_holidays = m.financial_holidays = m.CountryHoliday = lambda name=None, *a, **k: Days(**k)
         m.HolidayBase = m.US = m.UnitedStates = m.USA = m.NYSE = m.IN = m.India = m.GB = m.UnitedKingdom = m.UK = m.DE = m.Germany = m.ECB = Days

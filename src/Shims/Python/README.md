@@ -317,7 +317,8 @@ settings files); instead of a terminal stands one account of all markets with mi
   `asked.py` answers the rest: a question that wants a yes gets the word the program compares it with [ASKED-ANSWER], a file of configparser that is not in the
   repository has a value for every option asked [INI-FILES], a missing module of settings one for the names that say what they are, with `from config import *` too [KEY-MODULES]; it holds small
   packages too (fcntl, pythonjsonlogger, pendulum, uvloop) [SMALL-PACKAGES]. `calendars.py` is pandas_market_calendars and exchange_calendars on the days the corpus
-  shares trade [SESSION-DAYS].
+  shares trade [SESSION-DAYS]; every worker has them, and the package holidays, where the program's repository holds none [CALENDARS]
+  (`compat.py`, test: `tests/PythonShims/test_old_names.py`).
 - A file of its repository answers under a path of its author's machine, or where a module looks for it from its own place [KEPT-ELSEWHERE]. A settings
   file the repository does not hold ends a program as it does at home; within the first ten minutes, before any order, the program begins again with one that
   answers each question by its name (`asked_files` in the result) [ASKED-FILE], also when the program catches the missing file itself, says so and ends

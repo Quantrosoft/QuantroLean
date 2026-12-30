@@ -510,7 +510,7 @@ class IndicatorFactory:
     def from_apply_func(self, apply_func, cache_func=None, pass_packed=False, kwargs_to_args=None,
                         numba_loop=False, use_ray=False, keep_pd=False, to_2d=True, **defaults):
         """apply_func(*inputs, *params, **kwargs) on 2-D arrays (or 1-D per column with to_2d=False); with keep_pd
-        the inputs are DataFrames with the index and columns of the inputs given to run"""
+        the inputs are DataFrames (or Series, per column) with the index and columns of the inputs given to run"""
         inputs, params = self.input_names, self.param_names
         accepted = _accepted(apply_func)
         param_defaults = {p: defaults.pop(p) for p in list(defaults) if p in params}
@@ -532,7 +532,7 @@ class IndicatorFactory:
             else:
                 cols = []
                 for j in range(ins[0].shape[1] if ins else 1):
-                    cols.append(apply_func(*[x[:, j] for x in ins], *ps, **kk))
+                    cols.append(apply_func(*[x.iloc[:, j] if keep_pd else x[:, j] for x in ins], *ps, **kk))
                 if cols and isinstance(cols[0], tuple):
                     res = tuple(np.column_stack([c[i] for c in cols]) for i in range(len(cols[0])))
                 else:
