@@ -59,6 +59,7 @@ namespace QuantroLean.ProBuilderShim
          for (var i = 0; i < s.Length;)
          {
             var c = s[i];
+            if (c == '\u2013') c = '-';                         // a text editor's dash
             if (c == '\n') { line++; i++; continue; }
             if (char.IsWhiteSpace(c) || c == '\uFEFF') { i++; continue; }
             if (c == '/' && i + 1 < s.Length && s[i + 1] == '/') { while (i < s.Length && s[i] != '\n') i++; continue; }
@@ -90,10 +91,17 @@ namespace QuantroLean.ProBuilderShim
             {
                var a = i;
                while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
+               // REM and the rest of its line are a remark, whatever signs it has
+               if (i - a == 3 && string.Equals(s.Substring(a, 3), "rem", StringComparison.OrdinalIgnoreCase))
+               {
+                  while (i < s.Length && s[i] != '\n') i++;
+                  continue;
+               }
                r.Add(new Token(T.Name, s.Substring(a, i - a).ToLowerInvariant(), line));
                continue;
             }
             var two = i + 1 < s.Length ? s.Substring(i, 2) : "";
+            if (two == "=<" || two == "=>") two = two == "=<" ? "<=" : ">=";
             if (two == "<>" || two == "<=" || two == ">=") { r.Add(new Token(T.Op, two, line)); i += 2; continue; }
             if ("=<>+-*/()[],%$".IndexOf(c) < 0) throw new PrtException("syntax", $"line {line}: unexpected '{c}'");
             r.Add(new Token(T.Op, c.ToString(), line));
@@ -111,7 +119,7 @@ namespace QuantroLean.ProBuilderShim
    internal sealed class Num : Node { public double Value; }
 
    /// <summary>A variable of the program, or a word of the platform with a value per bar (close, barindex, onmarket).</summary>
-   internal sealed class Word : Node { public string Name; public bool Platform; public Slot Slot; }
+   internal sealed class Word : Node { public string Name; public bool Platform; public Slot Slot; public int Frame; }
 
    internal sealed class Unary : Node { public string Op; public Node A; }
 
@@ -121,6 +129,7 @@ namespace QuantroLean.ProBuilderShim
    /// program reads back, whether the bar's run of the program came by it or not.</summary>
    internal abstract class Site : Node
    {
+      public int Frame;                                           // the time frame its bars are of [TIME-FRAMES]
       public readonly List<double> X = new List<double>();        // the argument, bar by bar
       public readonly List<double> V = new List<double>();        // the value, bar by bar
       public double NowX, NowV;
@@ -150,6 +159,17 @@ namespace QuantroLean.ProBuilderShim
 
    internal sealed class Quit : Stmt { }
 
+   /// <summary>[TIME-FRAMES] From here on the program reads the bars of another time frame; Index 0 is the chart's own.</summary>
+   internal sealed class Turn : Stmt { public int Index; }
+
+   /// <summary>A time frame of the program: seconds, and whether only its finished bars count (UPDATEONCLOSE).</summary>
+   internal readonly struct TimeFrame
+   {
+      public readonly int Seconds;
+      public readonly bool OnClose;
+      public TimeFrame(int seconds, bool onClose) { Seconds = seconds; OnClose = onClose; }
+   }
+
    /// <summary>BUY / SELL / SELLSHORT / EXITSHORT; Type: market, limit or stop.</summary>
    internal sealed class Order : Stmt { public string Verb, Unit, Rounding, Type; public Node Quantity, Price; }
 
@@ -163,6 +183,7 @@ namespace QuantroLean.ProBuilderShim
       internal List<Stmt> Body = new List<Stmt>();
       internal readonly Dictionary<string, Slot> Slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
       internal readonly List<Site> Sites = new List<Site>();
+      internal readonly List<TimeFrame> Frames = new List<TimeFrame> { default };   // the first is the chart's own
       internal readonly Dictionary<string, Node> Settings = new Dictionary<string, Node>(StringComparer.Ordinal);
       internal readonly HashSet<string> Assigned = new HashSet<string>(StringComparer.Ordinal);
       /// <summary>The order words of the program (buy, sellshort ...).</summary>
@@ -243,7 +264,7 @@ namespace QuantroLean.ProBuilderShim
          private static readonly HashSet<string> s_ends = new HashSet<string> { "endif", "else", "elsif", "next", "wend" };
          private readonly List<Token> _t;
          private readonly PrtProgram _p = new PrtProgram();
-         private int _i;
+         private int _i, _depth, _frame;
 
          public Parser(List<Token> tokens) { _t = tokens; }
 
@@ -262,6 +283,7 @@ namespace QuantroLean.ProBuilderShim
 
          private List<Stmt> Block()
          {
+            _depth++;
             var r = new List<Stmt>();
             while (Now.Kind != T.End && !(Now.Kind == T.Name && s_ends.Contains(Now.Text)))
             {
@@ -269,6 +291,7 @@ namespace QuantroLean.ProBuilderShim
                var s = Statement();
                if (s != null) { s.Line = line; r.Add(s); }
             }
+            _depth--;
             return r;
          }
 
@@ -327,6 +350,7 @@ namespace QuantroLean.ProBuilderShim
                case "continue": _i++; return new Jump();
                case "quit": _i++; return new Quit();
                case "set": return ProtectOf();
+               case "timeframe" when _t[_i + 1].Text == "(": return TurnOf();
                case "return":
                {
                   _i++;
@@ -357,6 +381,37 @@ namespace QuantroLean.ProBuilderShim
                return null;
             }
             return AssignOf();
+         }
+
+         private static readonly Dictionary<string, int> s_lengths = new Dictionary<string, int>
+         {
+            ["second"] = 1, ["seconds"] = 1, ["minute"] = 60, ["minutes"] = 60, ["hour"] = 3600, ["hours"] = 3600, ["hourly"] = 3600,
+            ["day"] = PrtConfig.Day, ["days"] = PrtConfig.Day, ["daily"] = PrtConfig.Day, ["week"] = PrtConfig.Week, ["weeks"] = PrtConfig.Week,
+            ["weekly"] = PrtConfig.Week,
+         };
+
+         /// <summary>TIMEFRAME(default), TIMEFRAME(1 hour), TIMEFRAME(daily, updateonclose).</summary>
+         private Turn TurnOf()
+         {
+            if (_depth > 1) throw new PrtException("unsupported", $"line {Now.Line}: TIMEFRAME inside another statement");
+            _i++;
+            Need("(");
+            var seconds = 0;
+            if (!Take("default"))
+            {
+               var count = 1.0;
+               if (Now.Kind == T.Number) count = _t[_i++].Value;
+               var unit = NameOf();
+               if (!s_lengths.TryGetValue(unit, out var length)) throw new PrtException("unsupported", $"line {Now.Line}: TIMEFRAME of {count} {unit}");
+               seconds = (int)(count * length);
+               if (seconds < 60 || seconds > PrtConfig.Day && seconds != PrtConfig.Week) throw new PrtException("unsupported", $"line {Now.Line}: TIMEFRAME of {count} {unit}");
+            }
+            var onClose = false;
+            if (Take(",")) { if (Take("updateonclose")) onClose = true; else Need("default"); }
+            Need(")");
+            _frame = seconds == 0 ? 0 : _p.Frames.FindIndex(1, f => f.Seconds == seconds && f.OnClose == onClose);
+            if (_frame < 0) { _frame = _p.Frames.Count; _p.Frames.Add(new TimeFrame(seconds, onClose)); }
+            return new Turn { Index = _frame };
          }
 
          /// <summary>COLOURED(r,g,b), STYLE(...) and AS "name" behind a value: how it is drawn.</summary>
@@ -400,8 +455,10 @@ namespace QuantroLean.ProBuilderShim
          private Word WordOf(string name, int line)
          {
             var platform = Library.IsWord(name);
-            if (!_p.Slots.TryGetValue(name, out var slot)) _p.Slots[name] = slot = new Slot { Name = name, Platform = platform };
-            return new Word { Name = name, Platform = platform, Slot = slot, Line = line };
+            // a price is another one in every time frame, a variable of the program is one and the same
+            var key = platform && _frame > 0 ? name + "@" + _frame : name;
+            if (!_p.Slots.TryGetValue(key, out var slot)) _p.Slots[key] = slot = new Slot { Name = name, Platform = platform, Frame = platform ? _frame : 0 };
+            return new Word { Name = name, Platform = platform, Slot = slot, Line = line, Frame = _frame };
          }
 
          private Assign AssignOf()
@@ -524,7 +581,7 @@ namespace QuantroLean.ProBuilderShim
             return Take("+") ? Sign() : Primary();
          }
 
-         private TSite Add<TSite>(TSite site) where TSite : Site { _p.Sites.Add(site); return site; }
+         private TSite Add<TSite>(TSite site) where TSite : Site { site.Frame = _frame; _p.Sites.Add(site); return site; }
 
          private List<Node> List(string end)
          {

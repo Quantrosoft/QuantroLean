@@ -28,6 +28,15 @@ and no part of them is in this repository.
   the platform only.
 - A variable that is read and never set is one the platform's user fills in. The run needs its value (`v:NAME`) or ends as
   `config_required`.
+- `[FIRST-BAR]` A length that a program sets below the call is 0 on the first bar only: the function then has that one bar.
+- `[CURRENT]` `CurrentTime`, `CurrentDayOfWeek` ... are the end of the bar that just closed, as `TIME` and `DAYOFWEEK`. `UNDEFINED` is no
+  value: every comparison with it is false.
+- `[TIME-FRAMES]` `TIMEFRAME(1 hour)` ... `TIMEFRAME(default)`: the lines between read the bars of that time frame, made of the chart's
+  bars. They run at every close of the chart, with the unfinished bar as far as it has come; with `UPDATEONCLOSE` only when a bar
+  of the time frame ends. `x[1]` is the value one bar ago of the time frame it is read in. A time frame shorter than the chart's, or
+  no multiple of it, is refused.
+- `REM` and the rest of its line are a remark. A `DEFPARAM` the platform does not know does nothing, the run has a note.
+- `ADX`, `ADXR`, `DIplus`, `DIminus`, `DI` and `SAR` are made of the bar's high, low and close, after Wilder.
 - `GRAPH`, `DRAW...`, colours and names of lines do nothing.
 - `[CODE-IN-TEXT]` A file that is a description with its code: the parts between lines of dashes, equal signs or code fences
   that are programs with an order count. `[SAME-BUT-SIZE]` The same program with other order sizes counts once.
@@ -67,5 +76,5 @@ and no part of them is in this repository.
 
 ## Not supported
 
-- `TIMEFRAME(...)` blocks, arrays (`$x[n]`), screeners, `MinOrder` / `MaxOrder`, functions missing in `Library.cs`: refused by name.
+- Arrays (`$x[n]`), screeners, `MinOrder` / `MaxOrder`, functions missing in `Library.cs`: refused by name.
 - Tick data and bars shorter than one minute.

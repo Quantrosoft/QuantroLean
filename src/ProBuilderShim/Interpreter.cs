@@ -31,19 +31,30 @@ namespace QuantroLean.ProBuilderShim
    {
       public string Name;
       public bool Platform;
+      public int Frame;                                           // of a word: the time frame it belongs to
       public double Now;
       public readonly List<double> Past = new List<double>();
+      /// <summary>[TIME-FRAMES] What a variable of the program was at the end of the bars of its other time frames.</summary>
+      public List<double>[] Others = Array.Empty<List<double>>();
 
-      /// <summary>The value n bars ago. Before the first bar a variable is 0, a price that of the first bar.</summary>
-      public double Back(int n) => n <= 0 ? Now : n <= Past.Count ? Past[Past.Count - n] : !Platform ? 0 : Past.Count > 0 ? Past[0] : Now;
+      /// <summary>The value n bars ago, counted in the bars of the time frame the reader stands in. Before the first bar a variable
+      /// is 0, a price that of the first bar.</summary>
+      public double Back(int n, int frame)
+      {
+         if (n <= 0) return Now;
+         var past = Platform || frame == 0 ? Past : Others[frame - 1];
+         return n <= past.Count ? past[past.Count - n] : !Platform ? 0 : past.Count > 0 ? past[0] : Now;
+      }
    }
 
    /// <summary>What the programs of a run know of the chart and of the strategy's position.</summary>
    internal interface IPrtWorld
    {
-      double Word(string name);
+      double Word(string name, int frame);
       /// <summary>DOPEN(n) ..., TRADEPRICE(n), TRADEINDEX(n), POSITIONPERF(n).</summary>
-      double Of(string name, int n);
+      double Of(string name, int n, int frame);
+      /// <summary>Whether the bar of a time frame ends with the chart's bar that just closed.</summary>
+      bool Closes(int frame);
       PrtProgram Indicator(string name);
       void Submit(Order order, double quantity, double price);
       void Protect(Protect rule, double value, double trail);
@@ -61,19 +72,26 @@ namespace QuantroLean.ProBuilderShim
       public readonly PrtProgram Program;
       private readonly IPrtWorld _world;
       private readonly bool _trades;
+      private readonly int _outer;                                 // a called indicator: the time frame it is called in
       private double[] _returned = Array.Empty<double>();
       private bool _closing;                                       // evaluating what the run left out
 
-      public Interpreter(PrtProgram program, IPrtWorld world, bool trades)
+      public Interpreter(PrtProgram program, IPrtWorld world, bool trades, int outer = 0)
       {
          Program = program;
          _world = world;
          _trades = trades;
+         _outer = outer;
+         if (!trades && program.Frames.Count > 1) throw new PrtException("unsupported", "TIMEFRAME in a called indicator");
+         foreach (var s in program.Slots.Values)
+            if (!s.Platform) s.Others = program.Frames.Skip(1).Select(_ => new List<double>()).ToArray();
          foreach (var c in program.Sites.OfType<CallNode>())
          {
             // the values go to the variables in the order their author listed them on the platform: the text does not say it
             if (c.Params.Count > 0) throw new PrtException("unsupported", $"line {c.Line}: CALL {c.Name} with values for its variables");
-            c.Program = new Interpreter(world.Indicator(c.Name), world, false);
+            if (c.Frame > 0 && !program.Frames[c.Frame].OnClose)
+               throw new PrtException("unsupported", $"line {c.Line}: CALL {c.Name} on the unfinished bars of another time frame");
+            c.Program = new Interpreter(world.Indicator(c.Name), world, false, c.Frame);
          }
       }
 
@@ -85,24 +103,39 @@ namespace QuantroLean.ProBuilderShim
          slot.Now = value;
       }
 
-      /// <summary>One run over the bar that just closed; the values of RETURN.</summary>
+      private int World(int frame) => frame == 0 ? _outer : frame;
+      private bool Closes(int frame) => frame == 0 || _world.Closes(frame);
+      private bool Runs(int frame) => frame == 0 || !Program.Frames[frame].OnClose || _world.Closes(frame);
+
+      /// <summary>One run over the bar that just closed; the values of RETURN. [TIME-FRAMES] The lines behind TIMEFRAME(x) read the
+      /// bars of x, the running one as far as it has come; with UPDATEONCLOSE they are left out until a bar of x has ended. What
+      /// a function keeps goes on with the end of a bar of its time frame.</summary>
       public double[] Bar()
       {
          _returned = Array.Empty<double>();
          foreach (var s in Program.Slots.Values)
-            if (s.Platform) s.Now = _world.Word(s.Name);
-         foreach (var s in Program.Sites) { s.Done = false; Array.Copy(s.Prev, s.Now, s.Now.Length); }
-         Run(Program.Body);
+            if (s.Platform && Runs(s.Frame)) s.Now = _world.Word(s.Name, World(s.Frame));
+         foreach (var s in Program.Sites)
+            if (Runs(s.Frame)) { s.Done = false; Array.Copy(s.Prev, s.Now, s.Now.Length); }
+         var runs = true;
+         foreach (var s in Program.Body)
+            if (s is Turn turn) runs = Runs(turn.Index);
+            else if (runs && One(s) != Flow.Next) break;
          _closing = true;
          foreach (var s in Program.Sites)
          {
+            if (!Closes(s.Frame)) continue;
             if (!s.Done) Value(s);
             s.X.Add(s.NowX);
             s.V.Add(s.NowV);
             Array.Copy(s.Now, s.Prev, s.Now.Length);
          }
          _closing = false;
-         foreach (var s in Program.Slots.Values) s.Past.Add(s.Now);
+         foreach (var s in Program.Slots.Values)
+         {
+            if (Closes(s.Frame)) s.Past.Add(s.Now);
+            for (var f = 1; f <= s.Others.Length; f++) if (_world.Closes(f)) s.Others[f - 1].Add(s.Now);
+         }
          return _returned;
       }
 
@@ -196,7 +229,7 @@ namespace QuantroLean.ProBuilderShim
       private static double Before(Node n) => n switch
       {
          Num x => x.Value,
-         Word x => x.Slot.Back(1),
+         Word x => x.Slot.Back(1, x.Frame),
          Site x => x.V.Count > 0 ? x.V[x.V.Count - 1] : x.NowV,
          _ => throw new InvalidOperationException(n.GetType().Name),
       };
@@ -215,7 +248,7 @@ namespace QuantroLean.ProBuilderShim
             {
                var back = Index(n.Index);
                double v;
-               if (n.A is Word w) v = w.Slot.Back(back);
+               if (n.A is Word w) v = w.Slot.Back(back, w.Frame);
                else
                {
                   n.NowX = Value(n.A);
@@ -232,8 +265,8 @@ namespace QuantroLean.ProBuilderShim
                var x = new double[n.Args.Count];
                for (var i = 0; i < x.Length; i++) x[i] = Value(n.Args[i]);
                Array.Copy(n.Prev, n.Now, n.Now.Length);
-               n.NowX = x.Length > 0 ? x[0] : _world.Word("close");
-               n.NowV = Library.Call(n, p, x, _world, _closing);
+               n.NowX = x.Length > 0 ? x[0] : _world.Word("close", World(n.Frame));
+               n.NowV = Library.Call(n, p, x, _world, World(n.Frame), _closing);
                n.Done = true;
                return n.NowV;
             }

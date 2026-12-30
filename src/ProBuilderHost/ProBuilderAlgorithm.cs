@@ -53,7 +53,8 @@ namespace QuantroLean.ProBuilderHost
    ///                    intraday bars begin
    ///   session          "09:00-17:30": only these hours of the chart's time zone exist for the program (default: the market's own)
    ///   warmup-days      calendar days of history before the start (default 700)
-   ///   point, contract  [CONTRACT] PointSize, and the units one contract stands for (defaults per market)
+   ///   point, contract  [CONTRACT] PointSize, and the units one contract stands for (defaults per market; crude oil in cents,
+   ///                    as the CFD brokers of ProRealTime quote it: one point is one cent)
    ///   volume-dir       [VOLUME-FEED] folder with &lt;symbol&gt;.csv ("unix seconds of the minute,volume") for the markets whose
    ///                    own data have none, as index and metal CFDs: the volume of the future behind them
    ///   v:NAME           value of a variable the program leaves to its user
@@ -67,7 +68,11 @@ namespace QuantroLean.ProBuilderHost
          ["US30"] = (SecurityType.Cfd, Market.Oanda, "US30USD"), ["GER40"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"),
          ["UK100"] = (SecurityType.Cfd, Market.Oanda, "UK100GBP"), ["XAUUSD"] = (SecurityType.Cfd, Market.Oanda, "XAUUSD"),
          ["XAGUSD"] = (SecurityType.Cfd, Market.Oanda, "XAGUSD"), ["XAUEUR"] = (SecurityType.Cfd, Market.Oanda, "XAUEUR"),
-         ["XAGEUR"] = (SecurityType.Cfd, Market.Oanda, "XAGEUR"),
+         ["XAGEUR"] = (SecurityType.Cfd, Market.Oanda, "XAGEUR"), ["FRA40"] = (SecurityType.Cfd, Market.Oanda, "FR40EUR"),
+         ["EUSTX50"] = (SecurityType.Cfd, Market.Oanda, "EU50EUR"), ["SPA35"] = (SecurityType.Cfd, Market.FXCM, "ES35EUR"),
+         ["JPN225"] = (SecurityType.Cfd, Market.Oanda, "JP225USD"), ["AUS200"] = (SecurityType.Cfd, Market.Oanda, "AU200AUD"),
+         ["US2000"] = (SecurityType.Cfd, Market.Oanda, "US2000USD"), ["HK50"] = (SecurityType.Cfd, Market.Oanda, "HK33HKD"),
+         ["SPOTCRUDE"] = (SecurityType.Cfd, Market.Oanda, "WTICOUSD"), ["SPOTBRENT"] = (SecurityType.Cfd, Market.Oanda, "BCOUSD"),
          ["BTCUSD"] = (SecurityType.Crypto, Market.Coinbase, "BTCUSD"), ["ETHUSD"] = (SecurityType.Crypto, Market.Coinbase, "ETHUSD"),
       };
 
@@ -159,8 +164,9 @@ namespace QuantroLean.ProBuilderHost
             throw new PrtException("data", $"no data for {name}");
          var table = SymbolPropertiesDatabase.FromDataFolder();
          var p = table.GetSymbolProperties(market, symbol, type, AccountCurrency);
-         table.SetEntry(market, symbol, type, new SymbolProperties(p.Description, p.QuoteCurrency, p.ContractMultiplier, p.MinimumPriceVariation,
-            Lot, p.MarketTicker));
+         // the engine counts units of the underlying, so one unit of a CFD is worth its price whatever contract the table names
+         table.SetEntry(market, symbol, type, new SymbolProperties(p.Description, p.QuoteCurrency, type == SecurityType.Cfd ? 1 : p.ContractMultiplier,
+            p.MinimumPriceVariation, Lot, p.MarketTicker));
          _security = AddSecurity(type, symbol, Resolution.Minute, market, fillForward: false, leverage: Security.NullLeverage,
             extendedMarketHours: false, dataNormalizationMode: type == SecurityType.Equity ? DataNormalizationMode.Raw : (DataNormalizationMode?)null);
          _security.SetBuyingPowerModel(BuyingPowerModel.Null);

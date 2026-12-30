@@ -232,7 +232,8 @@ RULES = {
         "kinds": [],
     },
     "prorealtime": {
-        "bot": [rx(r"\b(BUY|SELLSHORT)\b[^\n]*\bAT\s+MARKET\b", re.I)],
+        "bot": [rx(r"\b(BUY|SELLSHORT)\b[^\n]*\bAT\s+MARKET\b"
+                   r"|^[ \t]*(?:IF\b[^\n]*\bTHEN[ \t]+)?(?:BUY|SELLSHORT)\b[^\n]*\bAT\b[^\n]+\b(?:STOP|LIMIT)\b[ \t]*(?://[^\n]*)?$", re.I | re.M)],
         "not": [],
         "kinds": [],
     },

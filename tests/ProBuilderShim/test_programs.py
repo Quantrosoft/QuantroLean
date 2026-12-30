@@ -108,6 +108,7 @@ def language(tool: Tool):
     check("precedence: NOT, AND, OR; MOD; minus", values(
         "a = 1 = 1 or 1 = 2 and 1 = 2\nb = not 1 = 2 and 1 = 1\nc = 7 mod 4 + 2 * 3\nd = -2 + 5\ne = 10 / 4 / 5", flat(1), "a,b,c,d,e"),
         [[1, 1, 9, 3, 0.5]])
+    check("=< and => are <= and >=, a dash is a minus", values("a = 1 =< 1\nb = 1 => 2\nc = 5 \u2013 2", flat(1), "a,b,c"), [[1, 0, 3]])
     check("CROSSES OVER / UNDER", values("a = close crosses over 11.5\nb = close crosses under 12.5", up, "a,b"), [[0, 0], [0, 0], [1, 0], [0, 1]])
     check("ELSIF and a function with an offset", values(
         "if close = 10 then\n a = 1\nelsif close = 11 then\n a = 2\nelse\n a = 3\nendif\nb = highest[2](close)[1]\nc = (high + low)[1]", up, "a,b,c"),
@@ -122,6 +123,24 @@ def language(tool: Tool):
     (tool.work / "two.txt").write_text("x = close * 2\ny = x[1]\nreturn x coloured(1, 2, 3) as \"X\", y", encoding="utf-8")
     check("CALL returns the indicator's values", values('a, b = call "two"\nc = call "two"', up, "a,b,c"), [[20, 0, 20], [22, 20, 22], [26, 22, 26], [24, 26, 24]])
     check("an indicator that is not there", tool.chart('a = call "none"' + never, up)["kind"], "missing_module")
+    check("REM is a remark, whatever its signs", values("REM ### it's 100 ' of : them\na = 1 rem the rest\nb = 3 + a", flat(1), "a,b"), [[1, 4]])
+    check("the present is the end of the bar [CURRENT]", values("a = currenttime = time\nb = currentdayofweek\nc = currenthour * 100 + currentminute\nd = openday", flat(1), "a,b,c,d"),
+          [[1, 1, 1001, 2]])
+    check("UNDEFINED compares with nothing", values("once a = undefined\nb = a = 0 or a > 0 or a <= 0\nif barindex = 1 then\n a = 2\nendif\nc = a", flat(1, 1), "b,c"), [[0, None], [0, 2]])
+    check("a length set below the call [FIRST-BAR]", values("a = highest[n](close)\nn = 2", flat(3, 1, 1, 1), "a"), [[3], [3], [1], [1]])
+    check("a misspelt setting does nothing", tool.chart("defparam preloadpars = 5" + never, up)["notes"][0][:17], "[UNKNOWN-SETTING]")
+    two = "a = close\ntimeframe(3 minutes{})\nb = close\nc = high[1]\nd = summation[2](close)\ne = barindex\nf = a[1]\ntimeframe(default)\ng = close[1] + d"
+    minutes = [(m, m + 0.5, m, m) for m in range(1, 9)]                     # from 10:00: bars of three minutes end with 3 and 6
+    check("the unfinished bar of another time frame [TIME-FRAMES]", values(two.format(""), minutes, "a,b,c,d,e,f,g"),
+          [[1, 1, 1.5, 1, 0, 0, 2], [2, 2, 2.5, 2, 0, 0, 3], [3, 3, 3.5, 3, 0, 0, 5], [4, 4, 3.5, 7, 1, 3, 10], [5, 5, 3.5, 8, 1, 3, 12], [6, 6, 3.5, 9, 1, 3, 14],
+           [7, 7, 6.5, 13, 2, 6, 19], [8, 8, 6.5, 14, 2, 6, 21]])
+    check("only its finished bars with UPDATEONCLOSE", values(two.format(", updateonclose"), minutes, "a,b,c,d,e,f,g"),
+          [[1, 0, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 0, 1], [3, 3, 3.5, 3, 0, 0, 5], [4, 3, 3.5, 3, 0, 0, 6], [5, 3, 3.5, 3, 0, 0, 7], [6, 6, 3.5, 9, 1, 3, 14],
+           [7, 6, 3.5, 9, 1, 3, 15], [8, 6, 3.5, 9, 1, 3, 16]])
+    check("days and weeks beside minutes", [b["values"] for b in tool.chart("timeframe(daily, updateonclose)\na = open\nb = close\ntimeframe(weekly)\nc = open" + never,
+          [("2026-03-05T16:58", 1, 1, 1, 1), ("2026-03-05T16:59", 2, 2, 2, 2), ("2026-03-05T17:00", 3, 3, 3, 3), ("2026-03-08T18:00", 4, 4, 4, 4), ("2026-03-08T18:01", 5, 5, 5, 5)],
+          show="a,b,c")["bars"]], [[0, 0, 1], [1, 2, 1], [3, 3, 1], [3, 3, 4]])
+    check("a time frame below the chart's", tool.chart("timeframe(1 minute)\na = close" + never, up, bar=5)["kind"], "unsupported")
     check("a variable nobody sets", tool.chart("a = b + 1" + never, up)["kind"], "config_required")
     check("its value from the user", [b["values"] for b in tool.chart("a = b + 1" + never, flat(1, 1), set="b=4", show="a")["bars"]], [[5]])
     text = "Words about the program.\nWMA: 50\n\n-----\n{}\n-----\nand its larger size\n-----\n{}\n"
@@ -191,7 +210,43 @@ def calculations(tool: Tool):
             b = min(b, upper)
         trend, lower, upper = new, a, b
         line_st.append(a if new == 1 else b)
+    up = [0.0] + [max(H[i] - H[i - 1], 0) if H[i] - H[i - 1] > L[i - 1] - L[i] else 0 for i in range(1, n)]
+    down = [0.0] + [max(L[i - 1] - L[i], 0) if L[i - 1] - L[i] > H[i] - H[i - 1] else 0 for i in range(1, n)]
+    dm = {k: [[0.0] + [100 * a / b for a, b in zip(wilder(x[1:], k), wilder(tr[1:], k))] for x in (up, down)] for k in (10, 14)}
+    adx = {k: [0.0] + wilder([100 * abs(a - b) / (a + b) if a + b else 0 for a, b in zip(p[1:], m[1:])], k) for k, (p, m) in dm.items()}
+
+    def line_of(x, k):                                             # numpy's least squares would say the same
+        r = []
+        for i in range(n):
+            w = window(x, i, k)
+            m, a = (len(w) - 1) / 2, sum(w) / len(w)
+            s = sum((j - m) * (v - a) for j, v in enumerate(w)) / (sum((j - m) ** 2 for j in range(len(w))) or 1)
+            r.append((s, a + s * m))
+        return r
+    top, bottom = [max(window(H, i, 14)) for i in range(n)], [min(window(L, i, 14)) for i in range(n)]
+    twice = lambda x: ema(ema(x, 3), 5)
+    smi = [100 * a / b for a, b in zip(twice([C[i] - (top[i] + bottom[i]) / 2 for i in range(n)]), twice([(top[i] - bottom[i]) / 2 for i in range(n)]))]
+    e1 = ema(C, 9)
+    e2 = ema(e1, 9)
+    sar, value, extreme, factor, long = [L[0]], L[0], H[0], 0.02, True
+    for i in range(1, n):
+        value += factor * (extreme - value)
+        before = range(max(0, i - 2), i)
+        value = min([value] + [L[k] for k in before]) if long else max([value] + [H[k] for k in before])
+        if (L[i] < value) if long else (H[i] > value):
+            value = max(extreme, H[i], H[i - 1]) if long else min(extreme, L[i], L[i - 1])
+            long, factor = not long, 0.02
+            extreme = H[i] if long else L[i]
+        elif (H[i] > extreme) if long else (L[i] < extreme):
+            extreme, factor = H[i] if long else L[i], min(0.2, factor + 0.02)
+        sar.append(value)
     wants = {
+        "adx[14]": adx[14], "adxr[10]": [(adx[10][i] + adx[10][max(0, i - 10)]) / 2 for i in range(n)], "sar[0.02,0.02,0.2]": sar,
+        "diplus[14](close)": dm[14][0], "diminus[14](close)": dm[14][1], "di[14](close)": [a - b for a, b in zip(*dm[14])],
+        "tema[9](close)": [3 * (a - b) + c for a, b, c in zip(e1, e2, ema(e2, 9))], "dema[9](close)": [2 * a - b for a, b in zip(e1, e2)],
+        "linearregression[20](close)": [e for _, e in line_of(C, 20)], "linearregressionslope[20](close)": [s for s, _ in line_of(C, 20)],
+        "smi[14,3,5](close)": smi, "williams[14](close)": [-100 * (t - c) / (t - b) for t, c, b in zip(top, C, bottom)],
+        "bollingerbandwidth[20](close)": [4 * v for v in std(C, 20)],
         "average[10](close)": mean(C, 10), "average[10,1](close)": ema(C, 10), "exponentialaverage[10](close)": ema(C, 10),
         "weightedaverage[5](close)": [sum((k + 1) * v for k, v in enumerate(w)) / (len(w) * (len(w) + 1) / 2) for w in (window(C, i, 5) for i in range(n))],
         "wilderaverage[10](close)": wilder(C, 10), "highest[20](high)": [max(window(H, i, 20)) for i in range(n)],

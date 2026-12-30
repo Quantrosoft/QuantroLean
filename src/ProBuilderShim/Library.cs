@@ -36,7 +36,8 @@ namespace QuantroLean.ProBuilderShim
          "barindex", "intradaybarindex", "time", "opentime", "date", "opendate", "year", "month", "day", "dayofweek", "opendayofweek",
          "hour", "minute", "openhour", "openminute", "pointsize", "pointvalue", "pipsize", "pipvalue", "ticksize", "true", "false",
          "onmarket", "longonmarket", "shortonmarket", "countofposition", "countoflongshares", "countofshortshares", "longtriggered",
-         "shorttriggered", "positionprice", "strategyprofit",
+         "shorttriggered", "positionprice", "strategyprofit", "openday", "openmonth", "openyear", "undefined",
+         "currenttime", "currentyear", "currentmonth", "currentday", "currentdayofweek", "currenthour", "currentminute", "gettimeframe",
       };
 
       /// <summary>name -> (parameters in brackets at most, defaults; arguments in parentheses at least, at most).</summary>
@@ -51,6 +52,11 @@ namespace QuantroLean.ProBuilderShim
          ["rsi"] = (new[] { 14.0 }, 0, 1), ["cci"] = (new[] { 20.0 }, 0, 1), ["momentum"] = (new[] { 12.0 }, 0, 1), ["roc"] = (new[] { 12.0 }, 0, 1),
          ["macd"] = (new[] { 12.0, 26, 9 }, 0, 1), ["macdline"] = (new[] { 12.0, 26, 9 }, 0, 1), ["macdsignal"] = (new[] { 12.0, 26, 9 }, 0, 1),
          ["averagetruerange"] = (new[] { 14.0 }, 0, 1), ["stochastic"] = (new[] { 14.0, 3 }, 0, 1), ["supertrend"] = (new[] { 3.0, 10 }, 0, 1),
+         ["tema"] = (new[] { double.NaN }, 0, 1), ["dema"] = (new[] { double.NaN }, 0, 1),
+         ["linearregression"] = (new[] { double.NaN }, 0, 1), ["linearregressionslope"] = (new[] { double.NaN }, 0, 1),
+         ["bollingerbandwidth"] = (new[] { 20.0 }, 0, 1), ["smi"] = (new[] { 14.0, 3, 5 }, 0, 1), ["williams"] = (new[] { 14.0 }, 0, 1),
+         ["sar"] = (new[] { 0.02, 0.02, 0.2 }, 0, 1), ["adx"] = (new[] { 14.0 }, 0, 1), ["adxr"] = (new[] { 14.0 }, 0, 1),
+         ["diplus"] = (new[] { 14.0 }, 0, 1), ["diminus"] = (new[] { 14.0 }, 0, 1), ["di"] = (new[] { 14.0 }, 0, 1),
          // (price) and plain mathematics
          ["obv"] = (Array.Empty<double>(), 0, 1), ["cumsum"] = (Array.Empty<double>(), 1, 1), ["tr"] = (Array.Empty<double>(), 0, 1),
          ["min"] = (Array.Empty<double>(), 2, 2), ["max"] = (Array.Empty<double>(), 2, 2), ["abs"] = (Array.Empty<double>(), 1, 1),
@@ -70,8 +76,11 @@ namespace QuantroLean.ProBuilderShim
       {
          "if", "then", "else", "elsif", "endif", "for", "to", "downto", "do", "next", "while", "wend", "once", "defparam", "at", "market",
          "limit", "stop", "set", "target", "buy", "sell", "sellshort", "exitshort", "and", "or", "xor", "not", "mod", "crosses", "over",
-         "under", "return", "call", "quit", "break", "continue", "as", "coloured", "colored", "style", "graph", "graphonprice",
+         "under", "return", "call", "quit", "break", "continue", "as", "timeframe", "updateonclose", "coloured", "colored", "style", "graph", "graphonprice",
       };
+
+      /// <summary>Made of the bar's high, low and close: another price in their parentheses is refused.</summary>
+      private static readonly HashSet<string> s_ofTheBar = new HashSet<string> { "sar", "adx", "adxr", "diplus", "diminus", "di" };
 
       public static bool IsWord(string name) => s_words.Contains(name);
       public static bool IsFunction(string name) => s_functions.ContainsKey(name);
@@ -84,9 +93,11 @@ namespace QuantroLean.ProBuilderShim
             throw new PrtException("unsupported", $"line {f.Line}: {f.Name} with {f.Params.Count} parameters and {f.Args.Count} values");
          if (f.Params.Count == 0 && defaults.Length > 0 && double.IsNaN(defaults[0]))
             throw new PrtException("syntax", $"line {f.Line}: {f.Name} without its number of bars");
+         if (s_ofTheBar.Contains(f.Name) && f.Args.Count == 1 && !(f.Args[0] is Word { Name: "close" }))
+            throw new PrtException("unsupported", $"line {f.Line}: {f.Name} of another price than the close");
       }
 
-      public static double Call(Func f, double[] given, double[] x, IPrtWorld world, bool closing)
+      public static double Call(Func f, double[] given, double[] x, IPrtWorld world, int frame, bool closing)
       {
          var defaults = s_functions[f.Name].Defaults;
          double P(int i) => i < given.Length ? given[i] : defaults[i];
@@ -95,6 +106,8 @@ namespace QuantroLean.ProBuilderShim
             var v = P(i);
             if (v >= 1) return (int)v;
             if (closing) return 1;
+            // [FIRST-BAR] a length the program sets below the call is still 0 when the first bar comes by
+            if (f.X.Count == 0 && v == 0) return 1;
             throw new PrtException("runtime", $"line {f.Line}: {f.Name} over {v} bars");
          }
          // the number behind TRADEPRICE, DOPEN ...: 1 (the last trade) or 0 (today, the running position)
@@ -122,12 +135,46 @@ namespace QuantroLean.ProBuilderShim
             n = Math.Min(n, count);
             return Window(n, (v, i) => v * (n - i), 0) / (n * (n + 1) / 2.0);
          }
-         double high = world.Word("high"), low = world.Word("low");
+         double high = world.Word("high", frame), low = world.Word("low", frame);
          // slot 7 of the state: the close of the bar before, for the true range
          double TrueRange()
          {
-            f.Now[7] = world.Word("close");
+            f.Now[7] = world.Word("close", frame);
             return count == 1 ? high - low : Math.Max(high, f.Prev[7]) - Math.Min(low, f.Prev[7]);
+         }
+
+         // the plain least-squares line over the last n values: its slope a bar, and its value on the running bar
+         (double Slope, double End) Line(int n)
+         {
+            n = Math.Min(n, count);
+            double mean = Mean(n), middle = (n - 1) / 2.0, xy = 0, xx = 0;
+            for (var i = 0; i < n; i++) { var d = n - 1 - i - middle; xy += d * (At(i) - mean); xx += d * d; }
+            var slope = xx == 0 ? 0 : xy / xx;
+            return (slope, mean + slope * middle);
+         }
+         (double Top, double Bottom) Channel(int n)
+         {
+            double top = high, bottom = low;
+            for (var i = 1; i < Math.Min(n, count); i++)
+            {
+               top = Math.Max(top, world.Of("highback", i, frame));
+               bottom = Math.Min(bottom, world.Of("lowback", i, frame));
+            }
+            return (top, bottom);
+         }
+         // Wilder's directional movement. State: 0 the true range, 1 and 2 the two movements, 3 the ADX, 5 and 6 the high and the
+         // low of the bar before, 7 its close
+         (double Plus, double Minus, double Adx) Directional(int n)
+         {
+            var range = TrueRange();
+            (f.Now[5], f.Now[6]) = (high, low);
+            if (count == 1) return (0, 0, 0);
+            double up = high - f.Prev[5], down = f.Prev[6] - low;
+            var mean = Wilder(0, range, n, count - 1);
+            var plus = Wilder(1, up > down && up > 0 ? up : 0, n, count - 1);
+            var minus = Wilder(2, down > up && down > 0 ? down : 0, n, count - 1);
+            (plus, minus) = mean == 0 ? (0, 0) : (100 * plus / mean, 100 * minus / mean);
+            return (plus, minus, Wilder(3, plus + minus == 0 ? 0 : 100 * Math.Abs(plus - minus) / (plus + minus), n, count - 1));
          }
 
          switch (f.Name)
@@ -180,19 +227,42 @@ namespace QuantroLean.ProBuilderShim
             case "stochastic":
             {
                // the raw value over n bars, smoothed over k; X holds the raw values instead of the price
-               var n = N(0);
-               double top = world.Word("high"), bottom = world.Word("low");
-               for (var i = 1; i < Math.Min(n, count); i++)
-               {
-                  top = Math.Max(top, world.Of("highback", i));
-                  bottom = Math.Min(bottom, world.Of("lowback", i));
-               }
+               var (top, bottom) = Channel(N(0));
                f.NowX = v0 = top == bottom ? 50 : 100 * (v0 - bottom) / (top - bottom);
                return Mean(N(1));
             }
-            case "supertrend": return SuperTrend(f, P(0), Wilder(0, TrueRange(), N(1), count), (high + low) / 2, world.Word("close"), count == 1);
+            case "supertrend": return SuperTrend(f, P(0), Wilder(0, TrueRange(), N(1), count), (high + low) / 2, world.Word("close", frame), count == 1);
+            case "tema":
+            {
+               double a = Exponential(0, v0, N(0)), b = Exponential(1, a, N(0));
+               return 3 * (a - b) + Exponential(2, b, N(0));
+            }
+            case "dema": { var a = Exponential(0, v0, N(0)); return 2 * a - Exponential(1, a, N(0)); }
+            case "linearregression": return Line(N(0)).End;
+            case "linearregressionslope": return Line(N(0)).Slope;
+            case "bollingerbandwidth": return 4 * Deviation(N(0));
+            case "williams": { var (top, bottom) = Channel(N(0)); return top == bottom ? -50 : -100 * (top - v0) / (top - bottom); }
+            case "smi":
+            {
+               // the distance from the middle of the range over half the range, both smoothed twice
+               var (top, bottom) = Channel(N(0));
+               var distance = Exponential(1, Exponential(0, v0 - (top + bottom) / 2, N(1)), N(2));
+               var half = Exponential(3, Exponential(2, (top - bottom) / 2, N(1)), N(2));
+               return half == 0 ? 0 : 100 * distance / half;
+            }
+            case "diplus": return Directional(N(0)).Plus;
+            case "diminus": return Directional(N(0)).Minus;
+            case "di": { var (plus, minus, _) = Directional(N(0)); return plus - minus; }
+            case "adx": return Directional(N(0)).Adx;
+            case "adxr":
+            {
+               // X holds the ADX instead of the price
+               f.NowX = v0 = Directional(N(0)).Adx;
+               return (v0 + At(Math.Min(N(0), count - 1))) / 2;
+            }
+            case "sar": return Parabolic(f, P(0), P(1), P(2), high, low, count == 1);
             case "obv":
-               return f.Now[0] = count == 1 ? 0 : f.Prev[0] + Math.Sign(v0 - At(1)) * world.Word("volume");
+               return f.Now[0] = count == 1 ? 0 : f.Prev[0] + Math.Sign(v0 - At(1)) * world.Word("volume", frame);
             case "cumsum": return f.Now[0] = (count == 1 ? 0 : f.Prev[0]) + v0;
             case "min": return Math.Min(x[0], x[1]);
             case "max": return Math.Max(x[0], x[1]);
@@ -214,12 +284,12 @@ namespace QuantroLean.ProBuilderShim
             case "asin": return Math.Asin(v0) * 180 / Math.PI;
             case "atan": return Math.Atan(v0) * 180 / Math.PI;
             case "tradeprice":
-            case "tradeindex": return world.Of(f.Name, Which(1));
+            case "tradeindex": return world.Of(f.Name, Which(1), frame);
             case "positionperf":
             case "dopen":
             case "dhigh":
             case "dlow":
-            case "dclose": return world.Of(f.Name, Which(0));
+            case "dclose": return world.Of(f.Name, Which(0), frame);
             default: throw new InvalidOperationException(f.Name);
          }
       }
@@ -228,6 +298,37 @@ namespace QuantroLean.ProBuilderShim
       {
          var scale = x.Length > 1 ? Math.Pow(10, x[1]) : 1;
          return f(x[0] * scale) / scale;
+      }
+
+      /// <summary>Wilder's stop and reverse: it moves towards the extreme of the trend by a factor that grows with every new extreme,
+      /// never into the two bars before, and changes the side when a bar reaches it. State: 0 the value, 1 the extreme, 2 the
+      /// factor, 3 the trend, 4 to 7 the highs and lows of the two bars before.</summary>
+      private static double Parabolic(Func f, double begin, double step, double limit, double high, double low, bool first)
+      {
+         double[] p = f.Prev, s = f.Now;
+         if (first)
+         {
+            (s[0], s[1], s[2], s[3]) = (low, high, begin, 1);
+            (s[4], s[5], s[6], s[7]) = (high, low, high, low);
+            return low;
+         }
+         double value = p[0] + p[2] * (p[1] - p[0]), extreme = p[1], factor = p[2], trend = p[3];
+         value = trend > 0 ? Math.Min(value, Math.Min(p[5], p[7])) : Math.Max(value, Math.Max(p[4], p[6]));
+         if (trend > 0 ? low < value : high > value)
+         {
+            value = trend > 0 ? Math.Max(extreme, Math.Max(high, p[4])) : Math.Min(extreme, Math.Min(low, p[5]));
+            trend = -trend;
+            extreme = trend > 0 ? high : low;
+            factor = begin;
+         }
+         else if (trend > 0 ? high > extreme : low < extreme)
+         {
+            extreme = trend > 0 ? high : low;
+            factor = Math.Min(limit, factor + step);
+         }
+         (s[0], s[1], s[2], s[3]) = (value, extreme, factor, trend);
+         (s[4], s[5], s[6], s[7]) = (high, low, p[4], p[5]);
+         return value;
       }
 
       /// <summary>The two bands around the middle of the bar at m average true ranges; the lower one only rises while the trend is

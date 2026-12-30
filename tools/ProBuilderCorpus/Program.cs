@@ -114,7 +114,9 @@ namespace QuantroLean.Tools.ProBuilderCorpus
                     config.Variables[pair.Split('=')[0]] = Number(pair.Split('=')[1]);
                 var show = Get("show", "").Split(',', StringSplitOptions.RemoveEmptyEntries);
                 var bars = new List<object>();
-                var engine = new PrtEngine(PrtProgram.Find(PrtProgram.ReadText(o["file"]))[0], config, fills);
+                // a text without a program: reading it as one says what is wrong with it
+                var text = PrtProgram.ReadText(o["file"]);
+                var engine = new PrtEngine(PrtProgram.Find(text).FirstOrDefault() ?? PrtProgram.Parse(text), config, fills);
                 engine.BarDone += (start, close) => bars.Add(new
                 {
                     start = start.ToString(Stamp, CultureInfo.InvariantCulture), close,

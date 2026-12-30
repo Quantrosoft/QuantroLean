@@ -71,6 +71,7 @@ namespace QuantroLean.ProBuilderShim
       private sealed class Bar
       {
          public DateTime Start, End;                               // the chart's time zone; End is the time the platform shows
+         public DateTime At, NewYork;                              // its first minute, there and in New York
          public double O, H, L, C, V;
       }
 
@@ -100,6 +101,14 @@ namespace QuantroLean.ProBuilderShim
       private PrtQuote _last;
       private bool _started, _ended;
       private int _intraday;                                       // number of the bar in its day
+      private readonly Frame[] _frames;                            // [TIME-FRAMES] the first is the chart's own and stays empty
+
+      private sealed class Frame
+      {
+         public int Seconds, Intraday;
+         public bool Ends;                                         // with the chart's bar that just closed
+         public readonly List<Bar> Bars = new List<Bar>();         // the running one last
+      }
       private double _volume;
 
       // the position
@@ -126,7 +135,7 @@ namespace QuantroLean.ProBuilderShim
       public int Orders { get; private set; }
       public int BothInMinute { get; private set; }
       /// <summary>[NO-VOLUME] The program reads a volume the market's data do not have.</summary>
-      public bool VolumeMissing => _volume == 0 && (_program.Slots.ContainsKey("volume") || _program.Sites.OfType<Func>().Any(f => f.Name == "obv"));
+      public bool VolumeMissing => _volume == 0 && (_program.Slots.Values.Any(s => s.Platform && s.Name == "volume") || _program.Sites.OfType<Func>().Any(f => f.Name == "obv"));
 
       /// <summary>After every run of the program: the bar's start and close.</summary>
       public event Action<DateTime, double> BarDone;
@@ -142,8 +151,16 @@ namespace QuantroLean.ProBuilderShim
          _preload = (int)Setting("preloadbars", 1000);
          _flatBefore = Setting("flatbefore", 0);
          _flatAfter = Setting("flatafter", 240000);
+         _frames = program.Frames.Select(f => new Frame { Seconds = f.Seconds }).ToArray();
+         foreach (var f in _frames.Skip(1))
+            if (f.Seconds < _cfg.Interval || f.Seconds < PrtConfig.Day && f.Seconds % _cfg.Interval != 0)
+               throw new PrtException("unsupported", $"TIMEFRAME of {f.Seconds / 60} minutes on a chart of {_cfg.Interval / 60}");
          foreach (var name in program.Settings.Keys)
-            if (!s_settings.Contains(name)) throw new PrtException("unsupported", $"DEFPARAM {name}");
+         {
+            if (name == "minorder" || name == "maxorder") throw new PrtException("unsupported", $"DEFPARAM {name}");
+            // a misspelt setting of a program that runs on the platform
+            if (!s_settings.Contains(name)) Note($"[UNKNOWN-SETTING] DEFPARAM {name} is no setting of the platform: it does nothing");
+         }
          _run = new Interpreter(program, this, true);
          foreach (var v in config.Variables) _run.Give(v.Key, v.Value);
          var open = program.Unset.Where(n => !config.Variables.ContainsKey(n)).ToList();
@@ -176,9 +193,12 @@ namespace QuantroLean.ProBuilderShim
       /// <summary>The value of one point of a contract.</summary>
       private double PointValue => _cfg.PointSize * _cfg.ContractUnits;
 
-      double IPrtWorld.Word(string name)
+      bool IPrtWorld.Closes(int frame) => _frames[frame].Ends;
+
+      double IPrtWorld.Word(string name, int frame)
       {
-         var b = _bars[_bars.Count - 1];
+         var bars = frame == 0 ? _bars : _frames[frame].Bars;
+         var b = bars[bars.Count - 1];
          switch (name)
          {
             case "open": return b.O;
@@ -192,8 +212,9 @@ namespace QuantroLean.ProBuilderShim
             case "weightedclose": return (b.H + b.L + 2 * b.C) / 4;
             case "totalprice": return (b.O + b.H + b.L + b.C) / 4;
             case "range": return b.H - b.L;
-            case "barindex": return _bars.Count - 1;
-            case "intradaybarindex": return _intraday;
+            case "barindex": return bars.Count - 1;
+            case "intradaybarindex": return frame == 0 ? _intraday : _frames[frame].Intraday;
+            case "gettimeframe": return frame == 0 ? _cfg.Interval : _frames[frame].Seconds;
             case "time": return Hms(b.End);
             case "opentime": return Hms(b.Start);
             case "date": return Ymd(b.End);
@@ -207,6 +228,18 @@ namespace QuantroLean.ProBuilderShim
             case "minute": return b.End.Minute;
             case "openhour": return b.Start.Hour;
             case "openminute": return b.Start.Minute;
+            case "openday": return b.Start.Day;
+            case "openmonth": return b.Start.Month;
+            case "openyear": return b.Start.Year;
+            case "undefined": return double.NaN;
+            // [CURRENT] in a test the present is the end of the bar that just closed
+            case "currenttime": return Hms(b.End);
+            case "currentyear": return b.End.Year;
+            case "currentmonth": return b.End.Month;
+            case "currentday": return b.End.Day;
+            case "currentdayofweek": return (int)b.End.DayOfWeek;
+            case "currenthour": return b.End.Hour;
+            case "currentminute": return b.End.Minute;
             case "pointsize":
             case "pipsize": return _cfg.PointSize;
             case "pointvalue":
@@ -228,10 +261,11 @@ namespace QuantroLean.ProBuilderShim
          }
       }
 
-      double IPrtWorld.Of(string name, int n)
+      double IPrtWorld.Of(string name, int n, int frame)
       {
+         var bars = frame == 0 ? _bars : _frames[frame].Bars;
          Bar Day() => _days[Math.Max(0, _days.Count - 1 - Math.Max(0, n))];
-         Bar Back() => _bars[Math.Max(0, _bars.Count - 1 - n)];
+         Bar Back() => bars[Math.Max(0, bars.Count - 1 - n)];
          switch (name)
          {
             case "highback": return Back().H;
@@ -257,31 +291,29 @@ namespace QuantroLean.ProBuilderShim
 
       /// <summary>The bar a minute belongs to. `newYork` is the same minute in New York, where the day of a market around the
       /// clock ends at 17:00.</summary>
-      private (DateTime Start, DateTime End)? BarOf(DateTime minute, DateTime newYork)
+      private (DateTime Start, DateTime End) BarOf(DateTime minute, DateTime newYork, int interval)
       {
-         if (minute.TimeOfDay < _cfg.SessionStart || minute.TimeOfDay >= _cfg.SessionEnd) return null;
-         if (_cfg.Interval >= PrtConfig.Day)
+         if (interval >= PrtConfig.Day)
          {
             var day = _cfg.AroundTheClock ? newYork.AddHours(7).Date : minute.Date;
             // a week begins with Monday's day; the weekend of a market that never closes is the end of the week
-            if (_cfg.Interval == PrtConfig.Week) day = day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+            if (interval == PrtConfig.Week) day = day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
             return (day, day);
          }
-         var from = minute.Date.AddSeconds(Math.Floor(minute.TimeOfDay.TotalSeconds / _cfg.Interval) * _cfg.Interval);
-         return (from, from.AddSeconds(_cfg.Interval));
+         var from = minute.Date.AddSeconds(Math.Floor(minute.TimeOfDay.TotalSeconds / interval) * interval);
+         return (from, from.AddSeconds(interval));
       }
 
       /// <summary>One minute of the market, in the chart's time zone and in New York.</summary>
       public void Minute(DateTime start, DateTime newYork, in PrtQuote q)
       {
-         if (_ended) return;
-         var bar = BarOf(start, newYork);
-         if (bar == null) return;
-         if (_bar != null && bar.Value.Start != _barKey) CloseBar();
+         if (_ended || start.TimeOfDay < _cfg.SessionStart || start.TimeOfDay >= _cfg.SessionEnd) return;
+         var bar = BarOf(start, newYork, _cfg.Interval);
+         if (_bar != null && bar.Start != _barKey) CloseBar(start, newYork);
          if (_bar == null)
          {
-            _barKey = bar.Value.Start;
-            _bar = new Bar { Start = bar.Value.Start, End = bar.Value.End, O = q.BidO, H = q.BidH, L = q.BidL };
+            _barKey = bar.Start;
+            _bar = new Bar { Start = bar.Start, End = bar.End, At = start, NewYork = newYork, O = q.BidO, H = q.BidH, L = q.BidL };
             if (_ended) return;
             if (_started) AtOpen(q);
          }
@@ -294,7 +326,8 @@ namespace QuantroLean.ProBuilderShim
          _last = q;
       }
 
-      private void CloseBar()
+      /// <summary>The bar is over because a minute of the next one has come.</summary>
+      private void CloseBar(DateTime next, DateTime nextNewYork)
       {
          var bar = _bar;
          _bar = null;
@@ -302,14 +335,32 @@ namespace QuantroLean.ProBuilderShim
          if (!_started)
          {
             // [PRELOAD] the program runs over the bars before the start without its orders
-            foreach (var b in _history.Skip(Math.Max(0, _history.Count - _preload))) Evaluate(b);
+            _history.Add(bar);
+            for (var i = Math.Max(0, _history.Count - 1 - _preload); i < _history.Count - 1; i++) Evaluate(_history[i], _history[i + 1].At, _history[i + 1].NewYork);
             _history.Clear();
             _started = true;
          }
-         Evaluate(bar);
+         Evaluate(bar, next, nextNewYork);
       }
 
-      private void Evaluate(Bar bar)
+      /// <summary>[TIME-FRAMES] The bars of the program's other time frames, made of the chart's.</summary>
+      private void Follow(Bar bar, DateTime next, DateTime nextNewYork)
+      {
+         foreach (var f in _frames.Skip(1))
+         {
+            var (start, end) = BarOf(bar.At, bar.NewYork, f.Seconds);
+            var last = f.Bars.Count > 0 ? f.Bars[f.Bars.Count - 1] : null;
+            if (last == null || last.Start != start)
+            {
+               f.Intraday = last != null && last.Start.Date == start.Date ? f.Intraday + 1 : 0;
+               f.Bars.Add(new Bar { Start = start, End = end, O = bar.O, H = bar.H, L = bar.L, C = bar.C, V = bar.V });
+            }
+            else (last.H, last.L, last.C, last.V) = (Math.Max(last.H, bar.H), Math.Min(last.L, bar.L), bar.C, last.V + bar.V);
+            f.Ends = BarOf(next, nextNewYork, f.Seconds).Start != start;
+         }
+      }
+
+      private void Evaluate(Bar bar, DateTime next, DateTime nextNewYork)
       {
          var day = bar.Start.Date;
          if (_days.Count == 0 || _days[_days.Count - 1].Start.Date != day)
@@ -324,6 +375,7 @@ namespace QuantroLean.ProBuilderShim
             _intraday++;
          }
          _bars.Add(bar);
+         Follow(bar, next, nextNewYork);
          _orders.Clear();
          _runs++;
          _run.Bar();
