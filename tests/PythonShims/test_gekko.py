@@ -310,7 +310,7 @@ module.exports = {
   init() {
     const form = Joi.object().keys({ fast: Joi.number().min(1).default(14), deep: Joi.object().keys({ slow: Joi.number().default(30) }) });
     const made = Joi.validate({ fast: 9 }, form);
-    if (made.error || made.value.fast !== 9 || made.value.deep.slow !== 30 || !isMatch({ a: 1, b: 2 }, { b: 2 }) || !config.tradingAdvisor || !new MACD({ short: 5, long: 9, signal: 3 }).update) throw new Error('modules');
+    if (made.error || made.value.fast !== 9 || made.value.deep.slow !== 30 || !isMatch({ a: 1, b: 2 }, { b: 2 }) || config.tradingAdvisor.candleSize !== this.tradingAdvisor.candleSize || util.getConfig().tradingAdvisor.candleSize !== CANDLE || !new MACD({ short: 5, long: 9, signal: 3 }).update) throw new Error('modules');
     fs.writeJsonSync('a.json', { b: 1 });
     if (fs.readJsonSync('a.json').b !== 1) throw new Error('disk');
     request.post('http://127.0.0.1/told', { json: made }, () => { throw new Error('answered'); });
@@ -331,7 +331,7 @@ NO_INDICATOR = "var method = {}; method.init = function () {}; method.check = fu
 
 
 def modules(folder):
-    r, _ = run(folder, "modules", MODULES, {"strategies/indicators/MACD.js": NO_INDICATOR})
+    r, _ = run(folder, "modules", MODULES.replace("CANDLE", "60"), {"strategies/indicators/MACD.js": NO_INDICATOR, "sample-config.js": "module.exports = { tradingAdvisor: { candleSize: 5 } };"})
     check("small modules", r["status"] == "ok" and r["results"][0]["trades"] > 10, str(r)[:400])
 
 

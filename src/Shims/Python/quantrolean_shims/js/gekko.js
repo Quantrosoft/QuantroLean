@@ -130,6 +130,7 @@ function base(host, chart) {
 }
 
 function run(host, chart, deadline) {
+  host.config.tradingAdvisor.candleSize = chart.minutesPerCandle;      // whatever the author's own configuration traded
   const module = host.load(), me = Object.assign(base(host, chart), {});
   const own = typeof module === 'function' ? module.prototype && Object.getOwnPropertyNames(module.prototype).length > 1 ? new module() : module : module;
   if (!own || typeof own.check !== 'function' && typeof own.update !== 'function' && typeof own.init !== 'function') return null;
