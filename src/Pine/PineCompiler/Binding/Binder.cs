@@ -437,7 +437,8 @@ namespace QuantroLean.Pine.Binding
             }
             else
                 qualifier = Reassigned(d, variable, qualifier);
-            if (_script.UpgradedFrom is null && _catalog.IsNamespace(variable) && type is { Kind: TypeKind.Udt } or { Kind: TypeKind.Named, Name: "footprint" })
+            // `v4` is a namespace of the catalog alone, for the scripts the upgrade rewrites
+            if (_script.UpgradedFrom is null && variable != "v4" && _catalog.IsNamespace(variable) && type is { Kind: TypeKind.Udt } or { Kind: TypeKind.Named, Name: "footprint" })
                 Error(d, $"an object cannot be named '{variable}' as a namespace of built-ins is");
             if (_version >= 6 && d.Mode == DeclarationMode.Varip && IsCollection(type) && type.Arguments.Any(a => a.Kind == TypeKind.Enum))
                 Error(d, $"'{variable}' cannot be varip: a collection of an enum");

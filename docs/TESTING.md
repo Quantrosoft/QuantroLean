@@ -230,31 +230,30 @@ five times slower), then:
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 ../pineforge-corpus
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --quiet --threads 4 --examples 2 --libraries <dir>/libraries --any-library-version --skip v5-release-notes-07.pine --skip v5-release-notes-16.pine --skip v5-release-notes-17.pine --skip v5-release-notes-19.pine --skip v5-concepts-libraries-00.pine --skip v5-writing-limitations-06.pine --skip v5-error-messages-06.pine ../OpenPineScript/examples
 
-Expected on 12.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
+Expected on 30.12.2026 (exit code 0 for all three; `ms` varies with the machine, the library counts with the library
 folder):
-- `[RUNTEST][END] files=7019 ok=5468 unverified=1 parse=0 bind=0 unsupported=37 codegen=0 runtime=51 refused=1462 timeout=0 crash=0 strategies=961 trades=207151 ms=...`
+- `[RUNTEST][END] files=7019 ok=5456 unverified=1 parse=0 bind=0 unsupported=43 codegen=0 runtime=61 refused=1458 timeout=0 crash=0 strategies=959 trades=207023 ms=...`
 - `[RUNTEST][END] files=320 ok=297 unverified=0 parse=0 bind=0 unsupported=0 codegen=0 runtime=0 refused=23 timeout=0 crash=0 strategies=297 trades=85541 ms=...`
-- `[RUNTEST][END] files=761 ok=654 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=72 timeout=1 crash=0 strategies=86 trades=76268 ms=...` (30.12.2026)
+- `[RUNTEST][END] files=761 ok=654 unverified=0 parse=0 bind=10 unsupported=4 codegen=0 runtime=20 refused=72 timeout=1 crash=0 strategies=86 trades=76268 ms=...`
 
 Every script lands in one class. `ok`: it ran over every bar (`strategies` and `trades` count the strategies among
 them and their trades). `unverified`: the same, with a library source of unknown version. `parse` / `bind`: the front
 end rejects it (in the documentation run the ten examples TradingView shows as compilation errors). `unsupported`: as in
 step 11, or a construct the generator does not translate. `codegen`: the generated C# does not compile, a fault of the
 generator; `crash`: any other exception, a fault of the generator or the runtime; one of either fails the run.
-`runtime`: a Pine runtime error. Of the published scripts' 51, 34 are the scripts' or their libraries' own
-`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 17 are errors of built-ins: a
+`runtime`: a Pine runtime error. Of the published scripts' 61, 33 are the scripts' or their libraries' own
+`runtime.error()` (most refuse a daily chart, a symbol or an exchange); the other 28 are errors of built-ins: a
 length of 0 or na in `ta.highest` / `ta.lowest` 5 (TradingView's runtime errors RE10001 and RE10003), an array index
-out of range 3, a collection past TradingView's limit of 100,000 elements 6 (TradingView's wording of that error is not
-recorded, the text is our own), a session string the built-in rejects 1, and 2 scripts that wait for clicks on the
-chart (`input.time(confirm=true)`) and with their default times run a loop past the safety net of 10,000,000
-iterations on one bar. In the documentation run one of the 20 is TradingView's own example of the collection limit
+out of range 6, a collection past TradingView's limit of 100,000 elements 6 (TradingView's wording of that error is not
+recorded, the text is our own), a default size of a negative equity 5, a reference further back than the history kept 4, a
+text past 40,960 characters 1 and a session string the built-in rejects 1. In the documentation run one of the 20 is TradingView's own example of the collection limit
 (`indicator("Matrix too large demo")`). `refused`: the runtime
-refused what it cannot execute as TradingView does: of the published scripts' 1462, 837 request another symbol (154
+refused what it cannot execute as TradingView does: of the published scripts' 1458, 835 request another symbol (152
 of them through an `input.symbol` without an exchange prefix, which TradingView resolves with its symbol search) and
-366 a lower timeframe than the chart's (this run has only the chart's daily bars), 113 request financial, earnings,
-dividend or other non-price data, and 146 use a setting or a case whose TradingView behaviour is not measured yet or
+382 a lower timeframe than the chart's (this run has only the chart's daily bars), 113 request financial, earnings,
+dividend or other non-price data, and 128 use a setting or a case whose TradingView behaviour is not measured yet or
 need other bars (a `for` loop with an na start 21, `str.tostring()` masks with an unquoted '%' or without an integer
-digit 19, an extended session 16, periods of several days on symbols of an exchange, `indicator(timeframe=...)` on a lower timeframe 10, a
+digit 22, an extended session 16, periods of several days on symbols of an exchange, `indicator(timeframe=...)` on a lower timeframe 10, a
 `request.security()` call site that did not run on a bar of its requested context 7, date strings and years of
 `timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part 6, a `matrix.add_col()` / `add_row()` of na
 values on an empty matrix, ...). The `timeout` count depends on the
@@ -327,7 +326,7 @@ Last, 33 short scripts that TradingView stops with a runtime error, or that lie 
 the same bar with TradingView's text, or run to the end (`Stops.cs`), 16 on what the history of an array, a matrix, a map and
 an object gives (`History.cs`), 52 on the types of expressions, the choice of an overload, `na` in objects, maps and text,
 loops, comparisons and an `if` with a constant condition (`Language.cs`), 28 on which variables and fields still hold one array after the bar on which they took it
-(`Owners.cs`), 66 on what TradingView does not compile and what it compiles right beside it (`Rules.cs`), 69 on what built-ins do with the values they are given: other texts than those of the constants, undefined points,
+(`Owners.cs`), 67 on what TradingView does not compile and what it compiles right beside it (`Rules.cs`), 69 on what built-ins do with the values they are given: other texts than those of the constants, undefined points,
 sizes of a negative equity, arguments in another order (`Arguments.cs`), 52 on the bars `calc_bars_count` leaves a script and its requests (`CalcBars.cs`), 17 on
 which bars a requested context has and which of them a chart bar reads (`Requests.cs`), and 59
 short strategies on bars of our own that check
@@ -338,7 +337,7 @@ nights the clocks change), and compares two years of hourly bars with a chart of
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 772 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 31.12.2026 (exit code 0): 773 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

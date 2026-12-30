@@ -106,6 +106,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("plain defaults", 6, "f(float x = close, int y = -1, color c = color.red, string s = \"\") => x + y\na = f()"),
             ("a type `footprint`", 6, "footprint f = na\nx = na(f)"),
             ("names like namespaces that hold no object", 6, "scale = 2.0\nint size = 1\narray<float> array = array.from(1.5)\nx = scale + size + array.size(array)"),
+            ("an object named v4", 6, Holder + "Holder v4 = Holder.new()\nx = v4.value"),
             ("a parameter named like a namespace", 5, Holder + "f(Holder label) => label.value\nx = f(Holder.new())"),
             ("an array of ints for one of floats", 5, "a = array.new<float>()\na := array.from(1)\nx = array.size(a)"),
             ("functions that differ in a type", 5, "f(int x) => x\nf(string x) => 2\na = f(1) + f(\"a\")"),
