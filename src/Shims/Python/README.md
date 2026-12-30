@@ -596,6 +596,9 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
   from the method's `.toml`, its section of the repository's `sample-config.js`, Gekko's sample values or the name of the
   setting [OWN-SETTINGS]; a method that gives no advice with its repository's indicators runs again with the platform's
   [PLATFORM-INDICATORS].
+  `nets.js` answers for the packages of neural networks such methods ask for (convnetjs, synaptic, neataptic): written from their
+  documentation, the weights begin with random numbers of their own. `--seed N` begins with others, so that a result can be told
+  from its luck; `--nets mended` counts an input or a target that is not there as zero instead of losing the net to it.
 - `zenbot.js` and `run_zenbot.py`: Zenbot strategies, with the same worker: the period their `getOptions()` names (`own`) beside
   `--timeframes`, the options' defaults, `s.signal` traded at the close of its candle, the library functions of the repository
   or, without one, those of `zenbot.js` [OWN-LIBRARY].
