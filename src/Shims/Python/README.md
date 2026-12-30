@@ -608,13 +608,14 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
   setting [OWN-SETTINGS]; a method that gives no advice with its repository's indicators runs again with the platform's
   [PLATFORM-INDICATORS]. A file `indicators/MACD.js` that holds a trading method is not the indicator of that name
   [A-METHOD]. Modules that write to somebody outside (request, twilio) take the message and never answer [TELLS]; joi gives
-  settings their form's own values.
+  settings their form's own values. `core/candleBatcher` makes wider candles out of those written to it; a method that wants
+  one-minute candles for it gets them with `--timeframes 1m`, and reads the candle size of its chart.
   `nets.js` answers for the packages of neural networks such methods ask for (convnetjs, synaptic, neataptic): written from their
   documentation, the weights begin with random numbers of their own. `--seed N` begins with others, so that a result can be told
   from its luck; `--nets mended` counts an input or a target that is not there as zero instead of losing the net to it.
 - `zenbot.js` and `run_zenbot.py`: Zenbot strategies, with the same worker: the period their `getOptions()` names (`own`) beside
   `--timeframes`, the options' defaults, `s.signal` traded at the close of its candle, the library functions of the repository
-  or, without one, those of `zenbot.js` [OWN-LIBRARY].
+  or, without one, those of `zenbot.js` [OWN-LIBRARY]. The nets of `nets.js` learn here too; `cluster` is the one worker.
 - `fmz.js` and `run_fmz.py`: programs for the FMZ platform (formerly BotVS), pages of its public collection or bare files. The
   program is an endless loop; the time that passes in `Sleep()` is that of the minute bars [SLEEP-A-BAR]. Market orders fill at
   the last price, resting ones when a later minute trades beyond their price [RESTING-ORDERS]; futures exchanges know directions

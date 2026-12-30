@@ -31,6 +31,7 @@
 
 const TA = require('./ta.js');
 const used = require('./used.js');
+const nets = require('./nets.js');
 
 const mean = x => x.reduce((a, b) => a + b, 0) / x.length;
 const spread = x => { const m = mean(x); return Math.sqrt(mean(x.map(v => (v - m) ** 2))); };
@@ -124,12 +125,15 @@ const channel = (x, n = 20, k = 2) => {      // the average close and k average 
   x.forEach((b, i) => { m = i ? m + q * (b.close - m) : b.close; a = i ? a + q * (r[i] - a) : r[i]; if (i >= n - 1) { o.upper.push(m + k * a); o.mid.push(m); o.lower.push(m - k * a); } });
   return o;
 };
-const packages = { 'bollinger-bands': bands, keltnerchannel: { kc: channel }, 'zero-fill': (n, x, fill = '0') => x === undefined ? y => packages['zero-fill'](n, y, fill) : text(String(x).padStart(n, fill)), numbro, numeral: numbro, 'stats-lite': stats, trend, timebucket, talib: null, tulind: null, 'number-abbreviate': Object.assign(function () { return { abbreviate: x => String(x) }; }, {}), 'run-series': (l, cb) => { l.forEach(f => f(() => {})); if (cb) cb(); }, os: { EOL: '\n' } };
+const packages = { 'bollinger-bands': bands, keltnerchannel: { kc: channel }, 'zero-fill': (n, x, fill = '0') => x === undefined ? y => packages['zero-fill'](n, y, fill) : text(String(x).padStart(n, fill)), numbro, numeral: numbro, 'stats-lite': stats, trend, timebucket, talib: null, tulind: null, 'number-abbreviate': Object.assign(function () { return { abbreviate: x => String(x) }; }, {}), 'run-series': (l, cb) => { l.forEach(f => f(() => {})); if (cb) cb(); } };
 packages.talib = talibOf(); packages.tulind = tulindOf();
 const phenotype = () => new Proxy({}, { get: (o, k) => k === 'then' ? undefined : () => ({}) });
 
 function module_(host, plain, last) {
   if (last === 'phenotype') return phenotype();
+  if (/^(convnetjs|synaptic|neataptic)$/.test(plain)) return nets.of(host)[plain];
+  if (plain === 'os') return { EOL: String.fromCharCode(10), cpus: () => [{}], platform: () => 'linux', hostname: () => 'bot' };
+  if (plain === 'cluster') return { isMaster: false, isPrimary: false, isWorker: true, fork() {}, on() {} };      // the net learns in the worker, and here is only one
   if (/(^|\/)lib\//.test(plain) && library[last]) return library[last];
   return packages[plain];
 }

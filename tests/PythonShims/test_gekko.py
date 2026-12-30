@@ -302,7 +302,7 @@ def nets(folder):
 
 MODULES = """
 var Joi = require('joi'), isMatch = require('lodash.ismatch'), request = require('request'), Promise = require('bluebird'), tulind = require('tulind'), fs = require('fs-extra');
-var util = require('../core/util.js'), config = require('../config.js'), MACD = require('./indicators/MACD.js');
+var util = require('../core/util.js'), config = require('../config.js'), MACD = require('./indicators/MACD.js'), Batcher = require('../core/candleBatcher');
 var Batch = function () { this.n = 0; };
 util.makeEventEmitter(Batch);
 Batch.prototype.write = function (c) { if (++this.n % 2 === 0) this.emit('candle', c); };
@@ -311,12 +311,18 @@ module.exports = {
     const form = Joi.object().keys({ fast: Joi.number().min(1).default(14), deep: Joi.object().keys({ slow: Joi.number().default(30) }) });
     const made = Joi.validate({ fast: 9 }, form);
     if (made.error || made.value.fast !== 9 || made.value.deep.slow !== 30 || !isMatch({ a: 1, b: 2 }, { b: 2 }) || config.tradingAdvisor.candleSize !== this.tradingAdvisor.candleSize || util.getConfig().tradingAdvisor.candleSize !== CANDLE || !new MACD({ short: 5, long: 9, signal: 3 }).update) throw new Error('modules');
+    const three = new Batcher(3), wide = [];
+    three.on('candle', c => wide.push(three.calculatedCandles[0]));
+    three.write([1, 2, 3, 4].map(k => ({ start: k, open: k, high: k + 2, low: k - 1, close: k + 1, vwp: k, volume: k, trades: 1 })));
+    three.flush();
+    if (JSON.stringify(wide) !== JSON.stringify([{ start: 1, open: 1, high: 5, low: 0, close: 4, vwp: 14 / 6, volume: 6, trades: 3 }])) throw new Error('batch ' + JSON.stringify(wide));
     fs.writeJsonSync('a.json', { b: 1 });
     if (fs.readJsonSync('a.json').b !== 1) throw new Error('disk');
     request.post('http://127.0.0.1/told', { json: made }, () => { throw new Error('answered'); });
-    this.requiredHistory = 40; this.seen = []; this.age_ = 0; this.batch = new Batch(); this.batch.on('candle', c => this.seen.push(c.close));
+    this.requiredHistory = 40; this.seen = []; this.age_ = 0; this.batch = new Batch(); this.batch.on('candle', this.see);
     this.addTulipIndicator('v', 'vhf', { optInTimePeriod: 10 });
   },
+  see(c) { this.seen.push(c.close); },
   check(c) {
     this.batch.write(c); this.closes = (this.closes || []).concat(c.close || c).slice(-11);
     if (this.closes.length === 11) {

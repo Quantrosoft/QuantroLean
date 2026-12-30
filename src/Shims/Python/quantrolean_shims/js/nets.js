@@ -284,3 +284,12 @@ module.exports = (random, mended) => {
     state: () => ({ made: made.length, weights: Math.max(0, ...made.map(n => n.layers.reduce((s, l) => s + l.w.length, 0))), lost: made.filter(n => n.layers.some(l => l.w.some(Number.isNaN) || l.b && l.b.some(Number.isNaN))).length }),
   };
 };
+
+module.exports.of = host => {      // the packages of one chart, from the host's repeating numbers
+  if (host.netsOf !== host.context) {
+    const random = host.context._random;
+    for (let i = 0; i < (host.job.seed || 0) * 7919; i++) random();
+    host.netsOf = host.context; host.nets = module.exports(random, host.job.nets === 'mended');
+  }
+  return host.nets;
+};

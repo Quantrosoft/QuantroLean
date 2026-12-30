@@ -100,6 +100,17 @@ VALUES = """module.exports = function container (get, set, clear) { var i = 0; r
 PROMISE = """const own = require('../../../lib/ta_x'); module.exports = { name: 'later', getOptions () { this.option('period_length', 'x', String, '1h') }, calculate () {},
   onPeriod (s, cb) { own(s, 10).then(v => { if (v !== undefined) s.signal = s.period.close > v ? 'buy' : 'sell'; cb() }).catch(cb) } }
 """
+NET = """const convnetjs = require('convnetjs'), cluster = require('cluster'), cores = require('os').cpus().length; global.forks = 0
+module.exports = { name: 'net', getOptions () { this.option('period_length', 'x', String, '4h') }, calculate () {},
+  onPeriod (s, cb) {
+    if (!s.net) { s.net = new convnetjs.Net(); s.net.makeLayers([{ type: 'input', out_sx: 1, out_sy: 1, out_depth: 2 }, { type: 'fc', num_neurons: 3, activation: 'tanh' }, { type: 'regression', num_neurons: 1 }]); s.trainer = new convnetjs.SGDTrainer(s.net, { learning_rate: 0.01, momentum: 0.5, batch_size: 1, l2_decay: 0.001 }) }
+    if (cluster.isMaster) { cluster.fork(); cluster.on('exit', code => process.exit(code)) }
+    if (cluster.isWorker && s.lookback.length > 3) {
+      const c = [s.period, ...s.lookback.slice(0, 3)].map(p => p.close), r = i => 100 * (c[i] / c[i + 1] - 1)
+      s.trainer.train(new convnetjs.Vol([r(1), r(2)]), [r(0)]); s.signal = s.net.forward(new convnetjs.Vol([r(0), r(1)])).w[0] > 0 ? 'buy' : 'sell'
+    }
+    cb() } }
+"""
 TA_X = """const talib = require('talib'); module.exports = (s, n) => new Promise((resolve, reject) => { if (s.lookback.length < n) return resolve(); const c = [s.period.close]; s.lookback.slice(0, 30).forEach(p => c.unshift(p.close));
   talib.execute({ name: 'SMA', startIdx: 0, endIdx: c.length - 1, inReal: c, optInTimePeriod: n }, (e, r) => e ? reject(e) : resolve(r.result.outReal[r.nbElement - 1])) })
 """
@@ -147,6 +158,7 @@ def main():
         lay(folder / "bars", m)
         jobs = {"cross": (CROSS, None), "values": (VALUES, None), "later": (PROMISE, {"lib/ta_x.js": TA_X}), "process": ("module.exports = { name: 'p', onPeriod: function (s, cb) { process.binding('fs') } }", None),
                 "constructor": ("module.exports = { name: 'c', onPeriod: function (s, cb) { s.lookback.constructor.constructor('return process')().exit(0) } }", None), "nothing": ("module.exports = { a: 1 }", None),
+                "net": (NET, None), "net_again": (NET, None),
                 "others": (OTHERS, {"extensions/strategies/part/strategy.js": PART})}
         with ThreadPoolExecutor(4) as ex:
             R = dict(zip(jobs, ex.map(lambda k: run(folder, k, *jobs[k]), jobs)))
@@ -194,6 +206,8 @@ def main():
     u = (s + 1.0 * pd.Series(c).rolling(10).std(ddof=0)).to_numpy()
     want = rule(c > u, np.arange(len(c)) >= 10, c, f["date"], pd.Timedelta(hours=1), 0)
     check("a strategy made of others", same(q.get("trade_list", []), want, 10000 / c[0]), f"{str(R['others'])[:300]} {want[:2]}")
+    net = [[t[:2] for q in R[k].get("results", []) for t in q["trade_list"]] for k in ("net", "net_again")]
+    check("a net trades, the same way every time", R["net"]["status"] == "ok" and len(net[0]) > 5 and net[0] == net[1], str(R["net"])[:300])
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
     sys.exit(bool(FAILS))
 

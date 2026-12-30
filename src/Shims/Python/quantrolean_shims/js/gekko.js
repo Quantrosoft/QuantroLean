@@ -136,7 +136,7 @@ function run(host, chart, deadline) {
   if (!own || typeof own.check !== 'function' && typeof own.update !== 'function' && typeof own.init !== 'function') return null;
   const chain = [];
   for (let o = own; o && Object.getPrototypeOf(o) !== null; o = Object.getPrototypeOf(o)) chain.unshift(o);
-  for (const o of chain) for (const k of Object.getOwnPropertyNames(o)) if (k !== 'constructor') me[k] = own[k];
+  for (const o of chain) for (const k of Object.getOwnPropertyNames(o)) if (k !== 'constructor') me[k] = typeof own[k] === 'function' && !/^[A-Z]/.test(k) ? Object.assign(own[k].bind(me), own[k]) : own[k];      // given away as a callback it still knows its method
   const n = chart.close.length, out = { fills: [], advices: 0, candles: 0 };
   let units = 0, stop = null;
   const trade = (t, side, price) => {
@@ -270,6 +270,24 @@ const emits = C => {      // util.makeEventEmitter
   return C;
 };
 
+class Batcher {      // core/candleBatcher: every `size` candles written make one, told as 'candle'
+  constructor(size) { if (typeof size !== 'number') throw new Error('candleSize is not a number'); this.candleSize = size; this.smallCandles = []; this.calculatedCandles = []; }
+  write(candles) {
+    this.calculatedCandles = [];
+    for (const c of candles) {
+      if (this.smallCandles.push(c) < this.candleSize) continue;
+      const all = this.smallCandles, sum = f => all.reduce((s, x) => s + (f(x) || 0), 0), volume = sum(x => x.volume);
+      this.smallCandles = [];
+      const made = { start: all[0].start, open: all[0].open, high: Math.max(...all.map(x => x.high)), low: Math.min(...all.map(x => x.low)), close: c.close,
+        vwp: volume ? sum(x => (x.vwp || x.close) * x.volume) / volume : all[0].open, volume, trades: sum(x => x.trades) };
+      this.calculatedCandles.push(made);
+      this.emit('candle', made);
+    }
+  }
+  flush() {}
+}
+emits(Batcher);
+
 function method(host, name) {      // [A-METHOD]
   const f = builtin(name) && Object.keys(host.job.modules).find(k => new RegExp(`(^|/)indicators?/${name}(\\.js)?$`, 'i').test(k));
   return Boolean(f) && /\bmethod\.(init|check)\s*=/.test(require('fs').readFileSync(host.job.modules[f], 'utf8'));
@@ -278,6 +296,7 @@ function method(host, name) {      // [A-METHOD]
 function first(host, plain) {      // Gekko's own core, whatever a repository holds of it
   if (/^\.{1,2}\/(\S*\/)?\w+$/.test(plain) && method(host, plain.split('/').pop())) return builtin(plain.split('/').pop());
   if (host.job.standard && /(^|\/)indicators?\//i.test(plain) && builtin(plain.split('/').pop())) return builtin(plain.split('/').pop());
+  if (/(^|\/)core\/candleBatcher$/i.test(plain)) return Batcher;
   if (/(^|\/)core\/log$|^\.?\/?log$/.test(plain)) return new Proxy({}, { get: () => () => {} });
   if (/(^|\/)core\/util$/.test(plain)) return { getConfig: () => host.config, setConfig() {}, die: m => { throw new Error('die: ' + m); }, dirs: () => new Proxy({}, { get: () => '/' }), gekkoMode: () => 'backtest', gekkoEnv: () => 'standalone', getVersion: () => '0.6.8', getPackage: () => ({}), logVersion() {}, inherit: (a, b) => { Object.setPrototypeOf(a.prototype, b.prototype); }, toMicro: m => Math.floor(m.unix() * 1e6), minToMs: m => m * 60000, defer: f => (...a) => f(...a), setGekkoMode() {}, launchUI: () => false, makeEventEmitter: emits, dir: () => '/' };
   return undefined;
@@ -308,7 +327,7 @@ const HELPER = { trailingStopLoss: () => ({ line: 0, create(percent, price) { th
 function moduleOf(host, plain, last) {
   if (/indicators?\//i.test(plain) || builtin(last)) return builtin(last);
   if (/(core|^)\/(tulind|talib)$/.test(plain)) return { methods: {}, indicators: {} };
-  if (/^(convnetjs|synaptic|neataptic|gauss)$/.test(plain)) return netsOf(host)[plain];
+  if (/^(convnetjs|synaptic|neataptic|gauss)$/.test(plain)) return nets.of(host)[plain];
   if (HOLLOW.test(plain)) return hollow(plain);
   if (TELLS.test(plain)) return quiet;
   if (plain === 'joi') return joi();
@@ -318,15 +337,6 @@ function moduleOf(host, plain, last) {
   if (plain === 'os') return { EOL: '\n', cpus: () => [{}], platform: () => 'linux' };
   if (last === 'helper') return hollow('../helper.js', HELPER);      // of the file most collections had beside their methods the one function the net methods call
   return undefined;
-}
-
-function netsOf(host) {      // [NETS]
-  if (host.netsOf !== host.context) {
-    const random = host.context._random;
-    for (let i = 0; i < (host.job.seed || 0) * 7919; i++) random();
-    host.netsOf = host.context; host.nets = nets(random, host.job.nets === 'mended');
-  }
-  return host.nets;
 }
 
 function context(host) {      // [FIRST-NET]
