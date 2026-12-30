@@ -42,10 +42,15 @@ namespace QuantroLean.Pine.Runtime
         public double[] Volume = Array.Empty<double>();
         public int Count;
 
+        /// <summary>The last bar had not closed when the bars were taken (a chart export of an open market): the script runs on
+        /// it as on a realtime bar, and the bar before it is the last confirmed one of the history.</summary>
+        public bool LastIsOpen;
+
         /// <summary>The last <paramref name="count"/> bars, as bars of their own.</summary>
         public PineBars Last(int count)
         {
             var last = Create(count);
+            last.LastIsOpen = LastIsOpen;
             for (int k = Count - count; k < Count; k++)
                 last.Add(Time[k], TimeClose[k], Open[k], High[k], Low[k], Close[k], Volume[k]);
             return last;

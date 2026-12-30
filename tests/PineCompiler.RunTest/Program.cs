@@ -85,6 +85,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>&lt;csv&gt;.json</c>, as beside <c>--bars</c>. <c>--differences &lt;csv&gt;</c> writes one line per differing column:
     /// how many bars differ, the first and the last of them (0-based) and both values on the first.
     /// <c>--tolerance X</c> is the relative difference that counts as equal (1e-9; 0 counts every last digit).
+    /// <c>--last-bar-open</c>: the last bar of every export was still open (a market that never closes).
     /// Test inputs that are not ours are passed by path and never copied into the repository.
     /// </summary>
     internal static class Program
@@ -100,7 +101,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             int limit = int.MaxValue, examples = 3, threads = 1;
             double timeLimit = 30;
             string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null, tradesDir = null, comparePath = null, differencesPath = null;
-            bool evaluateAllRequests = false;
+            bool evaluateAllRequests = false, lastBarOpen = false;
             var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var versions = new HashSet<int>();
             var libraryRoots = new List<string>();
@@ -131,6 +132,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--feed": feedPaths.Add(args[++i]); break;
                     case "--compare": comparePath = args[++i]; break;
                     case "--differences": differencesPath = args[++i]; break;
+                    case "--last-bar-open": lastBarOpen = true; break;
                     case "--tolerance": ValueComparison.Tolerance = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     default: inputs.Add(args[i]); break;
                 }
@@ -184,7 +186,10 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             {
                 var own = exports.TryGetValue(file, out var export) ? PineBars.LoadCsv(export) : bars;
                 if (export is not null)
+                {
                     s_compare![file] = new ValueComparison(export);
+                    own.LastIsOpen = lastBarOpen;
+                }
                 var finding = RunGuarded(file, own, symbol, feeds, TimeSpan.FromSeconds(timeLimit), dump, libraries, !evaluateAllRequests, tradesDir);
                 if (finding.Class == "ok" && chartSource.Length > 0 && chartSource != "TradingView")
                     finding = finding with { Class = "unverified", Message = "chart bars from outside TradingView" };

@@ -291,15 +291,17 @@ namespace QuantroLean.Pine.Runtime
         public double weekofyear_h(double k) => Part(time_h(k), d => ISOWeek.GetWeekOfYear(d));
         private double Part(double ms, Func<DateTime, int> part) => double.IsNaN(ms) ? double.NaN : part(Local(ms));
 
-        // --- bar states (every bar of a backtest is a confirmed historical bar) -----------------------------------
+        // --- bar states (every bar of a backtest is a confirmed historical bar, but for a last one known to be open) ---
+
+        private bool OnOpenBar => Bars.LastIsOpen && Bar == Bars.Count - 1;
 
         public bool barstate_isfirst => Bar == 0;
         public bool barstate_islast => Bar == Bars.Count - 1;
-        public bool barstate_ishistory => true;
-        public bool barstate_isrealtime => false;
+        public bool barstate_ishistory => !OnOpenBar;
+        public bool barstate_isrealtime => OnOpenBar;
         public bool barstate_isnew => true;
-        public bool barstate_isconfirmed => true;
-        public bool barstate_islastconfirmedhistory => Bar == Bars.Count - 1;
+        public bool barstate_isconfirmed => !OnOpenBar;
+        public bool barstate_islastconfirmedhistory => Bar == Bars.Count - (Bars.LastIsOpen ? 2 : 1);
 
         // --- sessions --------------------------------------------------------------------------------------------
 

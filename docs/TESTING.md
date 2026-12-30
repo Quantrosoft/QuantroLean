@@ -307,7 +307,8 @@ difference above 1e-9 (`--tolerance <x>`, 0 for the same bits) puts the script i
 differing bar; `--differences <csv>` lists every differing column with its first and last differing bar. A symbol with days
 that end early names them in the sidecar (`"early_closes": {"2024-12-24": "1300"}`), a broker's CFD on an index, a share or a
 metal says there that its feed knows no holidays (`"holidays": false`; CAPITALCOM's need not). The last bar of an export
-is left out (it can have been open), and so is a cell that holds `?`: rows with the time, flat prices and `?` in every
+is left out (it can have been open; with `--last-bar-open` the scripts know that it was, and `barstate.islastconfirmedhistory` is the
+bar before it), and so is a cell that holds `?`: rows with the time, flat prices and `?` in every
 plot column, put before an export that does not begin with the chart's first bar, give `bar_index` the chart's count. The
 values a script builds up from the bars before such an export cannot be shown, and an export without the volume column
 gives na for `volume`.
