@@ -323,7 +323,7 @@ class Core:
         free = max(a.free(), 0.0)
         return {"feeTier": 0, "canTrade": True, "canDeposit": True, "canWithdraw": True, "updateTime": 0, "totalInitialMargin": text(a.bound()), "totalMaintMargin": text(a.bound() / 2), "totalWalletBalance": text(a.cash), "totalUnrealizedProfit": text(a.equity() - a.cash), "totalMarginBalance": text(a.equity()),
                 "totalPositionInitialMargin": text(a.bound()), "totalOpenOrderInitialMargin": "0.0", "totalCrossWalletBalance": text(a.cash), "totalCrossUnPnl": text(a.equity() - a.cash), "availableBalance": text(free), "maxWithdrawAmount": text(free),
-                "assets": [{"asset": "USDT", "walletBalance": text(a.cash), "unrealizedProfit": text(a.equity() - a.cash), "marginBalance": text(a.equity()), "availableBalance": text(free), "maxWithdrawAmount": text(free), "crossWalletBalance": text(a.cash)}], "positions": rows}
+                "assets": ex.ByNumber([{"asset": "USDT", "walletBalance": text(a.cash), "unrealizedProfit": text(a.equity() - a.cash), "marginBalance": text(a.equity()), "availableBalance": text(free), "maxWithdrawAmount": text(free), "crossWalletBalance": text(a.cash)}]), "positions": rows}
 
     def leverage(self, symbol=None, leverage=20, **more):
         self.futures()

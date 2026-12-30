@@ -79,7 +79,7 @@ sys.dont_write_bytecode = True
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, compat, databases, exchange, futu_names, fxcm_names, gate_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, iq_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, setting_classes, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
+from quantrolean_shims import addresses, alpaca_names, asked, binance_names, bybit_names, calendars, ccxt_names, chats, coin_names, coinbase_names, commands, compat, databases, exchange, futu_names, fxcm_names, gate_names, hidden_states, hyperliquid_names, ib_names, india_names, indicator_packages, iq_names, lacking, linux, locks, machine, metaapi_names, oanda_names, okx_names, outside, ports, present, quiet, rating_names, robin_names, run_mt5_python as host, setting_classes, surroundings, shoonya_names, simclock, terminal5, upbit_names, venue_names, webprogs, xt_names  # noqa: E402
 from quantrolean_shims.bars import default_folder  # noqa: E402
 from quantrolean_shims.fills import round_trips  # noqa: E402
 from quantrolean_shims import runner_common  # noqa: E402
@@ -148,10 +148,16 @@ QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_
 FERNET = "ZGVtbw" + "A" * 37 + "="      # 32 bytes, as cryptography's Fernet wants its key
 
 
+KEPT_OUT = r"block_?list|black_?list|exclu|ignored?_|deny|banned"        # SYMBOL_BLOCKLIST, EXCLUDED_COINS: the markets of the run are not among them
+HOW_MANY = r"max|min|num|.*_(?:max|min|num|count|limit)(?:_|$)|.*(?:count|limit)$"        # MAX_SYMBOLS, UNIVERSE_MAX_SYMBOLS: a number
+
+
 def words(usual) -> tuple:
     """[USUAL-NAMES] as host.KNOWN"""
+    named = rf"^(?!.*(?:{KEPT_OUT}))(?!{HOW_MANY}).*"
     market, markets, frame, amount = usual[:4]
-    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"fernet|encrypt\w*_?key|cipher_?key", FERNET), (r"client_?(id|code)|app_?id|pin$|totp", "1000000001"), (r"symbols|pairs|tickers|watchlist|coins", markets), (r"symbol|pair|instrument|ticker|market$|stock|coin", market),
+    return ((r"(database|db|sql\w*)_?(url|uri|dsn)", "sqlite:///demo.db"), (r"fernet|encrypt\w*_?key|cipher_?key", FERNET), (r"client_?(id|code)|app_?id|pin$|totp", "1000000001"), (named + r"(?:symbols|pairs|tickers|watchlist|coins)", markets), (named + r"(?:symbol|pair|instrument|ticker|market$|stock|coin)", market),
+            (KEPT_OUT, ""), (rf"^(?=.*(?:symbol|pair|instrument|ticker|market|stock|coin))(?={HOW_MANY})", "5"),
             (r"_(ms|millis\w*)$", "60000"), (r"_(s|secs?|seconds)$", "60"), (r"_(mins?|minutes)$", "15"), (r"_hours?$", "4"), (r"_days?$", "5"), (r"(pct|percent\w*)$", "1"),
             (r"time_?frame|interval|\btf\b", frame), (r"leverage", "5"), (r"risk", "1.0"), (r"lot|volume|amount|quantity|qty|size", amount), (r"dry_?run|paper|test_?net|sandbox|simulat", "false"), (r"live|enable", "true"),
             (r"exchange", "NSE" if usual.zone == "Asia/Kolkata" else "binance"), (r"address|wallet|vault", hyperliquid_names.ME), (r"base_?url|endpoint|host", "https://paper-api.alpaca.markets"), (r"port\b", "7497"), (r"e_?mail", "trader@example.com"), (r"login|account|user", "12345678"), (r"pass|pwd", "demo"),
@@ -226,6 +232,12 @@ class Word(str):
 
     def get(self, key, default=None):
         return Asked().get(key, default)
+
+    def items(self):       # deep_extend(settings, config[id]), Client(**config["binance"]): a group that says nothing
+        return {}.items()
+
+    def keys(self):
+        return {}.keys()
 
 
 def _reckon(name):
@@ -570,7 +582,8 @@ class Run(host.Run):
         super().__init__()
 
     def settings(self, file, modules) -> list:
-        given = super().settings(file, modules)
+        given = [(name, body.replace(b"\0", b"") if name.endswith("env") and body[:2] != b"\xff\xfe" else body, places)       # echo KEY=... >> .env of PowerShell
+                 for name, body, places in super().settings(file, modules)]
         there = {os.path.basename(p) for p, _, _ in given}
         texts = [Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")] + list(repo_sources(modules))
         if any("create_async_engine" in t for t in texts):      # its driver has to be one that waits
@@ -624,6 +637,9 @@ class Run(host.Run):
         seldom(sys.stdout, "flush")
         sys.stdout.fileno = lambda: self.nowhere       # a log that opens the console by its number
         lacking.watch(self.texts)
+        named = surroundings.lay_unnamed(text)
+        if named:
+            self.out["unnamed"] = named
         while True:
             before = len(lacking.given)
             try:

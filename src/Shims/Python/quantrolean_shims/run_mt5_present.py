@@ -24,7 +24,8 @@ Without it Timestamp.now(), "today" and a bare "09:15" are of the day the run is
 hours of its session gets none of them. The clock is laid first, pandas' present right behind it.
 
 A program's database (databases.py) and its class of settings (setting_classes.py) are there before it starts; one that
-waits for a command line gets the command that trades (commands.py [SUBCOMMANDS], [COMMAND-LINE])."""
+waits for a command line gets the command that trades (commands.py [SUBCOMMANDS], [COMMAND-LINE]). A name its author struck out with his keys,
+or an import that is missing in the file, is there (surroundings.py [KEYS-TAKEN-OUT], [FORGOTTEN-IMPORTS])."""
 import os
 import re
 import runpy
@@ -35,7 +36,7 @@ import pandas as pd  # noqa: F401 - before the clock (simclock.install)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from quantrolean_shims import commands, compat, databases, linux, present, setting_classes, simclock, webprogs  # noqa: E402
+from quantrolean_shims import commands, compat, databases, linux, present, setting_classes, simclock, surroundings, webprogs  # noqa: E402
 
 lay, serve = simclock.install, webprogs.install
 CLICKS = [False]
@@ -47,8 +48,10 @@ def install(clock) -> None:
     linux.signals()
     known = webprogs.ASKED[0]
     commands.install(known, sys.modules["__main__"].SWITCHES, CLICKS[0])
+    text = Path(sys.argv[0]).read_text(encoding="utf-8-sig", errors="replace")
     if len(sys.argv) == 1:
-        sys.argv += commands.line_of(Path(sys.argv[0]).read_text(encoding="utf-8-sig", errors="replace"), known)
+        sys.argv += commands.line_of(text, known)
+    surroundings.lay_unnamed(text)
 
 
 def with_texts(text: str) -> None:

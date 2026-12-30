@@ -705,8 +705,30 @@ while (true) {
   await new Promise(done => setTimeout(done, 60000));
 }
 """
+STRANGE = """const WebSocket = require('ws'), fs = require('fs'), os = require('os'), express = require('express'), bun = require('bun');
+const wrong = [], ok = (x, what) => { if (!x) wrong.push(what); }, app = express();
+app.ws('/live', () => {});
+(async () => {
+  let said = '';
+  try { const s = new WebSocket('wss://nobody.example/feed'); s.on('error', e => { said += 'error'; }); s.on('close', () => { said += 'close'; }); } catch (e) { wrong.push('socket ' + e.message); }
+  try { const r = await fetch('https://nobody.example/price'); ok(!r.ok, 'an answer from nobody'); } catch (e) { ok(!/callable/.test(e.message), 'fetch ' + e.message); }
+  await new Promise(done => setTimeout(done, 5000));
+  ok(said.startsWith('error'), 'the socket says ' + said);
+  const settings = JSON.parse(fs.readFileSync('./config/realtrading.json', 'utf8'));
+  ok(settings.symbol && String(fs.readFileSync('../../cert/cert.pem')) === 'demo', 'settings');
+  let lost = ''; try { fs.readFileSync('./data/trade.json'); } catch (e) { lost = e.code; }
+  ok(lost === 'ENOENT', 'a file that is not there');
+  ok(process.env.SYMBOL_BLOCKLIST === '' && +(process.env.MAX_SYMBOLS) === 5 && /BTC/.test(process.env.TRADE_SYMBOLS), 'the markets it names');
+  Bun.env.SIDE = 'long'; Deno.env.set('SIZE', 2);
+  ok(process.env.SIDE === 'long' && Deno.env.get('SIZE') === '2' && bun.env === process.env && os.getPriority() === 0, 'environment');
+  await Bun.write('state.json', '{"n": 3}');
+  ok((await Bun.file('state.json').json()).n === 3 && Deno.readTextFileSync('state.json').length === 8 && !(await Bun.file('none').exists()), 'files');
+  const before = Date.now(); await Bun.sleep(2000); ok(Date.now() - before >= 2000, 'sleep');
+  console.log(wrong.length ? wrong.join('; ') : 'fine');
+})();
+"""
 NOTHING = "module.exports = class Bot { trade() { return this.exchange.createOrder('BTC/USDT', 'market', 'buy', 1); } };\n"
-PROGRAMS = {"ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
+PROGRAMS = {"strange places": STRANGE, "ccxt": CCXT, "ccxt.pro": CCXT_PRO, "node-binance-api": NODE_BINANCE, "binance-api-node": API_NODE, "@binance/connector": CONNECTOR, "binance": SIEBLY, "bybit-api": BYBIT, "alpaca": ALPACA, "a signed address": SIGNED,
             "ws": SOCKET, "Hyperliquid's address": HYPERLIQUID, "kiteconnect": KITE, "one look": ONE_LOOK, "gdax": GDAX, "metaapi": METAAPI, "indicators": INDICATORS, "okx-api": OKX_API, "bitget-api": BITGET_API, "a page": PAGE, "a chat": CHAT, "a question for news": NEWS, "other packages": OTHERS, "a repository": REPOSITORY, "databases": DATABASES, "a position in a database": KEPT, "services": NEST, "walls": WALLS, "nothing": NOTHING}
 ENDING = {"ccxt.pro": ".mjs", "metaapi": ".mjs", "indicators": ".mjs", "binance": ".ts"}
 
@@ -762,6 +784,9 @@ def main():
             continue
         if name == "databases":
             check("what a program may ask of its databases", re.search(r"^0 faults of [4-9][0-9]$", got[name]["said"].strip().splitlines()[-1]) is not None if got[name]["said"].strip() else False, told)
+            continue
+        if name == "strange places":
+            check("nobody's address, settings in a folder, Bun and Deno", got[name]["said"].strip() == "fine" and not got[name].get("odd_calls"), told)
             continue
         if name == "other packages":
             check("a wallet, a stream, Yahoo's days", got[name]["said"].strip() == "fine" and r.get("trades") == 1, told)

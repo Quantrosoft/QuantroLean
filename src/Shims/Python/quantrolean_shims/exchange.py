@@ -249,6 +249,14 @@ class Position:
         self.market, self.bucket, self.name, self.quantity, self.average, self.since = market, bucket, name, 0.0, 0.0, 0.0
 
 
+class ByNumber(list):
+    """[BY-NUMBER] the assets of a futures account: the exchange lists a dozen coins, this account holds one kind of money, and
+    account["assets"][6] is the author's number of it"""
+
+    def __getitem__(self, i):
+        return super().__getitem__(-1 if isinstance(i, int) and i >= len(self) else i)
+
+
 class Account:
     """the markets, the money, the orders; `cash`: what it starts with, `spot`: it sells only what it holds, `leverage`: otherwise; `unit`: what
     a dollar is in the program's money; `make`: the class of its markets; `zone`: where its days are counted"""

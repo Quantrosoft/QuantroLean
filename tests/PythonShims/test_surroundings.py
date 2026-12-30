@@ -28,6 +28,7 @@ import json
 import os
 import sys
 import tempfile
+import typing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -99,6 +100,11 @@ def names():
     assert unbound("try: pass\nexcept E as e: e\nfor i in range(3): i\nwith a as b: b\n[j for j in ()]") == {"E", "a"}
     assert surroundings.forgotten("time.time(); datetime.now(); ta.sma()", "backtrader") == {}
     assert surroundings.forgotten("def broken(", "backtrader") == {}
+    left = surroundings.unnamed("import ccxt\ndef make(api_key):\n    return api_key\nx = make(api_key), my_token, os.name, datetime.now(), time\nsecret = 1\nprint(secret, symbol)\n")
+    assert sorted(left) == ["api_key", "datetime", "my_token", "os"] and left["api_key"] == left["my_token"] == "demo" and left["os"] is os, left       # [KEYS-TAKEN-OUT]
+    assert left["datetime"].now and surroundings.unnamed("datetime.datetime.now(); time.sleep(1)")["datetime"].timedelta
+    assert surroundings.lay_unnamed("def f(x: Any) -> Dict: return len(my_secret)") == ["Any", "Dict", "my_secret"] and Any is typing.Any and surroundings.lay_unnamed("print(Any)") == []  # noqa: F821
+    assert surroundings.unnamed("def f():\n    global token\n    token = 1\nf()\nprint(token)") == {}
 
 
 def main():

@@ -26,6 +26,8 @@ page or notebook had above the part that was kept, the window library its charts
 - [FORGOTTEN-IMPORTS] a file that reads `bt`, `np`, `pd`, `plt` ... and binds that name nowhere (no import, no assignment) could only end with
   a NameError: it gets the module everybody means by it. The name is there before the file runs, so what a star import of the file brings
   under that name replaces it. Names with two usual meanings (time, datetime, ta) stay missing.
+- [KEYS-TAKEN-OUT] a live program of an exchange reads `api_key` or `my_token` and binds it nowhere: its author struck out that line before he showed
+  the file. The name says "demo"; `lay_unnamed` lays it, and what [FORGOTTEN-IMPORTS] knows, behind the program among the builtins.
 - [NO-WINDOWS] matplotlib.use("Qt5Agg") changes nothing: charts are drawn nowhere here."""
 from __future__ import annotations
 
@@ -34,7 +36,9 @@ import builtins
 import importlib
 import os
 import re
+import symtable
 import sys
+import warnings
 
 ACCOUNT_KEY = re.compile(r"KEY|SECRET|TOKEN|PASS|LOGIN|ACCOUNT|USER|URL|HOST|PORT$|CLIENT|CHAT|WEBHOOK|EMAIL|_ID$", re.I)
 MEANT = {"np": "numpy", "pd": "pandas", "plt": "matplotlib.pyplot", "math": "math", "os": "os", "sys": "sys", "json": "json", "random": "random",
@@ -42,7 +46,12 @@ MEANT = {"np": "numpy", "pd": "pandas", "plt": "matplotlib.pyplot", "math": "mat
 ENGINES = {"backtrader": {"bt": "backtrader", "backtrader": "backtrader"},
            "backtesting": {"Backtest": "backtesting:Backtest", "Strategy": "backtesting:Strategy", "crossover": "backtesting.lib:crossover",
                            "SMA": "backtesting.test:SMA"},
-           "vectorbt": {"vbt": "vectorbt", "vectorbt": "vectorbt"}}
+           "vectorbt": {"vbt": "vectorbt", "vectorbt": "vectorbt"},
+           "exchange": {"time": "time", "re": "re", "logging": "logging", "traceback": "traceback", "requests": "requests", "threading": "threading",
+                        "asyncio": "asyncio", "timedelta": "datetime:timedelta", "Decimal": "decimal:Decimal", "ccxt": "ccxt",
+                        "tradeapi": "alpaca_trade_api", "mt5": "MetaTrader5", "load_dotenv": "dotenv:load_dotenv", "deque": "collections:deque",
+                        "defaultdict": "collections:defaultdict", **{n: "typing:" + n for n in ("Any", "Optional", "List", "Dict", "Tuple", "Union")}}}
+TAKEN_OUT = re.compile(r"(?:\w+_)?(?:api_?key|api_?secret|secret_?key|access_?token|passphrase|secret|token|apikey|password)", re.I)
 
 
 def environment(finder, out: dict) -> None:
@@ -105,6 +114,45 @@ def forgotten(text: str, engine: str) -> dict:
                 continue
             out[name] = getattr(m, attribute) if attribute else m
     return out
+
+
+def nowhere(table) -> set:
+    """the names some function of the module looks for among its globals and nothing in the module binds there: an argument of another function that
+    has the same name does not count"""
+    read, bound, scopes = set(), set(), [table]
+    while scopes:
+        t = scopes.pop()
+        scopes += t.get_children()
+        for x in t.get_symbols():
+            if t is table or x.is_global():
+                (bound if x.is_assigned() or x.is_imported() or x.is_namespace() else read).add(x.get_name())
+    return read - bound
+
+
+def unnamed(text: str) -> dict:
+    """[FORGOTTEN-IMPORTS] and [KEYS-TAKEN-OUT] of a live program: its author struck out the line that held his keys before he showed the file, and
+    the names are still read. An annotation with a forgotten Any or Dict is no error since Python 3.14, which does not look at it. A name a star import
+    brings is found before these: `lay_unnamed` lays them behind the program, among the builtins"""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            names, known = unbound(ast.parse(text)), forgotten(text, "exchange")
+            out = {n: "demo" for n in names | nowhere(symtable.symtable(text, "program", "exec")) if TAKEN_OUT.fullmatch(n)}
+    except (SyntaxError, ValueError, RecursionError):
+        return {}
+    if "datetime" in names:
+        import datetime
+        out["datetime"] = datetime if re.search(r"\bdatetime\.(?:datetime|timedelta|timezone|date)\b", text) else datetime.datetime
+    if not re.search(r"\btime\.\w+\(", text):
+        known.pop("time", None)
+    return out | known
+
+
+def lay_unnamed(text: str) -> list:
+    """`unnamed` behind the program; the names it had to lay"""
+    names = {n: v for n, v in unnamed(text).items() if not hasattr(builtins, n)}
+    vars(builtins).update(names)
+    return sorted(names)
 
 
 def no_windows(text: str) -> None:

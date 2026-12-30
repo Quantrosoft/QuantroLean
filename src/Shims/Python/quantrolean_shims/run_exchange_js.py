@@ -335,19 +335,19 @@ class Run(live.Run):
         url = same(url)
         got = self.wire.ask(method, url, None, body)
         if got is None:
-            self.nowhere(url)
+            self.unanswered(url)
             return None
         status, said = got
         return [status, "" if hasattr(said, "__next__") else re.sub(r"\bNaN\b", "null", (said or b"").decode("utf-8", "replace"))]
 
-    def nowhere(self, url) -> None:
+    def unanswered(self, url) -> None:
         if len(self.lost) < 40:
             self.lost[re.sub(r"[?].*$", "", str(url))[:120]] += 1
 
     def on_open(self, i, url):
         s = binance_names.socket_of(same(str(url)))
         if s is None:
-            self.nowhere(url)
+            self.unanswered(url)
             return None
         self.streams[i], self.stepped[i] = s, None
         return i

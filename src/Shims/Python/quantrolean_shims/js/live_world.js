@@ -171,7 +171,8 @@ function bytes(f) {
   const p = place(f);
   if (kept.has(p)) return kept.get(p);
   if (!has(f)) {
-    if ((SECRET.test(p) || /(^|\/)[\w-]*(settings?|config(uration)?|options|account)[\w-]*\.json$/i.test(p)) && /\.json$/.test(p)) return host.node.buffer.Buffer.from('{"__asked__": true}');
+    if ((SECRET.test(p) || /(^|\/)[\w-]*(settings?|config(uration)?|options|account)[\w-]*\.json$|(^|\/)configs?\/[^/]+\.json$/i.test(p)) && /\.json$/.test(p)) return host.node.buffer.Buffer.from('{"__asked__": true}');
+    if (/\.(pem|crt|cert|cer|key|p12|pfx)$/i.test(p)) return host.node.buffer.Buffer.from('demo');       // the certificate of its page or of a key that opens nothing
     throw failed('ENOENT', f, 'open');
   }
   return host.fs.readFileSync(job.files[inside(p)]);
@@ -257,11 +258,27 @@ Object.assign(world.packs, {
   path: () => path, 'path/posix': () => path, util: () => ({ ...util, inherits: (a, b) => { a.super_ = b; Object.setPrototypeOf(a.prototype, b.prototype); }, promisify: f => f[util.promisify.custom] || ((...a) => new Promise((done, fail) => f(...a, (e, r) => e ? fail(e) : done(r)))), default: util }), 'util/types': () => util.types, events: () => Emitter, 'events/once': () => EventEmitter.once,
   crypto: () => crypto, url: () => ({ ...url, URL: url.URL, URLSearchParams: url.URLSearchParams, fileURLToPath: x => String(x).replace(/^file:\/\//, ''), pathToFileURL: x => new url.URL('file://' + x) }), zlib: () => zlib, querystring: () => querystring, string_decoder: () => string_decoder, assert: () => assert, 'assert/strict': () => assert.strict, buffer: () => buffer,
   stream: () => streams, 'stream/promises': () => streams.promises, async_hooks: () => async_hooks, timers: () => ({ ...T }), 'timers/promises': () => ({ setTimeout: sleep, setImmediate: v => sleep(0, v), setInterval: async function* (ms, v) { for (;;) { await sleep(ms); yield v; } }, scheduler: { wait: sleep } }), perf_hooks: () => ({ performance, PerformanceObserver: quiet('observer'), monitorEventLoopDelay: () => quiet('delay') }),
-  os: () => ({ EOL: '\n', platform: () => 'linux', type: () => 'Linux', hostname: () => 'bot', homedir: () => '/home/bot', tmpdir: () => '/tmp', cpus: () => [{ model: 'cpu', speed: 1, times: {} }], totalmem: () => 8e9, freemem: () => 4e9, loadavg: () => [0, 0, 0], uptime: () => 1e5, networkInterfaces: () => ({}), userInfo: () => ({ username: 'bot', homedir: '/home/bot' }), arch: () => 'x64', release: () => '6.0', availableParallelism: () => 1, version: () => '1' }),
+  os: () => ({ EOL: '\n', platform: () => 'linux', type: () => 'Linux', hostname: () => 'bot', homedir: () => '/home/bot', tmpdir: () => '/tmp', cpus: () => [{ model: 'cpu', speed: 1, times: {} }], totalmem: () => 8e9, freemem: () => 4e9, loadavg: () => [0, 0, 0], uptime: () => 1e5, networkInterfaces: () => ({}), userInfo: () => ({ username: 'bot', homedir: '/home/bot' }), arch: () => 'x64', release: () => '6.0', availableParallelism: () => 1, getPriority: () => 0, setPriority() {}, endianness: () => 'LE', machine: () => 'x64', constants: { signals: {}, priority: {} }, version: () => '1' }),
   child_process: () => ({ exec: nothing, spawn: nothing, fork: nothing, execFile: nothing, execSync: () => buffer.Buffer.from(''), spawnSync: () => ({ status: 0, stdout: '', stderr: '' }), execFileSync: () => buffer.Buffer.from('') }), readline: () => readline, 'readline/promises': () => readline.promises, cluster: () => cluster, module: () => ({ createRequire: from => world.requireFrom(from), builtinModules: [] }),
   worker_threads: () => ({ isMainThread: true, parentPort: null, workerData: null, threadId: 0, Worker: class extends EventEmitter { postMessage() {} terminate() { return Promise.resolve(0); } unref() {} }, MessageChannel: globalThis.MessageChannel }), net: () => quiet('net'), tls: () => quiet('tls'), dgram: () => quiet('dgram'), tty: () => ({ isatty: () => false }), vm: () => quiet('vm'), v8: () => quiet('v8'), process: () => process, console: () => console, constants: () => ({}), punycode: () => quiet('punycode'), inspector: () => quiet('inspector'), diagnostics_channel: () => quiet('diagnostics'), 'node:test': () => quiet('test'), repl: () => quiet('repl'),
   dns: () => ({ lookup: (n, o, cb) => { (cb || o)(null, '127.0.0.1', 4); }, resolve: (n, cb) => cb(null, ['127.0.0.1']), promises: { lookup: async () => ({ address: '127.0.0.1', family: 4 }), resolve: async () => ['127.0.0.1'] }, setDefaultResultOrder() {}, setServers() {} }),
 });
+
+// ---- [OTHER-RUNTIMES] Bun and Deno, as far as programs that trade use them. A page behind Bun.serve or Deno.serve is asked for nothing: its one handler answers every path
+const text = f => read(f, 'utf8');
+globalThis.Bun = {
+  env: process.env, argv: process.argv, version: '1.1.0', main: FOLDER, sleep: ms => sleep(ms instanceof Date ? ms - Date.now() : ms), nanoseconds: () => performance.now() * 1e6, randomUUIDv7: () => crypto.randomUUID(), exit: c => process.exit(c),
+  file: f => ({ name: f, get size() { return has(f) ? bytes(f).length : 0; }, exists: async () => has(f), text: async () => text(f), json: async () => parse(text(f)), arrayBuffer: async () => read(f).buffer, bytes: async () => read(f), delete: async () => D.rmSync(f) }),
+  write: async (f, x) => { f = f && f.name || f; write(f, x && typeof x.text === 'function' ? await x.text() : x); return bytes(f).length; },
+  serve: o => { host.serving = true; return { port: o && o.port || 3000, hostname: 'localhost', url: new url.URL('http://localhost:3000'), stop() {}, reload() {}, publish() {}, upgrade: () => false }; },
+  spawn: () => ({ stdout: '', stderr: '', exited: Promise.resolve(0), kill() {} }), spawnSync: () => ({ exitCode: 0, stdout: '', stderr: '' }),
+};
+globalThis.Deno = {
+  env: { get: k => process.env[k], set(k, v) { process.env[k] = String(v); }, delete(k) { delete process.env[k]; }, has: k => process.env[k] !== undefined, toObject: () => ({ ...process.env }) }, args: [], version: { deno: '2.0.0' }, build: { os: 'linux', arch: 'x86_64' },
+  exit: c => process.exit(c), inspect: x => util.inspect(x), cwd: () => FOLDER, readTextFile: async f => text(f), readTextFileSync: text, writeTextFile: async (f, x) => write(f, x), writeTextFileSync: write, stat: async f => stat(f), mkdir: async f => D.mkdirSync(f, { recursive: true }),
+  remove: async f => D.rmSync(f), addSignalListener() {}, removeSignalListener() {}, errors: { NotFound: class NotFound extends Error {} }, test() {}, serve: () => { host.serving = true; return { finished: new Promise(() => {}), shutdown: async () => {}, addr: { port: 8000 } }; },
+};
+world.packs.bun = () => ({ ...globalThis.Bun, default: globalThis.Bun });
 
 // ---- packages by name
 const made = {};

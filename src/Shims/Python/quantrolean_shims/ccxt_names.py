@@ -553,7 +553,7 @@ class Exchange:
                 bound = min(sum(o.quantity for o in a.waiting.values() if o.market is p.market and o.side < 0 and o.group is None and o.status == "new"), p.quantity)
                 free[coin], used[coin], total[coin] = p.quantity - bound, bound, p.quantity
         out = Balance({"info": {"totalWalletBalance": str(a.cash), "totalMarginBalance": str(a.equity()), "availableBalance": str(money), "totalUnrealizedProfit": str(a.equity() - a.cash), "balances": [{"asset": k, "free": str(v), "locked": str(used[k])} for k, v in free.items()],
-                                "assets": [{"asset": "USDT", "walletBalance": str(a.cash), "availableBalance": str(money)}], "positions": [p["info"] for p in self._positions()]},
+                                "assets": ex.ByNumber([{"asset": "USDT", "walletBalance": str(a.cash), "availableBalance": str(money)}]), "positions": [p["info"] for p in self._positions()]},
                        "timestamp": self.milliseconds(), "datetime": iso(self.milliseconds()), "free": Purse(free, money), "used": Purse(used, max(whole - money, 0.0)), "total": Purse(total, whole)})
         for k in total:
             out[k] = {"free": free[k], "used": used[k], "total": total[k]}

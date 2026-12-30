@@ -373,7 +373,10 @@ as above. `js/live.js` is its machine:
   schema.prisma), Drizzle, Sequelize, Firestore and the queues of Bull are small ones of our own. No file and no address is opened, `now()` is the
   simulated time, and what was written is still there when the program is started again.
 - A settings module or a value of the environment that is not in the repository answers a question for a key, a market or an amount with one of ours
-  [ASKED] [ASKED-ENV]; a switch that holds orders back is off [LIVE-SWITCH].
+  [ASKED] [ASKED-ENV]; a switch that holds orders back is off [LIVE-SWITCH]. A list of markets that are kept out is empty, a number of markets is 5.
+- `api_key` or `my_token` that the program reads and binds nowhere was struck out before the file was shown: it says `demo` [KEYS-TAKEN-OUT]; an
+  import it lost the same way is there [FORGOTTEN-IMPORTS] (`unnamed`; programs of MetaTrader's Python package as well).
+- `Bun` and `Deno` are there as far as programs that trade use them (settings, files, sleep, a page that is asked for nothing) [OTHER-RUNTIMES].
 - A program with a page of its own (express, fastify, koa, `http`) opens no port, and one that listens to a chat (Telegram, socket.io) hears nobody: `js/live_web.js`
   makes the requests or gives the commands that start the bot, once each - never one that stops, tests, resets or simulates - and the result lists them with
   their status (`requests`) [WEB-PROGRAMS]. What a request must bring is answered by its name; the page's own login lets it through.

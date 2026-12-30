@@ -2504,6 +2504,8 @@ def main():
     close, up, down = (cash + np.where(pos > 0, pos * t[x], pos * t[y]) for x, y in (("c", "c"), ("h", "l"), ("l", "h")))
     fall = np.max(np.maximum.accumulate(np.maximum(np.maximum(close, up), 0))[:n] - np.minimum(close, down)[:n])
     check("equity drawdown", abs(fall - r["equity_dd"]) < 1.0, f"{fall} {r['equity_dd']}")
+    money = ex.ByNumber([{"asset": "USDT"}])
+    check("the money asset by its number", money[6] is money[0] is money[-1] and len(money) == 1 and list(money) == [{"asset": "USDT"}], str(money))
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
     sys.exit(bool(FAILS))
 

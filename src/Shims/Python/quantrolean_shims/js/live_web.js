@@ -123,7 +123,7 @@ function router(kind) {
   r.use = (...a) => { const p = typeof a[0] === 'string' || a[0] instanceof RegExp || Array.isArray(a[0]) && typeof a[0][0] === 'string' ? a.shift() : ''; for (const x of [].concat(p)) r.rows.push({ m: 'use', path: typeof x === 'string' ? x.replace(/\/$/, '') : 'x', run: flat(a) }); return r; };
   for (const m of ['get', 'post', 'put', 'delete', 'patch', 'all', 'options', 'head', 'del']) r[m] = (p, ...f) => { if (m === 'get' && !f.length) return (r.settings || {})[p]; if (kind === 'koa' && typeof f[0] === 'string') p = f.shift(); r.rows.push({ m, path: p, run: flat(f) }); return r; };
   r.route = p => { const x = {}; for (const m of ['get', 'post', 'put', 'delete', 'patch', 'all']) x[m] = (...f) => { r[m](p, ...f); return x; }; return x; };
-  r.param = () => r; r.routes = r.middleware = () => r; r.allowedMethods = () => pass; r.prefix = p => { for (const x of r.rows) if (typeof x.path === 'string') x.path = p + x.path; return r; };
+  r.ws = r.param = () => r; r.routes = r.middleware = () => r; r.allowedMethods = () => pass; r.prefix = p => { for (const x of r.rows) if (typeof x.path === 'string') x.path = p + x.path; return r; };
   return r;
 }
 function application(kind) {

@@ -406,6 +406,7 @@ pack('sequelize sequelize-typescript', () => { const Op = Object.fromEntries('eq
   class Model { constructor(v) { this.dataValues = {}; Object.assign(this.dataValues, v); } static init(attrs, o = {}) { return setup(this, o.modelName || this.name, attrs); } }
   const kind = n => Object.assign(() => ({ n }), { n }), DataTypes = new Proxy({ NOW: 'now', UUIDV4: 'uuid', UUIDV1: 'uuid' }, { get: (o, k) => k in o || typeof k === 'symbol' ? o[k] : kind(k) });
   class Sequelize { constructor() { this.models = {}; this.dialect = {}; } define(n, attrs) { const M = class extends Model {}; return this.models[n] = setup(M, n, attrs); } async authenticate() {} async sync() { return this; } async close() {} async query() { return [[], {}]; } async transaction(f) { const t = { commit: async () => {}, rollback: async () => {} }; return typeof f === 'function' ? f(t) : t; } model(n) { return this.models[n]; } static fn(...a) { return a; } static col(x) { return x; } static literal(x) { return x; } }
+  for (const n of 'STRING TEXT INTEGER BIGINT SMALLINT FLOAT REAL DOUBLE DECIMAL NUMBER BOOLEAN DATE DATEONLY TIME JSON JSONB BLOB ENUM ARRAY UUID UUIDV4 UUIDV1 VIRTUAL NOW'.split(' ')) Sequelize[n] = DataTypes[n];       // the older way to name them
   return own(Object.assign(Sequelize, { Sequelize, Model, DataTypes, Op })); });
 
 // ---- Bull's queues: one process holds both ends
