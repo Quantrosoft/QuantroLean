@@ -29,7 +29,7 @@ platform's headers, then through pycparser; this file turns the syntax tree into
   (Api.cs, Indicators.cs, Types.cs): a name that is neither the script's nor there is an error with its name.
 - Types: var = double, vars / var* = Ptr<double> (an array and an offset), string / char* / char[] = string, bool and
   the small integers = int. A scalar whose address is taken lives in a one-element Ptr.
-- lite-C evaluates both sides of && and || always: they become & and |.
+- lite-C evaluates both sides of && and || always: they become & and |, but see [BESIDE-THE-ARRAY].
 - Local variables start at 0 and live at the top of the C# method; static and global variables are fields, set before
   the initial run. The script's names carry the prefix u_.
 - for(open_trades) and its relatives become a foreach over a snapshot, loop(...) and of(...) get the number of their
@@ -282,6 +282,18 @@ def in_script(node) -> bool:
 def from_platform(node) -> bool:
     """declared in one of the shim's own headers, not in the script or in a header beside it"""
     return (HERE / "include" / re.split(r"[\\/]+", str(node.coord.file))[-1]).is_file()
+
+
+def only_reads(node) -> bool:
+    """an expression with an array element at a computed place, without a call or an assignment"""
+    seen, todo = False, [node]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, (c_ast.FuncCall, c_ast.Assignment)) or isinstance(x, c_ast.UnaryOp) and x.op in ("++", "--", "p++", "p--"):
+            return False
+        seen = seen or isinstance(x, c_ast.ArrayRef) and not isinstance(x.subscript, c_ast.Constant)
+        todo += [c for _, c in x.children()]
+    return seen
 
 
 class Function:
@@ -651,7 +663,10 @@ class Translator:
     def x_BinaryOp(self, node) -> V:
         op = node.op
         if op in ("&&", "||"):
-            return V(f"{self.operand(node.left)} {op[0]} {self.operand(node.right)}", "bool", False)
+            # [BESIDE-THE-ARRAY] while(k > 0 && Seen[k-1] > x) reads one element beside the array on the platform, which
+            # changes nothing: a right side that only reads elements is read when the left one leaves the answer open
+            sign = op if only_reads(node.right) else op[0]
+            return V(f"{self.operand(node.left)} {sign} {self.operand(node.right)}", "bool", False)
         a, b = self.expr(node.left), self.expr(node.right)
         if op == "-" and a.type == "string" and isinstance(node.left, c_ast.BinaryOp) and node.left.op == "+":
             # Text + n - k points into Text at n - k: a text here has lost what lies before its start
