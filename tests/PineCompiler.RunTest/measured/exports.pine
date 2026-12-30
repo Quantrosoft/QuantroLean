@@ -42,6 +42,22 @@ left += big - big
 check(left == 4, "x += a - b is (x + a) - b")
 check(3.0 + (1e16 - 1e16) == 3, "a sum of constants keeps its grouping")
 
+// A constant expression is computed in full and arrives rounded to 16 decimal places, below 0.001 as it is.
+float unit = bar_index >= 0 ? 1.0 : 0.0
+const float quotient = 2.0 / 15
+check((quotient - 2.0 * unit / 15) * 1e18 < -27, "2.0 / 15 is 0.1333333333333333 when it is constant")
+check((quotient - 0.13333333333333333) * 1e18 == 0, "constants are computed among themselves in full")
+check((1.0 / 15 * 2 - 0.1333333333333333 * unit) * 1e18 == 0, "a chain of constants is rounded once")
+check((1.0 / 7 * unit - 0.1428571428571428 * unit) * 1e18 == 0, "1.0 / 7 is 0.1428571428571428")
+check((1.7e-16 * unit) * 1e18 == 170 and (0.0000000001 / 3 - 0.0000000001 * unit / 3) * 1e30 == 0, "a constant below 0.001 is exact")
+
+// ta.ema keeps the length of its first call, for its start as well.
+var int growing = 1
+growing += 1
+moving = ta.ema(close, growing)
+fixed = ta.ema(close, 2)
+check(na(moving) == na(fixed) and (na(moving) or moving == fixed), "ta.ema with a growing length is that of the first one")
+
 // An na history offset is the current bar.
 int none = na
 check(close[none] == close, "close[na] is close")

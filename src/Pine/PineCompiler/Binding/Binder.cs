@@ -207,6 +207,7 @@ namespace QuantroLean.Pine.Binding
                 Inputs = analysis?.Inputs ?? Array.Empty<PineInput>(),
                 Requests = requests,
                 SortFields = analysis?.SortFields ?? new Dictionary<(CallExpression, BindingTable), UserField>(),
+                Reassigned = analysis?.Reassigned ?? new HashSet<VariableSymbol>(),
             };
         }
 

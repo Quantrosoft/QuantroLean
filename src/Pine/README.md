@@ -206,7 +206,7 @@ every `once` block. The `expression` argument of a `request.*()` call runs in th
 nested in the request's slot. It also builds the inputs manifest: every `input*()` call in source order with a unique
 key (title, else the variable it is assigned to, else `input<N>`), its type, the default, `minval`, `maxval`, `step`,
 `options`, `group`, `inline`, `tooltip` and `confirm`, folded from the constant arguments by `ConstantFolder` (literals,
-operators, `?:`, constants never reassigned, `math.sqrt/abs/pow/max/min`); a default it cannot fold keeps its source
+operators, `?:`, constants never reassigned, `math.pi/phi/rphi/e`, `math.sqrt/abs/pow/max/min`); a default it cannot fold keeps its source
 text (colors made by `color.new()` and dates made by `timestamp()` are evaluated by the generated code).
 
 ### Code generation and Roslyn (`PineCompiler/CodeGen`, in)
@@ -314,7 +314,12 @@ and v6, Loops: "the header's final counter value is na, which prevents iteration
 by 0.1` runs 4 times), a step of 0 or below is a runtime error, an `na` step runs one iteration; an `na` start is
 refused (not measured). A number plus a sum or a difference of series is added from left to right, parentheses or not
 (`x + (a - b)` and `x += a - b` are `(x + a) - b`; `x - (a - b)` and a sum of constants keep their grouping), and an `na`
-history offset is the current bar. This and every rule below or in the sources that names the repository
+history offset is the current bar. A constant float expression is computed in full when the script compiles and embedded
+once with 16 decimal places, below 0.001 exactly (`2.0 / 15` is `0.1333333333333333`, the quotient of two series
+`0.13333333333333333`; `ConstantFolder.Embed`; the limit and the rounding of a tie by PyneSys, PyneCore
+`transformers/const_fold.py`). Two cases differ from TradingView in the last digit: a function of the script called with
+constants only is computed on the bar here, and so are the constant calls the folder does not know (`math.log`,
+`math.exp`, `math.sin` ...). This and every rule below or in the sources that names the repository
 Tealstreet/tealscript-oracle was read off TradingView's chart exports of that repository's scripts (BINANCE:BTCUSDT, 2 and
 1 minutes, October 2026; facts only, neither code nor data of it is in this repository), each rule checked on every bar
 of every script that shows it.
@@ -322,6 +327,7 @@ of every script that shows it.
 The `ta.*` kernels on `na` values, from those exports: `math.sum`, `ta.sma`, `ta.range` and `ta.stoch` answer on an `na`
 bar from the values before it, `ta.wma`, `ta.dev`, `ta.cci` and `ta.cum` are `na` there; `ta.rising` and `ta.falling`
 count steps, and a step to or from an `na` is none; `ta.rci` has a ring whose place an `na` bar leaves as it is.
+`ta.ema` keeps the length of its first call when the script passes one that changes.
 `ta.highest`, `ta.lowest`, `ta.highestbars` and `ta.lowestbars` are computed as TradingView does since December 2026
 (PyneCore `lib/ta.py`, commit e6c5e7644; 4490 of 4490 values of its export are the same bits here): the window is the last
 `length` values that are not `na` which the call site received, of equal extremes the newest counts, and on an `na` bar

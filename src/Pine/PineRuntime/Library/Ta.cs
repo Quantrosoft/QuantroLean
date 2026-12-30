@@ -197,16 +197,23 @@ namespace QuantroLean.Pine.Runtime
         }
     }
 
-    /// <summary>The recursive averages ema and rma, with the commit at bar boundaries.</summary>
+    /// <summary>The recursive averages ema and rma with the length of their first bar, with the commit at bar
+    /// boundaries.</summary>
     internal sealed class Smoother
     {
         private readonly Window _w = new Window();
         private int _bar = int.MinValue;
         private double _prev = double.NaN, _prevC = double.NaN;
         private int _n, _nC;
+        private int _first = int.MinValue, _length;
 
         public double Update(int bar, double x, int length, bool wilder)
         {
+            if (_first == int.MinValue)
+                _first = bar;
+            if (_first == bar)
+                _length = length;
+            length = _length;
             if (bar != _bar)
             {
                 _prevC = _prev;
@@ -259,6 +266,10 @@ namespace QuantroLean.Pine.Runtime
             return cs.Get<R1>().A.Update(C.Bar, source, n) / n;
         }
 
+        /// <summary>ta.ema: the length is that of the first call, also when it changes (measured on TradingView: exports
+        /// 27209eafee77, 2b6a79840852 and 0d9151129271 of Tealstreet/tealscript-oracle, 24626 bars each). The other
+        /// functions with a `simple` length take it over for their averages; PyneSys found the same for the factor of
+        /// ta.supertrend.</summary>
         public static double ta_ema(PineContext C, CallState cs, double source, double length) =>
             cs.Get<S1>().A.Update(C.Bar, source, TaMath.Length(length, "ema"), wilder: false);
 

@@ -210,6 +210,8 @@ namespace QuantroLean.Pine.Binding
         internal RequestFlow.Result? Requests { get; init; }
         /// <summary>The field each sort or binary search of objects compares, by call and the table of its body.</summary>
         internal IReadOnlyDictionary<(CallExpression, BindingTable), UserField> SortFields { get; init; } = new Dictionary<(CallExpression, BindingTable), UserField>();
+        /// <summary>The variables some statement assigns a new value to (`:=`, `+=`, ...).</summary>
+        internal IReadOnlySet<VariableSymbol> Reassigned { get; init; } = new HashSet<VariableSymbol>();
 
         public bool HasErrors => Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
         public bool IsSupported => Diagnostics.All(d => d.Severity != DiagnosticSeverity.Unsupported);

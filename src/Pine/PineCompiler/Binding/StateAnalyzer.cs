@@ -69,7 +69,7 @@ namespace QuantroLean.Pine.Binding
         }
 
         internal sealed record Analysis(StateLayout Global, IReadOnlyList<PineInput> Inputs,
-            IReadOnlyDictionary<(CallExpression, BindingTable), UserField> SortFields,
+            IReadOnlyDictionary<(CallExpression, BindingTable), UserField> SortFields, IReadOnlySet<VariableSymbol> Reassigned,
             IReadOnlyList<(SyntaxNode Node, DiagnosticSeverity Severity, string Message)> Findings);
 
         internal static Analysis Analyze(ScriptNode script, BindingTable globalTable, IReadOnlyList<FunctionInstance> instances)
@@ -81,7 +81,7 @@ namespace QuantroLean.Pine.Binding
                 analyzer.LayoutOf(instance);
             var inputs = analyzer.BuildInputs();
             var fields = analyzer.ResolveSortFields(out var findings);
-            return new Analysis(analyzer._global, inputs, fields, findings);
+            return new Analysis(analyzer._global, inputs, fields, analyzer._reassigned, findings);
         }
 
         // ---------------------------------------------------------------------------------------------------------
@@ -495,7 +495,7 @@ namespace QuantroLean.Pine.Binding
         private object? InputValue(Expression e, BindingTable table, int depth = 0)
         {
             if (ConstantFolder.TryFold(e, table, _globalTable, _reassigned, out var value))
-                return value;
+                return value is double d ? ConstantFolder.Embed(d) : value;
             var info = table[e];
             if (info?.Target is string builtin && e is NameExpression or MemberAccessExpression)
                 return builtin;

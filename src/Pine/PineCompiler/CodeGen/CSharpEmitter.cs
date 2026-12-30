@@ -948,6 +948,11 @@ namespace QuantroLean.Pine.CodeGen
             _lastExpr = e;
             var info = b.Table[e];
             var type = info?.Type ?? PineType.Any;
+            // A variable is read: its declaration has embedded the constant.
+            if (info is { Qualifier: Qualifier.Const, Type.Kind: TypeKind.Float } && e is not NameExpression
+                && ConstantFolder.TryFold(e, b.Table, _script.Global, _script.Reassigned, out var constant)
+                && constant is double number && double.IsFinite(number))
+                return new Code(Number(ConstantFolder.Embed(number)), PineType.Float);
             switch (e)
             {
                 case LiteralExpression l:
@@ -1057,7 +1062,8 @@ namespace QuantroLean.Pine.CodeGen
         {
             if (double.IsPositiveInfinity(value))
                 return "double.PositiveInfinity";
-            return value.ToString("R", CultureInfo.InvariantCulture) + "d";
+            string text = value.ToString("R", CultureInfo.InvariantCulture) + "d";
+            return value < 0 ? "(" + text + ")" : text;
         }
 
         private static string Str(string text) => SymbolDisplay.FormatLiteral(text, quote: true);

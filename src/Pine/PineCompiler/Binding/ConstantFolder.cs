@@ -32,13 +32,51 @@ namespace QuantroLean.Pine.Binding
     /// <summary>
     /// Folds constant expressions to values for the inputs manifest and the history lookbacks: int literals to long,
     /// float literals to double, bool, string, a color literal to its text; unary and binary operators on them; `?:`
-    /// with a constant condition; and a const variable that is never reassigned, through its initializer. What it
-    /// cannot fold exactly (a call such as `timestamp()`, an int division with a remainder, `%` of a negative
-    /// number) it leaves unfolded rather than guess.
+    /// with a constant condition; the constants of `math`; and a const variable that is never reassigned, through its
+    /// initializer. What it cannot fold exactly (a call such as `timestamp()`, an int division with a remainder that
+    /// gives an int, `%` of a negative number) it leaves unfolded rather than guess.
     /// </summary>
     public static class ConstantFolder
     {
         private const int MaxDepth = 32;
+
+        /// <summary>
+        /// The value a constant float has in the running script: TradingView computes a constant expression in full
+        /// when it compiles and writes the result into the script with 16 decimal places, once; below 0.001 it stays
+        /// exact. `2.0 / 15` is 0.1333333333333333 and the same quotient of two inputs 0.13333333333333333. Measured on
+        /// TradingView: exports bcaf8c8a1915, 4905cbfd5045 and 812c72d1d0aa of Tealstreet/tealscript-oracle; the limit
+        /// 0.001 and the tie (decided on the double's exact value, half to even when the digits are exact) by PyneSys
+        /// (PyneCore transformers/const_fold.py).
+        /// </summary>
+        public static double Embed(double value)
+        {
+            double magnitude = Math.Abs(value);
+            if (magnitude == 0)
+                return 0;
+            // From 1 on the 17 digits of a double are at most 16 places.
+            if (magnitude < 1e-3 || magnitude >= 1)
+                return value;
+            string text = magnitude.ToString("R", CultureInfo.InvariantCulture);
+            const int places = 16;
+            if (text.Length - 2 <= places)
+                return value;
+            decimal scaled = decimal.Parse(text, CultureInfo.InvariantCulture) * 1e16m;
+            decimal units = Math.Truncate(scaled), rest = scaled - units;
+            // All digits of a double from 0.001 on are within 70 places.
+            int exact = string.CompareOrdinal(magnitude.ToString("F70", CultureInfo.InvariantCulture), text.PadRight(72, '0'));
+            if (rest > 0.5m || rest == 0.5m && (exact > 0 || exact == 0 && units % 2 != 0))
+                units++;
+            double rounded = double.Parse((units / 1e16m).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            return value < 0 ? -rounded : rounded;
+        }
+
+        private static readonly Dictionary<string, double> s_math = new Dictionary<string, double>(StringComparer.Ordinal)
+        {
+            ["math.pi"] = 3.1415926535897932,
+            ["math.phi"] = 1.6180339887498948,
+            ["math.rphi"] = 0.6180339887498948,
+            ["math.e"] = 2.7182818284590452,
+        };
 
         /// <summary>Folds <paramref name="e"/>; <paramref name="value"/> is null for `na`.</summary>
         public static bool TryFold(Expression e, BindingTable table, BindingTable globalTable, IReadOnlySet<VariableSymbol> reassigned, out object? value) =>
@@ -81,6 +119,9 @@ namespace QuantroLean.Pine.Binding
                         return false;
                     return Fold(declaration.Initializer, symbol.IsGlobal ? globalTable : table, globalTable, reassigned, depth + 1, out value);
                 }
+                case MemberAccessExpression when table[e]?.Target is string builtin && s_math.TryGetValue(builtin, out double constant):
+                    value = constant;
+                    return true;
                 case UnaryExpression u:
                 {
                     if (!Fold(u.Operand, table, globalTable, reassigned, depth + 1, out var operand))
@@ -99,6 +140,13 @@ namespace QuantroLean.Pine.Binding
                     if (!Fold(b.Left, table, globalTable, reassigned, depth + 1, out var left)
                         || !Fold(b.Right, table, globalTable, reassigned, depth + 1, out var right))
                         return false;
+                    // The quotient of two ints is a float in v6.
+                    if (b.Operator == BinaryOperator.Divide && table[b]?.Type.Kind == TypeKind.Float
+                        && left is long dividend && right is long divisor && divisor != 0 && dividend % divisor != 0)
+                    {
+                        value = (double)dividend / divisor;
+                        return true;
+                    }
                     return Binary(b.Operator, left, right, out value);
                 }
                 case ConditionalExpression c:
