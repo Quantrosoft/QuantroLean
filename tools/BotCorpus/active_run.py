@@ -26,6 +26,9 @@ timeout counts the processor time the child's tree used, at most the time on the
 full machine gets a small share of a core, and by the wall clock it was killed with its result unwritten [CPU-LIMIT].
 A tree that uses none for `timeout` seconds (IDLE at most) without being suspended (psutil: "stopped") is killed too; a
 gap between two checks longer than two intervals counts as two intervals (this process itself was held).
+A program that waits for a server which does not answer wakes up again and again and so uses a little: one below a hundredth
+of a core for WAITING seconds on end is killed as well - 11 seconds in two hours kept a whole list waiting for the last of
+its programs [WAITING].
 On timeout the child and every process it started are killed, so no engine outlives its worker.
 Without psutil the timeout counts the time on the wall without such gaps and cannot see a suspended child.
 
@@ -46,6 +49,7 @@ except ImportError:  # the timeout then cannot see suspended children
 
 POLL = 5.0
 IDLE = 600.0
+WAITING, LITTLE = 1800.0, 0.01
 
 
 def _tree(pid: int) -> list:
@@ -135,7 +139,7 @@ def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: flo
     if input is not None:
         popen_kw["stdin"] = subprocess.PIPE
     with subprocess.Popen(cmd, **popen_kw) as proc:
-        active, idle, last, seen, files = 0.0, 0.0, time.monotonic(), {}, {}
+        active, idle, little, last, seen, files = 0.0, 0.0, 0.0, time.monotonic(), {}, {}
         while True:
             try:
                 out, err = proc.communicate(input, timeout=poll)
@@ -146,13 +150,13 @@ def run(cmd, timeout: float, input=None, capture_output: bool = False, poll: flo
                 gap, last = min(now - last, 2 * poll), now
                 used = _used(proc.pid, seen)
                 active += gap if used is None else min(gap, used)
-                if used is None or used > 0:
-                    idle = 0.0
+                if used is None or used >= LITTLE * gap:
+                    idle = little = 0.0
                 elif not _held(proc.pid):
-                    idle += gap
+                    idle, little = 0.0 if used else idle + gap, little + gap
                 over = memory_gb and _reserved_gb(proc.pid) > memory_gb
                 much = write_gb and _written_gb(proc.pid, files) > write_gb
-                if over or much or active > timeout or idle > min(timeout, IDLE):
+                if over or much or active > timeout or idle > min(timeout, IDLE) or little > min(timeout, WAITING):
                     _kill_tree(proc)
                     out, err = proc.communicate()
                     raise (OverMemory if over else OverWritten if much else subprocess.TimeoutExpired)(cmd, timeout, output=out, stderr=err)

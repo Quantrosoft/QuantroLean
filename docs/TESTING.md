@@ -624,7 +624,8 @@ own functions.
 most the time on the wall, not the time its processes wait for a core or are suspended by a load limiter or a debugger, and
 a timed-out bot is killed with every process it started [ACTIVE-TIMEOUT] (`tools/BotCorpus/active_run.py`; psutil sees a
 suspended process as `stopped`); one that uses no processor time for ten minutes (or its timeout, if that is shorter) is
-killed as well. The workers' own `--time-limit` counts processor time too [CPU-LIMIT] (`quantrolean_shims/cputime.py`,
+killed as well, and one that stays below a hundredth of a core for half an hour, as a program does that asks a server which
+is not there again and again [WAITING]. The workers' own `--time-limit` counts processor time too [CPU-LIMIT] (`quantrolean_shims/cputime.py`,
 `js/used.js`, `qljava.Job.used()`; `python tests/PythonShims/test_cputime.py`): by the clock on the wall a full machine cut
 652 of 1472 runs of one platform, each at another day. Check:
 `active_run.run` on a child that is suspended for 20 s with a timeout of 12 s completes; one that never ends stops

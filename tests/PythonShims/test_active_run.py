@@ -56,6 +56,17 @@ def main():
         raise AssertionError("no timeout")
     except subprocess.TimeoutExpired:
         pass
+    # [WAITING] wakes up again and again, a little processor time each: ended; the same share of a core in longer pieces is work and goes on
+    t, wakes = time.time(), "import time" + chr(10) + "for i in range(600): time.sleep(.05); sum(range(300))"
+    active_run.WAITING, active_run.LITTLE = 3.0, 0.2
+    try:
+        active_run.run(PY + [wakes], timeout=60, poll=.5)
+        raise AssertionError("a program that only waits was not ended")
+    except subprocess.TimeoutExpired:
+        assert 3 < time.time() - t < 20, time.time() - t
+    works = "import time" + chr(10) + "for i in range(4):" + chr(10) + " t = time.process_time()" + chr(10) + " while time.process_time() - t < .6: pass" + chr(10) + " time.sleep(1)"
+    assert active_run.run(PY + [works], timeout=60, poll=.5).returncode == 0
+    active_run.WAITING, active_run.LITTLE = 1800.0, 0.01
     # held for longer than its timeout, then let go
     before = {c.pid for c in active_run.psutil.Process().children()}      # the child of the run before may still be listed
     def hold():
