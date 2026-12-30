@@ -38,6 +38,13 @@ namespace QuantroLean.Pine.Runtime
     {
     }
 
+    /// <summary>A <see cref="Series{T}"/> of collections, which keeps a copy of each bar's (see there, [CLOSED-COLLECTIONS]).</summary>
+    internal interface IPineHistory
+    {
+        /// <summary>A bar on which the series was set is over.</summary>
+        void Close();
+    }
+
     /// <summary>A <see cref="Series{T}"/> that can put its entries back (see <see cref="PineStateSnapshot"/>).</summary>
     internal interface IPineSeriesState
     {
@@ -309,7 +316,7 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>Whether a value of a field or element of type <paramref name="t"/> can refer to an object the
         /// script owns (object and interface types are judged by each value's own type).</summary>
-        private static bool MayHoldReferences(Type t) =>
+        internal static bool MayHoldReferences(Type t) =>
             !(t.IsValueType || t.IsSealed) || Classify(t) is not (Kind.Value or Kind.Opaque or Kind.Journaled);
 
         private static FieldInfo[] FieldsOf(Type type) => s_fields.GetOrAdd(type, t =>

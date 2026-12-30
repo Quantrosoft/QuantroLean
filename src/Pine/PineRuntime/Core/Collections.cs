@@ -53,16 +53,28 @@ namespace QuantroLean.Pine.Runtime
         }
     }
 
-    /// <summary>What the history of a variable (<see cref="Series{T}.Get"/>) needs of an array of any type.</summary>
-    internal interface IPineArray
+    /// <summary>What the history of a variable (<see cref="Series{T}"/>, [CLOSED-COLLECTIONS]) needs of an array, a matrix or
+    /// a map of any type.</summary>
+    internal interface IPineCollection
     {
-        /// <summary>Whether the elements or the size changed since the array was made.</summary>
-        bool Changed { get; }
+        /// <summary>The elements it holds, a map's pair as two.</summary>
+        int Size { get; }
 
-        /// <summary>The script got the array with the history operator: from now on a change of it, also through a slice, stops
-        /// the script (measured on TradingView, Tealstreet/tealscript-oracle, "Collection08 historical slice set", v6; a slice
-        /// of its copy can be changed).</summary>
-        void Retrieved();
+        /// <summary>A count its changes raise; 0 where they are not counted.</summary>
+        int Changes { get; }
+
+        /// <summary>The shallow copy a closed bar keeps.</summary>
+        object Closed();
+
+        /// <summary>Whether <paramref name="copy"/>, taken of this collection when <see cref="Changes"/> was
+        /// <paramref name="changes"/>, still shows it as it is.</summary>
+        bool Shows(object copy, int changes);
+
+        /// <summary>A copy that cannot be changed.</summary>
+        bool Fixed { get; }
+
+        /// <summary>Calls <paramref name="visit"/> for every element that may refer to something the script can change.</summary>
+        void VisitElements(Action<object?> visit);
     }
 
     /// <summary>A Pine array: a reference to a resizable list (na = null). The result of array.slice is a view of its
@@ -79,12 +91,27 @@ namespace QuantroLean.Pine.Runtime
     /// source that ends before the range in a v1 to v5 script (the v5 manual describes that error, the v6 table an empty
     /// slice; which one v5 has is not measured), and a slice that inserts or removes elements while its source holds
     /// fewer elements than its range.</summary>
-    public sealed class PineArray<T> : IEnumerable<T>, IPineArray
+    public sealed class PineArray<T> : IEnumerable<T>, IPineCollection
     {
+        private static readonly bool s_references = PineStateSnapshot.MayHoldReferences(typeof(T));
+
+        /// <summary>The state of a closed bar, which the script gets with the history operator: a change of it, also through a
+        /// slice, stops the script (measured on TradingView, Tealstreet/tealscript-oracle, "Collection08 historical slice set",
+        /// v6; a slice of its copy can be changed).</summary>
         private bool _historical;
 
-        bool IPineArray.Changed => Writes > 0 || _source is not null;
-        void IPineArray.Retrieved() => _historical = true;
+        int IPineCollection.Size => Items.Count;
+        int IPineCollection.Changes => Writes;
+        bool IPineCollection.Fixed => _historical;
+        object IPineCollection.Closed() => new PineArray<T>(Items) { _historical = true };
+        bool IPineCollection.Shows(object copy, int changes) => Items is not null && Writes == changes;
+
+        void IPineCollection.VisitElements(Action<object?> visit)
+        {
+            if (s_references)
+                foreach (var item in _items)
+                    visit(item);
+        }
 
         private readonly List<T> _items;
         private PineArray<T>? _source;
@@ -207,15 +234,60 @@ namespace QuantroLean.Pine.Runtime
     }
 
     /// <summary>A Pine map: keys in insertion order (na = null).</summary>
-    public sealed class PineMap<TKey, TValue> where TKey : notnull
+    public sealed class PineMap<TKey, TValue> : IPineCollection where TKey : notnull
     {
         public readonly OrderedDictionary<TKey, TValue> Items = new OrderedDictionary<TKey, TValue>();
         public int Count => Items.Count;
+
+        int IPineCollection.Size => 2 * Items.Count;
+        int IPineCollection.Changes => 0;
+        bool IPineCollection.Fixed => false;
+        void IPineCollection.VisitElements(Action<object?> visit) => visit(this);
+
+        object IPineCollection.Closed()
+        {
+            var copy = new PineMap<TKey, TValue>();
+            foreach (var (key, value) in Items)
+                copy.Items.Add(key, value);
+            return copy;
+        }
+
+        bool IPineCollection.Shows(object copy, int changes)
+        {
+            var items = ((PineMap<TKey, TValue>)copy).Items;
+            if (items.Count != Items.Count)
+                return false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var (a, b) = (items.GetAt(i), Items.GetAt(i));
+                if (!EqualityComparer<TKey>.Default.Equals(a.Key, b.Key) || !EqualityComparer<TValue>.Default.Equals(a.Value, b.Value))
+                    return false;
+            }
+            return true;
+        }
     }
 
     /// <summary>A Pine matrix: rows x columns (na = null).</summary>
-    public sealed class PineMatrix<T>
+    public sealed class PineMatrix<T> : IPineCollection
     {
+        int IPineCollection.Size => Rows.Count * Columns;
+        int IPineCollection.Changes => 0;
+        bool IPineCollection.Fixed => false;
+        void IPineCollection.VisitElements(Action<object?> visit) => visit(this);
+        object IPineCollection.Closed() => Copy();
+
+        bool IPineCollection.Shows(object copy, int changes)
+        {
+            var other = (PineMatrix<T>)copy;
+            if (other.Columns != Columns || other.Rows.Count != Rows.Count)
+                return false;
+            for (int r = 0; r < Rows.Count; r++)
+                for (int c = 0; c < Columns; c++)
+                    if (!EqualityComparer<T>.Default.Equals(Rows[r][c], other.Rows[r][c]))
+                        return false;
+            return true;
+        }
+
         public readonly List<List<T>> Rows = new List<List<T>>();
         public int Columns;
 

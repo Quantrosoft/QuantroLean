@@ -286,7 +286,7 @@ namespace QuantroLean.Pine.Runtime
     /// specified offset"; export 9d068c73947a of Tealstreet/tealscript-oracle, 24626 bars). The built-ins of `ta` keep
     /// one entry per call.
     /// </summary>
-    public sealed class Series<T> : IPineSeriesState
+    public sealed class Series<T> : IPineSeriesState, IPineHistory
     {
         private static readonly bool s_valueType = typeof(T).IsValueType;
         private readonly bool _held;
@@ -306,6 +306,8 @@ namespace QuantroLean.Pine.Runtime
                 _values[_count - 1] = value;
                 return;
             }
+            if (s_collection)
+                Reopen(bar);
             if (_held && _count > 0)
                 for (int skipped = bar - _bar - 1; skipped > 0; skipped--)
                     Append(_values[_count - 1]);
@@ -345,33 +347,85 @@ namespace QuantroLean.Pine.Runtime
         public T Get(double offset)
         {
             int back = PineHistory.Offset(offset);
-            return s_changes && back > 0 ? Earlier(back) : this[back];
+            return s_collection ? Closed(back) : this[back];
         }
 
-        /// <summary>The value as <see cref="Get"/> finds it, only to be tested for na.</summary>
-        public T Id(double offset) => this[PineHistory.Offset(offset)];
+        // --- [CLOSED-COLLECTIONS] -------------------------------------------------------------------------------------
+        // The history of an array, a matrix or a map is the collection as it was when that bar closed: a shallow copy, whose
+        // elements (objects, drawings) stay shared, also when the variable took it before the bar's last change of it. The
+        // history of an object of a user-defined type and of a drawing is the object itself, with the fields it has now
+        // (PyneSys on TradingView, CAPITALCOM:EURUSD 1D, 2026: PyneCore test_182_collection_series_history; user manual, FAQ,
+        // data structures: "the previous committed states of any array"). So a series of collections puts a copy in the place
+        // of the collection when a bar it was set on closes; a collection that did not change keeps the copy it had.
 
-        /// <summary>The value is a reference to something the script can change: a collection or an object of a type. A drawing
-        /// is not among them: its history gives the drawing itself, as `(line[1]).delete()` uses it.</summary>
-        private static readonly bool s_changes = !typeof(T).IsValueType && typeof(T) != typeof(string) && !typeof(PineDrawing).IsAssignableFrom(typeof(T));
+        /// <summary>The value is an array, a matrix or a map.</summary>
+        private static readonly bool s_collection = typeof(IPineCollection).IsAssignableFrom(typeof(T));
 
-        /// <summary>A collection or an object of an earlier bar. TradingView gives its "previous committed state" (user manual,
-        /// FAQ, data structures). The series holds references, so that state is still there only when the variable got another
-        /// one on the next bar; one it kept (a `var` array) may have changed since and is refused, unless it is an array that
-        /// nothing has ever changed.</summary>
-        private T Earlier(int back)
+        /// <summary>The elements the copies of one series may hold; beyond it the oldest go, and reading one is refused.</summary>
+        private const long MaxKept = 20_000_000;
+
+        private sealed class Copies
         {
-            T value = this[back];
-            if (value is null)
-                return value;
-            var array = value as IPineArray;
-            if (ReferenceEquals(value, this[back - 1]) && array is not { Changed: false })
-                throw new PineNotSupportedException("the earlier state (`x[1]`) of a collection or an object that the variable still held on the next bar (a `var` array, matrix, map or object: TradingView keeps its committed state, this runtime only the current one)");
-            array?.Retrieved();
-            return value;
+            /// <summary>The collection of the newest entry, while the entry itself holds its copy.</summary>
+            public T Live = default!;
+            public bool Closed;
+            /// <summary>The newest copy, what it was taken of, and the count of its changes then.</summary>
+            public object? Last;
+            public IPineCollection? Source;
+            public int Changes;
+            public long Kept;
+            /// <summary>Entries before this one are not known.</summary>
+            public int First;
         }
 
-        public T Current => _count == 0 ? Na<T>.Value : _values[_count - 1];
+        private readonly Copies? _copies = s_collection ? new Copies() : null;
+
+        /// <summary>Before the first set on a new bar: the series asks for the bar's end. A collection that changed on bars the
+        /// code did not run on has no measured history there.</summary>
+        private void Reopen(int bar)
+        {
+            var copies = _copies!;
+            if (_held && _count > 0 && bar - _bar > 1 && copies is { Closed: true, Live: IPineCollection live } && !live.Shows(copies.Last!, copies.Changes))
+                copies.First = _count + (bar - _bar - 1);
+            copies.Closed = false;
+            PineContext.Current?.OpenHistories.Add(this);
+        }
+
+        void IPineHistory.Close()
+        {
+            var copies = _copies!;
+            if (_count == 0 || copies.Closed)
+                return;   // its first set, or the set on this bar, belonged to an execution that was taken back
+            int newest = _count - 1;
+            copies.Live = _values[newest];
+            copies.Closed = true;
+            if (copies.Live is not IPineCollection live)
+                return;
+            if (copies.Last is null || !ReferenceEquals(live, copies.Source) || !live.Shows(copies.Last, copies.Changes))
+            {
+                copies.Last = live.Closed();
+                (copies.Source, copies.Changes) = (live, live.Changes);
+                for (copies.Kept += live.Size; copies.Kept > MaxKept && copies.First < newest; copies.First++)
+                    if (_values[copies.First] is IPineCollection oldest && !ReferenceEquals(oldest, _values[copies.First + 1]))
+                        copies.Kept -= oldest.Size;
+            }
+            _values[newest] = (T)copies.Last;
+        }
+
+        /// <summary>An entry of a series of collections, by its offset.</summary>
+        private T Closed(int back)
+        {
+            if (back == 0)
+                return Current;
+            int at = _count - 1 - back;
+            if (at < 0)
+                return Na<T>.Value;
+            if (at < _copies!.First)
+                throw new PineNotSupportedException($"the array, matrix or map a variable held {back} bars ago (its copies since then hold more than {MaxKept} elements, or it changed on a bar on which the code that sets the variable did not run, which is not measured)");
+            return _values[at];
+        }
+
+        public T Current => _count == 0 ? Na<T>.Value : _copies is { Closed: true } copies ? copies.Live : _values[_count - 1];
 
         // The entries below the count do not change once a later bar has begun (a set on a new bar appends), so the
         // count, the bar and the buffer are what an execution of the bar can change (PineStateSnapshot).
@@ -381,16 +435,26 @@ namespace QuantroLean.Pine.Runtime
             int count = _count, bar = _bar;
             // An object a variable keeps over many bars fills a run of entries; the visitor records it once, so the run
             // is visited by its first entry (a `var` array or object would be visited once per bar of history on every
-            // bar with a fill).
+            // bar with a fill). The copy of an array does not change, only the objects it holds can.
             if (visit is not null)
                 for (int i = 0; i < count; i++)
                     if (s_valueType || i == 0 || !ReferenceEquals(values[i], values[i - 1]))
-                        visit(values[i]);
+                    {
+                        if (values[i] is IPineCollection { Fixed: true } copy)
+                            copy.VisitElements(visit);
+                        else
+                            visit(values[i]);
+                    }
+            var (live, closed) = _copies is null ? (default!, false) : (_copies.Live, _copies.Closed);
+            if (closed)
+                visit?.Invoke(live);
             return () =>
             {
                 _values = values;
                 _count = count;
                 _bar = bar;
+                if (_copies is not null)
+                    (_copies.Live, _copies.Closed) = (live, closed);
             };
         }
 

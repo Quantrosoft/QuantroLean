@@ -1221,22 +1221,18 @@ namespace QuantroLean.Pine.CodeGen
         /// <summary>The calls array.from(na, ...) whose place asks for an array of numbers.</summary>
         private readonly HashSet<CallExpression> _naArrays = new HashSet<CallExpression>();
 
-        /// <summary>The history expression na() is asked about.</summary>
-        private Expression? _onlyId;
-
         private Code History(HistoryExpression h, ExpressionInfo? info, Body b)
         {
             var type = info?.Type ?? PineType.Any;
-            string get = ReferenceEquals(_onlyId, h) ? "Id" : "Get";
             string offset = Num(EmitExpr(h.Offset, b));
             var target = b.Table[h.Target];
             if (h.Target is NameExpression && target?.Target is VariableSymbol symbol)
             {
                 var v = Lookup(symbol, b);
                 if (v?.HistorySeries is not null)
-                    return new Code($"{v.HistorySeries}.{get}({offset})", symbol.Type);
+                    return new Code($"{v.HistorySeries}.Get({offset})", symbol.Type);
                 if (v is not null && v.IsSeries)
-                    return new Code($"{v.Access}.{get}({offset})", symbol.Type);
+                    return new Code($"{v.Access}.Get({offset})", symbol.Type);
                 Unsupported(h, $"the history of '{symbol.Name}'");
                 return new Code("default", type);
             }
@@ -1590,9 +1586,6 @@ namespace QuantroLean.Pine.CodeGen
             string name = f.Name.Replace('.', '_');
             if (_naArrays.Contains(call))
                 type = PineType.ArrayOf(PineType.Float);
-            // na(x[1]) asks only whether there was a value, not for its state on that bar (Series.Earlier).
-            if (f.Name == "na" && args is [var (_, tested)] && tested is HistoryExpression)
-                _onlyId = tested;
             // v4 rsi(x, y): the overload with a float y is a different function (see P.v4_rsi_ratio)
             if (f.Name == "v4.rsi" && f.Parameters[1].Type.Type.Kind == TypeKind.Float)
                 name = "v4_rsi_ratio";

@@ -706,11 +706,14 @@ placeholder of `str.format`, a number format for a collection, a negative array 
 arrays of different sizes, an unknown type of `ta.pivot_point_levels`, a map of more than 50,000 pairs, `bars_back`
 outside -500 to 5000, and a change of an array the script got with the history operator (`a[1]`; a copy can be changed).
 
-The history of a collection or an object: `x[1]` gives the state it had on that bar ("previous committed states", user
-manual, FAQ, data structures). A variable that got another array, matrix, map or object on the next bar (declared without
-`var`, or assigned anew) still has that state; one that kept it (`var a = array.new<float>()`) may have changed it since,
-and reading `a[1]` there is refused, except for an array nothing has ever changed and for `na(a[1])`. A drawing's history
-is the drawing itself, as published scripts use it (`(line[1]).delete()`).
+The history of a collection or an object (measured on TradingView by PyneSys, CAPITALCOM:EURUSD 1D, PyneCore
+`test_182_collection_series_history`; checked by `tests/PineRuntime.GateTest/History.cs`): `x[1]` of an array, a matrix or
+a map is the collection as it was when the previous bar closed, a shallow copy whose elements stay shared, also for an
+alias taken before the bar's last change, a function's result (`f()[1]`) and a function's parameter. The history of an
+object of a user-defined type is the object itself with the fields it has now, that of a drawing the drawing, as published
+scripts use it (`(line[1]).delete()`). An array got from the history cannot be changed (above); whether a matrix or a map
+can is not measured, and here it can. Refused: a state older than the last 20 million elements the copies of one variable
+hold, and the state on a bar on which the code that sets the variable did not run while the collection changed.
 
 ## Verification
 

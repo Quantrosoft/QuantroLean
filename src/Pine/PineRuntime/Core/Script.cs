@@ -267,6 +267,7 @@ namespace QuantroLean.Pine.Runtime
                         c.Strategy?.ProcessBar();
                     perBar(script);
                     script.EndBar();
+                    c.CloseHistories();
                     c.Strategy?.EndBar();
                 }
             }

@@ -58,6 +58,18 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>The context whose bars run on this thread (PineRunner.Execute); null outside a run.</summary>
         [ThreadStatic] internal static PineContext? Current;
+
+        /// <summary>The histories of arrays, matrices and maps that were set on the bar; they take their copies at its
+        /// end.</summary>
+        internal readonly List<IPineHistory> OpenHistories = new List<IPineHistory>();
+
+        internal void CloseHistories()
+        {
+            foreach (var history in OpenHistories)
+                history.Close();
+            OpenHistories.Clear();
+        }
+
         /// <summary>The run's bars besides the chart's (other timeframes, other symbols); null = the chart's only.</summary>
         public PineFeeds? Feeds { get; set; }
         /// <summary>On the chart's context: the feeds the run's requested contexts read.</summary>
