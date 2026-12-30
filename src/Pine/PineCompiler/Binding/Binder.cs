@@ -257,6 +257,7 @@ namespace QuantroLean.Pine.Binding
                 BindStatement(statement, valueUsed: false);
             }
             _version = scriptVersion;
+            CheckOverloads();
             // A function no call reaches is not bound: its body is checked per call, as an instance. TradingView
             // compiled published libraries whose uncalled exported functions pass a float where the reference takes
             // an int (`export oda(float val)` calls `ta.atr(val)`, `export iadx(float len = 21, float smooth = 21)`
@@ -265,6 +266,32 @@ namespace QuantroLean.Pine.Binding
             // later are refused there (measured, helenananaa/pine-compat-runtime, "body-boundary" and "body-contrast" 46), but
             // a call of an unknown `error()`, plot() and a method that does not use its object pass (measured,
             // Tealstreet/tealscript-oracle). Until the rule behind it is known, every uncalled body is taken.
+        }
+
+        /// <summary>A function the script declares more than once reads no global variable but a constant, called or not. TradingView:
+        /// "Cannot use global variable ... in the local scope of overloaded function ..." (measured in v6 on a series float,
+        /// Tealstreet/tealscript-oracle). Published libraries read `var` variables that begin with a literal there; no published
+        /// overload reads an input or a series, which a third of the other functions do. A library's method of the same name does
+        /// not make it an overload.</summary>
+        private void CheckOverloads()
+        {
+            foreach (var overloads in _script.Statements.OfType<FunctionDefinition>().Where(f => f.SourceFile is null).GroupBy(f => f.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
+                foreach (var function in overloads.Select(f => _functions[f.Name].First(u => u.Definition == f)))
+                {
+                    var nodes = SyntaxWalk.Descendants(function.Definition.Body).ToList();
+                    var own = function.Definition.Parameters.Select(p => p.Name).Concat(nodes.SelectMany(n => n switch
+                    {
+                        VariableDeclaration d => d.Names,
+                        ForToExpression f => new List<string> { f.Counter },
+                        ForInExpression f => f.Targets,
+                        _ => new List<string>(),
+                    })).ToHashSet(StringComparer.Ordinal);
+                    var called = nodes.OfType<CallExpression>().Select(c => c.Callee).ToHashSet();
+                    foreach (var name in nodes.OfType<NameExpression>().Where(n => !own.Contains(n.Name) && !called.Contains(n)))
+                        if (_global.Symbols.TryGetValue(name.Name, out var symbol) && symbol.DeclarationOrder <= function.VisibleGlobals
+                            && symbol.Qualifier != Qualifier.Const && symbol.Declaration is not VariableDeclaration { Initializer: LiteralExpression })
+                            Error(name, $"the overloaded function '{function.Name}' cannot use the global variable '{name.Name}'");
+                }
         }
 
         // ---------------------------------------------------------------------------------------------------------

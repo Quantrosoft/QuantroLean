@@ -176,7 +176,8 @@ Rules the corpora forced, each with its evidence in the code comment:
   what `na` does in objects, maps and text, as PyneSys measured on TradingView; `tests/PineRuntime.GateTest/Language.cs`
   checks them.
 - A script TradingView does not compile is refused here too where that was seen there: reserved names (`range`, `text`, `is` ...),
-  a parameter that is assigned, a called or exported method that does not use its object, `x == na`, `na()` of a bool and a
+  a parameter that is assigned, a called or exported method that does not use its object, a function declared more than once that
+  reads a global variable other than a constant, `x == na`, `na()` of a bool and a
   comparison of collections, boxes, tables, polylines and points in v6, `[a, b] = [1, 2]`, a tuple by `?:` or kept by `var`, a
   calculated default value, an object of the script's own type named like a namespace (`label`, `size`), two functions with the
   same parameter types, a collection of ints for one of floats in v6, constants out of their range, arguments of `input()` that

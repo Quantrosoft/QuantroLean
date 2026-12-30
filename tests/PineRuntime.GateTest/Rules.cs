@@ -90,6 +90,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("alertcondition() in a block", 5, "if close > open\n    alertcondition(true, \"a\", \"b\")", "local block"),
             ("strategy.risk.max_position_size() in a function", 6, "f() =>\n    strategy.risk.max_position_size(1)\n    1\nx = f()", "local block"),
             ("an array of an enum kept by varip", 6, "enum E\n    a\nvarip array<E> v = array.new<E>()", "cannot be varip"),
+            ("a series in an overloaded method nobody calls", 6, "s = close * 2\nmethod m(int self) => s\nmethod m(float self) => self\nx = close.m()", "cannot use the global variable 's'"),
+            ("an input in an overloaded function", 5, "n = input.int(2)\nf(int a) => a + n\nf(string a) => 1\nx = f(1)", "cannot use the global variable 'n'"),
             ("bar_index", 3, "x = bar_index", "undeclared identifier 'bar_index'"),
             ("a method", 4, "method f(x) => x\ny = f(1)", "not a keyword"),
         };
@@ -106,6 +108,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("plain defaults", 6, "f(float x = close, int y = -1, color c = color.red, string s = \"\") => x + y\na = f()"),
             ("a type `footprint`", 6, "footprint f = na\nx = na(f)"),
             ("names like namespaces that hold no object", 6, "scale = 2.0\nint size = 1\narray<float> array = array.from(1.5)\nx = scale + size + array.size(array)"),
+            ("a constant in an overloaded function", 6, "N = 2\nvar string S = 'a'\nf(int a) => a + N\nf(string a) => a + S\nplot(f(1))\nx = f('b')"),
             ("an object named v4", 6, Holder + "Holder v4 = Holder.new()\nx = v4.value"),
             ("a parameter named like a namespace", 5, Holder + "f(Holder label) => label.value\nx = f(Holder.new())"),
             ("an array of ints for one of floats", 5, "a = array.new<float>()\na := array.from(1)\nx = array.size(a)"),

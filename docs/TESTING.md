@@ -327,7 +327,7 @@ Last, 33 short scripts that TradingView stops with a runtime error, or that lie 
 the same bar with TradingView's text, or run to the end (`Stops.cs`), 16 on what the history of an array, a matrix, a map and
 an object gives (`History.cs`), 53 on the types of expressions, the choice of an overload, `na` in objects, maps and text,
 loops, comparisons and an `if` with a constant condition (`Language.cs`), 28 on which variables and fields still hold one array after the bar on which they took it
-(`Owners.cs`), 67 on what TradingView does not compile and what it compiles right beside it (`Rules.cs`), 69 on what built-ins do with the values they are given: other texts than those of the constants, undefined points,
+(`Owners.cs`), 70 on what TradingView does not compile and what it compiles right beside it (`Rules.cs`), 69 on what built-ins do with the values they are given: other texts than those of the constants, undefined points,
 sizes of a negative equity, arguments in another order (`Arguments.cs`), 52 on the bars `calc_bars_count` leaves a script and its requests (`CalcBars.cs`), 17 on
 which bars a requested context has and which of them a chart bar reads (`Requests.cs`), and 59
 short strategies on bars of our own that check
@@ -338,7 +338,7 @@ nights the clocks change), and compares two years of hourly bars with a chart of
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 31.12.2026 (exit code 0): 774 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 31.12.2026 (exit code 0): 777 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,
