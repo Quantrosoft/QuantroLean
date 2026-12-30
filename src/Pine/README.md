@@ -243,8 +243,15 @@ run). A C# error is a fault of the generator, never of the script.
 requested symbol and timeframe. They come from the run's feeds (`PineFeeds`: the chart's bars and any further bars the
 host adds, other timeframes of the chart's symbol or other symbols): the feed of that symbol and timeframe, else built
 from the feed of that symbol with the highest lower timeframe that builds it (intraday bars into any longer period whose
-length they divide, daily bars into weeks and months); what no feed serves is refused. `request.security_lower_tf()`
-runs the same child and returns, per chart bar, the values of the requested bars inside it.
+length they divide, daily bars into weeks and months); what no feed serves is refused. The chart's own symbol on an
+intraday timeframe that is a multiple of an intraday chart's is always built from the chart's bars: on TradingView that
+context starts with the chart's first bar, while a day, a week or a month has the symbol's whole history (measured by
+PyneSys, PyneCore tests `t40_security`; checked by `tests/PineRuntime.GateTest/Requests.cs`).
+`request.security_lower_tf()`
+runs the same child and returns, per chart bar, the values of the requested bars inside it; a requested bar that reaches
+over the end of a chart bar (2 minutes on a chart of 5) is refused. `request.earnings()`, `request.dividends()` and
+`request.splits()` of the chart's own symbol are `na` where its type has none (crypto, forex, index, futures, cfd, bond,
+economic; measured), and refused for any other.
 
 What a child computes follows the user manual (Other timeframes and data): the call "duplicates all preceding code that
 determines the assigned value" and "cannot copy any subsequent code following the call" ("Declared variables"; its

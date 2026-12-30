@@ -265,9 +265,19 @@ namespace QuantroLean.Pine.Runtime
             var result = new PineArray<T>();
             var bars = run.Child.Bars;
             long open = C.Bars.Time[C.Bar], close = C.Bars.TimeClose[C.Bar];
-            for (int k = Math.Max(0, PineCalendar.LastAtOrBefore(bars.Time, bars.Count, open - 1) + 1); k < bars.Count && bars.TimeClose[k] <= close; k++)
+            int k = Math.Max(0, PineCalendar.LastAtOrBefore(bars.Time, bars.Count, open - 1) + 1);
+            for (; k < bars.Count && bars.TimeClose[k] <= close; k++)
                 result.Items.Add(run.Value<T>(cs.Id, k, fn));
+            RefuseStraddling(bars, k, close, fn);
             return result;
+        }
+
+        /// <summary>Refuses a requested bar of a lower timeframe that opens inside the requesting bar and closes after it (2
+        /// minutes on a chart of 5): which of the two bars TradingView gives it to is not measured.</summary>
+        private static void RefuseStraddling(PineBars bars, int next, long close, string fn)
+        {
+            if (next < bars.Count && bars.Time[next] < close && next + 1 < bars.Count)
+                throw new PineNotSupportedException($"{fn}: a requested bar of a lower timeframe reaches over the end of the requesting bar (which of the two has it is not measured)");
         }
 
         private static int Lookup(PineContext C, PineContext child, int bar, bool ahead)
@@ -277,9 +287,12 @@ namespace QuantroLean.Pine.Runtime
             if (C.Capturing is { LiveBar: >= 0 } unfinished && bar == C.Bar)
                 close = C.Chart.Bars.TimeClose[unfinished.LiveBar];   // [LIVE-REQUESTS] nothing that closes later than the chart bar
             int last = PineCalendar.LastAtOrBefore(b.TimeClose, b.Count, close);
+            bool lower = child.Timeframe.Seconds < C.Timeframe.Seconds;
+            if (lower && close == C.Bars.TimeClose[bar])
+                RefuseStraddling(b, last + 1, close, "request.security");
             if (!ahead)
                 return last;
-            if (child.Timeframe.Seconds < C.Timeframe.Seconds)
+            if (lower)
             {
                 int first = PineCalendar.LastAtOrBefore(b.Time, b.Count, open - 1) + 1;
                 return first < b.Count && first <= last ? first : last;
@@ -383,14 +396,22 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>The bars of the target: a feed of its symbol and timeframe, else built from the feed of its
-        /// symbol with the highest lower timeframe that builds it (the chart's bars count as a feed).</summary>
+        /// symbol with the highest lower timeframe that builds it (the chart's bars count as a feed). An intraday timeframe
+        /// that is a multiple of an intraday chart's is always built from the chart's bars, whatever feeds there are:
+        /// TradingView's context starts with the chart's first bar (PyneCore tests t40_security, measured: "120" on
+        /// BINANCE:BTCUSDT 30 minutes opens at bar_index 0 on the chart's first bar), while a day, a week or a month has the
+        /// symbol's whole history.</summary>
         private static PineBars Source(PineContext C, RequestTarget target, string fn)
         {
             var chart = C.Chart;
             var candidates = new List<PineFeeds.Feed>();
+            bool folds = false;
             if (target.Symbol.TickerId == chart.Symbol.TickerId)
+            {
                 candidates.Add(new PineFeeds.Feed { Symbol = chart.Symbol, Timeframe = chart.Timeframe, Bars = chart.WholeChart });
-            if (C.Feeds is { } feeds)
+                folds = chart.Timeframe.IsIntraday && target.Timeframe.IsIntraday && PineFeeds.Builds(chart.Timeframe, target.Timeframe);
+            }
+            if (!folds && C.Feeds is { } feeds)
                 foreach (var f in feeds.All)
                     if (f.Symbol.TickerId == target.Symbol.TickerId)
                         candidates.Add(f);
@@ -529,13 +550,19 @@ namespace QuantroLean.Pine.Runtime
             || (symbol.Prefix.Length == 0 && sym.EndsWith(":" + symbol.Ticker, StringComparison.Ordinal));
 
         // The other request.* functions need data a run of exported chart bars does not have (TradingView fills
-        // them from its own fundamental, corporate-action and economic databases).
+        // them from its own fundamental, corporate-action and economic databases). Earnings, dividends and splits of the
+        // chart's own symbol are na where the symbol's type has none (measured by PyneSys, PyneCore tests t40_security 025).
+        private static double CorporateActions(PineContext C, string ticker, string fn)
+        {
+            bool own = ReferenceEquals(Resolve(C, ParseTickerId(ticker ?? "").Item1), C.Chart.Symbol);
+            return own && C.Chart.Symbol.Type is "crypto" or "forex" or "index" or "futures" or "cfd" or "bond" or "economic" ? double.NaN : NoData(fn);
+        }
         public static double request_dividends(PineContext C, string ticker, string field = "gross", string gaps = "gaps_on",
-            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) => NoData("request.dividends");
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) => CorporateActions(C, ticker, "request.dividends");
         public static double request_earnings(PineContext C, string ticker, string field = "actual", string gaps = "gaps_on",
-            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) => NoData("request.earnings");
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false, string currency = null!) => CorporateActions(C, ticker, "request.earnings");
         public static double request_splits(PineContext C, string ticker, string field, string gaps = "gaps_on",
-            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false) => NoData("request.splits");
+            string lookahead = "lookahead_off", bool ignore_invalid_symbol = false) => CorporateActions(C, ticker, "request.splits");
         public static double request_financial(PineContext C, string symbol, string financial_id, string period, string gaps = "gaps_off",
             bool ignore_invalid_symbol = false, string currency = null!) => NoData("request.financial");
         public static double request_economic(PineContext C, string country_code, string field, string gaps = "gaps_off",
