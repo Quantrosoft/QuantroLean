@@ -97,8 +97,9 @@ namespace QuantroLean.ZorroShim
       public string Asset => Z_A.Name;
       /// <summary>The broker's name of the asset in the asset list; without a broker the asset's own name.</summary>
       public string Symbol { get => Z_A.Symbol ?? Z_A.Name; set => Z_A.Symbol = value; }
-      public string AssetPrev, AssetBox, AssetList, AssetStr, History, LogFile, SymbolTrade, SymbolLive, SymbolHist, Curves, PlotText, Command, Loop1, Loop2, AssetGroup, ScriptFolder = "";
+      public string AssetPrev, AssetBox, AssetList, AssetStr, History, LogFile, SymbolTrade, SymbolLive, SymbolHist, Curves, PlotText, Loop1, Loop2, AssetGroup, ScriptFolder = "";
       public Ptr<double> Var = new Ptr<double>(16);
+      public readonly Ptr<int> Command = new Ptr<int>(4);   // the numbers of the command line (-i), none here
       public Ptr<double> AssetVar => Z_A.AssetVar;
       private readonly Dictionary<(string, string), Ptr<double>> Z_AlgoVars = new Dictionary<(string, string), Ptr<double>>();
       public Ptr<double> AlgoVar { get { var k = (Z_A.Name, Z_Algo); if (!Z_AlgoVars.TryGetValue(k, out var v)) Z_AlgoVars[k] = v = new Ptr<double>(16); return v; } }
