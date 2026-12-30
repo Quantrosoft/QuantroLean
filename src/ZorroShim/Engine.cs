@@ -303,6 +303,7 @@ namespace QuantroLean.ZorroShim
          {
             if (Z_Surplus < 0) Z_Surplus = Math.Max(0, Z_I - LookBack);
             Bar = Z_I - Z_Surplus;
+            if (endUtc.Date != Z_LastDay) { Z_LastDay = endUtc.Date; Day++; }
          }
          foreach (var a in Z_Assets.Values)
          {

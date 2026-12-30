@@ -41,7 +41,7 @@ namespace QuantroLean.ZorroShim
       public const long ACCUMULATE = 1L << 24, HEDGING = 1L << 25, SKIP1 = 1L << 26, SKIP2 = 1L << 27, SKIP3 = 1L << 28, ALLCYCLES = 1L << 29, PLOTSTATS = 1L << 30, STEPWISE = 1L << 31;
       public const long LOGMSG = 1L << 32, NOLOCK = 1L << 33, BALANCED = 1L << 34, FIRSTRUN = 1L << 35, COMMONSTART = 1L << 36, NOFLAT = 1L << 37, LEANER = 1L << 38, PLOTLONG = 1L << 39;
       public const long RECALCULATE = 1L << 40, MONTECARLO = 1L << 41, FACTORSONLY = 1L << 42, NOLOGO = 1L << 43, STOPPED = 1L << 44, INTRABAR = 1L << 45, MARGINCALL = 1L << 46, EXE = 1L << 47, SPONSORED = 1L << 48;
-      public const long CHANGED = 1L << 49, ASKED = 1L << 50, COMMAND = 1L << 51, SELECTED = 1L << 52, OFF = 1L << 62;
+      public const long CHANGED = 1L << 49, ASKED = 1L << 50, COMMAND = 1L << 51, SELECTED = 1L << 52, BALANCE = 1L << 53, OFF = 1L << 62;
       // flags of mode variables (setf, resf, isf)
       public const long ASCENT = 1, BRUTE = 2, GENETIC = 4, PEAK = 8, SHAPE = 16, SETFACTORS = 32, TRADES = 64, PRR = 128;
       public const long BR_FLAT = 1, BR_WEEKEND = 2, BR_LEISURE = 4, BR_SLEEP = 8, BR_NOSHIFT = 16, BR_LOCAL = 32, BR_MARKET = 64, BR_LOGOFF = 128;
@@ -80,6 +80,8 @@ namespace QuantroLean.ZorroShim
       private bool Z_LookBackSet;
       public int LookBack { get => Z_LookBack; set { if (Z_Is(INITRUN)) { Z_LookBack = Math.Max(0, value); Z_LookBackSet = true; } } }
       public int NumBars => Bar + 1;
+      private DateTime Z_LastDay;
+      public int Day;       // the trading days since the lookback period; days without a bar are not counted
       public int FirstBar => 0;
       public int StartBar => LookBack;
       public int BarMode = 2, TradeMode, PlotMode, SaveMode, TrainMode;
@@ -99,6 +101,7 @@ namespace QuantroLean.ZorroShim
       public string Symbol { get => Z_A.Symbol ?? Z_A.Name; set => Z_A.Symbol = value; }
       public string AssetPrev, AssetBox, AssetList, AssetStr, History, LogFile, SymbolTrade, SymbolLive, SymbolHist, Curves, PlotText, Loop1, Loop2, AssetGroup, ScriptFolder = "";
       public Ptr<double> Var = new Ptr<double>(16);
+      public readonly Ptr<int> ColorBars = new Ptr<int>(8);
       public readonly Ptr<int> Command = new Ptr<int>(4);   // the numbers of the command line (-i), none here
       public Ptr<double> AssetVar => Z_A.AssetVar;
       private readonly Dictionary<(string, string), Ptr<double>> Z_AlgoVars = new Dictionary<(string, string), Ptr<double>>();
@@ -110,7 +113,7 @@ namespace QuantroLean.ZorroShim
 
       // plot settings: no effect
       public double PlotScale, PlotBars, PlotWidth, PlotHeight1, PlotHeight2, PlotPeriod, PlotDate, PlotStat, PlotLabels, PlotGroup;
-      public int ColorUp, ColorDn, ColorWin, ColorLoss, ColorEquity, ColorDD, ColorPlot, ColorPanel, ColorTicks, ColorBars, LineWidth;
+      public int ColorUp, ColorDn, ColorWin, ColorLoss, ColorEquity, ColorDD, ColorPlot, ColorPanel, ColorTicks, LineWidth;
 
       // ------------------------------------------------------------------------------------------- asset and trade parameters
       public double PIP { get => Z_A.Pip; set => Z_A.Pip = value; }
@@ -605,6 +608,7 @@ namespace QuantroLean.ZorroShim
       public double nthDay(int year, int month, int dow, int n) { var t = new DateTime(year, month, 1); while (Z_Dow(t) != dow) t = t.AddDays(1); return t.AddDays(7 * (Math.Max(1, n) - 1)).ToOADate(); }
       public string strdate(string format, double offset = 0) => Z_Strftime(format, Z_At(offset));
       public string strdate(string format, int zone, double offset) => Z_Strftime(format, Z_Local(zone, offset));
+      public string datetime() => strdate("%d.%m.%Y %H:%M:%S");
       public double timer() => Bar;
       public int wait(int ms = 0) => 1;
       /// <summary>Bars between the current bar and the one that holds the given local time days ago (0 = this bar).</summary>
