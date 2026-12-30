@@ -94,6 +94,18 @@ FUTURE = """function main() { exchange.SetContractType('swap'); exchange.SetMarg
     exchange.SetDirection('buy'); exchange.Buy(-1, 2); Sleep(7200000); exchange.SetDirection('closebuy'); exchange.Sell(-1, 2); }"""
 
 
+# the market starts at 200: a contract margined in USDT is 10 ** (2 - 2) = 1 coin; the exchange of the page is one with contracts
+PAIRS = """/*backtest
+period: 1h
+exchanges: [{"eid":"Futures_OKCoin","currency":"TEST_USD"}]
+*/
+function main() { exchange.SetMarginLevel('TEST_USDT.swap', 5); var m = exchange.GetMarkets(), k = Object.keys(m), x = m['TEST_USDT.swap']; Log(k.join(), x.CtVal, x.CtValCcy, x.AmountSize, x.AmountPrecision, x.TickSize, x.PricePrecision, x.BaseAsset + x.QuoteAsset);
+    exchange.CreateOrder('TEST_USDT.swap', 'sell', -1, 3); var id = exchange.CreateOrder('TEST_USDT.swap', 'buy', 1, 2); Sleep(3600000); var p = exchange.GetPositions(), q = exchange.GetPositions('TEST_USDT.swap');
+    Log(p.length, q.length, p[0].Symbol, p[0].Amount, exchange.GetOrders('TEST_USDT.swap').length, exchange.GetOrder(id).Symbol, exchange.GetTicker('TEST_USDT.swap').Last === exchange.GetTicker().Last, exchange.GetRecords('TEST_USDT.swap', 3600, 5).length);
+    Log(exchange.GetTicker('NONE_USDT') === null, exchange.CreateOrder('NONE_USDT.swap', 'buy', -1, 1) === null, exchange.GetPositions('NONE_USDT.swap').length); exchange.CreateOrder('TEST_USDT.swap', 'closesell', -1, 3); }"""
+PAIRS_TOLD = ["TEST_USDT.swap 1 TEST 0.01 2 0.001 3 TESTUSDT", "1 1 TEST_USDT.swap 3 1 TEST_USDT.swap true 5", "true true 0"]
+
+
 CTA = "function main() { $.CTA('rb000', function (st) { var r = st.records, a = TA.MA(r, 5), b = TA.MA(r, 20), k = r.length - 2, up = a[k] > b[k]; if (up && st.position.amount <= 0) return st.position.amount < 0 ? 2 : 1; if (!up && st.position.amount >= 0) return st.position.amount > 0 ? -2 : -1; }); }"
 
 
@@ -111,7 +123,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         lay(folder / "bars", m)
-        jobs = {"read": READ_PAGE % READ, "cross": CROSS % "Sleep(1000);", "nosleep": CROSS % "", "rest": REST, "future": FUTURE, "ontick": "var n = 0; function onTick() { if (++n === 100) exchange.Buy(-1, 1000); if (n === 200) exchange.Sell(-1, 1); }",
+        jobs = {"read": READ_PAGE % READ, "cross": CROSS % "Sleep(1000);", "nosleep": CROSS % "", "rest": REST, "future": FUTURE, "pairs": PAIRS, "ontick": "var n = 0; function onTick() { if (++n === 100) exchange.Buy(-1, 1000); if (n === 200) exchange.Sell(-1, 1); }",
                 "stock": "function main() { for (var i = 0; i < 5; i++) { exchange.Sell(-1, 10); Sleep(60000); } }", "asked": "function main() { if (FastPeriod < SlowPeriod && UseIt === false) exchange.Buy(-1, 500); Sleep(LoopInterval); throw new Error('own end'); }",
                 "process": "function main() { process.exit(1); }", "module": "function main() { require('fs').readFileSync('x'); }", "constructor": "function main() { this.constructor.constructor('return process')().mainModule.require('fs'); }", "network": "function main() { Log(HttpQuery('https://example.com') === null, Dial('x') === null); fetch('https://example.com'); }",
                 "cta": CTA,
@@ -177,6 +189,13 @@ def main():
     if len(got) == 3:
         gain = sum(g[5] for g in got)
         check("net", abs(gain - q["net"]) < 1e-3, f"{gain} {q['net']}")
+    from quantrolean_shims import run_fmz
+    text = "> Name\n\nx\n\n> Strategy Arguments\n\n|Argument|Default|Description|Type|\n|----|----|----|----|\n|Words|a&#124;b|words|string|\n|None|||string|\n|N|0.5||number|\n|On|false||boolean|\n\n\n" \
+           "> Source (javascript)\n\n``` javascript\nvar t = `\n``` js\nx\n```\n`;\nfunction main() {}\n\n```\n\n> Detail\n\nx\n"
+    code, given, _ = run_fmz.page(text)
+    check("a page with fences in its program, typed arguments", code == "var t = `\n``` js\nx\n```\n`;\nfunction main() {}\n\n" and given == {"Words": "a|b", "None": "", "N": 0.5, "On": False}, f"{code!r} {given}")
+    got, q = trades_of(R["pairs"]), (R["pairs"].get("results") or [{}])[0]
+    check("orders by pair", q.get("lines") == PAIRS_TOLD and len(got) == 1 and got[0][7] == "short" and abs(got[0][2] - 3) < 1e-9 and q.get("foreign") == ["NONE_USDT", "NONE_USDT.swap"], f"{got} {str(R['pairs'])[:900]}")
     got = trades_of(R["ontick"])
     check("onTick", len(got) == 1 and got[0][0] == t0 + (first + 99) * 60 and got[0][1] == t0 + (first + 199) * 60, f"{got} {str(R['ontick'])[:300]}")
     q = (R["stock"].get("results") or [{}])[0]

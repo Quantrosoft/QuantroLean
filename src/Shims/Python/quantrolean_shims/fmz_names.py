@@ -27,6 +27,9 @@ minute bars (simclock.py).
 later minute trades beyond its price. No costs, no spread: Buy and Sell of a ticker are one tick apart.
 [CONTRACTS] on a futures exchange SetDirection() decides what Buy and Sell mean; the amount is coins on Futures_Binance and contracts of
 100 USD (BTC) or 10 USD elsewhere.
+[BY-SYMBOL] a function given a pair ("ETH_USDT", "ETH_USDT.swap") answers for that market and leaves the exchange on its own; None for a
+pair that is not here. A program that orders by pair or reads GetMarkets() has contracts margined in USDT there: CtVal coins each, a power
+of ten (0.01 BTC, 0.1 ETH), and the names of its futures end in the contract.
 [WITH-STOCK] a spot account starts with money only; a program that trades nothing gets half of it in the coin and a second run."""
 from __future__ import annotations
 
@@ -123,6 +126,7 @@ class Market:
         self.k, self.sets = 0, {}
         self.pair = next((name[:-len(q)] for q in ("USDT", "USD", "EUR", "JPY", "GBP") if name.endswith(q) and len(name) > len(q)), name) + "_USDT"
         self.tick = max(10.0 ** (math.floor(math.log10(self.c[0])) - 5), 1e-8)
+        self.contract = 10.0 ** (2 - math.floor(math.log10(self.c[0])))
 
     def last(self) -> float:
         return float(self.c[self.k])
@@ -149,7 +153,7 @@ class Exchange:
         self._coins = name in ("Futures_Binance", "Futures_CTP")
         self._period, self._direction, self._contract = sim.period, "buy", "swap" if self._futures else ""
         self._margin, self._limit, self._orders, self._books = 10.0, 500, collections.OrderedDict(), {}
-        self._cash, self._start = MONEY, stock
+        self._cash, self._start, self._linear, self._meant = MONEY, stock, False, ''
         self._use(index)
 
     def __getattribute__(self, name):
@@ -172,8 +176,25 @@ class Exchange:
             self._books[m.name] = {"long": [0.0, 0.0], "short": [0.0, 0.0], "stock": stock}
         self._b = self._books[m.name]
 
-    def _value(self, price: float) -> float:        # units of one contract
-        return 1.0 if self._coins else (100.0 if self._m.name.startswith("BTC") else 10.0) / price
+    def _value(self, price: float, m=None) -> float:        # units of one contract
+        m = m or self._m
+        return 1.0 if self._coins else m.contract if self._linear else (100.0 if m.name.startswith("BTC") else 10.0) / price
+
+    def _code(self, m=None) -> str:
+        return (m or self._m).pair + (f".{self._contract or 'swap'}" if self._futures else "")
+
+    def _at(self, symbol, f):       # [BY-SYMBOL]
+        if not isinstance(symbol, str) or "_" not in symbol:
+            return f()
+        i, before = self._sim.find(symbol.split("_")[0]), (self._m, self._b)
+        if i is None:
+            self._sim.foreign.add(symbol)
+            return f() if symbol.split('_')[0] == self._meant else None
+        self._use(i)
+        try:
+            return f()
+        finally:
+            self._m, self._b = before
 
     # -- the market
     def GetName(self):
@@ -191,27 +212,37 @@ class Exchange:
     def GetQuoteCurrency(self):
         return "USDT"
 
-    def GetTicker(self, *a):
+    def GetTicker(self, symbol=None, *a):
+        return self._at(symbol, self._ticker)
+
+    def _ticker(self):
         m, k = self._m, self._m.k
         p = m.last()
-        return Row(Info=Row(), High=float(m.h[k]), Low=float(m.l[k]), Sell=p + m.tick, Buy=p - m.tick, Last=p, Open=float(m.o[k]), Volume=float(m.v[k]), OpenInterest=0, Time=self._sim.ms(), Symbol=self._m.pair)
+        return Row(Info=Row(), High=float(m.h[k]), Low=float(m.l[k]), Sell=p + m.tick, Buy=p - m.tick, Last=p, Open=float(m.o[k]), Volume=float(m.v[k]), OpenInterest=0, Time=self._sim.ms(), Symbol=self._code())
 
     def GetTickers(self, *a):
-        return [self.GetTicker()]
+        return [self.GetTicker(self._sim.market(i).pair) for i in range(len(self._sim.symbols))]
 
-    def GetDepth(self, *a):
+    def GetDepth(self, symbol=None, *a):
+        return self._at(symbol, self._depth)
+
+    def _depth(self):
         p, d = self._m.last(), self._m.tick
         side = lambda s: [Row(Price=p + s * d * (i + 1), Amount=float(5 + (i * 7) % 11)) for i in range(20)]        # noqa: E731
         return Row(Info=Row(), Asks=side(1), Bids=side(-1), Time=self._sim.ms())
 
-    def GetTrades(self, *a):
+    def GetTrades(self, symbol=None, *a):
+        return self._at(symbol, self._trades)
+
+    def _trades(self):
         m, k = self._m, self._m.k
         up = m.c[k] >= m.o[k]
         way = [float(x) for x in (m.o[k], m.l[k] if up else m.h[k], m.h[k] if up else m.l[k], m.c[k])]
         return [Row(Id=k * 4 + i, Time=int(m.t[k]) * 1000 + i * 15000, Price=p, Amount=float(m.v[k]) / 4 or 1.0, Type=1 if i and p < way[i - 1] else 0) for i, p in enumerate(way)]
 
     def GetRecords(self, *a):
-        a = [x for x in a if not isinstance(x, str)]
+        if a and isinstance(a[0], str):
+            return self._at(a[0], lambda: self.GetRecords(*a[1:]))
         p = int(a[0]) if a and a[0] and a[0] > 0 else self._period
         return self._m.records(max(p, 60), int(a[1]) if len(a) > 1 and a[1] else self._limit)
 
@@ -244,23 +275,29 @@ class Exchange:
         q = self.GetAccount()
         return [Row(Currency="USDT", Amount=q.Balance, FrozenAmount=q.FrozenBalance), Row(Currency=self.GetBaseCurrency(), Amount=q.Stocks, FrozenAmount=q.FrozenStocks)]
 
-    def GetPosition(self, *a):
-        out, p = [], self._m.last()
-        if not self._futures:
-            return None
+    def GetPosition(self, symbol=None, *a):
+        return self._at(symbol, lambda: self._position(self._m, self._b)) if self._futures else None
+
+    def _position(self, m, book) -> list:
+        out, p = [], m.last()
         for kind, number, s in (("long", 0, 1), ("short", 1, -1)):
-            u, px = self._b[kind]
+            u, px = book[kind]
             if u > 1e-12:
-                n = u if self._coins else round(u / self._value(px), 6)
-                out.append(Row(Info=Row(), MarginLevel=self._margin, Amount=n, FrozenAmount=0, CanCover=n, Price=px, Profit=s * u * (p - px), Type=number, ContractType=self._contract, Margin=u * px / self._margin, Symbol=self._m.pair))
+                n = u if self._coins else round(u / self._value(px, m), 6)
+                out.append(Row(Info=Row(), MarginLevel=self._margin, Amount=n, FrozenAmount=0, CanCover=n, Price=px, Profit=s * u * (p - px), Type=number, ContractType=self._contract, Margin=u * px / self._margin, Symbol=self._code(m)))
         return out
 
-    def GetPositions(self, *a):
-        return self.GetPosition() or []
+    def GetPositions(self, symbol=None, *a):       # without a pair: those of every market
+        if not self._futures:
+            return []
+        if symbol:
+            return self.GetPosition(symbol) or []
+        by = {m.name: m for m in self._sim.markets if m}
+        return [p for name, book in self._books.items() for p in self._position(by[name], book)]
 
     # -- the orders
     def _view(self, o):
-        return o and Row(Info=Row(), Id=o.id, Price=o.price, Amount=o.amount, DealAmount=o.dealt, AvgPrice=o.average, Status=o.status, Type=o.type, Offset=o.offset, ContractType=self._contract, Time=o.time, Symbol=self._m.pair)
+        return o and Row(Info=Row(), Id=o.id, Price=o.price, Amount=o.amount, DealAmount=o.dealt, AvgPrice=o.average, Status=o.status, Type=o.type, Offset=o.offset, ContractType=self._contract, Time=o.time, Symbol=self._code(o.m))
 
     def _order(self, x):
         if isinstance(x, dict):
@@ -273,8 +310,8 @@ class Exchange:
     def GetOrder(self, number=None, *a):
         return self._view(self._order(number))
 
-    def GetOrders(self, *a):
-        return [self._view(o) for o in self._sim.resting if o.ex is self]
+    def GetOrders(self, symbol=None, *a):
+        return self._at(symbol, lambda: [self._view(o) for o in self._sim.resting if o.ex is self and (not symbol or o.m is self._m)]) or []
 
     def GetHistoryOrders(self, *a):
         return [self._view(o) for o in list(self._orders.values())[-50:]]
@@ -298,8 +335,8 @@ class Exchange:
     def GetContractType(self):
         return self._contract
 
-    def SetMarginLevel(self, n=10, *a):
-        self._margin = float(n or 10)
+    def SetMarginLevel(self, *a):       # (n) or (pair, n)
+        self._margin = float(a and a[-1] or 10)
         return True
 
     def SetPrecision(self, *a):
@@ -337,7 +374,15 @@ class Exchange:
         return []
 
     def GetMarkets(self):
-        return {}
+        self._linear, out = self._futures, Row()
+        for i in range(len(self._sim.symbols)):
+            m = self._sim.market(i)
+            size = 0.01 if self._futures and not self._coins else 10.0 ** -max(math.floor(math.log10(m.c[0])) - 1, 0)
+            base = m.pair.split("_")[0]
+            out[self._code(m)] = Row(Symbol=m.pair.replace("_", ""), BaseAsset=base, QuoteAsset="USDT", TickSize=m.tick, AmountSize=size, PricePrecision=max(-round(math.log10(m.tick)), 0),
+                                     AmountPrecision=max(-round(math.log10(size)), 0), MinQty=size, MaxQty=1e6, MinNotional=5.0, MaxNotional=1e9,
+                                     CtVal=self._value(1.0, m) if self._futures else 1.0, CtValCcy=base, Info=Row())
+        return out
 
     def GetPeriod(self):
         return self._period
@@ -352,6 +397,7 @@ class Exchange:
         i = self._sim.find(re.split(r"[_/.-]", str(c))[0])
         if i is None:
             self._sim.foreign.add(str(c))
+            self._meant = re.split('[_/.-]', str(c))[0]      # the pair that is not here and for which this market stands
         else:
             self._use(i)
         return True
@@ -372,11 +418,13 @@ class Exchange:
         return self._place(1, price, amount)
 
     def CreateOrder(self, symbol, side, price=-1, amount=None, *a):
-        if isinstance(symbol, str) and "_" in symbol:
-            self.SetCurrency(symbol.split(".")[0])
+        before = self._direction
         if self._futures:
-            self._direction = side
-        return self._place(0 if re.match("buy|closesell", side) else 1, price, amount)
+            self._direction, self._linear = side, True
+        try:
+            return self._at(symbol, lambda: self._place(0 if re.match("buy|closesell", side) else 1, price, amount))
+        finally:
+            self._direction = before
 
     def _place(self, kind: int, price, amount):
         if amount is None:
@@ -461,7 +509,8 @@ class Simulation:
         return self.markets[i]
 
     def find(self, coin: str):
-        return next((i for i, s in enumerate(self.symbols) if s.startswith(coin.upper())), None)
+        coin = {'PAXG': 'XAU', 'XAUT': 'XAU', 'XBT': 'BTC'}.get(coin.upper(), coin.upper())      # the coins that stand for an ounce of gold
+        return next((i for i, s in enumerate(self.symbols) if s.startswith(coin)), None)
 
     def price(self, name: str) -> float:
         return next(m for m in self.markets if m is not None and m.name == name).last()
@@ -710,7 +759,7 @@ def platform(sim: Simulation, talib) -> dict:
                   CoverLong=cover("closebuy", 1, "long"), CoverShort=cover("closesell", 0, "short"), PlotLine=nothing, PlotRecords=nothing, PlotFlag=nothing, PlotHLine=nothing, PlotTitle=nothing, GetCfg=picture)
     names = {"exchange": e[0], "exchanges": e, "TA": ta, "talib": talib, "ext": library, "Sleep": sleep, "_C": again, "_N": cut, "_D": date, "_G": store, "_Cross": cross, "_T": lambda x, *a: x, "_CDelay": nothing,
              "Log": keep, "LogError": keep, "Chart": picture, "KLineChart": picture, "GetCommand": lambda: sim.ask("GetCommand"), "Exchange": lambda *a: e[0], "GetMeta": nothing, "GetLastError": lambda: "", "HttpQuery": nothing, "HttpQuery_Go": lambda *a: Row(wait=lambda *t: (None, True)),
-             "Mail": nothing, "Mail_Go": lambda *a: Row(wait=nothing), "Dial": nothing, "DBExec": nothing, "Unix": lambda: int(clock.now), "UnixNano": lambda: int(clock.now * 1e9), "IsVirtual": lambda: True, "Version": lambda: "3.6",
+             "Mail": nothing, "Mail_Go": lambda *a: Row(wait=nothing), "Dial": nothing, "DBExec": lambda *a: Row(columns=[], values=[]), "Unix": lambda: int(clock.now), "UnixNano": lambda: int(clock.now * 1e9), "IsVirtual": lambda: True, "Version": lambda: "3.6",
              "GetOS": lambda: "linux", "GetPid": lambda: "1", "UUID": lambda: "00000000-0000-4000-8000-000000000001", "MD5": lambda *a: "", "Encode": lambda *a: "", "HMAC": lambda *a: "", "null": None, "true": True, "false": False}
     names |= {"time": time, "json": json, "math": math, "random": random, "datetime": datetime, "re": re, "types": types, "np": np}       # what programs use without an import of their own
     names |= {"xrange": range, "unicode": str, "basestring": str, "long": int, "raw_input": lambda *a: "", "reduce": functools.reduce, "unichr": chr}

@@ -31,6 +31,9 @@
 // rests until a later minute trades beyond its price. No costs, no spread: Buy and Sell of a ticker are one tick apart.
 // [CONTRACTS] on a futures exchange SetDirection() decides what Buy and Sell mean; the amount is coins on Futures_Binance and
 // contracts of 100 USD (BTC) or 10 USD elsewhere.
+// [BY-SYMBOL] a function given a pair ("ETH_USDT", "ETH_USDT.swap") answers for that market and leaves the exchange on its own; null for
+// a pair that is not here. A program that orders by pair or reads GetMarkets() has contracts margined in USDT there: CtVal coins each, a
+// power of ten (0.01 BTC, 0.1 ETH), and the names of its futures end in the contract.
 // [WITH-STOCK] a spot account starts with money only; a program that trades nothing gets half of it in the coin and a second run.
 
 const fs = require('fs');
@@ -44,7 +47,7 @@ const flat = x => Array.from(x, v => Number.isNaN(v) ? null : v);
 
 // -- the clock and the minutes of a market
 class Market {
-  constructor(bars) { Object.assign(this, { symbol: bars.market, t: bars.time, o: bars.open, h: bars.high, l: bars.low, c: bars.close, v: bars.volume, k: 0, sets: {} }); this.tick = Math.max(10 ** (Math.floor(Math.log10(this.c[0])) - 5), 1e-8); }
+  constructor(bars) { Object.assign(this, { symbol: bars.market, t: bars.time, o: bars.open, h: bars.high, l: bars.low, c: bars.close, v: bars.volume, k: 0, sets: {} }); this.contract = 10 ** (2 - Math.floor(Math.log10(this.c[0]))); this.tick = Math.max(10 ** (Math.floor(Math.log10(this.c[0])) - 5), 1e-8); }
   last() { return this.c[this.k]; }
   set(period) {      // the bars of a period: finished ones as objects, the running one from its minutes
     if (this.sets[period]) return this.sets[period];
@@ -67,6 +70,8 @@ class Market {
   }
 }
 
+const pair = symbol => symbol.replace(/(USD|USDT|EUR|JPY|GBP)$/, '_USDT').replace(/^([^_]+)$/, '$1_USDT');
+
 class Exchange {
   constructor(sim, name, index, stock) {
     this.sim = sim; this.name = name; this.index = index; this.futures = name.startsWith('Futures_'); this.coins = name === 'Futures_Binance' || name === 'Futures_CTP';
@@ -77,14 +82,33 @@ class Exchange {
       api[k] = (...a) => { this.sim.asked(k); return this[k] ? this[k](...a) : null; };
   }
   use(i) { this.m = this.sim.market(i); this.b = this.books[this.m.symbol] ||= { long: [0, 0], short: [0, 0], stock: this.futures ? 0 : (this.start && Object.keys(this.books).length === 0 ? this.start / this.m.last() : 0) }; if (this.start && !this.took && !this.futures) { this.cash -= this.start; this.took = true; } }
-  value(price) { return this.coins ? 1 : (this.m.symbol.startsWith('BTC') ? 100 : 10) / price; }      // units of one contract
+  value(price, m = this.m) { return this.coins ? 1 : this.linear ? m.contract : (m.symbol.startsWith('BTC') ? 100 : 10) / price; }      // units of one contract
+  code(m = this.m) { return pair(m.symbol) + (this.futures ? '.' + (this.contract || 'swap') : ''); }
+  at(symbol, f) {      // [BY-SYMBOL]
+    if (typeof symbol !== 'string' || !symbol.includes('_')) return f();
+    const i = this.sim.find(symbol.split('_')[0]), m = this.m, b = this.b;
+    if (i === undefined) { this.sim.foreign.add(symbol); return symbol.split('_')[0] === this.meant ? f() : null; }
+    this.use(i);
+    try { return f(); } finally { this.m = m; this.b = b; }
+  }
   GetName() { return this.name; } GetLabel() { return this.name + (this.index ? this.index + 1 : ''); }
-  GetCurrency() { return this.m.symbol.replace(/(USD|USDT|EUR|JPY|GBP)$/, '_USDT').replace(/^([^_]+)$/, '$1_USDT'); } GetBaseCurrency() { return this.GetCurrency().split('_')[0]; } GetQuoteCurrency() { return 'USDT'; }
-  GetTicker() { const m = this.m, p = m.last(), k = m.k; return { Info: {}, High: m.h[k], Low: m.l[k], Sell: p + m.tick, Buy: p - m.tick, Last: p, Open: m.o[k], Volume: m.v[k], OpenInterest: 0, Time: this.sim.now, Symbol: this.GetCurrency() }; }
-  GetTickers() { return [this.GetTicker()]; }
-  GetDepth() { const p = this.m.last(), d = this.m.tick, side = s => Array.from({ length: 20 }, (q, i) => ({ Price: p + s * d * (i + 1), Amount: 5 + (i * 7) % 11 })); return { Info: {}, Asks: side(1), Bids: side(-1), Time: this.sim.now }; }
-  GetTrades() { const m = this.m, k = m.k, up = m.c[k] >= m.o[k]; return [m.o[k], up ? m.l[k] : m.h[k], up ? m.h[k] : m.l[k], m.c[k]].map((p, i, l) => ({ Id: k * 4 + i, Time: m.t[k] + i * 15000, Price: p, Amount: m.v[k] / 4 || 1, Type: i && p < l[i - 1] ? 1 : 0 })); }
-  GetRecords(a, b, c) { if (typeof a === 'string') [a, b] = [b, c]; const p = Number(a) > 0 ? Number(a) : this.period; return this.m.records(p < 60 ? 60 : p, Number(b) > 0 ? Number(b) : this.barLimit); }
+  GetCurrency() { return pair(this.m.symbol); } GetBaseCurrency() { return this.GetCurrency().split('_')[0]; } GetQuoteCurrency() { return 'USDT'; }
+  GetTicker(symbol) { return this.at(symbol, () => this.ticker()); }
+  ticker() { const m = this.m, p = m.last(), k = m.k; return { Info: {}, High: m.h[k], Low: m.l[k], Sell: p + m.tick, Buy: p - m.tick, Last: p, Open: m.o[k], Volume: m.v[k], OpenInterest: 0, Time: this.sim.now, Symbol: this.code() }; }
+  GetTickers() { return this.sim.job.symbols.map(s => this.GetTicker(pair(s))); }
+  GetMarkets() {
+    if (this.futures) this.linear = true;
+    return Object.fromEntries(this.sim.job.symbols.map((s, i) => {
+      const m = this.sim.market(i), places = Math.max(Math.floor(Math.log10(m.c[0])) - 1, 0), size = this.futures && !this.coins ? 0.01 : 10 ** -places, base = pair(s).split('_')[0];
+      return [this.code(m), { Symbol: pair(s).replace('_', ''), BaseAsset: base, QuoteAsset: 'USDT', TickSize: m.tick, AmountSize: size, PricePrecision: Math.max(-Math.round(Math.log10(m.tick)), 0), AmountPrecision: Math.max(-Math.round(Math.log10(size)), 0),
+        MinQty: size, MaxQty: 1e6, MinNotional: 5, MaxNotional: 1e9, CtVal: this.futures ? this.value(1, m) : 1, CtValCcy: base, Info: {} }];
+    }));
+  }
+  GetDepth(symbol) { return this.at(symbol, () => this.depth()); }
+  depth() { const p = this.m.last(), d = this.m.tick, side = s => Array.from({ length: 20 }, (q, i) => ({ Price: p + s * d * (i + 1), Amount: 5 + (i * 7) % 11 })); return { Info: {}, Asks: side(1), Bids: side(-1), Time: this.sim.now }; }
+  GetTrades(symbol) { return this.at(symbol, () => this.trades()); }
+  trades() { const m = this.m, k = m.k, up = m.c[k] >= m.o[k]; return [m.o[k], up ? m.l[k] : m.h[k], up ? m.h[k] : m.l[k], m.c[k]].map((p, i, l) => ({ Id: k * 4 + i, Time: m.t[k] + i * 15000, Price: p, Amount: m.v[k] / 4 || 1, Type: i && p < l[i - 1] ? 1 : 0 })); }
+  GetRecords(a, b, c) { if (typeof a === 'string') return this.at(a, () => this.GetRecords(b, c)); const p = Number(a) > 0 ? Number(a) : this.period; return this.m.records(p < 60 ? 60 : p, Number(b) > 0 ? Number(b) : this.barLimit); }
   frozen(side) { let s = 0; for (const o of this.orders.values()) if (o.Status === 0 && o.Type === side && !this.futures) s += side === 0 ? o.Price * o.units : o.units; return s; }
   upnl() { let s = 0; if (this.futures) for (const [sym, b] of Object.entries(this.books)) { const p = this.sim.price(sym); s += b.long[0] * (p - b.long[1]) - b.short[0] * (p - b.short[1]); } return s; }
   GetAccount() {
@@ -94,26 +118,34 @@ class Exchange {
     return { Info: {}, Balance: this.cash - fb, FrozenBalance: fb, Stocks: this.b.stock - fs_, FrozenStocks: fs_, Equity: this.cash + this.b.stock * p, UPnL: 0 };
   }
   GetAssets() { const a = this.GetAccount(); return [{ Currency: 'USDT', Amount: a.Balance, FrozenAmount: a.FrozenBalance }, { Currency: this.GetBaseCurrency(), Amount: a.Stocks, FrozenAmount: a.FrozenStocks }]; }
-  GetPosition() {
-    const out = [], p = this.m.last();
-    if (!this.futures) return null;
-    [['long', 0, 1], ['short', 1, -1]].forEach(([k, type, s]) => { const [u, px] = this.b[k]; if (u > 1e-12) { const n = this.coins ? u : Math.round(u / this.value(px) * 1e6) / 1e6; out.push({ Info: {}, MarginLevel: this.margin, Amount: n, FrozenAmount: 0, CanCover: n, Price: px, Profit: s * u * (p - px), Type: type, ContractType: this.contract, Margin: u * px / this.margin, Symbol: this.GetCurrency() }); } });
+  GetPosition(symbol) { return this.futures ? this.at(symbol, () => this.position(this.m, this.b)) : null; }
+  position(m, b) {
+    const out = [], p = m.last();
+    [['long', 0, 1], ['short', 1, -1]].forEach(([k, type, s]) => { const [u, px] = b[k]; if (u > 1e-12) { const n = this.coins ? u : Math.round(u / this.value(px, m) * 1e6) / 1e6; out.push({ Info: {}, MarginLevel: this.margin, Amount: n, FrozenAmount: 0, CanCover: n, Price: px, Profit: s * u * (p - px), Type: type, ContractType: this.contract, Margin: u * px / this.margin, Symbol: this.code(m) }); } });
     return out;
   }
-  GetPositions() { return this.GetPosition() || []; }
-  view(o) { return o ? { Info: {}, Id: o.Id, Price: o.Price, Amount: o.Amount, DealAmount: o.DealAmount, AvgPrice: o.AvgPrice, Status: o.Status, Type: o.Type, Offset: o.Offset, ContractType: this.contract, Time: o.Time, Symbol: this.GetCurrency() } : null; }
+  GetPositions(symbol) {      // without a pair: those of every market
+    if (!this.futures) return [];
+    if (symbol) return this.GetPosition(symbol) || [];
+    return Object.entries(this.books).flatMap(([s, b]) => this.position(this.sim.markets.find(m => m && m.symbol === s), b));
+  }
+  view(o) { return o ? { Info: {}, Id: o.Id, Price: o.Price, Amount: o.Amount, DealAmount: o.DealAmount, AvgPrice: o.AvgPrice, Status: o.Status, Type: o.Type, Offset: o.Offset, ContractType: this.contract, Time: o.Time, Symbol: this.code(o.m) } : null; }
   GetOrder(id) { return this.view(this.orders.get(Number(id))); }
-  GetOrders() { return [...this.orders.values()].filter(o => o.Status === 0).map(o => this.view(o)); }
+  GetOrders(symbol) { return this.at(symbol, () => [...this.orders.values()].filter(o => o.Status === 0 && (!symbol || o.m === this.m)).map(o => this.view(o))) || []; }
   GetHistoryOrders() { return [...this.orders.values()].slice(-50).map(o => this.view(o)); }
   CancelOrder(id) { const o = this.orders.get(Number(id && id.Id !== undefined ? id.Id : id)); if (!o || o.Status !== 0) return false; o.Status = 2; this.sim.resting.delete(o); return true; }
   SetDirection(d) { this.direction = String(d); return true; } SetContractType(c) { this.contract = String(c); return { InstrumentID: this.contract, InstrumentName: this.contract, VolumeMultiple: 1, PriceTick: this.m.tick, MaxLimitOrderVolume: 1e6, LongMarginRatio: 0.1, IsTrading: 1, ExpireDate: '20991231' }; } GetContractType() { return this.contract; }
-  SetMarginLevel(n) { this.margin = Number(n) || 10; return true; } SetPrecision() { return true; } SetRate(r) { return r === undefined ? 1 : this.rate; } GetRate() { return 1; } GetUSDCNY() { return 7; } SetBase() { return ''; } GetBase() { return ''; } SetTimeout() {} SetProxy() {}
-  SetMaxBarLen(n) { this.barLimit = Math.min(Number(n) || 500, 5000); return true; } GetMinStock() { return 0.0001; } GetMinPrice() { return this.m.tick; } GetFee() { return { Buy: 0, Sell: 0 }; } GetFundings() { return []; } GetMarkets() { return {}; } GetPeriod() { return this.period; } GetRawJSON() { return '{}'; } Log() { return 1; } EncodeParams(x) { return Object.entries(x || {}).map(p => p.join('=')).join('&'); }
-  SetCurrency(c) { const i = this.sim.find(String(c).split(/[_/.-]/)[0]); if (i !== undefined) this.use(i); else this.sim.foreign.add(String(c)); return true; }
+  SetMarginLevel(a, b) { this.margin = Number(b === undefined ? a : b) || 10; return true; } SetPrecision() { return true; } SetRate(r) { return r === undefined ? 1 : this.rate; } GetRate() { return 1; } GetUSDCNY() { return 7; } SetBase() { return ''; } GetBase() { return ''; } SetTimeout() {} SetProxy() {}
+  SetMaxBarLen(n) { this.barLimit = Math.min(Number(n) || 500, 5000); return true; } GetMinStock() { return 0.0001; } GetMinPrice() { return this.m.tick; } GetFee() { return { Buy: 0, Sell: 0 }; } GetFundings() { return []; } GetPeriod() { return this.period; } GetRawJSON() { return '{}'; } Log() { return 1; } EncodeParams(x) { return Object.entries(x || {}).map(p => p.join('=')).join('&'); }
+  SetCurrency(c) { const i = this.sim.find(String(c).split(/[_/.-]/)[0]); if (i !== undefined) this.use(i); else { this.sim.foreign.add(String(c)); this.meant = String(c).split(/[_/.-]/)[0]; } return true; }      // meant: the pair that is not here and for which this market stands
   IO(what, x) { if (what === 'currency') return x === undefined ? this.GetCurrency() : this.SetCurrency(x); return what === 'api' ? {} : true; }
   Go(name, ...a) { const v = this.api[name] ? this.api[name](...a) : null; return { wait: () => v, Wait: () => v }; }
   Buy(price, amount) { return this.place(0, price, amount); } Sell(price, amount) { return this.place(1, price, amount); }
-  CreateOrder(symbol, side, price, amount) { if (typeof symbol === 'string' && /_/.test(symbol)) this.SetCurrency(symbol.split('.')[0]); if (this.futures) this.direction = side; return this.place(/^(buy|closesell)/.test(side) ? 0 : 1, price, amount); }
+  CreateOrder(symbol, side, price, amount) {
+    const before = this.direction;
+    if (this.futures) { this.direction = side; this.linear = true; }
+    try { return this.at(symbol, () => this.place(/^(buy|closesell)/.test(side) ? 0 : 1, price, amount)); } finally { this.direction = before; }
+  }
   place(type, price, amount) {
     if (amount === undefined) { amount = price; price = -1; }
     price = Number(price); amount = Number(amount);
@@ -157,7 +189,7 @@ class Simulation {
     this.first = this.now; host.now = this.now;
   }
   market(i) { if (!this.markets[i]) { this.markets[i] = new Market(this.charts[i]()); if (this.now) this.follow(this.markets[i], this.now); } return this.markets[i]; }
-  find(coin) { const k = this.job.symbols.findIndex(s => s.startsWith(coin.toUpperCase())); return k < 0 ? undefined : k; }
+  find(coin) { const c = { PAXG: 'XAU', XAUT: 'XAU', XBT: 'BTC' }[coin.toUpperCase()] || coin.toUpperCase(), k = this.job.symbols.findIndex(s => s.startsWith(c)); return k < 0 ? undefined : k; }      // the coins that stand for an ounce of gold
   price(symbol) { return this.markets.find(m => m && m.symbol === symbol).last(); }
   refuse(why) { this.refused[why.split(' ')[0]] = (this.refused[why.split(' ')[0]] || 0) + 1; return null; }
   asked(what) {
@@ -284,7 +316,7 @@ function globals(sim, args) {
     _D: (t, f) => typeof t === 'string' ? date(sim.now, t) : date(t === undefined || t === null ? sim.now : t, f), _T: x => x, _Cross: cross,
     _G: (k, v) => { if (k === undefined) return 1; if (k === null) { sim.store = {}; return null; } if (v === undefined) return k in sim.store ? JSON.parse(sim.store[k]) : null; if (v === null) delete sim.store[k]; else sim.store[k] = JSON.stringify(v); return v; },
     Log: keep, LogProfit: nothing, LogProfitReset: nothing, LogStatus: nothing, LogReset: nothing, LogVacuum: nothing, EnableLog: nothing, EnableLogLocal: nothing, SetFailover: nothing, TableInfo: nothing, Hash: () => '', LogError: keep, SetErrorFilter: nothing, GetLastError: () => '', Chart: chart, KLineChart: chart, GetCommand: () => null, GetMeta: () => null,
-    HttpQuery: () => null, HttpQuery_Go: () => ({ wait: () => null }), Mail: nothing, Mail_Go: () => ({ wait: nothing }), Dial: () => null, DBExec: () => null, Unix: () => Math.floor(sim.now / 1000), UnixNano: () => sim.now * 1e6, IsVirtual: () => true, Version: () => '3.6', GetOS: () => 'linux', GetPid: () => '1', UUID: () => '00000000-0000-4000-8000-000000000001', MD5: () => '', Encode: () => '', HMAC: () => '', StrFormat: (f, ...a) => { let i = 0; return f.replace(/%[sdf]/g, () => a[i++]); }, __Thread: undefined, __threading: undefined, moment, alert: nothing,
+    HttpQuery: () => null, HttpQuery_Go: () => ({ wait: () => null }), Mail: nothing, Mail_Go: () => ({ wait: nothing }), Dial: () => null, DBExec: () => ({ columns: [], values: [] }), Unix: () => Math.floor(sim.now / 1000), UnixNano: () => sim.now * 1e6, IsVirtual: () => true, Version: () => '3.6', GetOS: () => 'linux', GetPid: () => '1', UUID: () => '00000000-0000-4000-8000-000000000001', MD5: () => '', Encode: () => '', HMAC: () => '', StrFormat: (f, ...a) => { let i = 0; return f.replace(/%[sdf]/g, () => a[i++]); }, __Thread: undefined, __threading: undefined, moment, alert: nothing,
     ORDER_STATE_PENDING: 0, ORDER_STATE_CLOSED: 1, ORDER_STATE_CANCELED: 2, ORDER_STATE_UNKNOWN: 3, ORDER_TYPE_BUY: 0, ORDER_TYPE_SELL: 1, ORDER_OFFSET_OPEN: 0, ORDER_OFFSET_CLOSE: 1, PD_LONG: 0, PD_SHORT: 1, PD_LONG_YD: 2, PD_SHORT_YD: 3, LOG_TYPE_BUY: 0, LOG_TYPE_SELL: 1, LOG_TYPE_CANCEL: 2 });
   for (const [k, v] of Object.entries(PERIODS)) G['PERIOD_' + k] = v;
   return G;

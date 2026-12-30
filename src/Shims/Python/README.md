@@ -593,7 +593,9 @@ JavaScript strategies run in Node.js (20 or later), started by a Python worker; 
 - `fmz.js` and `run_fmz.py`: programs for the FMZ platform (formerly BotVS), pages of its public collection or bare files. The
   program is an endless loop; the time that passes in `Sleep()` is that of the minute bars [SLEEP-A-BAR]. Market orders fill at
   the last price, resting ones when a later minute trades beyond their price [RESTING-ORDERS]; futures exchanges know directions
-  and contracts [CONTRACTS]. The page's table of arguments gives the program its settings [PAGE-ARGUMENTS]. A program too slow
+  and contracts [CONTRACTS]. A function given a pair answers for that market, `GetMarkets()` names the markets of the run and
+  their contracts [BY-SYMBOL]. The page's table of arguments gives the program its settings [PAGE-ARGUMENTS], with a fourth column
+  for their kind as they are [ARGUMENT-TYPE]. A program too slow
   for `--time-limit` runs again with longer steps [COARSER], one that needs coins to sell gets a run with some [WITH-STOCK].
 - `fmz_names.py` and `run_fmz_python.py`: the pages of the same collection whose source is Python, with the same exchanges, fills
   and arguments, on the clock and in the host of the MetaTrader programs (`simclock.py`, `run_mt5_python.py`); a program too slow

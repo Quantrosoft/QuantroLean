@@ -60,6 +60,7 @@ MONEY = 1e6      # js/fmz.js
 COINS = ("BTCUSD", "ETHUSD", "LTCUSD", "XRPUSD")
 PERIOD = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 FENCE = re.compile(r"``` ?(?:javascript|js)[^\n]*\n(.*?)```", re.S | re.I)
+WHOLE = re.compile(r"^> Source \((?:javascript|python)\)\s+(``` ?(?:javascript|js|python|py)[^\n]*\n(.*?)^```)[ \t]*$(?=\s*(?:^> Detail|\Z))", re.S | re.I | re.M)
 
 
 def number(text: str):
@@ -74,8 +75,10 @@ def number(text: str):
 
 
 def page(text: str, fence=FENCE) -> tuple:
-    """(source, {argument: default}, {head of the backtest}) of a page"""
-    found = fence.findall(text)
+    """(source, {argument: default}, {head of the backtest}) of a page. [WHOLE-SOURCE] the program below the page's own heading may hold
+    fences itself. [ARGUMENT-TYPE] a fourth column names the kind of a value: then the table holds it as it is"""
+    whole = WHOLE.search(text)
+    found = [whole[2]] if whole and fence.match(whole[1]) else fence.findall(text)
     code = "\n".join(found) if found else text
     args = {}
     at = text.find("> Strategy Arguments")
@@ -85,6 +88,9 @@ def page(text: str, fence=FENCE) -> tuple:
             if len(cells) < 4 or not re.fullmatch(r"[^\W\d][\w$]*", cells[1].strip()) or cells[1] in ("Argument", "Button"):
                 continue
             name, value, about = cells[1].strip(), cells[2], cells[3]
+            if len(cells) > 5 and cells[4] in ("string", "number", "boolean"):
+                args[name] = value.replace("&#124;", "|") if cells[4] == "string" else number(value) or (False if cells[4] == "boolean" else 0)
+                continue
             if value == "__button__":
                 continue
             v = number(value)
@@ -191,7 +197,7 @@ def main():
     local, t0 = run_dir / "strategy.js", time.time()
     local.write_text(code, encoding="utf-8")
     several = len(names) > 1 or "SetCurrency" in code or "CreateOrder" in code
-    laid, closes = {}, {}
+    have, laid, closes = BarSource(Path(args.bars), args.markets.split(',')[0]).available, {}, {}
 
     def lay(market):
         if market not in laid:
@@ -203,7 +209,7 @@ def main():
 
     results = []
     for market in args.markets.split(","):
-        markets = [market] + [m for m in COINS if m != market and several]
+        markets = [market] + [m for m in COINS if m != market and several and m in have]
         job = {"platform": "fmz", "file": str(local), "path": file.name, "name": out["strategy"], "modules": {}, "arguments": given, "names": names, "charts": [lay(m) for m in markets], "symbols": markets,
                "period": seconds_of(head.get("period")), "leadDays": 30, "seconds": args.time_limit, "config": {}, "settings": {}}
         grain = args.grain

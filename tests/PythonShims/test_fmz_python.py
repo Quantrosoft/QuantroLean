@@ -98,6 +98,24 @@ FUTURE = """def main():
     exchange.SetDirection('closesell'); Log(exchange.Buy(-1, 5) is None); exchange.Buy(-1, 1); Sleep(3600000); exchange.Buy(-1, 2); Log(len(exchange.GetPosition()))
     exchange.SetDirection('buy'); exchange.Buy(-1, 2); Sleep(7200000); exchange.SetDirection('closebuy'); exchange.Sell(-1, 2)
 """
+PAIRS = """'''backtest
+period: 1h
+exchanges: [{"eid":"Futures_OKCoin","currency":"TEST_USD"}]
+'''
+def main():
+    exchange.SetMarginLevel("TEST_USDT.swap", 5)
+    m = exchange.GetMarkets()
+    x = m["TEST_USDT.swap"]
+    Log(",".join(m), x["CtVal"], x.CtValCcy, x["AmountSize"], x["AmountPrecision"], x["PricePrecision"], x["BaseAsset"] + x["QuoteAsset"])
+    exchange.CreateOrder("TEST_USDT.swap", "sell", -1, 3)
+    n = exchange.CreateOrder("TEST_USDT.swap", "buy", 1, 2)
+    Sleep(3600000)
+    p, q = exchange.GetPositions(), exchange.GetPositions("TEST_USDT.swap")
+    Log(len(p), len(q), p[0].Symbol, p[0].Amount, len(exchange.GetOrders("TEST_USDT.swap")), exchange.GetOrder(n).Symbol, len(exchange.GetRecords("TEST_USDT.swap", 3600, 5)))
+    Log(exchange.GetTicker("NONE_USDT") is None, exchange.CreateOrder("NONE_USDT.swap", "buy", -1, 1) is None, len(exchange.GetPositions("NONE_USDT.swap")))
+    exchange.CreateOrder("TEST_USDT.swap", "closesell", -1, 3)
+"""
+PAIRS_TOLD = ["TEST_USDT.swap 1.0 TEST 0.01 2 3 TESTUSDT", "1 1 TEST_USDT.swap 3.0 1 TEST_USDT.swap 5", "True True 0"]
 OLD = "def main():\n    print 'python 2'\n    if FastPeriod < SlowPeriod and UseIt is False:\n        exchange.Buy(-1, 500)\n    Sleep(LoopInterval)\n    raise RuntimeError, 'own end'\n"
 
 
@@ -112,7 +130,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         J.lay(folder / "bars", m)
-        jobs = {"read": PAGE % READ, "cross": PAGE % CROSS % "Sleep(1000)", "nosleep": PAGE % CROSS % "pass", "rest": PAGE % REST, "future": PAGE % FUTURE, "old": PAGE % OLD,
+        jobs = {"read": PAGE % READ, "cross": PAGE % CROSS % "Sleep(1000)", "nosleep": PAGE % CROSS % "pass", "rest": PAGE % REST, "future": PAGE % FUTURE, "pairs": PAGE % PAIRS, "old": PAGE % OLD,
                 "stock": PAGE % "def main():\n    for i in range(5):\n        exchange.Sell(-1, 10)\n        Sleep(60000)\n", "network": PAGE % "import urllib.request\ndef main():\n    urllib.request.urlopen('http://127.0.0.1:9')\n",
                 "library": PAGE % "x = 1\n"}
         with ThreadPoolExecutor(5) as ex:
@@ -172,6 +190,8 @@ def main():
                                              for g, (a, b, n, side) in zip(got, want)), f"{got} {want} {str(R['future'])[:400]}")
     q = (R["future"].get("results") or [{}])[0]
     check("refused orders", q.get("refused") == {"direction": 1, "more than the position": 1} and [x.split(" ")[0] for x in q.get("lines", [])] == ["True", "True", "True", "0"], str(q)[:300])
+    got, q = trades_of(R["pairs"]), (R["pairs"].get("results") or [{}])[0]
+    check("orders by pair", q.get("lines") == PAIRS_TOLD and len(got) == 1 and got[0][7] == "short" and abs(got[0][2] - 3) < 1e-9, f"{got} {str(R['pairs'])[:900]}")
     q = (R["stock"].get("results") or [{}])[0]
     check("a run with coins", q.get("mode") == "half in the coin" and q.get("orders") == 5, str(q)[:300])
     q = (R["old"].get("results") or [{}])[0]

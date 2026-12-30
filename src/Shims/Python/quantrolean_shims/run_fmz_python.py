@@ -85,7 +85,8 @@ class Run(host.Run):
         import talib
         text = Path(ARGS.file).read_text(encoding="utf-8-sig", errors="replace")
         self.term, name = Used(), ARGS.markets.split(",")[0]
-        symbols = [name] + [m for m in run_fmz.COINS if m != name and (len(PAGE["exchanges"]) > 1 or "SetCurrency" in text or "CreateOrder" in text or "IO(" in text)]
+        have = BarSource(Path(ARGS.bars), name).available
+        symbols = [name] + [m for m in run_fmz.COINS if m != name and m in have and (len(PAGE["exchanges"]) > 1 or "SetCurrency" in text or "CreateOrder" in text or "IO(" in text)]
         self.frames: dict = {}
 
         def frames(market):
