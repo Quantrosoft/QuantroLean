@@ -128,6 +128,18 @@ check("an average by another name", fills("begin if CurrentBar > 102 then if Ave
 check("inputs, an input that names a series", fills("input p(Close); n(1); begin if p[n] = 105 then BuyAtMarket; end;", [UP] * 3) == [(2, 1, 100.0)])
 # --- the clock of Sao Paulo
 rows = [(100, 101, 99, 100)] * 4
+m = market(BAR, minutes=5)
+share = m.sides_of(m.t[m.begin] + 60 * np.arange(10), buy=[1, 0, 0, 2, 0, 5, 0, 0, 0, 0], sell=[0, 4, 0, 0, 0, 0, 0, 0, 1, 1], trades=[1] * 10)
+SIDE = "begin if (AgressionVolBuy > 2 * AgressionVolSell) and (AgressionVolBalance[1] < 0) and (Trades = 5) then BuyAtMarket; end;"
+run = ntsl_market.Machine(ntsl.units(SIDE)[0], m)
+run.run()
+check("[BY-SIDE] what was bought and sold in a bar", [m.side(k)[m.begin:m.begin + 2].tolist() for k in ("buy", "sell", "trades")] == [[3.0, 5.0], [4.0, 2.0], [5.0, 5.0]] and round(share * len(m.t), 9) == 2.0, m.sides)
+check("[BY-SIDE] a script that asks for it", [(i - m.begin, q) for i, q, _ in run.fills] == [(2, 1)], run.fills)
+try:
+    ntsl_market.Machine(ntsl.units(SIDE)[0], market(BAR, minutes=5)).run()
+    check("[BY-SIDE] price bars alone", False)
+except ntsl_market.NoSides:
+    check("[BY-SIDE] price bars alone", True)
 check("the hour a bar opens", fills("begin if (Time = 905) and (Date = 1250115) then BuyAtMarket; end;", rows, minutes=5) == [(2, 1, 100.0)])
 t = 1541203200 + 3600 * np.arange(72)       # 03.11.2018 00:00 UTC: the night of 04.11. has no midnight in Sao Paulo
 m = ntsl_market.Market("TEST", 60, t, *[np.full(72, 100.0)] * 5, t[2], "own")
@@ -158,6 +170,8 @@ check("regression", abs(S["linearregressionchannel"](m, 0, 20)[k] - line[-1]) < 
 check("bars since the highest", ntsl_studies.OVER["highestbar"](H, 30)[k] == 29 - int(np.argmax(H[k - 29:k + 1])))
 t = S["topbottomdetector"](m, 0, 4)
 cut = market([tuple(x) for x in np.stack([o, h, lo, c], 1)][:301])
+for x in (m, cut):
+    x.sides_of(x.t, buy=np.arange(len(x.t)) % 7, sell=np.arange(len(x.t)) % 5, trades=np.ones(len(x.t)))
 check("[KNOWN-THEN] no study looks ahead", all(np.allclose(np.asarray(f(m, 0))[:FAR + 301], np.asarray(f(cut, 0)), atol=1e-7) for n, f in S.items()),
       [n for n, f in S.items() if not np.allclose(np.asarray(f(m, 0))[:FAR + 301], np.asarray(f(cut, 0)), atol=1e-7)])
 rows = [tuple(x) for x in np.stack([o, h, lo, c], 1)]

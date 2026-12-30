@@ -349,7 +349,10 @@ STUDIES = {
     "highestvolume": lambda m, line, n=20: highest(m.nQ, n), "alltimehigh": lambda m, line: np.maximum.accumulate(m.nH), "alltimelow": lambda m, line: np.minimum.accumulate(m.nL),
     "volumeroc": lambda m, line, n=10: 100 * ratios(m.nQ - shifted(m.nQ, n), shifted(m.nQ, n)), "chaikinmoneyflow": lambda m, line, n=20: ratios(total(spread_volume(m), n), total(m.nQ, n)),
     "fastk": lambda m, line, n=14: raw_stochastic(m, n), "fastd": lambda m, line, n=14: mean(raw_stochastic(m, n), 3), "slowk": lambda m, line, n=14: mean(raw_stochastic(m, n), 3),
-    "slowd": lambda m, line, n=14: mean(mean(raw_stochastic(m, n), 3), 3)}
+    "slowd": lambda m, line, n=14: mean(mean(raw_stochastic(m, n), 3), 3),
+    # [BY-SIDE] what the buyers and the sellers traded at market, and the number of trades (ntsl_market.py Market.sides_of)
+    "agressionvolbuy": lambda m, line: m.side("buy"), "agressionvolsell": lambda m, line: m.side("sell"), "agressionvolbalance": lambda m, line: m.side("buy") - m.side("sell"),
+    "trades": lambda m, line: m.side("trades")}
 
 OVER = {"media": lambda x, n: mean(x, n), "mediaexp": lambda x, n: ema(x, n), "xaverage": lambda x, n: ema(x, n), "waverage": lambda x, n: weighted(x, n), "highest": highest, "lowest": lowest,
         "highestbar": lambda x, n: bars_since(x, n, np.argmax), "lowestbar": lambda x, n: bars_since(x, n, np.argmin), "summation": total, "stddevs": deviation,

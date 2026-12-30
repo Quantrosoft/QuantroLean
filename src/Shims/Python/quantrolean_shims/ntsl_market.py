@@ -37,6 +37,9 @@ Rules of the orders (the maker's public manual, chapters Backtesting and Executi
   run ordered before them.
 - [ONE-SIZE] The largest position is the largest size one entry order asked for (one lot where the script names none).
 
+[BY-SIDE] AgressionVolBuy, AgressionVolSell, AgressionVolBalance and Trades are the contracts bought and sold at market inside the bar and
+the number of its trades. Price bars do not hold them: Market.sides_of takes them minute by minute from a feed of trades (run_ntsl.py --sides).
+
 [BRAZIL] The scripts are written for the exchange of Sao Paulo: hours are its hours (09:00 to 18:25), prices those of the index future WIN
 (some 100000 points, 5 a tick, 0.20 a point) or of the dollar future WDO (some 5000 points, 0.5 a tick, 10.00 a point). A market is shown to
 the script at such a level (its prices times one constant), so that a stop of 200 points is what its author meant; trades are given back in
@@ -62,6 +65,10 @@ class Endless(Exception):
 
 class Late(Exception):
     """the time of the run is used up"""
+
+
+class NoSides(Exception):
+    pass
 
 
 class Market:
@@ -92,7 +99,7 @@ class Market:
         first = np.r_[True, np.diff(self.day_number) != 0]
         self.COUNT = (np.arange(len(t)) - np.maximum.accumulate(np.where(first, np.arange(len(t)), 0)) + 1).tolist()
         self.periods = {}
-        self.fine = None
+        self.fine = self.sides = None
 
     def minutes_of(self, t, o, h, lo, c):
         """[MINUTE-WAY] the minutes of the market (its own prices); a bar whose minutes do not reach its high and low is walked as a whole (a feed's
@@ -120,6 +127,18 @@ class Market:
             first[i], last[i] = a[i], z[i]
         self.fine = (first.tolist(), last.tolist(), o, h, lo, c)
         return float((last > 0).mean()) if len(bars) else 0.0
+
+    def sides_of(self, t, **given):
+        """[BY-SIDE] per minute what was bought and sold at market and the number of trades (buy, sell, trades); the share of the bars with any"""
+        a = np.searchsorted(t, np.asarray(self.t))
+        z = np.searchsorted(t, np.asarray(self.t) + self.minutes * 60)
+        self.sides = {k: (lambda s: s[z] - s[a])(np.r_[0.0, np.cumsum(np.asarray(x, float))]) for k, x in given.items()}
+        return float((z > a).mean()) if len(a) else 0.0
+
+    def side(self, kind):
+        if self.sides is None:
+            raise NoSides("the trades by side are not in price bars")
+        return self.sides[kind]
 
     def way(self, i):
         """open, high, low and close of the minutes of bar i, of the bar itself where they are not at hand"""

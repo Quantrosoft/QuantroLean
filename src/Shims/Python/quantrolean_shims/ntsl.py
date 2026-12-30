@@ -747,9 +747,9 @@ class Writer:
             return f"round({self.ex(args[0], j)}, int({self.ex(args[1], j)}))"
         if n in OF_SERIES:
             return self.of_series(n, args, at, j, ln)
-        if NO_DATA.search(n):
-            raise NtslError(f"line {ln}: {n} is not in price bars")
         from . import ntsl_studies
+        if NO_DATA.search(n) and n not in ntsl_studies.STUDIES:
+            raise NtslError(f"line {ln}: {n} is not in price bars")
         if n not in ntsl_studies.STUDIES:
             raise NtslError(f"line {ln}: {n} is not known")
         return f"M.study({n!r}, {line}, ({''.join(self.ex(a, j) + ', ' for a in args)}))[{at}]"

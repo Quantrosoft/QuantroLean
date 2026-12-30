@@ -21,13 +21,15 @@
 """Corpus worker: one file of strategies written in NTSL (Nelogica Profit), run on corpus markets.
 
     python run_ntsl.py --file <file> --run-dir <folder> [--bars <folder>[,<newer folder>]] [--markets NAS100,XAUUSD,...] [--timeframes 5m,15m,1h]
-                       [--start 2025-01-01] [--end 2026-12-01] [--level auto|win|wdo|own] [--hours 0900-1825|all] [--time-limit 300] [--minute-way] [--trades [--gaining]]
+                       [--start 2025-01-01] [--end 2026-12-01] [--level auto|win|wdo|own] [--hours 0900-1825|all] [--time-limit 300] [--minute-way] [--sides <folder>] [--trades [--gaining]]
 
 ntsl.py makes Python of the scripts, ntsl_market.py fills their orders as Profit's backtest does, ntsl_studies.py holds the indicators.
 Every script of the file that sends orders runs on every market and timeframe (days without --hours).
 --level: the price level a market is shown at; auto takes the dollar future's for a script that names it, else the index future's.
 --minute-way: prices walk through the 1-minute bars of a bar (ntsl_market.py [MINUTE-WAY]) and not from its low to its high in one go, as
 Profit's own backtest does; "by_minute" is the share of the bars whose minutes were at hand.
+--sides: a folder with <market>_1m.sides.npz (time in seconds UTC, buy, sell, trades): the contracts bought and sold at market per minute, for
+scripts that ask for them (ntsl_market.py [BY-SIDE]); bars of less than a day only. Without it such a script ends with an error.
 --gaining: the list of trades only where they gain before costs (a script on bars of 5 minutes makes tens of thousands of them).
 --time-limit (seconds) is shared out among the runs of the file; one that is not through by its share ends where it is ("until").
 
@@ -131,6 +133,10 @@ def main():
                     fine[name] = bars(ARGS.bars.split(","), name, "1m")[:5]
                 if fine[name]:
                     ways[name, tf] = round(m.minutes_of(*fine[name]), 4)
+            sides = Path(ARGS.sides or ".", f"{name}_1m.sides.npz")
+            if ARGS.sides and tf != "1d" and sides.exists():
+                with np.load(sides) as z:
+                    m.sides_of(z["time"], buy=z["buy"], sell=z["sell"], trades=z["trades"])
             for u in good:
                 try:
                     out["results"].append(one(u, m, name, tf, level, share))
@@ -164,6 +170,7 @@ if __name__ == "__main__":
     ap.add_argument("--hours", default="0900-1825")
     ap.add_argument("--time-limit", type=float, default=300.0)
     ap.add_argument("--minute-way", action="store_true")
+    ap.add_argument("--sides")
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--gaining", action="store_true")
     ARGS = ap.parse_args()

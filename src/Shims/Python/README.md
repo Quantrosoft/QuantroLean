@@ -731,8 +731,9 @@ Paulo and the orders: they are good for the next bar alone, an entry's bar runs 
 closes it [LEAVING], the largest position is the largest size one entry asked for [ONE-SIZE]. A market is shown at the price level of the index or dollar future the
 scripts are written for (`--level`), so that 200 points are what their author meant; the trades are given in the market's own prices [BRAZIL]. With `--minute-way` prices
 walk through the 1-minute bars of a bar instead of from its low to its high in one go, as Profit's own backtest does: on the bar alone a breakout runs straight on to the
-high, so a stop close behind the entry is hardly ever met. A script on hourly NAS100 bars made 1655.8 points in two years that way and 24.7 by the minutes [MINUTE-WAY]. The order book, brokers'
-balances and aggression volume are not in price bars: a script that asks for them ends with the word it used. Test: `tests/PythonShims/test_ntsl.py`.
+high, so a stop close behind the entry is hardly ever met. A script on hourly NAS100 bars made 1655.8 points in two years that way and 24.7 by the minutes [MINUTE-WAY]. With `--sides <folder>`
+(`<market>_1m.sides.npz`) a script sees the contracts bought and sold at market and the number of trades of a bar [BY-SIDE]. The order book, the volume at a price and
+brokers' balances are not in price bars: a script that asks for them ends with the word it used. Test: `tests/PythonShims/test_ntsl.py`.
 
 Strategies in the Chinese formula languages - Wenhua's My language, FMZ's edition of it, Tongdaxin's `ENTERLONG` formulas - run in `run_formula.py`: `formula.py`
 makes one Python function of a formula (bare text, a page of FMZ with its table of arguments, code blocks of a document), `formula_studies.py` holds the languages'
