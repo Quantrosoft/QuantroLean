@@ -1026,6 +1026,12 @@ def run_monthly(func, monthday=1, time="9:30", reference_security=None, force=Fa
     RUN[0].tasks.append(Task(func, "month", monthday, time))
 
 
+def run_quarterly(func, monthday=1, time="9:30", reference_security=None, force=False, *args, **kwargs):
+    """as run_monthly, counted in the quarter [MEANT]"""
+    RUN[0].assume("run_quarterly: the n-th session of the quarter")
+    RUN[0].tasks.append(Task(func, "quarter", monthday, time))
+
+
 def unschedule_all():
     RUN[0].tasks.clear()
 
@@ -1056,7 +1062,7 @@ class Run:
         RUN[0] = self
         self.asked = self.unknown = 0
         self.board, self.tasks, self.options, self.records, self.benchmark, self.assumed, self.figures_at = board, [], {}, 0, None, {}, board.s
-        told = re.sub(r"run_(?:daily|weekly|monthly)\s*\([^\n]*", "", text)
+        told = re.sub(r"run_(?:daily|weekly|monthly|quarterly)\s*\([^\n]*", "", text)
         minutes = re.search(r"current_dt\s*\.\s*(?:hour|minute|time\b|strftime\([^)]*%[HMX])|every_minute|['\"]\d{1,2}:\d\d(?::\d\d)?['\"]", told) and re.search(r"def\s+handle_data\b|every_bar", text)
         self.frequency = "minute" if minutes else "day"     # [FREQUENCY]
         self.context, self.g = Context(self), Bag()
@@ -1108,12 +1114,15 @@ class Run:
 
 
 def given(call, *args, loose=None):
-    """a function of the strategy with as many arguments as it takes; one that takes any gets loose of them"""
+    """a function of the strategy with as many arguments as it takes; one that takes any gets loose of them, and with loose
+    an argument that has a value of its own keeps it: check(context, index="000300.XSHG") on the plan is not asked with the data for its index"""
     code = getattr(getattr(call, "__func__", call), "__code__", None)
     if code is not None and code.co_flags & 4:
         args = args[:loose]
     elif code is not None:
-        args = args[: max(code.co_argcount - (1 if hasattr(call, "__self__") else 0), 0)]
+        takes = max(code.co_argcount - (1 if hasattr(call, "__self__") else 0), 0)
+        own = len(getattr(getattr(call, "__func__", call), "__defaults__", None) or ())
+        args = args[: takes if loose is None else min(takes, max(takes - own, loose))]
     return call(*args)
 
 
@@ -1124,7 +1133,7 @@ NOT_HERE = ("get_money_flow get_billboard_list get_locked_shares get_margincash_
 NAMES = {n: v for n, v in list(globals().items()) if n in (
     "history attribute_history get_price get_bars get_current_data get_current_tick get_call_auction get_index_stocks get_index_weights get_industry get_industries get_all_securities get_all_trade_days get_trade_days get_trade_day "
     "get_extras get_dominant_future get_future_contracts query get_fundamentals get_valuation order order_target order_value order_target_value order_percent order_target_percent get_open_orders get_orders get_trades cancel_order set_order_cost "
-    "OrderCost PerTrade set_commission set_option set_universe set_benchmark set_subportfolios record normalize_code write_file read_file run_daily run_weekly run_monthly unschedule_all OrderStatus MarketOrderStyle LimitOrderStyle").split()}
+    "OrderCost PerTrade set_commission set_option set_universe set_benchmark set_subportfolios record normalize_code write_file read_file run_daily run_weekly run_monthly run_quarterly unschedule_all OrderStatus MarketOrderStyle LimitOrderStyle").split()}
 NAMES.update({n: no_figures(n) for n in NOT_HERE}, financial_data_filter_dayu=lambda some, search, value: filtered(some, search, lambda f: f > value),
              financial_data_filter_xiaoyu=lambda some, search, value: filtered(some, search, lambda f: f < value), financial_data_filter_qujian=lambda some, search, value: filtered(some, search, lambda f: f.between(*value)), get_security_info=info_of, get_industry_stocks=grouped, get_concept_stocks=grouped, get_concepts=lambda: pd.DataFrame({"name": ["-"]}, index=["GN001"]), set_slippage=nothing,
              FixedSlippage=nothing, PriceRelatedSlippage=nothing, StepRelatedSlippage=nothing, send_message=nothing, enable_profile=nothing, disable_cache=nothing, StopMarketOrderStyle=MarketOrderStyle, transfer_cash=nothing, subscribe=nothing, unsubscribe=nothing, unsubscribe_all=nothing, set_redeem_latency=nothing,
@@ -1135,8 +1144,9 @@ NAMES.update({n: no_figures(n) for n in NOT_HERE}, financial_data_filter_dayu=la
 def install(text: str, board) -> Run:
     """the run, its names in builtins and as modules"""
     import builtins
+    from importlib.machinery import PathFinder
 
-    from quantrolean_shims import china_studies, wizard_names
+    from quantrolean_shims import china_studies, mytt, wizard_names
     run = Run(board, text)
     names = dict(NAMES, g=run.g, context=run.context)
     math = __import__("math")
@@ -1171,6 +1181,8 @@ def install(text: str, board) -> Run:
     for n in ("kuanke", "kuanke.wizard", "kuanke.user_space_api", "kuanke.user_space_utils"):
         module(n, **{**extra, **wizard_names.NAMES, **public})
     studies = {k: v for k, v in vars(china_studies).items() if getattr(v, "study", False)}
+    if PathFinder.find_spec("MyTT") is None:       # a copy beside the strategy goes first
+        module("MyTT", **mytt.NAMES)
     module("jqlib")
     module("jqlib.technical_analysis", **studies)
     module("jqlib.alpha101")

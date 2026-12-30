@@ -143,10 +143,12 @@ def b(context):
 '''
 MONTHLY = '''
 def initialize(context):
-    run_monthly(f, 1, time="open"); run_weekly(w, -1, time="open")
+    run_monthly(f, 1, time="open"); run_weekly(w, -1, time="open"); run_quarterly(q, 1, time="after_close"); run_monthly(own, 1, time="open")
     g.days = []
 def f(context): print("MONTH", context.current_dt.date())
 def w(context): print("WEEK", context.current_dt.date())
+def q(context): print("QUARTER", context.current_dt.date())
+def own(context, index="000300.XSHG", back=0): print("OWN", index)
 '''
 SEEN = '''
 import datetime as dt
@@ -336,6 +338,8 @@ months = [d for i, d in enumerate(DAYS) if i >= LEAD and d.month != DAYS[i - 1].
 weeks = [d for i, d in enumerate(DAYS) if i >= LEAD and (i + 1 == len(DAYS) or DAYS[i + 1].isocalendar()[1] != d.isocalendar()[1])]
 said = R["months"]["said"].split()
 check("the first day of a month", [said[i + 1] for i, x in enumerate(said) if x == "MONTH"] == [str(d) for d in months])
+check("the first day of a quarter", [said[i + 1] for i, x in enumerate(said) if x == "QUARTER"] == [str(d) for d in months if d.month % 3 == 1])
+check("an argument with a value of its own keeps it on the plan", {said[i + 1] for i, x in enumerate(said) if x == "OWN"} == {"000300.XSHG"})
 check("the last day of a week", [said[i + 1] for i, x in enumerate(said) if x == "WEEK"] == [str(d) for d in weeks])
 
 # --- the day so far

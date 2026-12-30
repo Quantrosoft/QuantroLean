@@ -711,7 +711,9 @@ at the open with the history until yesterday [OPEN-OF-THE-DAY]). The clock shows
 an index or a fund of the bar folder [CODES]; what was bought today is sold tomorrow, funds on foreign markets, gold and bonds aside [T+1]; today's bar goes as
 far as the day has come [NO-LOOK-AHEAD]. A company's market value is estimated from its turnover; any other figure of a balance sheet ends the run with the
 status `refused` and its name [COMPANY-FIGURES]. A strategy that needs more history than `--lead` sessions starts when
-it is there [LATER-START]; the computer's clock is that of the run (`china_clock.py`) [COMPUTER-CLOCK], and the platform's days still have the type `datetime.date` [SAME-CLASS]; a file that says GBK and holds UTF-8 is read as what it is [SAID-ENCODING]; all shares together are spread over the four boards by name [BOARDS]. Test: `tests/PythonShims/test_china.py`. A program on QMT's client `xtquant` runs in `run_exchange_python.py`.
+it is there [LATER-START]; the computer's clock is that of the run (`china_clock.py`) [COMPUTER-CLOCK], and the platform's days still have the type `datetime.date` [SAME-CLASS]; a file that says GBK and holds UTF-8 is read as what it is [SAID-ENCODING]; all shares together are spread over the four boards by name [BOARDS].
+`run_quarterly` runs at the n-th session of the quarter, and a planned function gets the context alone where its other arguments have values of their own.
+`import MyTT` without a copy beside the strategy gives `mytt.py`, the usual charting functions on arrays (test: `tests/PythonShims/test_mytt.py`). Test: `tests/PythonShims/test_china.py`. A program on QMT's client `xtquant` runs in `run_exchange_python.py`.
 
 Scripts in NTSL, the language of Nelogica's Profit (Brazil), run in `run_ntsl.py`: `ntsl.py` makes Python of each script of a file that sends orders (English and
 Portuguese words, several scripts in one file, code blocks of a document), `ntsl_studies.py` holds the indicators, `ntsl_market.py` the bars with the clock of Sao

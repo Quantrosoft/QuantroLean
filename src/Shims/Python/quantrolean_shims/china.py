@@ -189,9 +189,9 @@ class Board:
 
     # the calendar
     def _places(self):
-        """each session's place in its month and week, from the front and from the back"""
+        """each session's place in its month, quarter and week, from the front and from the back"""
         self.place = {}
-        for name, key in (("month", lambda d: (d.year, d.month)), ("week", lambda d: d.isocalendar()[:2])):
+        for name, key in (("month", lambda d: (d.year, d.month)), ("quarter", lambda d: (d.year, (d.month - 1) // 3)), ("week", lambda d: d.isocalendar()[:2])):
             groups: dict = {}
             for i, d in enumerate(self.dates):
                 groups.setdefault(key(d), []).append(i)
