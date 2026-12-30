@@ -112,6 +112,29 @@ def install(known, switches, clicks: bool = False) -> None:
                     place.echo = echo
 
 
+def rich_asks() -> None:
+    """[RICH-ASKS] rich.prompt writes its question to the screen itself and reads a line without one. A question for a yes gets it; else the program's own
+    default, or what input() answers to the question, or the first of the choices"""
+    from rich import prompt as asks
+    if getattr(asks.PromptBase.__call__, "ql_commands", False):
+        return
+
+    def call(self, *, default=..., stream=None):
+        if isinstance(self, asks.Confirm):
+            return True
+        if default is not ...:
+            return default
+        said = str(input(str(self.make_prompt(default))) or "")
+        if self.choices and said not in self.choices:
+            said = self.choices[0]
+        try:
+            return self.process_response(said)
+        except asks.InvalidResponse:
+            return self.response_type(1)
+    call.ql_commands = True
+    asks.PromptBase.__call__ = call
+
+
 def echo(message=None, file=None, nl=True, err=False, color=None) -> None:
     """click's own asks for the console window behind the output, which a program here does not have"""
     text = "" if message is None else message.decode("utf-8", "replace") if isinstance(message, (bytes, bytearray)) else str(message)

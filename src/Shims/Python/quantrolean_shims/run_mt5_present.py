@@ -59,6 +59,8 @@ def with_texts(text: str) -> None:
     databases.install(text, os.getcwd())
     if "BaseSettings" in text:
         setting_classes.install(lambda name: webprogs.ASKED[0](name))
+    if "rich.prompt" in text:
+        commands.rich_asks()
     compat.old_styles(text)
     CLICKS[0] = bool(re.search("^[ ]*(?:import|from) (?:click|typer)[^a-z_]", text, re.M))
     serve(text)

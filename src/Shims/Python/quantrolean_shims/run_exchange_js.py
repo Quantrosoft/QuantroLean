@@ -427,9 +427,9 @@ class Run(live.Run):
         self.finder.used = info.get("placeholders") or []
         self.failed = self.failed + 1 if info.get("crashed") else 0
         a, clock = self.account, self.clock
-        if info.get("serving") or not a.asked or self.failed >= 25 or clock.now >= clock.end:
+        if info.get("serving") or not a.asked or self.failed >= 77 or clock.now >= clock.end:
             return False
-        s = max(min(s for _, s in a.asked), 60)
+        s = max(min(s for _, s in a.asked), 3600 if self.failed >= 5 else 60)       # [BY-DAY] as in run_exchange_python.py
         self.out["again_every"] = s
         clock.sleep((clock.now // s + 1) * s + 5 - clock.now)
         return True

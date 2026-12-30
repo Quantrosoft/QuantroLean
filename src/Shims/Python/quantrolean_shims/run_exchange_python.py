@@ -26,7 +26,7 @@
 The programs are whole live traders, as those of run_mt5_python.py, whose host starts them: a simulated clock (simclock.py), settings, passwords
 and prompts answered, switches as in a live run, a program that looks once started again for every bar. Here the account behind the client is
 exchange.py; the clients are ccxt_names.py and its neighbours. Their prices are minutes of the corpus markets in UTC; a program for shares lives
-in New York's time [LOCAL-TIME].
+in New York's time [LOCAL-TIME], and the prices it asks for up to its own now are those of this minute (alpaca_names.py [MEANT-NOW]).
 
 [WORKING-DAY] A program begins at 10:00 UTC of the first day, one for shares at 15:00, one for India's at 9:16 there; where its markets rest that day, on the next they do not.
 [USUAL-NAMES] A market, a time frame or an amount the program asks its environment, its command line or its user for is one its client knows.
@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import asyncio
 import builtins
 import collections
 import functools
@@ -625,6 +626,21 @@ class Run(host.Run):
         getpass.getpass = lambda prompt="", stream=None: "demo"
         builtins.input = lambda prompt="": india_names.LOGIN if back and re.search(r"\burl|link|redirect", str(prompt), re.I) else "" if self.answers.has_default(prompt) else commands.typed(prompt) or self.answers.answer(prompt) or said(prompt)
 
+    misses = 0
+
+    def attempt(self, what) -> bool:
+        """[BY-DAY] a program of shares that is started at midnight finds no price of today and ends with an error; its author starts it by day. After
+        five starts in a row that failed it begins every hour, 72 times, before [RUN-AGAIN] counts it as broken"""
+        fine = super().attempt(what)
+        if fine:
+            self.misses = self.misses if "sleep" in getattr(getattr(what, "__code__", None), "co_names", ()) else 0
+            return True
+        self.misses += 1
+        clock = self.clock
+        if not 5 <= self.misses < 77 or clock.now >= clock.end:
+            return False
+        return super().attempt(lambda: clock.sleep((clock.now // 3600 + 1) * 3600 + 5 - clock.now))
+
     def once(self, code, text, modules) -> dict:
         """[KEY-FILES] a program of a broker's own cloud finds its keys among its globals"""
         if not self.prepared:
@@ -632,7 +648,15 @@ class Run(host.Run):
             self.prepare(text)
         own = AS_GLOBAL.sub(lambda m: f"""(globals().get("{m[1]}") or "{next((v for rx, v in host.KNOWN if re.search(rx, m[1], re.I)), 'demo')}")""" + "\n" * m[0].count("\n"), text)
         commands.install(lambda name: next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None), host.SWITCHES, any(re.search(r"^[ ]*(?:import|from) (?:[^#]*, *)?(?:click|typer)[^a-z_]", t, re.M) for t in self.texts))
+        if any("rich.prompt" in t for t in self.texts):
+            commands.rich_asks()
+        own = own.replace("__builtins__.", "__import__('builtins').")       # a module in a program that is started, a dict in one that is run
         run = code if own == text else compile(own, ARGS.file, "exec")
+        if not getattr(asyncio.run, "ql_quiet", False):       # asyncio.run(bot.send_message(...))
+            begin = asyncio.run
+            asyncio.run = lambda main, **k: main if isinstance(main, quiet.Quiet) else begin(main, **k)
+            asyncio.run.ql_quiet = True
+        ccxt_names.TAKEN_OFF = sorted({n for t in self.texts for n in re.findall(r"""\.remove\(\s*["']([A-Z0-9]+/[A-Z]+(?::[A-Z]+)?)["']""", t)})
         seldom(gc, "collect", 0)
         seldom(sys.stdout, "flush")
         sys.stdout.fileno = lambda: self.nowhere       # a log that opens the console by its number
@@ -680,6 +704,7 @@ class Run(host.Run):
         uses, text = self.uses, self.text
         local, shares, east = uses.zone != "UTC", uses.zone == "America/New_York", EAST.get(uses.zone)
         LocalClock.zone = zoneinfo.ZoneInfo(uses.zone)
+        alpaca_names.Core.machine = LocalClock.zone if local else None
         quiet.Quiet.__aenter__, quiet.Quiet.__aexit__ = entered, left
         quiet.QuietModule.__call__ = lambda self, *a, **k: quiet.Quiet(self.__name__)       # a name that only an older version of the package has
         self.nowhere = os.open(os.devnull, os.O_WRONLY)

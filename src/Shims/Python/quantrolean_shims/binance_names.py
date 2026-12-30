@@ -99,7 +99,7 @@ def moment(value):
         return value / 1000 if value > 1e11 else value
     if isinstance(value, str):
         now = Core.account.now
-        if m := re.search(r"([\d.]+)\s*(sec|min|hour|hr|day|week|month|year|[smhdwMy])\w*(\s*ago)?", value) if "ago" in value or re.fullmatch(r"\s*[\d.]+\s*[a-zA-Z]+\s*", value) else None:
+        if m := re.search(r"([\d.]+)\s*(sec|min|hour|hr|day|week|month|year|[smhdwMy])\w*(\s*ago)?", value) if "ago" in value or re.fullmatch(r"\s*[\d.]+\s*[a-zA-Z]+\s*(UTC.*)?", value) else None:       # "200 minutes UTC" is as long ago
             unit = m[2] if len(m[2]) == 1 else m[2][:3]
             return now - float(m[1]) * {"sec": 1, "s": 1, "min": 60, "m": 60, "hou": 3600, "hr": 3600, "h": 3600, "day": 86400, "d": 86400, "wee": 604800, "w": 604800, "mon": 2592000, "M": 2592000, "yea": 31536000, "y": 31536000}[unit]
         if value.strip().lower() in ("now", "now utc"):
@@ -1095,7 +1095,7 @@ def modules(account: ex.Account, ask) -> dict:
         return m
 
     enums = {**CONSTANTS, **{n: Quiet(n) for n in ("HistoricalKlinesType", "FuturesType", "ContractType", "BinanceSocketType")}}
-    errors = {"BinanceAPIException": BinanceAPIException, "BinanceRequestException": BinanceRequestException, "BinanceOrderException": BinanceOrderException, "BinanceWebsocketUnableToConnect": type("BinanceWebsocketUnableToConnect", (Exception,), {}), "NotImplementedException": type("NotImplementedException", (Exception,), {}),
+    errors = {**{n: type(n, (Exception,), {}) for n in ("BinanceWithdrawException", "UnknownDateFormat")}, "BinanceAPIException": BinanceAPIException, "BinanceRequestException": BinanceRequestException, "BinanceOrderException": BinanceOrderException, "BinanceWebsocketUnableToConnect": type("BinanceWebsocketUnableToConnect", (Exception,), {}), "NotImplementedException": type("NotImplementedException", (Exception,), {}),
               **{n: type(n, (BinanceOrderException,), {}) for n in ("BinanceOrderMinAmountException", "BinanceOrderMinPriceException", "BinanceOrderMinTotalException", "BinanceOrderUnknownSymbolException", "BinanceOrderInactiveSymbolException")}}
 
     def round_step_size(quantity, step_size):
@@ -1116,7 +1116,8 @@ def modules(account: ex.Account, ask) -> dict:
     for p in ("binance.websockets", "binance.threaded_stream", "binance.ws", "binance.ws.streams", "binance.ws.threaded_stream"):
         module(p, **sockets)
     module("binance.depthcache", DepthCacheManager=Quiet("DepthCacheManager"), ThreadedDepthCacheManager=Quiet("ThreadedDepthCacheManager"))
-    module("binance.error", ClientError=ClientError, ServerError=type("ServerError", (Exception,), {}), ParameterRequiredError=type("ParameterRequiredError", (Exception,), {}))
+    module("binance.error", ClientError=ClientError, ServerError=type("ServerError", (Exception,), {}), 
+           **{n: type(n, (Exception,), {}) for n in ("Error", "ParameterRequiredError", "ParameterValueError", "ParameterTypeError", "ParameterArgumentError", "WebsocketClientError")})
     module("binance.lib")
     module("binance.lib.utils", config_logging=lambda *a, **k: None)
     module("binance.spot", Spot=Spot)
@@ -1157,8 +1158,10 @@ def modules(account: ex.Account, ask) -> dict:
 
         serve_forever = wait_closed
 
-    closed = type("ConnectionClosed", (Exception,), {"code": 1000, "reason": ""})
-    names = {"connect": connect, "serve": Server, "ConnectionClosed": closed, "ConnectionClosedError": type("ConnectionClosedError", (closed,), {}), "ConnectionClosedOK": type("ConnectionClosedOK", (closed,), {}), "WebSocketException": type("WebSocketException", (Exception,), {}), "WebSocketClientProtocol": AsyncStream}
+    broken = type("WebSocketException", (Exception,), {})
+    closed, refused = type("ConnectionClosed", (broken,), {"code": 1000, "reason": ""}), type("InvalidHandshake", (broken,), {})
+    names = {"connect": connect, "serve": Server, "ConnectionClosed": closed, "ConnectionClosedError": type("ConnectionClosedError", (closed,), {}), "ConnectionClosedOK": type("ConnectionClosedOK", (closed,), {}), "WebSocketException": broken, "WebSocketClientProtocol": AsyncStream,
+             "InvalidHandshake": refused, **{n: type(n, (refused,), {}) for n in ("InvalidStatusCode", "InvalidStatus", "InvalidMessage")}, "InvalidURI": type("InvalidURI", (broken,), {})}
     module("websockets", **names)
     module("websockets.exceptions", **names)
     module("websockets.client", **names)

@@ -206,7 +206,7 @@ class QuietModule(types.ModuleType):
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
-        if name.endswith(("Error", "Exception")):
+        if name.endswith(("Error", "Exception")) or name[:1].isupper() and self.__name__.rsplit(".", 1)[-1] in ("error", "errors", "exceptions"):       # telegram.error.TimedOut
             value = type(name, (Exception,), {"__module__": self.__name__})
         elif name in ("is_pressed", "kbhit"):          # keyboard, msvcrt: nobody presses a key
             value = lambda *args, **kwargs: False      # noqa: E731

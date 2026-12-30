@@ -32,6 +32,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -712,6 +713,16 @@ while True:
         side = want
     time.sleep(60)
 """
+BY_DAY = """import asyncio
+import alpaca_trade_api as tradeapi, telegram
+api = tradeapi.REST("k", "s", "https://paper-api.alpaca.markets")
+api.get_bars("AAPL", "1Min", limit=1)
+if not api.get_clock().is_open:
+    raise RuntimeError("no price of today")
+asyncio.run(telegram.Bot("t").send_message(chat_id=1, text="open"))
+if not api.list_positions():
+    api.submit_order("AAPL", len(list(__builtins__.range(3))), "buy", "market", "day")
+"""
 NOTHING = "import ccxt\nclass Client:\n    def buy(self):\n        return ccxt.binance().create_order('BTC/USDT', 'market', 'buy', 1)\n"
 OWN_KEYS = CCXT.replace("import ccxt, time", """import ccxt, os, sys, time
 def need(name):
@@ -798,6 +809,12 @@ several.add_parser('backtest'), several.add_parser('status'), several.add_parser
 args = parser.parse_args()
 if args.command != 'run' or not args.symbol or input('Type CONFIRM to go on: ') != 'CONFIRM':
     raise SystemExit(parser.print_help())""")
+RICH = CCXT.replace("import ccxt, time", """import ccxt, time
+from rich.prompt import Confirm, FloatPrompt, IntPrompt, Prompt
+if not Confirm.ask("Do you want to execute this trade?", default=False) or Prompt.ask("Mode", choices=["live", "off"]) != "live":
+    raise SystemExit
+if not FloatPrompt.ask("Amount") > 0 or IntPrompt.ask("Leverage", default=3) != 3 or not Prompt.ask("Symbol"):
+    raise SystemExit""")
 CLICK = CCXT.replace("import ccxt, time", """import ccxt, click, time
 gone = []
 @click.group()
@@ -1551,10 +1568,11 @@ PROGRAMS = {"futu": FUTU, "xtquant": XT, "moomoo": MOOMOO, "robin_stocks": ROBIN
             "pybit": BYBIT, "a pybit stream": BYBIT_STREAM, "pybit before version 5": BYBIT_OLD, "keys read by an own function": OWN_KEYS, "keys in a file": KEYS_IN_A_FILE, "files elsewhere": ELSEWHERE, "a command line": COMMAND_LINE, "stockstats and tradingview_ta": RATED, "seconds of an hour": SECONDS, "a .env read line by line": ENV_BY_HAND, "names of a server": ON_A_SERVER, "keys under a name put together": NAMED_KEYS, "questions and files nobody has": ASKED, "settings and keys elsewhere": SMALL, "a main program": A_MAIN, "nothing": NOTHING,
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
+PROGRAMS["by day"] = BY_DAY
 PROGRAMS["a loop by call"] = "import ccxt, time\n" + LOOK.replace("    while True:\n        look(symbol)\n        time.sleep(60)\n", "    look(symbol)\n    time.sleep(60)\n    loop(symbol)\n") + "loop()\n"
 VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "aiogram": A_CHAT_OF_ITS_OWN, "questions outside": ASKS_OUTSIDE, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})
 PROGRAMS |= VISITED
-PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}
+PROGRAMS |= {name: text for name, package, text in (("click", "click", CLICK), ("questions of rich", "rich", RICH), ("pydantic's settings", "pydantic_settings", SETTINGS)) if importlib.util.find_spec(package)}
 
 
 def account(rows, spot=False, share=False, cash=100000.0, name="BTCUSD"):
@@ -1678,6 +1696,10 @@ def ended():
     check("a share that trades no more", a.market("GONE").name == "BTCUSD" and a.substituted == {"GONE": "BTCUSD"}, f"{a.substituted}")
 
     names = alpaca_names.modules(a, lambda *x: a.now) | ccxt_names.modules(a, lambda *x: a.now)
+    known = names | binance_names.modules(a, lambda *x: a.now)
+    odd = [f"{m}.{n}" for m, n in (("binance.exceptions", "BinanceWithdrawException"), ("binance.error", "ParameterValueError"), ("websockets.exceptions", "InvalidStatusCode"), ("alpaca.common.exceptions", "RetryException"),
+                                   ("alpaca_trade_api.rest", "RetryException")) if not issubclass(getattr(known.get(m), n, int), Exception)]
+    check("classes of errors", not odd and issubclass(sys.modules["quantrolean_shims.quiet"].module("telegram.error").TimedOut, Exception), str(odd))
     apart = names["ccxt.async_support"].binance()
     check("lists and enumerations", "BTC/USDT" in apart.symbols and names["alpaca.trading.requests"].OrderSide.BUY is names["alpaca.trading.enums"].OrderSide.BUY and names["ccxt"].version == "4.4.0"
           and names["ccxt"].binance().fetch_position_mode()["hedged"] is False, str(apart.symbols)[:200])
@@ -2463,6 +2485,9 @@ def main():
     near_by = [(world[a], world[b], *x) for a, b, *x in crossing(moved, 1.5 + 1 / 60, short=False, anchor=5400, shanghai=True)]
     for name in PROGRAMS:
         r = (got[name].get("results") or [{}])[0]
+        if name == "by day":        # it fails at midnight and is there when the exchange opens [BY-DAY]
+            check("a program that fails until the exchange opens", bool(r.get("open_at_end")) and r.get("orders") == 1, str(got[name])[:900])
+            continue
         if name == "nothing":
             check("a file that starts nothing", got[name]["status"] in ("no_strategy", "no_market"), str(got[name])[:300])
             continue
@@ -2504,6 +2529,15 @@ def main():
     close, up, down = (cash + np.where(pos > 0, pos * t[x], pos * t[y]) for x, y in (("c", "c"), ("h", "l"), ("l", "h")))
     fall = np.max(np.maximum.accumulate(np.maximum(np.maximum(close, up), 0))[:n] - np.minimum(close, down)[:n])
     check("equity drawdown", abs(fall - r["equity_dd"]) < 1.0, f"{fall} {r['equity_dd']}")
+    core, noon = alpaca_names.Core(), pd.Timestamp("2025-01-15 12:00", tz="America/New_York")
+    core.account, core.machine, here = types.SimpleNamespace(now=noon.timestamp()), ex.NEW_YORK, noon.tz_localize(None).to_pydatetime()
+    ago = lambda a, b: tuple(None if x is None else round((core.account.now - x) / 60) for x in core.meant(a, b))  # noqa: E731
+    hour, there = pd.Timedelta(hours=1).to_pytimedelta(), noon.tz_convert("UTC")
+    got = [ago(here - hour, here), ago((here - hour).isoformat() + "Z", here.isoformat() + "Z"), ago(here - hour, None), ago(there - hour, there), ago(there.tz_localize(None).to_pydatetime() - hour, None),
+           ago("2025-01-14", here), ago("2025-01-14", "2025-01-14")]
+    check("prices up to a machine's own now", got == [(60, 0), (60, 0), (60, None), (60, 0), (60, None), (2460, 0), (2460, 1020)], str(got))        # [MEANT-NOW]
+    core.machine = None
+    check("a machine in UTC", ago(here - hour, here) == (360, 300), str(ago(here - hour, here)))
     money = ex.ByNumber([{"asset": "USDT"}])
     check("the money asset by its number", money[6] is money[0] is money[-1] and len(money) == 1 and list(money) == [{"asset": "USDT"}], str(money))
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")

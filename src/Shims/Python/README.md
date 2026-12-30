@@ -381,6 +381,10 @@ as above. `js/live.js` is its machine:
   makes the requests or gives the commands that start the bot, once each - never one that stops, tests, resets or simulates - and the result lists them with
   their status (`requests`) [WEB-PROGRAMS]. What a request must bring is answered by its name; the page's own login lets it through.
 - A program that ends after one look at the market is started again for each new bar and finds what it wrote to its disk [RUN-AGAIN].
+  One that ended with an error five times in a row begins every hour, 72 times, before it is given up: shares have no price at night [BY-DAY].
+- Alpaca reads a moment without a zone as UTC. A program that asks for the prices up to `datetime.now()` lives on a machine in New York here
+  [LOCAL-TIME] and means this minute: its window is moved by the hours between the two [MEANT-NOW].
+- `rich.prompt`: a question for a yes gets it, any other the program's own default or what `input()` answers [RICH-ASKS].
 
 Test: `tests/PythonShims/test_exchange_js.py`; what the databases are asked is in `tests/PythonShims/databases.js`.
 

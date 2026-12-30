@@ -113,8 +113,8 @@ def body_of(path, texts):
 
 
 def watch(texts) -> None:
-    """[CAUGHT-FILE] from here on it is noted which settings files are looked for in vain"""
-    there, seen = owndisk._there, set()
+    """[CAUGHT-FILE] from here on it is noted which settings files are looked for in vain; at every start of the program, one watcher in all"""
+    there, seen = getattr(owndisk._there, "ql_there", owndisk._there), set()
 
     def looked(path):
         q = there(path)
@@ -124,6 +124,7 @@ def watch(texts) -> None:
             if _parts(name) and SETTINGS.search(_parts(name)[-1]) and "." in _parts(name)[-1] and not owndisk._lexists(path) and body_of(name, texts) is not None:
                 missed[os.path.abspath(name)] = True
         return q
+    looked.ql_there = there
     owndisk._there = looked
 
 

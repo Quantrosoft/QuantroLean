@@ -73,7 +73,7 @@ class Asked:
     def lines(self, count) -> list:
         """the program's lines from its question on"""
         f = sys._getframe(2)
-        while f is not None and f.f_code.co_filename.endswith(("asked.py", "run_exchange_python.py", "commands.py", "configparser.py")):
+        while f is not None and f.f_code.co_filename.endswith(("asked.py", "run_exchange_python.py", "commands.py", "configparser.py", os.path.join("rich", "prompt.py"))):
             f = f.f_back
         return [linecache.getline(f.f_code.co_filename, n) for n in range(f.f_lineno, f.f_lineno + count)] if f is not None else []
 

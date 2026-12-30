@@ -652,7 +652,7 @@ def modules(account: ex.Account, ask) -> dict:
         if above in out:
             setattr(out[above], last, m)
 
-    errors = {"InvalidRequestError": InvalidRequestError, "FailedRequestError": FailedRequestError, "UnauthorizedExceptionError": UnauthorizedExceptionError}
+    errors = {**{n: type(n, (Exception,), {}) for n in ("InvalidChannelTypeError", "TopicMismatchError")}, "InvalidRequestError": InvalidRequestError, "FailedRequestError": FailedRequestError, "UnauthorizedExceptionError": UnauthorizedExceptionError}
     module("pybit", HTTP=Older, WebSocket=WebSocket, VERSION="5.8.0", **errors)
     module("pybit.exceptions", **errors)
     module("pybit.unified_trading", HTTP=HTTP, WebSocket=WebSocket, WebSocketTrading=WebSocket)

@@ -164,6 +164,9 @@ class Has(dict):
         return super().get(key, True)
 
 
+TAKEN_OFF: list = []        # base_ticker.remove("BTCDOM/USDT"): a market the program takes off the exchange's list, where it has to be first
+
+
 class Tickers(dict):
     """every ticker of the exchange: a coin that is not here is stood in for when its name is asked for, as everywhere"""
 
@@ -408,7 +411,7 @@ class Exchange:
                 "settleId": settle or None, "type": "swap" if swap else "spot", "spot": not swap, "margin": not swap, "swap": swap, "future": False, "option": False, "contract": swap, "linear": swap, "inverse": False, "active": True,
                 "contractSize": 1.0 if swap else None, "taker": 0.001, "maker": 0.001, "percentage": True, "tierBased": False, "expiry": None, "expiryDatetime": None, "strike": None, "optionType": None, "precision": {"amount": m.step, "price": m.tick, "base": 8, "quote": 8, "cost": 0.01},
                 "limits": {"amount": {"min": m.step, "max": 1e9}, "price": {"min": m.tick, "max": 1e9}, "cost": {"min": 5.0, "max": 1e9}, "leverage": {"min": 1, "max": 125}, "market": {"min": m.step, "max": 1e9}},
-                "info": {"symbol": base + quote, "status": "TRADING", "baseAsset": base, "quoteAsset": quote, "pricePrecision": max(-round(math.log10(m.tick)), 0), "quantityPrecision": max(-round(math.log10(m.step)), 0),
+                "info": {"symbol": base + quote, "status": "TRADING", "orderTypes": list(binance_names.KINDS), "baseAsset": base, "quoteAsset": quote, "pricePrecision": max(-round(math.log10(m.tick)), 0), "quantityPrecision": max(-round(math.log10(m.step)), 0),
                          "filters": [{"filterType": "PRICE_FILTER", "minPrice": str(m.tick), "maxPrice": "1000000", "tickSize": f"{m.tick:.8f}"}, {"filterType": "LOT_SIZE", "minQty": f"{m.step:.8f}", "maxQty": "9000000", "stepSize": f"{m.step:.8f}"},
                                      {"filterType": "MIN_NOTIONAL", "minNotional": "5", "notional": "5"}, {"filterType": "NOTIONAL", "minNotional": "5"}]}}
 
@@ -495,7 +498,7 @@ class Exchange:
                 "info": {"symbol": symbol.replace("/", ""), "lastPrice": str(p), "price": str(p), "markPrice": str(p), "volume": str(volume), "quoteVolume": str(volume * p), "priceChangePercent": str((p / first - 1) * 100)}}
 
     def fetch_tickers(self, symbols=None, params=None):
-        return Tickers(self, {s: self.fetch_ticker(s) for s in (symbols or list(self.load_markets()))})
+        return Tickers(self, {s: self.fetch_ticker(s) for s in (symbols or [*self.load_markets(), *TAKEN_OFF])})
 
     fetch_bids_asks = fetch_last_prices = fetch_mark_prices = fetch_tickers
     fetch_mark_price = fetch_ticker
@@ -553,7 +556,8 @@ class Exchange:
                 bound = min(sum(o.quantity for o in a.waiting.values() if o.market is p.market and o.side < 0 and o.group is None and o.status == "new"), p.quantity)
                 free[coin], used[coin], total[coin] = p.quantity - bound, bound, p.quantity
         out = Balance({"info": {"totalWalletBalance": str(a.cash), "totalMarginBalance": str(a.equity()), "availableBalance": str(money), "totalUnrealizedProfit": str(a.equity() - a.cash), "balances": [{"asset": k, "free": str(v), "locked": str(used[k])} for k, v in free.items()],
-                                "assets": ex.ByNumber([{"asset": "USDT", "walletBalance": str(a.cash), "availableBalance": str(money)}]), "positions": [p["info"] for p in self._positions()]},
+                                "assets": ex.ByNumber([{"asset": "USDT", "walletBalance": str(a.cash), "availableBalance": str(money)}]), "positions": [p["info"] for p in self._positions()],
+                                **({"data": {"positions": [p["info"] for p in self._positions()]}} if self.id == "phemex" else {})},
                        "timestamp": self.milliseconds(), "datetime": iso(self.milliseconds()), "free": Purse(free, money), "used": Purse(used, max(whole - money, 0.0)), "total": Purse(total, whole)})
         for k in total:
             out[k] = {"free": free[k], "used": used[k], "total": total[k]}

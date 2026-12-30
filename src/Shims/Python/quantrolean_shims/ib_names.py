@@ -859,7 +859,10 @@ class IB:
             if self.qualifyContracts(c):
                 m = self.core.market(c)
                 out.append(Record(contract=c, marketName=c.symbol, minTick=m.tick, orderTypes="LMT,MKT,STP", validExchanges="SMART", priceMagnifier=1, longName=c.symbol, contractMonth=c.lastTradeDateOrContractMonth[:6], industry="", category="", subcategory="", timeZoneId="US/Eastern", tradingHours=self._hours(), liquidHours=self._hours(), underSymbol=c.symbol, underConId=0,
-                                  stockType="COMMON", realExpirationDate=c.lastTradeDateOrContractMonth, minSize=1.0, sizeIncrement=1.0, suggestedSizeIncrement=100.0))
+                                  stockType="COMMON", realExpirationDate=c.lastTradeDateOrContractMonth, minSize=1.0, sizeIncrement=1.0, suggestedSizeIncrement=100.0,
+                                  evRule="", evMultiplier=0.0, mdSizeMultiplier=1, aggGroup=1, underSecType="", marketRuleIds="26", secIdList=[], lastTradeTime="", cusip="", ratings="",
+                                  descAppend="", bondType="", couponType="", callable=False, putable=False, coupon=0.0, convertible=False, maturity="", issueDate="",
+                                  nextOptionDate="", nextOptionType="", nextOptionPartial=False, notes=""))
         return out
 
     def _hours(self):
@@ -1442,8 +1445,9 @@ def modules(account: ex.Account, ask) -> dict:
     module("ibapi.client", EClient=EClient, **stars)
     module("ibapi.wrapper", EWrapper=EWrapper, iswrapper=lambda f: f, **stars)
     module("ibapi.softdollartier", SoftDollarTier=Record)
-    module("ibapi.contract", more=lambda name: Record, Contract=Contract, ComboLeg=ComboLeg, ContractDetails=Record, DeltaNeutralContract=Record)
-    module("ibapi.order", **order)
+    shown = dict(floatMaxString=str, decimalMaxString=str, intMaxString=str, longMaxString=str)       # `from ibapi.order import *` brings them too
+    module("ibapi.contract", more=lambda name: Record, **shown, Contract=Contract, ComboLeg=ComboLeg, ContractDetails=Record, DeltaNeutralContract=Record)
+    module("ibapi.order", **shown, **order)
     module("ibapi.order_state", OrderState=Record)
     module("ibapi.order_cancel", OrderCancel=Record)
     module("ibapi.order_condition", more=lambda name: Record, Create=Quiet("Create"), **conditions)
@@ -1453,7 +1457,7 @@ def modules(account: ex.Account, ask) -> dict:
     module("ibapi.tag_value", TagValue=TagValue)
     module("ibapi.ticktype", TickTypeEnum=kinds, TickType=int, **ticks)
     module("ibapi.common", more=lambda name: Record, **common)
-    module("ibapi.utils", iswrapper=lambda f: f, floatMaxString=str, decimalMaxString=str, intMaxString=str, longMaxString=str, current_fn_name=lambda *a: "", setattr_log=object.__setattr__, Decimal=decimal.Decimal)
+    module("ibapi.utils", iswrapper=lambda f: f, **shown, current_fn_name=lambda *a: "", setattr_log=object.__setattr__, Decimal=decimal.Decimal)
     module("ibapi.errors", more=Quiet)
     module("ibapi.object_implem", Object=object)
     module("ibapi.account_summary_tags", AccountSummaryTags=type("AccountSummaryTags", (), {"AllTags": "NetLiquidation,TotalCashValue,AvailableFunds,BuyingPower,ExcessLiquidity,GrossPositionValue"}))
