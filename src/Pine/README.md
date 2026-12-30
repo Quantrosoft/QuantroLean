@@ -302,7 +302,8 @@ reference), a log or `alert()` call (where TradingView places them is not measur
 `Series<T>`, `na` arithmetic, the `ta.*` kernels (`sar`, `vwap` per session, Wilder RMA, ...), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
 `matrix.*`, `map.*`, `color.*`, time and session functions on the exchange time zone (days, weeks, months and intraday
 periods are cut at the start of the symbol's session: the Monday bar of a currency pair with the hours `1700-1700` opens
-on Sunday at 17:00), drawings (`line`, `label`, `box`,
+on Sunday at 17:00; periods of several days, weeks or months start anew each year, those of several days are refused for
+symbols of an exchange, whose holidays a run does not know), drawings (`line`, `label`, `box`,
 `table`, `polyline`, `linefill`) kept as data, `log.*`, `runtime.error`, and the strategy namespace: the broker emulator.
 Numbers compare with TradingView's absolute tolerance of 1e-10, as PyneSys measured (PyneCore `core/pine_compare.py`):
 values closer than that are equal (`0.1 + 0.2 == 0.3`), the boundary counts as equal, ints stay exact
@@ -320,12 +321,20 @@ of every script that shows it.
 
 The `ta.*` kernels on `na` values, from those exports: `math.sum`, `ta.sma`, `ta.range` and `ta.stoch` answer on an `na`
 bar from the values before it, `ta.wma`, `ta.dev`, `ta.cci` and `ta.cum` are `na` there; `ta.rising` and `ta.falling`
-count steps, and a step to or from an `na` is none; `ta.correlation` has a ring whose place an `na` bar leaves as it is.
+count steps, and a step to or from an `na` is none; `ta.rci` has a ring whose place an `na` bar leaves as it is.
 `ta.highest`, `ta.lowest`, `ta.highestbars` and `ta.lowestbars` are computed as TradingView does since December 2026
 (PyneCore `lib/ta.py`, commit e6c5e7644; 4490 of 4490 values of its export are the same bits here): the window is the last
 `length` values that are not `na` which the call site received, of equal extremes the newest counts, and on an `na` bar
 the window answers as it stands. TradingView changed this: in the exports of October 2026 the oldest of equal extremes
 counts and an `na` empties the window, so six scripts of the oracle differ here on purpose.
+
+`session.isfirstbar` and `session.islastbar` are true on the bar that holds the session's open or close: a day whose bar
+there is missing has none, and the chart's first and last bar are nothing special (a US stock, BINANCE:BTCUSDT and
+CAPITALCOM:EURUSD). A day that ends early is known only when the bars file names it (`early_closes` in its sidecar).
+
+`math.sum`, `ta.sma`, `variance`, `stdev`, `vwma`, `cci`, `cmo`, `mfi` and `bb` share one rolling compensated sum, as
+PyneSys describes TradingView's since October 2026 (PyneCore `core/rolling_sum.py`); the older exports differ from it in the last
+digits. `linreg`, `alma` and `swma` give the same bits as every export.
 
 Colors are four bytes (red, green, blue, opacity): the transparency reads back as a whole number, `color.new()` and
 `color.rgb()` of constants cut their arguments otherwise than those of series, and `==` depends on the script's version
@@ -338,7 +347,9 @@ matrix, Hessenberg reduction and QR for another one); the eigenvectors of a matr
 
 The `ta.*` kernels follow PyneSys' measurements where PyneCore `lib/ta.py` cites them:
 `crossover` and `crossunder` keep the relation of the last bar where both sources were defined, `cross` the last
-relation unequal beyond the tolerance; `rising`, `falling`, `cmo`, `mfi` and `rsi` apply the tolerance (an `rsi` side
+relation that was not equal (all three exact, without the tolerance); `linreg` with a length that is no series keeps a
+ring of length + 1 places by chart bar, with a series length the values of all bars, so the two differ in a branch that
+skips bars; `rising`, `falling`, `cmo`, `mfi` and `rsi` apply the tolerance (an `rsi` side
 within it is zero and saturates the result; an `mfi` change within it counts on neither side, an `na` change on both);
 `ema` and `rma` skip an `na` bar whole; `variance`, `stdev` and `correlation` use the measured formulas with their
 clamps at zero; `rci` ranks values within 1e-10 of a tie group's smallest member alike and correlates the ranks with
@@ -347,8 +358,8 @@ the bar offsets; `percentrank` counts a previous value within the tolerance abov
 rank order with `na` slots, an underfull window topped up from the source's history, one step per execution of the
 call site, an `na` length gives `na`, the linear position `length * percentage / 100 + 0.5`). `math.round` and
 `math.round_to_mintick` follow PyneCore `lib/math.py`: a precision of 0 or below rounds to an integer, a positive one
-rounds only the fraction, a near tie is decided on the exact product with the tolerance, the tick grid comes from
-`pricescale` and `minmove`; a fractional or `na` precision is refused (TradingView takes 10^-precision from its own
+rounds only the fraction, a near tie is decided on the exact product with the tolerance, a mintick below 1 rounds the
+fraction likewise and one from 1 up the whole number by `pricescale` and `minmove`; a fractional or `na` precision is refused (TradingView takes 10^-precision from its own
 runtime's `pow`, which matched .NET's at every integral precision and differed at one of 1601 fractional ones in a
 local JVM check). The `array.*` functions follow PyneCore `lib/array.py`: an `na` index reads `na` (`get`), changes
 nothing (`set`, `remove` on a number array) or appends (`insert`); `remove` with an `na` index on a string or

@@ -75,7 +75,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>--feed &lt;csv&gt;</c> (repeatable) adds bars of another timeframe or symbol for request.security() and
     /// request.security_lower_tf(), in the CSV form of <c>--bars</c>, with the symbol in <c>&lt;csv&gt;.json</c>
     /// (<c>prefix</c>, <c>ticker</c>, <c>aliases</c>, <c>type</c>, <c>currency</c>, <c>basecurrency</c>,
-    /// <c>timezone</c>, <c>session</c>, <c>session_hours</c>, <c>mintick</c>, <c>pointvalue</c>, <c>timeframe</c>,
+    /// <c>timezone</c>, <c>session</c>, <c>session_hours</c>, <c>early_closes</c>, <c>mintick</c>, <c>pointvalue</c>, <c>timeframe</c>,
     /// <c>source</c>); a run that read a feed whose source is not TradingView is <c>unverified</c>. A
     /// <c>&lt;csv&gt;.json</c> next to the <c>--bars</c> file names the chart's symbol the same way (it replaces
     /// <c>--ticker</c>); when its source is not TradingView every run is <c>unverified</c>.
@@ -84,6 +84,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// (<see cref="ValueComparison"/>): a script with a difference is <c>differs</c>. The symbol comes from
     /// <c>&lt;csv&gt;.json</c>, as beside <c>--bars</c>. <c>--differences &lt;csv&gt;</c> writes one line per differing column:
     /// how many bars differ, the first and the last of them (0-based) and both values on the first.
+    /// <c>--tolerance X</c> is the relative difference that counts as equal (1e-9; 0 counts every last digit).
     /// Test inputs that are not ours are passed by path and never copied into the repository.
     /// </summary>
     internal static class Program
@@ -130,6 +131,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--feed": feedPaths.Add(args[++i]); break;
                     case "--compare": comparePath = args[++i]; break;
                     case "--differences": differencesPath = args[++i]; break;
+                    case "--tolerance": ValueComparison.Tolerance = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     default: inputs.Add(args[i]); break;
                 }
             }

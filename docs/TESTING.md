@@ -254,7 +254,7 @@ of them through an `input.symbol` without an exchange prefix, which TradingView 
 366 a lower timeframe than the chart's (this run has only the chart's daily bars), 113 request financial, earnings,
 dividend or other non-price data, and 146 use a setting or a case whose TradingView behaviour is not measured yet or
 need other bars (a `for` loop with an na start 21, `str.tostring()` masks with an unquoted '%' or without an integer
-digit 19, an extended session 16, multi-day timeframes, `indicator(timeframe=...)` on a lower timeframe 10, a
+digit 19, an extended session 16, periods of several days on symbols of an exchange, `indicator(timeframe=...)` on a lower timeframe 10, a
 `request.security()` call site that did not run on a bar of its requested context 7, date strings and years of
 `timestamp()`, `strategy.risk.*` limits, `str.split` with an empty part 6, a `matrix.add_col()` / `add_row()` of na
 values on an empty matrix, ...). The `timeout` count depends on the
@@ -286,16 +286,17 @@ background and the run test goes on). The report groups the first finding of eve
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
-Results measured on TradingView (cited in the scripts) are checked by five scripts that stop with
+Results measured on TradingView (cited in the scripts) are checked by six scripts that stop with
 `FAILED: <case>` at the first case that differs: `measured.pine` (built-ins), `exports.pine` and `exports_v5.pine` (rules
 read off chart exports: grouping of sums, `na` in arrays and in the source of `ta.*`, colors, matrices, `math.random()`,
-the drawing limit), `objects.pine` (objects sorted and searched by a field, constant references, qualifiers) and
+the drawing limit), `kernels.pine` (`ta.linreg` in a branch, `ta.cross`, sums near zero, tick rounding, periods of
+several weeks and months, `timeframe.from_seconds()`), `objects.pine` (objects sorted and searched by a field, constant references, qualifiers) and
 `order_fills.pine` (the executions `strategy(calc_on_order_fills=true)` adds after a fill: what goes back to the bar's
 start, a reversal and a partial close placed by such an execution):
 
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured
 
-Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=5 ok=5 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
+Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=6 ok=6 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
 
 Chart exports of TradingView ("Export chart data": the bars and one column per plot) are compared value by value:
 
@@ -303,8 +304,9 @@ Chart exports of TradingView ("Export chart data": the bars and one column per p
 
 `<list.csv>` has one line `<script>.pine,<export>.csv` per script, `<list.csv>.json` names the symbol as the sidecar of
 `<bars>` does. Every script runs on the bars of its own export; plots and columns pair by title, and a relative
-difference above 1e-9 puts the script into the class `differs` with the first differing bar; `--differences <csv>` lists
-every differing column with its first and last differing bar. The last bar of an export
+difference above 1e-9 (`--tolerance <x>`, 0 for the same bits) puts the script into the class `differs` with the first
+differing bar; `--differences <csv>` lists every differing column with its first and last differing bar. A symbol with days
+that end early names them in the sidecar (`"early_closes": {"2024-12-24": "1300"}`). The last bar of an export
 is left out (it can have been open), and so is a cell that holds `?`: rows with the time, flat prices and `?` in every
 plot column, put before an export that does not begin with the chart's first bar, give `bar_index` the chart's count. The
 values a script builds up from the bars before such an export cannot be shown, and an export without the volume column

@@ -641,8 +641,9 @@ namespace QuantroLean.Pine.Runtime
         public static PineArray<double> array_standardize(PineArray<double> id)
         {
             var a = Num(id, "array.standardize");
+            // Without any deviation every element is 1 (measured on TradingView: PyneCore lib/array.py).
             double mean = array_avg(id), sd = array_stdev(id);
-            return new PineArray<double>(a.Select(x => (x - mean) / sd));
+            return new PineArray<double>(a.Select(x => sd == 0 && !double.IsNaN(x) ? 1 : (x - mean) / sd));
         }
 
         public static PineArray<double> array_abs(PineArray<double> id) => new(Num(id, "array.abs").Select(Math.Abs));

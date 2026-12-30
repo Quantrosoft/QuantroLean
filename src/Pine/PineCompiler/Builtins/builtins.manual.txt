@@ -73,6 +73,7 @@ var syminfo.main_tickerid: simple string
 optional array.new_linefill.size
 # corpus: `array.join(array.new<string>(_len, _str))` without a separator in a published script
 optional array.join.separator
+optional timeframe.change.timeframe
 
 # corpus (published v5 scripts): v5 still takes the deprecated `when` of the strategy order functions and the `transp`
 # of the plots and fills that v6 removed; `when` is the second argument of strategy.close and the first of

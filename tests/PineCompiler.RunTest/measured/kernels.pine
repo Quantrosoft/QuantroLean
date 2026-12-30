@@ -1,0 +1,95 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// Rules of ta.*, timeframe.* and the rounding functions that PyneSys measured on TradingView until December 2026 (cited at
+// each function in PyneCore's lib/ta.py, lib/math.py, lib/array.py and core/resampler.py) or that TradingView's reference
+// manual states. The cases are our own; a check that fails stops the script with "FAILED: <case>". A chart of daily bars
+// of a symbol with a mintick of 0.01, at least 60 bars.
+//@version=6
+indicator("Kernels and periods")
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+near(float a, float b) =>
+    math.abs(a - b) <= 1e-13 * math.max(1, math.abs(b))
+
+// ta.linreg in a branch that skips every bar with bar_index % 4 == 1. With a fixed length of 3 the window is a ring of 4
+// places by chart bar, and the place of the skipped bars still holds its first value 0: 5, 0, 7 on bar 6. With a series
+// length a skipped bar has the value of the bar before it: 5, 5, 7.
+float x = bar_index + 1
+int threeSeries = bar_index >= 0 ? 3 : 4
+float ring = na
+float held = na
+if bar_index % 4 != 1
+    ring := ta.linreg(x, 3, 0)
+    held := ta.linreg(x, threeSeries, 0)
+if bar_index == 6
+    check(near(ring, 5), "ta.linreg with a fixed length keeps a ring of length + 1 places")
+    check(near(held, 17.0 / 3 + 1), "ta.linreg with a series length holds the last value on a skipped bar")
+one = ta.linreg(x, 1, 0)
+check(na(one), "ta.linreg over one bar is na")
+
+// ta.cross remembers the last relation that was not equal and knows no tolerance.
+float step = bar_index == 1 or bar_index == 4 ? 1e-12 : bar_index == 2 ? -1e-12 : 0
+crossed = ta.cross(step, 0)
+if bar_index < 6
+    check(crossed == (bar_index == 2 or bar_index == 4), "ta.cross on steps of 1e-12, bar " + str.tostring(bar_index))
+
+// A partial sum of ta.wma within the tolerance of zero is zero.
+tiny = ta.wma(1e-11, 3)
+if bar_index >= 2
+    check(tiny * 1e12 == 0, "ta.wma of a source below the tolerance is 0")
+weighted = ta.swma(x)
+if bar_index >= 3
+    check(near(weighted, x - 1.5), "ta.swma")
+
+// array.standardize: without any deviation every element is 1.
+flat = array.standardize(array.from(2.0, 2.0, 2.0))
+check(flat.get(0) == 1 and flat.get(2) == 1, "array.standardize of equal elements")
+
+// A mintick below 1 keeps the integer part and rounds the fraction: 1 + 0.57 is one step below the literal 1.57.
+if syminfo.mintick == 0.01
+    check((math.round_to_mintick(1.56789918) - 1.57) * 1e16 < -1, "math.round_to_mintick(1.56789918) is 1.5699999999999998")
+
+// timeframe.in_seconds and from_seconds: the next valid timeframe, of two equal ones that of the larger unit.
+check(timeframe.in_seconds("1M") == 2628003, "a month has 2628003 seconds")
+check(timeframe.from_seconds(31) == "45S" and timeframe.from_seconds(46) == "1", "from_seconds below a minute")
+check(timeframe.from_seconds(61) == "2" and timeframe.from_seconds(86401) == "2D", "from_seconds rounds up")
+check(timeframe.from_seconds(604800) == "1W" and timeframe.from_seconds(2628003) == "1M", "from_seconds takes the larger unit")
+check(timeframe.from_seconds(1000000000) == "12M", "from_seconds ends at 12M")
+
+// Periods of several weeks count from the year's first Monday, those of several months from January.
+int monday = time - (dayofweek == dayofweek.sunday ? 6 : dayofweek - 2) * 86400000
+int newYear = timestamp(year(monday), 1, 1, 0, 0)
+int days = int((monday - newYear) / 86400000.0)
+int period = year(monday) * 1000 + int(int(days / 7) / 3)
+bool newWeeks = timeframe.change("3W")
+bool newQuarter = timeframe.change("3M")
+if bar_index > 0
+    check(newWeeks == (period != period[1]), "timeframe.change(3W) on " + str.format_time(time))
+    check(newQuarter == (int((month - 1) / 3) != int((month[1] - 1) / 3)), "timeframe.change(3M) on " + str.format_time(time))
+bool newBar = timeframe.change()
+bool newBarEmpty = timeframe.change("")
+check(newBar == (bar_index > 0) and newBarEmpty == newBar, "without a timeframe timeframe.change is that of the chart")
+check(session.isfirstbar and session.islastbar, "a daily bar is the first and the last of its session")
+plot(x)

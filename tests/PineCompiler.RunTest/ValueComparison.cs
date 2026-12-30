@@ -40,8 +40,8 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// </summary>
     internal sealed class ValueComparison
     {
-        /// <summary>The largest relative difference that counts as equal; TradingView's export rounds.</summary>
-        public const double Tolerance = 1e-9;
+        /// <summary>The largest relative difference that counts as equal (--tolerance); TradingView's export rounds.</summary>
+        public static double Tolerance { get; set; } = 1e-9;
 
         private readonly List<(string Title, double[] Values)> _columns = new List<(string, double[])>();
         private readonly long[] _time;
@@ -60,7 +60,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             var header = Split(lines[0]);
             int first = header.Count > 5 && header[5].Equals("volume", StringComparison.OrdinalIgnoreCase) ? 6 : 5;
             var rows = lines.Skip(1).Select(Split).ToList();
-            _time = rows.Select(r => long.Parse(r[0], CultureInfo.InvariantCulture)).ToArray();
+            _time = rows.Select(r => PineBars.ParseTime(r[0])).ToArray();
             for (int c = first; c < header.Count; c++)
                 _columns.Add((header[c], rows.Select(r => c < r.Count ? Number(r[c]) : double.NaN).ToArray()));
         }

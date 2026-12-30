@@ -152,16 +152,44 @@ namespace QuantroLean.Pine.Runtime
             Unit == "" ? Multiplier.ToString(CultureInfo.InvariantCulture)
             : (Multiplier == 1 && version < 6 && Unit is "D" or "W" or "M" ? "" : Multiplier.ToString(CultureInfo.InvariantCulture)) + Unit;
 
-        /// <summary>Length in seconds (a month counts 30.4375 days, as timeframe.in_seconds does).</summary>
+        /// <summary>Length in seconds; a month counts <see cref="MonthSeconds"/>.</summary>
         public double Seconds => Unit switch
         {
             "S" => Multiplier,
             "" => Multiplier * 60.0,
             "D" => Multiplier * 86400.0,
             "W" => Multiplier * 7 * 86400.0,
-            "M" => Multiplier * 2629800.0,
+            "M" => Multiplier * MonthSeconds,
             _ => double.NaN,
         };
+
+        /// <summary>The seconds of a month in timeframe.in_seconds() (reference manual: "calculations use 2628003 as the
+        /// number of seconds in one month").</summary>
+        public const double MonthSeconds = 2628003;
+
+        private static readonly (string Unit, double Seconds, int[] Multipliers)[] s_valid =
+        {
+            ("S", 1, new[] { 1, 5, 10, 15, 30, 45 }),
+            ("", 60, Enumerable.Range(1, 1440).ToArray()),
+            ("D", 86400, Enumerable.Range(1, 365).ToArray()),
+            ("W", 7 * 86400, Enumerable.Range(1, 52).ToArray()),
+            ("M", MonthSeconds, Enumerable.Range(1, 12).ToArray()),
+        };
+
+        /// <summary>timeframe.from_seconds(): the shortest valid timeframe that is not shorter than the seconds, of two
+        /// equal ones that of the larger unit ("1W", not "7D"), "12M" above all of them (reference manual; the valid
+        /// multipliers from the user manual, Concepts / Timeframes).</summary>
+        public static string FromSeconds(double seconds)
+        {
+            (string Text, double Seconds) best = ("12M", double.PositiveInfinity);
+            foreach (var (unit, length, multipliers) in s_valid)
+            {
+                int m = Array.Find(multipliers, x => x * length >= seconds);
+                if (m > 0 && m * length <= best.Seconds)
+                    best = (m.ToString(CultureInfo.InvariantCulture) + unit, m * length);
+            }
+            return best.Text;
+        }
 
         public static PineTimeframe Parse(string? text)
         {
@@ -228,6 +256,8 @@ namespace QuantroLean.Pine.Runtime
         public string Session { get; init; } = "regular";
         /// <summary>The regular session, HHmm-HHmm in the exchange time zone.</summary>
         public string SessionHours { get; init; } = "0930-1600";
+        /// <summary>The trading days whose session ends early, with the minute of the day it ends at.</summary>
+        public IReadOnlyDictionary<DateTime, int> EarlyCloses { get; init; } = new Dictionary<DateTime, int>();
         public double MinTick { get; init; } = 0.01;
         public double PointValue { get; init; } = 1;
         /// <summary>syminfo.mincontract, the symbol's lot: TradingView floors every order quantity to a whole number of

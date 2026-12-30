@@ -1620,6 +1620,9 @@ namespace QuantroLean.Pine.CodeGen
             bool makesColor = name is "color_new" or "color_rgb", statement = true;
             if (makesColor && args.All(a => b.Table[a.Value]?.Qualifier == Qualifier.Const))
                 name += "_const";
+            // ta.linreg keeps its window otherwise when the length is a series, whatever its values (Library/Ta.cs).
+            if (name == "ta_linreg" && assigned[1] is { } length && b.Table[length[0].Value]?.Qualifier == Qualifier.Series)
+                name += "_series";
             string text = $"P.@{name}{generic}({string.Join(", ", parts)})";
             if (makesColor && VersionOf(call) <= 5)
                 (text, statement) = (text + (f.Name == "color.rgb" ? ".MadeRgb" : ".Made"), false);

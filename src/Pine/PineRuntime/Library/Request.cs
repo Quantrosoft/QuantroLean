@@ -655,10 +655,11 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>timeframe.change(timeframe): true on the first bar of a new period of the timeframe, false on the
         /// call's first evaluation (the period it starts in has no predecessor) and on bar 0. Evidence: PyneCore
         /// lib/_timeframe_change.py (the first call only remembers the period; with the chart's own timeframe every bar
-        /// starts a period), and the TradingView-verified script orb_heikin_ashi_spy_5min_correlation_strategy, whose
-        /// TradingView/RelativeValue library reads the last value of an empty array on bar 0 if the call is true there.
+        /// starts a period; without the argument or with "" it is the chart's), and the TradingView-verified script
+        /// orb_heikin_ashi_spy_5min_correlation_strategy, whose TradingView/RelativeValue library reads the last value of
+        /// an empty array on bar 0 if the call is true there.
         /// A timeframe below the chart's is refused: TradingView's result is not measured.</summary>
-        public static bool timeframe_change(PineContext C, CallState cs, string timeframe)
+        public static bool timeframe_change(PineContext C, CallState cs, string? timeframe = null)
         {
             var tf = string.IsNullOrEmpty(timeframe) ? C.Timeframe : PineTimeframe.Parse(timeframe);
             if (tf.Seconds < C.Timeframe.Seconds)
@@ -971,7 +972,7 @@ namespace QuantroLean.Pine.Runtime
             return a;
         }
 
-        // ta.vwap: hlc3 weighted by volume, restarting at each session's first bar (Ta.cs ta_vwap's anchor).
+        // ta.vwap: hlc3 weighted by volume, restarting at each day's first bar (Ta.cs ta_vwap's anchor).
         private double[] Vwap()
         {
             var a = new double[Bars.Count];
@@ -980,7 +981,7 @@ namespace QuantroLean.Pine.Runtime
             for (int i = 0; i < a.Length; i++)
             {
                 Bar = i;
-                if (session_isfirstbar)
+                if (FirstBarOfDay)
                     pv = v = 0;
                 double src = (Bars.High[i] + Bars.Low[i] + Bars.Close[i]) / 3, vol = Bars.Volume[i];
                 if (double.IsFinite(src) && double.IsFinite(vol))

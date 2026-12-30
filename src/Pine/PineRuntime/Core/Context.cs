@@ -231,8 +231,38 @@ namespace QuantroLean.Pine.Runtime
         // --- sessions --------------------------------------------------------------------------------------------
 
         private DateTime TradingDay(int bar) => PineCalendar.TradingDate(this, Local(Bars.Time[bar]));
-        public bool session_isfirstbar => Bar == 0 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar - 1);
-        public bool session_islastbar => Bar == Bars.Count - 1 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar + 1);
+
+        /// <summary>The first bar of a session is the one that holds its open, the last one the one that holds its close;
+        /// a day whose bar there is missing has none, and the chart's first and last bar are nothing special. Measured
+        /// on TradingView: a stock on 2 minutes whose bar at 15:58 is missing on some days, BINANCE:BTCUSDT 2m,
+        /// CAPITALCOM:EURUSD 60m. The close of a shortened day is known only from the bars file's early_closes.</summary>
+        public bool session_isfirstbar => Timeframe.IsDwm || Holds(0, SessionMinutes.Start);
+        public bool session_islastbar
+        {
+            get
+            {
+                if (Timeframe.IsDwm)
+                    return true;
+                int end = SessionMinutes.End;
+                if (Symbol.EarlyCloses.TryGetValue(TradingDay(Bar), out int early))
+                    end = early;
+                return Holds(1, end % 1440);
+            }
+        }
+
+        // Whether the bar's time holds the minute of the day: from its open on (after 0), or up to its end (after 1).
+        private bool Holds(int after, int minute)
+        {
+            double open = Local(Bars.Time[Bar]).TimeOfDay.TotalSeconds, mark = minute * 60.0;
+            if (after == 0 ? mark < open : mark <= open)
+                mark += 86400;
+            return after == 0 ? mark < open + Timeframe.Seconds : mark <= open + Timeframe.Seconds;
+        }
+
+        /// <summary>The default anchor of ta.vwap: the first bar there is of a trading day, whether or not it holds the
+        /// session's open, and bar 0 (measured on TradingView by PyneSys: BINANCE:BTCUSDT 240, 09.02.2018 begins at
+        /// 08:00 after an outage).</summary>
+        internal bool FirstBarOfDay => Bar == 0 || Timeframe.IsDwm || TradingDay(Bar) != TradingDay(Bar - 1);
         public bool session_isfirstbar_regular => session_isfirstbar;
         public bool session_islastbar_regular => session_islastbar;
         public bool session_ismarket => true;

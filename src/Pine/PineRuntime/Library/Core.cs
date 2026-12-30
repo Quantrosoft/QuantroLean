@@ -284,22 +284,26 @@ namespace QuantroLean.Pine.Runtime
             double magnitude = negative ? -number : number;
             if (precision <= 0)
                 return math_round(number);
-            double p = Math.Min(precision, 16);
-            double scale = 1.0 / Math.Pow(10.0, -p);
+            double value = RoundFraction(magnitude, 1.0 / Math.Pow(10.0, -Math.Min(precision, 16)));
+            return negative ? 0.0 - value : value;
+        }
+
+        private static double RoundFraction(double magnitude, double scale)
+        {
             double fraction = magnitude % 1.0;
             double scaled = fraction * scale;
             double units = Math.Floor(scaled);
             if (RoundsUp(scaled, Math.FusedMultiplyAdd(fraction, scale, -scaled), units))
                 units += 1;
-            double value = magnitude - fraction + units / scale;
-            return negative ? 0.0 - value : value;
+            return magnitude - fraction + units / scale;
         }
 
-        /// <summary>math.round_to_mintick as PyneSys measured it on TradingView (PyneCore lib/math.py, BINANCE:BTCUSDT
-        /// 30m): the position on the tick grid is number * pricescale / minmove (the integer pair, not the double
-        /// mintick), rounded half away from zero with the tie decided on the exact product with the 1e-10 tolerance
-        /// (19999.585 rounds up at 8.7e-11 below the tie, 16384.245 down at 1.0e-10), and the result is units *
-        /// minmove / pricescale.</summary>
+        /// <summary>math.round_to_mintick as PyneSys measured it on TradingView (PyneCore lib/math.py). A mintick below 1
+        /// rounds as math.round() with a precision does: the integer part stays and the fraction goes to the grid of
+        /// 1 / mintick (16.12.2026, EURUSD 30m, NIFTY 30m, BTCUSDT 30m: 1.1532213 is 1.1532200000000001 at 0.00001, not
+        /// the double nearest to 1.15322). From 1 up the position on the tick grid is number * pricescale / minmove (the
+        /// integer pair, not the double mintick), rounded half away from zero with the tie decided on the exact product
+        /// with the 1e-10 tolerance, and the result is units * minmove / pricescale.</summary>
         public static double math_round_to_mintick(PineContext C, double number)
         {
             if (!double.IsFinite(number))
@@ -307,6 +311,11 @@ namespace QuantroLean.Pine.Runtime
             double pricescale = C.syminfo_pricescale, minmove = C.syminfo_minmove;
             bool negative = number < 0;
             double magnitude = negative ? -number : number;
+            if (minmove < pricescale)
+            {
+                double value = RoundFraction(magnitude, 1.0 / (minmove / pricescale));
+                return negative ? 0.0 - value : value;
+            }
             double product = magnitude * pricescale;
             double error = Math.FusedMultiplyAdd(magnitude, pricescale, -product);
             double scaled = product / minmove;
@@ -877,17 +886,8 @@ namespace QuantroLean.Pine.Runtime
             return tf.Seconds;
         }
 
-        public static string timeframe_from_seconds(double seconds)
-        {
-            long s = (long)seconds;
-            if (s % (86400L * 7) == 0 && s >= 86400L * 7 && s % 2629800 != 0)
-                return (s / (86400 * 7)) + "W";
-            if (s % 86400 == 0)
-                return (s / 86400) + "D";
-            if (s % 60 == 0)
-                return (s / 60).ToString(CultureInfo.InvariantCulture);
-            return s + "S";
-        }
+        public static string? timeframe_from_seconds(double seconds) =>
+            double.IsNaN(seconds) ? null : PineTimeframe.FromSeconds(Math.Truncate(seconds));
 
         // A ticker id with a session or an adjustment carries them in a JSON object after "=" (our own form; the
         // reference manual does not show TradingView's string), so request.security() sees what was asked for and

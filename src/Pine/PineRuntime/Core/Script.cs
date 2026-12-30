@@ -324,8 +324,6 @@ namespace QuantroLean.Pine.Runtime
     /// and the close time of each bar.</summary>
     public static class PineCalendar
     {
-        private static readonly DateTime Monday = new DateTime(1970, 1, 5);
-
         /// <summary>
         /// [OVERNIGHT-DAYS] The trading day an exchange-local time belongs to: the day its session ends on. A session
         /// that runs over midnight ("1700-1700" of a currency pair) opens on the previous calendar day. Evidence: the
@@ -341,9 +339,12 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>
         /// The period of timeframe <paramref name="tf"/> the bar opening at <paramref name="timeMs"/> belongs to.
         /// Days are trading days (<see cref="TradingDate"/>; the session of an equity lies within one calendar day);
-        /// weeks start on Monday; months are calendar months, multiples counted from January (3M = quarters); intraday
-        /// periods are counted from the session start of the day, as an equity's 60-minute bars start at 09:30 and a
-        /// currency pair's 4-hour bars at 17:00.
+        /// weeks start on Monday; months are calendar months; intraday periods are counted from the session start of the
+        /// day, as an equity's 60-minute bars start at 09:30 and a currency pair's 4-hour bars at 17:00.
+        /// Several days, weeks or months count from the start of each year: days as the number of the day the market
+        /// opens on (<see cref="DayOfYear"/>), weeks from the year's first Monday (a week belongs to the year of its
+        /// Monday), months from January (3M = quarters). Measured on TradingView: CAPITALCOM:EURUSD, 32036 bars of
+        /// timeframe.change() on 2D, 3D, 7D, 3W, 5W, 7W and 3M (PyneCore tests/t01_lib/t01_timeframe).
         /// </summary>
         public static long PeriodKey(PineContext c, long timeMs, PineTimeframe tf)
         {
@@ -354,19 +355,37 @@ namespace QuantroLean.Pine.Runtime
             switch (tf.Unit)
             {
                 case "D":
-                    if (m != 1)
-                        throw new PineNotSupportedException($"the {m}D timeframe (multi-day periods)");
-                    return day;
+                    return m == 1 ? day : date.Year * 1000L + DayOfYear(c.Symbol, date, tf) / m;
                 case "W":
-                    return (long)Math.Floor((date - Monday).TotalDays / 7) / m;
+                    var monday = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+                    return monday.Year * 1000L + (monday.DayOfYear - 1) / 7 / m;
                 case "M":
-                    return (date.Year * 12L + date.Month - 1) / m;
+                    return date.Year * 1000L + (date.Month - 1) / m;
                 case "T":
                     throw new PineNotSupportedException("tick timeframes");
                 default:
                     double sinceSession = (local - SessionStart(c, date)).TotalSeconds;
                     return day * 1_000_000 + (long)Math.Floor(sinceSession / tf.Seconds);
             }
+        }
+
+        /// <summary>
+        /// The number of a trading day in its year, from 0, as multi-day bars count it (measured on TradingView by
+        /// PyneSys, PyneCore core/resampler.py): every day where the market never closes (BINANCE:BTCUSDT), every
+        /// Monday to Friday on currency pairs and CFDs, whose holidays count too (OANDA and CAPITALCOM). An exchange's
+        /// own symbols leave out its holidays, and a run has no holiday calendar: refused.
+        /// </summary>
+        private static int DayOfYear(PineSymbol symbol, DateTime date, PineTimeframe tf)
+        {
+            int before = date.DayOfYear - 1;
+            if (symbol.Type == "crypto" || symbol.SessionHours == "24x7")
+                return before;
+            if (symbol.Type is not ("forex" or "cfd"))
+                throw new PineNotSupportedException($"the {tf} timeframe of a {symbol.Type} symbol (its bars follow the exchange's holidays)");
+            int weekdays = 0, first = (int)new DateTime(date.Year, 1, 1).DayOfWeek;
+            for (int i = 0; i < before; i++)
+                weekdays += (first + i) % 7 is not (0 or 6) ? 1 : 0;
+            return weekdays;
         }
 
         /// <summary>The exchange-local start and end of the session of a trading day.</summary>

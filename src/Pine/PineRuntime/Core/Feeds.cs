@@ -92,7 +92,7 @@ namespace QuantroLean.Pine.Runtime
             if (from.IsIntraday)
                 return !to.IsIntraday || to.Seconds % from.Seconds == 0;
             if (from.IsDaily)
-                return from.Multiplier == 1 && (to.IsWeekly || to.IsMonthly);
+                return from.Multiplier == 1;
             return from.Unit == to.Unit && to.Multiplier % Math.Max(from.Multiplier, 1) == 0;
         }
     }

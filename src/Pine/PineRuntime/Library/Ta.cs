@@ -36,8 +36,11 @@ namespace QuantroLean.Pine.Runtime
     // Float order: TradingView's results are reproduced bit for bit only in its order of operations. The orders used
     // here are those OpenPineScript (tests/common/ta_bit_exact_tv.test.ts) records as matching TradingView's exported
     // values: rma = (prev * (length - 1) + src) / length, ema = prev + alpha * (src - prev), both seeded with the sma of
-    // the first `length` finite values and skipping na and infinite samples; sma = compensated window sum / length;
-    // variance = compensated sum of squares / n - (compensated mean)^2; percentrank = 100 * count / length.
+    // the first `length` finite values and skipping na and infinite samples; percentrank = 100 * count / length. The
+    // window sums (math.sum, sma, variance, vwma, cci, mfi, ...) are one rolling compensated sum (RollingSum); linreg,
+    // alma, swma, wma, dev and cog add their window anew on every bar in the order PyneCore's lib/ta.py cites. linreg,
+    // alma and swma are the same bits as TradingView's exports of 2025 and 2026 on every bar; the window sums differ
+    // from the exports of October 2026 in the last digits, TradingView computed them otherwise then.
     //
     // na values in a source: the comments below that say "measured on TradingView" without another source were read off
     // TradingView's exported values of the scripts in the public repository Tealstreet/tealscript-oracle (BINANCE:BTCUSDT,
@@ -138,6 +141,62 @@ namespace QuantroLean.Pine.Runtime
         }
     }
 
+    /// <summary>
+    /// math.sum: the sum of the last n finite values, kept from bar to bar as TradingView keeps it. Each step is one
+    /// addition of Neumaier's compensated sum, and the pair (sum, compensation) is never made anew, so what a huge value
+    /// left behind in its low digits stays after it has gone. Measured on TradingView by PyneSys (PyneCore
+    /// core/rolling_sum.py: CAPITALCOM:BTCUSD 5m, 20900 bars per probe, lengths 2 to 14, constant and changing, holes,
+    /// 1e15 spikes, every bar bit for bit), 29.10.2026; exports before the autumn of 2026 follow an older sum.
+    /// The order of the steps on a bar: the values that leave, oldest first (a shorter window), or the values that come
+    /// back, newest first and one more than the window holds (a longer one), then the value that leaves as the window
+    /// moves on, then the bar's own. A bar without a finite value moves nothing: the sum that stands is the result.
+    /// </summary>
+    internal sealed class RollingSum
+    {
+        // The finite values, each under its number: a call that runs again on the bar puts its value in the same place.
+        private readonly Series<double> _values = new Series<double>();
+        private int _bar = int.MinValue, _count, _countC, _width, _widthC;
+        private double _sum, _rest, _sumC, _restC;
+
+        public double Update(int bar, double x, int n)
+        {
+            if (bar != _bar)
+            {
+                (_sumC, _restC, _widthC, _countC) = (_sum, _rest, _width, _count);
+                _bar = bar;
+            }
+            (_sum, _rest, _count) = (_sumC, _restC, _countC);
+            int own = double.IsFinite(x) ? 1 : 0;
+            if (own == 1)
+                _values.Set(_count++, x);
+            var values = _values.Values;
+            int width = Math.Min(n, _count);
+            _width = width;
+            if (own == 1 || width != _widthC)
+            {
+                int before = _widthC + own; // the former window lies at the offsets own ... before - 1
+                if (before > width)
+                    for (int k = before - 1; k > width; k--)
+                        Add(-values[_count - 1 - k]);
+                else
+                    for (int k = before; k < (own == 1 ? Math.Min(width + 1, _count) : width); k++)
+                        Add(values[_count - 1 - k]);
+                if (width < _count && (own == 1 || _widthC > width))
+                    Add(-values[_count - 1 - width]);
+                if (own == 1)
+                    Add(x);
+            }
+            return width >= n ? _sum + _rest : double.NaN;
+        }
+
+        private void Add(double v)
+        {
+            double t = _sum + v;
+            _rest += Math.Abs(_sum) >= Math.Abs(v) ? _sum - t + v : v - t + _sum;
+            _sum = t;
+        }
+    }
+
     /// <summary>The recursive averages ema and rma, with the commit at bar boundaries.</summary>
     internal sealed class Smoother
     {
@@ -185,7 +244,8 @@ namespace QuantroLean.Pine.Runtime
     public static partial class P
     {
         private sealed class W1 { public readonly Window A = new Window(); }
-        private sealed class W2 { public readonly Window A = new Window(); public readonly Window B = new Window(); }
+        private sealed class R1 { public readonly RollingSum A = new RollingSum(); }
+        private sealed class R2 { public readonly RollingSum A = new RollingSum(); public readonly RollingSum B = new RollingSum(); }
         private sealed class S1 { public readonly Smoother A = new Smoother(); }
         private sealed class H1 { public readonly Series<double> A = new Series<double>(); }
         private sealed class H2 { public readonly Series<double> A = new Series<double>(); public readonly Series<double> B = new Series<double>(); }
@@ -196,8 +256,7 @@ namespace QuantroLean.Pine.Runtime
         public static double ta_sma(PineContext C, CallState cs, double source, double length)
         {
             int n = TaMath.Length(length, "sma");
-            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
-            return buf is null ? double.NaN : TaMath.CompSum(buf, n) / n;
+            return cs.Get<R1>().A.Update(C.Bar, source, n) / n;
         }
 
         public static double ta_ema(PineContext C, CallState cs, double source, double length) =>
@@ -208,7 +267,9 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>The weighted average of the last n bars, where a bar with an na source counts with the last value
         /// before it. It is na on a bar whose own source is na and until the source had n values (measured on
-        /// TradingView: leading, single, alternating and long holes).</summary>
+        /// TradingView: leading, single, alternating and long holes). The window is summed anew on every bar, oldest
+        /// value first, and a partial sum that cancels to within the comparison tolerance of zero is 0 before the next
+        /// value comes (PyneCore lib/ta.py wma, CAPITALCOM:EURUSD 30m, 17.12.2026).</summary>
         private sealed class WeightedAverage
         {
             private readonly Series<double> _held = new Series<double>();
@@ -231,7 +292,8 @@ namespace QuantroLean.Pine.Runtime
                 double num = 0, den = 0;
                 for (int i = 0; i < n; i++)
                 {
-                    num += _held[n - 1 - i] * (i + 1);
+                    double term = _held[n - 1 - i] * (i + 1), sum = num + term;
+                    num = Math.Abs(sum) <= G.Epsilon * Math.Max(1, Math.Abs(num) + Math.Abs(term)) ? 0 : sum;
                     den += i + 1;
                 }
                 return num / den;
@@ -260,12 +322,10 @@ namespace QuantroLean.Pine.Runtime
 
         public static double ta_vwma(PineContext C, CallState cs, double source, double length)
         {
-            var s = cs.Get<W2>();
+            var s = cs.Get<R2>();
             int n = TaMath.Length(length, "vwma");
-            var a = s.A.Last(C.Bar, source * C.volume, n);
-            double sa = a is null ? double.NaN : TaMath.CompSum(a, n) / n;
-            var b = s.B.Last(C.Bar, C.volume, n);
-            double sb = b is null ? double.NaN : TaMath.CompSum(b, n) / n;
+            double sa = s.A.Update(C.Bar, source * C.volume, n) / n;
+            double sb = s.B.Update(C.Bar, C.volume, n) / n;
             return sa / sb;
         }
 
@@ -273,9 +333,11 @@ namespace QuantroLean.Pine.Runtime
         {
             var h = cs.Get<H1>().A;
             h.Set(C.Bar, source);
-            return h[3] * (1.0 / 6) + h[2] * (2.0 / 6) + h[1] * (2.0 / 6) + h[0] * (1.0 / 6);
+            return (h[0] + 2 * h[1] + 2 * h[2] + h[3]) / 6;
         }
 
+        /// <summary>ta.alma: each weight is divided by the sum of the weights before the window is summed, oldest value
+        /// first (PyneCore lib/ta.py, matched bit for bit with TradingView, probe alma_probe).</summary>
         public static double ta_alma(PineContext C, CallState cs, double series, double length, double offset, double sigma, bool floor = false)
         {
             int n = TaMath.Length(length, "alma");
@@ -285,14 +347,13 @@ namespace QuantroLean.Pine.Runtime
                 return double.NaN;
             double m = floor ? Math.Floor(offset * (n - 1)) : offset * (n - 1);
             double s = n / sigma;
+            double Weight(int i) => Math.Exp(-1 * ((i - m) * (i - m)) / (2 * (s * s)));
             double norm = 0, sum = 0;
             for (int i = 0; i < n; i++)
-            {
-                double w = Math.Exp(-(i - m) * (i - m) / (2 * s * s));
-                norm += w;
-                sum += h[n - 1 - i] * w;
-            }
-            return sum / norm;
+                norm += Weight(i);
+            for (int i = 0; i < n; i++)
+                sum += h[n - 1 - i] * (Weight(i) / norm);
+            return sum;
         }
 
         // --- sums, changes, extremes ---------------------------------------------------------------------------------
@@ -301,7 +362,7 @@ namespace QuantroLean.Pine.Runtime
         /// na until there are so many. ta.sma is this sum divided by the length, bit for bit on every bar (both measured
         /// on TradingView).</summary>
         public static double math_sum(PineContext C, CallState cs, double source, double length) =>
-            WindowSum(cs.Get<W1>().A, C.Bar, source, TaMath.Length(length, "sum"));
+            cs.Get<R1>().A.Update(C.Bar, source, TaMath.Length(length, "sum"));
 
         private sealed class CumState
         {
@@ -404,21 +465,20 @@ namespace QuantroLean.Pine.Runtime
             return result;
         }
 
-        /// <summary>ta.cross, as PyneSys measured it on TradingView (PyneCore lib/ta.py, probes U to I): not crossover
-        /// or crossunder. It remembers the last relation that was unequal beyond the comparison tolerance (above,
-        /// below, or none yet) and is true on a strict jump out of it; a run of tolerantly equal values keeps the
-        /// remembered direction, and with none yet (an equal start) it is false. A bar with an na source is false and
-        /// leaves the state alone.</summary>
+        /// <summary>ta.cross, as PyneSys measured it on TradingView (PyneCore lib/ta.py, probes U to I and, for steps of
+        /// 1e-12 and 5e-11, of 16.12.2026): not crossover or crossunder. It remembers the last relation that was not
+        /// equal (above, below, or none yet; exact, no tolerance) and is true on a jump out of it; a run of equal values
+        /// keeps the remembered direction, and with none yet (an equal start) it is false. A bar with an na source is
+        /// false and leaves the state alone.</summary>
         public static bool ta_cross(PineContext C, CallState cs, double source1, double source2)
         {
             var s = CrossStateOf(C, cs);
             if (double.IsNaN(source1) || double.IsNaN(source2))
                 return false;
             bool result = s.ArmedC < 0 && source1 > source2 || s.ArmedC > 0 && source1 < source2;
-            double d = source1 - source2;
-            if (d < -G.Epsilon)
+            if (source1 < source2)
                 s.Armed = -1;
-            else if (d > G.Epsilon)
+            else if (source1 > source2)
                 s.Armed = 1;
             return result;
         }
@@ -637,33 +697,19 @@ namespace QuantroLean.Pine.Runtime
 
         // --- dispersion ---------------------------------------------------------------------------------------------
 
-        /// <summary>The variance of the window as TradingView computes it (PyneCore lib/ta.py, matched bit for bit
-        /// with TradingView, probes m556): with p the sum, q the sum of squares and m = p / n, biased max(0, q / n - m *
-        /// m), unbiased max(0, q / (n - 1) - p * m / (n - 1)), na for an unbiased variance of one value.</summary>
-        [ThreadStatic]
-        private static double[]? _squares;
-
-        private static double Variance(double[] buf, int n, bool biased)
+        /// <summary>The variance as TradingView computes it (PyneCore lib/ta.py, matched bit for bit with TradingView,
+        /// probes m556): with p the sum, q the sum of squares and m = p / n, biased max(0, q / n - m * m), unbiased
+        /// max(0, q / (n - 1) - p * m / (n - 1)), na for an unbiased variance of one value.</summary>
+        private static (double Mean, double Variance) Moments(R2 s, int bar, double x, int n, bool biased)
         {
-            if (!biased && n == 1)
-                return double.NaN;
-            double p = TaMath.CompSum(buf, n);
-            double m = p / n;
-            // One scratch array per thread for the squares (a new one per call was most of the cost of a stdev
-            // called hundreds of times per bar); CompSum reads only its first n entries.
-            var sq = _squares is { } s && s.Length >= n ? s : _squares = new double[Math.Max(n, 64)];
-            for (int i = 0; i < n; i++)
-                sq[i] = buf[i] * buf[i];
-            double q = TaMath.CompSum(sq, n);
-            return biased ? Math.Max(0, q / n - m * m) : Math.Max(0, q / (n - 1) - p * m / (n - 1));
+            double p = s.A.Update(bar, x, n), q = s.B.Update(bar, x * x, n), m = p / n;
+            if (double.IsNaN(p) || double.IsNaN(q) || !biased && n == 1)
+                return (m, double.NaN);
+            return (m, biased ? Math.Max(0, q / n - m * m) : Math.Max(0, q / (n - 1) - p * m / (n - 1)));
         }
 
-        public static double ta_variance(PineContext C, CallState cs, double source, double length, bool biased = true)
-        {
-            int n = TaMath.Length(length, "variance");
-            var buf = cs.Get<W1>().A.Last(C.Bar, source, n);
-            return buf is null ? double.NaN : Variance(buf, n, biased);
-        }
+        public static double ta_variance(PineContext C, CallState cs, double source, double length, bool biased = true) =>
+            Moments(cs.Get<R2>(), C.Bar, source, TaMath.Length(length, "variance"), biased).Variance;
 
         public static double ta_stdev(PineContext C, CallState cs, double source, double length, bool biased = true)
         {
@@ -671,17 +717,23 @@ namespace QuantroLean.Pine.Runtime
             return double.IsNaN(v) ? double.NaN : Math.Sqrt(Math.Max(0, v));
         }
 
+        private sealed class SumState
+        {
+            public readonly RollingSum Sum = new RollingSum();
+            public readonly Series<double> Bars = new Series<double>();
+        }
+
         /// <summary>The mean absolute deviation of the last n bars from their mean; na when one of these bars has an na
         /// source (measured on TradingView for ta.dev and ta.cci; the mean itself, ta.sma, skips it).</summary>
         private static (double Mean, double Dev) MeanDeviation(PineContext C, CallState cs, double source, int n)
         {
-            var w = cs.Get<W1>().A;
-            var buf = w.Last(C.Bar, source, n);
-            if (buf is null)
+            var state = cs.Get<SumState>();
+            double mean = state.Sum.Update(C.Bar, source, n) / n, s = 0;
+            state.Bars.Set(C.Bar, source);
+            if (double.IsNaN(mean))
                 return (double.NaN, double.NaN);
-            double mean = TaMath.CompSum(buf, n) / n, s = 0;
-            var values = w.S.Values;
-            for (int i = values.Length - n; i < values.Length; i++)
+            var values = state.Bars.Values;
+            for (int i = values.Length - 1; i >= values.Length - n; i--)
                 s += Math.Abs(values[i] - mean);
             return (mean, s / n);
         }
@@ -691,13 +743,8 @@ namespace QuantroLean.Pine.Runtime
 
         private sealed class CorrelationState
         {
-            public readonly Window X = new Window(), Y = new Window(), Xy = new Window(), X2 = new Window(), Y2 = new Window();
-        }
-
-        private static double WindowSum(Window w, int bar, double x, int n)
-        {
-            var buf = w.Last(bar, x, n);
-            return buf is null ? double.NaN : TaMath.CompSum(buf, n);
+            public readonly RollingSum X = new RollingSum(), Y = new RollingSum(), Xy = new RollingSum(),
+                X2 = new RollingSum(), Y2 = new RollingSum();
         }
 
         /// <summary>ta.correlation as TradingView computes it (PyneCore lib/ta.py, matched bit for bit with TradingView,
@@ -708,11 +755,11 @@ namespace QuantroLean.Pine.Runtime
         {
             var s = cs.Get<CorrelationState>();
             int n = TaMath.Length(length, "correlation");
-            double sx = WindowSum(s.X, C.Bar, source1, n);
-            double sy = WindowSum(s.Y, C.Bar, source2, n);
-            double sxy = WindowSum(s.Xy, C.Bar, source1 * source2, n);
-            double sx2 = WindowSum(s.X2, C.Bar, source1 * source1, n);
-            double sy2 = WindowSum(s.Y2, C.Bar, source2 * source2, n);
+            double sx = s.X.Update(C.Bar, source1, n);
+            double sy = s.Y.Update(C.Bar, source2, n);
+            double sxy = s.Xy.Update(C.Bar, source1 * source2, n);
+            double sx2 = s.X2.Update(C.Bar, source1 * source1, n);
+            double sy2 = s.Y2.Update(C.Bar, source2 * source2, n);
             if (double.IsNaN(sx) || double.IsNaN(sy) || double.IsNaN(sxy) || double.IsNaN(sx2) || double.IsNaN(sy2))
                 return double.NaN;
             double mx = sx / n, my = sy / n;
@@ -874,25 +921,81 @@ namespace QuantroLean.Pine.Runtime
             return ranks[lower - 1] * (1 - f) + ranks[lower] * f;
         }
 
+        private sealed class LinregState
+        {
+            public double[] Places = Array.Empty<double>();
+            public readonly Series<double> Bars = new Series<double>();
+            public int First = -1;
+            public double[] Window = Array.Empty<double>();
+        }
+
+        /// <summary>ta.linreg with a length that is no series: the window is a ring of length + 1 places, one per chart
+        /// bar, that start at 0. A bar that skips the call leaves its place as it is, so a call in a branch reads what
+        /// stood there a round before. An na is a value like any other and makes every window that holds it na
+        /// (measured on TradingView, October 2026: PyneCore lib/ta.py linreg, 30657 bars).</summary>
         public static double ta_linreg(PineContext C, CallState cs, double source, double length, double offset)
         {
-            var h = cs.Get<H1>().A;
-            h.Set(C.Bar, source);
-            int n = TaMath.Length(length, "linreg");
-            if (n <= 0 || h.Count < n)
-                return double.NaN;
-            double sx = 0, sy = 0, sxy = 0, sxx = 0;
-            for (int i = 0; i < n; i++)
+            var s = cs.Get<LinregState>();
+            int n = TaMath.Length(length, "linreg"), size = s.Places.Length;
+            if (n >= size)
             {
-                double y = h[n - 1 - i];
-                sx += i;
-                sy += y;
-                sxy += i * y;
-                sxx += i * i;
+                var places = new double[n + 1];
+                for (int i = 0; i < size; i++)
+                {
+                    // The last bar before this one that has the place i in the old ring.
+                    int bar = C.Bar - 1 - Modulo(C.Bar - 1 - i, size);
+                    places[Modulo(bar, n + 1)] = s.Places[i];
+                }
+                s.Places = places;
+                size = n + 1;
             }
+            s.Places[C.Bar % size] = source;
+            if (C.Bar < n - 1)
+                return double.NaN;
+            if (s.Window.Length < n)
+                s.Window = new double[n];
+            for (int i = 0; i < n; i++)
+                s.Window[i] = s.Places[(C.Bar - n + 1 + i) % size];
+            return Regression(s.Window.AsSpan(0, n), offset);
+        }
+
+        /// <summary>ta.linreg with a series length: the values of all chart bars since the first call, where a bar that
+        /// skips the call has the value of the last one; na until there are `length` of them (measured as above; the
+        /// script's qualifier decides, not whether the length ever changes).</summary>
+        public static double ta_linreg_series(PineContext C, CallState cs, double source, double length, double offset)
+        {
+            var s = cs.Get<LinregState>();
+            int n = TaMath.Length(length, "linreg");
+            if (s.Bars.Count == 0)
+                s.First = C.Bar;
+            else
+                for (int bar = s.Bars.LastBar + 1; bar < C.Bar; bar++)
+                    s.Bars.Set(bar, s.Bars.Current);
+            s.Bars.Set(C.Bar, source);
+            return C.Bar - n + 1 < s.First ? double.NaN : Regression(s.Bars.Values.Slice(s.Bars.Count - n), offset);
+        }
+
+        private static int Modulo(int a, int n) => (a % n + n) % n;
+
+        /// <summary>The value of the least squares line through the values (oldest first) `offset` bars before the last
+        /// one, in TradingView's order of operations: the bars count from 1, and the line starts one step late
+        /// (PyneCore lib/ta.py _linreg_fit, probes m567 and m568, bit for bit).</summary>
+        private static double Regression(ReadOnlySpan<double> values, double offset)
+        {
+            int n = values.Length;
+            double sx = 0, sy = 0, sxy = 0, sxx = 0, x = 0;
+            foreach (double y in values)
+            {
+                x++;
+                sx += x;
+                sxx += x * x;
+                sy += y;
+                sxy += y * x;
+            }
+            // One value has no slope, and the result is na there too.
             double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-            double intercept = (sy - slope * sx) / n;
-            return intercept + slope * (n - 1 - offset);
+            double start = sy / n - slope * sx / n + slope;
+            return start + slope * (n - 1 - Math.Truncate(offset));
         }
 
         // --- oscillators -------------------------------------------------------------------------------------------
@@ -982,7 +1085,7 @@ namespace QuantroLean.Pine.Runtime
         private sealed class CmoState
         {
             public readonly Series<double> Src = new Series<double>();
-            public readonly Window Up = new Window(), Down = new Window();
+            public readonly RollingSum Up = new RollingSum(), Down = new RollingSum();
         }
 
         /// <summary>ta.cmo: with m the change of the source, the sums (math.sum) of `m >= 0 ? m : 0` and of `m >= 0 ? 0 :
@@ -995,31 +1098,29 @@ namespace QuantroLean.Pine.Runtime
             s.Src.Set(C.Bar, series);
             double m = series - s.Src[1];
             int n = TaMath.Length(length, "cmo");
-            double up = WindowSum(s.Up, C.Bar, G.Ge(m, 0) ? m : 0, n);
-            double down = WindowSum(s.Down, C.Bar, G.Ge(m, 0) ? 0 : -m, n);
+            double up = s.Up.Update(C.Bar, G.Ge(m, 0) ? m : 0, n);
+            double down = s.Down.Update(C.Bar, G.Ge(m, 0) ? 0 : -m, n);
             return 100 * (up - down) / (up + down);
         }
 
         public static double ta_cog(PineContext C, CallState cs, double source, double length)
         {
-            var h = cs.Get<H1>().A;
+            var s = cs.Get<SumState>();
+            var h = s.Bars;
             h.Set(C.Bar, source);
             int n = TaMath.Length(length, "cog");
+            double den = s.Sum.Update(C.Bar, source, n), num = 0;
             if (h.Count < n)
                 return double.NaN;
-            double num = 0, den = 0;
             for (int k = 0; k < n; k++)
-            {
                 num += h[k] * (k + 1);
-                den += h[k];
-            }
             return -num / den;
         }
 
         private sealed class MfiState
         {
             public readonly Series<double> Src = new Series<double>();
-            public readonly Window Up = new Window(), Down = new Window();
+            public readonly RollingSum Up = new RollingSum(), Down = new RollingSum();
         }
 
         /// <summary>ta.mfi as the reference's Pine equivalent computes it (`volume * (ta.change(src) &lt;= 0.0 ? 0.0 :
@@ -1036,8 +1137,8 @@ namespace QuantroLean.Pine.Runtime
             double ch = series - s.Src[1];
             double v = C.volume;
             int n = TaMath.Length(length, "mfi");
-            double up = WindowSum(s.Up, C.Bar, v * (G.Le(ch, 0) ? 0 : series), n);
-            double down = WindowSum(s.Down, C.Bar, v * (G.Ge(ch, 0) ? 0 : series), n);
+            double up = s.Up.Update(C.Bar, v * (G.Le(ch, 0) ? 0 : series), n);
+            double down = s.Down.Update(C.Bar, v * (G.Ge(ch, 0) ? 0 : series), n);
             if (double.IsNaN(up) || double.IsNaN(down))
                 return double.NaN;
             if (G.Eq(up, 0))
@@ -1151,19 +1252,11 @@ namespace QuantroLean.Pine.Runtime
 
         // --- bands --------------------------------------------------------------------------------------------------
 
-        private sealed class BbState
-        {
-            public readonly Window W = new Window();
-        }
-
         public static (double, double, double) ta_bb(PineContext C, CallState cs, double series, double length, double mult)
         {
             int n = TaMath.Length(length, "bb");
-            var buf = cs.Get<BbState>().W.Last(C.Bar, series, n);
-            if (buf is null)
-                return (double.NaN, double.NaN, double.NaN);
-            double basis = TaMath.CompSum(buf, n) / n;
-            double dev = mult * Math.Sqrt(Math.Max(0, Variance(buf, n, true)));
+            var (basis, variance) = Moments(cs.Get<R2>(), C.Bar, series, n, true);
+            double dev = mult * Math.Sqrt(variance);
             return (basis, basis + dev, basis - dev);
         }
 
@@ -1245,8 +1338,8 @@ namespace QuantroLean.Pine.Runtime
         {
             public readonly Smoother Atr = new Smoother();
             public int Bar = int.MinValue;
-            public double Upper = double.NaN, Lower = double.NaN, St = double.NaN, AtrPrev = double.NaN;
-            public double UpperC = double.NaN, LowerC = double.NaN, StC = double.NaN, AtrPrevC = double.NaN, AtrCur = double.NaN;
+            public double Upper = double.NaN, Lower = double.NaN, St = double.NaN;
+            public double UpperC = double.NaN, LowerC = double.NaN, StC = double.NaN;
             public int First = int.MinValue;
             public double Factor;
         }
@@ -1267,19 +1360,21 @@ namespace QuantroLean.Pine.Runtime
                 s.UpperC = s.Upper;
                 s.LowerC = s.Lower;
                 s.StC = s.St;
-                s.AtrPrevC = s.AtrCur;
                 s.Bar = C.Bar;
             }
-            double atr = s.Atr.Update(C.Bar, TrueRange(C, true), TaMath.Length(atrPeriod, "supertrend", "atrPeriod"), true);
-            s.AtrCur = atr;
+            int period = TaMath.Length(atrPeriod, "supertrend", "atrPeriod");
+            double atr = s.Atr.Update(C.Bar, TrueRange(C, true), period, true);
             double src = C.hl2;
             double upper = src + factor * atr, lower = src - factor * atr;
             double prevLower = P.nz(s.LowerC), prevUpper = P.nz(s.UpperC);
             double prevClose = C.close_h(1);
             lower = lower > prevLower || prevClose < prevLower ? lower : prevLower;
             upper = upper < prevUpper || prevClose > prevUpper ? upper : prevUpper;
+            // The reference's Pine equivalent has na(atr[1]) here; measured on TradingView is the first call or a
+            // bar_index below atrPeriod, which differs when the first call comes after bar 0 (PyneCore lib/ta.py,
+            // December 2026).
             double direction;
-            if (double.IsNaN(s.AtrPrevC))
+            if (s.First == C.Bar || C.Bar < period)
                 direction = 1;
             else if (s.StC == prevUpper)
                 direction = C.close > upper ? -1 : 1;
@@ -1438,7 +1533,7 @@ namespace QuantroLean.Pine.Runtime
             public bool Started, StartedC;
         }
 
-        public static double ta_vwap(PineContext C, CallState cs, double source) => ta_vwap(C, cs, source, C.session_isfirstbar);
+        public static double ta_vwap(PineContext C, CallState cs, double source) => ta_vwap(C, cs, source, C.FirstBarOfDay);
 
         public static double ta_vwap(PineContext C, CallState cs, double source, bool anchor) => Vwap(C, cs, source, anchor).Vwap;
 
