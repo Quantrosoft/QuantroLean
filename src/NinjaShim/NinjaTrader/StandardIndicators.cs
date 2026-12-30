@@ -136,6 +136,12 @@ namespace NinjaTrader.NinjaScript
          => Crossed(series1, i => series2[i], lookBackPeriod, above: false, other: series2);
       public bool CrossBelow(ISeries<double> series1, double value, int lookBackPeriod)
          => Crossed(series1, _ => value, lookBackPeriod, above: false, other: null);
+      /// <summary>The platform's third form (reflection): a price of this moment against a series, as in
+      /// CrossAbove(GetCurrentBid(0), SMA1, 1). The value lies above the series now and did not one bar before.</summary>
+      public bool CrossAbove(double value, ISeries<double> series2, int lookBackPeriod)
+         => CrossBelow(series2, value, lookBackPeriod);
+      public bool CrossBelow(double value, ISeries<double> series2, int lookBackPeriod)
+         => CrossAbove(series2, value, lookBackPeriod);
       public bool Rising (ISeries<double> series) => series.Count > 1 && series[0] > series[1];
       public bool Falling(ISeries<double> series) => series.Count > 1 && series[0] < series[1];
       public bool IsRising (ISeries<double> series) => Rising(series);

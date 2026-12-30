@@ -249,6 +249,12 @@ namespace NinjaTrader.NinjaScript
                                 int baseBarsPeriodTypeValue, MarketDataType marketDataType) =>
          _runtime?.AddDataSeries(instrumentName, BarsPeriodType.HeikenAshi, baseBarsPeriodTypeValue, marketDataType);
 
+      /// <summary>The platform's overload with an instrument alone (reflection; its stock Correlation and McClellanOscillator call
+      /// it): that instrument in the bars of the chart.</summary>
+      public void AddDataSeries(string instrumentName) =>
+         AddDataSeries(instrumentName, BarsArray.Length > 0 && BarsArray[0]?.BarsPeriod != null ? BarsArray[0].BarsPeriod
+            : throw new System.InvalidOperationException("[SHIM] AddDataSeries(instrument): the chart's bars are not known yet."));
+
       public void AddDataSeries(BarsPeriod barsPeriod) =>
          AddDataSeries(null, barsPeriod);
 

@@ -59,6 +59,10 @@ CASES = {
             "BackBrushes = null; var v = OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Two, 1, 2, 3); "
             "if (Close[0] > v.StdDev1Upper[0]) EnterShort(); NinjaScript.Log(Instrument.MasterInstrument.FormatPrice(Close[0], true), LogLevel.Information);"),
         {}, True, [], []),
+    "what the platform's AI Generate writes, and its Correlation": (HEAD + BOT % (
+        "protected override void OnStateChange() { if (State == State.SetDefaults) SupportsOptimizationGraph = false; "
+        "else if (State == State.Configure) AddDataSeries(Instrument.FullName); }", "if (Correlation(Close, 10, Instrument.FullName)[0] > 0.5 && CrossAbove(GetCurrentBid(0), SMA(20), 1)) EnterLong();"),
+        {}, True, [], []),
     "a using of a package nobody has": (HEAD + "using NinjaTrader.NinjaScript.Indicators.SomeVendor;\n" + BOT % ("", "EnterLong();"), {}, True, [], ["SomeVendor"]),
     "what the package has stays missing": (HEAD + "using NinjaTrader.NinjaScript.Indicators.SomeVendor;\n" + BOT % ("VendorTrend t;", "EnterLong();"), {}, False, [],
                                            ["SomeVendor"]),

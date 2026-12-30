@@ -53,6 +53,10 @@ namespace NinjaTrader.NinjaScript
 
       public long Id { get; internal set; } = 1;
 
+      /// <summary>Whether the platform's optimizer may draw its graph for the strategy (reflection: get and set; its AI Generate
+      /// writes it into every strategy). There is no optimizer here.</summary>
+      public bool SupportsOptimizationGraph { get; set; }
+
       /// <summary>The days of history a chart would load for the strategy; a run has the period it is given.</summary>
       public int DaysToLoad { get; set; } = 5;
 
