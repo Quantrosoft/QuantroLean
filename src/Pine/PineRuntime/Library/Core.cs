@@ -444,17 +444,13 @@ namespace QuantroLean.Pine.Runtime
             return m;
         }
 
-        public static double math_avg(params double[] number)
-        {
-            if (number.Length == 0)
-                return double.NaN;
-            double s = 0;
-            foreach (var x in number)
-                s += x;
-            return s / number.Length;
-        }
+        /// <summary>math.avg(): two numbers are added as they are, from three on every addition carries the rest of the one before
+        /// it, and the last rest goes into the sum before the division (measured by PyneSys on TradingView, PyneCore
+        /// lib/math.py avg(), probes m569 to m576).</summary>
+        public static double math_avg(params double[] number) =>
+            number.Length == 0 ? double.NaN : number.Length == 1 ? number[0] : math_avg(number[0], number.AsSpan(1));
 
-        // Without an array per call (math.avg runs in loops); the sum starts at 0 and adds in order, as above (0 + -0 is 0).
+        // Without an array per call (math.avg runs in loops); the sum starts at 0 (0 + -0 is 0).
         public static double math_avg(double number0, double number1)
         {
             double s = 0;
@@ -463,13 +459,20 @@ namespace QuantroLean.Pine.Runtime
             return s / 2;
         }
 
-        public static double math_avg(double number0, params double[] number1)
+        public static double math_avg(double number0, params double[] number1) => math_avg(number0, number1.AsSpan());
+
+        private static double math_avg(double number0, ReadOnlySpan<double> others)
         {
-            double s = 0;
-            s += number0;
-            foreach (var x in number1)
-                s += x;
-            return s / (number1.Length + 1);
+            if (others.Length < 2)
+                return others.Length == 0 ? number0 : math_avg(number0, others[0]);
+            double sum = 0 + number0, rest = 0;
+            foreach (double x in others)
+            {
+                double term = x + rest, next = sum + term;
+                rest = term - (next - sum);
+                sum = next;
+            }
+            return (sum + rest) / (others.Length + 1);
         }
 
         /// <summary>math.random(): a pseudo-random number in [min, max). With a seed TradingView draws the numbers of

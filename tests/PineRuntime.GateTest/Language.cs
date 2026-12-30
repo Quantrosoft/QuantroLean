@@ -238,6 +238,12 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 claim('decimals of a series', math.round(1.245 + o, 1) == 1.2 and math.round(1.23495 + o, 2) == 1.23)
                 claim('more than 15', math.round(0.12345678901234568, 17) * 1e10 == 0.123456789012346 * 1e10)
                 """),
+            ("math.avg() of three numbers keeps the rest of its additions", """
+                a = 1e16 + z
+                claim('three', math.avg(a, 1, 1) - 3333333333333333.0 == 1 and math.avg(a, 1, 1, 1) - 2500000000000000.0 == 1)
+                claim('added by hand', (a + 1 + 1) / 3 - 3333333333333333.0 < 1)
+                claim('na', na(math.avg(a, na, 1)))
+                """),
             ("a division by a zero with a sign", "x = (z - 6.0) % 3\nclaim('sign', 1 / x < -40 and na(1 / x) and nz(1 / x, -5) == -5)"),
             ("a variable is not a namespace", "i = array.from(1)\nx = ta.valuewhen(true, close, 0)\nclaim('ta', x == close)"),
         };
