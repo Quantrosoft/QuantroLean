@@ -102,9 +102,6 @@ namespace QuantroLean.Pine.Runtime
         public string Position = "";
         public int Columns, Rows;
 
-        /// <summary>Pine version of the script that made the table.</summary>
-        public int Version;
-
         /// <summary>On the main chart instead of the script's own pane: the positions of the two are not the same.</summary>
         public bool Main;
 

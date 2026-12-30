@@ -1133,108 +1133,30 @@ namespace QuantroLean.Pine.Runtime
             return det;
         }
 
-        // Gauss-Jordan; a singular matrix gives na cells.
-        public static PineMatrix<double> matrix_inv(PineMatrix<double> id)
+        private static double[][] Data(PineMatrix<double> m) => m.Rows.Select(r => r.ToArray()).ToArray();
+
+        private static PineMatrix<double> Matrix(double[][] rows, int columns)
         {
-            Square(id, "matrix.inv");
-            int n = id.Columns;
-            var a = id.Rows.Select(r => r.ToArray()).ToArray();
-            var inv = new double[n][];
-            for (int i = 0; i < n; i++)
-            {
-                inv[i] = new double[n];
-                inv[i][i] = 1;
-            }
-            for (int c = 0; c < n; c++)
-            {
-                int p = c;
-                for (int r = c + 1; r < n; r++)
-                    if (Math.Abs(a[r][c]) > Math.Abs(a[p][c]))
-                        p = r;
-                if (a[p][c] == 0)
-                    return new PineMatrix<double>(n, n, double.NaN);
-                (a[p], a[c]) = (a[c], a[p]);
-                (inv[p], inv[c]) = (inv[c], inv[p]);
-                double d = a[c][c];
-                for (int k = 0; k < n; k++)
-                {
-                    a[c][k] /= d;
-                    inv[c][k] /= d;
-                }
-                for (int r = 0; r < n; r++)
-                {
-                    if (r == c)
-                        continue;
-                    double f = a[r][c];
-                    for (int k = 0; k < n; k++)
-                    {
-                        a[r][k] -= f * a[c][k];
-                        inv[r][k] -= f * inv[c][k];
-                    }
-                }
-            }
-            var m = new PineMatrix<double> { Columns = n };
-            foreach (var row in inv)
+            var m = new PineMatrix<double> { Columns = columns };
+            foreach (var row in rows)
                 m.Rows.Add(row.ToList());
             return m;
         }
 
-        /// <summary>The singular value decomposition of a matrix with at least as many rows as columns, by one-sided Jacobi
-        /// rotations: the columns of the matrix times V, V, the singular values, and the size up to which one counts as
-        /// zero, max(rows, columns) * 2^-52 times the largest one. For a 2x2 matrix TradingView's limit lies between 1e-16
-        /// and 1e-15 times the largest (measured, Tealstreet/tealscript-oracle, matrix-pinv-cutoff).</summary>
-        static (double[][] columns, double[][] v, double[] sigma, double zero) SingularValues(double[][] rows, int n)
+        /// <summary>The inverse; a singular matrix stops the script (measured by PyneSys, PyneCore t08_matrix test_007).</summary>
+        public static PineMatrix<double> matrix_inv(PineMatrix<double> id)
         {
-            int m = rows.Length;
-            var u = Enumerable.Range(0, n).Select(c => rows.Select(r => r[c]).ToArray()).ToArray();
-            var v = Enumerable.Range(0, n).Select(c => Enumerable.Range(0, n).Select(r => r == c ? 1.0 : 0.0).ToArray()).ToArray();
-            static double Dot(double[] a, double[] b)
-            {
-                double s = 0;
-                for (int i = 0; i < a.Length; i++)
-                    s += a[i] * b[i];
-                return s;
-            }
-            bool turned = true;
-            for (int sweep = 0; turned && sweep < 60; sweep++)
-            {
-                turned = false;
-                for (int p = 0; p < n; p++)
-                    for (int q = p + 1; q < n; q++)
-                    {
-                        double pp = Dot(u[p], u[p]), qq = Dot(u[q], u[q]), pq = Dot(u[p], u[q]);
-                        if (pq == 0 || Math.Abs(pq) <= 1e-16 * Math.Sqrt(pp) * Math.Sqrt(qq))
-                            continue;
-                        turned = true;
-                        double zeta = (qq - pp) / (2 * pq);
-                        double t = (zeta < 0 ? -1 : 1) / (Math.Abs(zeta) + Math.Sqrt(1 + zeta * zeta));
-                        double c = 1 / Math.Sqrt(1 + t * t), s = c * t;
-                        foreach (var x in new[] { u, v })
-                            for (int i = 0; i < x[p].Length; i++)
-                                (x[p][i], x[q][i]) = (c * x[p][i] - s * x[q][i], s * x[p][i] + c * x[q][i]);
-                    }
-            }
-            var sigma = u.Select(c => Math.Sqrt(Dot(c, c))).ToArray();
-            return (u, v, sigma, n == 0 ? 0 : Math.Max(m, n) * Math.Pow(2, -52) * sigma.Max());
+            Square(id, "matrix.inv");
+            return Matrix(MatrixInverse.Invert(Data(id)) ?? throw new PineRuntimeException("In 'matrix.inv()' function. The matrix is singular."), id.Columns);
         }
 
         /// <summary>The Moore-Penrose pseudo-inverse, also of a matrix without full rank.</summary>
         public static PineMatrix<double> matrix_pinv(PineMatrix<double> id)
         {
-            if (NeedM(id, "matrix.pinv").Rows.Count < id.Columns)
-                return matrix_transpose(matrix_pinv(matrix_transpose(id)));
-            int m = id.Rows.Count, n = id.Columns;
-            if (id.Rows.Any(r => r.Any(x => !double.IsFinite(x))))
-                return new PineMatrix<double>(n, m, double.NaN);
-            var (u, v, sigma, zero) = SingularValues(id.Rows.Select(r => r.ToArray()).ToArray(), n);
-            return Map(new PineMatrix<double>(n, m, 0), (r, c) =>
-            {
-                double sum = 0;
-                for (int k = 0; k < n; k++)
-                    if (sigma[k] > zero)
-                        sum += v[k][r] * (u[k][c] / sigma[k] / sigma[k]);
-                return sum;
-            });
+            int rows = NeedM(id, "matrix.pinv").Rows.Count, columns = id.Columns;
+            if (rows == 0 || columns == 0 || id.Rows.Any(r => r.Any(x => !double.IsFinite(x))))
+                return new PineMatrix<double>(columns, rows, double.NaN);
+            return Matrix(MatrixInverse.PseudoInvert(Data(id), columns), rows);
         }
 
         public static PineMatrix<double> matrix_pow(PineMatrix<double> id, double power)
@@ -1296,33 +1218,35 @@ namespace QuantroLean.Pine.Runtime
         // largest to the smallest for a symmetric matrix, as the decomposition gives them for another one; the vectors of
         // a symmetric matrix have the length 1, those of another one keep the length of the calculation (all measured,
         // Tealstreet/tealscript-oracle, 30.12.2026: eigen-reference, eigen-nonsymmetric-*, eigenvectors-and-integer-pinv).
-        static (double[] values, double[][] vectors) Eigen(PineMatrix<double> id, string fn, bool vectors)
+        // Of a complex pair the array holds the real part twice and the matrix the real and the imaginary part of the
+        // vector; an empty matrix and one with an na element stop the script (measured by PyneSys, PyneCore t08_matrix
+        // test_006: 28 matrices, every digit).
+        static (double[] values, double[][] vectors) Eigen(PineMatrix<double> id, string fn)
         {
             Square(id, fn);
             var a = id.Rows.Select(r => r.ToArray()).ToArray();
             int n = a.Length;
-            if (a.Any(r => r.Any(x => !double.IsFinite(x))))
-                throw new PineNotSupportedException($"{fn} of a matrix with na or infinite elements (not measured on TradingView)");
+            if (n == 0)
+                throw new PineRuntimeException($"In '{fn}()' function. The matrix is empty.");
+            if (a.Any(r => r.Any(double.IsNaN)))
+                throw new PineRuntimeException($"In '{fn}()' function. The matrix must not contain na elements.");
+            if (a.Any(r => r.Any(double.IsInfinity)))
+                throw new PineNotSupportedException($"{fn} of a matrix with infinite elements (not measured on TradingView)");
             if (EigenSolver.IsSymmetric(a))
             {
                 var (d, z) = EigenSolver.Symmetric(a);
                 var order = Enumerable.Range(0, n).OrderByDescending(i => d[i]).ToArray();
                 return (order.Select(i => d[i]).ToArray(), order.Select(i => z.Select(row => row[i]).ToArray()).ToArray());
             }
-            var (re, im, v) = EigenSolver.General(a);
-            // Of a complex pair the array holds the real parts. Only a pair without one, 0 and 0, is measured, so another
-            // one could as well read 0 there; eigenvectors of such a matrix are not measured at all.
-            for (int i = 0; i < n; i++)
-                if (im[i] != 0 && (vectors || Math.Abs(re[i]) > 1e-12))
-                    throw new PineNotSupportedException($"{fn} of a matrix with complex eigenvalues (not measured on TradingView)");
+            var (re, v) = EigenSolver.General(a);
             return (re, Enumerable.Range(0, n).Select(i => v.Select(row => row[i]).ToArray()).ToArray());
         }
 
-        public static PineArray<double> matrix_eigenvalues(PineMatrix<double> id) => new(Eigen(id, "matrix.eigenvalues", false).values);
+        public static PineArray<double> matrix_eigenvalues(PineMatrix<double> id) => new(Eigen(id, "matrix.eigenvalues").values);
 
         public static PineMatrix<double> matrix_eigenvectors(PineMatrix<double> id)
         {
-            var (_, vectors) = Eigen(id, "matrix.eigenvectors", true);
+            var (_, vectors) = Eigen(id, "matrix.eigenvectors");
             int n = vectors.Length;
             return Map(new PineMatrix<double>(n, n, 0), (r, c) => vectors[c][r]);
         }

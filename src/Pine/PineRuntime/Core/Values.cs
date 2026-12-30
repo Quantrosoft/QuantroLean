@@ -95,9 +95,9 @@ namespace QuantroLean.Pine.Runtime
         public double T => Math.Floor((255 - _a) / 255.0 * 100 + 0.5);
 
         /// <summary>A color from channels and a transparency in percent, each cut to its range; an na transparency is
-        /// fully transparent (measured for color.new, v6).</summary>
+        /// fully transparent and an na channel is 0 (both measured).</summary>
         public PineColor(double r, double g, double b, double t)
-            : this(Channel(r), Channel(g), Channel(b), Opacity(t), double.IsNaN(r) || double.IsNaN(g) || double.IsNaN(b) ? Kind.Na : Kind.Color)
+            : this(Channel(r), Channel(g), Channel(b), Opacity(t), Kind.Color)
         {
         }
 

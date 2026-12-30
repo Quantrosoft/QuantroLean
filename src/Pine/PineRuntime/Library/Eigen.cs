@@ -37,7 +37,7 @@ namespace QuantroLean.Pine.Runtime
     /// </summary>
     internal static class EigenSolver
     {
-        private const double Epsilon = 1.0 / (1L << 52);
+        private const double Epsilon = 1.0 / (1L << 53);
 
         /// <summary>Equal to its transpose up to rounding.</summary>
         public static bool IsSymmetric(double[][] a)
@@ -184,9 +184,9 @@ namespace QuantroLean.Pine.Runtime
             return q;
         }
 
-        /// <summary>Of a matrix that is not symmetric: the real and the imaginary parts of the eigenvalues in the order of
-        /// the Schur form, and the matrix whose columns are the vectors (of a complex pair its real and imaginary part).</summary>
-        public static (double[] re, double[] im, double[][] vectors) General(double[][] matrix)
+        /// <summary>Of a matrix that is not symmetric: the real parts of the eigenvalues in the order of the Schur form, and
+        /// the matrix whose columns are the vectors (of a complex pair its real and imaginary part).</summary>
+        public static (double[] values, double[][] vectors) General(double[][] matrix)
         {
             int n = matrix.Length;
             var h = matrix.Select(r => (double[])r.Clone()).ToArray();
@@ -195,7 +195,7 @@ namespace QuantroLean.Pine.Runtime
             var e = new double[n];
             Schur(h, v, d, e);
             Vectors(h, v, d, e);
-            return (d, e, v);
+            return (d, v);
         }
 
         private static double[][] Hessenberg(double[][] h)
@@ -261,6 +261,9 @@ namespace QuantroLean.Pine.Runtime
                         v[i][j] += g * ort[i];
                 }
             }
+            for (int r = 2; r < n; r++)    // what the reflections left there
+                for (int c = 0; c < r - 1; c++)
+                    h[r][c] = 0;
             return v;
         }
 
@@ -285,8 +288,6 @@ namespace QuantroLean.Pine.Runtime
                 if (l == n)
                 {
                     h[n][n] += shift;
-                    d[n] = h[n][n];
-                    e[n] = 0;
                     n--;
                     rounds = 0;
                     continue;
@@ -299,13 +300,9 @@ namespace QuantroLean.Pine.Runtime
                     z = Math.Sqrt(Math.Abs(q));
                     h[n][n] += shift;
                     h[n - 1][n - 1] += shift;
-                    x = h[n][n];
                     if (q >= 0)
                     {
                         z = p >= 0 ? p + z : p - z;
-                        d[n - 1] = x + z;
-                        d[n] = z != 0 ? x - w / z : d[n - 1];
-                        e[n - 1] = e[n] = 0;
                         x = h[n][n - 1];
                         s = Math.Abs(x) + Math.Abs(z);
                         p = x / s;
@@ -331,12 +328,6 @@ namespace QuantroLean.Pine.Runtime
                             v[i][n - 1] = q * z + p * v[i][n];
                             v[i][n] = q * v[i][n] - p * z;
                         }
-                    }
-                    else
-                    {
-                        d[n - 1] = d[n] = x + p;
-                        e[n - 1] = z;
-                        e[n] = -z;
                     }
                     n -= 2;
                     rounds = 0;
@@ -378,19 +369,9 @@ namespace QuantroLean.Pine.Runtime
                     p = (r * s - w) / h[m + 1][m] + h[m][m + 1];
                     q = h[m + 1][m + 1] - z - r - s;
                     r = h[m + 2][m + 1];
-                    s = Math.Abs(p) + Math.Abs(q) + Math.Abs(r);
-                    p /= s;
-                    q /= s;
-                    r /= s;
                     if (m == l || Math.Abs(h[m][m - 1]) * (Math.Abs(q) + Math.Abs(r))
                         < Epsilon * (Math.Abs(p) * (Math.Abs(h[m - 1][m - 1]) + Math.Abs(z) + Math.Abs(h[m + 1][m + 1]))))
                         break;
-                }
-                for (int i = m + 2; i <= n; i++)
-                {
-                    h[i][i - 2] = 0;
-                    if (i > m + 2)
-                        h[i][i - 3] = 0;
                 }
                 for (int k = m; k <= n - 1; k++)
                 {
@@ -401,7 +382,7 @@ namespace QuantroLean.Pine.Runtime
                         q = h[k + 1][k - 1];
                         r = last ? 0 : h[k + 2][k - 1];
                         x = Math.Abs(p) + Math.Abs(q) + Math.Abs(r);
-                        if (x == 0)
+                        if (x <= Epsilon)
                             continue;
                         p /= x;
                         q /= x;
@@ -446,11 +427,28 @@ namespace QuantroLean.Pine.Runtime
                             rows[i][k + 1] -= p * q;
                         }
                 }
+                for (int i = m + 2; i <= n; i++)
+                {
+                    h[i][i - 2] = 0;
+                    if (i > m + 2)
+                        h[i][i - 3] = 0;
+                }
             }
+            for (int i = 0; i < size; i++)
+                if (i == size - 1 || Math.Abs(h[i + 1][i]) <= 1e-12)
+                    d[i] = h[i][i];
+                else
+                {
+                    p = 0.5 * (h[i][i] - h[i + 1][i + 1]);
+                    d[i] = d[i + 1] = h[i + 1][i + 1] + p;
+                    e[i] = Math.Sqrt(Math.Abs(p * p + h[i + 1][i] * h[i][i + 1]));
+                    e[i + 1] = -e[i];
+                    i++;
+                }
         }
 
-        /// <summary>The vectors of the real eigenvalues from the Schur form, by substitution from the last row; the columns
-        /// of a complex pair stay as they are (the caller refuses them).</summary>
+        /// <summary>The vectors from the Schur form, by substitution from the last row; the two columns of a complex pair hold
+        /// the real and the imaginary part of its vector.</summary>
         private static void Vectors(double[][] h, double[][] v, double[] d, double[] e)
         {
             int size = h.Length;
@@ -458,23 +456,14 @@ namespace QuantroLean.Pine.Runtime
             for (int i = 0; i < size; i++)
                 for (int j = Math.Max(i - 1, 0); j < size; j++)
                     norm += Math.Abs(h[i][j]);
-            if (norm == 0 || e.Any(x => x != 0))
+            if (norm == 0)
                 return;
             for (int n = size - 1; n >= 0; n--)
             {
-                double p = d[n];
-                h[n][n] = 1;
-                for (int i = n - 1; i >= 0; i--)
-                {
-                    double w = h[i][i] - p, r = 0;
-                    for (int j = i + 1; j <= n; j++)
-                        r += h[i][j] * h[j][n];
-                    h[i][n] = w != 0 ? -r / w : -r / (Epsilon * norm);
-                    double t = Math.Abs(h[i][n]);
-                    if (Epsilon * t * t > 1)
-                        for (int j = i; j <= n; j++)
-                            h[j][n] /= t;
-                }
+                if (e[n] == 0)
+                    RealVector(h, d, e, n, norm);
+                else if (e[n] < 0)    // the second of a pair
+                    ComplexVector(h, d, e, n, norm);
             }
             for (int j = size - 1; j >= 0; j--)
                 for (int i = 0; i < size; i++)
@@ -484,6 +473,108 @@ namespace QuantroLean.Pine.Runtime
                         z += v[i][k] * h[k][j];
                     v[i][j] = z;
                 }
+        }
+
+        private static void RealVector(double[][] h, double[] d, double[] e, int n, double norm)
+        {
+            double p = d[n], z = 0, s = 0;
+            int solved = n;    // the first row whose element is known
+            h[n][n] = 1;
+            for (int i = n - 1; i >= 0; i--)
+            {
+                double w = h[i][i] - p, r = 0;
+                for (int j = solved; j <= n; j++)
+                    r += h[i][j] * h[j][n];
+                if (e[i] < 0)    // the second row of a pair is solved with the first one
+                {
+                    z = w;
+                    s = r;
+                    continue;
+                }
+                solved = i;
+                if (e[i] == 0)
+                    h[i][n] = w != 0 ? -r / w : -r / (Epsilon * norm);
+                else
+                {
+                    double x = h[i][i + 1], y = h[i + 1][i];
+                    double u = (x * s - z * r) / ((d[i] - p) * (d[i] - p) + e[i] * e[i]);
+                    h[i][n] = u;
+                    h[i + 1][n] = Math.Abs(x) > Math.Abs(z) ? (-r - w * u) / x : (-s - y * u) / z;
+                }
+                double t = Math.Abs(h[i][n]);
+                if (Epsilon * t * t > 1)
+                    for (int j = i; j <= n; j++)
+                        h[j][n] /= t;
+            }
+        }
+
+        private static void ComplexVector(double[][] h, double[] d, double[] e, int n, double norm)
+        {
+            double p = d[n], q = e[n], z = 0, r = 0, s = 0;
+            int m = n - 1, solved = m;
+            if (Math.Abs(h[n][m]) > Math.Abs(h[m][n]))
+            {
+                h[m][m] = q / h[n][m];
+                h[m][n] = -(h[n][n] - p) / h[n][m];
+            }
+            else
+                (h[m][m], h[m][n]) = Quotient(0, -h[m][n], h[m][m] - p, q);
+            h[n][m] = 0;
+            h[n][n] = 1;
+            for (int i = n - 2; i >= 0; i--)
+            {
+                double ra = 0, sa = 0, w = h[i][i] - p;
+                for (int j = solved; j <= n; j++)
+                {
+                    ra += h[i][j] * h[j][m];
+                    sa += h[i][j] * h[j][n];
+                }
+                if (e[i] < 0)
+                {
+                    (z, r, s) = (w, ra, sa);
+                    continue;
+                }
+                solved = i;
+                if (e[i] == 0)
+                    (h[i][m], h[i][n]) = Quotient(-ra, -sa, w, q);
+                else
+                {
+                    double x = h[i][i + 1], y = h[i + 1][i];
+                    double vr = (d[i] - p) * (d[i] - p) + e[i] * e[i] - q * q, vi = (d[i] - p) * 2 * q;
+                    if (vr == 0 && vi == 0)
+                        vr = Epsilon * norm * (Math.Abs(w) + Math.Abs(q) + Math.Abs(x) + Math.Abs(y) + Math.Abs(z));
+                    (h[i][m], h[i][n]) = Quotient(x * r - z * ra + q * sa, x * s - z * sa - q * ra, vr, vi);
+                    if (Math.Abs(x) > Math.Abs(z) + Math.Abs(q))
+                    {
+                        h[i + 1][m] = (-ra - w * h[i][m] + q * h[i][n]) / x;
+                        h[i + 1][n] = (-sa - w * h[i][n] - q * h[i][m]) / x;
+                    }
+                    else
+                        (h[i + 1][m], h[i + 1][n]) = Quotient(-r - y * h[i][m], -s - y * h[i][n], z, q);
+                }
+                double t = Math.Max(Math.Abs(h[i][m]), Math.Abs(h[i][n]));
+                if (Epsilon * t * t > 1)
+                    for (int j = i; j <= n; j++)
+                    {
+                        h[j][m] /= t;
+                        h[j][n] /= t;
+                    }
+            }
+        }
+
+        /// <summary>(ar + ai i) / (br + bi i) without overflow (Smith's method).</summary>
+        private static (double re, double im) Quotient(double ar, double ai, double br, double bi)
+        {
+            if (Math.Abs(br) < Math.Abs(bi))
+            {
+                double q = br / bi, t = br * q + bi;
+                return ((ar * q + ai) / t, (ai * q - ar) / t);
+            }
+            else
+            {
+                double q = bi / br, t = bi * q + br;
+                return ((ai * q + ar) / t, (ai - ar * q) / t);
+            }
         }
     }
 }

@@ -751,6 +751,7 @@ namespace QuantroLean.Pine.Runtime
         // * With a series argument the transparency keeps its fraction until it becomes the opacity byte, and a channel
         //   outside 0..255 runs over into the others: the color is red | green << 8 | blue << 16 | opacity << 24, so a
         //   red of 256 is red 0 and one more green, a red of -1 makes every channel 255.
+        // * An na channel is 0 and the color is not na (PyneCore t09_color test_075, measured on TradingView).
         public static PineColor color_new(PineColor color, double transp) =>
             color.IsNa ? PineColor.Na : new PineColor(color.R, color.G, color.B, transp);
 
@@ -759,9 +760,8 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineColor color_rgb(double red, double green, double blue, double transp = 0)
         {
-            if (double.IsNaN(red) || double.IsNaN(green) || double.IsNaN(blue))
-                return PineColor.Na;
-            int bits = (int)red | (int)green << 8 | (int)blue << 16 | new PineColor(0, 0, 0, transp).A << 24;
+            static int Bits(double channel) => double.IsNaN(channel) ? 0 : (int)channel;
+            int bits = Bits(red) | Bits(green) << 8 | Bits(blue) << 16 | new PineColor(0, 0, 0, transp).A << 24;
             return PineColor.FromBytes((byte)bits, (byte)(bits >> 8), (byte)(bits >> 16), (byte)(bits >> 24));
         }
 
@@ -775,7 +775,8 @@ namespace QuantroLean.Pine.Runtime
         public static double color_t(PineColor color) => color.T;
 
         /// <summary>color.from_gradient(): the color between the two at the value's position, clamped to the ends.
-        /// Measured on TradingView (as above; 0 of 700 gradients differ): the channels are interpolated multiplied by
+        /// Measured on TradingView (as above and PyneCore t09_color test_052; 0 of 719 gradients differ, and only with the
+        /// two products of Mix): the channels are interpolated multiplied by
         /// their opacity and divided by the interpolated one, fractions dropped; an na color counts as transparent
         /// black, so half way from na to #FF0000 is #FF00007F. Equal ends or an na value have no position and give
         /// transparent black, which is not na.</summary>
@@ -784,7 +785,7 @@ namespace QuantroLean.Pine.Runtime
             double f = (Math.Max(bottom_value, Math.Min(top_value, value)) - bottom_value) / (top_value - bottom_value);
             if (double.IsNaN(f))
                 return PineColor.FromBytes(0, 0, 0, 0);
-            double Mix(double a, double b) => a + (b - a) * f;
+            double Mix(double a, double b) => a * (1 - f) + b * f;
             double lo = bottom_color.A / 255.0, hi = top_color.A / 255.0, opacity = Mix(bottom_color.A, top_color.A);
             if (!(opacity > 0))
                 return PineColor.FromBytes(0, 0, 0, 0);

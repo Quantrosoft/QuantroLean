@@ -363,8 +363,12 @@ line has no price, two lines have one linefill, and a position holds one table: 
 it, and its id is `na` from then on. A drawing over the script's limit stays until more than five
 are over it, then all of them are deleted. The eigenvalues and eigenvectors of a matrix are calculated in the order and
 with the signs of TradingView's (`PineRuntime/Library/Eigen.cs`: Householder reduction and implicit QL for a symmetric
-matrix, Hessenberg reduction and QR for another one); the eigenvectors of a matrix with complex eigenvalues are refused
-(not measured).
+matrix, Hessenberg reduction and QR for another one; of a complex pair the real part stands for both values and the two
+vectors are the real and the imaginary part), the inverse and the pseudo-inverse in `PineRuntime/Library/MatrixInverse.cs`
+(LU decomposition, singular values); all 28 matrices of eigenvalues and 35 of pseudo-inverses PyneSys measured on TradingView
+(PyneCore `t08_matrix`) come out with every digit. `matrix.inv()` of a singular matrix stops the script, as do the
+eigenvalues of an empty matrix or of one with an `na` element. `math.log`, `math.log10`, `math.pow`, `math.tan` and
+`math.atan` are .NET's: their last binary digit can differ from TradingView's, which come from Java's.
 
 A `ta.*` variable (`ta.obv`, `ta.vwap`, ...) is one series of the script, whatever branch reads it. In a function `ta.vwap`
 and `ta.accdist` have a state per call site instead, and so has every such variable in an exported function (PyneSys,

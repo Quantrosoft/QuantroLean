@@ -39,6 +39,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
     internal static class Values
     {
         private const string A = "a = array.from(10, 20, 30, 40)\n";
+        private const string G = "z = bar_index * 0\na33 = color.new(color.rgb(200, 10, 40), 33)\nb77 = color.new(color.rgb(20, 90, 250), 77)\nstring s = \"\"\n";
 
         private static readonly (string Body, string Expected)[] s_values =
         {
@@ -91,6 +92,16 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("a = array.standardize(array.from(1, 2, 6, 7, 8, 9, 10, 11))\nstr.tostring(array.get(a, 0) == -1.7002089231955175 and array.get(a, 7) == 1.2566761606227739)", "true"),
             ("str.tostring(array.percentrank(array.from(7.0), 0))", "NaN"),
 
+            // percentiles with na among the elements: they count and stand at the end
+            ("a = array.from(10.0, na, 20.0, 30.0, na, 40.0)\ns = \"\"\nfor p in array.from(0, 25, 50, 60, 75, 100)\n    s += str.format(\"{0} \", array.percentile_nearest_rank(a, p))\ns", "10 20 30 40 NaN NaN "),
+            ("a = array.from(10.0, na, 20.0, 30.0, na, 40.0)\ns = \"\"\nfor p in array.from(0, 10, 25, 50, 75, 100)\n    s += str.format(\"{0} \", array.percentile_linear_interpolation(a, p))\ns", "10 NaN 20 NaN NaN NaN "),
+            ("a = array.from(10.0, na, 20.0, 30.0, na, 40.0)\ns = \"\"\nfor i in array.from(0, 1, 2, 5)\n    s += str.format(\"{0} \", array.percentrank(a, i))\ns", "0 NaN 20 60 "),
+            ("a = array.new<float>(7, 1850881427649.2317)\nb = array.new<float>(3, 1850881427649.2317)\nstr.format(\"{0} {1} {2} {3} {4}\", array.variance(a), array.stdev(a), array.get(array.standardize(a), 0), array.variance(b), array.variance(b, false))", "-1,073,741,824 NaN NaN 0 -1,073,741,824"),
+
+            // an int in a container of floats is a float
+            ("n = 3\na = array.from(1, 2.0)\narray.push(a, 2)\narray.set(a, 0, n)\nb = array.from(1.5)\narray.concat(b, array.from(5, 6))\nc = array.new<float>(2, 1)\narray.fill(c, 4)\narray.insert(c, 0, 9)\narray.unshift(c, 8)\nstr.format(\"{0} {1} {2}\", a, b, c)", "[3.0, 2.0, 2.0] [1.5, 5.0, 6.0] [8.0, 9.0, 4.0, 4.0]"),
+            ("k = map.new<string, float>()\nk.put(\"a\", 1)\nm = matrix.new<float>(1, 1, -3)\nx = m.row(0)\nm.set(0, 0, 5)\nm.add_row(1, array.from(8))\nstr.format(\"{0} {1} {2}\", array.from(k.get(\"a\")), x, m.col(0))", "[1.0] [-3.0] [5.0, 8.0]"),
+
             // a slice is a window on its array: what is written through it is written there, and its size follows its own calls
             (A + "s = array.slice(a, 0, 2)\nx = array.remove(s, 0)\nstr.format(\"{0} {1} {2}\", x, a, s)", "10 [20, 30, 40] [20]"),
             (A + "s = array.slice(a, 0, 2)\nx = array.pop(s)\nstr.format(\"{0} {1} {2}\", x, a, s)", "20 [10, 30, 40] [10]"),
@@ -108,6 +119,36 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
 
             // an na index of a matrix
             ("m = matrix.new<float>(2, 2, 7)\nmatrix.set(m, na, 0, 5)\nmatrix.set(m, 0, na, 5)\nstr.format(\"{0} {1} {2} {3} {4}\", matrix.get(m, na, 0), matrix.get(m, 0, na), na(matrix.row(m, na)), na(matrix.col(m, na)), matrix.avg(m))", "NaN NaN true true 7"),
+
+            // color.from_gradient(): the hue of a translucent end counts less, an na end not at all
+            (G + "s += hex(color.from_gradient(z + 0.0, 0, 1, a33, b77)) + \", \"\ns += hex(color.from_gradient(z + 0.25, 0, 1, a33, b77)) + \", \"\ns += hex(color.from_gradient(z + 0.5, 0, 1, a33, b77)) + \", \"\ns", "199 10 40 33, 181 18 61 44, 153 30 93 55, "),
+            (G + "s += hex(color.from_gradient(z + 1.0, 0, 1, a33, b77)) + \", \"\ns += hex(color.from_gradient(z + 159 / 10.0 - 15.0, 0, 100, #F23645, #4CAF50)) + \", \"\ns += hex(color.from_gradient(z + 50, 0, 100, color.new(#2962FF, 100), #FDD835)) + \", \"\ns", "20 90 250 77, 240 55 69 0, 253 216 53 50, "),
+            (G + "s += hex(color.from_gradient(z + 7 / 1000, 0, 1, color(na), b77)) + \", \"\ns += hex(color.from_gradient(z + 17 / 1000, 0, 1, color(na), b77)) + \", \"\ns += hex(color.from_gradient(z + 151 / 10.0 - 15.0, 0, 100, color.new(color.rgb(77, 66, 55), 40), color(na))) + \", \"\ns", "20 89 250 100, 20 90 249 100, 76 66 54 40, "),
+            (G + "s += hex(color.from_gradient(z + 100, 0, 100, #F23645, color(na))) + \", \"\ns += hex(color.from_gradient(z + 50, 100, 0, color.new(color.rgb(1, 2, 3), 90), color.rgb(254, 128, 7))) + \", \"\ns += hex(color.from_gradient(z + 50, 50, 50, #F23645, #4CAF50)) + \", \"\ns", "0 0 0 100, 1 2 3 90, 0 0 0 100, "),
+
+            // color.rgb(): fractions dropped, constants cut to 0..255, an na channel is 0
+            (G + "s += hex(color.rgb(127.6 + z, 254.7 + z, 0.5 + z)) + \", \"\ns += hex(color.rgb(127.6, 254.7, 300)) + \", \"\ns += hex(color.rgb(-20, -0.5, 255.6, 110)) + \", \"\ns", "127 254 0 0, 127 254 255 0, 0 0 255 100, "),
+            (G + "s += hex(color.rgb(na, 10, 10)) + \", \"\ns += hex(color.rgb(z > 0 ? 1.0 : na, 10, 10)) + \", \"\ns += hex(color.rgb(10, 10, 10, na)) + \", \"\ns", "0 10 10 0, 0 10 10 0, 10 10 10 100, "),
+            (G + "s += hex(color.rgb(10, 10, 10, z > 0 ? 1.0 : na)) + \", \"\ns", "10 10 10 100, "),
+            (G + "for t in array.from(30, 50.3, 0.4, 0.7, 2.5, 110, -10)\n    s += str.format(\"{0} \", color.t(color.new(#F23645, z + t)))\ns", "30 50 0 1 2 100 0 "),
+
+            // tables: one per position, an na column or row is the first one
+            ("x = table.new(position.top_left, 1, 1)\ny = table.new(position.top_left, 1, 1)\nw = table.new(position.top_right, 1, 1)\nn = array.size(table.all)\ntable.set_position(w, position.top_left)\nstr.format(\"{0} {1}\", n, array.size(table.all))", "2 1"),
+            ("int none = na\nx = table.new(position.top_left, 2, 2)\ntable.cell(x, none, none, \"na\")\ntable.cell_set_tooltip(x, none, 0, \"tip\")\ntable.merge_cells(x, none, none, none, none)\ntable.clear(x, none, none)\ny = table.new(position.top_left, none, none)\n\"ok\"", "ok"),
+
+            // matrices: every digit as TradingView's
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(3.0, 3.0))\nm.add_row(1, array.from(3.0, 3.0))\np = m.pow(0)\nstr.format(\"{0} {1}\", p.row(0), p.row(1))", "[1.0, 0.0] [0.0, 1.0]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(2.5, -1.3, 0.7))\nm.add_row(1, array.from(3.1, 4.2, -2.2))\nm.add_row(2, array.from(0.6, 1.8, 5.4))\nx = m.inv()\ny = m.pinv()\nstr.format(\"{0} {1} {2}\", x.row(0), x.row(1), y.row(2))", "[0.2888744307091737, 0.08978529603122967, -8.674907829104276E-4] [-0.1958360442420299, 0.14183474300585552, 0.08317067881153761] [0.03318152244632401, -0.057254391672088484, 0.15755801344610712]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(1.0, 2.0, 3.0))\nm.add_row(1, array.from(4.0, 5.0, 6.0))\nx = m.pinv()\nstr.format(\"{0} {1}\", x.col(0), x.col(1))", "[-0.9444444444444444, -0.11111111111111116, 0.7222222222222223] [0.4444444444444444, 0.11111111111111116, -0.22222222222222232]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(0.3, -1.7))\nm.add_row(1, array.from(2.9, 0.4))\nm.add_row(2, array.from(-0.6, 1.1))\nx = m.pinv()\nstr.format(\"{0} {1}\", x.row(0), x.row(1))", "[0.033409726178017414, 0.3274206154702134, -0.06742882880495979] [-0.39898260627657756, 0.09466530660908501, 0.25805767880562225]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(2.0))\nm.add_row(1, array.from(-1.0))\nm.add_row(2, array.from(3.5))\nstr.format(\"{0}\", m.pinv().row(0))", "[0.11594202898550726, -0.057971014492753624, 0.20289855072463767]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(0.0, 0.0))\nx = m.pinv()\nstr.format(\"{0} {1}\", x.rows(), x.avg() == 0)", "2 true"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(1.0, -2.0))\nm.add_row(1, array.from(3.0, 4.0))\nv = m.eigenvectors()\nstr.format(\"{0} {1} {2}\", m.eigenvalues(), v.row(0), v.row(1))", "[2.5, 2.5] [-0.6454972243679028, -0.5] [0.0, 1.0]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(6.0, -2.0, 1.0))\nm.add_row(1, array.from(3.0, 1.0, 0.0))\nm.add_row(2, array.from(1.0, 1.0, 4.0))\nv = m.eigenvectors()\nstr.format(\"{0} {1} {2} {3}\", m.eigenvalues(), v.row(0), v.row(1), v.row(2))", "[5.690647448028615, 2.6546762759856946, 2.6546762759856946] [0.6523918785316141, -1.2032400944858939, -0.5006064382162043] [0.41725063699200093, -1.7765063000831192, 0.508200383091392] [0.6326821814748398, 1.1323781497041652, 1.1043464254892768]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(0.0, 1.0, 0.0))\nm.add_row(1, array.from(0.0, 0.0, 1.0))\nm.add_row(2, array.from(1.0, 0.0, 0.0))\nv = m.eigenvectors()\nstr.format(\"{0} {1}\", m.eigenvalues(), v.row(0))", "[-0.5000000000000002, -0.5000000000000002, 1.0000000000000002] [0.06711560552140218, 0.8137334712067351, -0.5773502691896257]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(1.0, 2.0))\nm.add_row(1, array.from(3.0, 4.0))\nv = m.eigenvectors()\nstr.format(\"{0} {1} {2}\", m.eigenvalues(), v.row(0), v.row(1))", "[-0.37228132326901425, 5.372281323269014] [-0.8245648401323937, -0.42222915041526043] [0.5657674649689923, -0.9230523142501933]"),
+            ("m = matrix.new<float>()\nm.add_row(0, array.from(4.0, 1.0, 2.0))\nm.add_row(1, array.from(1.0, 3.0, 0.0))\nm.add_row(2, array.from(2.0, 0.0, 5.0))\nstr.format(\"{0} {1}\", m.eigenvalues(), m.eigenvectors().row(0))", "[6.669079088282288, 3.476023602918134, 1.854897308799577] [-0.631178968776483, 0.37436195478307144, -0.6793130619863368]"),
+            ("m = matrix.new<float>(120, 120, 0)\nfor i = 0 to 119\n    m.set(i, i, math.pow(2.0, i < 60 ? 20 : -20))\nx = m.inv()\nstr.format(\"{0}\", array.from(x.get(0, 0), x.get(119, 119)))", "[9.5367431640625E-7, 1048576.0]"),
         };
 
         // Calls that stop the script.
@@ -131,6 +172,14 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             A + "str.tostring(array.get(array.slice(a, 1, 3), -3))",
             "m = matrix.new<float>(2, 2, 7)\nstr.tostring(matrix.get(m, 2, 0))",
             "m = matrix.new<float>(2, 2, 7)\nstr.tostring(matrix.get(m, -1, 0))",
+            "int none = na\nx = table.new(position.top_left, none, none)\ntable.cell(x, 0, 0, \"\")\n\"\"",
+            "int none = na\nx = table.new(position.top_left, 5, none)\ntable.cell(x, none, none, \"\")\n\"\"",
+            "m = matrix.new<float>()\nm.add_row(0, array.from(1.0, 2.0))\nm.add_row(1, array.from(2.0, 4.0))\nstr.tostring(m.inv())",
+            "m = matrix.new<float>()\nm.add_row(0, array.from(1.0, 1.0))\nm.add_row(1, array.from(1.0, 1.000000000001))\nstr.tostring(m.inv())",
+            "m = matrix.new<float>(120, 120, 0)\nfor i = 0 to 119\n    m.set(i, i, math.pow(2.0, i < 60 ? -20 : 20))\nstr.tostring(m.inv().get(0, 0))",
+            "m = matrix.new<float>()\nstr.tostring(m.eigenvalues())",
+            "m = matrix.new<float>(2, 2)\nstr.tostring(m.eigenvectors())",
+            "m = matrix.new<float>(2, 3, 1)\nstr.tostring(m.eigenvalues())",
         };
 
         public static void Run(Action<string, bool> check)
@@ -170,7 +219,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
         // Runs a script that logs the text of every function; why it does not compile or stops ("" when it runs).
         private static string Execute(IEnumerable<string> bodies, PineBars bars, PineSymbol symbol, List<string> logs)
         {
-            var script = new StringBuilder("//@version=6\nindicator(\"values\")\n");
+            var script = new StringBuilder("//@version=6\nindicator(\"values\")\n"
+                + "hex(color c) => str.format(\"{0} {1} {2} {3}\", color.r(c), color.g(c), color.b(c), color.t(c))\n");
             var calls = new StringBuilder("if barstate.islast\n");
             int n = 0;
             foreach (string body in bodies)

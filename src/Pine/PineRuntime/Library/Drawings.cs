@@ -61,7 +61,7 @@ namespace QuantroLean.Pine.Runtime
             x = Math.Truncate(x);
             if (xloc != "bar_time" && PineContext.Current is { } C)
             {
-                if (x > C.last_bar_index + 500)
+                if (x > C.last_bar_index + 500 && !PineAssumptions.Take("a drawing more than 500 bars after the last bar stays"))
                     throw new PineRuntimeException("Objects positioned using xloc.bar_index cannot be drawn further than 500 bars into the future.");
                 if (x < C.Bar - 10000)
                     throw new PineRuntimeException($"Bar index value of the `{name}` argument ({x.ToString("0", CultureInfo.InvariantCulture)}) in `{fn}()` is too far from the current bar index. Try using `time` instead.");
@@ -296,7 +296,7 @@ namespace QuantroLean.Pine.Runtime
             foreach (var (name, value) in new[] { ("columns", columns), ("rows", rows) })
                 if (value <= -1)
                     throw new PineRuntimeException($"Invalid value of the '{name}' argument ({((int)value).ToString(CultureInfo.InvariantCulture)}) in the 'table.new' function. It must be >= 0.");
-            var t = new PineTable { Version = C.Version, Position = position, Columns = Size(columns), Rows = Size(rows), Main = force_overlay || C.Declaration.Overlay };
+            var t = new PineTable { Position = position, Columns = Size(columns), Rows = Size(rows), Main = force_overlay || C.Declaration.Overlay };
             TakePosition(C, t);
             t.Set("bgcolor", bgcolor);
             t.Set("frame_color", frame_color);
@@ -319,17 +319,15 @@ namespace QuantroLean.Pine.Runtime
             other.Replaced = true;
         }
 
-        static Dictionary<string, object?>? Cell(PineTable t, double column, double row, string fn)
+        // An na column or row is the first one (measured on TradingView: PyneCore t10_drawing test_012, and "table na row" of
+        // Tealstreet/tealscript-oracle, which stops nothing).
+        static int Coordinate(double value) => double.IsNaN(value) ? 0 : (int)value;
+
+        static Dictionary<string, object?>? Cell(PineTable t, double column, double row)
         {
             if (t is null || t.Deleted)
                 return null;
-            // An na row stops nothing in v5 (measured on TradingView, Tealstreet/tealscript-oracle, "table na row"); which cell
-            // it writes, if any, the measurement does not show: none here. v6 and an na column are not measured.
-            if (double.IsNaN(row) && !double.IsNaN(column) && t.Version == 5)
-                return null;
-            if (double.IsNaN(row) || double.IsNaN(column))
-                throw new PineNotSupportedException($"{fn}() with an na column or row (TradingView's handling is measured for an na row in v5 only)");
-            int c = (int)column, r = (int)row;
+            int c = Coordinate(column), r = Coordinate(row);
             if (c < 0 || c >= t.Columns)
                 throw new PineRuntimeException($"Column {c} is out of table bounds, number of columns is {t.Columns}.");
             if (r < 0 || r >= t.Rows)
@@ -345,7 +343,7 @@ namespace QuantroLean.Pine.Runtime
             PineColor text_color = default, string text_halign = "center", string text_valign = "center", PineSize text_size = default,
             PineColor bgcolor = default, string tooltip = null!, string text_font_family = "default", double text_formatting = 0)
         {
-            var cell = Cell(table_id, column, row, "table.cell");
+            var cell = Cell(table_id, column, row);
             if (cell is null)
                 return;
             cell["text"] = text;
@@ -360,31 +358,31 @@ namespace QuantroLean.Pine.Runtime
             cell["text_font_family"] = text_font_family;
         }
 
-        static void SetCell(PineTable t, double column, double row, string name, object? value, string fn)
+        static void SetCell(PineTable t, double column, double row, string name, object? value)
         {
-            var cell = Cell(t, column, row, fn);
+            var cell = Cell(t, column, row);
             if (cell is not null)
                 cell[name] = value;
         }
 
-        public static void table_cell_set_text(PineTable table_id, double column, double row, string text) => SetCell(table_id, column, row, "text", text, "table.cell_set_text");
-        public static void table_cell_set_bgcolor(PineTable table_id, double column, double row, PineColor bgcolor = default) => SetCell(table_id, column, row, "bgcolor", bgcolor, "table.cell_set_bgcolor");
-        public static void table_cell_set_text_color(PineTable table_id, double column, double row, PineColor text_color) => SetCell(table_id, column, row, "text_color", text_color, "table.cell_set_text_color");
-        public static void table_cell_set_width(PineTable table_id, double column, double row, double width = 0) => SetCell(table_id, column, row, "width", width, "table.cell_set_width");
-        public static void table_cell_set_height(PineTable table_id, double column, double row, double height = 0) => SetCell(table_id, column, row, "height", height, "table.cell_set_height");
-        public static void table_cell_set_text_halign(PineTable table_id, double column, double row, string text_halign) => SetCell(table_id, column, row, "text_halign", text_halign, "table.cell_set_text_halign");
-        public static void table_cell_set_text_valign(PineTable table_id, double column, double row, string text_valign) => SetCell(table_id, column, row, "text_valign", text_valign, "table.cell_set_text_valign");
-        public static void table_cell_set_text_size(PineTable table_id, double column, double row, PineSize text_size = default) => SetCell(table_id, column, row, "text_size", Points(text_size, "normal", "table.cell_set_text_size", "text_size"), "table.cell_set_text_size");
-        public static void table_cell_set_tooltip(PineTable table_id, double column, double row, string tooltip = null!) => SetCell(table_id, column, row, "tooltip", tooltip, "table.cell_set_tooltip");
-        public static void table_cell_set_text_font_family(PineTable table_id, double column, double row, string text_font_family) => SetCell(table_id, column, row, "text_font_family", text_font_family, "table.cell_set_text_font_family");
-        public static void table_cell_set_text_formatting(PineTable table_id, double column, double row, double text_formatting) => SetCell(table_id, column, row, "text_formatting", text_formatting, "table.cell_set_text_formatting");
+        public static void table_cell_set_text(PineTable table_id, double column, double row, string text) => SetCell(table_id, column, row, "text", text);
+        public static void table_cell_set_bgcolor(PineTable table_id, double column, double row, PineColor bgcolor = default) => SetCell(table_id, column, row, "bgcolor", bgcolor);
+        public static void table_cell_set_text_color(PineTable table_id, double column, double row, PineColor text_color) => SetCell(table_id, column, row, "text_color", text_color);
+        public static void table_cell_set_width(PineTable table_id, double column, double row, double width = 0) => SetCell(table_id, column, row, "width", width);
+        public static void table_cell_set_height(PineTable table_id, double column, double row, double height = 0) => SetCell(table_id, column, row, "height", height);
+        public static void table_cell_set_text_halign(PineTable table_id, double column, double row, string text_halign) => SetCell(table_id, column, row, "text_halign", text_halign);
+        public static void table_cell_set_text_valign(PineTable table_id, double column, double row, string text_valign) => SetCell(table_id, column, row, "text_valign", text_valign);
+        public static void table_cell_set_text_size(PineTable table_id, double column, double row, PineSize text_size = default) => SetCell(table_id, column, row, "text_size", Points(text_size, "normal", "table.cell_set_text_size", "text_size"));
+        public static void table_cell_set_tooltip(PineTable table_id, double column, double row, string tooltip = null!) => SetCell(table_id, column, row, "tooltip", tooltip);
+        public static void table_cell_set_text_font_family(PineTable table_id, double column, double row, string text_font_family) => SetCell(table_id, column, row, "text_font_family", text_font_family);
+        public static void table_cell_set_text_formatting(PineTable table_id, double column, double row, double text_formatting) => SetCell(table_id, column, row, "text_formatting", text_formatting);
 
         public static void table_clear(PineTable table_id, double start_column, double start_row, double end_column = double.NaN, double end_row = double.NaN)
         {
             if (table_id is null)
                 return;
             table_id.Changing();
-            int c0 = (int)start_column, r0 = (int)start_row;
+            int c0 = Coordinate(start_column), r0 = Coordinate(start_row);
             int c1 = double.IsNaN(end_column) ? c0 : (int)end_column, r1 = double.IsNaN(end_row) ? r0 : (int)end_row;
             for (int c = c0; c <= c1; c++)
                 for (int r = r0; r <= r1; r++)
@@ -396,7 +394,7 @@ namespace QuantroLean.Pine.Runtime
             // Measured on TradingView, Tealstreet/tealscript-oracle, v6 ("merge reversed corners").
             if (table_id is not null && (start_column > end_column || start_row > end_row))
                 throw new PineRuntimeException($"Start cell in [{(int)start_column}, {(int)start_row}] cannot be below or to the right of the end cell [{(int)end_column}, {(int)end_row}].");
-            table_id?.Set($"merge_{(int)start_column}_{(int)start_row}", ((int)end_column, (int)end_row));
+            table_id?.Set($"merge_{Coordinate(start_column)}_{Coordinate(start_row)}", (Coordinate(end_column), Coordinate(end_row)));
         }
 
         public static void table_delete(PineContext C, PineTable table_id) => PineOutput.Remove(C.Out.Tables, table_id);
