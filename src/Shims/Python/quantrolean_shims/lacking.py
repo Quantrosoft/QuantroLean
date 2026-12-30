@@ -30,17 +30,27 @@ that catches the error itself goes on with the values of its own. Tables, models
 
 [CAUGHT-FILE] A program that catches the error, says "config.json not found" and ends - within its first minutes, without a question to its
 exchange - begins again as well: the settings files it looked for in vain are laid.
+
+[ASKED-NAME] A program that ends within its first minutes and names a setting of the environment it misses ("WEBHOOK_SECRET is required",
+"please set MT5_LOGIN") begins again with a demo's value under that name; its own modules, which have read the environment, are read again.
 """
 from __future__ import annotations
 
 import os
 import re
+import sys
 
 from quantrolean_shims import owndisk
 
 LOGGING = b"[loggers]\nkeys=root\n[handlers]\nkeys=out\n[formatters]\nkeys=plain\n[logger_root]\nlevel=INFO\nhandlers=out\n[handler_out]\nclass=StreamHandler\nlevel=INFO\nformatter=plain\nargs=()\n[formatter_plain]\nformat=%(message)s\n"
 SETTINGS = re.compile(r"config|setting|param|cred|secret|key|account|user|login|auth|token|env\b|conf|cfg|client|api|pass", re.I)
 WORDS = re.compile(SETTINGS.pattern + r"|telegram|zerodha|kite|fyers|angel|dhan|binance|bybit|alpaca|oanda", re.I)
+NAME = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
+MISSES = re.compile(r"missing|not (?:set|configured|found|defined|provided)|required|must (?:be )?set|to be set|requires|please set|set the|provide|is empty|no api|environment|characters", re.I)
+MUST = re.compile(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) must be (?:set to )?[\"']?(true|false|1|0|yes|no)\b", re.I)
+SIGNS = re.compile(r"JWT|SECRET_KEY|SIGNING|ENCRYPTION|WEBHOOK_SECRET|FERNET", re.I)       # a key that signs or locks has a length
+FERNET = "ZGVtbw" + "A" * 37 + "="      # 32 bytes, as cryptography's Fernet wants its key
+told: set = set()       # settings whose value a message gave
 given: list = []        # the paths answered so far
 missed: dict = {}       # settings files somebody looked for in vain
 
@@ -133,6 +143,34 @@ def answer_missed(texts) -> bool:
     paths = [p for p in missed if p not in given and not os.path.exists(p)][:8]
     missed.clear()
     return any([answer(FileNotFoundError(2, "no such file", p), texts) for p in paths])
+
+
+def signing_key(name, texts) -> str:
+    return FERNET if any("Fernet" in t for t in texts) and not re.search("JWT", name, re.I) else "demo" * 10
+
+
+def answer_name(error, texts, known, folder=None) -> list:
+    """[ASKED-NAME] the names it has set; known(name): the worker's value for one; folder: the program's own modules"""
+    said = str(error)
+    if isinstance(error, SystemExit) and hasattr(sys.stdout, "f"):       # it has told so and left
+        sys.stdout.flush()
+        with open(sys.stdout.f.name, encoding="utf-8", errors="replace") as f:
+            said += "\n" + "\n".join(f.read()[-1500:].split("\n")[-12:])
+    names = {n for line in said.split("\n") if MISSES.search(line) for n in NAME.findall(line)}
+    names = sorted(n for n in names if not os.environ.get(n) and any(re.search(rf"\b{n}\b", t) for t in texts))
+    for n in names:
+        os.environ[n] = signing_key(n, texts) if SIGNS.search(n) else known(n) or "demo"
+    for n, value in MUST.findall(said):       # ALPACA_PAPER_TRADE must be set to "true"
+        if os.environ.get(n) != value and n not in told:
+            told.add(n)
+            os.environ[n] = value
+            names.append(n)
+    if names and folder:
+        below = os.path.normcase(os.path.abspath(folder)) + os.sep
+        roots = {name.partition(".")[0] for name, m in list(sys.modules.items()) if os.path.normcase(str(getattr(m, "__file__", None) or "")).startswith(below)}
+        for name in [n for n in sys.modules if n.partition(".")[0] in roots]:       # a folder without __init__.py names no file
+            del sys.modules[name]
+    return names
 
 
 def answer(error, texts) -> bool:

@@ -837,6 +837,12 @@ resource.setrlimit(resource.RLIMIT_NOFILE, (1024, resource.getrlimit(resource.RL
 logging.basicConfig(level=os.getenv("MY_LOG_LEVEL"))
 if four() != 12 or float(os.getenv("HOW_WIDE_IT_IS")) != 1 or not argon2.PasswordHasher().verify("a", "b"):
     raise SystemExit("small")""")
+NAMED = CCXT.replace("import ccxt, time", """import ccxt, os, time
+if not os.environ.get("MY_BOT_ACCOUNT_REF"):
+    print("ERROR: MY_BOT_ACCOUNT_REF is not set")
+    raise SystemExit(1)
+if os.environ.get("MY_PAPER_ONLY") != "true":
+    raise ValueError('MY_PAPER_ONLY must be set to "true" in .env')""")
 CLICK = CCXT.replace("import ccxt, time", """import ccxt, click, time
 gone = []
 @click.group()
@@ -1591,6 +1597,7 @@ PROGRAMS = {"futu": FUTU, "xtquant": XT, "moomoo": MOOMOO, "robin_stocks": ROBIN
             **INDIA}
 PROGRAMS["a program with commands"] = COMMANDS
 PROGRAMS["small packages"] = SMALL
+PROGRAMS["a setting it names"] = NAMED
 PROGRAMS["by day"] = BY_DAY
 PROGRAMS["a loop by call"] = "import ccxt, time\n" + LOOK.replace("    while True:\n        look(symbol)\n        time.sleep(60)\n", "    look(symbol)\n    time.sleep(60)\n    loop(symbol)\n") + "loop()\n"
 VISITED = {"locks held in sleep": HELD, "a chat": A_CHAT, "aiogram": A_CHAT_OF_ITS_OWN, "questions outside": ASKS_OUTSIDE, "telebot": A_TELEBOT, "a question for news": ASKS_FOR_NEWS} | ({"a page": A_PAGE} if importlib.util.find_spec("flask") else {})

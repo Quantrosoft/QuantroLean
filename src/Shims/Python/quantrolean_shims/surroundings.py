@@ -28,6 +28,7 @@ page or notebook had above the part that was kept, the window library its charts
   under that name replaces it. Names with two usual meanings (time, datetime, ta) stay missing.
 - [KEYS-TAKEN-OUT] a live program of an exchange reads `api_key` or `my_token` and binds it nowhere: its author struck out that line before he showed
   the file. The name says "demo"; `lay_unnamed` lays it, and what [FORGOTTEN-IMPORTS] knows, behind the program among the builtins.
+- [ASKED-ENV] float(os.getenv("PROFIT")) without a default cannot go on where nothing is set: a number asked this way is 1, a level of the log INFO.
 - [NO-WINDOWS] matplotlib.use("Qt5Agg") changes nothing: charts are drawn nowhere here."""
 from __future__ import annotations
 
@@ -52,6 +53,25 @@ ENGINES = {"backtrader": {"bt": "backtrader", "backtrader": "backtrader"},
                         "tradeapi": "alpaca_trade_api", "mt5": "MetaTrader5", "load_dotenv": "dotenv:load_dotenv", "deque": "collections:deque",
                         "defaultdict": "collections:defaultdict", **{n: "typing:" + n for n in ("Any", "Optional", "List", "Dict", "Tuple", "Union")}}}
 TAKEN_OUT = re.compile(r"(?:\w+_)?(?:api_?key|api_?secret|secret_?key|access_?token|passphrase|secret|token|apikey|password)", re.I)
+
+NUMBER_ASKED = re.compile(r"""\b(?:int|float|Decimal)\(\s*(?:os\.)?(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*\)""")
+LEVEL_ASKED = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w*LOG_?LEVEL)["']\s*\)""")
+
+
+def lenient(texts) -> list:
+    """[ASKED-ENV] and two calls that older versions or the author's own machine let pass; the names it has set"""
+    named = sorted({n for t in texts for n in NUMBER_ASKED.findall(t)} - set(os.environ))
+    for name in named:
+        os.environ[name] = "1"
+    for name in {n for t in texts for n in LEVEL_ASKED.findall(t)}:
+        os.environ.setdefault(name, "INFO")
+    make = os.makedirs       # FOLDER = "": the author took his own folder out before he published; the files then lie beside the program
+    os.makedirs = lambda name, *a, **k: make(name, *a, **k) if name not in ("", b"") else None
+    if any("yaml.load(" in t for t in texts):       # older versions of the package did without a loader
+        import yaml
+        load = yaml.load
+        yaml.load = lambda stream, Loader=yaml.FullLoader: load(stream, Loader)
+    return named
 
 
 def environment(finder, out: dict) -> None:

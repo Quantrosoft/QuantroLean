@@ -18,8 +18,10 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""MetaTrader programs that take the time from pandas: Timestamp.now(), "today" and a bare time of day are of the simulated terminal's day (run_mt5_present.py)."""
+"""MetaTrader programs that take the time from pandas: Timestamp.now(), "today" and a bare time of day are of the simulated terminal's day (run_mt5_present.py).
+A second program looks for its repository's settings where they do not lie, names a setting it misses and leans on small packages and a server."""
 import calendar
+import hashlib
 import json
 import os
 import subprocess
@@ -47,6 +49,54 @@ for turn in range(4):
 """
 
 
+ELSEWHERE = """
+import http.server, os, threading
+from pathlib import Path
+import environs, openai, toml, yaml
+import MetaTrader5 as mt5
+import secret_of
+rules = yaml.safe_load(open("D:/author/bot/config/rules.yaml"))
+if not Path("D:/Broker/terminal64.exe").exists() or toml.loads("a = 1") != {"a": 1} or environs.Env().str("HOOK_SIGNING_KEY") != secret_of.KEY or len(secret_of.KEY) < 32:
+    raise SystemExit("elsewhere")
+if float(os.getenv("HOW_WIDE")) != 1:
+    raise SystemExit("wide")
+client = openai.OpenAI(api_key="a")
+try:
+    client.chat.completions.create(model="m", messages=[])
+    raise SystemExit("asked")
+except Exception:
+    pass
+threading.Thread(target=http.server.HTTPServer(("0.0.0.0", 8080), http.server.BaseHTTPRequestHandler).serve_forever, daemon=True).start()
+mt5.initialize()
+ask = mt5.symbol_info_tick("XAUUSD").ask
+mt5.order_send({"action": mt5.TRADE_ACTION_DEAL, "symbol": "XAUUSD", "volume": rules["lots"], "type": mt5.ORDER_TYPE_BUY, "price": ask, "deviation": 20, "magic": 7})
+"""
+SECRET = """import os
+KEY = os.environ.get("HOOK_SIGNING_KEY", "").strip()
+if not KEY:
+    raise RuntimeError("HOOK_SIGNING_KEY is required. Set it before the start.")
+"""
+
+
+def elsewhere(folder):
+    sha = hashlib.sha256(ELSEWHERE.encode()).hexdigest()
+    rules = b"lots: 0.2\n"
+    blob = hashlib.sha1(b"blob %d\0" % len(rules) + rules).hexdigest()
+    for name, body in ((f"{sha}.py", ELSEWHERE.encode()), (f"modules/{sha}/secret_of.py", SECRET.encode()), (f"data/blobs/{blob[:2]}/{blob}", rules),
+                       (f"data/bots/{sha}.json", json.dumps({"path": "src/live/bot.py", "files": {"config/rules.yaml": blob}}).encode())):
+        Path(folder, name).parent.mkdir(parents=True, exist_ok=True)
+        Path(folder, name).write_bytes(body)
+    p = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "quantrolean_shims" / "run_mt5_present.py"), "--file", f"{folder}/{sha}.py", "--run-dir", folder + "/run2", "--quotes", folder,
+                        "--start", "2026-01-05", "--end", "2026-01-06", "--trades", "--modules", folder + "/modules", "--data", folder + "/data"],
+                       env=dict(os.environ, PYTHONPATH=str(ROOT)), capture_output=True, text=True, timeout=200, stdin=subprocess.DEVNULL)
+    try:
+        r = json.loads(Path(folder, "run2", "result.json").read_text(encoding="utf-8"))
+    except OSError:
+        raise SystemExit(f"FAIL no result: {p.stderr[-800:]}") from None
+    if not r.get("open_positions") or r["open_positions"][0][1:4] != ["XAUUSD", "long", 0.2] or not {"HOOK_SIGNING_KEY", "HOW_WIDE"} <= set(r["environment"]):
+        raise SystemExit(f"FAIL elsewhere {r.get('status')} {r.get('error')} {r.get('open_positions')} {r.get('environment')} {Path(folder, 'run2', 'stdout.txt').read_text(encoding='utf-8')[-300:]}")
+
+
 def main(folder):
     begin = calendar.timegm((2026, 1, 4, 23, 0, 0))
     stamps = begin + 60 * np.arange(3 * 1440, dtype=np.int64)
@@ -69,6 +119,7 @@ def main(folder):
         raise SystemExit(f"FAIL {said[:6]} {r.get('status')} {r.get('error')}")
     if [x[:4] for x in r["open_positions"]] != [[begin + 10 * 3600.0, "XAUUSD", "long", 0.1]]:      # 11:00 on the terminal's clock, 09:00 UTC
         raise SystemExit(f"FAIL {r['open_positions']}")
+    elsewhere(folder)
     print("all good")
 
 

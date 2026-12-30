@@ -246,7 +246,8 @@ to a phone is taken [MESSAGES]; one with a tkinter or customtkinter window runs 
 (`windows.py`, Qt in `qt.py`) [WINDOW-PROGRAMS]; a FastAPI or Flask program opens no port, its own requests that start the bot are made (`webprogs.py`) [WEB-PROGRAMS]; APScheduler's jobs run on the clock (`scheduled.py`) [SCHEDULED-JOBS]; the settings files of its repository come with `--data` [SETTINGS-FILES]; a volume too large for 10000 USD gets an account of ten million [BIG-ACCOUNT] (`deposit` in the
 result). Test: `tests/PythonShims/test_mt5_python.py`. `run_mt5_present.py`, with the same arguments, lays pandas on the simulated clock too
 (`present.py` [PRESENT]: `Timestamp.now()`, "today", a bare "09:15"), and has what the runner of exchanges below has for databases, classes of settings [DATABASES] [SETTING-CLASSES],
-commands and command lines [SUBCOMMANDS] [COMMAND-LINE] and Linux' signals; use it for new runs. Test: `tests/PythonShims/test_mt5_present.py`.
+commands and command lines [SUBCOMMANDS] [COMMAND-LINE], Linux' signals, the small packages, servers without a port, and the repository's own settings
+file wherever the program looks for it [KEPT-ELSEWHERE]; use it for new runs. Test: `tests/PythonShims/test_mt5_present.py`.
 
 `quantrolean_shims/run_exchange_python.py` runs live programs that trade through the client of an exchange or a broker - `ccxt` (plain, async and
 pro, every exchange name one account), python-binance and Binance's own connectors, `alpaca_trade_api` and alpaca-py, `ib_insync`, `ib_async` and
@@ -323,6 +324,7 @@ settings files); instead of a terminal stands one account of all markets with mi
   file the repository does not hold ends a program as it does at home; within the first ten minutes, before any order, the program begins again with one that
   answers each question by its name (`asked_files` in the result) [ASKED-FILE], also when the program catches the missing file itself, says so and ends
   [CAUGHT-FILE]. A number of such a file reckons as one. Tables, models and databases are not made up (`lacking.py`).
+- A program that ends at its start and names the setting of the environment it misses begins again with a demo's value for it [ASKED-NAME].
 - A server's database (PostgreSQL, MySQL, with asyncpg and aiomysql too) that SQLAlchemy opens is an empty SQLite file in the run's folder; the tables of the program's own classes
   are there, and what only the server's language knows is said in SQLite's (`databases.py`) [DATABASES]. A class of settings of pydantic that refuses to
   start gets, for each field it names, its default or a value that the field's name and kind stand for (`setting_classes.py`) [SETTING-CLASSES]; the workers of strategy classes

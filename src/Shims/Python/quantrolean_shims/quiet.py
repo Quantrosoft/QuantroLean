@@ -90,14 +90,6 @@ class Quiet:
 
     __lt__ = __le__ = __gt__ = __ge__ = _less
 
-    def _none(self):
-        return 0
-
-    __int__ = __index__ = _none
-
-    def __float__(self):
-        return 0.0
-
     def __exit__(self, *exc):
         return False
 

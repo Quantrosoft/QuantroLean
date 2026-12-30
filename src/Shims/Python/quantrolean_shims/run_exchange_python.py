@@ -146,7 +146,7 @@ QUIET = {"asyncpg", "backoff", "boto3", "discord_webhook", "gtts", "lightweight_
          "watchdog", "wtforms"}       # they tell, keep, show or repeat something
 
 
-FERNET = "ZGVtbw" + "A" * 37 + "="      # 32 bytes, as cryptography's Fernet wants its key
+FERNET = lacking.FERNET
 
 
 KEPT_OUT = r"block_?list|black_?list|exclu|ignored?_|deny|banned"        # SYMBOL_BLOCKLIST, EXCLUDED_COINS: the markets of the run are not among them
@@ -222,8 +222,6 @@ INI_FILE = re.compile(r"""\.read\s*\(\s*\[?\s*r?["']([^"'\n{}*?<>|]+)["']|["']([
 READ_FILE = re.compile(r"""\bopen\s*\(\s*r?["']([^"'\n{}*?<>|]+\.(?:txt|key|inf|dat|conf|cfg|pem))["']\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding[^)\n]*)?\)([\s\S]{0,300})""")       # open("upbit.txt"), and a key read from it
 
 AS_NUMBER = re.compile(r"""\b(?:int|float)\(\s*(?:os\.)?(?:getenv\(|environ\.get\(|environ\[)\s*["'](\w+)["']""")
-NUMBER_ASKED = re.compile(r"""\b(?:int|float|Decimal)\(\s*(?:os\.)?(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*\)""")
-LEVEL_ASKED = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w*LOG_?LEVEL)["']\s*\)""")
 A_NUMBER = re.compile(r"""(?:getenv|environ\.get)\(\s*["'](\w+)["']\s*,\s*(?:str\()?["']?(-?[\d.]+)["']?\s*\)""")       # PAPER_TRADING_CAPITAL is an amount, no [LIVE-SWITCH]
 
 
@@ -615,17 +613,9 @@ class Run(host.Run):
                 os.environ[name] = str(int(said == "true"))
             elif said and name in self.out.get("environment", ()) and not re.fullmatch(r"-?[0-9]+([.][0-9]+)?", said):       # int(os.getenv("TIMEFRAME")): the 5 of "5 mins"
                 os.environ[name] = (re.search(r"[0-9]+", said) or ["1"])[0]
-        for name in sorted({n for t in self.texts for n in NUMBER_ASKED.findall(t)} - set(os.environ)):       # [ASKED-ENV] float(os.getenv("PROFIT")): it cannot go on without
-            os.environ[name] = "1"
-            self.out.setdefault("environment", []).append(name)
-        for name in {n for t in self.texts for n in LEVEL_ASKED.findall(t)}:
-            os.environ.setdefault(name, "INFO")
-        make = os.makedirs       # FOLDER = "": the author took his own folder out before he published; the files then lie beside the program
-        os.makedirs = lambda name, *a, **k: make(name, *a, **k) if name not in ("", b"") else None
-        if any("yaml.load(" in t for t in self.texts):       # older versions of the package did without a loader
-            import yaml
-            load = yaml.load
-            yaml.load = lambda stream, Loader=yaml.FullLoader: load(stream, Loader)
+        named = surroundings.lenient(self.texts)
+        if named:
+            self.out.setdefault("environment", []).extend(named)
         if len(sys.argv) == 1:
             line = commands.line_of(text, self.answers.answer)       # [COMMAND-LINE]
             if line:
@@ -683,13 +673,22 @@ class Run(host.Run):
                 space = super().once(run, text, modules)
                 if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts):       # [CAUGHT-FILE]
                     return space
-            except SystemExit:
-                if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts):
+            except SystemExit as e:
+                if not self.idle() or self.account.markets or not lacking.answer_missed(self.texts) and not self.named(e, modules):
                     raise
             except FileNotFoundError as e:       # [ASKED-FILE]
-                if not self.idle() or not lacking.answer(e, self.texts):
+                if not self.idle() or not lacking.answer(e, self.texts) and not self.named(e, modules):
+                    raise
+            except Exception as e:
+                if not self.idle() or not self.named(e, modules):
                     raise
             self.out.setdefault("asked_files", []).extend(os.path.basename(p) for p in lacking.given[before:])
+
+    def named(self, error, modules) -> bool:
+        """[ASKED-NAME]"""
+        names = lacking.answer_name(error, self.texts, lambda name: next((v for rx, v in host.KNOWN if re.search(rx, name, re.I)), None), modules)
+        self.out.setdefault("environment", []).extend(names)
+        return bool(names)
 
     def idle(self) -> bool:
         """nothing of it is at work, nothing is ordered: it may begin again"""
