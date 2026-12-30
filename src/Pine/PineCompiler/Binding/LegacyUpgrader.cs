@@ -603,6 +603,15 @@ namespace QuantroLean.Pine.Binding
             {
                 if (IsDeclared(n.Name))
                     return s_protected.Contains(n.Name) ? At(new NameExpression { Name = UserName(n.Name) }, n) : n;
+                if (_version <= 3 && n.Name == "bar_index")
+                {
+                    _diagnostics.Add(new PineDiagnostic
+                    {
+                        File = _script.FileName, Line = n.Line, Column = n.Column, Severity = DiagnosticSeverity.Error,
+                        Message = $"undeclared identifier 'bar_index': it is `n` in v{_version}",
+                    });
+                    return n;
+                }
                 if (_inputTypeAliases.TryGetValue(n.Name, out var aliased))
                 {
                     Unsupported(n, $"'{n.Name}', which holds the input type constant 'input.{aliased}', used other than as the `type` argument of input()");

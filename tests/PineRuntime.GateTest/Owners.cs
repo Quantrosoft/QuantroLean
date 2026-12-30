@@ -37,7 +37,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
     internal static class Owners
     {
         private const string Prologue = """
-            is(string what, int got, int expected) =>
+            claim(string what, int got, int expected) =>
                 if barstate.islast and got != expected
                     runtime.error(what + ': ' + str.tostring(got) + ' instead of ' + str.tostring(expected))
                 got
@@ -50,26 +50,26 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 var a = array.new_int()
                 var b = a
                 a.push(1)
-                is('b on its bar', bar_index == 0 ? b.size() : 1, 1)
+                claim('b on its bar', bar_index == 0 ? b.size() : 1, 1)
                 b.push(2)
                 b.push(3)
-                is('a', a.size(), 14)
-                is('b', b.size(), 25)
+                claim('a', a.size(), 14)
+                claim('b', b.size(), 25)
                 """),
             ("so do `varip b = a` and `var b` of a varip array", """
                 varip a = array.new_int()
                 var b = a
                 varip c = a
                 a.push(1)
-                is('a', a.size(), 12)
-                is('b', b.size(), 1)
-                is('c', c.size(), 1)
+                claim('a', a.size(), 12)
+                claim('b', b.size(), 1)
+                claim('c', c.size(), 1)
                 """),
             ("a plain variable is a name of the array", """
                 var a = array.new_int()
                 b = a
                 b.push(1)
-                is('a', a.size(), 12)
+                claim('a', a.size(), 12)
                 """),
             ("a variable that takes another's array on a later bar", """
                 var a = array.new_int()
@@ -77,24 +77,24 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 if bar_index == 5
                     b := a
                 a.push(1)
-                is('a', a.size(), 12)
-                is('b', b.size(), 6)
+                claim('a', a.size(), 12)
+                claim('b', b.size(), 6)
                 """),
             ("a variable that takes it on every bar", """
                 var a = array.new_int()
                 var b = array.new_int()
                 b := a
                 b.push(1)
-                is('a', a.size(), 12)
+                claim('a', a.size(), 12)
                 """),
             ("a field of an object and the variable it was made from", """
                 type Box
                     array<int> items
                 var a = array.new_int()
-                var box = Box.new(a)
+                var held = Box.new(a)
                 a.push(1)
-                is('a', a.size(), 12)
-                is('field', box.items.size(), 1)
+                claim('a', a.size(), 12)
+                claim('field', held.items.size(), 1)
                 """),
             ("two fields of an object", """
                 type Pair
@@ -105,8 +105,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     Pair.new(a, a)
                 var pair = newPair()
                 pair.left.push(1)
-                is('left', pair.left.size(), 12)
-                is('right', pair.right.size(), 1)
+                claim('left', pair.left.size(), 12)
+                claim('right', pair.right.size(), 1)
                 """),
             ("an object itself stays shared, and with it its array", """
                 type Box
@@ -114,7 +114,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 var a = Box.new(array.new_int())
                 var b = a
                 a.items.push(1)
-                is('b', b.items.size(), 12)
+                claim('b', b.items.size(), 12)
                 """),
             ("a copied object shares the array on its bar only", """
                 type Box
@@ -122,7 +122,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 var a = Box.new(array.new_int())
                 var b = a.copy()
                 a.items.push(1)
-                is('b', b.items.size(), 1)
+                claim('b', b.items.size(), 1)
                 """),
             ("a persistent variable of a function that takes its parameter", """
                 keep(array<int> given) =>
@@ -130,8 +130,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     held.size()
                 var a = array.new_int()
                 a.push(1)
-                is('held', keep(a), 1)
-                is('a', a.size(), 12)
+                claim('held', keep(a), 1)
+                claim('a', a.size(), 12)
                 """),
             ("persistent variables inside a loop", """
                 int x = 0
@@ -143,8 +143,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     b.push(2)
                     x := a.size()
                     y := b.size()
-                is('a', x, 26)
-                is('b', y, 26)
+                claim('a', x, 26)
+                claim('b', y, 26)
                 """),
             ("a slice stays with the last variable before it that kept the array", """
                 var a = array.from(0)
@@ -154,15 +154,15 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 var late = c.slice(0, 1)
                 a.set(0, bar_index)
                 b.set(0, -bar_index)
-                is('early', early.first(), 11)
-                is('late', late.first(), -11)
+                claim('early', early.first(), 11)
+                claim('late', late.first(), -11)
                 """),
             ("a map that two variables took and nothing changes any more", """
                 var a = map.new<string, int>()
                 if bar_index == 0
                     a.put('x', 1)
                 var b = a
-                is('b', b.get('x'), 1)
+                claim('b', b.get('x'), 1)
                 """),
         };
 

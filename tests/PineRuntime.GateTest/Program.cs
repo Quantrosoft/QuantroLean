@@ -46,6 +46,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             Values.Run(Check);
             Language.Run(Check);
             Owners.Run(Check);
+            Rules.Run(Check);
             Arguments.Run(Check);
             CalcBars.Run(Check);
             Requests.Run(Check);

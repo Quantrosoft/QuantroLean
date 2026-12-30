@@ -174,6 +174,15 @@ Rules the corpora forced, each with its evidence in the code comment:
   same name without hiding it. `cond ? floats : ints` is a collection of floats, `cond ? ints : floats` an error. Both, and
   what `na` does in objects, maps and text, as PyneSys measured on TradingView; `tests/PineRuntime.GateTest/Language.cs`
   checks them.
+- A script TradingView does not compile is refused here too where that was seen there: reserved names (`range`, `text`, `is` ...),
+  a parameter that is assigned, a called or exported method that does not use its object, `x == na`, `na()` of a bool and a
+  comparison of collections, boxes, tables, polylines and points in v6, `[a, b] = [1, 2]`, a tuple by `?:` or kept by `var`, a
+  calculated default value, an object of the script's own type named like a namespace (`label`, `size`), two functions with the
+  same parameter types, a collection of ints for one of floats in v6, constants out of their range, arguments of `input()` that
+  went with v4, plots and `strategy.risk.*` in a local block. `Binding/ScriptRules.cs` and the binder name the source of each,
+  `tests/PineRuntime.GateTest/Rules.cs` checks them together with neighbours that compile. Taken although TradingView refuses
+  them: a wrapped line that is indented by a multiple of four, mistakes in a function that is never called, a v5 request in a
+  local block (published), and in v5 a method that reads its object into something nobody reads.
 - A bool that an `if` with a constant condition gives is refused where TradingView gives it a value that is neither true nor
   false: in v6 `a = if false` with `true` below and no `else` (there `a ? 1 : 0` is 1 and
   `a == false` false), in v5 any constant chosen so (there `p == q` of two of them changes when the script also asks `na(p)`), `a = if true` with `false` below included, unless `a` is

@@ -40,10 +40,10 @@ check(bool ok, string what) =>
         runtime.error("FAILED: " + what)
 
 names(array<Row> rows) =>
-    string text = ""
+    string joined = ""
     for row in rows
-        text += row.name
-    text
+        joined += row.name
+    joined
 
 table() =>
     array.from(Row.new(2, "a", 0.5), Row.new(1, "b", 0.1), Row.new(2, "c", 0.3), Row.new(1, "d", 0.9))

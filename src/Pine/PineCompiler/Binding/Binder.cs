@@ -112,6 +112,7 @@ namespace QuantroLean.Pine.Binding
             // v1 to v4 scripts (no `//@version` is v1) are rewritten into v5 first, the libraries of v5 and v6 scripts
             // linked in; what either cannot carry over is reported with the script
             var upgrade = new List<PineDiagnostic>();
+            ScriptRules.Check(script, upgrade);
             bool upgraded = (script.Version ?? 1) <= 4;
             if (upgraded)
                 script = LegacyUpgrader.Upgrade(script, upgrade, name => catalog.TryGetVariable(name, out _));
@@ -217,8 +218,9 @@ namespace QuantroLean.Pine.Binding
         /// `dynamic_requests = false`, in v5 only when it says `dynamic_requests = true` (reference: the
         /// `dynamic_requests` parameter of indicator(), strategy() and library(); TradingView's v5 documentation
         /// example `indicator("'series' arguments demo", dynamic_requests = true)` passes a series symbol to
-        /// request.security()). The argument is a const bool; a script that passes a named constant instead of
-        /// `true` / `false` gets the version's default.</summary>
+        /// request.security()). In v5 anything else than `false` and 0 makes them dynamic, `dynamic_requests = not true`, a
+        /// constant that is false and `na` included (measured, helenananaa/pine-compat-runtime, MIT, docs/evidence, "constant
+        /// bool" 34).</summary>
         private bool DynamicRequests()
         {
             foreach (var statement in _script.Statements)
@@ -227,8 +229,11 @@ namespace QuantroLean.Pine.Binding
                     continue;
                 // The last one when it is given twice by name (the generator takes the last value for a v5
                 // strategy() and refuses any other declaration whose two values differ).
-                if (call.Arguments.LastOrDefault(a => a.Name == "dynamic_requests")?.Value is LiteralExpression { Kind: LiteralKind.Bool } literal)
-                    return literal.Text == "true";
+                var value = call.Arguments.LastOrDefault(a => a.Name == "dynamic_requests")?.Value;
+                if (value is LiteralExpression { Kind: LiteralKind.Bool or LiteralKind.Int } literal)
+                    return literal.Text is not ("false" or "0");
+                if (value is not null)
+                    return true;
                 break;
             }
             return _version >= 6;
@@ -396,7 +401,7 @@ namespace QuantroLean.Pine.Binding
                 Error(d, $"'{variable}' cannot be assigned the result of a function that returns nothing");
                 type = declared ?? PineType.Any;
             }
-            else if (declared is not null && !Accepts(declared, init.Type, null))
+            else if (declared is not null && (!Accepts(declared, init.Type, null) || Widens(declared, init.Type)))
                 Error(d, $"cannot assign a value of type {init.Type} to '{variable}' of type {declared}");
             else if (declared is null && init.Type.Kind == TypeKind.Na && d.Initializer is not NameExpression)
                 // Only a bare `x = na` needs a type keyword: a published script declares `___blank = c ? na : na`. Its
@@ -422,13 +427,16 @@ namespace QuantroLean.Pine.Binding
                 // a series one and its contents may change (User Manual v5, "Type system": `const label myVar =
                 // label.new(bar_index, close)`; measured in v6 with array, matrix, map, line, polyline and table;
                 // published: jason5480/string_utils/6, line 265). An object of a user-defined type is refused, as there.
-                bool objectId = type.Kind is TypeKind.Named or TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
-                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written && !objectId)
+                if (init.Type.Kind != TypeKind.Any && init.Qualifier > written && !IsObjectId(type))
                     Error(d, $"'{variable}' is declared {Name(written)} but its value is {Name(init.Qualifier)}");
                 qualifier = written;
             }
             else
                 qualifier = Reassigned(d, variable, qualifier);
+            if (_script.UpgradedFrom is null && _catalog.IsNamespace(variable) && type is { Kind: TypeKind.Udt } or { Kind: TypeKind.Named, Name: "footprint" })
+                Error(d, $"an object cannot be named '{variable}' as a namespace of built-ins is");
+            if (_version >= 6 && d.Mode == DeclarationMode.Varip && IsCollection(type) && type.Arguments.Any(a => a.Kind == TypeKind.Enum))
+                Error(d, $"'{variable}' cannot be varip: a collection of an enum");
             Declare(variable, type, qualifier, SymbolKind.Variable, d.Mode, d);
             return new ExpressionInfo(type, qualifier);
         }
@@ -534,6 +542,8 @@ namespace QuantroLean.Pine.Binding
                     return value;
                 }
                 targetInfo = BindExpression(m);
+                if (_version >= 6 && m.Target is NameExpression owner && _scope.Lookup(owner.Name)?.Declaration is VariableDeclaration { Qualifier: TypeQualifier.Const })
+                    Error(m, $"'{owner.Name}' is declared const and cannot be modified");
             }
             else
             {
@@ -547,7 +557,7 @@ namespace QuantroLean.Pine.Binding
             bool naTyped = targetInfo.Target is VariableSymbol naSymbol && NaAssignment(naSymbol, assigned.Type);
             if (assigned.Type.Kind == TypeKind.Void)
                 Error(statement, "cannot assign the result of a function that returns nothing");
-            else if (!naTyped && !Accepts(targetInfo.Type, assigned.Type, null))
+            else if (!naTyped && (!Accepts(targetInfo.Type, assigned.Type, null) || Widens(targetInfo.Type, assigned.Type)))
                 Error(statement, $"cannot assign a value of type {assigned.Type} to a variable of type {targetInfo.Type}");
             if (targetInfo.Target is VariableSymbol variable)
                 RecordReassignment(variable, assigned.Qualifier, statement);
@@ -668,7 +678,7 @@ namespace QuantroLean.Pine.Binding
                 type = PineType.Of(udt);
             else if (_enums.TryGetValue(r.Name, out var enumType))
                 type = PineType.Of(enumType);
-            else if (_catalog.IsType(r.Name))
+            else if (_catalog.IsType(r.Name) && !(_script.UpgradedFrom is null && r.Name is "hline" or "plot") && (r.Name != "footprint" || _version >= 6))
                 type = PineType.Named(r.Name);
             else if (r.Name.Contains('.') && _libraries.Contains(r.Name.Substring(0, r.Name.IndexOf('.'))))
                 type = PineType.Any;
@@ -896,6 +906,10 @@ namespace QuantroLean.Pine.Binding
             {
                 if (CommonType(l, r) is null)
                     return Error(node, $"cannot compare {l} with {r}");
+                // measured on TradingView (helenananaa/pine-compat-runtime, MIT, docs/evidence, "array" 42 and "point" 41)
+                if (_script.UpgradedFrom is null && (IsCollection(l) || IsCollection(r)
+                    || l is { Kind: TypeKind.Named, Name: "chart.point" or "box" or "table" or "polyline" or "linefill" } && r.Kind == TypeKind.Named))
+                    return Error(node, $"{l} and {r} cannot be compared");
                 return new ExpressionInfo(PineType.Bool, q);
             }
             if (comparison)
@@ -1032,6 +1046,8 @@ namespace QuantroLean.Pine.Binding
                 type = null;
             if (type is null)
                 return Error(c, $"the branches of ?: have different types, {whenTrue.Type} and {whenFalse.Type}");
+            if (type.Kind == TypeKind.Tuple && _script.UpgradedFrom is null)
+                return Error(c, "?: cannot give a tuple; an if or a switch can");
             return new ExpressionInfo(type, Max(condition.Qualifier, Max(whenTrue.Qualifier, whenFalse.Qualifier)));
         }
 
@@ -1100,7 +1116,7 @@ namespace QuantroLean.Pine.Binding
             foreach (var (i, table, returned, thenConst, elseConst) in _constantIfs)
             {
                 // a variable that is assigned again is a series on TradingView, whatever it is assigned
-                if (SyntaxWalk.Descendants(i.Condition).Prepend(i.Condition).Any(n => n is NameExpression name && table[name]?.Target is VariableSymbol v && reassigned.Contains(v)))
+                if (SyntaxWalk.Descendants(i.Condition).Any(n => n is NameExpression name && table[name]?.Target is VariableSymbol v && reassigned.Contains(v)))
                     continue;
                 bool? chosen = ConstantFolder.TryFold(i.Condition, table, _globalTable, reassigned, out object? c) && c is bool b ? b : null;
                 bool refused = _script.VersionOf(i) >= 6 ? i.Else is null && chosen != true
@@ -1324,6 +1340,8 @@ namespace QuantroLean.Pine.Binding
                     bool builtinMethod = ns is not null && _catalog.IsMethod(ns + "." + m.Member);
                     if (_methods.TryGetValue(m.Member, out var methods))
                     {
+                        if (m.Target is NameExpression { Name: "box" or "color" or "label" or "line" or "linefill" or "table" } holder)
+                            return Error(c, $"a method cannot be called on '{holder.Name}', which also names a namespace");
                         var applicable = Visible(methods).Where(f => f.ParameterTypes.Count > 0 && f.ParameterTypes[0] is PineType t0 && Accepts(t0, receiver.Type, null)).ToList();
                         // A user method that does not take these arguments leaves the call to the built-in method of
                         // the same name (a published script declares `method push(array<ZigzagObject> arr, val,
@@ -1402,13 +1420,45 @@ namespace QuantroLean.Pine.Binding
 
         // --- built-in calls --------------------------------------------------------------------------------------
 
+        /// <summary>What TradingView does not take in a call although the catalog's parameters fit; null when nothing is wrong.
+        /// Measured, Tealstreet/tealscript-oracle: the first two in v5, the source in both versions, na() of a bool in v6.</summary>
+        private string? Refused(CallExpression c, string name, List<BoundArgument> args)
+        {
+            if (!ReferenceEquals(_scope, _global) && s_globalCalls.Contains(name))
+                return $"{name}() cannot be called in a local block";
+            if (name == "input")
+            {
+                // minval, maxval, step, options, confirm and type are parameters of input() up to v4; v6 takes a seventh value
+                if (args.Count > (_version >= 6 ? 7 : 6) || args.Any(a => a.Name is "minval" or "maxval" or "step" or "options" or "confirm" or "type"))
+                    return "input() takes defval, title, tooltip, inline, group and display; input.int(), input.float() and the others take more";
+                if (args.Count > 0 && args[0].Info is { Qualifier: Qualifier.Series, Type.Kind: not TypeKind.Any } && args[0].Info.Target is not string)
+                    return "the default of input() must be a constant or a built-in source";
+            }
+            if (_version >= 6 && name is "na" && args.Count == 1 && args[0].Info.Type.Kind == TypeKind.Bool)
+                return "a bool is never na in v6";
+            return null;
+        }
+
+        // User Manual v6, "Conditional structures": "not callable from within the local blocks"; "Cannot use ... in local scope"
+        // there for plot() and strategy.risk.* (folknor/pine-tools, investigations INV035 and INV054) and alertcondition().
+        private static readonly HashSet<string> s_globalCalls = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "alertcondition", "barcolor", "bgcolor", "fill", "hline", "plot", "plotarrow", "plotbar", "plotcandle", "plotchar", "plotshape",
+            "strategy.risk.allow_entry_in", "strategy.risk.max_cons_loss_days", "strategy.risk.max_drawdown",
+            "strategy.risk.max_intraday_filled_orders", "strategy.risk.max_intraday_loss", "strategy.risk.max_position_size",
+        };
+
         /// <summary>Calls the cheapest overload that takes the arguments; when none does, reports it (or, with
         /// `report: false`, returns null).</summary>
         private ExpressionInfo? CallBuiltin(CallExpression c, string name, List<BoundArgument> args, List<PineType> typeArguments, bool report = true)
         {
             var overloads = _catalog.Functions(name, _version, _dynamicRequests);
-            if (overloads.Count == 0)
+            if (overloads.Count == 0 || name == "request.footprint" && _version < 6)
                 return Error(c, $"'{name}' does not exist in Pine v{_version}");
+            if (_script.UpgradedFrom is null && Refused(c, name, args) is { } message)
+                return Error(c, message);
+            if (name == "str.tostring" && args.Count > 0 && args[0].Info.Type is { Kind: TypeKind.Named or TypeKind.Color } given)
+                return Error(c, $"str.tostring() does not take a {given}");
             ExpressionInfo? best = null;
             int bestCost = int.MaxValue;
             string? reason = null;
@@ -1486,8 +1536,13 @@ namespace QuantroLean.Pine.Binding
                         reason = $"no parameter named '{arg.Name}'";
                         return null;
                     }
-                    // A named argument given twice is accepted, as TradingView accepts it (published strategies pass
+                    // v5: a named argument given twice is accepted, as TradingView accepts it (published strategies pass
                     // default_qty_type twice); both values are checked.
+                }
+                if (_version >= 6 && assigned[index] is not null && !parameters[index].Variadic)
+                {
+                    reason = $"'{parameters[index].Name}' is given twice";
+                    return null;
                 }
                 (assigned[index] ??= new List<BoundArgument>()).Add(arg);
             }
@@ -1775,10 +1830,18 @@ namespace QuantroLean.Pine.Binding
                         ok = false;
                         break;
                     }
+                    // measured there, "parameter" 35: `f(bool x)` called with na, in v6
+                    if (_script.VersionOf(function.Definition) >= 6 && declared?.Kind == TypeKind.Bool && value.Type.Kind == TypeKind.Na)
+                    {
+                        reason = $"'{p.Name}' of '{name}' expects bool, got na";
+                        ok = false;
+                        break;
+                    }
                     var written = p.Qualifier == TypeQualifier.None ? (Qualifier?)null : ToQualifier(p.Qualifier);
                     // The qualifier keyword of an array, matrix or map parameter does not limit the argument: a
-                    // published script passes `d = matrix.new<float>(5, 5, close[1])` to `simple matrix<float>`.
-                    if (written is Qualifier w && value.Type.Kind != TypeKind.Any && !IsCollection(value.Type) && value.Qualifier > w)
+                    // published script passes `d = matrix.new<float>(5, 5, close[1])` to `simple matrix<float>`; a label is
+                    // passed to `const label` (measured there, "parameter" 35).
+                    if (written is Qualifier w && value.Type.Kind != TypeKind.Any && !IsObjectId(value.Type) && value.Qualifier > w)
                     {
                         reason = $"'{p.Name}' of '{name}' expects {Name(w)}, got {Name(value.Qualifier)}";
                         ok = false;
@@ -1787,7 +1850,7 @@ namespace QuantroLean.Pine.Binding
                     // Overloads that differ in qualifiers only: the tightest wins (a published library declares
                     // `extract_first_symbol(simple string symbol, ...)` and `(series string symbol, ...)`, and passes
                     // the simple result on to a `simple string` parameter).
-                    if (written is Qualifier tight && value.Type.Kind != TypeKind.Any && !IsCollection(value.Type))
+                    if (written is Qualifier tight && value.Type.Kind != TypeKind.Any && !IsObjectId(value.Type))
                         cost += (int)tight - (int)value.Qualifier;
                     var type = declared ?? (value.Type.Kind == TypeKind.Na ? PineType.Any : value.Type);
                     instanceParameters.Add(new QualifiedType(written ?? value.Qualifier, type));
@@ -1809,6 +1872,13 @@ namespace QuantroLean.Pine.Binding
             return new ExpressionInfo(instance.Result.Type, instance.Result.Qualifier ?? Qualifier.Series, instance);
         }
 
+        /// <summary>v6: a collection of floats does not take one of ints (measured, Tealstreet/tealscript-oracle: `:=` of arrays and
+        /// maps, the declaration of a matrix); v5 takes it.</summary>
+        private bool Widens(PineType to, PineType from) => _version >= 6 && IsCollection(to) && to.Kind == from.Kind
+            && to.Arguments.Zip(from.Arguments).Any(a => a.First.Kind == TypeKind.Float && a.Second.Kind == TypeKind.Int);
+
+        private static bool IsObjectId(PineType t) => t.Kind == TypeKind.Named || IsCollection(t);
+
         private static bool IsCollection(PineType t) => t.Kind is TypeKind.Array or TypeKind.Matrix or TypeKind.Map;
 
         /// <summary>The instance of a user function for the given parameter types, bound on first use; null when the
@@ -1820,6 +1890,9 @@ namespace QuantroLean.Pine.Binding
             if (existing is not null)
                 return existing.IsBinding ? null : existing;
 
+            // a library's method has passed where the library was published
+            if (function.Definition is { IsMethod: true, SourceFile: null } method && !ScriptRules.UsesReceiver(method))
+                Error(method, ScriptRules.UnusedReceiver(method));
             var instance = new FunctionInstance { Function = function, Parameters = parameters };
             function.Instances.Add(instance);
             _instances.Add(instance);

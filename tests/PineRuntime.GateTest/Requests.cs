@@ -37,7 +37,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
     internal static class Requests
     {
         private const string Prologue = """
-            is(string what, bool ok) =>
+            claim(string what, bool ok) =>
                 if not ok
                     runtime.error(what)
                 ok
@@ -53,8 +53,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     v.set(0, v.get(0) + 5)
                     v.get(0)
                 a = request.security(syminfo.tickerid, 'D', f(values))
-                is('the chart has ' + str.tostring(values.get(0)), values.get(0) == 15)
-                is('the request has ' + str.tostring(a), nz(a, 15) == 15)
+                claim('the chart has ' + str.tostring(values.get(0)), values.get(0) == 15)
+                claim('the request has ' + str.tostring(a), nz(a, 15) == 15)
                 """),
             ("two requests change one object one after the other", """
                 type Box
@@ -65,9 +65,9 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     b.x
                 r = request.security(syminfo.tickerid, timeframe.period, g())
                 s = request.security(syminfo.tickerid, timeframe.period, g())
-                is('the first', r == 15)
-                is('the second', s == 20)
-                is('the object', b.x == 20)
+                claim('the first', r == 15)
+                claim('the second', s == 20)
+                claim('the object', b.x == 20)
                 """),
             ("a request changes a var object on every bar", """
                 type Box
@@ -78,33 +78,33 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     b.x
                 before = b.x
                 r = request.security(syminfo.tickerid, timeframe.period, g())
-                is('before', before == 10 + 5 * bar_index)
-                is('the request', r == 15 + 5 * bar_index)
-                is('the object', b.x == 15 + 5 * bar_index)
+                claim('before', before == 10 + 5 * bar_index)
+                claim('the request', r == 15 + 5 * bar_index)
+                claim('the object', b.x == 15 + 5 * bar_index)
                 """),
             ("a multiple of the chart's timeframe starts with the chart, whatever feeds there are", """
                 n = request.security(syminfo.tickerid, '60', bar_index, lookahead = barmerge.lookahead_on)
                 m = request.security(syminfo.tickerid, '240', bar_index, lookahead = barmerge.lookahead_on)
-                is('60 has ' + str.tostring(n), n == math.floor(bar_index / 2))
-                is('240 has ' + str.tostring(m), m == math.floor(bar_index / 8))
+                claim('60 has ' + str.tostring(n), n == math.floor(bar_index / 2))
+                claim('240 has ' + str.tostring(m), m == math.floor(bar_index / 8))
                 """),
             ("a day has the symbol's history", """
                 n = request.security(syminfo.tickerid, 'D', bar_index, lookahead = barmerge.lookahead_on)
-                is('D has ' + str.tostring(n), n == 33 + math.floor(bar_index / 48))
+                claim('D has ' + str.tostring(n), n == 33 + math.floor(bar_index / 48))
                 """),
             ("the closed period arrives with its last chart bar", """
                 c = request.security(syminfo.tickerid, '240', close)
                 if bar_index % 8 == 7
-                    is('last bar', c == close)
+                    claim('last bar', c == close)
                 if bar_index % 8 == 0 and bar_index > 0
-                    is('next bar', c == close[1])
+                    claim('next bar', c == close[1])
                 """),
             ("lookahead_on reads the final close of the period", """
                 c = request.security(syminfo.tickerid, 'D', close, lookahead = barmerge.lookahead_on)
                 p = request.security(syminfo.tickerid, 'D', close[1], lookahead = barmerge.lookahead_on)
                 if timeframe.change('D') and bar_index > 0
-                    is('the day before', c[1] == close[1] and c[48] == close[1])
-                    is('close[1]', p == close[1])
+                    claim('the day before', c[1] == close[1] and c[48] == close[1])
+                    claim('close[1]', p == close[1])
                 """),
             ("a call that first runs late reads its context's own bars", """
                 tf = input.timeframe('240')
@@ -112,14 +112,14 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 if bar_index > 1000
                     x := request.security(syminfo.tickerid, tf, bar_index)
                 if bar_index == 1001
-                    is(str.tostring(x), x == 124)
+                    claim(str.tostring(x), x == 124)
                 """),
             ("a week that requests the day reads its last day", """
                 f() =>
                     request.security(syminfo.tickerid, 'D', time)
                 w = request.security(syminfo.tickerid, 'W', f())
                 t = request.security(syminfo.tickerid, 'W', time)
-                is(str.tostring((w - t) / 86400000), na(w) or w - t == 6 * 86400000 or barstate.islast)
+                claim(str.tostring((w - t) / 86400000), na(w) or w - t == 6 * 86400000 or barstate.islast)
                 """),
             ("a day that requests the week reads the last one closed", """
                 f() =>
@@ -129,7 +129,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 week = 7 * 86400000
                 monday = 1704067200000
                 want = monday + math.floor((t + 86400000 - monday) / week) * week - week
-                is(str.tostring(d), na(t) or d == want or barstate.islast)
+                claim(str.tostring(d), na(t) or d == want or barstate.islast)
                 """),
             ("a tuple read into fewer names takes the first values", """
                 f(x) => [close, open + x, high]
@@ -139,20 +139,20 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 [c, d] = g()
                 e = request.security('OTHER', '60', close)
                 h = request.security('OTHER', '60', open + 1)
-                is('call', a == e and b == h)
-                is('return', c == e and d == h)
+                claim('call', a == e and b == h)
+                claim('return', c == e and d == h)
                 [la, lb] = request.security_lower_tf(syminfo.tickerid, '5', f(1))
                 l = request.security_lower_tf(syminfo.tickerid, '5', open + 1)
-                is('arrays', array.size(la) == 6 and array.size(lb) == 6 and array.last(lb) == array.last(l))
+                claim('arrays', array.size(la) == 6 and array.size(lb) == 6 and array.last(lb) == array.last(l))
                 """),
             ("request.security_lower_tf on the chart's own timeframe is an array of one value", """
                 a = request.security_lower_tf(syminfo.tickerid, timeframe.period, close)
-                is('one', array.size(a) == 1 and array.get(a, 0) == close)
+                claim('one', array.size(a) == 1 and array.get(a, 0) == close)
                 """),
             ("a symbol type without corporate actions answers na", """
-                is('earnings', na(request.earnings(syminfo.tickerid)))
-                is('dividends', na(request.dividends(syminfo.tickerid)))
-                is('splits', na(request.splits(syminfo.tickerid, splits.numerator)))
+                claim('earnings', na(request.earnings(syminfo.tickerid)))
+                claim('dividends', na(request.dividends(syminfo.tickerid)))
+                claim('splits', na(request.splits(syminfo.tickerid, splits.numerator)))
                 """),
         };
 

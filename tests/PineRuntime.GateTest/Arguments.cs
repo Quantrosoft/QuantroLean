@@ -46,15 +46,15 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
         private static readonly (string Name, int From, int To, string Declaration, string Body, string Stop)[] s_cases =
         {
             ("the texts of extend.*", 4, 6, "", """
-                is('none', extend.none == 'n' ? 1 : 0, 1)
-                is('right', extend.right == 'r' ? 1 : 0, 1)
-                is('left', extend.left == 'l' ? 1 : 0, 1)
-                is('both', extend.both == 'b' ? 1 : 0, 1)
+                claim('none', extend.none == 'n' ? 1 : 0, 1)
+                claim('right', extend.right == 'r' ? 1 : 0, 1)
+                claim('left', extend.left == 'l' ? 1 : 0, 1)
+                claim('both', extend.both == 'b' ? 1 : 0, 1)
                 """, ""),
             ("the texts of alert.freq_*", 5, 6, "", """
-                is('all', alert.freq_all == 'all' ? 1 : 0, 1)
-                is('once', alert.freq_once_per_bar == 'once_per_bar' ? 1 : 0, 1)
-                is('close', alert.freq_once_per_bar_close == 'once_per_bar_close' ? 1 : 0, 1)
+                claim('all', alert.freq_all == 'all' ? 1 : 0, 1)
+                claim('once', alert.freq_once_per_bar == 'once_per_bar' ? 1 : 0, 1)
+                claim('close', alert.freq_once_per_bar_close == 'once_per_bar_close' ? 1 : 0, 1)
                 alert('a', 'once_per_bar')
                 """, ""),
             ("a line extended by a text of the chart's bars", 5, 6, "", """
@@ -84,19 +84,19 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("a price written to an undefined point", 5, 6, "", """
                 chart.point p = na
                 p.price := 10
-                is('the point', na(p) ? 1 : 0, 1)
+                claim('the point', na(p) ? 1 : 0, 1)
                 """, ""),
             ("the columns of a matrix without rows", 5, 6, "", """
                 m = matrix.new<float>(0, 3)
-                is('columns', m.columns(), 3)
-                is('rows', m.rows(), 0)
-                is('elements', m.elements_count(), 0)
+                claim('columns', m.columns(), 3)
+                claim('rows', m.rows(), 0)
+                claim('elements', m.elements_count(), 0)
                 """, ""),
             ("constructors given an initial value only", 5, 6, "", """
-                is('array', array.size(array.new<float>(initial_value=1.5)), 0)
-                is('matrix', matrix.rows(matrix.new<float>(initial_value=1.5)), 0)
+                claim('array', array.size(array.new<float>(initial_value=1.5)), 0)
+                claim('matrix', matrix.rows(matrix.new<float>(initial_value=1.5)), 0)
                 """, ""),
-            ("the longest text", 5, 6, "", "is('length', str.length(str.repeat('ab', 20480)), 40960)", ""),
+            ("the longest text", 5, 6, "", "claim('length', str.length(str.repeat('ab', 20480)), 40960)", ""),
             ("a text that doubles", 5, 6, "", "var t = 'ab'\nfor i = 0 to 40\n    t := t + t",
                 "A text put together with '+' would have 65536 characters; a string can have at most 40960."),
 
@@ -105,7 +105,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("a default size of a negative equity", 5, 6, Percent + "100, initial_capital=1, margin_long=0, margin_short=0", """
                 if bar_index == 0
                     strategy.entry('S', strategy.short, qty=1)
-                is('no price', bar_index == 11 and strategy.equity < 0 and strategy.default_entry_qty(na) == 0 ? 1 : 0, 1)
+                claim('no price', bar_index == 11 and strategy.equity < 0 and strategy.default_entry_qty(na) == 0 ? 1 : 0, 1)
                 """, ""),
             ("strategy.default_entry_qty() with a negative equity", 5, 6, Percent + "100, initial_capital=1, margin_long=0, margin_short=0", """
                 if bar_index == 0
@@ -123,26 +123,26 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                     strategy.entry('S', strategy.short, qty=1)
                 if bar_index == 5
                     strategy.entry('L', strategy.long, qty=1)
-                is('closed', strategy.closedtrades, 1)
+                claim('closed', strategy.closedtrades, 1)
                 """, ""),
 
             ("the arguments of strategy.close_all() by name", 4, 4, "pyramiding=0", Trace + """
                 if bar_index == 0
                     strategy.close_all(alert_message=s(1), comment=s(2), when=b(3))
-                is('order', array.get(a, 0), 321)
+                claim('order', array.get(a, 0), 321)
                 """, ""),
             ("the arguments of strategy.close_all() by position", 4, 4, "pyramiding=0", Trace + """
                 if bar_index == 0
                     strategy.close_all(b(1), s(2), s(3))
-                is('order', array.get(a, 0), 123)
+                claim('order', array.get(a, 0), 123)
                 """, ""),
         };
 
         private const string DefaultSizes = """
-            is('no price', strategy.default_entry_qty(na) == 0 ? 1 : 0, 1)
-            is('price 0', strategy.default_entry_qty(0) == 0 ? 1 : 0, 1)
-            is('price -100', strategy.default_entry_qty(-100) == -0.25 ? 1 : 0, 1)
-            is('price 100', strategy.default_entry_qty(100) == 0.25 ? 1 : 0, 1)
+            claim('no price', strategy.default_entry_qty(na) == 0 ? 1 : 0, 1)
+            claim('price 0', strategy.default_entry_qty(0) == 0 ? 1 : 0, 1)
+            claim('price -100', strategy.default_entry_qty(-100) == -0.25 ? 1 : 0, 1)
+            claim('price 100', strategy.default_entry_qty(100) == 0.25 ? 1 : 0, 1)
             """;
 
         private const string Trace = """
@@ -198,7 +198,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
         {
             string kind = declaration.Length > 0 ? "strategy" : version >= 5 ? "indicator" : "study";
             string prologue = version < 4 ? "" : """
-                is(string what, int got, int expected) =>
+                claim(string what, int got, int expected) =>
                     if barstate.islast and got != expected
                         runtime.error(what + ': ' + str.tostring(got) + ' instead of ' + str.tostring(expected))
                     got
@@ -206,7 +206,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 """;
             if (version == 4)
                 prologue = """
-                    is(what, got, expected) =>
+                    claim(what, got, expected) =>
                         x = array.new_int(1, 0)
                         if barstate.islast and got != expected
                             array.get(x, 1)

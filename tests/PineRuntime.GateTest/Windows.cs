@@ -197,7 +197,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             }
             foreach (var c in s_cases)
             {
-                string got = Execute(c.Version, $"{Helpers}{c.Body}\nvar string text = \"\"\nif bar_index >= {c.From} and bar_index <= {c.To}\n    string add = {c.Text}\n    text := text + add + \" \"\nif barstate.islast\n    log.info(\"{{0}}\", text)\n", bars);
+                string got = Execute(c.Version, $"{Helpers}{c.Body}\nvar string said = \"\"\nif bar_index >= {c.From} and bar_index <= {c.To}\n    string add = {c.Text}\n    said := said + add + \" \"\nif barstate.islast\n    log.info(\"{{0}}\", said)\n", bars);
                 bool ok = got == c.Expected;
                 check($"windows: {c.Name}" + (ok ? "" : $": got {got}, expected {c.Expected}"), ok);
             }

@@ -40,7 +40,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
     {
         // d is 1.75: a division of two ints that are not constants is an int to the compiler and keeps its fraction.
         private const string Prologue = """
-            is(string what, bool ok) =>
+            claim(string what, bool ok) =>
                 if not ok
                     runtime.error(what)
                 ok
@@ -68,67 +68,67 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
 
         private static readonly (string Name, string Body)[] s_runs =
         {
-            ("f(na) takes the first overload declared, the float one", FloatFirst + "is('f(na)', f(na) == 'float')"),
-            ("f(na) takes the first overload declared, the int one", IntFirst + "is('f(na)', f(na) == 'int')"),
+            ("f(na) takes the first overload declared, the float one", FloatFirst + "claim('f(na)', f(na) == 'float')"),
+            ("f(na) takes the first overload declared, the int one", IntFirst + "claim('f(na)', f(na) == 'int')"),
             ("an overload of arrays goes by the elements' type, also of an na array", """
                 f(array<float> x) => 'float'
                 f(array<int> x) => 'int'
                 array<int> noInts = na
                 array<float> noFloats = na
-                is('int', f(array.from(1, 2)) == 'int')
-                is('float', f(array.from(1.5, 2)) == 'float')
-                is('na int', f(noInts) == 'int')
-                is('na float', f(noFloats) == 'float')
+                claim('int', f(array.from(1, 2)) == 'int')
+                claim('float', f(array.from(1.5, 2)) == 'float')
+                claim('na int', f(noInts) == 'int')
+                claim('na float', f(noFloats) == 'float')
                 """),
             ("an overload of matrices goes by the elements' type", """
                 f(matrix<float> x) => 'float'
                 f(matrix<int> x) => 'int'
                 matrix<int> none = na
-                is('int', f(matrix.new<int>(1, 1, 1)) == 'int')
-                is('float', f(matrix.new<float>(1, 1, 1)) == 'float')
-                is('na int', f(none) == 'int')
+                claim('int', f(matrix.new<int>(1, 1, 1)) == 'int')
+                claim('float', f(matrix.new<float>(1, 1, 1)) == 'float')
+                claim('na int', f(none) == 'int')
                 """),
             ("an int and an array of ints go where a float and an array of floats are expected", """
                 f(float x) => 'float'
                 g(array<float> x) => 'float'
                 array<int> none = na
-                is('f(int)', f(5) == 'float')
-                is('g(array<int>)', g(array.from(1, 2)) == 'float')
-                is('g(na array<int>)', g(none) == 'float')
+                claim('f(int)', f(5) == 'float')
+                claim('g(array<int>)', g(array.from(1, 2)) == 'float')
+                claim('g(na array<int>)', g(none) == 'float')
                 """),
             ("floats or ints by ?: are a collection of floats", """
                 a = close > open ? array.from(1.5, 2.5) : array.from(1, 2)
-                is('float', str.format('{0}', array.from(a.get(0))) == (close > open ? '[1.5]' : '[1.0]'))
+                claim('float', str.format('{0}', array.from(a.get(0))) == (close > open ? '[1.5]' : '[1.0]'))
                 """),
             ("int = -na, and input() by its default value", """
                 int e = -na
-                is('na', na(e))
+                claim('na', na(e))
                 int g = input(14)
                 float h = input(1.5)
                 bool i = input(true)
                 string j = input("x")
-                is("input", g == 14 and h == 1.5 and i and j == "x")
+                claim("input", g == 14 and h == 1.5 and i and j == "x")
                 int a = ta.change(bar_index)
                 bool c = ta.change(close > open)
                 """),
             ("na is a key of a map", """
                 m = map.new<string, float>()
                 m.put(noText, 5)
-                is("text", m.get(noText) == 5 and m.contains(noText) and m.size() == 1)
+                claim("text", m.get(noText) == 5 and m.contains(noText) and m.size() == 1)
                 mi = map.new<int, float>()
                 int none = na
                 mi.put(none, 7)
-                is("int", mi.get(none) == 7 and mi.size() == 1)
+                claim("int", mi.get(none) == 7 and mi.size() == 1)
                 """),
-            ("high[na] is high", "int none = na\nis('high[na]', high[none] == high)"),
+            ("high[na] is high", "int none = na\nclaim('high[na]', high[none] == high)"),
             ("a method of an na object runs, an na drawing answers na", """
                 type T
                     float v = 3
                 method alone(T this) => na(this) ? 1 : 0
                 T t = na
-                is("method", t.alone() == 1)
+                claim("method", t.alone() == 1)
                 line l = na
-                is("drawing", na(l.get_x1()) and na(line.get_price(l, bar_index)))
+                claim("drawing", na(l.get_x1()) and na(line.get_price(l, bar_index)))
                 """),
             ("objects and chart points are equal only to themselves", """
                 type P
@@ -137,22 +137,22 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 c = P.new(1.0, 1)
                 e = P.new(1.0, 1)
                 a = array.from(c)
-                is("same", a.includes(c) and a.indexof(c) == 0)
-                is("other", not a.includes(e) and a.indexof(e) == -1 and a.lastindexof(e) == -1 and not a.includes(c.copy()))
+                claim("same", a.includes(c) and a.indexof(c) == 0)
+                claim("other", not a.includes(e) and a.indexof(e) == -1 and a.lastindexof(e) == -1 and not a.includes(c.copy()))
                 p = chart.point.from_index(5, 1.0)
                 q = chart.point.from_index(5, 1.0)
                 b = array.from(p)
-                is("point", b.includes(p) and not b.includes(q) and not b.includes(chart.point.copy(p)) and b.indexof(q) == -1)
+                claim("point", b.includes(p) and not b.includes(q) and not b.includes(chart.point.copy(p)) and b.indexof(q) == -1)
                 """),
             ("loops over fractions, and one instance of a function in a loop", """
                 s = ''
                 for i = 1.0 + z to 0.1 by 0.3
                     s += str.tostring(i, '#.###') + ' '
-                is('float loop ' + s, s == '1 0.7 0.4 0.1 ')
+                claim('float loop ' + s, s == '1 0.7 0.4 0.1 ')
                 s := ''
                 for i = R / 8 to R / 4
                     s += str.tostring(i) + ' '
-                is('fraction loop ' + s, s == '1.75 2.75 ')
+                claim('fraction loop ' + s, s == '1.75 2.75 ')
                 count() =>
                     var int n = 0
                     n += 1
@@ -160,86 +160,86 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 k = 0
                 for i = 1 to 3
                     k := count()
-                is('one instance', k == 3 * (bar_index + 1))
+                claim('one instance', k == 3 * (bar_index + 1))
                 """),
             ("the history of an expression in a branch not taken goes on", """
                 bool gate = bar_index % 2 == 0
                 x = gate ? (bar_index * 1.0)[1] : 0.0
-                is('?:', bar_index == 0 or not gate or x == bar_index - 1)
+                claim('?:', bar_index == 0 or not gate or x == bar_index - 1)
                 bool y = gate and (bar_index * 1.0)[1] == bar_index - 1
-                is('and', bar_index == 0 or not gate or y)
+                claim('and', bar_index == 0 or not gate or y)
                 r = 0
                 if bar_index % 3 == 0
                     r := 1
                 else if (bar_index * 1.0)[1] == bar_index - 1
                     r := 2
-                is('else if', bar_index % 3 == 0 or r == 2)
+                claim('else if', bar_index % 3 == 0 or r == 2)
                 r := 0
                 if bar_index % 3 == 0
                     r := 1
                 else
                     if (bar_index * 1.0)[1] == bar_index - 1
                         r := 2
-                is('if in else', bar_index % 3 == 0 or bar_index < 3 or r == (bar_index % 3 == 2 ? 2 : 0))
+                claim('if in else', bar_index % 3 == 0 or bar_index < 3 or r == (bar_index % 3 == 2 ? 2 : 0))
                 """),
             ("an infinity is na and has an order", """
                 inf = 1 / (z + 0.0)
-                is('order', inf > 40 and -inf < 40)
-                is('na', na(inf) and nz(inf, -5) == -5)
-                is('equal', not (inf == inf) and not (inf != inf))
-                is('negative zero', -1 / inf * 1.0 == 0 and 1 / ((z - 6.0) % 3) < 0)
+                claim('order', inf > 40 and -inf < 40)
+                claim('na', na(inf) and nz(inf, -5) == -5)
+                claim('equal', not (inf == inf) and not (inf != inf))
+                claim('negative zero', -1 / inf * 1.0 == 0 and 1 / ((z - 6.0) % 3) < 0)
                 """),
             ("numbers are equal up to 1e-10, and so is a series for bool()", """
                 a = z + 0.0
-                is('5e-11', not (a < a + 5e-11) and a <= a + 5e-11 and a >= a + 5e-11 and a == a + 5e-11)
-                is('2e-10', a < a + 2e-10 and not (a >= a + 2e-10) and a != a + 2e-10)
-                is('1e-10', a == a + 1e-10 and not (a < a + 1e-10))
-                is('bool', not bool(a + 1e-10) and bool(a + 2e-10) and bool(1e-10) and bool(1 / a) and not bool(a / a))
+                claim('5e-11', not (a < a + 5e-11) and a <= a + 5e-11 and a >= a + 5e-11 and a == a + 5e-11)
+                claim('2e-10', a < a + 2e-10 and not (a >= a + 2e-10) and a != a + 2e-10)
+                claim('1e-10', a == a + 1e-10 and not (a < a + 1e-10))
+                claim('bool', not bool(a + 1e-10) and bool(a + 2e-10) and bool(1e-10) and bool(1 / a) and not bool(a / a))
                 """),
             ("the remainder has the sign of the dividend", """
-                is('int', (z - 7) % 3 == -1 and (z + 7) % -3 == 1 and (z + 1e17) % 3 == 1)
-                is('float', (z - 7.5) % 2 == -1.5 and (z + 7) % 3.5 == 0 and (z - 5.25) % 0.5 == -0.25 and 14 / 8 % 1 == 0.75 and na((z + 5) % 0))
+                claim('int', (z - 7) % 3 == -1 and (z + 7) % -3 == 1 and (z + 1e17) % 3 == 1)
+                claim('float', (z - 7.5) % 2 == -1.5 and (z + 7) % 3.5 == 0 and (z - 5.25) % 0.5 == -0.25 and 14 / 8 % 1 == 0.75 and na((z + 5) % 0))
                 """),
             ("the parts of a symbol's name", """
-                is('full', syminfo.ticker("BINANCE:ETHUSDT") == 'ETHUSDT' and syminfo.prefix("BINANCE:ETHUSDT") == 'BINANCE')
-                is('no exchange', syminfo.ticker("ETHUSDT") == '' and syminfo.prefix("ETHUSDT") == '')
+                claim('full', syminfo.ticker("BINANCE:ETHUSDT") == 'ETHUSDT' and syminfo.prefix("BINANCE:ETHUSDT") == 'BINANCE')
+                claim('no exchange', syminfo.ticker("ETHUSDT") == '' and syminfo.prefix("ETHUSDT") == '')
                 h = ticker.heikinashi("BINANCE:ETHUSDT")
-                is('chart type', syminfo.ticker(h) == 'ETHUSDT' and syminfo.prefix(h) == 'BINANCE')
+                claim('chart type', syminfo.ticker(h) == 'ETHUSDT' and syminfo.prefix(h) == 'BINANCE')
                 s = "BINANCE:ETHUSDT/BINANCE:BTCUSDT"
-                is('spread', syminfo.ticker(s) == 'ETHUSDT/BINANCE:BTCUSDT' and syminfo.prefix(s) == 'BINANCE')
+                claim('spread', syminfo.ticker(s) == 'ETHUSDT/BINANCE:BTCUSDT' and syminfo.prefix(s) == 'BINANCE')
                 """),
             ("an na text is empty text", """
-                is('ticker', ticker.new(noText, noText) == ':' and ticker.standard(noText) == '' and ticker.modify(noText) == '' and ticker.inherit(noText, noText) == '')
+                claim('ticker', ticker.new(noText, noText) == ':' and ticker.standard(noText) == '' and ticker.modify(noText) == '' and ticker.inherit(noText, noText) == '')
                 l = label.new(bar_index, close, na, tooltip = na)
-                is('label', label.get_text(l) == '')
+                claim('label', label.get_text(l) == '')
                 label.set_text(l, na)
-                is('set_text', label.get_text(l) == '')
-                is('join', array.join(array.from('a', 'b'), na) == 'ab')
-                is('text', str.tostring(noText) == '' and str.format('{0}', noText) == '' and 'x' + noText + 'y' == 'xy' and str.length(noText) == 0)
-                is('arrays', str.tostring(array.from('a', noText)) == '[a, ]' and str.tostring(matrix.new<string>(1, 1)) == '[]')
-                is('na', na(noText) and na('') and na(noText + noText) and na(str.lower(noText)) and na(str.substring('abc', 1, 1)))
-                is('compare', noText == '' and noText != 'a' and str.contains('abc', noText) and not str.contains(noText, 'a'))
-                is('substring', str.substring('hello', na) == 'hello' and str.substring('hello', 3, na) == 'lo')
-                is('fraction', str.substring('abcdef', d, d + 2) == 'bc' and str.replace('aXbXcX', 'X', '-', d) == 'aXb-cX')
+                claim('set_text', label.get_text(l) == '')
+                claim('join', array.join(array.from('a', 'b'), na) == 'ab')
+                claim('text', str.tostring(noText) == '' and str.format('{0}', noText) == '' and 'x' + noText + 'y' == 'xy' and str.length(noText) == 0)
+                claim('arrays', str.tostring(array.from('a', noText)) == '[a, ]' and str.tostring(matrix.new<string>(1, 1)) == '[]')
+                claim('na', na(noText) and na('') and na(noText + noText) and na(str.lower(noText)) and na(str.substring('abc', 1, 1)))
+                claim('compare', noText == '' and noText != 'a' and str.contains('abc', noText) and not str.contains(noText, 'a'))
+                claim('substring', str.substring('hello', na) == 'hello' and str.substring('hello', 3, na) == 'lo')
+                claim('fraction', str.substring('abcdef', d, d + 2) == 'bc' and str.replace('aXbXcX', 'X', '-', d) == 'aXb-cX')
                 """),
             ("display.* and text.format_* are sets", """
                 b = text.format_bold
                 i = text.format_italic
-                is('styles', b + b == b and b - i == b and b + i - i == b and b - b == text.format_none and text.format_none + i == i)
+                claim('styles', b + b == b and b - i == b and b + i - i == b and b - b == text.format_none and text.format_none + i == i)
                 p = display.pane
                 s = display.status_line
-                is('places', p + p == p and p - s == p and p + s - s == p and p - p == display.none and display.all + s == display.all)
+                claim('places', p + p == p and p - s == p and p + s - s == p and p - p == display.none and display.all + s == display.all)
                 """),
             ("math.round() of constants rounds twice, that of a series once", """
                 o = z * 1.0
-                is('integers', math.round(3.4999999999999996) == 4 and math.round(-0.49999999999999994) == -1 and math.round(0.4999999999999994) == 0)
-                is('integers of a series', math.round(3.4999999999999996 + o) == 3 and math.round(0.49999999999999994 + o) == 0)
-                is('decimals', math.round(1.245, 1) == 1.3 and math.round(1.24499, 1) == 1.2 and math.round(0.145, 1) == 0.1 and math.round(-1.23495, 2) == -1.24)
-                is('decimals of a series', math.round(1.245 + o, 1) == 1.2 and math.round(1.23495 + o, 2) == 1.23)
-                is('more than 15', math.round(0.12345678901234568, 17) * 1e10 == 0.123456789012346 * 1e10)
+                claim('integers', math.round(3.4999999999999996) == 4 and math.round(-0.49999999999999994) == -1 and math.round(0.4999999999999994) == 0)
+                claim('integers of a series', math.round(3.4999999999999996 + o) == 3 and math.round(0.49999999999999994 + o) == 0)
+                claim('decimals', math.round(1.245, 1) == 1.3 and math.round(1.24499, 1) == 1.2 and math.round(0.145, 1) == 0.1 and math.round(-1.23495, 2) == -1.24)
+                claim('decimals of a series', math.round(1.245 + o, 1) == 1.2 and math.round(1.23495 + o, 2) == 1.23)
+                claim('more than 15', math.round(0.12345678901234568, 17) * 1e10 == 0.123456789012346 * 1e10)
                 """),
-            ("a division by a zero with a sign", "x = (z - 6.0) % 3\nis('sign', 1 / x < -40 and na(1 / x) and nz(1 / x, -5) == -5)"),
-            ("a variable is not a namespace", "i = array.from(1)\nx = ta.valuewhen(true, close, 0)\nis('ta', x == close)"),
+            ("a division by a zero with a sign", "x = (z - 6.0) % 3\nclaim('sign', 1 / x < -40 and na(1 / x) and nz(1 / x, -5) == -5)"),
+            ("a variable is not a namespace", "i = array.from(1)\nx = ta.valuewhen(true, close, 0)\nclaim('ta', x == close)"),
         };
 
         // Published v4 scripts find a pivot this way: `dev(h, 60) ? na : h`, whose deviation of equal highs is a rest of the sum.
@@ -247,14 +247,14 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             none = float(na)
             t = 1e-10 * (z + 1.0)
             u = 1.000001e-10 * (z + 1.0)
-            is('?:', (t ? 0 : 1) + (-t ? 0 : 1) + (u ? 1 : 0) + (-u ? 1 : 0) + (none ? 0 : 1) == 5)
-            is('and, not', not (t and true) and (u and true) and not t and not (not u) and not none)
+            claim('?:', (t ? 0 : 1) + (-t ? 0 : 1) + (u ? 1 : 0) + (-u ? 1 : 0) + (none ? 0 : 1) == 5)
+            claim('and, not', not (t and true) and (u and true) and not t and not (not u) and not none)
             n = 0
             if t
                 n := 1
             if u
                 n := n + 2
-            is('if', n == 2)
+            claim('if', n == 2)
             """;
 
         private static readonly (string Name, string Body)[] s_errors =
@@ -271,11 +271,11 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
         // A bool from an `if` with a constant condition: what TradingView treats as the bool it is ...
         private static readonly (string Name, int Version, string Body)[] s_constantIfs =
         {
-            ("with an else", 6, "a = if false\n    true\nelse\n    false\nis('false', not a and a == false)"),
-            ("true chosen", 6, "a = if true\n    true\nis('true', a and a == true)"),
-            ("declared as bool", 5, "bool a = if true\n    false\nis('false', not a and a == false)"),
-            ("of a value that is no constant", 5, "a = if true\n    bar_index < 0\nis('false', not a and a == false)"),
-            ("returned through a second function", 6, "f(c) =>\n    if c\n        true\ng() => f(false)\nis('false', not g())"),
+            ("with an else", 6, "a = if false\n    true\nelse\n    false\nclaim('false', not a and a == false)"),
+            ("true chosen", 6, "a = if true\n    true\nclaim('true', a and a == true)"),
+            ("declared as bool", 5, "bool a = if true\n    false\nclaim('false', not a and a == false)"),
+            ("of a value that is no constant", 5, "a = if true\n    bar_index < 0\nclaim('false', not a and a == false)"),
+            ("returned through a second function", 6, "f(c) =>\n    if c\n        true\ng() => f(false)\nclaim('false', not g())"),
         };
 
         // ... and what it does not: neither true nor false.
@@ -310,7 +310,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             for (int i = 0; i < 12; i++)
                 bars.Add((long)(new DateTime(2024, 1, 2) - DateTime.UnixEpoch).TotalMilliseconds + i * 3600000L, 0, 100, 102, 99, i % 2 == 0 ? 101 : 99.5, 10);
 
-            string types = string.Concat(s_types.Select(t => $"is('{t.Expression.Replace("'", "")} is not {t.Type}', f({t.Expression}) == '{t.Type}')\n"));
+            string types = string.Concat(s_types.Select(t => $"claim('{t.Expression.Replace("'", "")} is not {t.Type}', f({t.Expression}) == '{t.Type}')\n"));
             foreach (var (name, body) in s_runs.Prepend(("the types of expressions, the int overload first", IntFirst + types))
                 .Prepend(("the types of expressions", FloatFirst + types)))
             {
