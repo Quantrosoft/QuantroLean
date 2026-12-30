@@ -71,6 +71,27 @@ class Rule(Strategy):
         elif crossover(self.slow, self.fast):
             self.{other}
 """
+SAMPLE = """
+from backtesting import Backtest, Strategy
+from backtesting.test import EURUSD
+
+frame = EURUSD.copy()
+{column}
+
+
+class Rule(Strategy):
+    def init(self):
+        pass
+
+    def next(self):
+        if {when} and not self.position:
+            self.buy()
+        elif len(self.data) % 9 == 0:
+            self.position.close()
+
+
+Backtest(frame, Rule, cash=100000).run()
+"""
 
 
 def main():
@@ -114,6 +135,11 @@ def main():
         assert r["trades"] > 0 and "silent_with" not in r, r
         r = btpy(least=80, other="position.close()")
         assert r["trades"] > 0 and r["silent_with"]["market"] == "US500" and r["datas"][0]["symbol"] == "BTCUSD", r
+        # [SAMPLE-PRICES] the library's own prices with a column of the file stay; untouched they give way to the market of its words
+        r = run("run_backtestingpy.py", SAMPLE.format(column='frame["up"] = frame.Close > frame.Close.rolling(5).mean()', when="self.data.up[-1]"))
+        assert r["trades"] > 9 and r["datas"][0]["own_frame"] and r["datas"][0]["symbol"] == "EURUSD" and r["datas"][0]["tf"] == "1h", r
+        r = run("run_backtestingpy.py", SAMPLE.format(column="# an index", when="True"))
+        assert r["trades"] > 9 and "own_frame" not in r["datas"][0], r
         r = btpy(least=1e9)
         assert r["trades"] == 0 and "silent_with" not in r and r["datas"][0]["symbol"] == "US500", r
     print("silent programs: more feeds, money, turning orders, a livelier market: all checks passed")

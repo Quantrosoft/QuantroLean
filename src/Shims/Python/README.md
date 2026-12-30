@@ -389,6 +389,8 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
 - [OWN-FRAME] a pandas feed (backtrader) or a Backtest frame that the script made from such bars stays as the script
   made it, with the signal columns it computed; every other data source is replaced by corpus bars, and columns those
   lack are NaN (`nan_lines`). The result's data says `own_frame`.
+- [SAMPLE-PRICES] the sample prices of backtesting.py (GOOG, EURUSD, BTCUSD of backtesting.test) are bars of the run's folder; one the file
+  worked on - signals in new columns, resampled - stays the frame of the run like any other bars it was given.
 - [FILE-RUNS] a file whose backtest sits in a function nobody calls - a module of a larger project, a pytest test, a
   `main()` the author starts by hand - has its functions called that reach a Cerebro, a Backtest or a Portfolio,
   callers first, with their required parameters filled by name (`quantrolean_shims/driver.py`; the result's `driven`

@@ -23,7 +23,8 @@
 The original package's sample data is not shipped. GOOG, EURUSD and BTCUSD are stand-ins with the same columns
 (Open, High, Low, Close, Volume on a DatetimeIndex): bars of the folder QL_BACKTESTING_BARS names (or
 %LOCALAPPDATA%/Quantrosoft/BotCorpus/bars) when it has them - NAS100 daily for GOOG, EURUSD hourly, BTCUSD daily,
-prices above 500 divided by a power of ten into 50 - 500 -, else a fixed random walk (seed 0) of 2000 bars."""
+prices above 500 divided by a power of ten into 50 - 500 -, else a fixed random walk (seed 0) of 2000 bars.
+SOURCE, a function (symbol, time frame) -> frame or None, answers first (the bars of a run, run_backtestingpy.py [SAMPLE-PRICES])."""
 from __future__ import annotations
 
 import os
@@ -39,6 +40,7 @@ __all__ = ["GOOG", "EURUSD", "BTCUSD", "SMA", "SmaCross"]
 
 _SOURCES = {"GOOG": ("NAS100", "1d", "D"), "EURUSD": ("EURUSD", "1h", "h"), "BTCUSD": ("BTCUSD", "1d", "D")}
 _CACHE: dict = {}
+SOURCE = None
 
 
 def SMA(arr: pd.Series, n: int) -> pd.Series:  # noqa: N802 - the name backtesting.test exports
@@ -105,6 +107,8 @@ def __getattr__(name):
         raise AttributeError(f"module 'backtesting.test' has no attribute {name!r}")
     if name not in _CACHE:
         symbol, tf, freq = _SOURCES[name]
-        frame = _from_bars(symbol, tf)
+        frame = SOURCE(symbol, tf) if SOURCE else None
+        if frame is None:
+            frame = _from_bars(symbol, tf)
         _CACHE[name] = frame if frame is not None else _random_walk(freq)
     return _CACHE[name].copy()

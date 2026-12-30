@@ -42,7 +42,9 @@ Backtest.run() or Backtest.optimize(), that Backtest is taken over ("captured"):
 commission, spread, margin, trade_on_close, hedging, exclusive_orders, finalize_trades; a FractionalBacktest its
 unit) stay, its data is replaced by corpus bars (columns the file added to its frame are kept as NaN) and it runs
 once - an optimisation with the first value of each parameter. A frame the file made from bars the stand-ins gave it
-(yfinance, ccxt, a price file) stays [OWN-FRAME], with the columns the file added. A price file or download link that
+(yfinance, ccxt, a price file) stays [OWN-FRAME], with the columns the file added; so does a sample of the library the file
+worked on (GOOG, EURUSD or BTCUSD of backtesting.test with its signals in new columns, or resampled): the samples are bars of
+the same folder [SAMPLE-PRICES]. An untouched sample is no choice of a market and gives way to the bars of the file's words. A price file or download link that
 is not here is answered with corpus bars of the symbol and time frame of its name [PRICE-FILES]
 (quantrolean_shims/pricefiles.py). A file whose run sits in a function nobody calls is driven [FILE-RUNS]: its
 functions that reach a Backtest are called, callers first, at most --max-driven, until one runs it
@@ -193,6 +195,17 @@ def corpus_frame(bars: BarSource, sym: str, tf: str, max_bars: int) -> tuple:
                         "Volume": df["volume"].values.astype(float)},
                        index=pd.DatetimeIndex(pd.to_datetime(df["date"]).dt.tz_localize(None).values))
     return out, scale
+
+
+def sample_prices(bars: BarSource, prices: Prices, max_bars: int) -> None:
+    """[SAMPLE-PRICES] GOOG, EURUSD and BTCUSD of backtesting.test: bars of the run's folder, known as handed out"""
+    def frame(symbol, tf):
+        if symbol not in bars.available:
+            return None
+        out, scale = corpus_frame(bars, symbol, tf, max_bars)
+        prices.handed.append({"symbol": symbol, "tf": tf, "price_scale": scale, "close": out["Close"].to_numpy(dtype=float), "sample": True})
+        return out
+    sys.modules["backtesting.test"].SOURCE = frame
 
 
 def run_result(label: str, stats, cash: float, want_trades: bool) -> dict:
@@ -370,6 +383,8 @@ def main():
     # yfinance / ccxt answered with corpus bars, the same on both engines (the real yfinance reaches the network
     # through a native library the sandbox cannot see)
     prices = Prices(bars, tf, ARGS.max_bars, share_prices=True)
+    if not REFERENCE:
+        sample_prices(bars, prices, ARGS.max_bars)
     sys.modules["yfinance"] = yfinance_module(prices)
     sys.modules["ccxt"] = ccxt_module(prices)
     files = PriceFiles(prices, symbols, run_dir, text)
@@ -469,6 +484,8 @@ def main():
         own = args[0] if args else init_kwargs.get("data")
         data = frame.copy()
         found = origin(prices.handed, own["Close"]) if isinstance(own, pd.DataFrame) and "Close" in own.columns else None
+        if found is not None and found.get("sample") and len(own) == len(found["close"]) and set(own.columns) <= set(frame.columns):
+            found = None        # [SAMPLE-PRICES] untouched
         if found is not None:   # [OWN-FRAME]
             data = own
             info = {"datas": [{"symbol": found["symbol"], "tf": found["tf"], "bars": len(own),
