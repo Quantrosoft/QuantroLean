@@ -88,6 +88,7 @@ from quantrolean_shims.bars import BarSource, default_folder  # noqa: E402
 from quantrolean_shims.freqtrade_engine import Engine, _tf_minutes, analyze  # noqa: E402
 from quantrolean_shims.readable import use_readable  # noqa: E402
 from quantrolean_shims.leftout import left_out  # noqa: E402
+from quantrolean_shims.renamed import Renamed, renamed  # noqa: E402
 from quantrolean_shims.runner_common import (MissingModuleError, add_libs, add_repo_modules,  # noqa: E402
                                              flush_equity, install_missing_finder, lay_settings, own_package, preload,
                                              relative_levels, repo_modules, repo_sources, seed_draws, settings_files,
@@ -452,6 +453,10 @@ def main():
     out["repo_modules"] = add_repo_modules(modules, finder)
     from freqtrade import resolvers
     resolvers.FOLDER = modules   # [NAMED-STRATEGIES]
+    names = renamed(text, modules)
+    if names:                       # [RENAMED-PLATFORM]
+        sys.meta_path.insert(0, Renamed(names))
+        out["renamed_platform"] = sorted(names)
     t0 = time.time()
     try:
         spec = source_spec("ql_strategy", ARGS.file)

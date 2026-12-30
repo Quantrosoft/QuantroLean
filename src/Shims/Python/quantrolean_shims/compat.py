@@ -41,6 +41,7 @@ import re
 import sys
 import time
 import types
+import typing
 import warnings
 
 import numpy as np
@@ -294,6 +295,17 @@ def _by_axis(real):
     return call
 
 
+def _get_loc(real):
+    def get_loc(self, key, method=None, tolerance=None):
+        if method is None:
+            return real(self, key)
+        i = int(self.get_indexer([key], method=method, tolerance=tolerance)[0])       # pandas 1: the row before (pad), after (backfill) or nearest
+        if i < 0:
+            raise KeyError(key)
+        return i
+    return get_loc
+
+
 def old_pandas(text: str) -> list:
     """[OLD-PANDAS] what pandas dropped between 0.17 and 1.0, only the names the source calls: a column may bear the same name"""
     added = []
@@ -320,6 +332,10 @@ def old_pandas(text: str) -> list:
         if re.search(rf"\.{name}\(\s*[01]\s*[,)]", text) and not hasattr(getattr(pd.DataFrame, name), "_ql"):
             setattr(pd.DataFrame, name, _by_axis(getattr(pd.DataFrame, name)))
             added.append(f"DataFrame.{name}(axis)")
+    if re.search(r"\.get_loc\([^#]*?\bmethod\s*=", text):
+        for cls in (pd.Index, pd.DatetimeIndex):
+            cls.get_loc = _get_loc(cls.get_loc)
+        added.append("Index.get_loc(method)")
     if ".index" in text and re.search(r"[)a-z] [|&] [(a-z]", text):      # longs.index | shorts.index was the union of both
         for name, how in (("__or__", "union"), ("__and__", "intersection")):
             _index_sets(name, how)
@@ -444,6 +460,11 @@ def install(text: str = "") -> list:
             added.append("pandas_ta.bbands: columns of release 0.4")
         except ImportError:
             pass
+    for old, names in (("typing.io", ("IO", "TextIO", "BinaryIO")), ("typing.re", ("Pattern", "Match"))):     # not in Python 3.13 any more
+        if old not in sys.modules:
+            sys.modules[old] = module = types.ModuleType(old)
+            vars(module).update({n: getattr(typing, n) for n in names}, __all__=list(names))
+            added.append(old)
     if not hasattr(time, "clock"):
         time.clock = time.perf_counter
         added.append("time.clock")

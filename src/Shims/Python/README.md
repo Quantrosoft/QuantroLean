@@ -441,6 +441,8 @@ These three workers (backtrader, backtesting.py, vectorbt) also run what a scrip
 - [PARAMETER-FILE] A freqtrade strategy's own file of values: `MyStrategy.json` beside `MyStrategy.py`, written by an optimisation, goes before the
   values in the program - parameters of every space, `minimal_roi`, stop loss, trailing stop - when it names the strategy (`run_freqtrade.py --data`,
   `parameters_file` in the result). Test: `tests/PythonShims/test_parameter_file.py`.
+- [RENAMED-PLATFORM] A strategy for a copy of freqtrade under another name (`from coingro.strategy import IStrategy`) gets this package's freqtrade
+  under that name, module by module (`renamed.py`, `renamed_platform` in the result). Test: `tests/PythonShims/test_renamed_platform.py`.
 - [OWN-LIST] a backtrader strategy that asks a list with the names of the author's markets for a feed's place or walks along it
   (`self.stocks.index(name)`, `range(len(stocks))`) finds the names of the feeds of its run in that list (`own_list`); a list of more
   than one market gets three. Test of both: `tests/PythonShims/test_class_runs.py`.
