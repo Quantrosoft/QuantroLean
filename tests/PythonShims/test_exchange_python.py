@@ -2535,7 +2535,7 @@ def main():
     hour, there = pd.Timedelta(hours=1).to_pytimedelta(), noon.tz_convert("UTC")
     got = [ago(here - hour, here), ago((here - hour).isoformat() + "Z", here.isoformat() + "Z"), ago(here - hour, None), ago(there - hour, there), ago(there.tz_localize(None).to_pydatetime() - hour, None),
            ago("2025-01-14", here), ago("2025-01-14", "2025-01-14")]
-    check("prices up to a machine's own now", got == [(60, 0), (60, 0), (60, None), (60, 0), (60, None), (2460, 0), (2460, 1020)], str(got))        # [MEANT-NOW]
+    check("prices up to a machine's own now", got == [(60, 0), (60, 0), (360, None), (60, 0), (60, None), (2460, 0), (2460, 1020)], str(got))        # [MEANT-NOW]
     core.machine = None
     check("a machine in UTC", ago(here - hour, here) == (360, 300), str(ago(here - hour, here)))
     money = ex.ByNumber([{"asset": "USDT"}])

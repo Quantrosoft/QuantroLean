@@ -119,14 +119,14 @@ class Core:
     # ---- prices
     def meant(self, start, end) -> tuple:
         """[MEANT-NOW] (first, last) in epoch seconds. Alpaca reads a moment without a zone, or one with a Z set behind it, as UTC. A program that asks for
-        the prices up to datetime.now() on a machine in New York means this minute; read as UTC that was hours ago, before the exchange opened"""
+        the prices up to datetime.now() on a machine in New York means this minute; read as UTC that was hours ago, before the exchange opened. Without an
+        end nothing tells now() from utcnow(), and the prices reach this minute anyway"""
         first, last, now = when(start), when(end, True), self.account.now
         behind = -self.machine.utcoffset(dt.datetime.fromtimestamp(now, dt.timezone.utc).replace(tzinfo=None)).total_seconds() if self.machine else 0
-        bare = isinstance(start, dt.datetime) and start.tzinfo is None and start.time() != dt.time()
-        if behind <= 0 or not (first is not None and bare and first + behind <= now if last is None else now - behind - 1260 <= last <= now - behind + 90):
+        if behind <= 0 or last is None or not now - behind - 1260 <= last <= now - behind + 90:
             return first, last
         whole_day = isinstance(start, dt.date) and not isinstance(start, dt.datetime) or isinstance(start, str) and len(start) == 10
-        return first if first is None or whole_day else first + behind, None if last is None else last + behind
+        return first if first is None or whole_day else first + behind, last + behind
 
     def bars(self, symbol, frame, start=None, end=None, limit=None, newest=False) -> pd.DataFrame:
         m, seconds = self.m(symbol), seconds_of(frame)
