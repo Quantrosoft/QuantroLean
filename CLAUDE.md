@@ -40,7 +40,7 @@ See the feature table in `README.md`. In short:
   (`src/Pine/PineRuntime`: built-ins, broker emulator, script runner), the Lean host (`src/Pine/PineHost`, launcher
   `src/Pine/PineLauncher`: a strategy through Lean, checked against the emulator on every bar) and the WfoCore host
   (`tools/PineLeanHost`: a backtest with Quantrosoft's report, and the walk-forward), with a parse test, a bind test,
-  a run test and a check of the broker emulator's big-money gate (`tests/PineRuntime.GateTest`); design in
+  a run test and a check of the broker emulator's sizing, margin and fill rules (`tests/PineRuntime.GateTest`); design in
   `src/Pine/README.md`.
   `tools/TradingViewBarDump` takes a chart's bars out of the Pine logs on any TradingView plan (the chart export is
   paid): indicator, browser-console collector and CSV converter. `tools/PineFeeds` writes further bars feeds (other

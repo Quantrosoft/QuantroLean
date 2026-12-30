@@ -173,11 +173,21 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("two partial closes of one bar add up", "",
                 "0: E(E,10)\n2: C(E,qty=2)\n2: C(E,qty=3)", "100x5", "E>E 2@100#3, E>E 3@100#3 | E 5"),
             ("a close sized from one entry closes what is open under its id at its fill", "",
-                "0: E(E,3)\n2: E(R,-1); E(E,5); C(E)", "100x5", "E>R 3@100#3, R>E 1@100#3, E>E 3@100#3 | E 2"),
+                "0: E(E,3)\n2: E(R,-1); E(E,5); C(E)", "100x5", "E>R 3@100#3, E>R 1@100#3, E>E 3@100#3 | E 2"),
             ("a negative quantity closes its amount", "",
                 "0: E(E,10)\n2: C(E,qty=-4)", "100x5", "E>E 4@100#3 | E 6"),
             ("a quantity of zero closes the whole entry", "",
                 "0: E(E,10)\n2: C(E,qty=0)", "100x5", "E>E 10@100#3"),
+
+            // --- two orders of one moment ---
+            ("opposite entries of one moment: the long one is the entry", "",
+                "0: E(S,-2); E(L,3)", "100x3", "L>S 2@100#1 | L 3"),
+            ("also a strategy.order", "",
+                "0: O(S,-2); O(L,5)", "100x3", "L>S 2@100#1 | L 3"),
+            ("not when the second fills later at the same price", "",
+                "0: E(S,-2)\n1: E(L,3,limit=100)", "100x3", "S>L 2@100#2 | L 3"),
+            ("an add behind a cancelled reversal only reduces the position", "",
+                "0: E(S,-10)\n2: E(L,15); E(M,5); K(L)", "100x5", "S>M 5@100#3 | S -5"),
 
             // --- one cancels the others ---
             ("strategy.cancel of an oca.cancel order cancels its group", "",
@@ -212,10 +222,10 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             }
         }
 
-        private static string Script(string settings, string script)
+        internal static string Script(string settings, string script)
         {
             var sb = new System.Text.StringBuilder("//@version=6\n");
-            sb.Append("strategy(\"fills\", pyramiding = 20, initial_capital = 1000000, margin_long = 0, margin_short = 0").Append(settings).Append(")\n");
+            sb.Append("strategy(\"cases\", pyramiding = 20").Append(settings).Append(")\n");
             foreach (string line in script.Split('\n'))
             {
                 int colon = line.IndexOf(':');
@@ -226,7 +236,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             return sb.ToString();
         }
 
-        private static PineBars Series(string text)
+        internal static PineBars Series(string text)
         {
             var rows = new List<double[]>();
             foreach (string part in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -246,7 +256,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
 
         private static string F(double v) => Math.Round(v, 6).ToString(CultureInfo.InvariantCulture);
 
-        private static string Outcome(StrategyEngine s)
+        internal static string Outcome(StrategyEngine s)
         {
             string closed = string.Join(", ", s.ClosedTrades.Select(t => $"{t.EntryId}>{t.ExitComment ?? t.ExitId} {F(Math.Abs(t.Size))}@{F(t.ExitPrice)}#{t.ExitBar}"));
             string open = string.Join(", ", s.OpenTrades.Select(t => $"{t.EntryId} {F(t.Size)}"));
@@ -258,7 +268,7 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             var symbol = new PineSymbol { Ticker = "TEST", Timezone = "Etc/UTC", SessionHours = "0000-0000", MinTick = 0.01, MinContract = 0.0001 };
             foreach (var (name, settings, script, bars, expected) in s_cases)
             {
-                var compiled = PineScriptCompiler.Compile(Script(settings, script), "fills.pine");
+                var compiled = PineScriptCompiler.Compile(Script(", initial_capital = 1000000, margin_long = 0, margin_short = 0" + settings, script), "fills.pine");
                 if (!compiled.Success)
                 {
                     check($"fills: {name} (does not compile: {string.Join("; ", compiled.Diagnostics)})", false);

@@ -312,8 +312,9 @@ plot column, put before an export that does not begin with the chart's first bar
 values a script builds up from the bars before such an export cannot be shown, and an export without the volume column
 gives na for `volume`.
 
-The broker emulator's big-money sizing gate is checked against the sizing events PyneSys measured on TradingView
-(BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program). The same program
+The broker emulator's sizing and margin rules are checked against entries PyneSys recorded on TradingView (12 sizes, 24
+attempts of large accounts that filled or were refused, 3 margin calls; EURUSD, BTCUSDT, DOGEUSDT, WIFUSDT 30m) and with
+17 short strategies of our own (`MarginRules.cs`). The same program
 checks the trading days of sessions that run over midnight against the user manual (Concepts / Time, `time_tradingday`):
 the Monday bar of EURUSD opens on Sunday at 17:00 New York, days, weeks, months and 4-hour bars are cut there, and
 sessions within one calendar day are cut as before. Then it checks the trailing stop of PineMatrix `--trail-closed`
@@ -322,13 +323,13 @@ at the next minute's open 99.6 when the stop follows closed minutes only. Last i
 of hours that asks for the day with `lookahead_on`: the day's prices, volume, averages and counters as far as the day has come,
 counted by hand from the hours before, and `close[1]`, `lookahead_off` and the chart's own timeframe as without the switch.
 Last, 33 short scripts that TradingView stops with a runtime error, or that lie just inside such a limit: each must stop on
-the same bar with TradingView's text, or run to the end (`Stops.cs`), and 54 short strategies on bars of our own that check
+the same bar with TradingView's text, or run to the end (`Stops.cs`), and 58 short strategies on bars of our own that check
 which trades the exits and closes take, in which order and at which price (`Fills.cs`):
 
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 138 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 30.12.2026 (exit code 0): 184 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

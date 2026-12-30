@@ -74,6 +74,10 @@ namespace QuantroLean.Pine.Runtime
         public double MaxRunup;
         public double MaxDrawdown;
         public double Commission => EntryCommission + ExitCommission;
+        /// <summary>The entry fill an open trade came from, its number among the run's fills and the point of the bar's
+        /// path it filled at.</summary>
+        internal StrategyEngine.EntryFill? Fill;
+        internal int FillNo, Node;
     }
 
     internal enum OrderKind { Entry, Order, Close, CloseAll }
@@ -97,17 +101,17 @@ namespace QuantroLean.Pine.Runtime
         public double BudgetMoney = double.NaN, BudgetPrice = double.NaN;
         /// <summary>What oca.reduce fills took off a default-sized order before its quantity is known at its fill.</summary>
         public double OcaReduced;
-        /// <summary>The bar the script placed the order on.</summary>
-        public int Bar;
+        /// <summary>The bar the script placed the order on, and the fills booked by then.</summary>
+        public int Bar, FillsBefore;
         /// <summary>A stop or limit entry against the position: the opposite position it reverses, frozen when it was
         /// placed; the fill adds it to the order's quantity whatever the position is then.</summary>
         public double FlipExtra;
         /// <summary>An entry placed again under its id on the bar it was placed: the order is modified with the raw
         /// quantity and reverses nothing.</summary>
         public bool SkipFlip;
-        /// <summary>A default-sized market order that TradingView's big-money sizing judgment rejected when it was
-        /// placed.</summary>
-        public bool GateRejected;
+        /// <summary>An entry that adds to the position: the equity, the position's margin and its size when the script
+        /// placed it.</summary>
+        public (double Equity, double HeldMargin, double Held)? PlacedOn;
         /// <summary>A close: the statement that called it, the entry fills it was sized from, and whether an earlier
         /// order of the same moment has closed them.</summary>
         public object? Site;
@@ -145,14 +149,10 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>The point of the bar's assumed path the emulator fills at (0 the open, 1 the extreme nearer to it, 2
         /// the other one, 3 the close) and the one of the last fill (calc_on_order_fills).</summary>
         private int _walkNode, _pathNode;
+        /// <summary>The order whose fill turns the position over, while its closing part is booked.</summary>
+        private PendingOrder? _turning;
         /// <summary>The price an execution that calc_on_order_fills repeats inside the bar is marked at; NaN otherwise.</summary>
         private double _passMark = double.NaN;
-        /// <summary>A margin call deferred from the bar's first extreme to its close: the side it judges (true: short).</summary>
-        private bool? _deferredMarginCall;
-        /// <summary>The second margin-call stage a liquidation armed: its bar, deficit, checkpoint price, side and the
-        /// liquidated position's trades (size, entry price) in FIFO order.</summary>
-        private (int Bar, double Deficit, double Price, bool Short, (double Qty, double Entry)[] Legs)? _marginStage2;
-        private bool _barCloseMarginChecked;
         public string? AllowEntryIn;
         public double MaxPositionSize = double.NaN;
         /// <summary>strategy.risk.max_intraday_filled_orders, 0 without it.</summary>
@@ -339,16 +339,15 @@ namespace QuantroLean.Pine.Runtime
             // (measured: with 10 long open, strategy.entry(short, 4) issued twice on one bar sells 4 and leaves 6 long).
             var existing = _orders.FirstOrDefault(x => x.Kind == OrderKind.Entry && x.Id == id);
             o.SkipFlip = existing is not null && existing.Bar == _c.Bar;
-            if (o.GateRejected || !EntryFitsAtPlacement(o))
+            if (!EntryFitsAtPlacement(o))
             {
                 // A refusal to open: the call changes nothing, except that a market entry against the open position
-                // still closes it at the next open and opens nothing (PyneSys measured, PyneCore lib/strategy
-                // _suppress_opening_leg: 498 of 498 cycles on BINANCE:BTCUSDT 30m below the big-money gate, the Hybrid
-                // reversal of 2026-05-14 15:00 above it). PyneCore keeps the closing leg of a stop or limit entry the gate
-                // rejects as well; that is not measured.
+                // still closes it at the next open and opens nothing (measured on accounts of either size, 498 of 498
+                // cycles on BINANCE:BTCUSDT 30m). What becomes of the closing part of a stop or limit entry is not
+                // measured on a large account.
                 bool priced = !double.IsNaN(o.Limit) || !double.IsNaN(o.Stop);
-                if (priced && PositionSize * dir < 0 && Equity >= GateMoneyLow)
-                    throw new PineNotSupportedException("a stop or limit entry against the position that TradingView's big-money margin gate refuses to open (whether its closing part fills is not measured)");
+                if (priced && PositionSize * dir < 0 && OnMoneyGrid(Equity))
+                    throw new PineNotSupportedException("a stop or limit entry against the position that TradingView's margin check of a large account (1e9 ticks of equity) refuses to open (whether its closing part fills is not measured)");
                 if (!priced && PositionSize * dir < 0)
                 {
                     o.Qty = 0;
@@ -381,51 +380,6 @@ namespace QuantroLean.Pine.Runtime
                     o.FlipExtra = Math.Abs(flippable);
             }
             Replace(o);
-        }
-
-        /// <summary>
-        /// TradingView's margin check of a strategy.entry when the script places it (PyneSys measured, PyneCore
-        /// lib/strategy entry()): the order's own quantity (a default-sized stop or limit entry at its placement
-        /// estimate) at the bar's close, a market entry's close pushed the adverse way by the slippage, against the
-        /// equity at the close. The entry is refused when the margin exceeds the equity, also when the fill price would
-        /// fit (measured: a resting buy limit at 100 % of the equity never opens). It reproduces TradingView's list of the
-        /// pineforge probe anomaly-equity-mirror-strategy-equity-01, which skips the Monday entries whose quantity rounded
-        /// up past the equity at the signal close, also those whose fill open was low enough. Above the start of
-        /// TradingView's big-money gate (<see cref="GateMoneyLow"/>) the check is the gate on the raw equity in ticks
-        /// (PyneCore _gate_entry_lots, <see cref="GateEntryLots"/>), which passes only the entry's whole size; where that
-        /// start is not measured an entry the two checks judge differently is refused.
-        /// </summary>
-        private bool EntryFitsAtPlacement(PendingOrder o)
-        {
-            double percent = o.Direction > 0 ? Settings.MarginLong : Settings.MarginShort;
-            double size = !double.IsNaN(o.BudgetMoney) ? MoneyQty(o.BudgetMoney, UnitCost(o.BudgetPrice)) : o.Qty;
-            if (!(percent > 0) || !(size > 0))
-                return true;
-            double tick = _c.Symbol.MinTick;
-            bool market = double.IsNaN(o.Limit) && double.IsNaN(o.Stop);
-            double price = market ? PlacementClose + o.Direction * Settings.SlippageTicks * tick : PlacementClose;
-            double unitMargin = price * _c.Symbol.PointValue * percent / 100, equity = Equity;
-            if (equity >= GateMoneyLow && tick > 0)
-            {
-                double factor = LotFactor();
-                if (double.IsNaN(factor))
-                    throw new PineNotSupportedException("an entry from 9e6 of equity on a symbol without its lot size (TradingView's big-money margin gate counts lots)");
-                double lots = Math.Round(size * factor);
-                if (lots <= 0)
-                    return true;
-                if (TickIsCent(tick))
-                {
-                    bool gate = GateEntryLots(equity / tick, lots, factor, unitMargin, tick, price) == lots;
-                    if (equity >= GateMoneyHigh)
-                        return gate;
-                    if (gate != !(size * unitMargin > equity))
-                        throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture,
-                            $"an entry at 9e6 to 1.01e7 of equity that TradingView's big-money margin gate judges otherwise than the check below it (where the gate starts in that range is not measured): equity {equity:R}, margin {size * unitMargin:R}"));
-                    return gate;
-                }
-                RefuseNearLotBoundary(equity, lots - 1, factor, unitMargin, "an entry's margin check");
-            }
-            return !(size * unitMargin > equity);
         }
 
         /// <summary>The position as the market orders already placed on this bar leave it, in the order they were
@@ -485,10 +439,7 @@ namespace QuantroLean.Pine.Runtime
             if (DayCapReached)
                 return;
             int dir = direction == "long" ? 1 : -1;
-            var o = Placed(new PendingOrder { Kind = OrderKind.Order, Id = id, Direction = dir, Qty = qty, Limit = limit, Stop = stop, OcaName = ocaName, OcaType = ocaType, Comment = comment });
-            // A market strategy.order the big-money sizing judgment rejects is dropped (PyneCore lib/strategy order()).
-            if (!o.GateRejected)
-                Replace(o);
+            Replace(Placed(new PendingOrder { Kind = OrderKind.Order, Id = id, Direction = dir, Qty = qty, Limit = limit, Stop = stop, OcaName = ocaName, OcaType = ocaType, Comment = comment }));
         }
 
         /// <summary>
@@ -502,6 +453,7 @@ namespace QuantroLean.Pine.Runtime
         private PendingOrder Placed(PendingOrder o)
         {
             o.Bar = _c.Bar;
+            o.FillsBefore = _fillCount;
             o.Limit = PriceRound(o.Limit, -o.Direction);
             o.Stop = PriceRound(o.Stop, o.Direction);
             if (!double.IsNaN(o.Qty))
@@ -522,10 +474,7 @@ namespace QuantroLean.Pine.Runtime
             if (double.IsNaN(o.Limit) && double.IsNaN(o.Stop))
             {
                 price += o.Direction * Settings.SlippageTicks * _c.Symbol.MinTick;
-                double money = BudgetMoney(), unit = UnitCost(price);
-                double floored = MoneyQty(money, unit);
-                o.Qty = JudgeMoney(floored, money, unit, price, o.Kind == OrderKind.Entry);
-                o.GateRejected = floored > 0 && o.Qty == 0;
+                o.Qty = MoneyQty(BudgetMoney(), UnitCost(price));
             }
             else
             {
@@ -550,293 +499,8 @@ namespace QuantroLean.Pine.Runtime
             return n * minmove / pricescale;
         }
 
-        /// <summary>The money of a default-sized order (PyneCore lib/strategy _default_entry_budget): the cash value,
-        /// or the percent of the equity, less a per-order commission.</summary>
-        private double BudgetMoney()
-        {
-            if (Settings.DefaultQtyType == "cash")
-                return Settings.DefaultQtyValue;
-            double target = Equity * Settings.DefaultQtyValue * 0.01;
-            return Settings.CommissionType == "cash_per_order" ? Math.Max(0, target - Settings.CommissionValue) : target;
-        }
-
-        /// <summary>The cost of one contract at the price for a default-sized order: a percent commission and a
-        /// commission per contract are part of it for percent-of-equity sizing, not for cash sizing (PyneCore
-        /// lib/strategy _default_entry_budget, measured on TradingView).</summary>
-        private double UnitCost(double price)
-        {
-            double unit = price * _c.Symbol.PointValue;
-            if (Settings.DefaultQtyType != "percent_of_equity")
-                return unit;
-            return Settings.CommissionType switch
-            {
-                "percent" => unit * (1.0 + Settings.CommissionValue * 0.01),
-                "cash_per_contract" => unit + Settings.CommissionValue,
-                _ => unit,
-            };
-        }
-
-        /// <summary>The quantity a money budget buys at a unit cost: the budget on 10 significant digits (half up),
-        /// divided, floored to whole lots (PyneCore lib/strategy _sig10_money and _size_floor, measured on
-        /// BINANCE:SHIBUSDT and BINANCE:BTCUSDT). An order sized so is judged again by <see cref="JudgeMoney"/>.</summary>
-        private double MoneyQty(double money, double unit)
-        {
-            double qty = Sig10(money) / unit;
-            return qty > 0 && !double.IsInfinity(qty) ? LotFloor(qty) : 0;
-        }
-
-        /// <summary>
-        /// TradingView's judgment of a money-sized quantity (PyneSys measured, PyneCore lib/strategy _judge_money_entry):
-        /// <paramref name="qty"/> floored from <paramref name="money"/> at the unit cost <paramref name="unit"/> of the
-        /// sizing price <paramref name="price"/>; 0 when the order is rejected. Below the big-money gate only a market
-        /// strategy.entry is judged: on a sizing price of an odd number of ticks, at least 1e6 of them, TradingView
-        /// inflates the floored size's cost by 2^-33 and drops one lot when the money no longer covers it (20 probes
-        /// on BINANCE:BTCUSDT 30m around 7e6 ticks; BINANCE:SHIBUSDT keeps the size far below that magnitude). Above the
-        /// gate the quantity faces <see cref="GateEntryLots"/> with the money in ticks, one lot larger when the money
-        /// reaches one grid step below the next lot's grid ceiling (PyneCore test_123: the Fractal Breakout and Hybrid
-        /// sizing events of BINANCE:BTCUSDT 30m). Where the start of the gate is not measured (<see cref="GateMoneyLow"/>)
-        /// a quantity the two rules judge differently is refused.
-        /// </summary>
-        private double JudgeMoney(double qty, double money, double unit, double price, bool market)
-        {
-            double tick = _c.Symbol.MinTick;
-            if (!(qty > 0) || !(tick > 0))
-                return qty;
-            double factor = LotFactor();
-            if (double.IsNaN(factor))
-            {
-                // Without the symbol's lot the quantity is not floored and the run is unverified already; the gate's
-                // outcome depends on the lot count.
-                if (money >= GateMoneyLow)
-                    throw new PineNotSupportedException("a default-sized order from 9e6 of money on a symbol without its lot size (TradingView's big-money sizing judgment counts lots)");
-                return qty;
-            }
-            double lots = Math.Round(qty * factor);
-            if (lots <= 0)
-                return qty;
-            if (money < GateMoneyLow)
-                return BelowGate(qty, lots, money, unit, price, factor, market);
-            if (!TickIsCent(tick))
-            {
-                RefuseNearLotBoundary(money, lots, factor, unit, "a default-sized order");
-                return qty;
-            }
-            double gated = Gated(lots, money, unit, price, factor);
-            if (money >= GateMoneyHigh)
-                return gated;
-            double below = BelowGate(qty, lots, money, unit, price, factor, market);
-            if (gated != below && !PineAssumptions.Take("an order of 9e6 to 1.01e7 of money is sized by the big-money gate"))
-                throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture,
-                    $"a default-sized order of 9e6 to 1.01e7 of money that TradingView's big-money gate sizes otherwise than the rule below it (where the gate starts in that range is not measured): money {money:R}, {gated:R} or {below:R} contracts"));
-            return gated;
-        }
-
-        /// <summary>The quantity of <paramref name="lots"/> floored lots as TradingView's big-money gate grants it (see
-        /// <see cref="JudgeMoney"/>), 0 when it rejects the order.</summary>
-        private double Gated(double lots, double money, double unit, double price, double factor)
-        {
-            double tick = _c.Symbol.MinTick;
-            double moneyTicks = MoneyTicks(money, tick);
-            double nextCost = (lots + 1) / factor * unit / tick;
-            double nextGrid = GateGrid(nextCost);
-            var (_, nextCeiling) = CeilToGrid(nextCost, nextGrid);
-            if (Math.Floor(moneyTicks) >= nextCeiling - nextGrid)
-                lots += 1;
-            double granted = GateEntryLots(moneyTicks, lots, factor, unit, tick, price);
-            return double.IsNaN(granted) || granted <= 0 ? 0 : LotsQty(granted, factor);
-        }
-
-        /// <summary>The quantity of <paramref name="lots"/> floored lots below the big-money gate: a market strategy.entry
-        /// loses its last lot on an odd tick count of the price from 1e6 ticks when the money covers the floored size by
-        /// less than 2^-33 (see <see cref="JudgeMoney"/>; measured on a tick of 0.01 only, refused on others).</summary>
-        private double BelowGate(double qty, double lots, double money, double unit, double price, double factor, bool market)
-        {
-            if (!market || lots <= 1)
-                return qty;
-            // The drop was measured where the floored size's cost lies at or below the raw money; a size floored from a
-            // budget rounded up to 10 digits costs more than the money and keeps its lots.
-            double floorCost = lots / factor * unit;
-            if (!(floorCost <= money && money < floorCost * (1.0 + Math.Pow(2, -33))))
-                return qty;
-            double tick = _c.Symbol.MinTick;
-            if (!TickIsCent(tick) && PineAssumptions.Take("a market entry whose money just covers its lots keeps them"))
-                return qty;
-            if (!TickIsCent(tick))
-                throw new PineNotSupportedException("a default-sized market entry whose money covers its floored size by less than 2^-33 on a tick size other than 0.01 (TradingView's last-lot drop is measured on 0.01 only)");
-            double ticks = price / tick;
-            return Math.Round(ticks) % 2 == 1 && ticks >= 1e6 ? LotsQty(lots - 1, factor) : qty;
-        }
-
-        /// <summary>The start of TradingView's big-money gate: PyneSys bracketed it in (9.0e6, 1.01e7] of money on
-        /// BINANCE:BTCUSDT 30m (tick 0.01), so it is known to act from 1.01e7 and known not to act up to 9e6, on a tick
-        /// of 0.01 only (a start at a money and one at a tick count are not told apart there, nor is a grid of the money
-        /// from one of ticks).</summary>
-        private const double GateMoneyLow = 9e6, GateMoneyHigh = 1.01e7;
-
-        private static bool TickIsCent(double tick) => Math.Abs(tick - 0.01) < 1e-15;
-
-        /// <summary>
-        /// On a tick other than 0.01, from 9e6 of money or equity, where neither the start of the big-money gate nor its
-        /// grid is measured: refuses an outcome the gate could change. The gate only differs from the plain comparison
-        /// within its grid plus its inflation (2^-31 of the cost or 5e-6 per contract) of the cost of
-        /// <paramref name="lots"/> or <paramref name="lots"/> + 1 lots; twice that distance is kept clear. The grid is the
-        /// larger of the grid in ticks of the symbol and the grid in ticks of 0.01.
-        /// </summary>
-        private void RefuseNearLotBoundary(double money, double lots, double factor, double unit, string what)
-        {
-            double tick = _c.Symbol.MinTick;
-            double contracts = (lots + 1) / factor;
-            double floorCost = lots / factor * unit, nextCost = (lots + 1) / factor * unit;
-            double grid = Math.Max(GateGrid(nextCost / tick) * tick, GateGrid(nextCost / 0.01) * 0.01);
-            double band = 2 * (grid + contracts * 5e-6 + nextCost * Math.Pow(2, -31));
-            if ((Math.Abs(money - floorCost) < band || Math.Abs(nextCost - money) < band)
-                && !PineAssumptions.Take("the big-money gate counts lots on this tick size as on 0.01"))
-                throw new PineNotSupportedException(string.Create(CultureInfo.InvariantCulture,
-                    $"{what} from 9e6 of money within TradingView's big-money grid of a lot boundary on a tick other than 0.01, where the gate is not measured: money {money:R}, {lots} lots cost {floorCost:R}, one more {nextCost:R}"));
-        }
         /// <summary>A whole number of lots as a quantity on TradingView's 1e-8 unit grid.</summary>
         private static double LotsQty(double lots, double factor) => lots == 0 ? 0 : Units(lots * (1.0 / factor), factor);
-
-        /// <summary>The money of a sizing budget on 10 significant digits, in ticks, divided in decimal (PyneCore
-        /// _money_ticks: a tick that is not binary-exact would otherwise put the quotient a tick below its value).</summary>
-        internal static double MoneyTicks(double money, double tick)
-        {
-            try
-            {
-                decimal budget = decimal.Parse(Sig10(money).ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-                decimal step = decimal.Parse(tick.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-                return double.Parse((budget / step).ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-            }
-            catch (OverflowException)
-            {
-                throw new PineNotSupportedException("a default-sized order whose money in ticks exceeds the decimal range");
-            }
-        }
-
-        /// <summary>The tick grid of the big-money gate for a cost in ticks: 0.5, from 1e10 ticks 5, from 1e11 50.</summary>
-        private static double GateGrid(double costTicks) => costTicks >= 1e11 ? 50 : costTicks >= 1e10 ? 5 : 0.5;
-
-        /// <summary>The smallest multiple of <paramref name="grid"/> at or above <paramref name="value"/>, exact (the
-        /// quotient alone can round across an integer near a grid point): its count and value. A count of 2^53 grid steps
-        /// or more (or no finite count) is refused: there a double no longer holds every integer, k - 1 equals k and the
-        /// count cannot be stepped, and TradingView's gate is not measured on such costs.</summary>
-        private static (double K, double M) CeilToGrid(double value, double grid)
-        {
-            double k = Math.Ceiling(value / grid);
-            if (!(Math.Abs(k) < 9007199254740992.0))
-                throw new PineNotSupportedException(
-                    $"the big-money gate of an order whose cost is 2^53 grid steps or more (cost {(double.IsFinite(value) ? value.ToString("R", CultureInfo.InvariantCulture) + " ticks" : "not finite")}; TradingView's gate is not measured there)");
-            while ((k - 1) * grid >= value)
-                k--;
-            while (k * grid < value)
-                k++;
-            return (k, k * grid);
-        }
-
-        /// <summary>
-        /// TradingView's big-money gate on an entry of <paramref name="lots"/> lots (PyneSys measured on
-        /// BINANCE:BTCUSDT 30m, PyneCore lib/strategy _gate_entry_lots: 19,613 of 19,614 measurements from a close of
-        /// 1e5, 378 of 378 below): the cost in ticks on its grid (<see cref="GateGrid"/>) against the equity or money in
-        /// ticks. At or above the threshold the entry fills as sized; below it but at or above the cost's plain grid
-        /// ceiling it is rejected; below the ceiling an even grid multiple rejects and an odd one fills one lot less.
-        /// The threshold is the plain ceiling, except on a bar whose close sits an odd number (up to 7) of float32 ULP/25
-        /// quanta above its float32 neighbour, small against the price: there it is the ceiling of the cost inflated by
-        /// 2^-31 (closes from 1e5) or by 5e-6 of the currency per contract (below), stepped one grid unit down when it
-        /// lands on an even multiple it clears by more than 3/32 tick (from 1e5) or at all (below), never below the
-        /// plain ceiling and not when the cost lies on the grid. Returns the granted lots, NaN when rejected.
-        /// </summary>
-        internal static double GateEntryLots(double equityTicks, double lots, double factor, double unitCost, double tick, double price)
-        {
-            double cost = lots / factor * unitCost / tick;
-            double grid = GateGrid(cost);
-            var (k0, m0) = CeilToGrid(cost, grid);
-            double threshold = m0;
-            int quanta = PriceFloat32Quanta(price);
-            if (quanta != 0 && 8.0 * quanta < 75.0 * Mantissa(price))
-            {
-                double inflated, delta;
-                if (price >= 1e5)
-                {
-                    inflated = cost * (1.0 + Math.Pow(2, -31));
-                    delta = 0.09375;
-                }
-                else
-                {
-                    inflated = cost + lots / factor * (5e-6 / tick);
-                    delta = 0.0;
-                }
-                var (kInflated, mInflated) = CeilToGrid(inflated, grid);
-                threshold = mInflated;
-                if (kInflated % 2 == 0 && mInflated - inflated > delta)
-                {
-                    double down = mInflated - grid;
-                    if (!(down == m0 && m0 == cost))
-                        threshold = Math.Max(m0, down);
-                }
-            }
-            if (equityTicks >= threshold)
-                return lots;
-            if (equityTicks >= m0)
-                return double.NaN;
-            return k0 % 2 == 0 ? double.NaN : lots - 1;
-        }
-
-        /// <summary>The odd number of float32 ULP/25 quanta (1 to 7) a price lies above its float32 lower neighbour,
-        /// 0 when it does not (PyneCore lib/strategy _price_f32_offset_k: the bars on which TradingView's gate inflates
-        /// its threshold, 38 of 38 on BINANCE:BTCUSDT 30m).</summary>
-        internal static int PriceFloat32Quanta(double price)
-        {
-            if (!(price > 0) || double.IsInfinity(price))
-                return 0;
-            float f32 = (float)price;
-            if (float.IsInfinity(f32))
-                return 0;
-            uint bits = BitConverter.SingleToUInt32Bits(f32);
-            if (f32 > price)
-            {
-                bits--;
-                f32 = BitConverter.UInt32BitsToSingle(bits);
-            }
-            double ulp = (double)BitConverter.UInt32BitsToSingle(bits + 1) - f32;
-            if (!(ulp > 0) || double.IsInfinity(ulp))
-                return 0;
-            double q = (price - f32) * 25.0 / ulp;
-            double k = Math.Round(q, MidpointRounding.ToEven);
-            return k % 2 == 1 && k <= 7 && Math.Abs(q - k) < 0.25 ? (int)k : 0;
-        }
-
-        /// <summary>The binary mantissa of a positive finite number, in [0.5, 1) (C's frexp).</summary>
-        private static double Mantissa(double x) => Math.ScaleB(x, -(Math.ILogB(x) + 1));
-
-        /// <summary>The money rounded half up to 10 significant decimal digits of its shortest round-trip decimal
-        /// (PyneCore _sig10_money: Decimal(repr(money)).quantize(...)), on the digits themselves, so every magnitude
-        /// of a double works (System.Decimal overflows beyond 7.9e28).</summary>
-        internal static double Sig10(double money)
-        {
-            if (!(money > 0) || double.IsInfinity(money))
-                return money;
-            string r = money.ToString("R", CultureInfo.InvariantCulture);
-            int exponent = 0;
-            int e = r.IndexOfAny(new[] { 'E', 'e' });
-            if (e >= 0)
-            {
-                exponent = int.Parse(r.AsSpan(e + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
-                r = r.Substring(0, e);
-            }
-            int dot = r.IndexOf('.');
-            string digits = dot < 0 ? r : r.Remove(dot, 1);
-            int point = dot < 0 ? r.Length : dot; // the value is 0.<digits> * 10^(point + exponent)
-            int zeros = 0;
-            while (zeros < digits.Length - 1 && digits[zeros] == '0')
-                zeros++;
-            digits = digits.Substring(zeros).TrimEnd('0');
-            point -= zeros;
-            if (digits.Length <= 10)
-                return money;
-            long kept = long.Parse(digits.AsSpan(0, 10), NumberStyles.None, CultureInfo.InvariantCulture) + (digits[10] >= '5' ? 1 : 0);
-            return double.Parse(kept.ToString(CultureInfo.InvariantCulture) + "E" + (point - 10 + exponent).ToString(CultureInfo.InvariantCulture),
-                NumberStyles.Float, CultureInfo.InvariantCulture);
-        }
 
         /// <summary>Lots per contract: 1 / syminfo.mincontract (NaN when the bars file does not name it).</summary>
         private double LotFactor()
@@ -1208,197 +872,6 @@ namespace QuantroLean.Pine.Runtime
         // --- margin calls ------------------------------------------------------------------------------------------
 
         /// <summary>
-        /// One margin checkpoint (PyneSys measured on TradingView, PyneCore lib/strategy _check_margin_call): the margin
-        /// call at <paramref name="price"/>; when the leg ending here filled something (<paramref name="fillMark"/>) and
-        /// nothing was liquidated at this price, the account is judged again with the position marked at that fill's
-        /// price, liquidating here (a shortfall below one lot there liquidates nothing).
-        /// </summary>
-        /// <returns>Whether the call was deferred to the bar's close, which stops the bar's level walk.</returns>
-        private bool CheckMarginCall(double price, bool forShort, bool atOpen = false, bool canDefer = true, double fillMark = double.NaN)
-        {
-            int fills = _fillCount;
-            bool deferred = MarginCallAt(price, forShort, atOpen, canDefer, double.NaN);
-            if (!double.IsNaN(fillMark) && !deferred && _fillCount == fills)
-                MarginCallAt(price, forShort, true, false, fillMark);
-            return deferred;
-        }
-
-        /// <summary>The price of the last fill since <paramref name="legFills"/> fills, NaN if none.</summary>
-        private double LegFillMark(int legFills) => _fillCount != legFills ? _lastFillPrice : double.NaN;
-
-        /// <summary>The lots per contract a margin call is sized in; without the symbol's lot one contract, unverified.</summary>
-        private double MarginLotFactor()
-        {
-            double factor = LotFactor();
-            if (!double.IsNaN(factor))
-                return factor;
-            _c.Unverified.Add("a margin call sized without the symbol's lot (syminfo.mincontract is not named in the bars file)");
-            return 1;
-        }
-
-        /// <summary>
-        /// TradingView's margin call at one checkpoint (PyneSys measured, PyneCore lib/strategy _margin_call_at): when
-        /// the equity (initial capital, net profit and the position's open profit at the mark) does not cover the
-        /// margin of the position at the mark, four times the shortfall in lots is liquidated, FIFO, at the checkpoint's
-        /// price pushed by the slippage; a shortfall below one lot on a fractional-lot symbol closes one contract. From
-        /// 1e7 of equity the comparison is in integer ticks (the margin rounded half up, from 1e10 ticks to a multiple
-        /// of 10). A one-lot call at the bar's first extreme is deferred to the close when the account is short of
-        /// margin at the close too. The liquidation arms the second stage for the bar's next checkpoint.
-        /// </summary>
-        private bool MarginCallAt(double price, bool forShort, bool atOpen, bool canDefer, double markPrice)
-        {
-            double size = PositionSize;
-            if (OpenTrades.Count == 0 || (forShort ? size >= 0 : size <= 0))
-                return false;
-            double percent = forShort ? Settings.MarginShort : Settings.MarginLong;
-            if (percent <= 0)
-                return false;
-            if (_marginStage2 is { } stage2)
-            {
-                _marginStage2 = null;
-                if (stage2.Bar == _c.Bar && stage2.Short == forShort && MarginCallStage2(stage2, price, forShort))
-                    return false;
-            }
-            double quantity = Math.Abs(size), pv = _c.Symbol.PointValue;
-            double moneySpent = quantity * PositionAvgPrice * pv;
-            double mark = double.IsNaN(markPrice) ? price : markPrice;
-            double mvs = quantity * mark * pv;
-            double openProfit = forShort ? moneySpent - mvs : mvs - moneySpent;
-            double equity = Settings.InitialCapital + NetProfit + openProfit;
-            double ratio = percent / 100, margin = MarginMoney(mvs * ratio, mark), available = equity - margin;
-            double tick = _c.Symbol.MinTick;
-            bool bigMargin = false;
-            double equityTicks = 0, marginTicks = 0;
-            if (equity >= 1e7 && tick > 0)
-            {
-                // PyneSys measured this comparison on BINANCE:BTCUSDT (a lot worth more than one unit); whether the
-                // money ladder of a sub-unit lot applies here too is not measured: refused where the two disagree.
-                bool fires = MarginTicks(mvs * ratio, equity, tick, out equityTicks, out marginTicks, out bigMargin);
-                if (margin != mvs * ratio && fires != MarginTicks(margin, equity, tick, out _, out _, out _))
-                    throw new PineNotSupportedException("a margin check of a lot worth less than one unit of the currency from 1e7 of equity");
-                if (!fires)
-                    return false;
-            }
-            else if (available >= 0)
-                return false;
-            double rfactor = MarginLotFactor();
-            double coverLots = bigMargin
-                ? Math.Max(0, Math.Truncate((marginTicks - equityTicks) * tick / ratio / (mark * pv) * rfactor))
-                : Math.Truncate(Math.Abs(available / ratio) / (mark * pv) * rfactor);
-            if (coverLots == 0 && !double.IsNaN(markPrice))
-                return false;
-            double lots, callSize;
-            if (coverLots == 0 && rfactor > 1)
-            {
-                lots = 0;
-                callSize = Math.Min(1.0, quantity);
-            }
-            else
-            {
-                lots = Math.Max(1, coverLots * 4);
-                callSize = lots / rfactor;
-            }
-            callSize = Math.Min(callSize, quantity);
-            if (!atOpen && canDefer && lots == 1 && price != _close)
-            {
-                double closeValue = quantity * _close * pv;
-                double closeProfit = forShort ? moneySpent - closeValue : closeValue - moneySpent;
-                if (Settings.InitialCapital + NetProfit + closeProfit - MarginMoney(closeValue * ratio, _close) < 0)
-                {
-                    RefuseOrderFillsMarginCall();
-                    _deferredMarginCall = forShort;
-                    return true;
-                }
-            }
-            double deficit = bigMargin ? (marginTicks - equityTicks) * tick : -available;
-            _marginStage2 = (_c.Bar, deficit, mark, forShort, OpenTrades.Select(x => (Math.Abs(x.Size), x.EntryPrice)).ToArray());
-            FillMarginCall(callSize, Slip(price, forShort ? 1 : -1));
-            return false;
-        }
-
-        /// <summary>
-        /// A margin requirement as TradingView compares it with the equity: on its 10-significant-digit money ladder
-        /// (half up) when one lot is worth less than one unit of the currency (pineforge engine source_margin_money,
-        /// read for the rule). It reproduces TradingView's list of the pineforge probe
-        /// anomaly-equity-mirror-strategy-equity-01: a long of all the equity at margin 100 (lot 0.0001 at about 1600)
-        /// stays 0.00013 above its margin at every price, yet TradingView cuts one contract at the low 1606.17 of
-        /// 2025-04-21 00:30Z, where the requirement 1000905.71571 rounds to 1000905.716 above the equity
-        /// 1000905.71584, and at none of the probe's other checkpoints, where it rounds below.
-        /// </summary>
-        private double MarginMoney(double money, double price)
-        {
-            double factor = LotFactor();
-            return !double.IsNaN(factor) && price * _c.Symbol.PointValue / factor < 1 ? Sig10(money) : money;
-        }
-
-        /// <summary>PyneSys' integer-tick margin comparison from 1e7 of equity (PyneCore lib/strategy _margin_call_at):
-        /// the equity truncated to ticks against the margin rounded half up to a tick, from 1e10 ticks to a multiple
-        /// of 10 ticks. Returns whether the margin call fires.</summary>
-        private static bool MarginTicks(double margin, double equity, double tick, out double equityTicks, out double marginTicks, out bool bigMargin)
-        {
-            equityTicks = Math.Floor(equity / tick);
-            marginTicks = margin / tick;
-            bigMargin = marginTicks >= 1e10;
-            marginTicks = bigMargin ? 10 * Math.Round(marginTicks / 10, MidpointRounding.ToEven) : Math.Floor(marginTicks + 0.5);
-            return equityTicks < marginTicks;
-        }
-
-        /// <summary>
-        /// The second stage of a margin call at the bar's next checkpoint (PyneSys measured, 848 of 848 margin-call
-        /// bars, PyneCore lib/strategy _margin_call_stage2): the liquidated position's trades are walked FIFO, each
-        /// trade's entry cost credited at its step and its gain at the first stage's price (net of the exit commission)
-        /// one step later, up to the last step whose credit still fits in the first stage's deficit; the rest of the
-        /// deficit is covered four times, sized at the first stage's price. No second stage when the first trade's cost
-        /// alone exceeds the deficit.
-        /// </summary>
-        private bool MarginCallStage2((int Bar, double Deficit, double Price, bool Short, (double Qty, double Entry)[] Legs) stage2,
-            double price, bool forShort)
-        {
-            if (OpenTrades.Count == 0)
-                return false;
-            double ratio = (forShort ? Settings.MarginShort : Settings.MarginLong) / 100, pv = _c.Symbol.PointValue;
-            double c1 = stage2.Price, cum = 0, gainCur = 0, rest = stage2.Deficit;
-            int k = 0;
-            foreach (var (qty, entry) in stage2.Legs)
-            {
-                double cost = qty * entry * pv;
-                if (stage2.Deficit - (cum + cost) - gainCur < 0)
-                    break;
-                cum += cost;
-                double gainPrev = gainCur;
-                double gain = qty * (forShort ? entry - c1 : c1 - entry) * pv;
-                if (Settings.CommissionValue != 0)
-                    gain -= Commission(qty, c1);
-                gainCur += gain;
-                k++;
-                rest = stage2.Deficit - cum - gainPrev;
-            }
-            if (k == 0 || rest <= 0)
-                return false;
-            double rfactor = MarginLotFactor();
-            double coverLots = Math.Truncate(rest / ratio / (c1 * pv) * rfactor);
-            if (coverLots <= 0)
-                return false;
-            FillMarginCall(Math.Min(coverLots * 4 / rfactor, Math.Abs(PositionSize)), Slip(price, forShort ? 1 : -1));
-            return true;
-        }
-
-        /// <summary>A margin-call liquidation: FIFO under close_entries_rule FIFO, comment "Margin call", no exit id.</summary>
-        private void FillMarginCall(double size, double price)
-        {
-            RefuseOrderFillsMarginCall();
-            // Under ANY TradingView cuts every open trade and keeps the call live for later trades (PyneCore
-            // lib/strategy _fill_margin_call, _apply_mc_ghosts): not implemented.
-            if (Settings.CloseEntriesRule == "ANY")
-                throw new PineNotSupportedException("a margin call under close_entries_rule=\"ANY\"");
-            if (_magnifying)
-                throw new PineNotSupportedException("a margin call on a lower-timeframe bar of the bar magnifier (not measured)");
-            if (MaxIntradayFilledOrders > 0)
-                throw new PineNotSupportedException("a margin call with strategy.risk.max_intraday_filled_orders (whether it counts is not measured)");
-            CloseQuantity(size, price, null, "Margin call", marginCall: true);
-        }
-
-        /// <summary>
         /// The trading day of the strategy.risk rules: the exchange's calendar day of the bar's open (a chart bar of a
         /// day or more is a day by itself). TradingView's list of the pineforge probe
         /// cap-max-intraday-filled-orders-isolate-01 (BINANCE:ETHUSDT.P 15m, limit 5) closes the position at the fifth
@@ -1495,54 +968,7 @@ namespace QuantroLean.Pine.Runtime
             CloseQuantity(Math.Abs(PositionSize), close, null, "Close Position (Max number of filled orders in one day)");
         }
 
-        /// <summary>
-        /// The margin check at the bar's close after the script (PyneCore process_deferred_margin_call): a call deferred
-        /// from the bar's first extreme, then the position at the close. It judges the position the price walk left,
-        /// before the fills at the close, so with process_orders_on_close it runs before the bar's first such fill.
-        /// </summary>
-        private void BarCloseMarginCheck()
-        {
-            if (_barCloseMarginChecked)
-                return;
-            _barCloseMarginChecked = true;
-            if (_deferredMarginCall is bool side)
-            {
-                _deferredMarginCall = null;
-                CheckMarginCall(_close, side, atOpen: true);
-            }
-            if (OpenTrades.Count > 0)
-                CheckMarginCall(_close, PositionSize < 0, atOpen: true);
-        }
-
         private double EquityAt(double price) => Settings.InitialCapital + NetProfit + OpenTrades.Sum(t => TradeProfit(t, price));
-
-        /// <summary>
-        /// Whether a position of <paramref name="qty"/> held in direction <paramref name="dir"/> cannot be margined at
-        /// <paramref name="price"/> against <paramref name="equity"/> (PyneSys measured on TradingView, PyneCore
-        /// lib/strategy _entry_exceeds_margin_after_fill): below 1e7 of equity the margin may not exceed the equity by
-        /// more than float noise; from 1e7 up the integer tick count of the margin is compared with the equity rounded
-        /// to a tick.
-        /// </summary>
-        private bool ExceedsMargin(int dir, double qty, double price, double equity) => ExceedsMargin(dir, qty, price, equity, false);
-
-        /// <summary><see cref="ExceedsMargin(int, double, double, double)"/> against the equity at
-        /// <paramref name="price"/>, summed over the open trades only when a margin applies (a script whose orders stack
-        /// thousands of open trades summed them for every order).</summary>
-        private bool ExceedsMarginAtPrice(int dir, double qty, double price) => ExceedsMargin(dir, qty, price, 0, true);
-
-        private bool ExceedsMargin(int dir, double qty, double price, double equity, bool equityAtPrice)
-        {
-            double percent = dir < 0 ? Settings.MarginShort : Settings.MarginLong;
-            if (percent <= 0 || qty <= 1e-12)
-                return false;
-            if (equityAtPrice)
-                equity = EquityAt(price);
-            double needed = qty * price * _c.Symbol.PointValue * percent / 100;
-            double tick = _c.Symbol.MinTick;
-            if (equity >= 1e7 && tick > 0)
-                return Math.Floor(equity / tick + 0.5) < Math.Floor(needed / tick);
-            return needed - equity > Math.Abs(equity) * 1e-11;
-        }
 
         private double Slip(double price, int direction) =>
             Settings.SlippageTicks == 0 || direction == 0 ? price : price + direction * Settings.SlippageTicks * _c.Symbol.MinTick;
@@ -1584,26 +1010,23 @@ namespace QuantroLean.Pine.Runtime
             if (!double.IsNaN(o.BudgetMoney))
             {
                 // A default-sized stop or limit order: its quantity from the money frozen when it was placed at the price
-                // it fills at, judged again by TradingView's big-money sizing judgment (PyneCore lib/strategy
-                // _resolve_deferred_qty). What oca.reduce fills took off comes off the whole order first: a reduction
-                // larger than the money-sized part eats into the reversal the order froze (PyneSys measured on
-                // BINANCE:ETHUSDT.P 15m), which then still fills.
+                // it fills at. What oca.reduce fills took off comes off the whole order first: a reduction larger than
+                // the money-sized part eats into the reversal the order froze (PyneSys measured on BINANCE:ETHUSDT.P
+                // 15m), which then still fills.
                 // The price: a stop-limit order's own, wherever it fills; a limit order's own when the open gapped
                 // through it or its limit was past the close already; a stop order's with the slippage when the open
                 // gapped through it; else the fill's (measured).
                 double sizing = hasLimit ? hasStop || gapped || o.BudgetPrice != o.Limit ? o.BudgetPrice : price
-                    : gapped ? Slip(o.BudgetPrice, o.Direction) : price, unit = UnitCost(sizing);
-                qtyOrder = MoneyQty(o.BudgetMoney, unit) - o.OcaReduced;
+                    : gapped ? Slip(o.BudgetPrice, o.Direction) : price;
+                qtyOrder = MoneyQty(o.BudgetMoney, UnitCost(sizing)) - o.OcaReduced;
                 if (o.OcaReduced > 0 && qtyOrder <= 1e-12)
                 {
                     flipExtra = Math.Max(flipExtra + Math.Min(qtyOrder, 0), 0);
                     qtyOrder = 0;
                     reversalOnly = o.Kind == OrderKind.Entry && flipExtra > 1e-12;
                 }
-                else if (qtyOrder > 1e-12)
-                    qtyOrder = JudgeMoney(qtyOrder, o.BudgetMoney, unit, sizing, false);
-                // PyneCore still fills the reversal such an order froze when its own part resolves to no quantity
-                // (zero lots, or rejected by the judgment); that is not measured.
+                // Whether the reversal such an order froze still fills when its own part resolves to no quantity is not
+                // measured.
                 if (!reversalOnly && qtyOrder <= 1e-12 && flipExtra > 1e-12 && o.Kind == OrderKind.Entry)
                     throw new PineNotSupportedException("a default-sized stop or limit entry against the position that resolves to no quantity at its fill (whether its reversal fills is not measured)");
             }
@@ -1640,15 +1063,27 @@ namespace QuantroLean.Pine.Runtime
                 // An entry filling at the open (a market order or one the open gapped through) or in the close pass is
                 // rejected whole when the position it leaves cannot be margined at its fill price; TradingView fills it
                 // (and its margin call trims it) when it reverses the bar-start position after a same-batch close, or
-                // when it fits against the bar-start position and only a same-bar fill pushed it over (PyneCore
-                // lib/strategy _process_at_bar_open, measured). Intrabar stop and limit entries are not judged at the fill.
-                if ((_marginBatch || gapped) && ExceedsMarginAtPrice(o.Direction, Math.Abs(position + o.Direction * traded), price))
+                // when it fits against the bar-start position and only a same-bar fill pushed it over (measured).
+                // Intrabar stop and limit entries are not judged at the fill.
+                if ((_marginBatch || gapped) && !_atClose && ReversesUnaffordably(o, traded, price))
+                {
+                    DropClosesBeside(o);
+                    return;
+                }
+                if ((_marginBatch || gapped) && FillExceedsMargin(o, traded, price))
                 {
                     bool reversalLeg = _batchCloseFilled && _barStartSize != 0 && o.Direction == -Math.Sign(_barStartSize);
                     bool stacks = position != _barStartSize
                         && !ExceedsMargin(o.Direction, Math.Abs(_barStartSize + o.Direction * traded), price, _barStartEquity);
                     if (!reversalLeg && !stacks)
+                    {
+                        if (!_atClose)
+                        {
+                            DropClosesBeside(o);
+                            WithdrawExits(o);
+                        }
                         return;
+                    }
                 }
                 FillGroup(o, traded);
                 if (position * o.Direction < 0)
@@ -1659,7 +1094,9 @@ namespace QuantroLean.Pine.Runtime
                     double closing = opening > 0 ? Math.Abs(position) : Math.Abs(position) + opening;
                     // Both parts of a reversal are one TradingView order and book one commission over its whole quantity.
                     _pool = new CommissionPool { OrderQty = opening > 1e-12 ? (Cash.Exact(closing) + Cash.Exact(opening)).ToDouble() : 0 };
+                    _turning = opening > 1e-12 ? o : null;
                     CloseQuantity(closing, price, o.Id, o.Comment, reversing: o.Id);
+                    _turning = null;
                     if (opening > 1e-12)
                         Open(o.Id, o.Direction * opening, price, o.Comment);
                     _pool = null;
@@ -1680,7 +1117,7 @@ namespace QuantroLean.Pine.Runtime
                 // measured on TradingView, 512 cycles each, PyneCore lib/strategy _process_order).
                 double after = position + o.Direction * qtyOrder;
                 bool opens = position * o.Direction >= 0 || Math.Abs(after) > 1e-12 && Math.Sign(after) != Math.Sign(position);
-                if (opens && ExceedsMarginAtPrice(o.Direction, Math.Abs(after), price)
+                if (opens && ExceedsMargin(o.Direction, Math.Abs(after), price)
                     && (position == _barStartSize || ExceedsMargin(o.Direction, Math.Abs(_barStartSize + o.Direction * qtyOrder), price, _barStartEquity)))
                     return;
                 FillGroup(o, traded);
@@ -1690,8 +1127,12 @@ namespace QuantroLean.Pine.Runtime
                 {
                     double close = Math.Min(Math.Abs(position), remaining);
                     if (remaining - close > 1e-12)
+                    {
                         _pool.OrderQty = (Cash.Exact(close) + Cash.Exact(remaining - close)).ToDouble();
+                        _turning = o;
+                    }
                     CloseQuantity(close, price, o.Id, o.Comment);
+                    _turning = null;
                     remaining -= close;
                 }
                 if (remaining > 1e-12)
@@ -1735,26 +1176,6 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineNotSupportedException("strategy.risk.max_position_size cutting an order against the position (not measured)");
             allowed = MaxPositionSize - Math.Abs(position);
             return allowed > 1e-12;
-        }
-
-        /// <summary>The quantity of a default-sized entry filling at the price now (strategy.default_entry_qty).</summary>
-        public double DefaultQty(double price)
-        {
-            if (Settings.DefaultQtyType is not ("cash" or "percent_of_equity"))
-                return LotFloor(Settings.DefaultQtyValue);
-            double money = BudgetMoney(), unit = UnitCost(price), qty = MoneyQty(money, unit), factor = LotFactor();
-            // Whether TradingView's big-money sizing judgment applies to the function is not measured (PyneCore does not
-            // apply it): a quantity the judgment could change is refused.
-            double tick = _c.Symbol.MinTick;
-            if (money >= GateMoneyLow && qty > 0 && !double.IsNaN(factor) && tick > 0)
-            {
-                double lots = Math.Round(qty * factor);
-                if (!TickIsCent(tick))
-                    RefuseNearLotBoundary(money, lots, factor, unit, "strategy.default_entry_qty()");
-                else if (Gated(lots, money, unit, price, factor) != qty)
-                    throw new PineNotSupportedException("strategy.default_entry_qty() from 9e6 of money whose quantity TradingView's big-money sizing judgment changes (whether the function applies the judgment is not measured)");
-            }
-            return qty;
         }
 
         /// <summary>The commission of a fill of <paramref name="qty"/> at <paramref name="price"/> by the strategy's
@@ -1863,7 +1284,7 @@ namespace QuantroLean.Pine.Runtime
             double held = PositionSize, heldMark = held == 0 ? 0 : held * (price - PositionAvgPrice) * _c.Symbol.PointValue;
             double fee = BookCommission(Math.Abs(signedQty), price);
             OpenCommission += fee;
-            OpenTrades.Add(new StrategyTrade
+            var trade = new StrategyTrade
             {
                 EntryId = id,
                 EntryComment = comment,
@@ -1872,12 +1293,13 @@ namespace QuantroLean.Pine.Runtime
                 EntryPrice = price,
                 Size = signedQty,
                 EntryCommission = fee,
-            });
+            };
+            OpenTrades.Add(trade);
             _minEntryEquity = Math.Min(_minEntryEquity, Settings.InitialCapital + NetProfit + Math.Max(heldMark, 0));
-            _fillCount++;
-            _pathNode = _walkNode;
+            trade.FillNo = ++_fillCount;
+            trade.Node = _pathNode = _walkNode;
             _lastFillPrice = price;
-            Bind(id, signedQty, price, fromExit);
+            trade.Fill = Bind(id, signedQty, price, fromExit);
         }
 
         /// <summary>Closes qty of the position by an order that stands on no single entry: the oldest trades first, the
@@ -1885,8 +1307,13 @@ namespace QuantroLean.Pine.Runtime
         private void CloseQuantity(double qty, double price, string? exitId, string? comment, string? reversing = null, bool marginCall = false) =>
             Settle(CloseRows(OpenTrades.ToList(), qty, price, exitId, comment), null, reversing, marginCall);
 
-        /// <summary>Closes qty of the given trades, oldest first, splitting a trade that is closed in part; returns the
-        /// quantity closed.</summary>
+        /// <summary>
+        /// Closes qty of the given trades, oldest first, splitting a trade that is closed in part; returns the quantity
+        /// closed. When an order turns over a short that opened at the very same moment and price, both orders having
+        /// waited together, there is no first and second: TradingView's record names the long order as the entry and the
+        /// short one as the exit (measured on BINANCE:BTCUSDT 30m, whichever was placed first; a fill at another point of
+        /// the bar's path, or of an order an execution after the short's fill placed, keeps the order of time).
+        /// </summary>
         private double CloseRows(List<StrategyTrade> trades, double qty, double price, string? exitId, string? comment)
         {
             CheckRiskLimits();
@@ -1909,6 +1336,8 @@ namespace QuantroLean.Pine.Runtime
                 // keeping the decimal difference (PyneCore _commission_share, measured: TradingView's plotted grossprofit
                 // on 33679 of 33679 bars of Acrypto - Weighted Strategy). A whole close rounds the fee on the grid too.
                 double entryFee = CommissionShare(t.EntryCommission, part, size);
+                bool longFirst = _turning is { } turning && t.Size < 0 && t.EntryBar == _c.Bar && t.Node == _walkNode
+                    && turning.FillsBefore < t.FillNo && t.EntryPrice == price;
                 StrategyTrade closed;
                 if (part < size - 1e-12)
                 {
@@ -1937,6 +1366,12 @@ namespace QuantroLean.Pine.Runtime
                 closed.ExitBar = _c.Bar;
                 closed.ExitTime = _c.time;
                 closed.ExitPrice = price;
+                if (longFirst)
+                {
+                    (closed.EntryId, closed.ExitId) = (closed.ExitId ?? "", closed.EntryId);
+                    (closed.EntryComment, closed.ExitComment) = (closed.ExitComment, closed.EntryComment);
+                    closed.Size = -closed.Size;
+                }
                 double gross = (price - closed.EntryPrice) * closed.Size * _c.Symbol.PointValue;
                 if (!flat)
                 {

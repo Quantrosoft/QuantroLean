@@ -120,11 +120,14 @@ namespace QuantroLean.Pine.Runtime
             public bool Fresh;
             /// <summary>An entry of its id was closed since its last call: it covers no later entry of the id.</summary>
             public bool Exhausted;
+            /// <summary>A reversal of the position was refused at its fill: the order does nothing until the script calls
+            /// it again or a margin call changes the position.</summary>
+            public bool Withdrawn;
             public bool Gone;
             public List<ExitLeg> Home = null!;
 
             public bool Trailing => !double.IsNaN(Activation);
-            public bool Live => !Fired && !Dormant && !Gone && Fill is not null;
+            public bool Live => !Fired && !Dormant && !Gone && !Withdrawn && Fill is not null;
         }
 
         /// <summary>An order the price has reached.</summary>
@@ -548,7 +551,7 @@ namespace QuantroLean.Pine.Runtime
             if (position == 0)
                 return;
             var o = new PendingOrder { Kind = closeAll ? OrderKind.CloseAll : OrderKind.Close, Id = id, Direction = -Math.Sign(position), Comment = comment,
-                Site = site, Bar = _c.Bar };
+                Site = site, Bar = _c.Bar, FillsBefore = _fillCount };
             bool oneSlot = _c.Version < 6;
             if (closeAll)
                 o.Qty = Math.Abs(position);
@@ -639,7 +642,9 @@ namespace QuantroLean.Pine.Runtime
             if (!all)
                 _idCloseBar = _c.Bar;
             _pool = new CommissionPool { OrderQty = over > 0 ? (Cash.Exact(open) + Cash.Exact(over)).ToDouble() : 0 };
+            _turning = o.Outlived ? o : null;
             qty = CloseRows(any ? OpenTrades.Where(t => t.EntryId == o.Id).ToList() : OpenTrades.ToList(), qty, price, exitId, o.Comment);
+            _turning = null;
             Settle(qty, all || o.Outlived ? null : o.Id, null, !all && !o.Outlived);
             if (over > 0)
                 Open(exitId, o.Direction * over, price, o.Comment);
@@ -675,7 +680,7 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>An entry has filled: the exits that waited for it stand on it now, and the calls that cover it place
         /// theirs.</summary>
-        private void Bind(string id, double signedQty, double price, bool fromExit)
+        private EntryFill Bind(string id, double signedQty, double price, bool fromExit)
         {
             var fill = new EntryFill { Id = id, Dir = Math.Sign(signedQty), Price = price, Filled = Grid(Math.Abs(signedQty)), FromExit = fromExit };
             fill.Left = fill.Filled;
@@ -689,7 +694,7 @@ namespace QuantroLean.Pine.Runtime
                 EndStanding();
             _flatDir = 0;
             if (_waiting.Count == 0 && _standing.Count == 0 && list.Count == 1)
-                return;
+                return fill;
             foreach (var leg in _waiting.Where(x => x.EntryId == id).ToList())
             {
                 MoveTo(leg, fill.Legs);
@@ -733,6 +738,7 @@ namespace QuantroLean.Pine.Runtime
                 leg.ForLater = !named;
                 Start(leg, price);
             }
+            return fill;
         }
 
         /// <summary>An exit whose entry has just filled at the price: the trail starts there.</summary>
@@ -854,6 +860,7 @@ namespace QuantroLean.Pine.Runtime
         private void Flattened(int side)
         {
             _flatDir = side;
+            _liveCalls.Clear();
             foreach (var f in _fills.ToList())
             {
                 f.Spent = true;
@@ -1031,17 +1038,20 @@ namespace QuantroLean.Pine.Runtime
                                 leg.Outlasts = true;
                                 _touched.Add(leg);
                             }
+                        int fills = _fillCount;
                         Execute(o, Slip(price, o.Direction));
                         _shield = 0;
                         if (o.Kind is OrderKind.Close or OrderKind.CloseAll)
                             _batchCloseFilled = true;
+                        else if (o.Kind == OrderKind.Entry && _fillCount != fills)
+                            _openedSide = o.Direction;
                     }
                     _marginBatch = close;
                     if (close)
                         StartBatch(price);
                 }
                 foreach (var g in gaps)
-                    if (g.Leg is { Gone: false, Fresh: false, Fired: false } leg && g.Cause != Cause.Limit && leg.Fill is not null)
+                    if (g.Leg is { Gone: false, Fresh: false, Fired: false, Withdrawn: false } leg && g.Cause != Cause.Limit && leg.Fill is not null)
                         Lock(leg);
                 while (gaps.Count > 0)
                 {
@@ -1078,6 +1088,7 @@ namespace QuantroLean.Pine.Runtime
             _barStartSize = PositionSize;
             _barStartEquity = EquityAt(price);
             _batchCloseFilled = false;
+            _openedSide = 0;
         }
 
         /// <summary>Keeps the quantity of a triggered stop for the running moment: what its entry has left, or, for one

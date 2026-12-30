@@ -459,10 +459,15 @@ where they apply: order prices go onto the tick grid (`_price_round`: a buy limi
 away from the position and its stop toward it, a level within 1e-4 tick counting as on the tick), `trail_offset` is
 truncated to whole ticks; `default_qty_type` cash / percent of equity sizes a market order at placement from the equity
 at the close and the close pushed by the slippage, a stop or limit order at its fill from the money frozen at placement
-(at the placement price when the open gapped through it), the percent-of-equity unit cost includes a percent or
-per-contract commission, the money is rounded to 10 significant digits and the quantity floored to whole lots of
-`syminfo.root` (the bars sidecar's `root`, the ticker without it), `syminfo.mincontract` (its `mincontract`; without it a fractional quantity makes the run `unverified`),
-and TradingView judges the floored size again (the big-money sizing judgment below). The exits (`Core/StrategyExits.cs`)
+(at the placement price when the open gapped through it): the money, rounded half up to 10 significant digits, less a
+commission per order, divided by the cost of one contract, floored to whole lots of
+`syminfo.root` (the bars sidecar's `root`, the ticker without it), `syminfo.mincontract` (its `mincontract`; without it a fractional quantity makes the run `unverified`).
+The cost of one contract is the price on the tick grid times the point value; for percent-of-equity sizing a percent
+commission comes on it, the sum rounded to 10 significant digits, or a commission per contract, unrounded. The rule is
+the same for every account size (PyneSys: 39997 of 39997 entries within a unit of a lot boundary on CAPITALCOM:EURUSD
+and BINANCE:BTCUSDT, 9e5 to 1.3e8 of equity). That the price is put on the tick grid is measured on charts whose prices
+lie on it; on a chart whose prices do not (dividend-adjusted stocks) it follows from the emulator reading the bars on
+the grid, which the fills there show. The exits (`Core/StrategyExits.cs`)
 follow the order book PyneSys measured in 2026 (PyneCore's tests of `lib/strategy`; our own case of each rule is in
 `tests/PineRuntime.GateTest/Fills.cs`): with the default `close_entries_rule="FIFO"` every closing order takes the oldest
 trades, whichever entry it names, while its quantity comes off the entry it stands on; `strategy.exit` places one order
@@ -492,45 +497,47 @@ the market orders at the close pushed by the slippage, in the order placed, then
 reached on their placing bar together with the stops, trailing stops and limits of the `strategy.exit` calls of the bar
 that the close reached; `line`, `label` and `box` `delete()` only
 removes the drawing from the chart; an explicit entry quantity below one lot is zero lots and still closes an
-opposite position. Margin (PyneSys measured, PyneCore `entry()`, `_entry_exceeds_margin_after_fill`,
-`_margin_call_at`, `_margin_call_stage2`): a `strategy.entry` is refused when it is placed if its own quantity cannot
-be margined at the bar's close (a market entry's close pushed by the slippage) with the equity at the close, also
-when its fill price would fit; a refused market entry against the position still closes it. Big money (PyneSys
-measured on BINANCE:BTCUSDT 30m, PyneCore `_judge_money_entry`, `_gate_entry_lots`, regression test
-`test_123_big_money_sizing_quantized`): from a start PyneSys bracketed in (9.0e6, 1.01e7] of money, TradingView judges
-a default-sized quantity against a gate that puts the cost in ticks on a grid (0.5 tick, 5 from 1e10 ticks of cost, 50
-from 1e11) and compares the money in ticks (on 10 significant digits, divided in decimal) with the grid ceiling: at or
-above it the size fills, one grid step below the next lot's ceiling it is judged one lot larger, below the ceiling an
-even grid multiple rejects the order and an odd one fills a lot less; on a bar whose close lies an odd number (up to 7)
-of float32 ULP/25 above its float32 neighbour the threshold is the ceiling of the cost inflated by 2^-31 (closes from
-1e5) or 5e-6 per contract (below), stepped one grid unit down on an even multiple (19,613 of 19,614 measurements from a
-close of 1e5, 378 of 378 below). The same gate on the raw equity is the margin check at placement from that start.
-Below it a market `strategy.entry` on an odd tick count of the sizing price, at least 1e6 ticks, drops its last lot
-when the money covers the floored size by less than 2^-33. `tests/PineRuntime.GateTest` checks the measured events.
-Between 9e6 and 1.01e7 a quantity or margin check the gate and the rule below it judge differently is refused, as is,
-on a tick other than 0.01 (where neither the gate's start nor its grid is told apart from one of the money), an
-outcome within twice the gate's grid and inflation of a lot boundary; `strategy.default_entry_qty()` (which PyneCore
-does not judge) is refused where the judgment would change its value, and a stop or limit entry against the position
-that the gate refuses, or that resolves to no quantity at its fill, is refused (PyneCore keeps its closing part; not
-measured); so is a gate whose cost is 2^53 grid steps or more (a double no longer counts the steps; not measured). A
-number setting of `strategy()` given as `na` (`pyramiding`, `default_qty_value`, `initial_capital`, `slippage`,
+opposite position. When an entry or `strategy.order` turns over a short that opened at the same moment and price and
+both waited together, the record names the long order as the entry whichever was placed first.
+
+Margin (`Core/StrategyMargin.cs`; measured by PyneSys on TradingView in 2026, PyneCore's tests of `lib/strategy`
+`t21_margin`; the recorded attempts and our own case of each rule are in `tests/PineRuntime.GateTest/MarginRules.cs`):
+a `strategy.entry` is refused when it is placed if its quantity, with the position it adds to, cannot be margined at the
+bar's close (a market entry's close pushed by the slippage) with the equity at the close, also when its fill price would
+fit; a refused market entry against the position still closes it. From an equity of 1e9 ticks on (1e7 USD where the tick
+is a cent, 1e4 USD where it is 0.00001) the check works on amounts of 10 significant digits: the raw equity must reach
+the margin at the close rounded half up, and the position value at the execution price, moved by half of that price's own
+ten-digit unit per contract (up when the price is not the double its whole ticks times the tick size give, down when it
+is), floored, half a unit added, times the margin ratio (4697 of 4697 attempts on six markets). An entry filling at the
+open (a market order or one the open gapped through) or at the close is rejected whole when the position it leaves
+cannot be margined at its fill price, unless it reverses the bar-start position after a close earlier in the batch or
+fits against the bar-start position; an add is judged against the account of its placement (the equity and the held
+margin at that close, its own margin at the fill price; 16320 of 16320), and on a large account the equity rounded half
+up is compared with the margin floored. `strategy.order` is judged at any fill that opens exposure. A market entry
+against the position an earlier entry of the same open opened needs the margin of both. An entry refused at the open
+against the position takes the market closes placed beside it with it and withdraws the position's exits: they do nothing
+until the script calls them again or a margin call changes the position, where a stop already passed fills at once.
+A position the equity no longer margins is cut by a margin call at the open, at both extremes and at the close: four
+times the shortfall in lots, at the checkpoint's price pushed by the slippage (one contract when the shortfall is below a
+lot), a one-lot call at the bar's first extreme deferred to the close when the close is short of margin too (stopping the
+bar's walk), and a second stage at the bar's next checkpoint. On a large account the call fires once the equity is below
+the margin rounded half up to 10 digits, and from a margin of 1e10 ticks the shortfall is that rounded margin less the
+equity truncated to a tick; below it the requirement is rounded so only when one lot is worth less than one unit of the
+currency (pineforge engine `source_margin_money`; it reproduces the margin call of the probe
+anomaly-equity-mirror-strategy-equity-01, a long of all the equity 0.00013 above its margin). By default a margin call
+takes the oldest trades; under `close_entries_rule="ANY"` its quantity comes off every open trade, and off every trade
+the position opens later at that trade's first checkpoint. Refused, because it is not measured: a stop or limit entry
+against the position that the check of a large account refuses to open, one that resolves to no quantity at its fill, a
+margin call on a lower-timeframe bar of the bar magnifier or with `calc_on_order_fills`, and a deferred call while a
+trailing exit is placed (TradingView still fills the trail on the closing leg).
+
+A number setting of `strategy()` given as `na` (`pyramiding`, `default_qty_value`, `initial_capital`, `slippage`,
 `commission_value`, `backtest_fill_limits_assumption`) is refused: TradingView's handling is not measured, and the
 pineforge probe `control_na_declarations` carries only that engine's own expectation. A default-sized stop or limit
 order whose `oca.reduce` reductions exceed its money-sized part has the rest taken off the reversal it froze (PyneSys
-measured on BINANCE:ETHUSDT.P 15m). An entry filling at the open (a market
-order or one the open gapped
-through) or at the close is rejected whole when the position it leaves cannot be margined at its fill price, unless
-it reverses the bar-start position after a close earlier in the batch or fits against the bar-start position;
-`strategy.order` likewise at any fill that opens exposure. A position the equity no longer margins is cut by a margin
-call at the open, at both extremes and at the close: four times the shortfall in lots, FIFO, at the checkpoint's price
-pushed by the slippage (one contract when the shortfall is below a lot), a one-lot call at the bar's first extreme
-deferred to the close when the close is short of margin too (stopping the bar's walk), and a second stage at the
-bar's next checkpoint; when one lot is worth less than one unit of the currency, the requirement is compared on
-TradingView's 10-significant-digit money ladder (pineforge engine `source_margin_money`; it reproduces the margin call
-of the probe anomaly-equity-mirror-strategy-equity-01, a long of all the equity 0.00013 above its margin). Refused: a margin call under `close_entries_rule="ANY"`, a deferred call while a trailing
-exit is placed (TradingView still fills the trail on the closing leg), and from 1e7 of equity a margin check of a lot
-worth less than one currency unit where the money ladder and PyneSys' tick comparison disagree. Risk rules (PyneCore `lib/strategy`, checked on the
-pineforge lists named in `Strategy.cs`): `strategy.risk.max_position_size` cuts an entry or `strategy.order` at its fill
+measured on BINANCE:ETHUSDT.P 15m).
+
+Risk rules (PyneCore `lib/strategy`, checked on the pineforge lists named in `Strategy.cs`): `strategy.risk.max_position_size` cuts an entry or `strategy.order` at its fill
 to the room left and drops it when there is none (cutting an order against the position is refused);
 `strategy.risk.max_intraday_filled_orders` counts the filled orders of the exchange's calendar day of the bar's open (a
 reversal is one order): the fill that reaches the limit cancels every order, closes the position at its own price (as
@@ -744,7 +751,7 @@ Every statistic the host reports carries Calmar, Sharpe and Sortino on the equit
 | `tests/PineCompiler.ParseTest` | parses every `.pine` file under the given paths; exit code 0 = all parsed |
 | `tests/PineCompiler.BindTest` | parses and binds every `.pine` file under the given paths and groups the findings; exit code 0 = no unexpected error |
 | `tests/PineCompiler.RunTest` | compiles every `.pine` file under the given paths with Roslyn and runs it on a bar CSV; groups the findings per class; exit code 0 = no generator fault and no crash |
-| `tests/PineRuntime.GateTest` | checks the broker emulator's big-money sizing gate against the sizing events PyneSys measured on TradingView, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
+| `tests/PineRuntime.GateTest` | checks the broker emulator's sizing and margin rules, exits and fills against what PyneSys measured on TradingView, and the trading days of sessions over midnight against the user manual; exit code 0 = every case as measured |
 
 ## Status
 

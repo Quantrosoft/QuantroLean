@@ -124,6 +124,24 @@ namespace QuantroLean.Pine.Runtime
             return DivideSignificant(numerator, whole, 10);
         }
 
+        /// <summary>The power of ten of an amount's tenth significant digit, the unit TradingView's money grid has
+        /// there.</summary>
+        public static int TenthDigit(Dec d) =>
+            d.E + BigInteger.Abs(d.M).ToString(CultureInfo.InvariantCulture).Length - 10;
+
+        /// <summary>The largest multiple of 10^<paramref name="unit"/> not above the value.</summary>
+        public static Dec Floor(Dec d, int unit)
+        {
+            if (d.E >= unit)
+                return d;
+            var p = BigInteger.Pow(10, unit - d.E);
+            var q = BigInteger.DivRem(d.M, p, out var rest);
+            return new Dec(rest.Sign < 0 ? q - 1 : q, unit);
+        }
+
+        /// <summary>The quotient of two amounts taken on their shortest decimals (28 digits), as a double.</summary>
+        public static double Quotient(double a, double b) => DivideSignificant(Dec.Of(a), Dec.Of(b), 28).ToDouble();
+
         /// <summary>A quantity as its exact shortest decimal (PyneCore sums an order's leg quantities as Decimals of their
         /// reprs).</summary>
         public static Dec Exact(double x) => Dec.Of(x);
