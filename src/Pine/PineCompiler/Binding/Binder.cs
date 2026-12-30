@@ -909,8 +909,9 @@ namespace QuantroLean.Pine.Binding
             if ((op == BinaryOperator.Add || op == BinaryOperator.Subtract) && IsDisplay(l) && IsDisplay(r))
                 return new ExpressionInfo(PineType.Named("plot_display"), q);
             // reference v6, label.new text_formatting: "Formatting options support addition. For example,
-            // text.format_bold + text.format_italic will make the text both bold and italicized" (read 09.12.2026)
-            if (op == BinaryOperator.Add && l is { Kind: TypeKind.Named, Name: "text_format" } && r is { Kind: TypeKind.Named, Name: "text_format" })
+            // text.format_bold + text.format_italic will make the text both bold and italicized" (read 09.12.2026); `-` takes
+            // a style away (measured on TradingView by PyneSys, PyneCore t11_viz test_016)
+            if ((op == BinaryOperator.Add || op == BinaryOperator.Subtract) && l is { Kind: TypeKind.Named, Name: "text_format" } && r is { Kind: TypeKind.Named, Name: "text_format" })
                 return new ExpressionInfo(l, q);
             bool numeric = (l.IsNumeric || l.Kind == TypeKind.Na) && (r.IsNumeric || r.Kind == TypeKind.Na);
             // v1/v2 converted a bool operand of arithmetic to a number: migration guide to v3, "Math operations with

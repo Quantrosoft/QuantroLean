@@ -325,7 +325,7 @@ of hours that asks for the day with `lookahead_on`: the day's prices, volume, av
 counted by hand from the hours before, and `close[1]`, `lookahead_off` and the chart's own timeframe as without the switch.
 Last, 33 short scripts that TradingView stops with a runtime error, or that lie just inside such a limit: each must stop on
 the same bar with TradingView's text, or run to the end (`Stops.cs`), 16 on what the history of an array, a matrix, a map and
-an object gives (`History.cs`), 37 on the types of expressions, the choice of an overload, `na` in objects, maps and text,
+an object gives (`History.cs`), 41 on the types of expressions, the choice of an overload, `na` in objects, maps and text,
 loops and comparisons (`Language.cs`), 32 on the bars `calc_bars_count` leaves a script and its requests (`CalcBars.cs`), 13 on
 which bars a requested context has and which of them a chart bar reads (`Requests.cs`), and 58
 short strategies on bars of our own that check
@@ -336,7 +336,7 @@ nights the clocks change), and compares two years of hourly bars with a chart of
     dotnet build tests/PineRuntime.GateTest/PineRuntime.GateTest.csproj -c Release
     tests/PineRuntime.GateTest/bin/Release/PineRuntime.GateTest
 
-Expected on 30.12.2026 (exit code 0): 562 lines `ok ...` and `[GATETEST][END] all cases as measured`.
+Expected on 30.12.2026 (exit code 0): 566 lines `ok ...` and `[GATETEST][END] all cases as measured`.
 
 The broker emulator is checked trade for trade against TradingView's own trade lists: every probe of the pineforge
 corpus (`validation/<probe>/`) holds a strategy and the list TradingView exported for it on BINANCE:ETHUSDT.P 15m,

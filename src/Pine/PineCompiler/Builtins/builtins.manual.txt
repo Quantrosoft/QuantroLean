@@ -321,7 +321,7 @@ fn math.avg(...number: series int|float) -> float
 
 # --- str --------------------------------------------------------------------------------------------------------------
 fn str.tostring(value: any, format?: series string) -> string
-fn str.format(formatString: series string, ...args: any) -> string
+fn str.format(formatString: series string, ...args: series int|float|bool|string|array<int|float|bool|string>|na) -> string
 
 # --- ta: overloads the generated entries miss, generic results ---------------------------------------------------------
 fn ta.highest(source: series int|float, length: series int) -> series float

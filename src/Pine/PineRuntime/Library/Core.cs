@@ -55,6 +55,14 @@ namespace QuantroLean.Pine.Runtime
         /// test_102, the boundary is false).</summary>
         public static bool Bool(double x) => Math.Abs(x) > G.Epsilon;
 
+        /// <summary>`+` of display.* or text.format_* values: both sets together, a member at most once (measured on
+        /// TradingView by PyneSys, PyneCore t11_viz tests 015 and 016: the bit masks of a chart's metadata and drawings).</summary>
+        public static double Union(double a, double b) => (int)a | (int)b;
+
+        /// <summary>`-` of display.* or text.format_* values: the first set without the members of the second, which need not
+        /// be in it (the same measurements).</summary>
+        public static double Without(double a, double b) => (int)a & ~(int)b;
+
         /// <summary>1 for any constant but zero, however small: bool(1e-10) is true (PyneCore t30_lowering test_134,
         /// measured in v5 and v6).</summary>
         public static double NotZero(double x) => double.IsNaN(x) ? x : x != 0 ? 1 : 0;

@@ -1342,6 +1342,8 @@ namespace QuantroLean.Pine.CodeGen
                 }
                 case BinaryOperator.Add when left.Type.Kind == TypeKind.String || right.Type.Kind == TypeKind.String:
                     return new Code($"Op.Concat({Conv(left, PineType.String)}, {Conv(right, PineType.String)})", PineType.String);
+                case BinaryOperator.Add or BinaryOperator.Subtract when type is { Kind: TypeKind.Named, Name: "plot_display" or "plot_simple_display" or "text_format" }:
+                    return new Code($"Op.{(op == BinaryOperator.Add ? "Union" : "Without")}({left.Text}, {right.Text})", type);
                 case BinaryOperator.Divide when version <= 5 && left.Type.Kind == TypeKind.Int && right.Type.Kind == TypeKind.Int
                                                 && leftQualifier == Qualifier.Const && rightQualifier == Qualifier.Const:
                     return new Code($"Op.IntDiv({left.Text}, {right.Text})", PineType.Int);

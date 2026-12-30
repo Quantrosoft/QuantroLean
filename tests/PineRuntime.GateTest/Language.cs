@@ -221,6 +221,15 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 is('substring', str.substring('hello', na) == 'hello' and str.substring('hello', 3, na) == 'lo')
                 is('fraction', str.substring('abcdef', d, d + 2) == 'bc' and str.replace('aXbXcX', 'X', '-', d) == 'aXb-cX')
                 """),
+            ("display.* and text.format_* are sets", """
+                b = text.format_bold
+                i = text.format_italic
+                is('styles', b + b == b and b - i == b and b + i - i == b and b - b == text.format_none and text.format_none + i == i)
+                p = display.pane
+                s = display.status_line
+                is('places', p + p == p and p - s == p and p + s - s == p and p - p == display.none and display.all + s == display.all)
+                """),
+            ("a division by a zero with a sign", "x = (z - 6.0) % 3\nis('sign', 1 / x < -40 and na(1 / x) and nz(1 / x, -5) == -5)"),
             ("a variable is not a namespace", "i = array.from(1)\nx = ta.valuewhen(true, close, 0)\nis('ta', x == close)"),
         };
 
@@ -246,6 +255,8 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
             ("int = math.sign()", "int a = math.sign(bar_index)"),
             ("int = nz(int, float)", "int a = nz(R, 1.0)"),
             ("int = the direction of ta.supertrend()", "[s, dir] = ta.supertrend(3, 10)\nint a = dir"),
+            ("str.format() of a map", "s = str.format('{0}', map.new<string, float>())"),
+            ("str.format() of a color", "s = str.format('{0}', color.red)"),
         };
 
         private const string Object = "type T\n    float v = 3\nT t = na\n";
