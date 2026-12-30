@@ -28,10 +28,16 @@
 // nothing trades nothing. An advice equal to the last one is not sent again.
 // [TRAILING] the trigger of a long advice, {type: 'trailingStop', trailPercentage | trailValue}, follows the closes of the
 // minute bars and sells at the first close at or below the line.
+// [NETS] convnetjs, synaptic, neataptic and gauss are those of nets.js, made anew for every chart from the host's repeating numbers;
+// job.seed starts further on in them, job.nets = 'mended' takes an absent input as zero and an absent target as no error.
+// [FIRST-NET] a method that reads its stored net before it ever wrote one gets the net it has just made: the file its author had
+// from an earlier run lies in no repository, and without one no candle would pass.
+// [HOLLOW] modules that many methods name and none of them uses are there and fail with their first use.
 
 const TA = require('./ta.js');
 const used = require('./used.js');
 const { lodash: _ } = require('./small.js');
+const nets = require('./nets.js');
 
 const val = (p, names, other) => { if (typeof p === 'number') return p; for (const n of names) if (p && p[n] !== undefined) return Number(p[n]); return other; };
 
@@ -68,9 +74,9 @@ class DONCHIAN { constructor(p) { this.input = 'candle'; this.n = val(p, ['perio
 class BB { constructor(p) { this.input = 'price'; this.n = val(p, ['TimePeriod', 'period', 'interval', 'weight'], 20); this.up = val(isNaN(p) ? p : {}, ['NbDevUp'], 2); this.dn = val(isNaN(p) ? p : {}, ['NbDevDn'], 2); this.x = []; this.age = 0; this.result = { upper: 0, middle: 0, lower: 0 }; this.upper = this.middle = this.lower = 0; } update(x) { this.x.push(x); if (this.x.length > this.n) this.x.shift(); this.age++; const m = _.mean(this.x), s = Math.sqrt(_.mean(this.x.map(y => (y - m) ** 2))); this.middle = m; this.upper = m + this.up * s; this.lower = m - this.dn * s; return this.result = { upper: this.upper, middle: m, lower: this.lower }; } }
 class CMO { constructor(p) { this.input = 'price'; this.n = val(p, ['weight', 'interval', 'period'], 14); this.x = []; this.result = 0; } update(x) { this.x.push(x); if (this.x.length > this.n + 1) this.x.shift(); let u = 0, d = 0; for (let i = 1; i < this.x.length; i++) { const m = this.x[i] - this.x[i - 1]; if (m > 0) u += m; else d -= m; } return this.result = u + d === 0 ? 0 : 100 * (u - d) / (u + d); } }
 class StopLoss {
-  constructor(p) { this.input = 'candle'; this.threshold = val(p, ['threshold'], 5); this.result = this.price = 0; this.action = 'continue'; this.freefall = this.long = false; }
+  constructor(p) { this.input = 'candle'; this.threshold = val(p, ['threshold'], 5); this.result = this.price = 0; this.action = 'continue'; this.freefall = false; }
   update(c) { const x = c.close, line = this.price * (100 - this.threshold) / 100; if (x < line) { if (!this.freefall) this.freefall = true; this.action = 'stoploss'; } else { if (this.freefall) { this.freefall = false; this.updatePrice(c); } this.price = this.price < x ? x : this.price; this.action = 'continue'; } this.result = this.price; return this.action; }
-  updatePrice(c) { this.price = c.close; } shouldSell() { return this.action === 'stoploss'; }
+  updatePrice(c) { this.price = c.close; } long(price) { this.price = price; this.action = 'continue'; this.freefall = false; } shouldSell() { return this.action === 'stoploss'; }
 }
 class PSAR { constructor() { this.input = 'candle'; this.c = []; this.result = 0; } update(c) { this.c.push(c); const s = this.s; if (this.c.length < 2) return; const [p, q] = this.c.slice(-2); if (!s) { const up = q.close >= p.close; this.s = { up, af: 0.02, ext: up ? Math.max(p.high, q.high) : Math.min(p.low, q.low), sar: up ? Math.min(p.low, q.low) : Math.max(p.high, q.high) }; return this.result = this.s.sar; } s.sar += s.af * (s.ext - s.sar); if (s.up) { s.sar = Math.min(s.sar, p.low); if (q.low < s.sar) { s.up = false; s.sar = s.ext; s.ext = q.low; s.af = 0.02; } else if (q.high > s.ext) { s.ext = q.high; s.af = Math.min(s.af + 0.02, 0.2); } } else { s.sar = Math.max(s.sar, p.high); if (q.high > s.sar) { s.up = true; s.sar = s.ext; s.ext = q.high; s.af = 0.02; } else if (q.low < s.ext) { s.ext = q.low; s.af = Math.min(s.af + 0.02, 0.2); } } this.c = this.c.slice(-2); return this.result = s.sar; } }
 class MFI { constructor(p) { this.input = 'candle'; this.n = val(p, ['interval', 'weight', 'period'], 14); this.x = []; this.result = 0; } update(c) { const t = (c.high + c.low + c.close) / 3; this.x.push([t, t * c.volume]); if (this.x.length > this.n + 1) this.x.shift(); let u = 0, d = 0; for (let i = 1; i < this.x.length; i++) if (this.x[i][0] > this.x[i - 1][0]) u += this.x[i][1]; else if (this.x[i][0] < this.x[i - 1][0]) d += this.x[i][1]; return this.result = u + d === 0 ? 0 : 100 * u / (u + d); } }
@@ -140,7 +146,7 @@ function run(host, chart, deadline) {
   me.setup = true;
   const indicators = Object.values(me.indicators);
   for (let i = 0; i < n; i++) {
-    if ((i & 127) === 0 && used() > deadline) { out.limit = chart.time[i]; break; }
+    if (((i & 127) === 0 || host.nets) && used() > deadline) { out.limit = chart.time[i]; break; }      // a net may learn for seconds at every candle
     const end = chart.time[i] + chart.step;
     if (stop) {      // [TRAILING] on the minutes of this candle
       const m = chart.minutes();
@@ -172,11 +178,13 @@ function run(host, chart, deadline) {
   }
   try { me.end(); } catch (e) { out.log = out.log || String(e && e.message); }
   out.name = String(me.name || '');
+  if (host.nets) out.nets = host.nets.state();
   return out;
 }
 
 // -- settings: the author's file, else Gekko's sample configuration, else what the source asks for
 const thresholds = (low, high, persistence) => ({ low, high, persistence });
+const NET = { threshold_buy: 1, threshold_sell: -1, learning_rate: 0.01, momentum: 0.1, decay: 0.01, stoploss_enabled: false, stoploss_threshold: 0.85, hodl_threshold: 1, hodle_threshold: 1, price_buffer_len: 100, min_predictions: 1000 };
 const SAMPLE = {
   macd: { short: 10, long: 21, signal: 9, thresholds: { down: -0.025, up: 0.025, persistence: 1 } }, ppo: { short: 12, long: 26, signal: 9, thresholds: { down: -0.025, up: 0.025, persistence: 2 } },
   dema: { weight: 21, short: 10, long: 21, thresholds: { down: -0.025, up: 0.025 } }, rsi: { interval: 14, thresholds: thresholds(30, 70, 2) }, tsi: { short: 13, long: 25, thresholds: thresholds(-25, 25, 1) },
@@ -184,6 +192,7 @@ const SAMPLE = {
   stochrsi: { interval: 3, thresholds: thresholds(20, 80, 3) }, varppo: { momentum: 'TSI', short: 12, long: 26, signal: 9, thresholds: { weightLow: 120, weightHigh: -120, persistence: 0 } },
   'talib-macd': { parameters: { optInFastPeriod: 10, optInSlowPeriod: 21, optInSignalPeriod: 9 }, thresholds: { down: -0.025, up: 0.025 } }, 'tulip-macd': { optInFastPeriod: 10, optInSlowPeriod: 21, optInSignalPeriod: 9, thresholds: { down: -0.025, up: 0.025 } },
   'tulip-adx': { optInTimePeriod: 10, candleSize: 60, historySize: 10, thresholds: { up: 30, down: 20 } }, tma: { short: 7, medium: 25, long: 99 },
+  neuralnet_v2: NET, zuki_nn: NET, neuralnet: Object.assign({}, NET, { method: 'adadelta', learning_rate: 1.2, momentum: 0.9, decay: 0.1 }),
 };
 const NODE = /^(thresholds?|parameters?|params|options|settings|first|second|third|macd|rsi|adx|cci|ema|sma|dema|bb|bbands|stoch|stochrsi|mfi|di|aroon|ppo|tsi|atr|smaLong|smaMiddle|smaShort)$/i;
 
@@ -202,7 +211,7 @@ function guess(path, text) {      // a number for a setting nobody gave, from it
     if (v !== undefined) return v;
   }
   const k = key.toLowerCase(), cci = /cci/i.test(text), adx = /adx/i.test(text), size = /weight|period|interval|length|size|window/.test(k);
-  return /persist/.test(k) ? 1 : /constant/.test(k) ? 0.015 : /stop|loss|trail/.test(k) ? 5 : /profit|gain/.test(k) ? 5 : /\bfee\b|percent|pct/.test(k) ? 0.25 : /signal/.test(k) ? 9 : /short|fast/.test(k) ? 10 : /medium|middle/.test(k) ? 15 : /long|slow/.test(k) ? 21
+  return /persist|hodle?_/.test(k) ? 1 : /constant/.test(k) ? 0.015 : /stop|loss|trail/.test(k) ? 5 : /profit|gain/.test(k) ? 5 : /\bfee\b|percent|pct/.test(k) ? 0.25 : /signal/.test(k) ? 9 : /short|fast/.test(k) ? 10 : /medium|middle/.test(k) ? 15 : /long|slow/.test(k) ? 21
     : /^(up|down)$/.test(k) ? (cci ? (k === 'up' ? 100 : -100) : adx ? (k === 'up' ? 30 : 20) : k === 'up' ? 0.025 : -0.025) : /low|oversold/.test(k) && !size ? 30 : /high|overbought/.test(k) && !size ? 70 : /history/.test(k) ? (cci ? 90 : 10) : /debug|enable|use/.test(k) ? 0 : 14;
 }
 
@@ -232,7 +241,7 @@ function section(host, name, text) {
   const [asked, names] = askedSettings(text, name);
   let found = null, from = 'asked';
   if (host.job.toml) { found = host.job.toml; from = 'toml'; } else if (host.author && own(host.author)) { found = host.author[own(host.author)]; from = 'config'; } else {
-    const key = Object.keys(SAMPLE).find(k => k === name.toLowerCase()) || Object.keys(SAMPLE).find(k => name.toLowerCase().includes(k));
+    const key = Object.keys(SAMPLE).find(k => k === name.toLowerCase()) || Object.keys(SAMPLE).find(k => name.toLowerCase().includes(k)) || (/settings\.price_buffer_len\b/.test(text) ? 'neuralnet' : undefined);
     if (key) { found = sample(key, text); from = 'sample ' + key; }
   }
   // [PASSED-WHOLE] addIndicator('x', 'PPO', this.settings): the indicator reads names the source does not show
@@ -257,10 +266,42 @@ function first(host, plain) {      // Gekko's own core, whatever a repository ho
   return undefined;
 }
 
+const HOLLOW = /^(zero-fill|numbro|stats-lite|async|cluster|convnetjs\/build\/deepqlearn)$/;
+function hollow(name, has = {}) {
+  const fail = () => { const e = new Error(`module ${name} is not available`); e.name = 'MissingModule'; throw e; };
+  return new Proxy(function () {}, { get: (o, k) => has[k] || fail(), apply: fail, construct: fail });
+}
+const HELPER = { trailingStopLoss: () => ({ line: 0, create(percent, price) { this.gap = percent; this.line = price * (1 - percent / 100); }, update(price) { this.line = Math.max(this.line, price * (1 - this.gap / 100)); }, destroy() { this.line = 0; }, isTriggered(price) { return price < this.line; } }) };
+
 function moduleOf(host, plain, last) {
   if (/indicators?\//i.test(plain) || builtin(last)) return builtin(last);
   if (/core\/(tulind|talib)$/.test(plain)) return { methods: {}, indicators: {} };
+  if (/^(convnetjs|synaptic|neataptic|gauss)$/.test(plain)) return netsOf(host)[plain];
+  if (HOLLOW.test(plain)) return hollow(plain);
+  if (plain === 'os') return { EOL: '\n', cpus: () => [{}], platform: () => 'linux' };
+  if (last === 'helper') return hollow('../helper.js', HELPER);      // of the file most collections had beside their methods the one function the net methods call
   return undefined;
+}
+
+function netsOf(host) {      // [NETS]
+  if (host.netsOf !== host.context) {
+    const random = host.context._random;
+    for (let i = 0; i < (host.job.seed || 0) * 7919; i++) random();
+    host.netsOf = host.context; host.nets = nets(random, host.job.nets === 'mended');
+  }
+  return host.nets;
+}
+
+function context(host) {      // [FIRST-NET]
+  if (host.plainDisk) return;
+  host.plainDisk = host.disk;
+  host.disk = function () {
+    const disk = this.plainDisk(), read = disk.readFileSync;
+    disk.readFileSync = (f, ...a) => {
+      try { return read(f, ...a); } catch (e) { const net = /\.json$/.test(f) && this.netsOf === this.context && this.nets.stored(); if (net) return net; throw e; }
+    };
+    return disk;
+  };
 }
 
 function indicatorFile(host, type) {      // the repository's own indicator of that name
@@ -269,4 +310,4 @@ function indicatorFile(host, type) {      // the repository's own indicator of t
   return f ? host.run(host.job.modules[f], f) : undefined;
 }
 
-module.exports = { run, builtin, settings, first, module: moduleOf, indicatorFile };
+module.exports = { run, builtin, settings, first, context, module: moduleOf, indicatorFile };

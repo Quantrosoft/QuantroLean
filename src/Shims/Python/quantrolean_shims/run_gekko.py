@@ -22,7 +22,7 @@
 """Worker: one trading method written for Gekko, the JavaScript bot for coins (MIT), run in Node on the bars of the shims.
 
   python -B run_gekko.py --file strategies/X.js --run-dir out [--bars <folder>] [--data <folder>] [--markets BTCUSD,XAUUSD]
-      [--timeframes 15m,1h,4h,1d] [--trades] [--equity] [--time-limit 120]
+      [--timeframes 15m,1h,4h,1d] [--trades] [--equity] [--time-limit 120] [--seed 0] [--nets mended]
 
 The interface is that of Gekko's public documentation; js/gekko.js holds it, js/host.js runs the file in a context of its own
 without disk, network or processes, js/ta.js the indicators under their TA-Lib and Tulip names. Node must be installed.
@@ -43,6 +43,11 @@ newer versions with one set of indicators; a method that gives no advice with th
 sample-config.js, else Gekko's own sample values for a method of that name, else a number by the setting's name (listed in
 "asked"). --data is a folder with bots/<sha256>.json {"path", "files": {repository path: blob}} and blobs/<xx>/<blob>: the
 modules, .toml files and the configuration that lie beside the method in its repository.
+
+[NETS] the neural networks a method asks for (convnetjs, synaptic, neataptic) are those of js/nets.js. They begin with random
+weights, the same ones in every run; --seed 1, 2 ... gives others. As in the packages a number that is not there makes the net
+NaN for good; --nets mended counts an absent input as zero and an absent target as no error. Each result tells of its nets
+("nets": {"made", "weights", "lost"}): one without weights forecasts a constant it learns, a lost one ended as NaN.
 
 Costs are not part of the result: fee 0 in every row of trade_list."""
 from __future__ import annotations
@@ -107,6 +112,8 @@ def result(r: dict, name: str, tf: str, mode: str, steps, end_ms, close, args) -
            "deposit": SIZE, "open_at_end": left, "bars": len(close), "advices": r.get("advices", 0)}
     if r.get("limit"):
         out["time_limit"] = True
+    if r.get("nets"):
+        out["nets"] = r["nets"]
     if len(steps):
         e = equity(steps, units, end_ms, close)
         out["equity_dd"] = round(float(np.max(np.maximum.accumulate(np.maximum(e, SIZE)) - e)), 6)
@@ -144,6 +151,8 @@ def main(platform: str = "gekko", about: str = "", timeframes: str = "15m,1h,4h,
     ap.add_argument("--time-limit", type=float, default=120.0)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--nets", choices=("written", "mended"), default="written")
     args = ap.parse_args()
     run_dir = Path(args.run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -190,7 +199,7 @@ def main(platform: str = "gekko", about: str = "", timeframes: str = "15m,1h,4h,
             modules[k] = str(run_dir / f"module_{i}.js")
             shutil.copyfile(p, modules[k])
     job = {"platform": platform, "file": str(local), "path": path, "name": name, "modules": modules, "toml": toml, "configFile": modules.pop(config) if config in modules else None, "charts": charts,
-           "seconds": args.time_limit, "config": {"tradingAdvisor": {"enabled": True, "method": name, "candleSize": 60, "historySize": 10}, "debug": True, "watch": {"asset": "BTC", "currency": "USD", "exchange": "simulated"}, "backtest": {}, "paperTrader": {}}}
+           "seconds": args.time_limit, "seed": args.seed, "nets": args.nets, "config": {"tradingAdvisor": {"enabled": True, "method": name, "candleSize": 60, "historySize": 10}, "debug": True, "watch": {"asset": "BTC", "currency": "USD", "exchange": "simulated"}, "backtest": {}, "paperTrader": {}}}
     host = call(job, run_dir, args.time_limit + 60, out)
     if any("indicator" in k.lower() for k in modules) and not any(r.get("advices") for r in host.get("results") or []):      # [PLATFORM-INDICATORS]
         other = call(job | {"standard": True}, run_dir, args.time_limit + 60, out)

@@ -19,13 +19,14 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 """The JavaScript side of the shims: the indicators of js/ta.js against the TA-Lib shim, the small packages, and Gekko methods
-whose trades can be told beforehand. Needs Node.js; without it the test says so and passes."""
+whose trades can be told beforehand, and the neural networks of js/nets.js. Needs Node.js; without it the test says so and passes."""
 import json
 import math
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -216,14 +217,101 @@ def methods(folder):
     check("a section by its name", r["status"] == "ok" and r["settingsFrom"] == "sample uo" and r["results"][0]["trades"] > 0, str(r)[:300])
 
 
+NETS = r"""
+const random = s => () => (s = (s * 48271) % 2147483647) / 2147483647, K = (seed, mended) => make(random(seed), mended), out = {};
+const net = (c, ...layers) => { const n = new c.Net(); n.makeLayers([{ type: 'input', out_sx: 1, out_sy: 1, out_depth: layers.shift() }, ...layers]); return n; };
+const fc = (n, activation) => ({ type: 'fc', num_neurons: n, activation }), end = n => ({ type: 'regression', num_neurons: n });
+const off = (w, d, loss) => { let worst = 0; for (let i = 0; i < w.length; i++) { const old = w[i], h = 1e-5; w[i] = old + h; const a = loss(); w[i] = old - h; const b = loss(); w[i] = old; worst = Math.max(worst, Math.abs(d[i] - (a - b) / (2 * h))); } return worst; };
+// slopes against difference quotients
+out.slopes = [];
+for (const act of ['tanh', 'sigmoid', 'relu', undefined]) for (const soft of [false, true]) {
+  const { convnetjs: c } = K(5), n = net(c, 3, fc(5, act), fc(4, act), soft ? { type: 'softmax', num_classes: 3 } : end(2)), x = new c.Vol([0.3, -0.7, 1.1]), y = soft ? 2 : [0.4, -0.2];
+  n.forward(x); n.backward(y);
+  const d = n.layers.map(l => [l.dw.slice(), l.db.slice()]), loss = () => { const p = n.forward(x).w; return soft ? -Math.log(p[2]) : ((p[0] - 0.4) ** 2 + (p[1] + 0.2) ** 2) / 2; };
+  n.layers.forEach((l, i) => out.slopes.push(off(l.w, d[i][0], loss), off(l.b, d[i][1], loss)));
+}
+{ const n = new (K(5).synaptic.Architect.LSTM)(2, 3, 1), loss = () => { n.clear(); let y; for (const x of [[0.2, -0.4], [0.9, 0.1], [-0.6, 0.5], [0.3, 0.3]]) y = n.activate(x); return (y[0] - 0.8) ** 2 / 2; };
+  loss(); n.layers[0].backward(n.layers[1].backward([n.y[0] - 0.8])); const d = n.layers.map(l => l.dw.slice());
+  n.layers.forEach((l, i) => out.slopes.push(off(l.w, d[i], loss))); }
+// tasks: exclusive or with every method, three classes, a number two steps ago
+const XOR = [[0, 0, 0], [0, 1, 1], [1, 0, 1], [1, 1, 0]];
+out.xor = [['sgd', 0.05], ['adagrad', 0.1], ['windowgrad', 0.01], ['adadelta', 1]].map(([method, learning_rate]) => { const { convnetjs: c } = K(5), n = net(c, 2, fc(8, 'tanh'), end(1)), t = new c.SGDTrainer(n, { method, learning_rate, momentum: 0.5 });
+  for (let k = 0; k < 2500; k++) for (const [a, b, y] of XOR) t.train(new c.Vol([a, b]), [y]); return Math.max(...XOR.map(([a, b, y]) => Math.abs(n.forward(new c.Vol([a, b])).w[0] - y))); });
+out.classes = [5, 6, 7].map(seed => { const { convnetjs: c } = K(seed), n = net(c, 2, fc(6, 'relu'), { type: 'softmax', num_classes: 3 }), t = new c.Trainer(n, { learning_rate: 0.01, momentum: 0.9, batch_size: 10 }), r = random(9), kind = (a, b) => a + b > 1.2 ? 2 : a > b ? 1 : 0;
+  for (let k = 0; k < 40000; k++) { const a = r(), b = r(); t.train(new c.Vol([a, b]), kind(a, b)); } let hit = 0; for (let k = 0; k < 2000; k++) { const a = r(), b = r(); n.forward(new c.Vol([a, b])); hit += n.getPrediction() === kind(a, b); } return hit / 2000; });
+{ const n = new (K(5).neataptic.architect.LSTM)(1, 6, 1), r = random(3); let a = 0, b = 0, miss = 0; for (let k = 0; k < 40000; k++) { const x = r() < 0.5 ? 0 : 1, y = n.activate([x]); if (k > 39000) miss += Math.abs(y[0] - a); n.propagate(0.1, [a]); a = b; b = x; } out.before = miss / 1000; }
+{ const { synaptic: s } = K(5), t = new s.Trainer(new s.Architect.Perceptron(2, 6, 1)).train(XOR.map(([a, b, y]) => ({ input: [a, b], output: [y] })), { rate: 0.5, iterations: 20000, error: 0.005 }); out.perceptron = t.error; }
+// what is not there: a target for one of five outputs, inputs for one of three; a layer of no neurons forecasts the mean of the targets
+out.absent = [false, true].map(mended => { const { convnetjs: c } = K(5, mended), n = net(c, 3, fc(4, 'sigmoid'), end(5)), t = new c.SGDTrainer(n, { batch_size: 1 }), before = n.forward(new c.Vol([1, 1, 1])).w[0]; t.train(new c.Vol([1, 1, 1]), [7]); const after = n.forward(new c.Vol([1, 1, 1])).w[0], few = K(5, mended).convnetjs, m = net(few, 3, end(1));
+  return [before, after, m.forward(new few.Vol([1])).w[0]].map(Number.isFinite); });
+{ const { convnetjs: c } = K(5), n = net(c, 1, fc(0, 'tanh'), end(1)), t = new c.SGDTrainer(n, { learning_rate: 0.01, momentum: 0.1 }); for (let k = 0; k < 4000; k++) t.train(new c.Vol([k]), [7]); out.none = n.forward(new c.Vol([5])).w[0]; }
+// stored and read back
+{ const k = K(5), n = net(k.convnetjs, 2, fc(3, 'relu'), end(1)), m = new k.convnetjs.Net(), x = new k.convnetjs.Vol([0.2, 0.9]); m.fromJSON(JSON.parse(JSON.stringify(n))); const l = new k.neataptic.architect.LSTM(2, 3, 2); l.nodes[l.nodes.length - 1].squash = k.neataptic.methods.activation.IDENTITY;
+  const q = k.neataptic.Network.fromJSON(JSON.parse(JSON.stringify(l))); out.stored = [m.forward(x).w[0] === n.forward(x).w[0], String(q.activate([0.1, 0.4])) === String(l.activate([0.1, 0.4])), l.layers[1].kinds]; }
+{ const { gauss: g } = K(5), v = new g.Collection(); for (const x of [5, 1, 4, 2, 3, 6, 10, 9, 8, 7]) v.push(x); v.push(0); v.shift(); out.gauss = [v.length, v.toVector().variance(), Array.from(v.toVector().density(50))]; }
+console.log(JSON.stringify(out));
+"""
+
+LEARNER = """
+var convnetjs = require('convnetjs'), z = require('zero-fill'), cores = require('os').cpus().length, fs = require('fs');
+var s = {};
+s.init = function () { this.name = 'net'; this.requiredHistory = 10; this.x = []; this.addIndicator('stoploss', 'StopLoss', { threshold: 5 }); this.net = new convnetjs.Net(); this.net.makeLayers([{ type: 'input', out_sx: 1, out_sy: 1, out_depth: 2 }, { type: 'fc', num_neurons: 4, activation: 'tanh' }, { type: 'regression', num_neurons: %d }]);
+  this.trainer = new convnetjs.SGDTrainer(this.net, { learning_rate: this.settings.learning_rate / 100, momentum: this.settings.momentum, l2_decay: this.settings.decay }); };
+s.update = function (c) { this.x.push(c.close / 100 - 1); var n = this.x.length; if (n > 3) this.trainer.train(new convnetjs.Vol([this.x[n - 3], this.x[n - 2]]), [(this.x[n - 1] - this.x[n - 2]) * 100]); };
+s.onTrade = function (e) { if (e.action === 'buy') this.indicators.stoploss.long(e.price); };
+s.check = function () { if (this.x.length < this.settings.price_buffer_len) return; var n = this.x.length, w = this.net.forward(new convnetjs.Vol([this.x[n - 2], this.x[n - 1]])).w[0]; if (w > 0) this.advice('long'); else if (w < 0) this.advice('short'); };
+module.exports = s;
+"""
+
+STORED = """
+var N = require('neataptic'), fs = require('fs'), s = {};
+s.init = function () { this.requiredHistory = 5; this.net = new N.architect.LSTM(1, 2, 1); };
+s.check = function (c) { this.net = N.Network.fromJSON(JSON.parse(fs.readFileSync('./OUT/net.json'))); var y = this.net.activate([c.close / 200]); if (!(y[0] > 0 && y[0] < 1)) throw new Error('no forecast'); this.net.train([{ input: [c.close / 200], output: [0.5] }], { iterations: 3, error: 0.0001, rate: 0.1, clear: true });
+  this.advice(c.close > c.open ? 'long' : 'short'); fs.writeFileSync('./OUT/net.json', JSON.stringify(this.net.toJSON())); };
+module.exports = s;
+"""
+
+
+def nets(folder):
+    got = node("const make = require(%s);" % json.dumps(str(JS / "nets.js")) + NETS, folder)
+    check("net slopes", len(got["slopes"]) == 50 and max(got["slopes"]) < 1e-7, str(max(got["slopes"])))
+    check("net exclusive or", max(got["xor"]) < 0.1, str(got["xor"]))
+    check("net three classes", min(got["classes"]) > 0.95, str(got["classes"]))
+    check("net memory", got["before"] < 0.1, str(got["before"]))
+    check("net perceptron", got["perceptron"] <= 0.005, str(got["perceptron"]))
+    check("net absent numbers", got["absent"] == [[True, False, False], [True, True, True]], str(got["absent"]))
+    check("net without neurons", abs(got["none"] - 7) < 1e-6, str(got["none"]))
+    check("net stored", got["stored"] == [True, True, ["sigmoid", "none"]], str(got["stored"]))
+    check("gauss", got["gauss"][0] == 10 and abs(got["gauss"][1] - 11) < 1e-9 and got["gauss"][2] == [2, 3, 4, 6, 7, 8], str(got["gauss"]))
+    trades, kinds = {}, (("neuralnet", 1, ()), ("neuralnet_again", 1, ()), ("neuralnet_seed", 1, ("--seed", "1")), ("neuralnet_five", 5, ()), ("neuralnet_mended", 5, ("--nets", "mended")))
+    with ThreadPoolExecutor(len(kinds)) as pool:
+        ran = list(pool.map(lambda k: run(folder, k[0], LEARNER % k[1], None, *k[2])[0], kinds))
+    for (name, _, _), r in zip(kinds, ran):
+        trades[name] = [t[:2] for t in r["results"][0]["trade_list"]] if r["status"] == "ok" else str(r)[:300]
+        check(f"{name} runs", r["status"] == "ok" and r["settingsFrom"] == "sample neuralnet" and r["settings"]["price_buffer_len"] == 100, str(r)[:300])
+    check("a net trades, the same way every time", len(trades["neuralnet"]) > 5 and trades["neuralnet"] == trades["neuralnet_again"])
+    check("another seed, other trades", trades["neuralnet"] != trades["neuralnet_seed"])
+    state = {k[0]: r["results"][0].get("nets") for k, r in zip(kinds, ran) if r["status"] == "ok"}
+    check("a net tells its state", state.get("neuralnet") == {"made": 1, "weights": 12, "lost": 0} and state.get("neuralnet_five") == {"made": 1, "weights": 28, "lost": 1} and state.get("neuralnet_mended", {}).get("lost") == 0, str(state))
+    check("four targets not given: no forecast", trades["neuralnet_five"] == [] and len(trades["neuralnet_mended"]) > 5, str(trades["neuralnet_five"])[:200])
+    r, m = run(folder, "stored", STORED)
+    check("a stored net before the first", r["status"] == "ok" and r["results"][0]["trades"] > 0, str(r)[:300])
+    r, m = run(folder, "hollow", "var z = require('zero-fill'); module.exports = { init() { z(3, 4); }, check() { this.advice('long'); } };")
+    check("a hollow module in use", r["status"] == "error" and r["error"]["type"] == "MissingModule", str(r)[:300])
+
+
 def main():
     if shutil.which("node") is None:
         print("Node.js is not installed: nothing tested")
         return
-    with tempfile.TemporaryDirectory() as folder:
-        indicators(folder)
-        packages(folder)
-        methods(folder)
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor() as pool:
+        parts = []
+        for part in (indicators, packages, methods, nets):
+            own = Path(folder) / part.__name__
+            own.mkdir()
+            parts.append(pool.submit(part, own))
+        for p in parts:
+            p.result()
     print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
     sys.exit(bool(FAILS))
 
