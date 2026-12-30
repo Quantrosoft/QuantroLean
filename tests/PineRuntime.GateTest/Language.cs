@@ -229,6 +229,14 @@ namespace QuantroLean.Tests.PineRuntimeGateTest
                 s = display.status_line
                 is('places', p + p == p and p - s == p and p + s - s == p and p - p == display.none and display.all + s == display.all)
                 """),
+            ("math.round() of constants rounds twice, that of a series once", """
+                o = z * 1.0
+                is('integers', math.round(3.4999999999999996) == 4 and math.round(-0.49999999999999994) == -1 and math.round(0.4999999999999994) == 0)
+                is('integers of a series', math.round(3.4999999999999996 + o) == 3 and math.round(0.49999999999999994 + o) == 0)
+                is('decimals', math.round(1.245, 1) == 1.3 and math.round(1.24499, 1) == 1.2 and math.round(0.145, 1) == 0.1 and math.round(-1.23495, 2) == -1.24)
+                is('decimals of a series', math.round(1.245 + o, 1) == 1.2 and math.round(1.23495 + o, 2) == 1.23)
+                is('more than 15', math.round(0.12345678901234568, 17) * 1e10 == 0.123456789012346 * 1e10)
+                """),
             ("a division by a zero with a sign", "x = (z - 6.0) % 3\nis('sign', 1 / x < -40 and na(1 / x) and nz(1 / x, -5) == -5)"),
             ("a variable is not a namespace", "i = array.from(1)\nx = ta.valuewhen(true, close, 0)\nis('ta', x == close)"),
         };

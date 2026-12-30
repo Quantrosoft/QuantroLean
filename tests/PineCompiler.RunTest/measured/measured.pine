@@ -95,7 +95,8 @@ check(math.round(2.5, -3) == 3 and math.round(-2.5) == -3, "ties go away from ze
 check(math.round(452523.49999999994) == 452523, "math.round(452523.49999999994) is 452523")
 check(math.round(1.005, 2) == 1.01, "math.round(1.005, 2) is 1.01")
 check(str.tostring(math.round(13.887175, 5)) == "13.88718", "math.round(13.887175, 5) rounds up")
-check(str.tostring(math.round(63.986275, 5)) == "63.98627", "math.round(63.986275, 5) rounds down")
+check(str.tostring(math.round(63.986275 + 0 * bar_index, 5)) == "63.98627", "math.round(63.986275, 5) of a series rounds down")
+check(str.tostring(math.round(63.986275, 5)) == "63.98628", "math.round(63.986275, 5) of constants rounds up")
 
 // Array indexes and searches (PyneCore lib/array.py): an na index reads na, sets nothing, removes nothing from a number
 // array and appends on insert; slice and fill take na bounds as the ends; searches compare with the tolerance.

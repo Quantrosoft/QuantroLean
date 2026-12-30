@@ -25,6 +25,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -324,6 +325,44 @@ namespace QuantroLean.Pine.Runtime
                 return math_round(number);
             double value = RoundFraction(magnitude, 1.0 / Math.Pow(10.0, -Math.Min(precision, 16)));
             return negative ? 0.0 - value : value;
+        }
+
+        /// <summary>math.round() of constants, which TradingView's compiler computes, as PyneSys measured it (PyneCore
+        /// t30_lowering test_134, probes roundconst to roundconst9): the number is rounded to 15 decimals first, ties away
+        /// from zero, and then to an integer (3.4999999999999996 is 4, a series gives 3); with a precision above 0 the number of
+        /// 15 decimals times 10^precision is rounded to that many decimals and then to an integer (1.245 at 1 is 1.3, a
+        /// series gives 1.2); from 15 up it is the number of 15 decimals (measured at 17 and 100). A fractional precision is
+        /// refused as for a series: the compiler's own pow is not reproduced at 3.5.</summary>
+        public static double math_round_const(double number, double precision = 0)
+        {
+            if (double.IsNaN(precision))
+                throw new PineNotSupportedException("math.round() with an na precision (not measured on TradingView)");
+            if (precision > 0 && precision < 15 && precision != Math.Floor(precision))
+                throw new PineNotSupportedException("math.round() with a fractional precision (TradingView's compiler pow is not reproduced)");
+            if (!double.IsFinite(number))
+                return double.NaN;
+            double value = Decimals(number, 15);
+            if (precision <= 0)
+                return math_round(value);
+            if (precision >= 15)
+                return value;
+            double scale = Math.Pow(10.0, precision);
+            return math_round(Decimals(value * scale, (int)precision)) / scale;
+        }
+
+        /// <summary>The double next to the number's exact value rounded to so many decimals, ties away from zero.</summary>
+        private static double Decimals(double number, int decimals)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(Math.Abs(number));
+            int exponent = (int)(bits >> 52);
+            var mantissa = new BigInteger(exponent == 0 ? bits : bits & 0xFFFFFFFFFFFFFL | 0x10000000000000L);
+            int shift = 1075 - Math.Max(exponent, 1);
+            if (shift <= 0)
+                return number;
+            // mantissa / 2^shift * 10^decimals + 1/2, cut to an integer
+            var units = (mantissa * BigInteger.Pow(10, decimals) + (BigInteger.One << (shift - 1))) >> shift;
+            double value = double.Parse(units.ToString(CultureInfo.InvariantCulture) + "E-" + decimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            return number < 0 ? 0.0 - value : value;
         }
 
         private static double RoundFraction(double magnitude, double scale)

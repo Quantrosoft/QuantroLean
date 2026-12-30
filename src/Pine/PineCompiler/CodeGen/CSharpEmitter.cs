@@ -1793,9 +1793,9 @@ namespace QuantroLean.Pine.CodeGen
 
             var result = type.Kind == TypeKind.Void ? PineType.Void : type;
             // color.new and color.rgb of constants cut their arguments otherwise than those of a series (Library/Core.cs),
-            // and colors compare by where they come from (PineColor.NaCast).
+            // and colors compare by where they come from (PineColor.NaCast). math.round() of constants rounds twice.
             bool makesColor = name is "color_new" or "color_rgb", statement = true;
-            if (makesColor && args.All(a => b.Table[a.Value]?.Qualifier == Qualifier.Const))
+            if ((makesColor || name == "math_round") && args.All(a => b.Table[a.Value]?.Qualifier == Qualifier.Const))
                 name += "_const";
             // ta.linreg keeps its window otherwise when the length is a series, whatever its values (Library/Ta.cs).
             if (name == "ta_linreg" && assigned[1] is { } length && b.Table[length[0].Value]?.Qualifier == Qualifier.Series)
