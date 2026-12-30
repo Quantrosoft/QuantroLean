@@ -466,6 +466,15 @@ namespace QuantroLean.Pine.Runtime
                 o.Qty = LotFloor(Settings.DefaultQtyValue);
                 return o;
             }
+            if (Settings.DefaultQtyType == "percent_of_equity" && Equity * Settings.DefaultQtyValue < 0)
+            {
+                // A market order stops the script here (MoneyQty). Not measured: when a stop or limit order does, and whether an
+                // entry does that the pyramiding limit drops.
+                if (!double.IsNaN(o.Stop) || !double.IsNaN(o.Limit))
+                    throw new PineNotSupportedException("a stop or limit order sized as a percent of a negative equity (not measured)");
+                if (o.Kind == OrderKind.Entry && PositionSize * o.Direction > 0 && PyramidCountForEntry() >= Settings.Pyramiding)
+                    throw new PineNotSupportedException("an entry sized as a percent of a negative equity that the pyramiding limit drops (not measured)");
+            }
             double price = PlacementClose;
             if (!double.IsNaN(o.Stop))
                 price = o.Direction > 0 ? Math.Max(o.Stop, price) : Math.Min(o.Stop, price);

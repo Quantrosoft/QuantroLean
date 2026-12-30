@@ -80,7 +80,8 @@ namespace QuantroLean.Pine.Runtime
     {
         public double X1, Y1, X2, Y2;
         public string Xloc = "bar_index";
-        public string Extend = "none";
+        /// <summary>"n", "r", "l" or "b" (extend.none, right, left, both).</summary>
+        public string Extend = "n";
     }
 
     public sealed class PineLabel : PineDrawing

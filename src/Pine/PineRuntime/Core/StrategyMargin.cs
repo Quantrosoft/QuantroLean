@@ -78,16 +78,32 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>The whole lots a budget (<see cref="BudgetMoney"/>) buys at a unit cost (<see cref="UnitCost"/>).
-        /// No account size changes the rule.</summary>
+        /// No account size changes the rule. A part of a negative equity stops the script: a default-sized strategy.entry()
+        /// or strategy.order() as well as strategy.default_entry_qty(); at no price, a price of 0 and 0 % it is nothing
+        /// (measured on TradingView, helenananaa/pine-compat-runtime, MIT, docs/evidence, "equity" 30, v4 to v6).</summary>
         private double MoneyQty(double money, double unit)
         {
+            if (money < 0 && unit > 0 && Settings.DefaultQtyType == "percent_of_equity")
+                throw new PineRuntimeException("equity is less than 0");
             double qty = money / unit;
             return qty > 0 && !double.IsInfinity(qty) ? LotFloor(qty) : 0;
         }
 
-        /// <summary>The quantity of a default-sized entry filling at the price now (strategy.default_entry_qty).</summary>
-        public double DefaultQty(double price) => Settings.DefaultQtyType is "cash" or "percent_of_equity"
-            ? MoneyQty(BudgetMoney(), UnitCost(price)) : LotFloor(Settings.DefaultQtyValue);
+        /// <summary>The quantity of a default-sized entry filling at the price now (strategy.default_entry_qty). It is negative
+        /// at a negative price (measured, the same source, "fill price" 30: 25 at -100 give -0.25); how one is cut to whole lots
+        /// is not measured.</summary>
+        public double DefaultQty(double price)
+        {
+            if (Settings.DefaultQtyType is not ("cash" or "percent_of_equity"))
+                return LotFloor(Settings.DefaultQtyValue);
+            double money = BudgetMoney(), unit = UnitCost(price);
+            if (!(money > 0 && unit < 0))
+                return MoneyQty(money, unit);
+            double qty = money / -unit;
+            if (Math.Abs(LotFloor(qty) - qty) > 1e-12 * qty)
+                throw new PineNotSupportedException("strategy.default_entry_qty() at a negative price that buys no whole number of lots (not measured)");
+            return -LotFloor(qty);
+        }
 
         /// <summary>A positive amount rounded half up to ten significant digits of its shortest decimal.</summary>
         internal static double Sig10(double money) => money > 0 ? Cash.Round10(money) : money;

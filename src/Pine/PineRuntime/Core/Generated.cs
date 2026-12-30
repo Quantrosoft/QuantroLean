@@ -47,10 +47,13 @@ namespace QuantroLean.Pine.Runtime
         /// <summary>The object of a field access (`obj.field`, read or assigned). A field of an na object stops the
         /// script, as PyneSys measured on TradingView (PyneCore types/na.py: "A field of an na object stops the script
         /// (measured on TradingView: the read, a method reading it, na(t.v) and a nested field alike)"; its code R0043
-        /// covers a written field too). TradingView's wording of the error is not known.</summary>
+        /// covers a written field too). The text is the one TradingView shows for a field of an na chart.point (measured,
+        /// helenananaa/pine-compat-runtime, "point" 41).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static T Obj<T>(T? obj) where T : class =>
-            obj ?? throw new PineRuntimeException("A field of an na object was read or written.");
+        public static T Obj<T>(T? obj, string field) where T : class => obj ?? throw Undefined(field);
+
+        internal static PineRuntimeException Undefined(string field) =>
+            new PineRuntimeException($"Cannot access the '{field}' field of an undefined object. The object is 'na'.");
 
         /// <summary>The object of `copy()`: copying an na object stops the script (PyneCore code R0044, "An `na`
         /// object cannot be copied": a copy reads every field, see <see cref="Obj{T}"/>).</summary>

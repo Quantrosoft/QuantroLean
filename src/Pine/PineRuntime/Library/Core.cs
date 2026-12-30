@@ -79,7 +79,13 @@ namespace QuantroLean.Pine.Runtime
         public static double Num(bool b) => b ? 1 : 0;
         public static double Num(PineBool b) => b.IsNa ? double.NaN : b ? 1 : 0;
 
-        public static string Concat(string? a, string? b) => (a ?? "") + (b ?? "");
+        public static string Concat(string? a, string? b)
+        {
+            a ??= "";
+            b ??= "";
+            PineLimits.Characters((double)a.Length + b.Length, "A text put together with '+'");
+            return a + b;
+        }
 
         /// <summary>Equality of two values of a reference type (user objects compare by reference).</summary>
         public static bool Same(object? a, object? b) => a is null || b is null ? a is null && b is null : a.Equals(b);
@@ -555,10 +561,18 @@ namespace QuantroLean.Pine.Runtime
             replacement ??= "";
             if (string.IsNullOrEmpty(target))
             {
+                PineLimits.Characters(source.Length + (source.Length + 1.0) * replacement.Length, "The result of str.replace_all()");
                 var sb = new StringBuilder(replacement);
                 foreach (char ch in source)
                     sb.Append(ch).Append(replacement);
                 return sb.ToString();
+            }
+            if (replacement.Length > target.Length)
+            {
+                double count = 0;
+                for (int i = source.IndexOf(target, StringComparison.Ordinal); i >= 0; i = source.IndexOf(target, i + target.Length, StringComparison.Ordinal))
+                    count++;
+                PineLimits.Characters(source.Length + count * (replacement.Length - target.Length), "The result of str.replace_all()");
             }
             return source.Replace(target, replacement, StringComparison.Ordinal);
         }
@@ -588,7 +602,7 @@ namespace QuantroLean.Pine.Runtime
                         return source;
                 }
             }
-            return source.Substring(0, index) + replacement + source.Substring(index + target.Length);
+            return PineLimits.Text(source.Substring(0, index) + replacement + source.Substring(index + target.Length), "The result of str.replace()");
         }
 
         /// <summary>str.repeat(): an na source or count, and a count of zero or less, give the na string ""; an na
@@ -600,6 +614,7 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineRuntimeException($"Invalid value of the 'repeat' parameter '{((int)repeat).ToString(CultureInfo.InvariantCulture)}' in the 'str.repeat' function. It must be >= 0.");
             if (source is null || double.IsNaN(repeat) || repeat < 1)
                 return "";
+            PineLimits.Characters(source.Length * Math.Truncate(repeat) + (separator ?? "").Length * (Math.Truncate(repeat) - 1), "The result of str.repeat()");
             return string.Join(separator ?? "", Enumerable.Repeat(source, (int)repeat));
         }
 
@@ -1028,6 +1043,9 @@ namespace QuantroLean.Pine.Runtime
         {
             if (C.IsSecurity)
                 return;
+            // Measured on TradingView, helenananaa/pine-compat-runtime (MIT, docs/evidence, "alert" 39), v5 and v6.
+            if (freq is not ("all" or "once_per_bar" or "once_per_bar_close"))
+                throw new PineRuntimeException($"Invalid value of the 'freq' argument ('{freq}') in the 'alert' function.");
             // TradingView fires no alert on a historical bar, so this list is the run's own record of the calls; a call
             // in an execution calc_on_order_fills repeats after a fill (PineRunner.Execute) is kept and marked as such.
             C.Out.Alerts.Add(C.Stamp() + (C.InOrderFillPass ? " (execution after an order fill) " : " ") + message);

@@ -795,7 +795,7 @@ namespace QuantroLean.Pine.CodeGen
                 case MemberAccessExpression m when b.Table[m]?.Target is UserField field:
                 {
                     var obj = EmitExpr(m.Target, b);
-                    string access = $"G.Obj({obj.Text}).@{field.Name}";
+                    string access = $"G.Obj({obj.Text}, {Str(field.Name)}).@{field.Name}";
                     var value = op is CompoundOperator o
                         ? Compound(o, new Code(access, field.Type), valueExpression, field.Type, Qualifier.Series, VersionOf(target), b)
                         : EmitExpr(valueExpression, b);
@@ -807,11 +807,17 @@ namespace QuantroLean.Pine.CodeGen
                 {
                     var fieldType = m.Member == "price" ? PineType.Float : PineType.Int;
                     var obj = EmitExpr(m.Target, b);
-                    string access = $"G.Obj({obj.Text}).{m.Member}";
+                    string access = $"G.Obj({obj.Text}, {Str(m.Member)}).{m.Member}";
                     var value = op is CompoundOperator o
                         ? Compound(o, new Code(access, fieldType), valueExpression, fieldType, Qualifier.Series, VersionOf(target), b)
                         : EmitExpr(valueExpression, b);
-                    b.W.Line($"{access} = {Conv(value, fieldType)};");
+                    // A value written to a field of an undefined point is lost, and the script runs on (measured on TradingView,
+                    // helenananaa/pine-compat-runtime, "point" 41, v5 and v6).
+                    string point = Temp(), written = Temp();
+                    b.W.Line($"var {point} = {obj.Text};");
+                    b.W.Line($"var {written} = {Conv(value, fieldType)};");
+                    b.W.Line($"if ({point} is not null)");
+                    b.W.Line($"    {point}.{m.Member} = {written};");
                     return new Code(access, fieldType);
                 }
                 case TupleExpression t when op is null:
@@ -1280,9 +1286,19 @@ namespace QuantroLean.Pine.CodeGen
             bool constant = BuiltinCatalog.Default.TryGetVariable(path, out var declared) && declared.Qualifier == Qualifier.Const;
             if (constant && (type.Kind == TypeKind.Named && CsType(type) == "string" || type.Kind == TypeKind.String && path.Contains('.'))
                 && !path.StartsWith("runtime.calculation.mode.", StringComparison.Ordinal))
-                return new Code(Str(path.Substring(path.LastIndexOf('.') + 1)), type);
+                return new Code(Str(ConstantText(path)), type);
             Unsupported(node, $"the built-in variable '{path}' is not implemented");
             return new Code("default", type);
+        }
+
+        /// <summary>The value of a named constant. extend.* are "n", "r", "l" and "b" (v4 to v6) and alert.freq_* the name without
+        /// its "freq_" (measured on TradingView, helenananaa/pine-compat-runtime, MIT, docs/evidence, "extend" 40 and "alert
+        /// frequency" 39).</summary>
+        private static string ConstantText(string path)
+        {
+            string name = path.Substring(path.LastIndexOf('.') + 1);
+            return path.StartsWith("extend.", StringComparison.Ordinal) ? name.Substring(0, 1)
+                : path.StartsWith("alert.freq_", StringComparison.Ordinal) ? name.Substring("freq_".Length) : name;
         }
 
         private Code Member(MemberAccessExpression m, ExpressionInfo? info, Body b)
@@ -1295,11 +1311,11 @@ namespace QuantroLean.Pine.CodeGen
                 case EnumType enumType:
                     return new Code($"{EnumClass(enumType)}.@{m.Member}", type);
                 case UserField field:
-                    return new Code($"G.Obj({EmitExpr(m.Target, b).Text}).@{field.Name}", field.Type);
+                    return new Code($"G.Obj({EmitExpr(m.Target, b).Text}, {Str(field.Name)}).@{field.Name}", field.Type);
             }
             var target = b.Table[m.Target];
             if (target?.Type is { Kind: TypeKind.Named, Name: "chart.point" })
-                return new Code($"G.Obj({EmitExpr(m.Target, b).Text}).{m.Member}", type);
+                return new Code($"G.Obj({EmitExpr(m.Target, b).Text}, {Str(m.Member)}).{m.Member}", type);
             Unsupported(m, $"the member '{m.Member}' (an imported library or a value of unknown type)");
             return new Code("default", type);
         }
@@ -1836,7 +1852,21 @@ namespace QuantroLean.Pine.CodeGen
             var variadic = new List<string>();
             var request = new List<string>();
             bool formats = f.Name is "str.format" or "log.info" or "log.warning" or "log.error";
-            for (int i = 0; i < parameters.Count; i++)
+            // The arguments are evaluated in the order they are written here. Up to v4 `when`, which the catalog appends, comes
+            // where the signature of that time has it.
+            var order = Enumerable.Range(0, parameters.Count).ToList();
+            if (_script.Syntax.UpgradedFrom is not null && order.FindIndex(i => parameters[i].Name == "when") is >= 0 and var whenAt
+                && order.FindIndex(i => LegacyUpgrader.AfterWhen(f.Name).Contains(parameters[i].Name)) is >= 0 and var after && after < whenAt)
+            {
+                order.RemoveAt(whenAt);
+                order.Insert(after, whenAt);
+            }
+            // array.new(initial_value = x) and matrix.new(initial_value = x): the sizes are 0 (reference).
+            if (name is "array_new" or "matrix_new" && assigned[^1] is not null)
+                for (int i = 0; i < parameters.Count - 1; i++)
+                    if (assigned[i] is null)
+                        parts.Add($"@{parameters[i].Name}: 0");
+            foreach (int i in order)
             {
                 if (sortField is not null && parameters[i].Name == "sort_field")
                     parts.Add($"@sort_field: x => x.@{sortField.Name}");

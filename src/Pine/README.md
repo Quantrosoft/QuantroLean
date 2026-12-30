@@ -174,6 +174,10 @@ Rules the corpora forced, each with its evidence in the code comment:
   same name without hiding it. `cond ? floats : ints` is a collection of floats, `cond ? ints : floats` an error. Both, and
   what `na` does in objects, maps and text, as PyneSys measured on TradingView; `tests/PineRuntime.GateTest/Language.cs`
   checks them.
+- The arguments of a built-in are evaluated in the order of its parameters, however the call names them, in v1 to v4 in the
+  order of the signature of that time (measured there for `strategy.close_all()` of v4). An argument by position after one by name does not compile. Texts in the place of
+  `extend.*` and `alert.freq_*`, undefined points and default sizes of a negative equity stop the script with TradingView's
+  messages, as measured there (`tests/PineRuntime.GateTest/Arguments.cs`).
 - A reassignment raises a variable's qualifier to that of the value and of the conditions it depends on (enclosing
   `if`, `switch` and loop heads) from that point on; a `var` / `varip` variable from its declaration on, a variable
   reassigned in a loop from the start of the loop body. The script is bound again until no qualifier rises.

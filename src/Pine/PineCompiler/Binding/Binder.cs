@@ -1212,6 +1212,9 @@ namespace QuantroLean.Pine.Binding
 
         private ExpressionInfo BindCall(CallExpression c)
         {
+            // The upgraded calls of older scripts were checked as written (LegacyUpgrader).
+            if (_version >= 5 && c.Misplaced is { } misplaced)
+                Error(misplaced, CallExpression.MisplacedMessage);
             var typeArguments = c.TypeArguments.Select(ResolveType).ToList();
             var args = c.Arguments.Select(a => new BoundArgument(a.Name, BindExpression(a.Value), a)).ToList();
             switch (c.Callee)
@@ -1439,7 +1442,9 @@ namespace QuantroLean.Pine.Binding
                 (assigned[index] ??= new List<BoundArgument>()).Add(arg);
             }
             for (int i = 0; i < parameters.Count; i++)
-                if (assigned[i] is null && !parameters[i].Optional && !parameters[i].Variadic)
+                // A function of variadic parameters alone takes one at least: array.from() stops with "Wrong number of args: 0"
+                // (measured, Tealstreet tealscript-oracle v5).
+                if (assigned[i] is null && !parameters[i].Optional && (!parameters[i].Variadic || i == 0))
                 {
                     reason = $"the argument '{parameters[i].Name}' is missing";
                     return null;

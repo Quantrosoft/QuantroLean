@@ -182,6 +182,12 @@ namespace QuantroLean.Pine.Binding
             ["strategy.cancel_all"] = new[] { "when" },
         };
 
+        /// <summary>The parameters that follow `when` in the signature a function had up to v4: TradingView evaluates the
+        /// arguments in the order of that signature, however the call names them (measured, helenananaa/pine-compat-runtime,
+        /// MIT, docs/evidence, "close all" 29: strategy.close_all(alert_message=, comment=, when=)).</summary>
+        internal static IEnumerable<string> AfterWhen(string function) =>
+            s_v4Orders.TryGetValue(function, out var names) ? names.SkipWhile(n => n != "when").Skip(1) : Array.Empty<string>();
+
         // Renamed parameters, by the v4 function name (migration guide to v5, "Renamed functions and parameters").
         private static readonly Dictionary<string, Dictionary<string, string>> s_parameters = BuildParameters();
 
@@ -616,7 +622,13 @@ namespace QuantroLean.Pine.Binding
                 // v4: strategy.long and strategy.short are bools (migration guide to v5: `strategy.close("Short",
                 // strategy.long)` passes true to `when`); as a direction see Direction().
                 if (m.Target is NameExpression { Name: "strategy" } && m.Member is "long" or "short")
+                {
+                    // In v1 to v3 neither is a bool: both count as true and equal neither true nor false (measured on TradingView,
+                    // helenananaa/pine-compat-runtime, MIT, docs/evidence, "legacy direction" 28).
+                    if (_version <= 3)
+                        Unsupported(m, $"strategy.{m.Member} other than as the direction of an order");
                     return Bool(m.Member == "long", m);
+                }
                 if (m.Target is NameExpression { Name: "input" })
                 {
                     // Their v4 values are not documented (migration guide to v5, "Undeclared identifier
@@ -642,6 +654,15 @@ namespace QuantroLean.Pine.Binding
 
             private Expression Call(CallExpression c)
             {
+                if (c.Misplaced is { } misplaced)
+                    _diagnostics.Add(new PineDiagnostic
+                    {
+                        File = _script.FileName,
+                        Line = misplaced.Line,
+                        Column = misplaced.Column,
+                        Severity = DiagnosticSeverity.Error,
+                        Message = CallExpression.MisplacedMessage,
+                    });
                 string? name = CalleeName(c.Callee);
                 if (name is null)
                     return Generic(c, Expr(c.Callee), Args(c));
@@ -759,6 +780,8 @@ namespace QuantroLean.Pine.Binding
                     return Dotted("strategy." + ((MemberAccessExpression)value).Member, value);
                 if (value is LiteralExpression { Kind: LiteralKind.Bool } literal)
                     return Dotted(literal.Text == "true" ? "strategy.long" : "strategy.short", value);
+                if (value is ConditionalExpression choice)
+                    return At(new ConditionalExpression { Condition = Expr(choice.Condition), WhenTrue = Direction(choice.WhenTrue), WhenFalse = Direction(choice.WhenFalse) }, value);
                 return At(new ConditionalExpression
                 {
                     Condition = Expr(value), WhenTrue = Dotted("strategy.long", value), WhenFalse = Dotted("strategy.short", value),

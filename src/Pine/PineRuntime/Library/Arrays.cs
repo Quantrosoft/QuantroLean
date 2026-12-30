@@ -722,8 +722,12 @@ namespace QuantroLean.Pine.Runtime
         public static bool array_some(PineArray<PineBool> id) => Need(id, "array.some").Items.Any(x => x);
         public static bool array_every(PineArray<PineBool> id) => Need(id, "array.every").Items.Count > 0 && id.Items.All(x => x);
 
-        public static string array_join<T>(PineArray<T> id, string separator = ",") =>
-            string.Join(separator, Need(id, "array.join").Items.Select(x => x is double d ? FormatNumber(d, null) : FormatElement(x)));
+        public static string array_join<T>(PineArray<T> id, string separator = ",")
+        {
+            var texts = Need(id, "array.join").Items.Select(x => x is double d ? FormatNumber(d, null) : FormatElement(x)).ToList();
+            PineLimits.Characters(texts.Sum(x => (double)(x?.Length ?? 0)) + (texts.Count - 1.0) * (separator?.Length ?? 0), "The result of array.join()");
+            return string.Join(separator, texts);
+        }
 
         // ---- map ----
 
@@ -814,7 +818,9 @@ namespace QuantroLean.Pine.Runtime
                 id[row, column] = value;
         }
         public static double matrix_rows<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count;
-        public static double matrix_columns<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count == 0 ? 0 : id.Columns;
+        /// <summary>A matrix without rows has the columns it was made with (measured on TradingView,
+        /// helenananaa/pine-compat-runtime, MIT, docs/evidence, "matrix" 46: matrix.new(0, 3), v5 and v6).</summary>
+        public static double matrix_columns<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Columns;
         public static double matrix_elements_count<T>(PineMatrix<T> id) => id is null ? double.NaN : id.Rows.Count * id.Columns;
         public static PineMatrix<T> matrix_copy<T>(PineMatrix<T> id) => NeedM(id, "matrix.copy").Copy();
 
@@ -850,6 +856,8 @@ namespace QuantroLean.Pine.Runtime
                 id.Rows.Insert(r, Enumerable.Repeat(Na<T>.Value, id.Columns).ToList());
                 return;
             }
+            if (id.Rows.Count == 0 && id.Columns != 0 && id.Columns != array_id.Count)
+                throw new PineNotSupportedException($"matrix.add_row() of {array_id.Count} values to a matrix without rows that was made with {id.Columns} columns (not measured on TradingView)");
             if (id.Rows.Count == 0)
                 id.Columns = array_id.Count;
             if (array_id.Count != id.Columns)

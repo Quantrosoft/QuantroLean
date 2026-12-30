@@ -37,6 +37,25 @@ namespace QuantroLean.Pine.Runtime
     {
         public const int MaxCollectionElements = 100_000;
 
+        /// <summary>The longest text: "strings can contain up to 40,960 encoded characters" (user manual v6, Release notes and
+        /// Concepts / Strings, read 30.12.2026). A longer one stops the script; TradingView's message is not recorded, so the
+        /// text is this engine's.</summary>
+        public const int MaxStringLength = 40_960;
+
+        /// <summary>Stops the script when a text would have more characters than the limit.</summary>
+        internal static void Characters(double count, string what)
+        {
+            if (count > MaxStringLength)
+                throw new PineRuntimeException($"{what} would have {count.ToString("0", System.Globalization.CultureInfo.InvariantCulture)} characters; a string can have at most {MaxStringLength}.");
+        }
+
+        /// <summary>The text, when it is within the limit.</summary>
+        internal static string Text(string text, string what)
+        {
+            Characters(text.Length, what);
+            return text;
+        }
+
         /// <summary>Stops the script when a collection would hold more elements than the limit.</summary>
         internal static void Elements(long count, string what)
         {

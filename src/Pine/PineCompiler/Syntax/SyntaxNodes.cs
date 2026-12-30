@@ -22,6 +22,7 @@ SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace QuantroLean.Pine.Syntax
 {
@@ -271,6 +272,12 @@ namespace QuantroLean.Pine.Syntax
         public required Expression Callee { get; init; }
         public List<TypeReference> TypeArguments { get; init; } = new List<TypeReference>();
         public List<Argument> Arguments { get; } = new List<Argument>();
+
+        /// <summary>The first positional argument after a named one, or null. User manual, "Built-ins": the order of arguments is
+        /// free "only if you use [keyword arguments] for all your arguments", only the first ones can be positional.</summary>
+        public Argument? Misplaced => Arguments.SkipWhile(a => a.Name is null).FirstOrDefault(a => a.Name is null);
+
+        internal const string MisplacedMessage = "a positional argument after a named one";
     }
 
     /// <summary>`[a, b]`: a tuple in a return position, a tuple declaration's right side, or an argument.</summary>

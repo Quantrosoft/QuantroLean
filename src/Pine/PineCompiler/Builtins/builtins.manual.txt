@@ -276,6 +276,8 @@ param@6 input.float.active: input bool
 param@6 input.int.active: input bool
 param@6 input.price.active: input bool
 param@6 input.session.active: input bool
+# reference: defval takes an int or a float of any qualifier (the page shows the names of the sources instead of a type)
+retype input.source.defval: series float
 param@6 input.source.active: input bool
 param@6 input.source.confirm: const bool
 param@6 input.string.active: input bool
