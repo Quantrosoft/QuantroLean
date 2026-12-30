@@ -159,48 +159,61 @@ namespace QuantroLean.Pine.Runtime
             string style = "line", bool trackprice = false, double histbase = 0, double offset = 0, bool join = false, bool editable = true,
             double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN,
             string linestyle = "linestyle_solid") =>
-            C.Out.Plot("plot", title, series, C.Bar);
+            C.Out.Plot("plot", title, series, C.Bar, offset);
 
         public static PinePlot plot(PineContext C, bool series, string title = null!, PineColor color = default, double linewidth = 1,
             string style = "line", bool trackprice = false, double histbase = 0, double offset = 0, bool join = false, bool editable = true,
             double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN,
             string linestyle = "linestyle_solid") =>
-            C.Out.Plot("plot", title, series ? 1 : 0, C.Bar);
+            C.Out.Plot("plot", title, series ? 1 : 0, C.Bar, offset);
 
+        // A shape or character is drawn where its series is true or a number other than 0; the recorded value is the
+        // series itself, 1 or 0 for a bool, as TradingView exports it (measured, tealscript-oracle, plotshape-zero-offset).
         public static void plotshape(PineContext C, bool series, string title = null!, string style = "xcross", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
             double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
-            C.Out.Plot("plotshape", title, series ? 1 : double.NaN, C.Bar);
+            C.Out.Plot("plotshape", title, series ? 1 : 0, C.Bar, offset);
 
         public static void plotshape(PineContext C, double series, string title = null!, string style = "xcross", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
             double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
-            C.Out.Plot("plotshape", title, series != 0 && !double.IsNaN(series) ? series : double.NaN, C.Bar);
+            C.Out.Plot("plotshape", title, series, C.Bar, offset);
 
         public static void plotchar(PineContext C, bool series, string title = null!, string @char = "★", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
             double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
-            C.Out.Plot("plotchar", title, series ? 1 : double.NaN, C.Bar);
+            C.Out.Plot("plotchar", title, series ? 1 : 0, C.Bar, offset);
 
         public static void plotchar(PineContext C, double series, string title = null!, string @char = "★", string location = "abovebar",
             PineColor color = default, double offset = 0, string text = "", PineColor textcolor = default, bool editable = true, string size = "auto",
             double show_last = double.NaN, double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
-            C.Out.Plot("plotchar", title, series != 0 && !double.IsNaN(series) ? series : double.NaN, C.Bar);
+            C.Out.Plot("plotchar", title, series, C.Bar, offset);
 
         public static void plotarrow(PineContext C, double series, string title = null!, PineColor colorup = default, PineColor colordown = default,
             double offset = 0, double minheight = 5, double maxheight = 100, bool editable = true, double show_last = double.NaN, double display = 31,
             string format = null!, double precision = double.NaN, bool force_overlay = false, double transp = double.NaN) =>
-            C.Out.Plot("plotarrow", title, series, C.Bar);
+            C.Out.Plot("plotarrow", title, series, C.Bar, offset);
 
         public static void plotcandle(PineContext C, double open, double high, double low, double close, string title = null!,
             PineColor color = default, PineColor wickcolor = default, bool editable = true, double show_last = double.NaN, PineColor bordercolor = default,
             double display = 31, string format = null!, double precision = double.NaN, bool force_overlay = false) =>
-            C.Out.Plot("plotcandle", title, close, C.Bar);
+            Bars(C, "plotcandle", title, open, high, low, close);
+
+        // plotcandle and plotbar are four plots, their arguments as given (high is not raised to the open); the titles
+        // are TradingView's column headings of the export, the second one without its closing parenthesis (measured,
+        // tealscript-oracle, coverage-plot-1).
+        static void Bars(PineContext C, string kind, string title, double open, double high, double low, double close)
+        {
+            C.Out.Plot(kind, title + " (Open)", open, C.Bar);
+            C.Out.Plot(kind, title + " (High", high, C.Bar);
+            C.Out.Plot(kind, title + " (Low)", low, C.Bar);
+            C.Out.Plot(kind, title + " (Close)", close, C.Bar);
+        }
 
         public static void plotbar(PineContext C, double open, double high, double low, double close, string title = null!,
             PineColor color = default, bool editable = true, double show_last = double.NaN, double display = 31, string format = null!,
             double precision = double.NaN, bool force_overlay = false) =>
-            C.Out.Plot("plotbar", title, close, C.Bar);
+            Bars(C, "plotbar", title, open, high, low, close);
 
         // hline is constant; its handle only serves fill(). It is its own type because the reference has separate
         // fill overloads for two plots (plot1, plot2) and two levels (hline1, hline2).

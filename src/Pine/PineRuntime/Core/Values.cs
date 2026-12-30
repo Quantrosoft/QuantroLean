@@ -65,24 +65,74 @@ namespace QuantroLean.Pine.Runtime
         public object? Or(string defaultSize) => _given ? _value : defaultSize;
     }
 
-    /// <summary>A Pine color: red, green, blue 0-255 and transparency 0-100; the default value is na.</summary>
+    /// <summary>A Pine color: four bytes, red, green, blue and the opacity (255 = opaque); the default value is na.
+    /// TradingView keeps the transparency as that byte: color.t() gives it back as a whole number, and
+    /// `color.rgb(33, 66, 99, 12.5) == #214263DF` (measured, Tealstreet/tealscript-oracle, v6). The channels of an na
+    /// color read 0, 0, 0 and the transparency 100 (measured there).</summary>
     public readonly struct PineColor : IEquatable<PineColor>
     {
-        private readonly bool _valid;
-        public readonly double R, G, B, T;
-
-        public PineColor(double r, double g, double b, double t)
+        private enum Kind : byte
         {
-            R = Clamp(r, 255);
-            G = Clamp(g, 255);
-            B = Clamp(b, 255);
-            T = Clamp(t, 100);
-            _valid = !(double.IsNaN(r) || double.IsNaN(g) || double.IsNaN(b));
+            Na,
+            /// <summary>`color(na)` in v6: na like the others, but equal to another `color(na)`.</summary>
+            NaCast,
+            Color,
+            /// <summary>What color.new() returns up to v5 (see <see cref="Made"/>).</summary>
+            Made,
+            /// <summary>What color.rgb() returns up to v5.</summary>
+            MadeRgb,
         }
 
-        private static double Clamp(double v, double max) => double.IsNaN(v) ? 0 : v < 0 ? 0 : v > max ? max : v;
+        private readonly Kind _kind;
+        private readonly byte _r, _g, _b, _a;
 
-        public bool IsNa => !_valid;
+        public double R => _r;
+        public double G => _g;
+        public double B => _b;
+        /// <summary>The opacity, 0 to 255.</summary>
+        public int A => _a;
+        /// <summary>The transparency in percent, a whole number.</summary>
+        public double T => Math.Floor((255 - _a) / 255.0 * 100 + 0.5);
+
+        /// <summary>A color from channels and a transparency in percent, each cut to its range; an na transparency is
+        /// fully transparent (measured for color.new, v6).</summary>
+        public PineColor(double r, double g, double b, double t)
+            : this(Channel(r), Channel(g), Channel(b), Opacity(t), double.IsNaN(r) || double.IsNaN(g) || double.IsNaN(b) ? Kind.Na : Kind.Color)
+        {
+        }
+
+        private PineColor(byte r, byte g, byte b, byte a, Kind kind)
+        {
+            _r = r;
+            _g = g;
+            _b = b;
+            _a = a;
+            _kind = kind;
+        }
+
+        public static PineColor FromBytes(byte r, byte g, byte b, byte a) => new PineColor(r, g, b, a, Kind.Color);
+
+        // Measured on TradingView (Tealstreet/tealscript-oracle, 30.12.2026, "color na identity v6", "color na-cast v5 / v6",
+        // "immediate color discriminator v5"):
+        // * v6: `color(na) == color(na)` is true, also for a variable that holds it, but false once the value came out of
+        //   an array or the history; every other na color equals nothing.
+        // * v5: `color(na)` is the color #00000000 and not na.
+        // * v5: a color that color.new() or color.rgb() returned equals another such color with the same four bytes, but a
+        //   literal only when its opacity is below 128; one of color.rgb() with a red of 128 or more equals neither a
+        //   literal nor one of color.new().
+        // Up to v4 none of this is measured; the rules of v5 apply.
+        public static readonly PineColor NaCast = new PineColor(0, 0, 0, 0, Kind.NaCast);
+        public PineColor Made => IsNa ? this : new PineColor(_r, _g, _b, _a, Kind.Made);
+        public PineColor MadeRgb => IsNa ? this : new PineColor(_r, _g, _b, _a, Kind.MadeRgb);
+        /// <summary>The value as it comes out of an array, a matrix, a map or the history.</summary>
+        public PineColor Stored => _kind == Kind.NaCast ? default : this;
+
+        private static byte Channel(double v) => (byte)(v > 0 ? Math.Min(v, 255) : 0);
+
+        private static byte Opacity(double t) =>
+            (byte)(double.IsNaN(t) ? 0 : Math.Floor((100 - Math.Clamp(t, 0, 100)) / 100 * 255 + 0.5));
+
+        public bool IsNa => _kind <= Kind.NaCast;
         public static readonly PineColor Na = default;
 
         /// <summary>A color literal: #RRGGBB or #RRGGBBAA, where AA is the opacity (FF = opaque).</summary>
@@ -90,29 +140,32 @@ namespace QuantroLean.Pine.Runtime
         {
             if (hex.StartsWith("#", StringComparison.Ordinal))
                 hex = hex.Substring(1);
-            int r = Convert.ToInt32(hex.Substring(0, 2), 16);
-            int g = Convert.ToInt32(hex.Substring(2, 2), 16);
-            int b = Convert.ToInt32(hex.Substring(4, 2), 16);
-            double t = 0;
-            if (hex.Length >= 8)
-                t = (255 - Convert.ToInt32(hex.Substring(6, 2), 16)) / 255.0 * 100.0;
-            return new PineColor(r, g, b, t);
+            byte Byte(int at) => Convert.ToByte(hex.Substring(at, 2), 16);
+            return FromBytes(Byte(0), Byte(2), Byte(4), hex.Length >= 8 ? Byte(6) : (byte)255);
         }
 
+        /// <summary>The same color, or both na (for collections; Pine's `==` is the operator).</summary>
         public bool Equals(PineColor other) =>
-            _valid == other._valid && (!_valid || R == other.R && G == other.G && B == other.B && T == other.T);
+            IsNa ? other.IsNa : !other.IsNa && _r == other._r && _g == other._g && _b == other._b && _a == other._a;
         public override bool Equals(object? obj) => obj is PineColor c && Equals(c);
-        public override int GetHashCode() => _valid ? HashCode.Combine(R, G, B, T) : 0;
-        public static bool operator ==(PineColor a, PineColor b) => a.Equals(b);
-        public static bool operator !=(PineColor a, PineColor b) => !a.Equals(b);
+        public override int GetHashCode() => IsNa ? 0 : HashCode.Combine(_r, _g, _b, _a);
+
+        /// <summary>Pine's `==`: the four bytes; an na color equals nothing, except `color(na)` itself in v6 (see
+        /// <see cref="NaCast"/>). `!=` with an na color is false as well, the rule of the numbers (<see cref="G.Ne"/>).</summary>
+        public static bool operator ==(PineColor a, PineColor b) =>
+            a._kind == Kind.NaCast && b._kind == Kind.NaCast || !a.IsNa && !b.IsNa && Same(a, b);
+        public static bool operator !=(PineColor a, PineColor b) => !a.IsNa && !b.IsNa && !Same(a, b);
+
+        private static bool Same(PineColor a, PineColor b) =>
+            a.Equals(b) && (a._kind == b._kind
+                || (a._a < 128 || a._kind >= Kind.Made && b._kind >= Kind.Made) && (a._r < 128 || a._kind != Kind.MadeRgb && b._kind != Kind.MadeRgb));
 
         public override string ToString()
         {
-            if (!_valid)
+            if (IsNa)
                 return "NaN";
-            int a = (int)Math.Round((100 - T) / 100 * 255);
-            string rgb = $"#{(int)Math.Round(R):X2}{(int)Math.Round(G):X2}{(int)Math.Round(B):X2}";
-            return a == 255 ? rgb : rgb + a.ToString("X2", CultureInfo.InvariantCulture);
+            string rgb = $"#{_r:X2}{_g:X2}{_b:X2}";
+            return _a == 255 ? rgb : rgb + _a.ToString("X2", CultureInfo.InvariantCulture);
         }
     }
 
@@ -153,7 +206,7 @@ namespace QuantroLean.Pine.Runtime
         public static bool Nz(bool x, bool replacement) => x;
         public static string Nz(string? x) => x ?? "";
         public static string? Nz(string? x, string? replacement) => x ?? replacement;
-        public static PineColor Nz(PineColor x) => x.IsNa ? new PineColor(0, 0, 0, 0) : x;
+        public static PineColor Nz(PineColor x) => x.IsNa ? PineColor.FromBytes(0, 0, 0, 0) : x;
         public static PineColor Nz(PineColor x, PineColor replacement) => x.IsNa ? replacement : x;
         public static T? Nz<T>(T? x, T? replacement) where T : class => x ?? replacement;
         public static T? Nz<T>(T? x) where T : class => x;
@@ -200,14 +253,10 @@ namespace QuantroLean.Pine.Runtime
         /// built-ins that walk many offsets per call.</summary>
         internal ReadOnlySpan<T> Values => new ReadOnlySpan<T>(_values, 0, _count);
 
-        /// <summary>The value <paramref name="offset"/> entries back; an na offset gives na, a fractional one is
-        /// truncated (see TaMath.Len).</summary>
-        public T Get(double offset)
-        {
-            if (double.IsNaN(offset))
-                return Na<T>.Value;
-            return this[(int)offset];
-        }
+        /// <summary>The value <paramref name="offset"/> entries back; an na offset is 0, the current value (measured on
+        /// TradingView, Tealstreet/tealscript-oracle: `close[int(na)]`, v5 and v6), a fractional one is truncated (see
+        /// TaMath.Len).</summary>
+        public T Get(double offset) => this[double.IsNaN(offset) ? 0 : (int)offset];
 
         public T Current => _count == 0 ? Na<T>.Value : _values[_count - 1];
 

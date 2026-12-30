@@ -286,15 +286,16 @@ background and the run test goes on). The report groups the first finding of eve
 message with the numbers masked; `--only <class>` lists the files of one class and `--dump <dir>` writes the generated
 C# of every script that is not ok.
 
-Results measured on TradingView (cited in the scripts) are checked by three scripts that stop with
-`FAILED: <case>` at the first case that differs: `measured.pine` (built-ins), `objects.pine` (objects sorted and
-searched by a field, constant references, qualifiers) and `order_fills.pine` (the executions
-`strategy(calc_on_order_fills=true)` adds after a fill: what goes back to the bar's start, a reversal and a partial
-close placed by such an execution):
+Results measured on TradingView (cited in the scripts) are checked by five scripts that stop with
+`FAILED: <case>` at the first case that differs: `measured.pine` (built-ins), `exports.pine` and `exports_v5.pine` (rules
+read off chart exports: grouping of sums, `na` in arrays and in the source of `ta.*`, colors, matrices, `math.random()`,
+the drawing limit), `objects.pine` (objects sorted and searched by a field, constant references, qualifiers) and
+`order_fills.pine` (the executions `strategy(calc_on_order_fills=true)` adds after a fill: what goes back to the bar's
+start, a reversal and a partial close placed by such an execution):
 
     tests/PineCompiler.RunTest/bin/Release/PineCompiler.RunTest --bars <bars> --threads 1 tests/PineCompiler.RunTest/measured
 
-Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=3 ok=3 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
+Expected on 30.12.2026 (exit code 0): `[RUNTEST][END] files=5 ok=5 ... runtime=0 refused=0 ... strategies=1 trades=5 ...`.
 
 Chart exports of TradingView ("Export chart data": the bars and one column per plot) are compared value by value:
 
@@ -302,9 +303,12 @@ Chart exports of TradingView ("Export chart data": the bars and one column per p
 
 `<list.csv>` has one line `<script>.pine,<export>.csv` per script, `<list.csv>.json` names the symbol as the sidecar of
 `<bars>` does. Every script runs on the bars of its own export; plots and columns pair by title, and a relative
-difference above 1e-9 puts the script into the class `differs` with the first differing bar. The last bar of an export
-is left out (it can have been open). An export that does not begin with the chart's first bar cannot show the values a
-script builds up from there, and one without the volume column gives na for `volume`.
+difference above 1e-9 puts the script into the class `differs` with the first differing bar; `--differences <csv>` lists
+every differing column with its first and last differing bar. The last bar of an export
+is left out (it can have been open), and so is a cell that holds `?`: rows with the time, flat prices and `?` in every
+plot column, put before an export that does not begin with the chart's first bar, give `bar_index` the chart's count. The
+values a script builds up from the bars before such an export cannot be shown, and an export without the volume column
+gives na for `volume`.
 
 The broker emulator's big-money sizing gate is checked against the sizing events PyneSys measured on TradingView
 (BINANCE:BTCUSDT 30m, the budgets from TradingView's `strategy.equity` plot; cited in the program). The same program

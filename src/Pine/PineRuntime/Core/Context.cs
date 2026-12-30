@@ -119,19 +119,16 @@ namespace QuantroLean.Pine.Runtime
 
         // --- the bar store -------------------------------------------------------------------------------------
 
+        // An na offset is 0 (see Series.Get).
         private double At(double[] a, double offset)
         {
-            if (double.IsNaN(offset))
-                return double.NaN;
-            int i = Bar - (int)offset;
+            int i = Bar - (double.IsNaN(offset) ? 0 : (int)offset);
             return i < 0 || i >= Bars.Count || i > Bar ? double.NaN : a[i];
         }
 
         private double AtTime(long[] a, double offset)
         {
-            if (double.IsNaN(offset))
-                return double.NaN;
-            int i = Bar - (int)offset;
+            int i = Bar - (double.IsNaN(offset) ? 0 : (int)offset);
             return i < 0 || i >= Bars.Count || i > Bar ? double.NaN : a[i];
         }
 
@@ -178,7 +175,7 @@ namespace QuantroLean.Pine.Runtime
         public double aggressor_side_h(double k) => aggressor_side;
         public double time_h(double k) => AtTime(Bars.Time, k);
         public double time_close_h(double k) => AtTime(Bars.TimeClose, k);
-        public double bar_index_h(double k) => double.IsNaN(k) || Bar - (int)k < 0 ? double.NaN : Bar - (int)k;
+        public double bar_index_h(double k) => double.IsNaN(k) ? Bar : Bar - (int)k < 0 ? double.NaN : Bar - (int)k;
 
         public double last_bar_index => Bars.Count - 1;
         public double last_bar_time => Bars.Count == 0 ? double.NaN : Bars.Time[Bars.Count - 1];

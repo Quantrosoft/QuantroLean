@@ -90,6 +90,11 @@ namespace QuantroLean.Pine.Runtime
         public static readonly PineColor color_orange = PineColor.FromHex("#FF9800");
         public static readonly PineColor color_aqua = PineColor.FromHex("#00BCD4");
 
+        // v6 changed three of them (migration guide to v6, "Color changes"; measured for color.red).
+        public static readonly PineColor color_red_v6 = PineColor.FromHex("#F23645");
+        public static readonly PineColor color_teal_v6 = PineColor.FromHex("#089981");
+        public static readonly PineColor color_yellow_v6 = PineColor.FromHex("#FDD835");
+
         public const double math_pi = 3.1415926535897932;
         public const double math_phi = 1.6180339887498948;
         public const double math_rphi = 0.6180339887498948;
@@ -164,7 +169,8 @@ namespace QuantroLean.Pine.Runtime
         public static double nz(double source, double replacement) => double.IsFinite(source) ? source : replacement;
         public static bool nz(bool source) => source;
         public static bool nz(bool source, bool replacement) => source;
-        public static PineColor nz(PineColor source) => source.IsNa ? new PineColor(0, 0, 0, 0) : source;
+        // An na color becomes the transparent black 0, 0, 0 with the transparency 100, which is not na (measured, v6).
+        public static PineColor nz(PineColor source) => source.IsNa ? PineColor.FromBytes(0, 0, 0, 0) : source;
         public static PineColor nz(PineColor source, PineColor replacement) => source.IsNa ? replacement : source;
         public static string nz(string? source) => source ?? "";
         public static string? nz(string? source, string? replacement) => source ?? replacement;
@@ -374,12 +380,34 @@ namespace QuantroLean.Pine.Runtime
             return s / (number1.Length + 1);
         }
 
-        /// <summary>math.random(): a pseudo-random number in [min, max); the same seed gives the same sequence. Without
-        /// a seed the run uses a fixed seed so that a backtest is repeatable.</summary>
-        public static double math_random(PineContext C, double min = 0, double max = 1, double seed = double.NaN)
+        /// <summary>math.random(): a pseudo-random number in [min, max). With a seed TradingView draws the numbers of
+        /// java.util.Random(seed).nextDouble(), and every call has its own sequence: two calls with the same seed give
+        /// the same numbers (measured, Tealstreet/tealscript-oracle: 0 of 24779 bars differ). Without a seed the run uses
+        /// a fixed one so that a backtest is repeatable.</summary>
+        public static double math_random(PineContext C, CallState cs, double min = 0, double max = 1, double seed = double.NaN)
         {
-            var rng = C.Rng(seed);
-            return min + rng.NextDouble() * (max - min);
+            C.RefuseInOrderFillPass("math.random()");
+            double next = double.IsNaN(seed) ? C.Unseeded.NextDouble() : cs.Get<JavaRandoms>().Next((long)seed);
+            return min + next * (max - min);
+        }
+
+        /// <summary>The generators of one math.random() call, one per seed: the 48-bit linear congruential generator the
+        /// documentation of java.util.Random prescribes, nextDouble() from 26 and 27 of its bits.</summary>
+        private sealed class JavaRandoms
+        {
+            private const long Multiplier = 0x5DEECE66D, Mask = (1L << 48) - 1;
+            private readonly Dictionary<long, long> _states = new Dictionary<long, long>();
+
+            public double Next(long seed)
+            {
+                if (!_states.TryGetValue(seed, out long s))
+                    s = (seed ^ Multiplier) & Mask;
+                s = (s * Multiplier + 0xB) & Mask;
+                long high = s >> 22;
+                s = (s * Multiplier + 0xB) & Mask;
+                _states[seed] = s;
+                return ((high << 27) + (s >> 21)) * (1.0 / (1L << 53));
+            }
         }
 
         // --- strings -----------------------------------------------------------------------------------------------
@@ -691,32 +719,52 @@ namespace QuantroLean.Pine.Runtime
 
         // --- colors ----------------------------------------------------------------------------------------------
 
+        // Measured on TradingView (Tealstreet/tealscript-oracle, 30.12.2026, v5 and v6), about 45 scripts:
+        // * color.new and color.rgb of constants cut the channels to 0..255 and color.new drops the fraction of the
+        //   transparency (12.9 is 12, 99.5 is 99); the emitter calls the _const methods for them.
+        // * With a series argument the transparency keeps its fraction until it becomes the opacity byte, and a channel
+        //   outside 0..255 runs over into the others: the color is red | green << 8 | blue << 16 | opacity << 24, so a
+        //   red of 256 is red 0 and one more green, a red of -1 makes every channel 255.
         public static PineColor color_new(PineColor color, double transp) =>
-            color.IsNa ? PineColor.Na : new PineColor(color.R, color.G, color.B, double.IsNaN(transp) ? color.T : transp);
+            color.IsNa ? PineColor.Na : new PineColor(color.R, color.G, color.B, transp);
 
-        public static PineColor color_rgb(double red, double green, double blue, double transp = 0) =>
-            new PineColor(red, green, blue, double.IsNaN(transp) ? 0 : transp);
+        public static PineColor color_new_const(PineColor color, double transp) =>
+            color_new(color, double.IsNaN(transp) ? transp : Math.Truncate(transp));
 
-        public static double color_r(PineColor color) => color.IsNa ? double.NaN : color.R;
-        public static double color_g(PineColor color) => color.IsNa ? double.NaN : color.G;
-        public static double color_b(PineColor color) => color.IsNa ? double.NaN : color.B;
-        public static double color_t(PineColor color) => color.IsNa ? double.NaN : color.T;
+        public static PineColor color_rgb(double red, double green, double blue, double transp = 0)
+        {
+            if (double.IsNaN(red) || double.IsNaN(green) || double.IsNaN(blue))
+                return PineColor.Na;
+            int bits = (int)red | (int)green << 8 | (int)blue << 16 | new PineColor(0, 0, 0, transp).A << 24;
+            return PineColor.FromBytes((byte)bits, (byte)(bits >> 8), (byte)(bits >> 16), (byte)(bits >> 24));
+        }
 
-        /// <summary>color.from_gradient(): the color between the two at the value's position, clamped to the ends;
-        /// na for a na value.</summary>
+        public static PineColor color_rgb_const(double red, double green, double blue, double transp = 0) =>
+            new PineColor(red, green, blue, transp);
+
+        // The channels of an na color are 0, 0, 0 and the transparency 100 (measured, v6).
+        public static double color_r(PineColor color) => color.R;
+        public static double color_g(PineColor color) => color.G;
+        public static double color_b(PineColor color) => color.B;
+        public static double color_t(PineColor color) => color.T;
+
+        /// <summary>color.from_gradient(): the color between the two at the value's position, clamped to the ends.
+        /// Measured on TradingView (as above; 0 of 700 gradients differ): the channels are interpolated multiplied by
+        /// their opacity and divided by the interpolated one, fractions dropped; an na color counts as transparent
+        /// black, so half way from na to #FF0000 is #FF00007F. Equal ends or an na value have no position and give
+        /// transparent black, which is not na.</summary>
         public static PineColor color_from_gradient(double value, double bottom_value, double top_value, PineColor bottom_color, PineColor top_color)
         {
-            if (double.IsNaN(value) || double.IsNaN(bottom_value) || double.IsNaN(top_value))
-                return PineColor.Na;
-            double f = top_value == bottom_value ? 0 : (value - bottom_value) / (top_value - bottom_value);
-            f = Math.Clamp(f, 0, 1);
-            if (bottom_color.IsNa || top_color.IsNa)
-                return f < 0.5 ? bottom_color : top_color;
-            return new PineColor(
-                bottom_color.R + (top_color.R - bottom_color.R) * f,
-                bottom_color.G + (top_color.G - bottom_color.G) * f,
-                bottom_color.B + (top_color.B - bottom_color.B) * f,
-                bottom_color.T + (top_color.T - bottom_color.T) * f);
+            double f = (Math.Max(bottom_value, Math.Min(top_value, value)) - bottom_value) / (top_value - bottom_value);
+            if (double.IsNaN(f))
+                return PineColor.FromBytes(0, 0, 0, 0);
+            double Mix(double a, double b) => a + (b - a) * f;
+            double lo = bottom_color.A / 255.0, hi = top_color.A / 255.0, opacity = Mix(bottom_color.A, top_color.A);
+            if (!(opacity > 0))
+                return PineColor.FromBytes(0, 0, 0, 0);
+            byte Channel(double a, double b) => (byte)Math.Clamp(Mix(a * lo, b * hi) / (opacity / 255), 0, 255);
+            return PineColor.FromBytes(Channel(bottom_color.R, top_color.R), Channel(bottom_color.G, top_color.G),
+                Channel(bottom_color.B, top_color.B), (byte)opacity);
         }
 
         // --- time --------------------------------------------------------------------------------------------------
@@ -951,7 +999,6 @@ namespace QuantroLean.Pine.Runtime
     public sealed partial class PineContext
     {
         private Random? _rng;
-        private readonly Dictionary<double, Random> _seeded = new Dictionary<double, Random>();
 
         /// <summary>True while an execution of the bar runs that calc_on_order_fills repeats after a fill and
         /// TradingView then discards (PineRunner.Execute).</summary>
@@ -965,15 +1012,8 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineNotSupportedException($"{what} in an execution that strategy(calc_on_order_fills=true) repeats after a fill (not measured)");
         }
 
-        public Random Rng(double seed)
-        {
-            RefuseInOrderFillPass("math.random()");
-            if (double.IsNaN(seed))
-                return _rng ??= new Random(0x5EED);
-            if (!_seeded.TryGetValue(seed, out var r))
-                _seeded[seed] = r = new Random((int)seed);
-            return r;
-        }
+        /// <summary>The numbers of math.random() without a seed.</summary>
+        internal Random Unseeded => _rng ??= new Random(0x5EED);
 
         public string Stamp() => DateTime.UnixEpoch.AddMilliseconds(Bars.Time[Bar]).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "Z";
 

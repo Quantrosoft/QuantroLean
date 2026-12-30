@@ -1,0 +1,39 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// What TradingView's chart exports show for v5 (source: see exports.pine): `color(na)` is the color #00000000, and a color
+// of color.new() equals a literal of the same bytes only when its opacity is below 128.
+//@version=5
+indicator("Measured on chart exports, v5")
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+check(not na(color(na)), "color(na) is a color in v5")
+check(color.new(#214263, 20) == color.new(#214263, 20), "two colors of color.new with the same bytes are equal")
+check(not (color.new(#214263, 20) == #214263CC), "a color of color.new is not the literal of the same bytes")
+check(color.new(#214263, 80) == #21426333, "below half the opacity it is")
+float big = bar_index >= 0 ? 1e16 : 0.0
+check(3.0 + (big - big) == 4, "3 + (a - b) is (3 + a) - b")
+int none = na
+check(close[none] == close, "close[na] is close")
+plot(close)

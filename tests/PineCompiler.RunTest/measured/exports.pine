@@ -1,0 +1,131 @@
+// MIT License
+// Copyright (c) 2026 Quantrosoft Pte. Ltd.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// Rules read off TradingView's chart exports of the scripts in the public repository Tealstreet/tealscript-oracle
+// (BINANCE:BTCUSDT, 2 and 1 minutes, October 2026); ta.highest, ta.lowest and their bars forms as TradingView computes
+// them since December 2026 (PyneCore lib/ta.py). The cases are our own; a check that fails stops the script with
+// "FAILED: <case>". Any chart of at least 7 bars; exports_v5.pine holds what is different in v5.
+//@version=6
+indicator("Measured on chart exports")
+
+check(bool ok, string what) =>
+    if not ok
+        runtime.error("FAILED: " + what)
+
+near(float a, float b) =>
+    math.abs(a - b) <= 1e-15 * math.max(1, math.abs(b))
+
+// A number plus a sum of series is added from left to right; a difference and a sum of constants keep their grouping.
+float big = bar_index >= 0 ? 1e16 : 0.0
+check(3.0 + (big - big) == 4, "3 + (a - b) is (3 + a) - b")
+check(3.0 - (big - big) == 3, "3 - (a - b) keeps its grouping")
+float left = 3.0
+left += big - big
+check(left == 4, "x += a - b is (x + a) - b")
+check(3.0 + (1e16 - 1e16) == 3, "a sum of constants keeps its grouping")
+
+// An na history offset is the current bar.
+int none = na
+check(close[none] == close, "close[na] is close")
+
+// Arrays: of equal elements the later one comes first in descending order; na elements are left out of the sums, stand at
+// the end of a sorted array for the percentiles and count toward its size.
+order = array.sort_indices(array.from(1, 2, 2, 1), order.descending)
+check(str.tostring(order) == "[2, 1, 3, 0]", "array.sort_indices descending is the ascending order reversed")
+holes = array.from(1.0, na, 3.0)
+check(array.sum(holes) == 4 and array.avg(holes) == 2, "array.sum and avg leave na out")
+two = array.from(10.0, 21.0)
+check(array.percentile_linear_interpolation(two, 25) == 10 and array.percentile_linear_interpolation(two, 75) == 21, "linear percentiles of two elements at 25 and 75")
+check(array.percentile_linear_interpolation(two, 50) == 15.5, "linear percentile of two elements at 50")
+check(array.percentile_nearest_rank(two, 50) == 10 and array.percentile_nearest_rank(two, 51) == 21, "nearest rank is the ceiling")
+check(na(array.percentile_nearest_rank(holes, 100)), "the nearest rank on an na element is na")
+
+// Matrices: 1e-10 counts as 0; the pseudo-inverse of a matrix without full rank; the eigenvalues from the largest to the
+// smallest for a symmetric matrix, as calculated for another one, whose vectors keep their length.
+check(matrix.is_zero(matrix.new<float>(2, 2, 1e-10)) and not matrix.is_zero(matrix.new<float>(2, 2, 2e-10)), "matrix.is_zero compares with 1e-10")
+fill(float a, float b, float c, float d) =>
+    m = matrix.new<float>(2, 2, a)
+    m.set(0, 1, b)
+    m.set(1, 0, c)
+    m.set(1, 1, d)
+    m
+half = matrix.pinv(fill(1, 2, 2, 4))
+check(near(half.get(0, 0), 0.04) and near(half.get(0, 1), 0.08) and near(half.get(1, 1), 0.16), "matrix.pinv of a matrix of rank 1")
+values = matrix.eigenvalues(fill(3, 1, 1, 2))
+check(near(values.get(0), 3.618033988749895) and near(values.get(1), 1.381966011250105), "eigenvalues of a symmetric matrix")
+general = matrix.eigenvalues(fill(2, 4, 6, 8))
+check(near(general.get(0), -0.7445626465380285) and near(general.get(1), 10.744562646538029), "eigenvalues of a matrix that is not symmetric")
+vectors = matrix.eigenvectors(fill(2, 4, 6, 8))
+check(near(vectors.get(0, 0), -0.8245648401323937) and near(vectors.get(1, 0), 0.5657674649689923), "its first eigenvector")
+check(near(vectors.get(0, 1), -0.4222291504152604) and near(vectors.get(1, 1), -0.9230523142501933), "its second eigenvector")
+
+// Colors are four bytes; the transparency reads back as a whole number; a constant one loses its fraction in color.new.
+check(color.rgb(33, 66, 99, 12.5) == #214263DF, "color.rgb(33, 66, 99, 12.5) is #214263DF")
+check(color.t(color.new(#214263, 12.9)) == 12, "color.new drops the fraction of a constant transparency")
+check(color(na) == color(na), "color(na) == color(na)")
+color noColor = na
+check(color.r(noColor) == 0 and color.t(noColor) == 100, "the channels of an na color are 0 and its transparency 100")
+check(color.from_gradient(0.5, 0, 1, na, #FF0000) == #FF00007F, "a gradient from na goes through the opacity")
+
+// math.random(seed) draws the numbers of java.util.Random, every call its own sequence.
+float drawn = math.random(0, 1, 42)
+float again = math.random(0, 1, 42)
+check(drawn == again, "two calls with one seed draw the same number")
+if bar_index == 0
+    check(near(drawn, 0.7275636800328681), "the first number of seed 42")
+
+// A drawing over the limit stays until more than five are over it, then all of them go.
+if bar_index == 0
+    for i = 1 to 55
+        line.new(0, 0, 1, 1)
+    check(array.size(line.all) == 55, "five lines over the limit of 50 stay")
+    line.new(0, 0, 1, 1)
+    check(array.size(line.all) == 50, "the sixth line over the limit deletes six")
+
+// An na value in the source: x is the bar index, na on bar 5.
+float x = bar_index == 5 ? na : bar_index
+sum = math.sum(x, 3)
+sma = ta.sma(x, 3)
+wma = ta.wma(x, 3)
+span = ta.range(x, 3)
+cum = ta.cum(x)
+rising = ta.rising(x, 3)
+stoch = ta.stoch(x, x, x, 3)
+dev = ta.dev(x, 3)
+high3 = ta.highest(x, 3)
+high3bars = ta.highestbars(x, 3)
+low3 = ta.lowest(x, 3)
+low3bars = ta.lowestbars(x, 3)
+flatHigh = ta.highestbars(1.0, 3)
+flatLow = ta.lowestbars(1.0, 3)
+if bar_index == 1
+    check(na(high3) and na(low3bars) and na(sum), "no window before bar length - 1")
+if bar_index == 5
+    check(sum == 9 and sma == 3 and span == 2, "math.sum, ta.sma and ta.range answer from the last values on an na bar")
+    check(na(wma) and na(cum) and na(dev), "ta.wma, ta.cum and ta.dev are na on an na bar")
+    check(rising and stoch == 100, "ta.rising and ta.stoch keep their result on an na bar")
+    check(high3 == 4 and high3bars == -1 and low3 == 2 and low3bars == -3, "ta.highest and ta.lowest answer from the last values on an na bar")
+if bar_index == 6
+    check(sum == 13 and near(sma, 13.0 / 3) and span == 3 and cum == 16 and wma == 5, "the bar after an na bar")
+    check(high3 == 6 and high3bars == 0 and low3 == 3 and low3bars == -3, "ta.lowest reaches over the na bar")
+if bar_index >= 2
+    check(flatHigh == 0 and flatLow == 0, "of equal extremes the newest counts")
+plot(x)

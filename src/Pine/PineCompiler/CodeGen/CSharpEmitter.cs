@@ -664,9 +664,9 @@ namespace QuantroLean.Pine.CodeGen
                         Unsupported(n, $"the variable '{n.Name}' is not known here");
                         return new Code("default", PineType.Any);
                     }
-                    var value = EmitExpr(valueExpression, b);
-                    if (op is CompoundOperator o)
-                        value = Binary(ToBinary(o), new Code(Read(info), info.Type), value, symbol.Type, b.Table[n]?.Qualifier ?? Qualifier.Series, Qualifier.Series, VersionOf(target));
+                    var value = op is CompoundOperator o
+                        ? Compound(o, new Code(Read(info), info.Type), valueExpression, symbol.Type, b.Table[n]?.Qualifier ?? Qualifier.Series, VersionOf(target), b)
+                        : EmitExpr(valueExpression, b);
                     Store(info, Conv(value, info.Type), b);
                     return new Code(Read(info), info.Type);
                 }
@@ -674,9 +674,9 @@ namespace QuantroLean.Pine.CodeGen
                 {
                     var obj = EmitExpr(m.Target, b);
                     string access = $"G.Obj({obj.Text}).@{field.Name}";
-                    var value = EmitExpr(valueExpression, b);
-                    if (op is CompoundOperator o)
-                        value = Binary(ToBinary(o), new Code(access, field.Type), value, field.Type, Qualifier.Series, Qualifier.Series, VersionOf(target));
+                    var value = op is CompoundOperator o
+                        ? Compound(o, new Code(access, field.Type), valueExpression, field.Type, Qualifier.Series, VersionOf(target), b)
+                        : EmitExpr(valueExpression, b);
                     b.W.Line($"{access} = {Conv(value, field.Type)};");
                     return new Code(access, field.Type);
                 }
@@ -686,9 +686,9 @@ namespace QuantroLean.Pine.CodeGen
                     var fieldType = m.Member == "price" ? PineType.Float : PineType.Int;
                     var obj = EmitExpr(m.Target, b);
                     string access = $"G.Obj({obj.Text}).{m.Member}";
-                    var value = EmitExpr(valueExpression, b);
-                    if (op is CompoundOperator o)
-                        value = Binary(ToBinary(o), new Code(access, fieldType), value, fieldType, Qualifier.Series, Qualifier.Series, VersionOf(target));
+                    var value = op is CompoundOperator o
+                        ? Compound(o, new Code(access, fieldType), valueExpression, fieldType, Qualifier.Series, VersionOf(target), b)
+                        : EmitExpr(valueExpression, b);
                     b.W.Line($"{access} = {Conv(value, fieldType)};");
                     return new Code(access, fieldType);
                 }
@@ -972,7 +972,10 @@ namespace QuantroLean.Pine.CodeGen
                 case MemberAccessExpression m:
                     return Member(m, info, b);
                 case HistoryExpression h:
-                    return History(h, info, b);
+                {
+                    var past = History(h, info, b);
+                    return past.Type.Kind == TypeKind.Color ? new Code(past.Text + ".Stored", past.Type) : past;
+                }
                 case UnaryExpression u:
                 {
                     var operand = EmitExpr(u.Operand, b);
@@ -983,6 +986,8 @@ namespace QuantroLean.Pine.CodeGen
                         _ => operand.Type.Kind == TypeKind.String ? operand : new Code($"(+{Num(operand)})", type),
                     };
                 }
+                case BinaryExpression bin when bin.Operator == BinaryOperator.Add && IsSum(bin.Right, b) && IsNumber(b.Table[bin.Left]?.Type):
+                    return Add(EmitExpr(bin.Left, b), bin.Right, type, VersionOf(bin), b);
                 case BinaryExpression bin:
                 {
                     var left = EmitExpr(bin.Left, b);
@@ -1067,7 +1072,7 @@ namespace QuantroLean.Pine.CodeGen
             if (name is "timeframe_period" or "timeframe_main_period" && VersionOf(node) != _script.Version)
                 return new Code($"C.{(name == "timeframe_period" ? "TimeframePeriod" : "MainTimeframePeriod")}({VersionOf(node)})", type);
             if (s_constants.Contains(name))
-                return new Code("K." + name, type);
+                return new Code("K." + name + (name is "color_red" or "color_teal" or "color_yellow" && VersionOf(node) >= 6 ? "_v6" : ""), type);
             if (s_contextMembers.Contains(name))
                 return new Code("C." + name, type);
             // A constant of a string-valued enumeration stands for itself; a variable (syminfo.isin) is never its own name.
@@ -1139,6 +1144,34 @@ namespace QuantroLean.Pine.CodeGen
         /// <summary>The Pine version whose rules apply to <paramref name="node"/>: a linked library's own version for
         /// its code, else the script's (<see cref="ScriptNode.LibraryVersions"/>).</summary>
         private int VersionOf(SyntaxNode node) => _script.Syntax.VersionOf(node);
+
+        private static bool IsNumber(PineType? type) => type?.Kind is TypeKind.Int or TypeKind.Float;
+
+        /// <summary>`+` or `-` of two numbers that is calculated on every bar.</summary>
+        private static bool IsSum(Expression e, Body b) =>
+            e is BinaryExpression { Operator: BinaryOperator.Add or BinaryOperator.Subtract } s && b.Table[e]?.Qualifier == Qualifier.Series
+            && IsNumber(b.Table[s.Left]?.Type) && IsNumber(b.Table[s.Right]?.Type);
+
+        /// <summary>A number plus a sum or a difference is added from left to right, parentheses or not: `x + (a - b)`
+        /// and `x += a - b` are `(x + a) - b`. The other operators keep their grouping (`x - (a - b)`, `x -= a - b`), and so
+        /// does a sum of constants. Measured on TradingView in v5 and v6 with 1e16 (Tealstreet/tealscript-oracle, "compound
+        /// operator generalization", "compound additive grouping").</summary>
+        private Code Add(Code left, Expression right, PineType type, int version, Body b)
+        {
+            if (!IsSum(right, b))
+                return Binary(BinaryOperator.Add, left, EmitExpr(right, b), type, Qualifier.Series, b.Table[right]?.Qualifier ?? Qualifier.Series, version);
+            var sum = (BinaryExpression)right;
+            var first = Add(left, sum.Left, type, version, b);
+            return sum.Operator == BinaryOperator.Add
+                ? Add(first, sum.Right, type, version, b)
+                : Binary(BinaryOperator.Subtract, first, EmitExpr(sum.Right, b), type, Qualifier.Series, b.Table[sum.Right]?.Qualifier ?? Qualifier.Series, version);
+        }
+
+        /// <summary>The value of `target op= right`.</summary>
+        private Code Compound(CompoundOperator op, Code target, Expression right, PineType type, Qualifier targetQualifier, int version, Body b) =>
+            ToBinary(op) == BinaryOperator.Add && IsNumber(target.Type) && IsSum(right, b)
+                ? Add(target, right, type, version, b)
+                : Binary(ToBinary(op), target, EmitExpr(right, b), type, targetQualifier, Qualifier.Series, version);
 
         private Code Binary(BinaryOperator op, Code left, Code right, PineType type, Qualifier leftQualifier, Qualifier rightQualifier, int version)
         {
@@ -1396,6 +1429,8 @@ namespace QuantroLean.Pine.CodeGen
         }
 
         /// <summary>The type casts of the catalog, `color(x)` and the like.</summary>
+        private static readonly string[] s_collections = { "array.", "matrix.", "map." };
+
         private static readonly HashSet<string> s_casts = new HashSet<string>(StringComparer.Ordinal)
         {
             "int", "float", "bool", "string", "color", "line", "label", "box", "table", "linefill", "polyline",
@@ -1495,7 +1530,7 @@ namespace QuantroLean.Pine.CodeGen
 
             if (s_casts.Contains(f.Name) && parameters.Count == 1 && assigned[0] is { Count: 1 } castArgument
                 && castArgument[0].Code.Type.Kind == TypeKind.Na)
-                return new Code(NaOf(CsType(type)), type);
+                return new Code(f.Name != "color" ? NaOf(CsType(type)) : VersionOf(call) >= 6 ? "PineColor.NaCast" : "PineColor.FromBytes(0, 0, 0, 0)", type);
 
             var bindings = new Dictionary<string, PineType>(StringComparer.Ordinal);
             for (int i = 0; i < parameters.Count; i++)
@@ -1580,12 +1615,21 @@ namespace QuantroLean.Pine.CodeGen
                 generic = "<" + string.Join(", ", f.TypeParameters.Select(t => CsType(bindings[t]))) + ">";
 
             var result = type.Kind == TypeKind.Void ? PineType.Void : type;
+            // color.new and color.rgb of constants cut their arguments otherwise than those of a series (Library/Core.cs),
+            // and colors compare by where they come from (PineColor.NaCast).
+            bool makesColor = name is "color_new" or "color_rgb", statement = true;
+            if (makesColor && args.All(a => b.Table[a.Value]?.Qualifier == Qualifier.Const))
+                name += "_const";
             string text = $"P.@{name}{generic}({string.Join(", ", parts)})";
+            if (makesColor && VersionOf(call) <= 5)
+                (text, statement) = (text + (f.Name == "color.rgb" ? ".MadeRgb" : ".Made"), false);
+            else if (type.Kind == TypeKind.Color && s_collections.Any(c => f.Name.StartsWith(c, StringComparison.Ordinal)))
+                (text, statement) = (text + ".Stored", false);
             if (f.Return.Type.Kind == TypeKind.Array && type.Kind == TypeKind.Tuple
                 && f.Return.Type.Arguments[0].Kind == TypeKind.TypeParameter
                 && bindings.TryGetValue(f.Return.Type.Arguments[0].Name, out var row) && row.Kind == TypeKind.Tuple)
                 text = $"G.Unzip<{CsType(row)}, {CsType(type)}>({text})";
-            return new Code(text, result) { IsStatement = true };
+            return new Code(text, result) { IsStatement = statement };
         }
 
         /// <summary>The `expression` argument of request.security() and request.security_lower_tf(): a lambda the

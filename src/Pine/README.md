@@ -299,8 +299,7 @@ reference), a log or `alert()` call (where TradingView places them is not measur
 
 ### Runtime library (`PineRuntime`, in)
 
-`Series<T>`, `na` arithmetic, the `ta.*` kernels (incremental: sliding sums, Wilder RMA, monotonic deques for
-`highest`/`lowest`, `sar`, `vwap` per session), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
+`Series<T>`, `na` arithmetic, the `ta.*` kernels (`sar`, `vwap` per session, Wilder RMA, ...), `math.*`, `str.*` with TradingView's number formatting, `array.*`,
 `matrix.*`, `map.*`, `color.*`, time and session functions on the exchange time zone (days, weeks, months and intraday
 periods are cut at the start of the symbol's session: the Monday bar of a currency pair with the hours `1700-1700` opens
 on Sunday at 17:00), drawings (`line`, `label`, `box`,
@@ -312,7 +311,32 @@ bool of v4 and v5 (`na` as a bool) is not modelled yet. A `for` loop whose end i
 and v6, Loops: "the header's final counter value is na, which prevents iteration"); as measured in PyneCore
 `core/pine_range.py`, the counter is compared with the end under the tolerance and not truncated (`for i = 0.0 to 0.3
 by 0.1` runs 4 times), a step of 0 or below is a runtime error, an `na` step runs one iteration; an `na` start is
-refused (not measured). The `ta.*` kernels follow PyneSys' measurements where PyneCore `lib/ta.py` cites them:
+refused (not measured). A number plus a sum or a difference of series is added from left to right, parentheses or not
+(`x + (a - b)` and `x += a - b` are `(x + a) - b`; `x - (a - b)` and a sum of constants keep their grouping), and an `na`
+history offset is the current bar. This and every rule below or in the sources that names the repository
+Tealstreet/tealscript-oracle was read off TradingView's chart exports of that repository's scripts (BINANCE:BTCUSDT, 2 and
+1 minutes, October 2026; facts only, neither code nor data of it is in this repository), each rule checked on every bar
+of every script that shows it.
+
+The `ta.*` kernels on `na` values, from those exports: `math.sum`, `ta.sma`, `ta.range` and `ta.stoch` answer on an `na`
+bar from the values before it, `ta.wma`, `ta.dev`, `ta.cci` and `ta.cum` are `na` there; `ta.rising` and `ta.falling`
+count steps, and a step to or from an `na` is none; `ta.correlation` has a ring whose place an `na` bar leaves as it is.
+`ta.highest`, `ta.lowest`, `ta.highestbars` and `ta.lowestbars` are computed as TradingView does since December 2026
+(PyneCore `lib/ta.py`, commit e6c5e7644; 4490 of 4490 values of its export are the same bits here): the window is the last
+`length` values that are not `na` which the call site received, of equal extremes the newest counts, and on an `na` bar
+the window answers as it stands. TradingView changed this: in the exports of October 2026 the oldest of equal extremes
+counts and an `na` empties the window, so six scripts of the oracle differ here on purpose.
+
+Colors are four bytes (red, green, blue, opacity): the transparency reads back as a whole number, `color.new()` and
+`color.rgb()` of constants cut their arguments otherwise than those of series, and `==` depends on the script's version
+and on where a color comes from (`PineColor` in `PineRuntime/Core/Values.cs`). `math.random()` with a seed draws the
+numbers of `java.util.Random`, every call its own sequence. A drawing over the script's limit stays until more than five
+are over it, then all of them are deleted. The eigenvalues and eigenvectors of a matrix are calculated in the order and
+with the signs of TradingView's (`PineRuntime/Library/Eigen.cs`: Householder reduction and implicit QL for a symmetric
+matrix, Hessenberg reduction and QR for another one); the eigenvectors of a matrix with complex eigenvalues are refused
+(not measured).
+
+The `ta.*` kernels follow PyneSys' measurements where PyneCore `lib/ta.py` cites them:
 `crossover` and `crossunder` keep the relation of the last bar where both sources were defined, `cross` the last
 relation unequal beyond the tolerance; `rising`, `falling`, `cmo`, `mfi` and `rsi` apply the tolerance (an `rsi` side
 within it is zero and saturates the result; an `mfi` change within it counts on neither side, an `na` change on both);

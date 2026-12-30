@@ -874,15 +874,16 @@ namespace QuantroLean.Pine.Runtime
             return i < 0 || i > Bar ? double.NaN : a[i];
         }
 
-        // ta.cum's rule (P.CumStep): na until the first term that is not na.
+        // ta.cum's rule (P.ta_cum): na on a bar whose term is na.
         private double[] Cum(Func<int, double> term)
         {
             var a = new double[Bars.Count];
             double s = double.NaN;
             for (int i = 0; i < Bars.Count; i++)
             {
-                s = P.CumStep(s, term(i));
-                a[i] = s;
+                double t = term(i);
+                s = P.CumStep(s, t);
+                a[i] = double.IsFinite(t) ? s : double.NaN;
             }
             return a;
         }
@@ -896,12 +897,13 @@ namespace QuantroLean.Pine.Runtime
             return c == h && c == l || h == l ? 0 : (2 * c - l - h) / (h - l) * Bars.Volume[i];
         });
 
-        // Reference manual: (2 * close - high - low) / ((high - low) * volume).
+        // The reference manual has (2 * close - high - low) / ((high - low) * volume); TradingView's values are the
+        // quotient times the volume (measured on every bar of an export).
         private double[] Iii()
         {
             var a = new double[Bars.Count];
             for (int i = 0; i < a.Length; i++)
-                a[i] = (2 * Bars.Close[i] - Bars.High[i] - Bars.Low[i]) / ((Bars.High[i] - Bars.Low[i]) * Bars.Volume[i]);
+                a[i] = (2 * Bars.Close[i] - Bars.High[i] - Bars.Low[i]) / (Bars.High[i] - Bars.Low[i]) * Bars.Volume[i];
             return a;
         }
 

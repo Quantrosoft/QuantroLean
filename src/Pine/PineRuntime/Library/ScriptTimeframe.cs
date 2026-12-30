@@ -88,7 +88,7 @@ namespace QuantroLean.Pine.Runtime
             }
             foreach (var plot in child.Out.Plots)
             {
-                var mapped = new PlotRecord { Title = plot.Title, Kind = plot.Kind };
+                var mapped = new PlotRecord { Title = plot.Title, Kind = plot.Kind, Offset = plot.Offset };
                 if (C.Out.RecordPlots)
                     for (int i = 0; i < n; i++)
                         mapped.Values.Add(source[i] >= 0 && source[i] < plot.Values.Count ? plot.Values[source[i]] : double.NaN);

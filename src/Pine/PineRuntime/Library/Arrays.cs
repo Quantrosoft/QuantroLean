@@ -408,9 +408,11 @@ namespace QuantroLean.Pine.Runtime
             id.Wrote();
         }
 
+        // Descending, equal elements come with the later index first, the reverse of the ascending order (measured,
+        // tealscript-oracle, trace-equal-key-sort-indices-v6).
         public static PineArray<double> array_sort_indices<T>(PineArray<T> id, string order = "ascending")
         {
-            var positions = SortedPositions(Need(id, "array.sort_indices").Items.ToArray(), Descending(order));
+            var positions = SortedPositions(Need(id, "array.sort_indices").Items.ToArray(), Descending(order), laterFirst: Descending(order));
             return new PineArray<double>(positions.Select(i => (double)i));
         }
 
@@ -440,7 +442,7 @@ namespace QuantroLean.Pine.Runtime
         /// set since, as that script does) is put in order by insertion, a few comparisons per element; past a budget
         /// of comparisons the index sort finishes the job. The order is total (the position breaks every tie), so both
         /// end in the same order.</summary>
-        static int[] SortedPositions<T>(T[] values, bool descending)
+        static int[] SortedPositions<T>(T[] values, bool descending, bool laterFirst = false)
         {
             var positions = new int[values.Length];
             for (int i = 0; i < positions.Length; i++)
@@ -452,7 +454,7 @@ namespace QuantroLean.Pine.Runtime
                     int c = IsNa(values[i]).CompareTo(IsNa(values[j]));
                     if (c == 0)
                         c = Compare(values[j], values[i]);
-                    return c != 0 ? c : i.CompareTo(j);
+                    return c != 0 ? c : laterFirst ? j.CompareTo(i) : i.CompareTo(j);
                 }
                 : (i, j) =>
                 {
@@ -490,12 +492,30 @@ namespace QuantroLean.Pine.Runtime
             return s;
         }
 
-        public static double array_sum(PineArray<double> id) => Sum(Num(id, "array.sum"));
-        public static double array_avg(PineArray<double> id)
+        // array.sum, avg, variance, stdev and standardize leave na elements out; of na elements only, the result is na
+        // (measured on TradingView, Tealstreet/tealscript-oracle: coverage-collections-1, array-standardize-multihole).
+        static List<double> WithoutNa(List<double> a)
         {
-            var a = Num(id, "array.avg");
+            foreach (var x in a)
+                if (double.IsNaN(x))
+                    return a.Where(y => !double.IsNaN(y)).ToList();
+            return a;
+        }
+
+        static double SumOf(List<double> all)
+        {
+            var a = WithoutNa(all);
+            return a.Count == 0 && all.Count > 0 ? double.NaN : Sum(a);
+        }
+
+        static double AvgOf(List<double> all)
+        {
+            var a = WithoutNa(all);
             return a.Count == 0 ? double.NaN : Sum(a) / a.Count;
         }
+
+        public static double array_sum(PineArray<double> id) => SumOf(Num(id, "array.sum"));
+        public static double array_avg(PineArray<double> id) => AvgOf(Num(id, "array.avg"));
 
         // array.max/min(id, nth) as PyneSys measured them on TradingView (PyneCore lib/array.py, max() and min():
         // "FX:EURUSD 240, bar 100, array [10, 20, 30, 40]: max(a, na) -> 40", "[30, na, 10, na] every rank from the
@@ -570,7 +590,7 @@ namespace QuantroLean.Pine.Runtime
 
         public static double array_variance(PineArray<double> id, bool biased = true)
         {
-            var a = Num(id, "array.variance");
+            var a = WithoutNa(Num(id, "array.variance"));
             int n = a.Count;
             if (n == 0 || !biased && n < 2)
                 return double.NaN;
@@ -650,27 +670,37 @@ namespace QuantroLean.Pine.Runtime
             return (count - 1) * 100.0 / (a.Count - 1);
         }
 
+        // The two percentiles as measured on TradingView (Tealstreet/tealscript-oracle, ranked-window-missing-slots,
+        // array-linear-fraction, array-linear-standardize-matrix): na elements stand at the end of the sorted array and
+        // count toward its size.
+        //
+        // Nearest rank: the element at the rank ceil(percentage * size / 100), at least the first; na when an na stands
+        // there. An na percentage is 0 (trace-array-nearest-rank-*-dynamic-na).
         public static double array_percentile_nearest_rank(PineArray<double> id, double percentage)
         {
-            var s = SortedFinite(Num(id, "array.percentile_nearest_rank"));
-            if (s.Length == 0 || double.IsNaN(percentage))
+            var a = Num(id, "array.percentile_nearest_rank");
+            var s = SortedFinite(a);
+            if (a.Count == 0)
                 return double.NaN;
-            int rank = (int)Math.Ceiling(percentage / 100.0 * s.Length);
-            return s[Math.Clamp(rank - 1, 0, s.Length - 1)];
+            int rank = double.IsNaN(percentage) ? 0 : (int)Math.Ceiling(percentage / 100.0 * a.Count);
+            int at = Math.Clamp(rank - 1, 0, a.Count - 1);
+            return at < s.Length ? s[at] : double.NaN;
         }
 
+        // Linear interpolation: at the position size * percentage / 100 + 0.5, counted from 1 and cut to the ends (so
+        // [10, 21] gives 10 at 25 % and 21 at 75 %). A whole position is that element; between two elements the result
+        // is na as soon as the array holds an na anywhere.
         public static double array_percentile_linear_interpolation(PineArray<double> id, double percentage)
         {
-            var s = SortedFinite(Num(id, "array.percentile_linear_interpolation"));
-            if (s.Length == 0 || double.IsNaN(percentage))
+            var a = Num(id, "array.percentile_linear_interpolation");
+            var s = SortedFinite(a);
+            if (a.Count == 0 || double.IsNaN(percentage))
                 return double.NaN;
-            double pos = percentage / 100.0 * (s.Length - 1);
-            int lo = (int)Math.Floor(pos);
-            if (lo >= s.Length - 1)
-                return s[^1];
-            if (lo < 0)
-                return s[0];
-            return s[lo] + (pos - lo) * (s[lo + 1] - s[lo]);
+            double position = Math.Clamp(a.Count * percentage / 100.0 + 0.5, 1, a.Count);
+            int k = (int)position;
+            if (position == k)
+                return k <= s.Length ? s[k - 1] : double.NaN;
+            return s.Length < a.Count ? double.NaN : s[k - 1] + (position - k) * (s[k] - s[k - 1]);
         }
 
         public static bool array_some(PineArray<bool> id) => Need(id, "array.some").Items.Any(x => x);
@@ -1028,11 +1058,7 @@ namespace QuantroLean.Pine.Runtime
             }));
         }
 
-        public static double matrix_avg(PineMatrix<double> id)
-        {
-            var a = Cells(NeedM(id, "matrix.avg")).ToList();
-            return a.Count == 0 ? double.NaN : Sum(a) / a.Count;
-        }
+        public static double matrix_avg(PineMatrix<double> id) => AvgOf(Cells(NeedM(id, "matrix.avg")).ToList());
 
         public static double matrix_max(PineMatrix<double> id) => array_max(new PineArray<double>(Cells(NeedM(id, "matrix.max"))));
         public static double matrix_min(PineMatrix<double> id) => array_min(new PineArray<double>(Cells(NeedM(id, "matrix.min"))));
@@ -1131,22 +1157,62 @@ namespace QuantroLean.Pine.Runtime
             return m;
         }
 
-        // Moore-Penrose pseudo-inverse for a matrix of full column rank, (A^T A)^-1 A^T, or full row rank,
-        // A^T (A A^T)^-1; the rank-deficient case is refused rather than approximated.
+        /// <summary>The singular value decomposition of a matrix with at least as many rows as columns, by one-sided Jacobi
+        /// rotations: the columns of the matrix times V, V, the singular values, and the size up to which one counts as
+        /// zero, max(rows, columns) * 2^-52 times the largest one. For a 2x2 matrix TradingView's limit lies between 1e-16
+        /// and 1e-15 times the largest (measured, Tealstreet/tealscript-oracle, matrix-pinv-cutoff).</summary>
+        static (double[][] columns, double[][] v, double[] sigma, double zero) SingularValues(double[][] rows, int n)
+        {
+            int m = rows.Length;
+            var u = Enumerable.Range(0, n).Select(c => rows.Select(r => r[c]).ToArray()).ToArray();
+            var v = Enumerable.Range(0, n).Select(c => Enumerable.Range(0, n).Select(r => r == c ? 1.0 : 0.0).ToArray()).ToArray();
+            static double Dot(double[] a, double[] b)
+            {
+                double s = 0;
+                for (int i = 0; i < a.Length; i++)
+                    s += a[i] * b[i];
+                return s;
+            }
+            bool turned = true;
+            for (int sweep = 0; turned && sweep < 60; sweep++)
+            {
+                turned = false;
+                for (int p = 0; p < n; p++)
+                    for (int q = p + 1; q < n; q++)
+                    {
+                        double pp = Dot(u[p], u[p]), qq = Dot(u[q], u[q]), pq = Dot(u[p], u[q]);
+                        if (pq == 0 || Math.Abs(pq) <= 1e-16 * Math.Sqrt(pp) * Math.Sqrt(qq))
+                            continue;
+                        turned = true;
+                        double zeta = (qq - pp) / (2 * pq);
+                        double t = (zeta < 0 ? -1 : 1) / (Math.Abs(zeta) + Math.Sqrt(1 + zeta * zeta));
+                        double c = 1 / Math.Sqrt(1 + t * t), s = c * t;
+                        foreach (var x in new[] { u, v })
+                            for (int i = 0; i < x[p].Length; i++)
+                                (x[p][i], x[q][i]) = (c * x[p][i] - s * x[q][i], s * x[p][i] + c * x[q][i]);
+                    }
+            }
+            var sigma = u.Select(c => Math.Sqrt(Dot(c, c))).ToArray();
+            return (u, v, sigma, n == 0 ? 0 : Math.Max(m, n) * Math.Pow(2, -52) * sigma.Max());
+        }
+
+        /// <summary>The Moore-Penrose pseudo-inverse, also of a matrix without full rank.</summary>
         public static PineMatrix<double> matrix_pinv(PineMatrix<double> id)
         {
-            var t = matrix_transpose(NeedM(id, "matrix.pinv"));
-            if (id.Rows.Count >= id.Columns)
+            if (NeedM(id, "matrix.pinv").Rows.Count < id.Columns)
+                return matrix_transpose(matrix_pinv(matrix_transpose(id)));
+            int m = id.Rows.Count, n = id.Columns;
+            if (id.Rows.Any(r => r.Any(x => !double.IsFinite(x))))
+                return new PineMatrix<double>(n, m, double.NaN);
+            var (u, v, sigma, zero) = SingularValues(id.Rows.Select(r => r.ToArray()).ToArray(), n);
+            return Map(new PineMatrix<double>(n, m, 0), (r, c) =>
             {
-                var ata = matrix_mult(t, id);
-                if (matrix_det(ata) == 0)
-                    throw new PineNotSupportedException("matrix.pinv of a rank-deficient matrix");
-                return matrix_mult(matrix_inv(ata), t);
-            }
-            var aat = matrix_mult(id, t);
-            if (matrix_det(aat) == 0)
-                throw new PineNotSupportedException("matrix.pinv of a rank-deficient matrix");
-            return matrix_mult(t, matrix_inv(aat));
+                double sum = 0;
+                for (int k = 0; k < n; k++)
+                    if (sigma[k] > zero)
+                        sum += v[k][r] * (u[k][c] / sigma[k] / sigma[k]);
+                return sum;
+            });
         }
 
         public static PineMatrix<double> matrix_pow(PineMatrix<double> id, double power)
@@ -1204,66 +1270,37 @@ namespace QuantroLean.Pine.Runtime
             return m;
         }
 
-        // Jacobi rotations; Pine's eigen functions are defined for any square matrix, only the symmetric case is
-        // computed here and the rest refused.
-        static (double[] values, double[][] vectors) Eigen(PineMatrix<double> id, string fn)
+        // The eigenvalues and eigenvectors are calculated in PineRuntime/Library/Eigen.cs. TradingView's order: from the
+        // largest to the smallest for a symmetric matrix, as the decomposition gives them for another one; the vectors of
+        // a symmetric matrix have the length 1, those of another one keep the length of the calculation (all measured,
+        // Tealstreet/tealscript-oracle, 30.12.2026: eigen-reference, eigen-nonsymmetric-*, eigenvectors-and-integer-pinv).
+        static (double[] values, double[][] vectors) Eigen(PineMatrix<double> id, string fn, bool vectors)
         {
             Square(id, fn);
-            if (!matrix_is_symmetric(id))
-                throw new PineNotSupportedException($"{fn} of a non-symmetric matrix");
-            int n = id.Columns;
             var a = id.Rows.Select(r => r.ToArray()).ToArray();
-            var v = new double[n][];
+            int n = a.Length;
+            if (a.Any(r => r.Any(x => !double.IsFinite(x))))
+                throw new PineNotSupportedException($"{fn} of a matrix with na or infinite elements (not measured on TradingView)");
+            if (EigenSolver.IsSymmetric(a))
+            {
+                var (d, z) = EigenSolver.Symmetric(a);
+                var order = Enumerable.Range(0, n).OrderByDescending(i => d[i]).ToArray();
+                return (order.Select(i => d[i]).ToArray(), order.Select(i => z.Select(row => row[i]).ToArray()).ToArray());
+            }
+            var (re, im, v) = EigenSolver.General(a);
+            // Of a complex pair the array holds the real parts. Only a pair without one, 0 and 0, is measured, so another
+            // one could as well read 0 there; eigenvectors of such a matrix are not measured at all.
             for (int i = 0; i < n; i++)
-            {
-                v[i] = new double[n];
-                v[i][i] = 1;
-            }
-            for (int sweep = 0; sweep < 100; sweep++)
-            {
-                double off = 0;
-                for (int p = 0; p < n; p++)
-                    for (int q = p + 1; q < n; q++)
-                        off += a[p][q] * a[p][q];
-                if (off < 1e-30)
-                    break;
-                for (int p = 0; p < n; p++)
-                    for (int q = p + 1; q < n; q++)
-                    {
-                        if (a[p][q] == 0)
-                            continue;
-                        double theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
-                        double t = Math.Sign(theta == 0 ? 1 : theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
-                        double c = 1 / Math.Sqrt(t * t + 1), s = t * c;
-                        for (int k = 0; k < n; k++)
-                        {
-                            double akp = a[k][p], akq = a[k][q];
-                            a[k][p] = c * akp - s * akq;
-                            a[k][q] = s * akp + c * akq;
-                        }
-                        for (int k = 0; k < n; k++)
-                        {
-                            double apk = a[p][k], aqk = a[q][k];
-                            a[p][k] = c * apk - s * aqk;
-                            a[q][k] = s * apk + c * aqk;
-                        }
-                        for (int k = 0; k < n; k++)
-                        {
-                            double vkp = v[k][p], vkq = v[k][q];
-                            v[k][p] = c * vkp - s * vkq;
-                            v[k][q] = s * vkp + c * vkq;
-                        }
-                    }
-            }
-            var order = Enumerable.Range(0, n).OrderByDescending(i => a[i][i]).ToArray();
-            return (order.Select(i => a[i][i]).ToArray(), order.Select(i => v.Select(row => row[i]).ToArray()).ToArray());
+                if (im[i] != 0 && (vectors || Math.Abs(re[i]) > 1e-12))
+                    throw new PineNotSupportedException($"{fn} of a matrix with complex eigenvalues (not measured on TradingView)");
+            return (re, Enumerable.Range(0, n).Select(i => v.Select(row => row[i]).ToArray()).ToArray());
         }
 
-        public static PineArray<double> matrix_eigenvalues(PineMatrix<double> id) => new(Eigen(id, "matrix.eigenvalues").values);
+        public static PineArray<double> matrix_eigenvalues(PineMatrix<double> id) => new(Eigen(id, "matrix.eigenvalues", false).values);
 
         public static PineMatrix<double> matrix_eigenvectors(PineMatrix<double> id)
         {
-            var (_, vectors) = Eigen(id, "matrix.eigenvectors");
+            var (_, vectors) = Eigen(id, "matrix.eigenvectors", true);
             int n = vectors.Length;
             return Map(new PineMatrix<double>(n, n, 0), (r, c) => vectors[c][r]);
         }
@@ -1278,21 +1315,24 @@ namespace QuantroLean.Pine.Runtime
             return true;
         }
 
-        public static bool matrix_is_zero(PineMatrix<double> id) => All(id, "matrix.is_zero", (r, c) => id.Rows[r][c] == 0);
-        public static bool matrix_is_binary(PineMatrix<double> id) => All(id, "matrix.is_binary", (r, c) => id.Rows[r][c] is 0 or 1);
+        // The elements compare with the tolerance of `==` (measured on TradingView, Tealstreet/tealscript-oracle:
+        // matrix-zero-binary-epsilon-boundary, matrix-predicate-epsilon: 1e-10 counts as 0, the next double does not).
+        public static bool matrix_is_zero(PineMatrix<double> id) => All(id, "matrix.is_zero", (r, c) => G.Eq(id.Rows[r][c], 0));
+        public static bool matrix_is_binary(PineMatrix<double> id) =>
+            All(id, "matrix.is_binary", (r, c) => G.Eq(id.Rows[r][c], 0) || G.Eq(id.Rows[r][c], 1));
         public static bool matrix_is_symmetric(PineMatrix<double> id) =>
-            NeedM(id, "matrix.is_symmetric").Rows.Count == id.Columns && All(id, "matrix.is_symmetric", (r, c) => id.Rows[r][c] == id.Rows[c][r]);
+            NeedM(id, "matrix.is_symmetric").Rows.Count == id.Columns && All(id, "matrix.is_symmetric", (r, c) => G.Eq(id.Rows[r][c], id.Rows[c][r]));
         public static bool matrix_is_antisymmetric(PineMatrix<double> id) =>
-            NeedM(id, "matrix.is_antisymmetric").Rows.Count == id.Columns && All(id, "matrix.is_antisymmetric", (r, c) => id.Rows[r][c] == -id.Rows[c][r]);
+            NeedM(id, "matrix.is_antisymmetric").Rows.Count == id.Columns && All(id, "matrix.is_antisymmetric", (r, c) => G.Eq(id.Rows[r][c], -id.Rows[c][r]));
         public static bool matrix_is_diagonal(PineMatrix<double> id) =>
-            NeedM(id, "matrix.is_diagonal").Rows.Count == id.Columns && All(id, "matrix.is_diagonal", (r, c) => r == c || id.Rows[r][c] == 0);
+            NeedM(id, "matrix.is_diagonal").Rows.Count == id.Columns && All(id, "matrix.is_diagonal", (r, c) => r == c || G.Eq(id.Rows[r][c], 0));
         public static bool matrix_is_antidiagonal(PineMatrix<double> id) =>
-            NeedM(id, "matrix.is_antidiagonal").Rows.Count == id.Columns && All(id, "matrix.is_antidiagonal", (r, c) => r + c == id.Columns - 1 || id.Rows[r][c] == 0);
+            NeedM(id, "matrix.is_antidiagonal").Rows.Count == id.Columns && All(id, "matrix.is_antidiagonal", (r, c) => r + c == id.Columns - 1 || G.Eq(id.Rows[r][c], 0));
         public static bool matrix_is_identity(PineMatrix<double> id) =>
-            NeedM(id, "matrix.is_identity").Rows.Count == id.Columns && All(id, "matrix.is_identity", (r, c) => id.Rows[r][c] == (r == c ? 1 : 0));
+            NeedM(id, "matrix.is_identity").Rows.Count == id.Columns && All(id, "matrix.is_identity", (r, c) => G.Eq(id.Rows[r][c], r == c ? 1 : 0));
         public static bool matrix_is_triangular(PineMatrix<double> id) =>
             NeedM(id, "matrix.is_triangular").Rows.Count == id.Columns
-            && (All(id, "matrix.is_triangular", (r, c) => c <= r || id.Rows[r][c] == 0) || All(id, "matrix.is_triangular", (r, c) => c >= r || id.Rows[r][c] == 0));
+            && (All(id, "matrix.is_triangular", (r, c) => c <= r || G.Eq(id.Rows[r][c], 0)) || All(id, "matrix.is_triangular", (r, c) => c >= r || G.Eq(id.Rows[r][c], 0)));
         public static bool matrix_is_stochastic(PineMatrix<double> id) =>
             All(id, "matrix.is_stochastic", (r, c) => id.Rows[r][c] >= 0) && id.Rows.All(r => Math.Abs(r.Sum() - 1) < 1e-12);
     }

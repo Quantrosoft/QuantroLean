@@ -82,7 +82,8 @@ namespace QuantroLean.Tests.PineCompilerRunTest
     /// <c>--compare &lt;csv&gt;</c> (lines <c>script,chart export</c>; instead of <c>--bars</c>) runs each script on the bars
     /// of its own chart export of TradingView and compares every plot with the export's column of that title
     /// (<see cref="ValueComparison"/>): a script with a difference is <c>differs</c>. The symbol comes from
-    /// <c>&lt;csv&gt;.json</c>, as beside <c>--bars</c>.
+    /// <c>&lt;csv&gt;.json</c>, as beside <c>--bars</c>. <c>--differences &lt;csv&gt;</c> writes one line per differing column:
+    /// how many bars differ, the first and the last of them (0-based) and both values on the first.
     /// Test inputs that are not ours are passed by path and never copied into the repository.
     /// </summary>
     internal static class Program
@@ -97,7 +98,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             bool quiet = false;
             int limit = int.MaxValue, examples = 3, threads = 1;
             double timeLimit = 30;
-            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null, tradesDir = null, comparePath = null;
+            string? barsPath = null, dump = null, only = null, ticker = "SPY", fingerprints = null, tradesDir = null, comparePath = null, differencesPath = null;
             bool evaluateAllRequests = false;
             var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var versions = new HashSet<int>();
@@ -128,6 +129,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
                     case "--bar-magnifier-bars": PineBarMagnifier.MaxBars = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--feed": feedPaths.Add(args[++i]); break;
                     case "--compare": comparePath = args[++i]; break;
+                    case "--differences": differencesPath = args[++i]; break;
                     default: inputs.Add(args[i]); break;
                 }
             }
@@ -220,6 +222,9 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             int trades = all.Where(f => f.Class == "ok").Sum(f => f.Trades);
             Console.WriteLine($"[RUNTEST][END] files={all.Count} " + string.Join(" ", classes.Select(c => $"{c}={counts[c]}"))
                 + $" strategies={strategies} trades={trades} ms={watch.ElapsedMilliseconds}");
+            if (s_compare is not null && differencesPath is not null)
+                File.WriteAllLines(differencesPath, new[] { ValueComparison.DetailHeader }.Concat(
+                    s_compare.OrderBy(v => v.Key, StringComparer.Ordinal).SelectMany(v => v.Value.Details.Select(d => $"\"{v.Key}\",{d}"))));
             if (s_compare is not null)
                 Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "[RUNTEST][COMPARE] columns={0} values={1} largest_relative_difference_counted_equal={2:G3}",
                     s_compare.Values.Sum(v => v.Columns), s_compare.Values.Sum(v => v.Values), s_compare.Values.Select(v => v.Worst).DefaultIfEmpty().Max()));
@@ -358,6 +363,7 @@ namespace QuantroLean.Tests.PineCompilerRunTest
             {
                 S(plot.Title);
                 S(plot.Kind);
+                S(plot.Offset);
                 foreach (var v in plot.Values)
                     N(v);
                 sb.Append('\n');

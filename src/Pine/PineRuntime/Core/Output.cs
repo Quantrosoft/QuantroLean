@@ -147,6 +147,18 @@ namespace QuantroLean.Pine.Runtime
         public required string Title { get; init; }
         public required string Kind { get; init; }
         public readonly List<double> Values = new List<double>();
+
+        /// <summary>The offset of the last bar, which moves the whole plot, also when it is a series (measured on
+        /// TradingView, Tealstreet/tealscript-oracle: plot-series-offset, plotshape-series-offset, v3 to v5).</summary>
+        public int Offset;
+
+        /// <summary>What the chart shows and exports on a bar: the value <see cref="Offset"/> bars earlier, na when it is
+        /// infinite or of 1e100 or more (measured there, plot-magnitude-cutoff; the script's own value stays).</summary>
+        public double Shown(int bar)
+        {
+            int k = bar - Offset;
+            return k >= 0 && k < Values.Count && Math.Abs(Values[k]) < 1e100 ? Values[k] : double.NaN;
+        }
     }
 
     /// <summary>What a run produced besides the strategy's trades: plots, drawings, alerts and logs.</summary>
@@ -172,12 +184,13 @@ namespace QuantroLean.Pine.Runtime
 
         public void BeginBar() => PlotCursor = 0;
 
-        public PinePlot Plot(string kind, string? title, double value, int bar)
+        public PinePlot Plot(string kind, string? title, double value, int bar, double offset = 0)
         {
             int k = PlotCursor++;
             if (k == Plots.Count)
                 Plots.Add(new PlotRecord { Title = title ?? $"Plot{k}", Kind = kind });
             var rec = Plots[k];
+            rec.Offset = double.IsNaN(offset) ? 0 : (int)offset;
             if (RecordPlots)
             {
                 while (rec.Values.Count < bar)
@@ -190,17 +203,26 @@ namespace QuantroLean.Pine.Runtime
             return new PinePlot { Title = rec.Title, Index = k };
         }
 
-        /// <summary>Adds a new drawing and deletes the oldest ones over the script's limit, as TradingView's garbage
-        /// collection does.</summary>
+        /// <summary>How many drawings over the script's limit TradingView keeps before it collects.</summary>
+        private const int Slack = 5;
+
+        /// <summary>Adds a new drawing and deletes the oldest ones over the script's limit as TradingView does: nothing
+        /// until more than five are over it, then all that are (measured, Tealstreet/tealscript-oracle, drawing-gc and
+        /// drawing-cadence: limits 1 to 500, lines, labels, boxes and polylines, also several new ones on one bar, pauses
+        /// and deletions between them).</summary>
         public void Track<T>(PineArray<T> all, T drawing, int max) where T : PineDrawing
         {
             DrawingsCreated++;
             all.Items.Add(drawing);
-            while (all.Items.Count > Math.Max(max, 1))
+            int over = all.Items.Count - Math.Max(max, 1);
+            if (over > Slack)
             {
-                all.Items[0].Changing();
-                all.Items[0].Deleted = true;
-                all.Items.RemoveAt(0);
+                for (int i = 0; i < over; i++)
+                {
+                    all.Items[i].Changing();
+                    all.Items[i].Deleted = true;
+                }
+                all.Items.RemoveRange(0, over);
             }
             all.Wrote();
         }

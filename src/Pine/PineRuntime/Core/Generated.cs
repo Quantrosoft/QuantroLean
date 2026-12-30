@@ -40,8 +40,9 @@ namespace QuantroLean.Pine.Runtime
         }
 
         /// <summary>`name[k]` of a built-in variable without a history accessor of its own: the series is recorded at
-        /// the end of every bar, so k = 0 is the current value and k >= 1 a recorded one.</summary>
-        public static T BuiltinAt<T>(Series<T> series, double k, T current) => k == 0 ? current : series.Before(k);
+        /// the end of every bar, so k = 0 (or na, see <see cref="Series{T}.Get"/>) is the current value and k >= 1 a
+        /// recorded one.</summary>
+        public static T BuiltinAt<T>(Series<T> series, double k, T current) => k == 0 || double.IsNaN(k) ? current : series.Before(k);
 
         /// <summary>The object of a field access (`obj.field`, read or assigned). A field of an na object stops the
         /// script, as PyneSys measured on TradingView (PyneCore types/na.py: "A field of an na object stops the script
