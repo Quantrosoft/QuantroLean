@@ -560,14 +560,12 @@ namespace QuantroLean.Pine.Runtime
         public static PineArray<string?> str_split(string? @string, string? separator)
         {
             @string ??= "";
-            // An empty separator gives the characters, an empty string one empty part (PyneCore lib/string.py,
-            // measured on TradingView: split("abc", "") is ["a", "b", "c"], split("", "") is [""]).
+            // An empty separator gives the characters, an empty string one empty part, and empty parts stay, at the start and
+            // the end too (PyneCore t05_string test_001, measured on TradingView: split("abc", "") is ["a", "b", "c"],
+            // split("", "") is [""], split(",a,", ",") is ["", "a", ""]).
             if (string.IsNullOrEmpty(separator))
                 return @string.Length == 0 ? new PineArray<string?>(new string?[] { "" }) : new PineArray<string?>(@string.Select(ch => (string?)ch.ToString()));
-            var parts = @string.Split(separator);
-            if (parts.Length > 1 && (parts[0].Length == 0 || parts[^1].Length == 0) && !PineAssumptions.Take("str.split() keeps empty parts"))
-                throw new PineNotSupportedException("str.split() with an empty part at the start or the end (TradingView's handling of it is not measured yet)");
-            return new PineArray<string?>(parts);
+            return new PineArray<string?>(@string.Split(separator));
         }
 
         public static double str_tonumber(string? @string)
@@ -664,7 +662,8 @@ namespace QuantroLean.Pine.Runtime
                             _ => NumberText.Format(d, style!),
                         };
                     case "date" or "time":
-                        return str_format_time(C, d, style?.Trim(), null);
+                        // UTC, never another zone (user manual v6, Concepts / Strings: "It uses UTC+0 exclusively").
+                        return PineTimeText.Format(d, DateStyle(type!, style), TimeZoneInfo.Utc, "of str.format()");
                     default:
                         throw new PineNotSupportedException($"str.format() with the format type '{type}' (not measured)");
                 }
@@ -686,6 +685,22 @@ namespace QuantroLean.Pine.Runtime
             return FormatValue(value);
         }
 
+        // MessageFormat's named styles are those of Java's DateFormat in the US locale; without a style it is the medium one.
+        // They are Java's documented patterns, not measured on TradingView. The two time styles that name the zone are refused.
+        private static string DateStyle(string type, string? style)
+        {
+            bool date = type.Equals("date", StringComparison.OrdinalIgnoreCase);
+            return style?.Trim().ToLowerInvariant() switch
+            {
+                null or "" or "medium" => date ? "MMM d, yyyy" : "h:mm:ss a",
+                "short" => date ? "M/d/yy" : "h:mm a",
+                "long" when date => "MMMM d, yyyy",
+                "full" when date => "EEEE, MMMM d, yyyy",
+                "long" or "full" => throw new PineNotSupportedException($"str.format() with the style 'time,{style!.Trim()}' (the name of the zone is not measured)"),
+                _ => style!,
+            };
+        }
+
         /// <summary>An array&lt;int&gt; argument of str.format() (the generated code marks it; its elements are doubles at
         /// run time).</summary>
         public sealed class PineIntElements
@@ -695,64 +710,12 @@ namespace QuantroLean.Pine.Runtime
 
         public static PineIntElements IntElements(PineArray<double>? array) => new PineIntElements { Array = array };
 
-        /// <summary>str.format_time(): Java's SimpleDateFormat letters in the exchange time zone (or the given
-        /// one). An na time formats as 0, the epoch (PyneCore lib/string.py, measured on TradingView in v5 and v6:
+        /// <summary>str.format_time(): Java's SimpleDateFormat (<see cref="PineTimeText"/>) in the exchange time zone or the
+        /// given one. An na time formats as 0, the epoch (PyneCore lib/string.py, measured on TradingView in v5 and v6:
         /// "1970-01-01 00:00:00.000" in UTC, and the result is not na).</summary>
-        public static string str_format_time(PineContext C, double time, string? format = "yyyy-MM-dd'T'HH:mm:ssZ", string? timezone = null)
-        {
-            if (double.IsNaN(time))
-                time = 0;
-            var zone = string.IsNullOrEmpty(timezone) ? C.Zone : ZoneOf(C, timezone);
-            var utc = UtcOf(time);
-            var local = TimeZoneInfo.ConvertTimeFromUtc(utc, zone);
-            format ??= "yyyy-MM-dd'T'HH:mm:ssZ";
-            var sb = new StringBuilder();
-            int i = 0;
-            while (i < format.Length)
-            {
-                char ch = format[i];
-                if (ch == '\'')
-                {
-                    int end = format.IndexOf('\'', i + 1);
-                    if (end < 0)
-                        end = format.Length;
-                    sb.Append(format, i + 1, end - i - 1);
-                    i = end + 1;
-                    continue;
-                }
-                if (!char.IsLetter(ch))
-                {
-                    sb.Append(ch);
-                    i++;
-                    continue;
-                }
-                int j = i;
-                while (j < format.Length && format[j] == ch)
-                    j++;
-                int count = j - i;
-                var offset = zone.GetUtcOffset(utc);
-                sb.Append(ch switch
-                {
-                    'y' => count == 2 ? (local.Year % 100).ToString("00") : local.Year.ToString(new string('0', Math.Max(count, 1))),
-                    'M' => count >= 4 ? local.ToString("MMMM", CultureInfo.InvariantCulture) : count == 3 ? local.ToString("MMM", CultureInfo.InvariantCulture) : local.Month.ToString(new string('0', count)),
-                    'd' => local.Day.ToString(new string('0', count)),
-                    'H' => local.Hour.ToString(new string('0', count)),
-                    'h' => ((local.Hour + 11) % 12 + 1).ToString(new string('0', count)),
-                    'm' => local.Minute.ToString(new string('0', count)),
-                    's' => local.Second.ToString(new string('0', count)),
-                    'S' => local.Millisecond.ToString(new string('0', count)),
-                    'E' => count >= 4 ? local.ToString("dddd", CultureInfo.InvariantCulture) : local.ToString("ddd", CultureInfo.InvariantCulture),
-                    'a' => local.Hour < 12 ? "AM" : "PM",
-                    'Z' => (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString("hhmm", CultureInfo.InvariantCulture),
-                    'z' => zone.Id,
-                    'D' => local.DayOfYear.ToString(new string('0', count)),
-                    'w' => ISOWeek.GetWeekOfYear(local).ToString(new string('0', count)),
-                    _ => new string(ch, count),
-                });
-                i = j;
-            }
-            return sb.ToString();
-        }
+        public static string str_format_time(PineContext C, double time, string? format = "yyyy-MM-dd'T'HH:mm:ssZ", string? timezone = null) =>
+            PineTimeText.Format(time, format ?? "yyyy-MM-dd'T'HH:mm:ssZ", ZoneOf(C, timezone),
+                string.IsNullOrEmpty(timezone) ? C.Symbol.Timezone : timezone.Trim());
 
         // --- colors ----------------------------------------------------------------------------------------------
 
@@ -818,7 +781,8 @@ namespace QuantroLean.Pine.Runtime
         {
             string tz = timezone.Trim();
             var m = Regex.Match(tz, @"^(?:UTC|GMT)?\s*([+-])(\d{1,2}):?(\d{2})?$");
-            if (m.Success || tz is "UTC" or "GMT")
+            // "UTC0" is UTC+0 in the user manual (Concepts / Time, "timestamp()").
+            if (m.Success || tz is "UTC" or "GMT" or "UTC0")
             {
                 if (!m.Success)
                     return TimeZoneInfo.Utc;
@@ -832,61 +796,30 @@ namespace QuantroLean.Pine.Runtime
             return PineContext.FindZone(tz);
         }
 
+        // The calendar fields of a time; those of an na time are the epoch's, never na (PyneCore t03_time test_020, measured on
+        // TradingView: year(na) is 1969 in New York and 1970 in UTC, hour(na, "Asia/Kolkata") is 5) [CALENDAR].
         private static DateTime LocalOf(PineContext C, double time, string? timezone) =>
-            TimeZoneInfo.ConvertTimeFromUtc(UtcOf(time), ZoneOf(C, timezone));
+            PineDates.FieldsOf(time, ZoneOf(C, timezone)).Local;
 
-        /// <summary>A UNIX time in milliseconds as a UTC DateTime; a time outside the years 1 to 9999 is refused
-        /// (TradingView's handling of it is not measured).</summary>
-        private static DateTime UtcOf(double time)
+        public static double year(PineContext C, double time, string? timezone = null)
         {
-            double min = (DateTime.MinValue - DateTime.UnixEpoch).TotalMilliseconds;
-            double max = (DateTime.MaxValue - DateTime.UnixEpoch).TotalMilliseconds;
-            if (!(time >= min && time <= max))
-                throw new PineNotSupportedException($"the time {time.ToString(CultureInfo.InvariantCulture)} ms, outside the years 1 to 9999");
-            return DateTime.UnixEpoch.AddMilliseconds(time);
+            var (local, years) = PineDates.FieldsOf(time, ZoneOf(C, timezone));
+            return local.Year + years;
         }
 
-        public static double year(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Year;
-        public static double month(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Month;
-        public static double dayofmonth(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Day;
-        public static double dayofweek(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : (int)LocalOf(C, time, timezone).DayOfWeek + 1;
-        public static double hour(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Hour;
-        public static double minute(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Minute;
-        public static double second(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : LocalOf(C, time, timezone).Second;
-        public static double weekofyear(PineContext C, double time, string? timezone = null) => double.IsNaN(time) ? double.NaN : ISOWeek.GetWeekOfYear(LocalOf(C, time, timezone));
+        public static double month(PineContext C, double time, string? timezone = null) => LocalOf(C, time, timezone).Month;
+        public static double dayofmonth(PineContext C, double time, string? timezone = null) => LocalOf(C, time, timezone).Day;
+        public static double dayofweek(PineContext C, double time, string? timezone = null) => (int)LocalOf(C, time, timezone).DayOfWeek + 1;
+        public static double hour(PineContext C, double time, string? timezone = null) => LocalOf(C, time, timezone).Hour;
+        public static double minute(PineContext C, double time, string? timezone = null) => LocalOf(C, time, timezone).Minute;
+        public static double second(PineContext C, double time, string? timezone = null) => LocalOf(C, time, timezone).Second;
+        public static double weekofyear(PineContext C, double time, string? timezone = null) => ISOWeek.GetWeekOfYear(LocalOf(C, time, timezone));
 
-        /// <summary>timestamp(timezone, year, month, day, hour, minute, second): milliseconds since 1970 UTC; values
-        /// out of range roll over (month 13 is January of the next year).</summary>
-        public static double timestamp(PineContext C, string? timezone, double year, double month, double day, double hour = 0, double minute = 0, double second = 0)
-        {
-            if (double.IsNaN(year) || double.IsNaN(month) || double.IsNaN(day) || double.IsNaN(hour) || double.IsNaN(minute) || double.IsNaN(second))
-                return double.NaN;
-            // A published script calls timestamp(0, 0, 0, 0, 0, 0); what TradingView returns for a year outside 1..9999
-            // (and for the months and days that roll into one) is not measured yet: refused, never approximated.
-            const double before = -62135596800000, after = 253402300799000;   // 01.01.0001 and 31.12.9999, in ms since 1970
-            if ((year < 1 || year > 9999) && PineAssumptions.Take("timestamp() outside the years 1 to 9999 is the nearest date inside"))
-                return year < 1 ? before : after;
-            if (year < 1 || year > 9999)
-                throw new PineNotSupportedException($"timestamp() with the year {year} (TradingView's value outside the years 1 to 9999 is not measured yet)");
-            var zone = ZoneOf(C, timezone);
-            DateTime utc;
-            try
-            {
-                var local = new DateTime((int)year, 1, 1, 0, 0, 0, DateTimeKind.Unspecified)
-                    .AddMonths((int)month - 1).AddDays((int)day - 1).AddHours((int)hour).AddMinutes((int)minute).AddSeconds((int)second);
-                utc = zone.IsInvalidTime(local) ? TimeZoneInfo.ConvertTimeToUtc(local.AddHours(1), zone) : TimeZoneInfo.ConvertTimeToUtc(local, zone);
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                // a published v4 strategy's default end date is timestamp(9999, 31, 12, 23, 59): month 31 rolls past
-                // the year 9999, which no date of this runtime can hold
-                if (PineAssumptions.Take("timestamp() outside the years 1 to 9999 is the nearest date inside"))
-                    return year > 5000 ? after : before;
-                throw new PineNotSupportedException($"timestamp({year}, {month}, {day}, {hour}, {minute}, {second}) rolls past the year 9999 "
-                    + "(TradingView's value there is not measured yet)");
-            }
-            return (utc - DateTime.UnixEpoch).TotalMilliseconds;
-        }
+        /// <summary>timestamp(timezone, year, month, day, hour, minute, second): milliseconds since 1970 UTC; a value out of
+        /// its range rolls over (month 13 is January of the next year), na is 0, and the year has no bound
+        /// [CALENDAR].</summary>
+        public static double timestamp(PineContext C, string? timezone, double year, double month, double day, double hour = 0, double minute = 0, double second = 0) =>
+            PineDates.ToUtc(ZoneOf(C, timezone), year, month, day, hour, minute, second);
 
         public static double timestamp(PineContext C, double year, double month, double day, double hour = 0, double minute = 0, double second = 0) =>
             timestamp(C, null, year, month, day, hour, minute, second);

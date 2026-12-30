@@ -130,9 +130,20 @@ namespace QuantroLean.Pine.Runtime
             {
                 return TimeZoneInfo.FindSystemTimeZoneById(id);
             }
-            catch (TimeZoneNotFoundException)
+            catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException)
             {
-                return TimeZoneInfo.Utc;
+                // IANA names .NET does not find on Windows; the tz database links them to these zones. A published
+                // strategy filters by time(timeframe.period, session, "CET").
+                string? link = id switch
+                {
+                    "CET" or "MET" => "Europe/Brussels",
+                    "EET" => "Europe/Athens",
+                    "WET" => "Europe/Lisbon",
+                    _ => null,
+                };
+                if (link is not null)
+                    return FindZone(link);
+                throw new PineNotSupportedException($"the time zone '{id}' (not known here; TradingView's handling is not measured)");
             }
         }
 

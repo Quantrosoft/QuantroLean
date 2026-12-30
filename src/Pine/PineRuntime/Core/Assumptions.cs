@@ -28,8 +28,8 @@ namespace QuantroLean.Pine.Runtime
 {
     /// <summary>
     /// [ASSUME] The engine refuses a script where TradingView's behaviour is not measured or a series is missing. For
-    /// sorting a large collection that is too strict: most of those places are the text of a label, an end date beyond
-    /// the year 9999 or a filter the script leaves switched off. Between <see cref="Begin"/> and <see cref="End"/> the
+    /// sorting a large collection that is too strict: most of those places are the text of a label or a filter the
+    /// script leaves switched off. Between <see cref="Begin"/> and <see cref="End"/> the
     /// run of this thread goes on there with one named assumption, and the list of the assumptions it used belongs to
     /// its result: such a run says whether a script is worth a closer look, not what TradingView shows. Outside (every
     /// other host, and PineMatrix without --assume) nothing changes.

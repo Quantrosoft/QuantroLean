@@ -417,8 +417,14 @@ names in any case, an ISO time after a colon ("2021-01-13:05:00"), year and year
 ("03-04-2023" is 4 March), a zone ignored after a month name without a time; other forms are refused
 (`PineRuntime/Library/DateString.cs`). The na string is `""`, as PyneSys measured on TradingView (PyneCore
 `types/na.py`, `lib/string.py`): `na("")` is true, `na == ""`, and the `str.*` functions read an na argument as `""`
-(`str.contains("abc", na)` is true); `str.substring`, `str.replace`, `str.split` with an empty separator and
-`str.format_time(na)` follow the cases measured there. `time(tf, bars_back)` and `time_close(tf, bars_back)` are their value on the chart bar that many bars back, `na` while the
+(`str.contains("abc", na)` is true); `str.substring`, `str.replace` and `str.split` follow the cases
+measured there. Dates follow the measurements of the same source (`PineRuntime/Library/Dates.cs`): `timestamp()` has no
+bound on the year, reads dates before 15 October 1582 in the Julian calendar and an `na` part as 0; the calendar fields
+of an `na` time are those of the epoch (`year(na)` is 1970 in UTC), as `str.format_time(na)` is; `str.format_time()`
+takes the letters and the zone names of Java's `SimpleDateFormat` and stops the script at any other unquoted letter;
+`str.format()` writes dates in UTC, as the User Manual says. Refused, because not measured: a date before the change of
+the calendar in a zone other than UTC or a fixed offset, the calendar fields of such a time, the name of a zone
+missing in the measured list, and a time zone the system does not know. `time(tf, bars_back)` and `time_close(tf, bars_back)` are their value on the chart bar that many bars back, `na` while the
 chart has none there (measured by PyneSys across weekends and missing bars, PyneCore `lib/__init__.py`, and in
 Tealstreet/tealscript-oracle 5000 bars back); a future bar (`bars_back` from -500 to -1) is computed on the chart's own
 intraday timeframe of a symbol that trades around the clock and refused elsewhere, as is `timeframe_bars_back`. The session strings of `time()` and `time_close()` follow the

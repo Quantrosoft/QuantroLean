@@ -55,7 +55,8 @@ namespace QuantroLean.Pine.Runtime
     /// Kept from the reference's forms besides: "MMM d yyyy HH:mm", "yyyy/MM/dd" and a one-digit month or day in the
     /// ISO forms (each with one reading only). An offset of three digits is read
     /// only as "000" (every split of it is zero; "01 Jan 2000 01:00 +000" in pynecore-strategies super_8_30m_btc); a
-    /// string of another form, an empty one and fractions of a second are refused: TradingView's reading is not
+    /// string of another form and an empty one are refused, as is a fraction of a second but for the milliseconds of an ISO
+    /// date-time with its offset ("2026-08-01T11:00:00.250-0500", measured by PyneSys): TradingView's reading is not
     /// measured.
     /// </summary>
     internal static class DateString
@@ -81,6 +82,7 @@ namespace QuantroLean.Pine.Runtime
 
         private static readonly Regex s_iso = new Regex(
             @"^(\d{4})-(\d{1,2})-(\d{1,2})[T\s:](\d{1,2}):(\d{2})(?::(\d{2}))?(?:([+-])(\d{2}):?(\d{2}))?$", RegexOptions.CultureInvariant);
+        private static readonly Regex s_isoFraction = new Regex(@"(:\d{2}:\d{2})\.(\d{3})([+-]\d{2}:?\d{2})$", RegexOptions.CultureInvariant);
 
         private static readonly Regex s_partial = new Regex(@"^(\d{4})(?:[-/.](\d{1,2}))?$", RegexOptions.CultureInvariant);
 
@@ -122,7 +124,8 @@ namespace QuantroLean.Pine.Runtime
             }
 
             // ISO date-time
-            var iso = s_iso.Match(s);
+            var fraction = s_isoFraction.Match(s);
+            var iso = s_iso.Match(fraction.Success ? s.Remove(fraction.Groups[2].Index - 1, 4) : s);
             if (iso.Success && words == 0)
             {
                 int offset = 0;
@@ -134,7 +137,8 @@ namespace QuantroLean.Pine.Runtime
                     offset = (hours * 60 + minutes) * (iso.Groups[7].Value == "-" ? -1 : 1);
                 }
                 return Build(Int(iso.Groups[1].Value), Int(iso.Groups[2].Value), Int(iso.Groups[3].Value), Int(iso.Groups[4].Value),
-                    Int(iso.Groups[5].Value), iso.Groups[6].Success ? Int(iso.Groups[6].Value) : 0, offset);
+                    Int(iso.Groups[5].Value), iso.Groups[6].Success ? Int(iso.Groups[6].Value) : 0, offset)
+                    ?.AddMilliseconds(fraction.Success ? Int(fraction.Groups[2].Value) : 0);
             }
 
             // year only, year-month
