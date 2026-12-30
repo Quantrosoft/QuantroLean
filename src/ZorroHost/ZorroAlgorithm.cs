@@ -71,6 +71,7 @@ namespace QuantroLean.ZorroHost
          ["XAUEUR"] = (SecurityType.Cfd, Market.Oanda, "XAUEUR"), ["XAGEUR"] = (SecurityType.Cfd, Market.Oanda, "XAGEUR"),
          ["US30"] = (SecurityType.Cfd, Market.Oanda, "US30USD"), ["DJI30"] = (SecurityType.Cfd, Market.Oanda, "US30USD"),
          ["GER30"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"), ["GER40"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"),
+         ["DE30EUR"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"), ["UK100GBP"] = (SecurityType.Cfd, Market.Oanda, "UK100GBP"), ["US30USD"] = (SecurityType.Cfd, Market.Oanda, "US30USD"),
          ["DE30"] = (SecurityType.Cfd, Market.Oanda, "DE30EUR"), ["UK100"] = (SecurityType.Cfd, Market.Oanda, "UK100GBP"),
          ["BTCUSD"] = (SecurityType.Crypto, Market.Coinbase, "BTCUSD"), ["ETHUSD"] = (SecurityType.Crypto, Market.Coinbase, "ETHUSD"),
       };
@@ -84,6 +85,7 @@ namespace QuantroLean.ZorroHost
       private DateTime _firstTrade, _lastMinuteUtc;
       private long _routed, _minutes;
       private bool _quit;
+      private Dictionary<string, string[]> _lists = new Dictionary<string, string[]>();
 
       public override void Initialize()
       {
@@ -99,6 +101,9 @@ namespace QuantroLean.ZorroHost
          SetCash(decimal.Parse(Required("cash"), NumberStyles.Number, CultureInfo.InvariantCulture));
          var minLookBack = int.Parse(Optional("min-lookback", "0"), CultureInfo.InvariantCulture);
          var defaultAsset = Optional("default-asset", "EUR/USD");
+         // "NAME=A,B;NAME=A": the asset lists a script's author made
+         _lists = Optional("asset-lists", "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('='))
+            .ToDictionary(x => x[0].Trim().ToUpperInvariant(), x => x[1].Split(','));
 
          // the first pass: what the script wants
          var probe = Make(defaultAsset, minLookBack);
@@ -128,13 +133,14 @@ namespace QuantroLean.ZorroHost
             string.Join(", ", probe.Z_AssetNames), barMinutes, probe.Z_LookBackBars, StartDate));
       }
 
-      private static ZorroScript Make(string defaultAsset, int minLookBack)
+      private ZorroScript Make(string defaultAsset, int minLookBack)
       {
          var type = typeof(ZorroAlgorithm).Assembly.GetTypes().Single(t => !t.IsAbstract && typeof(ZorroScript).IsAssignableFrom(t));
          var script = (ZorroScript)Activator.CreateInstance(type);
          script.Z_DefaultAsset = defaultAsset;
          script.Z_Panel = NewAsset(defaultAsset);
          script.Z_MinLookBack = minLookBack;
+         script.Z_Lists = _lists;
          return script;
       }
 

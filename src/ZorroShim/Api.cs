@@ -95,7 +95,9 @@ namespace QuantroLean.ZorroShim
       public string Account => "";
       public string Algo { get => Z_Algo; set => Z_Algo = value ?? ""; }
       public string Asset => Z_A.Name;
-      public string AssetPrev, AssetBox, AssetList, AssetStr, History, LogFile, Symbol, SymbolTrade, SymbolLive, SymbolHist, Curves, PlotText, Command, Loop1, Loop2, AssetGroup, ScriptFolder = "";
+      /// <summary>The broker's name of the asset in the asset list; without a broker the asset's own name.</summary>
+      public string Symbol { get => Z_A.Symbol ?? Z_A.Name; set => Z_A.Symbol = value; }
+      public string AssetPrev, AssetBox, AssetList, AssetStr, History, LogFile, SymbolTrade, SymbolLive, SymbolHist, Curves, PlotText, Command, Loop1, Loop2, AssetGroup, ScriptFolder = "";
       public Ptr<double> Var = new Ptr<double>(16);
       public Ptr<double> AssetVar => Z_A.AssetVar;
       private readonly Dictionary<(string, string), Ptr<double>> Z_AlgoVars = new Dictionary<(string, string), Ptr<double>>();
@@ -360,18 +362,21 @@ namespace QuantroLean.ZorroShim
       {
          "AUD/USD", "EUR/CHF", "EUR/USD", "GBP/USD", "GER30", "NAS100", "SPX500", "UK100", "US30", "USD/CAD", "USD/CHF", "USD/JPY", "XAG/USD", "XAU/USD",
       };
+      private string[] Z_WithData(string[] list)
+      {
+         var have = new List<string>();
+         foreach (var a in list)
+            if (Z_Assets.ContainsKey(a) || Z_Resolve(a) != null) have.Add(a);
+            else if (!Z_MissingAssets.Contains(a)) Z_MissingAssets.Add(a);
+         return have.ToArray();
+      }
       private string[] Z_AssetsOfList()
       {
          var name = System.IO.Path.GetFileNameWithoutExtension((AssetList ?? "").Replace((char)92, '/')).ToUpperInvariant();
+         if (Z_Lists.TryGetValue(name, out var own)) return Z_WithData(own);
          if (name.Length == 0 || name.StartsWith("ASSETSFIX", StringComparison.Ordinal) || name.StartsWith("ASSETSOANDA", StringComparison.Ordinal)
              || name.StartsWith("ASSETSFXCM", StringComparison.Ordinal) || name.StartsWith("OANDA", StringComparison.Ordinal))
-         {
-            var have = new List<string>();
-            foreach (var a in s_assetsFix)
-               if (Z_Assets.ContainsKey(a) || Z_Resolve(a) != null) have.Add(a);
-               else if (!Z_MissingAssets.Contains(a)) Z_MissingAssets.Add(a);
-            return have.ToArray();
-         }
+            return Z_WithData(s_assetsFix);
          throw new ZorroScriptException($"[ZHOST][NO-DATA] no asset list {AssetList}: the script loops over the assets of its own list file");
       }
       /// <summary>Currency strength: ccySet adds a value to the pair's currency and takes it from the counter currency;

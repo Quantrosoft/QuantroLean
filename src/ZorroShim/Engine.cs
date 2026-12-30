@@ -46,6 +46,7 @@ namespace QuantroLean.ZorroShim
    public sealed class AssetData
    {
       public string Name = "";
+      public string Symbol;             // null = the name
       public object Tag;                 // the host's security
       // contract values as an asset list of the platform holds them, account currency USD
       public double Pip = 0.0001, LotAmount = 1000, Leverage = 100;
@@ -110,6 +111,8 @@ namespace QuantroLean.ZorroShim
       /// <summary>No entry and LOOKBACK set before this time (the start date of the test), whatever the bars say.</summary>
       public DateTime Z_TradeFromUtc = DateTime.MinValue;
       public readonly List<string> Z_MissingAssets = new List<string>();
+      /// <summary>[ASSET-LIST] Asset lists of the script's author, by their upper case name without extension.</summary>
+      public Dictionary<string, string[]> Z_Lists = new Dictionary<string, string[]>();
       public readonly List<string> Z_AssetNames = new List<string>();   // in the order the script selected them
       public readonly HashSet<string> Z_Notes = new HashSet<string>();
 

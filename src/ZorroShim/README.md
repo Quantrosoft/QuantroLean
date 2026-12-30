@@ -64,7 +64,8 @@ of them is in this repository.
 - `Hedge` is 1 unless the script sets it: an entry closes the opposite trades of the same asset and algo.
 - A script without an `asset()` call trades the asset chosen in the platform's panel: `--default-asset`, EUR/USD unless
   given. `[ASSET-LIST]` `Assets` is the platform's default list, less the assets without data; a script's own list file is
-  not there.
+  not there, but `run_zorro.py --asset-lists <csv list;assets>` can name its assets. `Symbol` is the asset's name unless the
+  script sets it.
 - `optimize()` returns its default value; `Train` mode, rules, factors and saved parameters do not exist.
 - `[TRADE-VAR]` A trade variable outside a trade loop or a management function has no meaning on the platform; it gives the
   last trade of the current asset and algo, with a note.

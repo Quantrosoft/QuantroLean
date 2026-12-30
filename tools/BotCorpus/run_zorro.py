@@ -45,6 +45,7 @@ script) is refused before it runs."""
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import re
@@ -116,6 +117,9 @@ def run_once(args, lookback: int) -> dict:
     out_dir.mkdir(exist_ok=True)
     parameters = {"start": args.period_start, "end": args.period_end, "cash": str(LEAN_CASH),
                   "default-asset": args.default_asset, "min-lookback": str(lookback)}
+    if args.asset_lists:
+        with open(args.asset_lists, encoding="utf-8", newline="") as f:
+            parameters["asset-lists"] = ";".join(f"{r['list']}={r['assets']}" for r in csv.DictReader(f, delimiter=";"))
     for item in args.param or []:
         name, sep, value = item.partition("=")
         if not sep or not name.strip():
@@ -213,6 +217,7 @@ def arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--run-timeout", type=int, default=480)
     ap.add_argument("--trades", action="store_true")
     ap.add_argument("--equity", action="store_true")
+    ap.add_argument("--asset-lists", help="table list;assets (names with commas): the asset lists the scripts' authors made")
     ap.add_argument("--param", action="append", metavar="NAME=VALUE", help="a parameter of the host (repeatable)")
     ap.add_argument("--keep-sandbox", action="store_true",
                     help="keep the files a script wrote (out_ZorroStrategy/sandbox_fs); by default only count and size")
