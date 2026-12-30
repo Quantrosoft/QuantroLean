@@ -191,7 +191,7 @@ namespace QuantroLean.Pine.Binding
         {
             bool supported = _version is >= 5 and <= 6;
             var analysis = supported ? StateAnalyzer.Analyze(_script, _globalTable, _instances) : null;
-            var requests = supported ? RequestFlow.Analyze(_script, _globalTable, _instances) : null;
+            var requests = supported ? RequestFlow.Analyze(_script, _globalTable, _instances, analysis!.Reassigned, _version == 5 && _dynamicRequests) : null;
             foreach (var (node, severity, message) in analysis?.Findings ?? Array.Empty<(SyntaxNode, DiagnosticSeverity, string)>())
                 Report(node, severity, message);
             return new BoundScript

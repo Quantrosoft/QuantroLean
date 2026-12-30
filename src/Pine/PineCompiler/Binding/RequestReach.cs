@@ -24,6 +24,7 @@ SOFTWARE.
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using QuantroLean.Pine.Builtins;
 using QuantroLean.Pine.Syntax;
 
 namespace QuantroLean.Pine.Binding
@@ -38,32 +39,70 @@ namespace QuantroLean.Pine.Binding
     /// - static when a way from the script to it has no guard or at least one series guard: TradingView registers its
     ///   request before the first bar, also when the call never runs;
     /// - dynamic when every way to it has simple guards only: it registers nothing and reads its feed as it is;
-    /// - unreached in a function nothing calls.
-    /// What this is needed for: the bars a feed has with calc_bars_count (PineRequestWindows in the runtime).
+    /// - unreached in a function nothing calls and under a constant condition that never holds (measured for `if false`,
+    ///   helenananaa/pine-compat-runtime, MIT, docs/evidence, "request windows" 44).
+    /// What this is needed for: the bars a feed has with calc_bars_count (PineRequestWindows in the runtime), which also takes
+    /// what becomes of the result (<see cref="RequestUse"/>) and whether the symbol or the timeframe is a series value:
+    /// - late when it would be static but names a series: its request is not known before the call runs (measured, 44).
     /// <para>
-    /// A constant condition is no guard (measured for `if true`). `and` and `or` skip their second operand from v6 on.
+    /// A constant condition that holds is no guard (measured for `if true`). `and` and `or` skip their second operand from v6
+    /// on.
     /// </para>
     /// </summary>
     internal sealed class RequestReach
     {
-        internal const int Unreached = 0, Dynamic = 1, Static = 2;
+        internal const int Unreached = 0, Dynamic = 1, Static = 2, Late = 3, Unclear = 4;
 
         private enum Guard { None, Simple, Series }
 
         private readonly Dictionary<(CallExpression, BindingTable), int> _reach = new Dictionary<(CallExpression, BindingTable), int>();
         private readonly HashSet<(FunctionInstance, Guard)> _walked = new HashSet<(FunctionInstance, Guard)>();
         private readonly ScriptNode _script;
+        private readonly BindingTable _global;
+        private readonly IReadOnlySet<VariableSymbol> _reassigned;
 
-        private RequestReach(ScriptNode script) => _script = script;
+        private RequestReach(ScriptNode script, BindingTable global, IReadOnlySet<VariableSymbol> reassigned) =>
+            (_script, _global, _reassigned) = (script, global, reassigned);
 
         /// <summary>How the script reaches each of its calls: <see cref="Dynamic"/> or <see cref="Static"/>; a call without an
         /// entry is not reached.</summary>
-        internal static IReadOnlyDictionary<(CallExpression, BindingTable), int> Of(ScriptNode script, BindingTable global)
+        internal static IReadOnlyDictionary<(CallExpression, BindingTable), int> Of(ScriptNode script, BindingTable global, IReadOnlySet<VariableSymbol> reassigned)
         {
-            var walk = new RequestReach(script);
+            var walk = new RequestReach(script, global, reassigned);
             walk.Statements(script.Statements, global, Guard.None, script.Version ?? 1);
             return walk._reach;
         }
+
+        /// <summary>How a request call the script reaches gets its bars, see above; <paramref name="reach"/> is what
+        /// <see cref="Of"/> found for it.</summary>
+        internal static int Kind(CallExpression call, BindingTable table, int reach, RequestUse uses)
+        {
+            var use = reach == Unreached ? RequestUse.Use.None : uses.Of(call, table);
+            if (use == RequestUse.Use.None)
+                return Unreached;
+            if (reach != Static)
+                return reach;
+            return use == RequestUse.Use.Unclear ? Unclear : Named(call).Any(a => table[a]?.Qualifier == Qualifier.Series) ? Late : Static;
+        }
+
+        /// <summary>True when a request names the symbol and the timeframe of the context it runs in.</summary>
+        internal static bool NamesItsContext(CallExpression call, BindingTable table)
+        {
+            var named = Named(call).ToList();
+            return named.Count == 2 && Is(named[0], "syminfo.tickerid") && Is(named[1], "timeframe.period");
+            bool Is(Expression e, string variable) => e is LiteralExpression { Kind: LiteralKind.String, Text: "" }
+                || table[e]?.Target is string name && name == variable;
+        }
+
+        /// <summary>The symbol and the timeframe of a request.</summary>
+        private static IEnumerable<Expression> Named(CallExpression call) =>
+            call.Arguments.TakeWhile((a, i) => a.Name is null && i < 2).Concat(call.Arguments.Where(a => a.Name is "symbol" or "timeframe"))
+                .Select(a => a.Value);
+
+        /// <summary>True for a constant condition with this value.</summary>
+        private bool Always(Expression? condition, BindingTable table, bool value) => condition is not null
+            && table[condition]?.Qualifier == Qualifier.Const
+            && ConstantFolder.TryFold(condition, table, _global, _reassigned, out object? constant) && constant is bool b && b == value;
 
         private void Statements(IEnumerable<Statement> statements, BindingTable table, Guard guard, int version)
         {
@@ -122,14 +161,18 @@ namespace QuantroLean.Pine.Binding
                     break;
                 case BinaryExpression b:
                     Walk(b.Left, table, guard, version);
+                    if (version >= 6 && (b.Operator == BinaryOperator.And && Always(b.Left, table, false) || b.Operator == BinaryOperator.Or && Always(b.Left, table, true)))
+                        break;
                     Walk(b.Right, table, version >= 6 && b.Operator is BinaryOperator.And or BinaryOperator.Or ? Under(guard, table, b.Left) : guard, version);
                     break;
                 case ConditionalExpression c:
                 {
                     Walk(c.Condition, table, guard, version);
                     var inside = Under(guard, table, c.Condition);
-                    Walk(c.WhenTrue, table, inside, version);
-                    Walk(c.WhenFalse, table, inside, version);
+                    if (!Always(c.Condition, table, false))
+                        Walk(c.WhenTrue, table, inside, version);
+                    if (!Always(c.Condition, table, true))
+                        Walk(c.WhenFalse, table, inside, version);
                     break;
                 }
                 case CallExpression c:
@@ -152,8 +195,10 @@ namespace QuantroLean.Pine.Binding
                 {
                     Walk(i.Condition, table, guard, version);
                     var inside = Under(guard, table, i.Condition);
-                    Body(i.Then, table, inside, version);
-                    Body(i.Else, table, inside, version);
+                    if (!Always(i.Condition, table, false))
+                        Body(i.Then, table, inside, version);
+                    if (!Always(i.Condition, table, true))
+                        Body(i.Else, table, inside, version);
                     break;
                 }
                 case ForToExpression f:

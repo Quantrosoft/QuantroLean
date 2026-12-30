@@ -314,7 +314,9 @@ namespace QuantroLean.Pine.Runtime
                 throw new PineNotSupportedException($"{fn}: {reason}");
             var (group, runs, members, feeds) = plan.For(site, !C.SkipUnneededRequests);
             string feed = target.Feed;
-            C.Chart.Windows?.Check(feed, site, count);
+            // A nested request of its own context's bars reads that context as it is.
+            if (ReferenceEquals(C, C.Chart) || !target.IsOwn(C))
+                C.Chart.Windows?.Check(feed, target.IsOwn(C.Chart), site, count);
             string key = feed + "|" + group + "|" + (C.SecurityDepth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + (live ? "|live" : "");
             var all = C.Chart.SecurityRuns ??= new Dictionary<string, SecurityRun>(StringComparer.Ordinal);
             if (!all.TryGetValue(key, out var run))

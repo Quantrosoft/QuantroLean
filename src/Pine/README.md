@@ -299,16 +299,21 @@ run test adds feeds with `--feed <csv>` (the symbol in `<csv>.json`); `tools/Pin
 Binance's published kline files.
 
 `calc_bars_count` limits what a script and its requested contexts calculate (`PineRuntime/Core/RequestWindows.cs`; measured
-by PyneSys, PyneCore tests `t40_security`, checked by `tests/PineRuntime.GateTest/CalcBars.cs`). In the declaration it leaves
+by PyneSys, PyneCore tests `t40_security`, and in helenananaa/pine-compat-runtime, `docs/evidence`; checked by
+`tests/PineRuntime.GateTest/CalcBars.cs`). In the declaration it leaves
 the script the chart's last N bars, and every requested context its own last `floor(N x chart timeframe / context timeframe)`
 bars, at least one. A request on the chart's own symbol and timeframe with a count limits the whole script the same way, a
-strategy too, wherever the call stands and even when it never runs; the largest count wins. Only a call that depends on
-simple conditions alone (`if input.bool(true)`) limits nothing: TradingView treats it as a dynamic request. All calls on one
-feed read the same bars, those of the widest request, all of them when one call has no count; `request.security_lower_tf()`
-with a count reads the last intrabars of the chart and never limits the script. The compiler sorts the call sites
+strategy too, wherever the call stands and even when it never runs; the largest count wins. A call that depends on
+simple conditions alone (`if input.bool(true)`) limits nothing: TradingView treats it as a dynamic request; neither does one
+whose result nothing reads (`Binding/RequestUse.cs`), one under `if false` or one inside another request's expression. The calls
+are taken in their order, and one without a count asks for the bars the script is known to calculate at its place: after a
+limiting call it changes nothing, before one it keeps the script, or its own feed, whole. All calls on one
+feed read the same bars, those of the widest request; `request.security_lower_tf()`
+with a count reads the last intrabars of the chart and limits the script only on the chart's own timeframe. In a v5 script with
+`dynamic_requests = true` the first request that runs fixes the bars of its feed. The compiler sorts the call sites
 (`Binding/RequestReach.cs`), and the runner learns their arguments before the run by executing the script on its first bar
-and, if a call is still open, on its last one. Refused: a request that is not known then, a call without a count beside a
-limiting one on the chart's own bars, a count in a script with nested requests, on Heikin Ashi or tick bars, and a request with a
+and, if a call is still open, on its last one. Refused: a request that is not known then, a result that only reaches variables
+nothing reads, a count in a script with a nested request of another feed, on Heikin Ashi or tick bars, and a request with a
 count in a script with `indicator(timeframe=...)` (not measured).
 
 `indicator(timeframe=...)` (and v4's `study(resolution=...)`) runs the whole script on bars of that timeframe and shows

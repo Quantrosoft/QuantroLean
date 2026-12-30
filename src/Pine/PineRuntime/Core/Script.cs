@@ -66,7 +66,7 @@ namespace QuantroLean.Pine.Runtime
         private readonly bool[][] _groupRuns, _groupMembers, _groupFeeds;
         private readonly int[] _siteGroup, _siteLimit;
         private readonly string?[] _siteRefusal;
-        private readonly int[] _siteReach;
+        private readonly int[] _siteReach, _siteCounted, _siteOwn;
         private readonly bool[][] _allRuns, _allMembers;
 
         /// <param name="statements">The number of global statements.</param>
@@ -77,13 +77,16 @@ namespace QuantroLean.Pine.Runtime
         /// <param name="siteLimit">Per call site: the last global statement before (or holding) the call that its own
         /// context runs when every request is evaluated.</param>
         /// <param name="siteRefusal">Per call site: why it is refused, or null.</param>
-        /// <param name="siteReach">Per call site: 2 when TradingView registers its request before the first bar, 1 when it only
-        /// reads what others made, 0 when nothing reaches it (RequestReach in the compiler).</param>
+        /// <param name="siteReach">Per call site: how its request gets known (RequestReach in the compiler): 2 before the first
+        /// bar, 3 when it runs (its symbol or timeframe is a series value), 1 when it only reads what others made, 0 when
+        /// nothing reaches it or reads its result, 4 when only variables read it that nothing reads.</param>
         /// <param name="siteCounted">Per call site: 1 when it passes calc_bars_count.</param>
+        /// <param name="siteOwn">Per call site: 1 when it names the symbol and the timeframe of the context it runs in.</param>
+        /// <param name="asTheyRun">True when no request is known before it runs (v5 with dynamic_requests = true).</param>
         public RequestPlan(int statements, int[][] groupStatements, int[][] groupSites, int[][] groupFeeding, int[] siteGroup,
-            int[] siteLimit, string?[] siteRefusal, int[] siteReach, int[] siteCounted)
+            int[] siteLimit, string?[] siteRefusal, int[] siteReach, int[] siteCounted, int[] siteOwn, bool asTheyRun)
         {
-            _siteReach = siteReach;
+            (_siteReach, _siteCounted, _siteOwn, AsTheyRun) = (siteReach, siteCounted, siteOwn, asTheyRun);
             Counted = siteCounted.Where((counted, s) => counted != 0 && siteReach[s] != 0).Any();
             _siteGroup = siteGroup;
             _siteLimit = siteLimit;
@@ -113,6 +116,23 @@ namespace QuantroLean.Pine.Runtime
 
         /// <summary>True when TradingView registers the request of the call site before the first bar.</summary>
         internal bool IsStatic(int site) => _siteReach[site] == 2;
+
+        /// <summary>True when the request of the call site gets known when it runs: its symbol or timeframe is a series value.</summary>
+        internal bool IsLate(int site) => _siteReach[site] == 3;
+
+        /// <summary>True when only variables read the result that nothing reads.</summary>
+        internal bool IsUnclear(int site) => _siteReach[site] == 4;
+
+        /// <summary>True when nothing reaches the call site or reads its result.</summary>
+        internal bool IsIdle(int site) => _siteReach[site] == 0;
+
+        internal bool IsCounted(int site) => _siteCounted[site] != 0;
+
+        /// <summary>True when the call names the symbol and the timeframe of the context it runs in.</summary>
+        internal bool NamesItsContext(int site) => _siteOwn[site] != 0;
+
+        /// <summary>True when no request is known before it runs (v5 with dynamic_requests = true).</summary>
+        internal bool AsTheyRun { get; }
 
         /// <summary>The requested context of a call site: its key among the requesting context's requested contexts
         /// (with the target), the statements it runs, the call sites it records and the request call sites that reach

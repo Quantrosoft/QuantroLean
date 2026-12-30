@@ -111,6 +111,11 @@ namespace QuantroLean.Pine.Binding
         private readonly BindingTable _global;
         private BindingTable _table;
         private int _position = -1;
+        private bool _asTheyRun;
+
+        /// <summary>The calls inside the expression of a request, and how many such expressions are being collected.</summary>
+        private readonly HashSet<(CallExpression, BindingTable)> _nested = new HashSet<(CallExpression, BindingTable)>();
+        private int _requesting;
 
         /// <summary>Functions that touch the object store or the strategy's state, directly or through the functions
         /// they call: a call of one changes what other code reads, whatever its arguments and result.</summary>
@@ -199,15 +204,19 @@ namespace QuantroLean.Pine.Binding
             public required int[] SiteGroup { get; init; }
             public required int[] SiteLimit { get; init; }
             public required string?[] SiteRefusal { get; init; }
-            /// <summary>Per call site: how the script reaches it (<see cref="RequestReach"/>) and whether it passes
-            /// calc_bars_count.</summary>
+            /// <summary>Per call site: how its request gets known (<see cref="RequestReach"/>), whether it passes
+            /// calc_bars_count and whether it names the symbol and the timeframe of the context it runs in.</summary>
             public required int[] SiteReach { get; init; }
             public required bool[] SiteCounted { get; init; }
+            public required bool[] SiteOwn { get; init; }
+            /// <summary>True in a v5 script with dynamic requests: nothing is known before a request runs.</summary>
+            public required bool AsTheyRun { get; init; }
         }
 
-        internal static Result Analyze(ScriptNode script, BindingTable global, IReadOnlyList<FunctionInstance> instances)
+        internal static Result Analyze(ScriptNode script, BindingTable global, IReadOnlyList<FunctionInstance> instances,
+            IReadOnlySet<VariableSymbol> reassigned, bool asTheyRun)
         {
-            var flow = new RequestFlow(global, instances);
+            var flow = new RequestFlow(global, instances) { _asTheyRun = asTheyRun };
             for (int k = 0; k < script.Statements.Count; k++)
             {
                 flow._position = k;
@@ -220,7 +229,7 @@ namespace QuantroLean.Pine.Binding
                 flow.CollectStatements(instance.Function.Definition.Body.Statements);
             }
             flow._table = global;
-            return flow.Solve(script.Statements, RequestReach.Of(script, global));
+            return flow.Solve(script.Statements, RequestReach.Of(script, global, reassigned), new RequestUse(script, global));
         }
 
         /// <summary>True when the statement holds an expression of one of the closures.</summary>
@@ -335,10 +344,19 @@ namespace QuantroLean.Pine.Binding
                 case CallExpression c:
                 {
                     var instance = _table[c]?.Target as FunctionInstance;
-                    _calls.Add(new Call(c, _table, _controls.ToArray(), instance, _position));
+                    var call = new Call(c, _table, _controls.ToArray(), instance, _position);
+                    _calls.Add(call);
+                    if (_requesting > 0)
+                        _nested.Add((c, _table));
                     Collect(c.Callee);
+                    var requested = ExpressionArguments(call).ToList();
                     foreach (var argument in c.Arguments)
+                    {
+                        int inside = requested.Contains(argument.Value) ? 1 : 0;
+                        _requesting += inside;
                         Collect(argument.Value);
+                        _requesting -= inside;
+                    }
                     break;
                 }
                 case TupleExpression t:
@@ -409,7 +427,7 @@ namespace QuantroLean.Pine.Binding
         // ---------------------------------------------------------------------------------------------------------
         // Solve: the slice of every call site, then the groups
 
-        private Result Solve(IReadOnlyList<Statement> globalStatements, IReadOnlyDictionary<(CallExpression, BindingTable), int> reach)
+        private Result Solve(IReadOnlyList<Statement> globalStatements, IReadOnlyDictionary<(CallExpression, BindingTable), int> reach, RequestUse uses)
         {
             foreach (var call in _calls)
                 foreach (var instance in Callers(call))
@@ -474,9 +492,9 @@ namespace QuantroLean.Pine.Binding
             }
 
             var numbers = new Dictionary<(CallExpression, BindingTable), Site>();
-            var siteReach = sites.Select(s => reach.TryGetValue((s.Node, s.Table), out int r) ? r : RequestReach.Unreached).ToArray();
+            var siteReach = sites.Select(s => RequestReach.Kind(s.Node, s.Table, reach.TryGetValue((s.Node, s.Table), out int r) ? r : RequestReach.Unreached, uses)).ToArray();
             for (int i = 0; i < sites.Count; i++)
-                numbers[(sites[i].Node, sites[i].Table)] = new Site(i, flows[i].Evaluated, siteReach[i] == RequestReach.Static && RegistersApart(sites[i]));
+                numbers[(sites[i].Node, sites[i].Table)] = new Site(i, flows[i].Evaluated, !_asTheyRun && siteReach[i] == RequestReach.Static && RegistersApart(sites[i]));
             var siteGroup = new int[sites.Count];
             var groupFeeding = new List<int[]>();
             for (int g = 0; g < groups.Count; g++)
@@ -504,16 +522,18 @@ namespace QuantroLean.Pine.Binding
                 SiteReach = siteReach,
                 SiteCounted = sites.Select(s => s.Node.Arguments.Any(a => a.Name == "calc_bars_count")
                     || s.Node.Arguments.Count(a => a.Name is null) > 7).ToArray(),
+                SiteOwn = sites.Select(s => RequestReach.NamesItsContext(s.Node, s.Table)).ToArray(),
+                AsTheyRun = _asTheyRun,
             };
         }
 
         /// <summary>True when the arguments that make the request (all but the expression) can be evaluated before the global
         /// statement that holds the call: they read global values only, none of them assigned by that statement, and change
         /// nothing. A call under a condition then registers its request before the first bar (PineRequestWindows in the
-        /// runtime) wherever its condition holds.</summary>
+        /// runtime) wherever its condition holds. Not a nested request: it asks from another context.</summary>
         private bool RegistersApart(Call call)
         {
-            if (call.Position < 0 || !ReferenceEquals(call.Table, _global))
+            if (call.Position < 0 || !ReferenceEquals(call.Table, _global) || _nested.Contains((call.Node, call.Table)))
                 return false;
             var expressions = ExpressionArguments(call).ToList();
             var written = new HashSet<VariableSymbol>(_assignments.Where(a => a.Position == call.Position).SelectMany(a => a.Targets), ReferenceEqualityComparer.Instance);

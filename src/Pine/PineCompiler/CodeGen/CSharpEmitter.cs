@@ -260,7 +260,7 @@ namespace QuantroLean.Pine.CodeGen
             sb.AppendLine($"        private static readonly RequestPlan s_requestPlan = new RequestPlan({plan.StatementCount}, "
                 + $"{Jagged(plan.GroupStatements)}, {Jagged(plan.GroupSites)}, {Jagged(plan.GroupFeeding)}, "
                 + $"{Ints(plan.SiteGroup)}, {Ints(plan.SiteLimit)}, {refusals}, "
-                + $"{Ints(plan.SiteReach)}, {Ints(plan.SiteCounted.Select(c => c ? 1 : 0))});");
+                + $"{Ints(plan.SiteReach)}, {Ints(plan.SiteCounted.Select(c => c ? 1 : 0))}, {Ints(plan.SiteOwn.Select(o => o ? 1 : 0))}, {(plan.AsTheyRun ? "true" : "false")});");
             sb.AppendLine("        public override RequestPlan Requests => s_requestPlan;");
         }
 
