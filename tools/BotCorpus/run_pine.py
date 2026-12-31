@@ -29,7 +29,11 @@
 part takes every n-th script, so the parts are equally heavy; each writes <out>/p<k>.jsonl, .trades and .begun
 (tools/PineMatrix/README.md). The tool ends itself with exit code 3 when scripts hang, and a script that ends the process
 is named a crash after its second attempt: the part is started again until it ends with 0, at most --starts times. Exit
-code 0 = every script of the part has its lines."""
+code 0 = every script of the part has its lines.
+
+[SWITCHES] <out>/switches.txt names the PineMatrix switches of the runs (--once-per-bar, --magnify ...): a line of the
+results describes what the script asks for, not what a switch changed after its declaration. A folder holds the runs of one
+set of switches; another set ends the call."""
 from __future__ import annotations
 
 import argparse
@@ -82,6 +86,10 @@ def main() -> int:
         ap.error("--inventory or --names")
     out, part = Path(args.out), "p" + args.part.split("/")[0]
     out.mkdir(parents=True, exist_ok=True)
+    switches, said = " ".join(sorted({w for w in more if w.startswith("--")})), out / "switches.txt"
+    if said.exists() and said.read_text(encoding="utf-8").strip() != switches:
+        sys.exit(f"[SWITCHES] {said} names other switches: {switches}")
+    said.write_text(switches + "\n", encoding="utf-8")
     todo = out / f"{part}.txt"
     files = scripts(args)
     todo.write_text("".join(f + "\n" for f in files), encoding="utf-8")
