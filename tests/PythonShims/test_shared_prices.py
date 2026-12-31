@@ -78,6 +78,13 @@ def main():
         os.utime(p, long_ago)
     shared_prices.lay([a + 8])
     good.append(check("when that run has ended its files go", not any(p.exists() for p in theirs)))
+    code = ("import sys, time, numpy as np; sys.path.insert(0, sys.argv[1]); from quantrolean_shims import shared_prices as s; n = 0" + chr(10) +
+            "for k in range(60):" + chr(10) + "    while time.time() < float(sys.argv[2]) + k * 0.05: pass" + chr(10) +
+            "    n += s.lay([np.arange(3000.0) - k]).stat().st_size == 24000" + chr(10) + "print(n)")
+    start = str(time.time() + 4)
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(ROOT / "src" / "Shims" / "Python"), start], stdout=subprocess.PIPE, text=True) for _ in range(6)]
+    laid = [p.communicate()[0].strip() for p in runs]
+    good.append(check(f"six runs that lay the same files at the same moment all get them {laid}", laid == ["60"] * 6))
     good.append(check("no part of a file is left", not list(where.glob("*.part"))))
 
     t = pd.date_range("2026-01-05", periods=300, freq="min", tz="UTC")

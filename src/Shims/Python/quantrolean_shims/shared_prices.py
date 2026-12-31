@@ -86,22 +86,26 @@ def lay(columns) -> Path:
     """the file that holds these columns, written if no run has laid it yet"""
     data = np.concatenate([np.asarray(c, dtype=np.float64) for c in columns])
     target = folder() / f"{hashlib.blake2b(data, digest_size=16).hexdigest()}.f64"
-    try:
-        if _hold(target) == data.nbytes:
-            os.utime(target)
-            return target
-        os.close(_held.pop(target))
-    except FileNotFoundError:
-        _held.pop(target, None)
     target.parent.mkdir(parents=True, exist_ok=True)
-    _forget(target.parent)
-    part = target.with_suffix(f".{os.getpid()}.part")
-    data.tofile(part)
-    try:
-        os.replace(part, target)
-    except PermissionError:      # a run that laid the same file a moment earlier is reading it
-        part.unlink()
-        if not target.exists():
-            raise
-    _hold(target)
-    return target
+    part, last = target.with_suffix(f".{os.getpid()}.part"), None
+    for _ in range(100):
+        try:
+            if _hold(target) == data.nbytes:
+                os.utime(target)
+                return target
+            os.close(_held.pop(target))
+        except FileNotFoundError:
+            pass
+        except PermissionError as e:      # Windows, for a moment: another run is just putting the same file there or removing it
+            last = e
+            time.sleep(0.05)
+            continue
+        _forget(target.parent)
+        data.tofile(part)
+        try:
+            os.replace(part, target)
+        except PermissionError as e:      # a run that laid the same file a moment earlier holds it
+            last = e
+            part.unlink()
+            time.sleep(0.05)
+    raise last or OSError(f"{target} does not stay")
