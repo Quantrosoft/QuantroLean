@@ -120,6 +120,12 @@ class Prices:
         t = d["date"].dt.tz_localize(None).to_numpy("datetime64[s]").astype(np.int64)
         return t, d[["open", "high", "low", "close", "volume"]].to_numpy(float)
 
+    def market_of(self, name):
+        """[ITS-MARKET] the market behind a series of the portfolio. A script may call the series it loaded by a name of its own (EURUSD <- to.weekly(DEXUSEU)); its
+        own name for it says nothing about the market when the pass lays another one under it, or when all it loaded is one market"""
+        seen = set(self.used.values())
+        return self.main if self.one else self.used.get(name) or (seen.pop() if len(seen) == 1 else name)
+
     def named(self, written):
         """the name of the market a file or a data set is called after"""
         if not written:
@@ -170,7 +176,7 @@ def run(text, prices, limit, files=({}, [], [])):
 def result(q, w, prices, tf, args) -> dict:
     """one portfolio as the other workers write a run"""
     books = {s: b for s, b in q["books"].items() if b.times is not None}
-    markets = [prices.used.get(s, s) for s in books]
+    markets = [prices.market_of(s) for s in books]
     out = {"class": f"{q['strategy']}/{q['portfolio']}"[:80], "status": "ok", "symbol": markets[0] if len(markets) == 1 else f"{len(markets)} markets", "timeframe": tf, "orders": q["orders"], "signals": q.get("signals", 0), "deposit": SIZE,
            "bars": max((len(b.times) for b in books.values()), default=0)}
     if len(markets) > 1:
@@ -187,7 +193,7 @@ def result(q, w, prices, tf, args) -> dict:
         t = b.times.astype(float)
         step = np.median(np.diff(t)) if len(t) > 1 else 86400.0
         end = np.append(np.minimum(t[1:], t[:-1] + step), t[-1] + step) - 1
-        one, still = round_trips(prices.used.get(s, s), [(t[i] if opened else end[i], u * units, p) for i, u, p, opened, _ in b.fills])
+        one, still = round_trips(prices.market_of(s), [(t[i] if opened else end[i], u * units, p) for i, u, p, opened, _ in b.fills])
         rows += one
         left += still if isinstance(still, (int, float)) else 1
         moved = np.zeros(len(t))

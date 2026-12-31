@@ -433,6 +433,13 @@ df = yf.download('SPY', start='2015-01-01').reset_index().rename(columns=str.low
 s = Strategy(df, '1/1/2015', '1/1/2023'); s.add_execution(cross, 'SPY'); s.backtest()
 """, "--markets", "US500,TLT")
 check("a frame the script fetched, on every market", [(q["symbol"], q.get("own_prices")) for q in r["results"]] == [("SPY", None), ("US500", None), ("TLT", None)] and len({q["net"] for q in r["results"]}) == 3, [(q["symbol"], q["net"], q.get("own_prices")) for q in r["results"]])
+# [ITS-MARKET] a price file of the author's: its ticker is the name of the file in every pass
+r = work(HEAD + """
+df = pd.read_pickle('testdata/daily_1.pkl')
+s = Strategy(df, '1/1/2015', '1/1/2023'); s.add_execution(cross, sorted(df['symbol'].unique().tolist())); s.backtest()
+""", "--markets", "US500,TLT")
+check("the trades of a price file, on every market", len({q["symbol"] for q in r["results"]}) == len(r["results"]) > 1 and all({v[6] for v in q["trade_list"]} == {q["symbol"]} for q in r["results"]),
+      (r.get("main_error"), [(q["symbol"], q["trades"], {v[6] for v in q.get("trade_list", [])}) for q in r["results"]]))
 r = work(HEAD + """
 import tushare
 from pybroker.data import DataSource

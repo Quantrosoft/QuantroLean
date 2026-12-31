@@ -232,21 +232,27 @@ class Fill:
         return used
 
 
+def market_of(name) -> str:
+    """[ITS-MARKET] the market behind a ticker of the script: in a pass over one market that market, also for a frame the script brought itself (its ticker keeps
+    the market of the pass before)"""
+    return ON[0] or MARKETS.get(str(name), str(name))
+
+
 def result(run, seconds: float, number: int) -> dict:
     own = next((x["fn"] for x in run.executions if x["fn"] is not None), None)
     out = {"class": getattr(own, "__qualname__", type(own).__name__).replace("<locals>.", ""), "status": "ok", "kind": "bars", "deposit": round(run.first_cash, 2)}
     trades, left = [], {}
     for name in dict.fromkeys(f[0] for f in run.fills):
         k = SCALE.get(str(name), 1.0)
-        rows, rest = round_trips(MARKETS.get(str(name), str(name)), [(e, q / k, px * k, 0.0) for n, e, q, px in run.fills if n == name])
+        rows, rest = round_trips(market_of(name), [(e, q / k, px * k, 0.0) for n, e, q, px in run.fills if n == name])
         trades += rows
         if abs(rest) > 1e-9:
             left[str(name)] = round(rest, 8)
     trades.sort(key=lambda r: r[1])
     values, stamps = np.asarray(run.values_, float), np.array(run.stamps, "datetime64[ns]").astype("datetime64[s]").astype("int64")
     step = int(np.median(np.diff(stamps))) if len(stamps) > 1 else 0
-    out.update(symbol=ON[0] or ",".join(dict.fromkeys(MARKETS.get(str(n), str(n)) for n in dict.fromkeys(f[0] for f in run.fills)))[:200], timeframe="1d" if step >= 86400 else f"{step // 3600}h" if step >= 3600 else f"{step // 60}m",
-               trades=len(trades), orders=len(run.fills), net=round(sum(r[5] for r in trades), 6), open_at_end=left, bars=len(values), markets={str(k): MARKETS.get(str(k), str(k)) for k in run.series}, fill_by=run.asked,
+    out.update(symbol=",".join(dict.fromkeys(market_of(n) for n in dict.fromkeys(f[0] for f in run.fills)))[:200] or ON[0] or "", timeframe="1d" if step >= 86400 else f"{step // 3600}h" if step >= 3600 else f"{step // 60}m",
+               trades=len(trades), orders=len(run.fills), net=round(sum(r[5] for r in trades), 6), open_at_end=left, bars=len(values), markets={str(k): market_of(k) for k in run.series}, fill_by=run.asked,
                price_scale={str(k): SCALE[str(k)] for k in run.series if SCALE.get(str(k), 1.0) != 1.0}, seconds=round(seconds, 2))
     if run.saw_ahead:
         out["saw_ahead"] = sorted(set(run.saw_ahead))

@@ -346,6 +346,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check("its equity, day by day", len(line) == N and abs(float(line[-1][1]) - 10000 - one["net"] - (one["open_at_end"] * (c[-1] - want[-1][2]) if len(want) % 2 else 0)) < 0.01, (line[-1], one["net"]))
     x = work(spy.replace("SPY", "NOBODY"), "--markets", "US500", "--timeframes", "1d", "--no-charts")
     check("a market without bars is the first of --markets", x["substituted"] == ["NOBODY"] and x["results"][0]["symbol"] == "US500" and x["results"][0]["trades"] == len(want) // 2, x)
+    # [ITS-MARKET] the script calls the series it loaded by the name of another market
+    said = spy.replace("SPY", "EURUSD").replace("getSymbols('EURUSD', ", "getSymbols('SPY', ").replace("s <- p <- a <- 'one'", "EURUSD <- SPY\ns <- p <- a <- 'one'")
+    x = work(said, "--markets", "US500,EURUSD", "--timeframes", "1d")
+    check("a series under a name of the script's own", [q["symbol"] for q in x["results"]] == ["US500", "US500", "EURUSD"] and [{v[6] for v in q["trade_list"]} for q in x["results"]] == [{"US500"}, {"US500"}, {"EURUSD"}],
+          [(q["symbol"], q["trades"], {v[6] for v in q.get("trade_list", [])}) for q in x["results"]])
     x = work("\\section{A}\n<<one, echo=FALSE>>=\n" + spy + "\n@\ntext\n", "--no-charts", name="x.Rnw")
     check("R in a Sweave document", x["results"][0]["trades"] == len(want) // 2, x)
     x = work(spy.replace("'SMA'", "\u2018SMA\u2019"), "--no-charts")
