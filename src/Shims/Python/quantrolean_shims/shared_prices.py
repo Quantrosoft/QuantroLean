@@ -45,7 +45,7 @@ try:
 except ImportError:      # Windows: a file that is open cannot be removed
     fcntl = None
 
-KEPT_MINUTES = 60
+KEPT_MINUTES = 20
 _held = {}      # file -> its descriptor, until this process ends
 
 
