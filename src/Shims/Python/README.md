@@ -859,8 +859,8 @@ and a native library can open connections the audit hook does not see (yfinance 
 workers therefore never load the data packages `yfinance` and `ccxt` but answer them with corpus bars.
 
 The Java and JavaScript hosts (ta4j, MotiveWave, Gekko, Zenbot, FMZ) read a market's bars as a file of plain numbers. It lies once
-for all runs in `%LOCALAPPDATA%/Quantrosoft/BotCorpus/price_files`, named after its content, and goes when no run has asked for it in
-14 days [SHARED-PRICES] (`quantrolean_shims/shared_prices.py`; test: `tests/PythonShims/test_shared_prices.py`). Before, every run
+for all runs in `%LOCALAPPDATA%/Quantrosoft/BotCorpus/price_files`, named after its content; the run that laid it holds it open, and it goes
+an hour after the last one asked for it [SHARED-PRICES] (`quantrolean_shims/shared_prices.py`; test: `tests/PythonShims/test_shared_prices.py`). Before, every run
 wrote its own copy and removed it again: 600 MB a program on five markets over seven years.
 
 `tools/BotCorpus/run_corpus.py` runs a worker over every bot of a corpus, N at a time at idle priority (with

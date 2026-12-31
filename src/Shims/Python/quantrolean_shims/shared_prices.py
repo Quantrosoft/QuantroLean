@@ -23,7 +23,11 @@
 Such a host gets a market as plain 64-bit numbers - times, opens, highs, lows, closes, volumes, one column behind the other. Seven
 years of minutes are 150 MB, and they are the same for every program of a corpus. A run used to write them into its own folder and to
 remove them at its end; here they are written once, below default_folder()'s parent, and named after their content: a file of that
-name always holds these numbers, whoever wrote it. A file no run has asked for in KEPT_DAYS days is removed when a new one is laid.
+name always holds these numbers, whoever wrote it.
+
+A run lays a market once and starts its host on it several times, so the process that laid a file holds it open until it ends: nobody
+can remove it before. A file no run holds goes when a new one is laid and nobody has asked for it in KEPT_MINUTES minutes. Kept for two
+weeks they filled a disk: the check for knowledge of the future lays the prices after each cut anew, 59 GB in an hour.
 """
 from __future__ import annotations
 
@@ -36,30 +40,59 @@ import numpy as np
 
 from quantrolean_shims.bars import default_folder
 
-KEPT_DAYS = 14
+try:
+    import fcntl
+except ImportError:      # Windows: a file that is open cannot be removed
+    fcntl = None
+
+KEPT_MINUTES = 60
+_held = {}      # file -> its descriptor, until this process ends
 
 
 def folder() -> Path:
     return default_folder().parent / "price_files"
 
 
+def _hold(target: Path) -> int:
+    """opens the file for the life of this process; its size"""
+    if target not in _held:
+        f = os.open(target, os.O_RDONLY)
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_SH)
+        _held[target] = f
+    return os.fstat(_held[target]).st_size
+
+
 def _forget(where: Path) -> None:
-    limit = time.time() - KEPT_DAYS * 86400
+    limit = time.time() - KEPT_MINUTES * 60
     for e in os.scandir(where):
-        if e.stat().st_mtime < limit:
-            try:
+        try:
+            if os.stat(e.path).st_mtime >= limit:
+                continue
+            if fcntl:
+                f = os.open(e.path, os.O_RDONLY)
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    os.unlink(e.path)
+                finally:
+                    os.close(f)
+            else:
                 os.unlink(e.path)
-            except OSError:      # another run reads it, or has just removed it
-                pass
+        except OSError:      # a run holds it, or has just removed it
+            pass
 
 
 def lay(columns) -> Path:
     """the file that holds these columns, written if no run has laid it yet"""
     data = np.concatenate([np.asarray(c, dtype=np.float64) for c in columns])
     target = folder() / f"{hashlib.blake2b(data, digest_size=16).hexdigest()}.f64"
-    if target.exists() and target.stat().st_size == data.nbytes:
-        os.utime(target)
-        return target
+    try:
+        if _hold(target) == data.nbytes:
+            os.utime(target)
+            return target
+        os.close(_held.pop(target))
+    except FileNotFoundError:
+        _held.pop(target, None)
     target.parent.mkdir(parents=True, exist_ok=True)
     _forget(target.parent)
     part = target.with_suffix(f".{os.getpid()}.part")
@@ -70,4 +103,5 @@ def lay(columns) -> Path:
         part.unlink()
         if not target.exists():
             raise
+    _hold(target)
     return target

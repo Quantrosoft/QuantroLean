@@ -24,6 +24,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -60,11 +61,23 @@ def main():
     good.append(check("one number apart is another file", other != one and len(list(where.iterdir())) == 2))
     one.write_bytes(b"torn")
     good.append(check("a file of the wrong size is written again", shared_prices.lay([a, a + 1]) == one and one.stat().st_size == 80000))
-    with open(other, "rb"):
-        for p in (one, other):
-            os.utime(p, (time.time() - (shared_prices.KEPT_DAYS + 1) * 86400,) * 2)
-        third = shared_prices.lay([a + 7])
-        good.append(check("a file nobody asked for is removed, one that is being read stays", not one.exists() and other.exists() and third.exists()))
+    code = ("import sys, numpy as np; sys.path.insert(0, sys.argv[1]); from quantrolean_shims import shared_prices as s; a = np.arange(5000.0);"
+            "print(s.lay([a + 3]), flush=True); print(s.lay([a + 4]), flush=True); sys.stdin.readline()")
+    run = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "src" / "Shims" / "Python")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    theirs = [Path(run.stdout.readline().strip()) for _ in range(2)]
+    long_ago = (time.time() - shared_prices.KEPT_MINUTES * 60 - 60,) * 2
+    loose = where / ("0" * 32 + ".f64")
+    loose.write_bytes(bytes(8))
+    for p in (one, other, loose, *theirs):
+        os.utime(p, long_ago)
+    third = shared_prices.lay([a + 7])
+    good.append(check("a file nobody holds and nobody asked for is removed", not loose.exists() and third.exists()))
+    good.append(check("the files of this run and of another one that lives stay", one.exists() and other.exists() and all(p.exists() for p in theirs)))
+    run.communicate("end")
+    for p in theirs:
+        os.utime(p, long_ago)
+    shared_prices.lay([a + 8])
+    good.append(check("when that run has ended its files go", not any(p.exists() for p in theirs)))
     good.append(check("no part of a file is left", not list(where.glob("*.part"))))
 
     t = pd.date_range("2026-01-05", periods=300, freq="min", tz="UTC")
