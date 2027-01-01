@@ -59,6 +59,8 @@ ASKED = CROSS.replace("close, 5", "close, quick").replace("close, 20", "close, c
 
 PROGRAMS = {
     "Method": NEW + "public class Method {\n    public static Strategy build(BarSeries series) {\n        " + CROSS + "\n    }\n}\n",
+    "Several": NEW + "public class Several {" + chr(10) + "    Strategy build(String words) { return null; }" + chr(10) + "    Strategy build(BarSeries series, long quick, int calm) { return null; }" + chr(10)
+               + "    Strategy build(BarSeries series, int quick, int calm) { " + ASKED + " }" + chr(10) + "    Strategy build(BarSeries series) { return build(series, 5, 20); }" + chr(10) + "}" + chr(10),
     "Short": NEW + "public class Short {\n    public static Strategy shortStrategy(BarSeries series) {\n        " + CROSS + "\n    }\n}\n",
     "Numbers": NEW + "public class Numbers {\n    static final int CALM = 20;\n    Strategy make(BarSeries series, int quick, int calm) {\n        " + ASKED
                + "\n    }\n    void show(BarSeries s) { System.out.println(make(s, 5, CALM)); }\n}\n",
@@ -244,6 +246,7 @@ def main():
             f"{len(rows)} {len(mine)} {rows[:2]} {mine[:2]} {str({k: v for k, v in got[name].items() if k != 'results'})[:700]} {str(one(got[name]).get('error'))[:300]}")
     check("what was taken out is named", any("where" in x for x in got["Service"].get("left_out", [])) and not got["Method"].get("left_out"), str(got["Service"].get("left_out")))
     check("the strategies are named", got["Main"].get("makers") == ["Main.main#1"] and got["Method"].get("makers") == ["Method.build"], str((got["Main"].get("makers"), got["Method"].get("makers"))))
+    check("methods of one name", got["Several"].get("makers") == ["Several.build", "Several.build/1", "Several.build/3", "Several.build/3-2"], str(got["Several"].get("makers")))
     said = str(one(got["Unknown"]).get("error"))
     check("a number nobody gives stops it", got["Unknown"].get("status") == "error" and "int" in said, said)
     check("a file without a strategy", got["Nothing"].get("status") == "no_strategy", str(got["Nothing"])[:300])

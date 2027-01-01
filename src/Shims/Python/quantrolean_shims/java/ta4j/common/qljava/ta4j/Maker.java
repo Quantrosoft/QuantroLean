@@ -74,7 +74,7 @@ final class Maker {
                 Class<?> c = Class.forName(above + owner, true, program.getClassLoader());
                 List<Executable> all = new ArrayList<>();
                 if (method.equals(c.getSimpleName())) all.addAll(Arrays.asList(c.getDeclaredConstructors()));
-                for (Method m : c.getDeclaredMethods()) if (m.getName().equals(method) && !m.isSynthetic()) all.add(m);
+                for (Method m : methods(c)) if (m.getName().equals(method) && !m.isSynthetic()) all.add(m);
                 for (Executable e : all) {
                     Caught.wait(Integer.parseInt(name.substring(name.indexOf('#') + 1)));
                     try {
@@ -105,15 +105,31 @@ final class Maker {
     private static void add(Class<?> type, Library library, Map<String, Object> found) {
         String name = type.getName().substring(type.getName().lastIndexOf('.') + 1);
         if (library.strategyType().isAssignableFrom(type) && !Modifier.isAbstract(type.getModifiers())) found.put(name, type);
-        for (Method m : type.getDeclaredMethods()) {
+        Map<String, List<Method>> named = new TreeMap<>();
+        for (Method m : methods(type)) {
             if (!library.strategyType().isAssignableFrom(m.getReturnType()) || m.isSynthetic() || m.isBridge() || Modifier.isAbstract(m.getModifiers())) continue;
             if (Arrays.stream(m.getParameterTypes()).anyMatch(library.strategyType()::isAssignableFrom)) continue;      // changes a strategy
-            String key = name + "." + m.getName();
-            Object old = found.get(key);
-            if (old == null || ((Method) old).getParameterCount() < m.getParameterCount() && takesSeries(m, library) && !takesSeries((Method) old, library)) found.put(key, m);
-            else found.put(key + "/" + m.getParameterCount(), m);
+            named.computeIfAbsent(name + "." + m.getName(), k -> new ArrayList<>()).add(m);
         }
+        named.forEach((key, all) -> {      // the name alone is the one that takes the series and asks for least, the others say how much they ask for
+            Method first = all.stream().filter(m -> takesSeries(m, library)).findFirst().orElse(all.get(0));
+            found.put(key, first);
+            for (Method m : all) {
+                if (m == first) continue;
+                String more = key + "/" + m.getParameterCount(), free = more;
+                for (int n = 2; found.containsKey(free); n++) free = more + "-" + n;
+                found.put(free, m);
+            }
+        });
         for (Class<?> c : type.getDeclaredClasses()) add(c, library, found);
+    }
+
+    /** [ONE-ORDER] the methods of a class in the same order in every process: the virtual machine gives them in another one each time it starts, and a run that
+        is asked for a strategy by its name must find the one that was named in the process before */
+    static Method[] methods(Class<?> c) {
+        Method[] all = c.getDeclaredMethods();
+        Arrays.sort(all, Comparator.comparing(Method::getName).thenComparingInt(Method::getParameterCount).thenComparing(Method::toGenericString));
+        return all;
     }
 
     private static boolean takesSeries(Method m, Library library) { return Arrays.stream(m.getParameterTypes()).anyMatch(p -> p.isAssignableFrom(library.seriesType()) && p != Object.class); }
@@ -140,7 +156,7 @@ final class Maker {
     /** a series the object waits for: a setter of one, a field of one that is empty */
     private void fill(Object self) throws ReflectiveOperationException {
         for (Class<?> c = self.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Method m : c.getDeclaredMethods())
+            for (Method m : methods(c))
                 if (m.getParameterCount() == 1 && m.getParameterTypes()[0] != Object.class && serial(m.getParameterTypes()[0]) && m.getName().startsWith("set") && !Modifier.isAbstract(m.getModifiers())) {
                     m.setAccessible(true);
                     m.invoke(self, series);
@@ -222,13 +238,13 @@ final class Maker {
         class -, else a new one */
     private Object settled(Class<?> t, int depth) throws ReflectiveOperationException {
         for (Class<?> c = maker == null || t.getName().startsWith("java.") ? null : maker.getClass(); c != null && c != Object.class; c = c.getSuperclass())
-            for (Method m : c.getDeclaredMethods())
+            for (Method m : methods(c))
                 if (m.getParameterCount() == 0 && m.getReturnType() == t && !m.isBridge() && !Modifier.isAbstract(m.getModifiers())) {
                     m.setAccessible(true);
                     Object given = m.invoke(maker);
                     if (given != null) return given;
                 }
-        for (Method m : t.getDeclaredMethods())
+        for (Method m : methods(t))
             if (Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0 && m.getReturnType() == t && !m.getName().equals("getDefaultInstance")) {      // of a message: all zeros
                 m.setAccessible(true);
                 return m.invoke(null);

@@ -36,6 +36,8 @@ are one - and does the rest itself. java/host has the market, the bars and the o
   after a name the class's; a switch `isBackTest` is on. An object of the repository is what its method without arguments gives (its
   defaults) or a new one; a service of the program's surroundings hands out the run's series. What else it asks for is named and the
   strategy does not run.
+- [ONE-ORDER] Of several methods of one name the name alone is the one that takes the series and asks for least; `Name.build/3` is another
+  one that asks for three things, `Name.build/3-2` a second of that kind. The order is the same in every run.
 - [GIVEN] a field a framework fills (@Autowired, @Inject, @Resource) gets one object of its class, made and told to begin (its methods
   `init...`); a repository of Spring Data keeps in memory what is saved to it.
 - [CASTS] an argument declared as an interface, cast to a class by the method, is made of that class.

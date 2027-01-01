@@ -89,7 +89,7 @@ public final class Given {
         }
         if (self == null) return null;
         made.put(type, self);
-        for (Method m : c.getDeclaredMethods()) {
+        for (Method m : Maker.methods(c)) {
             if (!m.getName().startsWith("init") || m.getParameterCount() > 0 || !Modifier.isPublic(m.getModifiers())) continue;
             try {
                 m.setAccessible(true);
