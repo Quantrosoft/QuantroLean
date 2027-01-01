@@ -110,6 +110,29 @@ class Hold:
         elif state.variables["n"] % 10 == 6:
             state.interface.market_order(symbol, "sell", state.interface.account[symbol].available)
 """,
+    # [CLOSE-IT] bought and sold short in turn, five candles each, handed back by the helper of the futures part
+    "closing": """
+from blankly import Side
+from blankly.futures import BinanceFutures, FuturesStrategy, FuturesStrategyState
+from blankly.futures.utils import close_position
+
+def init(symbol, state: FuturesStrategyState):
+    close_position(symbol, state)
+    state.variables["n"] = 0
+
+def price_event(price, symbol, state: FuturesStrategyState):
+    n = state.variables["n"] = state.variables["n"] + 1
+    if n % 10 == 1:
+        state.interface.market_order(symbol, Side.BUY if n % 20 == 1 else Side.SELL, 1000 / price)
+    elif n % 10 == 6:
+        close_position(symbol, state)
+        assert not state.interface.get_position(symbol)
+
+if __name__ == "__main__":
+    strategy = FuturesStrategy(BinanceFutures())
+    strategy.add_price_event(price_event, init=init, teardown=close_position, symbol="BTC-USDT", resolution="1h")
+    strategy.backtest(to="1mo", initial_values={"USDT": 10000})
+""",
     # long or short by the mean, every order seen from candles that are over
     "turning": """
 # @param weight float 0.4 share of the account range=0.1:0.9:0.1
@@ -317,6 +340,9 @@ def main():
     check("names without bars", first["barrier"].get("symbols") == {"BTCUSDT": "BTCUSD"}, first["barrier"].get("symbols"))
     r = first["library"]
     check("library", r.get("trades", 0) > 100 and all(t[1] - t[0] == 5 * 3600 for t in r["trade_list"]), str(q["library"])[:900])
+    r = first["closing"]
+    sides = [t[7] for t in r.get("trade_list", [])]
+    check("closing", len(sides) > 100 and all(t[1] - t[0] == 5 * 3600 for t in r["trade_list"]) and sides[:4] == ["long", "short"] * 2 and r.get("stumbles", 0) <= 1 and (r.get("first_error") or {}).get("msg") in (None, "no more bars"), str(q["closing"])[:900])
     check("nothing", q["nothing"]["status"] == "no_strategy", q["nothing"])
     print("all good" if not bad else f"{len(bad)} BAD: {bad}")
     raise SystemExit(bool(bad))

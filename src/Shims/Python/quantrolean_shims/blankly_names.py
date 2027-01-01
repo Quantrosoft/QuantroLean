@@ -27,6 +27,8 @@ and a resolution, and calls backtest() or start(). Written from the package's pu
   stretch of bars it can look back on.
 - [SHORT] Coins of a spot exchange cannot be sold short; shares, currencies and futures can. An order the money does not pay for raises
   InvalidOrder.
+- [CLOSE-IT] blankly.futures.utils.close_position(symbol, state) sends the open position of the symbol back to the market; without one it does
+  nothing. Programs call it in init(), as teardown and when their signal is gone.
 - The indicators are those of tulipy: they give only the values they have."""
 from __future__ import annotations
 
@@ -242,6 +244,13 @@ def _stamp(moment) -> int:
     return int(moment if isinstance(moment, (int, float)) else pd.Timestamp(moment).timestamp())
 
 
+def close_position(symbol, state) -> None:
+    """[CLOSE-IT]"""
+    have = state.interface.get_position(symbol)
+    if have:
+        state.interface.market_order(symbol, "sell" if have["size"] > 0 else "buy", abs(have["size"]))
+
+
 def halves(symbol: str) -> tuple:
     up = str(symbol).replace("/", "-").replace("_", "-")
     if "-" in up:
@@ -318,7 +327,7 @@ class Platform:
     def modules(self) -> dict:
         whole = types.ModuleType("blankly")
         whole.__path__ = []
-        parts = {k: types.ModuleType("blankly." + k) for k in ("indicators", "utils", "exchanges", "frameworks", "enums", "data", "metrics", "futures", "exchanges.interfaces")}
+        parts = {k: types.ModuleType("blankly." + k) for k in ("indicators", "utils", "exchanges", "frameworks", "enums", "data", "metrics", "futures", "futures.utils", "exchanges.interfaces")}
         for k, v in vars(Indicators).items():
             if not k.startswith("_"):
                 setattr(parts["indicators"], k, getattr(Indicators, k))
@@ -336,6 +345,8 @@ class Platform:
         parts["metrics"].cum_returns = lambda start, end: (end - start) / start
         parts["metrics"].cagr = lambda start, end, years: (end / start) ** (1 / years) - 1
         parts["futures"].__dict__.update({k: getattr(whole, k) for k in OTHERS}, FuturesStrategy=whole.FuturesStrategy, FuturesStrategyState=types.SimpleNamespace)
+        parts["futures.utils"].close_position = close_position
+        parts["futures"].utils = parts["futures.utils"]
         out = {"blankly": whole}
         for k, m in parts.items():
             m.__path__ = []
