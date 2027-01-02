@@ -29,7 +29,8 @@ later minute trades beyond its price. No costs, no spread: Buy and Sell of a tic
 100 USD (BTC) or 10 USD elsewhere.
 [BY-SYMBOL] a function given a pair ("ETH_USDT", "ETH_USDT.swap") answers for that market and leaves the exchange on its own; None for a
 pair that is not here. A program that orders by pair or reads GetMarkets() has contracts margined in USDT there: CtVal coins each, a power
-of ten (0.01 BTC, 0.1 ETH), and the names of its futures end in the contract.
+of ten (0.01 BTC, 0.1 ETH), and the names of its futures end in the contract. GetMarkets() lists a pair once, under the contract set; asked
+for the same pair's other contract ("BTC_USDT.quarter") it answers with that market: the data here know one contract a pair.
 [WITH-STOCK] a spot account starts with money only; a program that trades nothing gets half of it in the coin and a second run."""
 from __future__ import annotations
 
@@ -69,6 +70,17 @@ class Row(dict):
 
     def __deepcopy__(self, memo):
         return Row({k: copy.deepcopy(v, memo) for k, v in self.items()})
+
+
+class Markets(Row):
+    """what GetMarkets() gives: a pair's other contracts are found under their names, but not listed"""
+
+    def __missing__(self, name):
+        pair, dot, _ = str(name).partition(".")
+        for k, v in self.items():
+            if dot and k.partition(".")[0] == pair:
+                return v
+        raise KeyError(name)
 
 
 class Records(list):
@@ -374,7 +386,7 @@ class Exchange:
         return []
 
     def GetMarkets(self):
-        self._linear, out = self._futures, Row()
+        self._linear, out = self._futures, Markets()
         for i in range(len(self._sim.symbols)):
             m = self._sim.market(i)
             size = 0.01 if self._futures and not self._coins else 10.0 ** -max(math.floor(math.log10(m.c[0])) - 1, 0)

@@ -106,7 +106,7 @@ def main():
     exchange.SetMarginLevel("TEST_USDT.swap", 5)
     m = exchange.GetMarkets()
     x = m["TEST_USDT.swap"]
-    Log(",".join(m), x["CtVal"], x.CtValCcy, x["AmountSize"], x["AmountPrecision"], x["PricePrecision"], x["BaseAsset"] + x["QuoteAsset"])
+    Log(",".join(m), x["CtVal"], x.CtValCcy, x["AmountSize"], x["AmountPrecision"], x["PricePrecision"], x["BaseAsset"] + x["QuoteAsset"], m["TEST_USDT.quarter"] is x, "TEST_USDT.quarter" in m)
     exchange.CreateOrder("TEST_USDT.swap", "sell", -1, 3)
     n = exchange.CreateOrder("TEST_USDT.swap", "buy", 1, 2)
     Sleep(3600000)
@@ -115,7 +115,7 @@ def main():
     Log(exchange.GetTicker("NONE_USDT") is None, exchange.CreateOrder("NONE_USDT.swap", "buy", -1, 1) is None, len(exchange.GetPositions("NONE_USDT.swap")))
     exchange.CreateOrder("TEST_USDT.swap", "closesell", -1, 3)
 """
-PAIRS_TOLD = ["TEST_USDT.swap 1.0 TEST 0.01 2 3 TESTUSDT", "1 1 TEST_USDT.swap 3.0 1 TEST_USDT.swap 5", "True True 0"]
+PAIRS_TOLD = ["TEST_USDT.swap 1.0 TEST 0.01 2 3 TESTUSDT True False", "1 1 TEST_USDT.swap 3.0 1 TEST_USDT.swap 5", "True True 0"]
 OLD = "def main():\n    print 'python 2'\n    if FastPeriod < SlowPeriod and UseIt is False:\n        exchange.Buy(-1, 500)\n    Sleep(LoopInterval)\n    raise RuntimeError, 'own end'\n"
 
 
