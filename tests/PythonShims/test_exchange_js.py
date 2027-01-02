@@ -724,6 +724,16 @@ app.ws('/live', () => {});
   await Bun.write('state.json', '{"n": 3}');
   ok((await Bun.file('state.json').json()).n === 3 && Deno.readTextFileSync('state.json').length === 8 && !(await Bun.file('none').exists()), 'files');
   const before = Date.now(); await Bun.sleep(2000); ok(Date.now() - before >= 2000, 'sleep');
+  const util = require('util'), { EventEmitter2 } = require('eventemitter2'), heard = [];
+  function Client() { EventEmitter2.call(this, { wildcard: true, delimiter: ':', newListener: true }); this.on('newListener', n => heard.push('new ' + n)); }
+  util.inherits(Client, EventEmitter2);
+  const client = new Client();
+  client.on('trade:*:XBT', x => heard.push(x)); client.on('quote:**', x => heard.push(x));
+  client.emit('trade:insert:XBT', 1); client.emit('trade:insert:ETH', 2); client.emit('quote:a:b', 3);
+  ok(heard.join() === 'new trade:*:XBT,new quote:**,1,3', 'names with wildcards: ' + heard);
+  const { app } = require('electron'), { z } = require('zod'), { BigNumber } = require('bignumber.js'), own = app.getPath('userData') + '/x.json';
+  fs.writeFileSync(own, '1'); ok(fs.readFileSync(own, 'utf8') === '1', 'the folder of a desktop program');
+  ok(z.object({ id: z.uuid(), n: z.int() }).parse({ id: 'a', n: 2 }).n === 2 && new (BigNumber.another({ DECIMAL_PLACES: 8 }))(2).plus(1).toNumber() === 3, 'zod, BigNumber');
   console.log(wrong.length ? wrong.join('; ') : 'fine');
 })();
 """

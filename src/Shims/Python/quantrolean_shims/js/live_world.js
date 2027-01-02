@@ -155,7 +155,13 @@ class EventEmitter {
 }
 EventEmitter.EventEmitter = EventEmitter; EventEmitter.default = EventEmitter; EventEmitter.defaultMaxListeners = 10;
 EventEmitter.once = (e, name) => new Promise((done, fail) => { e.once(name, (...a) => done(a)); if (name !== 'error' && e.once) e.once('error', fail); });
-const Emitter = new Proxy(EventEmitter, { apply: (o, self) => { if (self) for (const k of Object.getOwnPropertyNames(EventEmitter.prototype)) if (k !== 'constructor' && !(k in self)) self[k] = EventEmitter.prototype[k]; } });       // EventEmitter.call(this)
+const callable = C => new Proxy(C, { apply: (o, self, a) => {       // EventEmitter.call(this), as functions do that inherit by util.inherits
+  if (!self) return;
+  for (let p = C.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) for (const k of Object.getOwnPropertyNames(p)) if (k !== 'constructor' && !(k in self)) self[k] = p[k];
+  if (self._set) self._set(...a);
+} });
+const Emitter = callable(EventEmitter);
+world.callable = callable;
 world.EventEmitter = EventEmitter;
 
 // ---- the disk: the files of the repository, and what the program writes

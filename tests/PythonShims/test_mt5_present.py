@@ -50,7 +50,7 @@ for turn in range(4):
 
 
 ELSEWHERE = """
-import http.server, os, threading
+import http.server, importlib.util, os, threading
 from pathlib import Path
 import environs, openai, toml, yaml
 import MetaTrader5 as mt5
@@ -58,6 +58,8 @@ import secret_of
 rules = yaml.safe_load(open("D:/author/bot/config/rules.yaml"))
 if not Path("D:/Broker/terminal64.exe").exists() or toml.loads("a = 1") != {"a": 1} or environs.Env().str("HOOK_SIGNING_KEY") != secret_of.KEY or len(secret_of.KEY) < 32:
     raise SystemExit("elsewhere")
+if importlib.util.find_spec("MetaTrader5") is None:
+    raise SystemExit("looked for")
 if float(os.getenv("HOW_WIDE")) != 1:
     raise SystemExit("wide")
 client = openai.OpenAI(api_key="a")

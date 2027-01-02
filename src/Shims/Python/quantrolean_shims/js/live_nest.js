@@ -271,8 +271,34 @@ const settings = {}, inPath = (o, k) => String(k).split('.').reduce((x, n) => x 
 class ConfigService { get(k, d) { const f = d && typeof d === 'object' && 'infer' in d ? undefined : d, v = inPath(settings, k); if (v !== undefined) return v; const e = world.env[k]; return e !== undefined ? e : f !== undefined ? f : lookup(String(k).replace(/([a-z])([A-Z])/g, '$1_$2').replace(/\./g, '_')); } getOrThrow(k, d) { const v = this.get(k, d); if (v === undefined) return 'demo'; return v; } set(k, v) { settings[k] = v; } get internalConfig() { return settings; } }
 pack('@nestjs/config', () => { const load = async o => { for (const f of o && o.load || []) { const x = await (typeof f === 'function' ? f() : f); if (f.KEY) settings[f.space] = x; else for (const [k, v] of Object.entries(x || {})) settings[k] = v; } if (o && typeof o.validate === 'function') Object.assign(settings, await o.validate({ ...world.env })); return true; };
   return own({ ConfigModule: { forRoot: o => dynamic({}, { ready: () => load(o), providers: (o && o.load || []).filter(f => f.KEY).map(f => ({ provide: f.KEY, useFactory: f })) }), forFeature: f => dynamic({}, { ready: () => load({ load: [f] }), providers: f && f.KEY ? [{ provide: f.KEY, useFactory: f }] : [] }) }, ConfigService, registerAs: (space, f) => Object.assign(f, { KEY: `CONFIGURATION(${space})`, space, asProvider: () => ({ imports: [], useFactory: f, inject: [] }) }) }); });
-class EventEmitter2 extends EventEmitter { async emitAsync(n, ...a) { return Promise.all(this.listeners(n).map(f => f(...a))); } onAny() { return this; } }
-pack('@nestjs/event-emitter eventemitter2', () => own(Object.assign(EventEmitter2, { EventEmitterModule: { forRoot: () => dynamic({}) }, EventEmitter2, OnEvent: plan(n => ({ event: String(n) })) })));
+const sameParts = (x, y) => {       // the parts of two names, '*' for any one part, '**' for any number of them
+  if (x[0] === '**') return sameParts(x.slice(1), y) || y.length > 0 && sameParts(x, y.slice(1));
+  if (y[0] === '**') return sameParts(y, x);
+  if (!x.length || !y.length) return x.length === y.length;
+  return (x[0] === '*' || y[0] === '*' || x[0] === y[0]) && sameParts(x.slice(1), y.slice(1));
+};
+class EventEmitter2 extends EventEmitter {       // with { wildcard: true } 'trade:*' hears 'trade:XBTUSD'; with { newListener: true } it tells of each listener that comes or goes
+  constructor(o) { super(); this._set(o); }
+  _set(o) { if (o && o.wildcard) this._by = o.delimiter || '.'; if (o && o.newListener) this._tells = true; }
+  _parts(n) { return Array.isArray(n) ? n.map(String) : String(n).split(this._by); }
+  _on(n, f, first) { if (this._tells && n !== 'newListener') this.emit('newListener', n, f); return super._on(Array.isArray(n) ? n.join(this._by || '.') : n, f, first); }
+  off(n, f) { const had = this.listeners(n).length; super.off(n, f); if (this._tells && n !== 'removeListener' && this.listeners(n).length < had) this.emit('removeListener', n, f); return this; }
+  listeners(n) { if (!this._by || !this._l) return super.listeners(n); const x = this._parts(n); return [...this._l].filter(([k]) => sameParts(this._parts(k), x)).flatMap(([, l]) => l); }
+  emit(n, ...a) {
+    const l = this.listeners(n), all = this._any || [], was = this.event;
+    if (!l.length && !all.length) return super.emit(n, ...a);
+    this.event = n;
+    try { for (const f of all) f.call(this, n, ...a); for (const f of l) f.apply(this, a); } finally { this.event = was; }
+    return true;
+  }
+  async emitAsync(n, ...a) { return Promise.all(this.listeners(n).map(f => f.apply(this, a))); }
+  onAny(f) { if (typeof f === 'function') (this._any ||= []).push(f); return this; }
+  offAny(f) { this._any = f ? (this._any || []).filter(x => x !== f) : []; return this; }
+  many(n, times, f) { const g = (...a) => { if (--times <= 0) this.off(n, g); return f.apply(this, a); }; g.listener = f; return this.on(n, g); }
+  hasListeners(n) { return n === undefined ? this.eventNames().length > 0 : this.listeners(n).length > 0; }
+}
+const Emitter2 = world.callable(EventEmitter2);
+pack('@nestjs/event-emitter eventemitter2', () => own(Object.assign(Emitter2, { EventEmitterModule: { forRoot: () => dynamic({}) }, EventEmitter2: Emitter2, OnEvent: plan(n => ({ event: String(n) })) })));
 class HttpService { constructor() { const a = world.pack('axios'); this.axiosRef = a.default || a; for (const k of ['get', 'post', 'put', 'delete', 'patch', 'head', 'request']) this[k] = (...x) => new Observable(o => { this.axiosRef[k](...x).then(r => { o.next(r); o.complete(); }, e => o.error(e)); }); } }
 pack('@nestjs/axios', () => own({ HttpModule: { register: () => dynamic({}), registerAsync: () => dynamic({}) }, HttpService }));
 class JwtService { sign() { return 'demo'; } async signAsync() { return 'demo'; } verify() { return { sub: 1, id: 1, userId: 1, email: 'demo@example.com' }; } async verifyAsync() { return this.verify(); } decode() { return this.verify(); } }

@@ -30,6 +30,7 @@ or an import that is missing in the file, is there (surroundings.py [KEYS-TAKEN-
 A settings file of the program's repository answers wherever the program looks for it (lacking.py [KEPT-ELSEWHERE]); one the repository does not
 hold is not made up. Packages that are not installed and do nothing of a strategy are there (small_packages.py, asked.py [SMALL-PACKAGES],
 outside.py [ASKS-OUTSIDE], calendars.py), and a server a program keeps beside its rounds waits without a port (ports.py)."""
+import importlib.machinery
 import importlib.util
 import os
 import re
@@ -94,6 +95,20 @@ def keep_files() -> None:
     kind.settings = kept
 
 
+def looked_for() -> None:
+    """[LOOKED-FOR] the terminal's package is one that importlib.util.find_spec finds: a program that runs itself again under another
+    Python where it does not find it stopped there"""
+    kind = sys.modules["__main__"].Run
+    connect = kind.connect
+
+    def connected(self, begin):
+        modules = connect(self, begin)
+        for name, m in modules.items():
+            m.__spec__ = m.__spec__ or importlib.machinery.ModuleSpec(name, None)
+        return modules
+    kind.connect = connected
+
+
 def ask_again(text) -> None:
     """[ASKED-NAME]"""
     kind = sys.modules["__main__"].Run
@@ -140,6 +155,7 @@ def with_texts(text: str) -> None:
         ports.install()
     lay_packages()
     keep_files()
+    looked_for()
     long_keys()
     ask_again(text)
     CLICKS[0] = bool(re.search("^[ ]*(?:import|from) (?:click|typer)[^a-z_]", text, re.M))
